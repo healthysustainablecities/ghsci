@@ -264,9 +264,9 @@ class PostgresTileReader:
         else:
             block = pyramid_block_m(z)
             # Same representation the archive builds: dissolve the block's
-            # geometry, keep one member's REAL id so feature-state and hover
-            # still resolve, and average the observation so it stays on the
-            # per-feature scale the manifest's percentiles came from.
+            # geometry, keep one member's REAL id so hover still resolves, and
+            # average the observation so it stays on the per-feature scale the
+            # manifest's percentiles came from.
             # ST_CoverageUnion first, ST_Union as the fallback: pyramid
             # layers are grids, and a grid is a polygonal coverage
             # (edge-matched, non-overlapping) — the precondition the coverage
@@ -721,7 +721,7 @@ class PostgresTileReader:
         if len(slugs) > self.MAX_BAKED_INDICATORS:
             _log.warning(
                 "layer %s has %d bakeable indicators; baking the first %d "
-                "(the rest keep the feature-state path)",
+                "(the rest paint from dynamic tiles)",
                 type_slug,
                 len(slugs),
                 self.MAX_BAKED_INDICATORS,

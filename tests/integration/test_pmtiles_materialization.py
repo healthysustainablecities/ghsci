@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import math
 import shutil
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
+import shapely.geometry
+import shapely.wkb
 
 from ghsci.spatial.pmtiles import (
     TileBuildSpec,
@@ -23,7 +28,7 @@ from tests._support.duckdb_backend import duckdb_backend
 _POLYGON = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
 
-def _seed_one_cell(project: Any) -> None:
+def _seed_one_cell(project: Any, geometry_wkb_hex: str = _POLYGON) -> None:
     feature_type = project.feature_type.upsert_feature_type(
         type_slug="grid_cell",
         name="Grid Cell",
@@ -51,7 +56,7 @@ def _seed_one_cell(project: Any) -> None:
                 type_slug="grid_cell",
                 source_id=DataSourceId(source.id),
                 ingestion_run_id=IngestionRunId(uuid4()),
-                geometry_wkb_hex=_POLYGON,
+                geometry_wkb_hex=geometry_wkb_hex,
                 source_record_ref="cell-1",
                 valid_from=datetime.now(UTC),
             )
@@ -116,6 +121,50 @@ def test_a_pyramid_archive_joins_every_overview_zoom_and_native(
     assert (header[100], header[101]) == (0, 13)  # min and max zoom
     assert not [p for p in archive.parent.iterdir() if p.name.startswith(".")]
     assert asset.metadata_json["maxzoom"] == 13
+
+
+@pytest.mark.integration
+def test_a_block_smaller_than_a_pixel_stays_in_its_tile(tmp_path: Path) -> None:
+    """tippecanoe folds polygons smaller than a pixel into squares standing for
+    their summed area, and a lone one is dropped. A city is a few pixels at low
+    zooms, so the archive lost whole blocks there (Las Palmas: one each at z0,
+    z1, z6 and z7) that the dynamic route serves. One 100 m cell is such a block
+    from z7 to z10: wider than a tile unit, so quantisation keeps it, and
+    smaller than a pixel."""
+    if shutil.which("tippecanoe") is None or shutil.which("tile-join") is None:
+        pytest.skip("tippecanoe and tile-join are not installed")
+    cell = shapely.geometry.box(12.5, 41.9, 12.5012, 41.9009)
+
+    with duckdb_backend(tmp_path) as backend:
+        project = backend.open_project_backend(ProjectId(uuid4()))
+        _seed_one_cell(project, shapely.wkb.dumps(cell).hex())
+        materialize_pmtiles(
+            project_backend=project,
+            artifact_root=tmp_path / "artifacts",
+            data_generation="generation-1",
+            specs=(
+                TileBuildSpec(
+                    "grid_cell", minzoom=0, maxzoom=13, feature_policy="pyramid"
+                ),
+            ),
+        )
+
+    archive = tmp_path / "artifacts" / "tiles" / "generation-1" / "grid_cell.pmtiles"
+    for z in (7, 8, 9, 10):
+        n = 2**z
+        lat = math.radians(cell.centroid.y)
+        x = int((cell.centroid.x + 180) / 360 * n)
+        y = int((1 - math.asinh(math.tan(lat)) / math.pi) / 2 * n)
+        tile = json.loads(
+            subprocess.run(
+                ["tippecanoe-decode", str(archive), str(z), str(x), str(y)],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+        )
+        features = [f for layer in tile["features"] for f in layer["features"]]
+        assert len(features) == 1, z
 
 
 @pytest.mark.integration
