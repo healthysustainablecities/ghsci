@@ -549,19 +549,28 @@ def test_one_unreadable_timetable_leaves_the_others_days(
         _gtfs_fetch, "download_url_for", lambda spec, **_: f"https://h/{spec.feed_id}"
     )
 
+    import zlib
+
+    failures: dict[str, Exception] = {
+        "mdb-855": PublicFetchRefused("the server does not answer range requests"),
+        "mdb-1": ValueError("ArrowInvalid: CSV parse error"),
+        "mdb-2": zlib.error("Error -3 while decompressing data"),
+        "mdb-3": RuntimeError("File is encrypted, password required for extraction"),
+        "mdb-4": NotImplementedError("That compression method is not supported"),
+        "mdb-5": EOFError("Compressed file ended before the end-of-stream marker"),
+    }
+
     def remote(url: str, **_: Any) -> Any:
-        if url.endswith("mdb-855"):
-            raise PublicFetchRefused("the server does not answer range requests")
-        if url.endswith("mdb-1"):
-            raise ValueError("ArrowInvalid: CSV parse error")
+        failure = failures.get(url.rsplit("/", 1)[1])
+        if failure is not None:
+            raise failure
         return feed.open("rb")
 
     monkeypatch.setattr(routes, "RangeFile", remote)
     pid = _milan_with(
         client,
         {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-2666"}},
-        {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-855"}},
-        {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-1"}},
+        *({"fetch": {"provider": "mobilitydatabase", "feed_id": f}} for f in failures),
     )
     resp = client.get(f"/api/v1/projects/{pid}/gtfs/days")
     assert resp.status_code == 200, resp.text
@@ -754,3 +763,25 @@ def test_days_by_range_requests_skip_a_bomb_and_calendars_too_large_to_read(
     resp = client.get(f"/api/v1/projects/{pid}/gtfs/days")
     assert resp.status_code == 200, resp.text
     assert resp.json()["pick"]["shared"]["representative_date"] == "20260914"
+
+
+def test_a_new_link_counts_against_the_limits_every_time_it_is_downloaded(
+    client: TestClient, downloads: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link without its pin is downloaded afresh on each start, so a change of
+    days (a new check) cannot be used to download it again and again for free."""
+    monkeypatch.setattr(
+        routes, "_LINKS_PER_OWNER", RequestRateLimiter(max_requests=1, window_s=3600)
+    )
+    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    url = f"/api/v1/projects/{pid}/gtfs/downloads"
+    _poll(client, pid, client.post(url, json=link).json()["id"])
+    draft = client.get(f"/api/v1/projects/{pid}/draft").json()
+    draft["sources"] = {
+        "gtfs": [_entry({"fetch": link, "representative_date": "20230301"})]
+    }
+    assert client.put(f"/api/v1/projects/{pid}/draft", json=draft).status_code == 200
+    assert client.post(url, json=link).status_code == 429

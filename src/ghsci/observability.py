@@ -220,3 +220,7 @@ def configure_logging(deployment: Any) -> None:
         )
     root.addHandler(handler)
     root.setLevel(settings.level)
+    # httpx logs every request's full URL at INFO; a pasted link's query string
+    # may carry a key. Their warnings and errors still come through.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(max(logging.WARNING, root.level))

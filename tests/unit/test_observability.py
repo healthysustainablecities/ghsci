@@ -35,11 +35,14 @@ def _restore_root_logging() -> Iterator[None]:
     root = logging.getLogger()
     saved_handlers = root.handlers[:]
     saved_level = root.level
+    saved_quiet = {n: logging.getLogger(n).level for n in ("httpx", "httpcore")}
     try:
         yield
     finally:
         root.handlers[:] = saved_handlers
         root.setLevel(saved_level)
+        for name, level in saved_quiet.items():
+            logging.getLogger(name).setLevel(level)
 
 
 def test_correlation_filter_injects_bound_fields() -> None:
@@ -250,3 +253,27 @@ def test_unlisted_extra_fields_are_dropped() -> None:
     payload = json.loads(JsonLogFormatter().format(record))
 
     assert "some_unlisted_key" not in payload
+
+
+def test_request_urls_from_httpx_stay_out_of_the_logs(
+    _restore_root_logging: None,
+) -> None:
+    """httpx logs every request's full URL at INFO, query string and all (a pasted
+    link's key); at the default level those lines must not reach the log."""
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {"allow_unrestricted_uploads": True},
+            "logging": {"format": "text", "level": "INFO"},
+        }
+    )
+    configure_logging(deployment)
+    buf = io.StringIO()
+    with redirect_stderr(buf):
+        logging.getLogger("httpx").info(
+            "HTTP Request: GET https://h/g.zip?api_key=s3cret"
+        )
+        logging.getLogger("httpcore.http11").info("send_request_headers.started")
+        logging.getLogger("httpx").warning("kept")
+    assert "s3cret" not in buf.getvalue()
+    assert "send_request_headers" not in buf.getvalue()
+    assert "kept" in buf.getvalue()

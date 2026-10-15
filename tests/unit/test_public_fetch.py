@@ -440,3 +440,120 @@ def test_a_failed_download_names_its_url_without_the_query(
         )
     assert "https://feeds.example/f.zip" in str(raised.value)
     assert "s3cret" not in str(raised.value)
+
+
+def test_a_zip_directory_claiming_gigabytes_is_refused_before_it_is_fetched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The zip's end record (the server's bytes) states the directory's size, and
+    the reader asks for that many bytes at once: a claimed gigabyte is refused
+    before any of it is requested or allocated."""
+    import struct
+
+    _resolving(monkeypatch, _PUBLIC)
+    total = 3 * 2**29  # a 1.5 GiB file, as the server tells it
+    end_record = struct.pack(
+        "<4s4H2LH", b"PK\x05\x06", 0, 0, 1, 1, 2**30, total - 22 - 2**30, 0
+    )
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        spec = request.headers["range"]
+        seen.append(spec)
+        first, last = (int(x) for x in spec.removeprefix("bytes=").split("-"))
+        last = min(last, total - 1)
+        body = bytes(
+            end_record[i - (total - 22)] if i >= total - 22 else 0
+            for i in range(first, last + 1)
+        )
+        return httpx.Response(
+            206,
+            content=body,
+            headers={"Content-Range": f"bytes {first}-{last}/{total}"},
+        )
+
+    with pytest.raises(PublicFetchRefused, match="MiB"):
+        zipfile.ZipFile(
+            RangeFile(
+                "https://feeds.example/f.zip", transport=httpx.MockTransport(handler)
+            )
+        )
+    spans = [
+        int(b) - int(a) + 1
+        for a, b in (s.removeprefix("bytes=").split("-") for s in seen)
+    ]
+    assert max(spans) <= 2**16
+
+
+def test_a_file_the_server_says_is_huge_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _resolving(monkeypatch, _PUBLIC)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            206, content=b"P", headers={"Content-Range": f"bytes 0-0/{5 * 2**30}"}
+        )
+
+    with pytest.raises(PublicFetchRefused, match="GiB"):
+        RangeFile("https://feeds.example/f.zip", transport=httpx.MockTransport(handler))
+
+
+@pytest.fixture
+def trickling_server(tmp_path: Path) -> Iterator[tuple[int, Path]]:
+    """A TLS server that sends its response headers a line every 50 ms, for ten
+    seconds: each socket read gets data, so no per-read timeout ever fires."""
+    import time
+
+    cert, key = _self_signed(tmp_path, "slow.test")
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            try:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\n")
+                for i in range(200):
+                    self.wfile.write(f"X-Slow-{i}: a\r\n".encode())
+                    self.wfile.flush()
+                    time.sleep(0.05)
+            except OSError:
+                pass  # the client hung up, as it should
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1], cert
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_server_trickling_its_headers_is_cut_off_at_the_deadline(
+    monkeypatch: pytest.MonkeyPatch, trickling_server: tuple[int, Path]
+) -> None:
+    import time
+
+    port, cert = trickling_server
+    _resolving(monkeypatch, "127.0.0.1")
+    monkeypatch.setattr(_download, "_is_public", lambda address: True)
+    monkeypatch.setattr(_download, "_PUBLIC_PORT", port)
+    trust = ssl.create_default_context(cafile=str(cert))
+    started = time.monotonic()
+    with (
+        pytest.raises(TimeoutError),
+        open_public(
+            f"https://slow.test:{port}/",
+            timeout_s=5,
+            transport=httpx.HTTPTransport(verify=trust),
+            deadline=time.monotonic() + 0.5,
+        ),
+    ):
+        pass
+    assert time.monotonic() - started < 3

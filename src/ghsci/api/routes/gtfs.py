@@ -13,6 +13,7 @@ import logging
 import threading
 import time
 import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -133,6 +134,8 @@ def _gtfs_cache_dir(request: Request) -> Path:
 _CHECK_SLOTS = threading.BoundedSemaphore(4)
 # What a feed that cannot be read raises, from the fetch to the CSV parser
 # (GtfsFeedRefused, a bad encoding and pyarrow's ArrowInvalid are ValueErrors).
+# zipfile raises raw: zlib.error and EOFError for a corrupt member, RuntimeError
+# for an encrypted one, NotImplementedError for an unknown compression.
 _UNREADABLE = (
     PublicFetchRefused,
     zipfile.BadZipFile,
@@ -141,6 +144,10 @@ _UNREADABLE = (
     ValueError,
     KeyError,
     csv.Error,
+    zlib.error,
+    EOFError,
+    RuntimeError,
+    NotImplementedError,
 )
 # A timetable's days, read with range requests, take at most this long.
 _DAYS_DEADLINE_S = 10.0
@@ -495,7 +502,8 @@ async def start_gtfs_download(
     current = _DOWNLOADS.get(download_id)
     if current is not None and current.state != "failed":
         return {"id": download_id}
-    if not any(
+    # A new link is downloaded every time (force_refetch), so it always counts.
+    if spec.force_refetch or not any(
         owned[2] == file_id and _DOWNLOADS[key].state != "failed"
         for key, owned in _DOWNLOAD_OWNERS.items()
     ):
