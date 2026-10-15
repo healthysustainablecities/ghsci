@@ -104,3 +104,32 @@ def test_secret_key_value_is_replaced_whatever_its_type(tmp_path: Path) -> None:
     out = Redactor(tmp_path).json_value({"token": 12345, "secret": {"nested": "x"}})
     assert out["token"] == "[redacted]"
     assert out["secret"] == "[redacted]"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "name",
+    [
+        "transitland_api_key",
+        "GHSCI_GTFS__TRANSITLAND_API_KEY",
+        "mobilitydatabase_refresh_token",
+        "GHSCI_GTFS__MOBILITYDATABASE_REFRESH_TOKEN",
+        "smtp_password",
+        "client_secret",
+    ],
+)
+def test_a_secret_named_with_a_prefix_is_redacted(tmp_path: Path, name: str) -> None:
+    """Settings name secrets ``<service>_api_key`` / ``…_token`` and the
+    environment ``GHSCI_<SECTION>__<NAME>``: matched by suffix, in JSON and in
+    free text (OWASP Logging: no secrets in logs)."""
+    redactor = Redactor(tmp_path)
+    assert redactor.json_value({name: "SEKRIT"}) == {name: "[redacted]"}
+    assert "SEKRIT" not in redactor.text(f"settings: {name}=SEKRIT")
+
+
+@pytest.mark.unit
+def test_keys_that_only_end_in_key_are_kept(tmp_path: Path) -> None:
+    """A bare ``_key`` suffix is no secret: cache and artifact keys stay readable."""
+    redactor = Redactor(tmp_path)
+    assert redactor.json_value({"artifact_key": "abc"}) == {"artifact_key": "abc"}
+    assert "abc" in redactor.text("cache_key=abc")

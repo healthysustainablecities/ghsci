@@ -124,11 +124,6 @@
       "count": 1
     }
   },
-  "src/lib/components/widgets/MapPreview.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
   "src/lib/components/workflow/WorkflowInspectorImplementation.svelte": {
     "ghsci/no-raw-text": {
       "count": 7
