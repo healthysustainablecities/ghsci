@@ -146,8 +146,14 @@ The settings page's download endpoint (`POST /projects/{id}/gtfs/downloads`) has
 - the body names a catalogue feed, or a pasted link that `open_public` fetches (https, public addresses, re-checked at every redirect) and that is always pinned to its SHA-256 before a run may use it;
 - a new link is never served from the cache, so no user learns what another fetched;
 - it answers 202 at once, so the maintenance lease is not held during the transfer;
-- each user may start 30 downloads an hour, 10 of them new links;
-- two run at a time, and the check after each runs one at a time.
+- each user may start 30 downloads an hour, 10 of them new links (a check of a file already downloaded, after the days change, is not counted);
+- two run at a time, and the check after each runs one at a time;
+- a link's download stops after 10 minutes in all, and 60 s without data, so a server that trickles cannot hold the two threads;
+- a downloaded zip is checked (`check_feed_zip`: size, compression ratio) before anything reads it.
+
+Reading a remote zip with range requests (`RangeFile`, for the row checks and the days) takes at most the bytes each request asked for, whatever the server sends, and stops at the reader's deadline even when the server sends a byte at a time. The days route checks the zip directory the same way and leaves calendars over 16 MB compressed for the Add. A calendar is summed per weekday, never walked day by day, and one spanning more than 200 years is refused.
+
+A link is checked when the draft is saved, not only when it is fetched: `PUT /projects/{id}/draft` refuses a GTFS `fetch` of `provider: "url"` that `GtfsFetchSpec` refuses (not https, a name and password in it, another port). Its citation is the address without its query, and download errors name the URL without its query, since a query string often carries a key.
 
 ### DuckDB-file corruption recovery
 

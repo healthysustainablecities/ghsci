@@ -245,7 +245,7 @@ from its catalogue copy.
 
   The confirmed dataset id is `{feed}-{Last-Modified %Y%m%d%H%M}`, kept only when that immutable copy answers with `latest.zip`'s ETag.
 
-- **`POST /projects/{id}/gtfs/downloads`** downloads a catalogue feed when it is added (the copy the row's check confirmed, or the latest), or a pasted link, and returns `202 {id}` at once. A new link is always downloaded afresh, so nobody learns from the cache what someone else fetched; once pinned, its cached copy serves, checked against its SHA-256. A link that is not plain https is refused at once (`gtfs_link_refused`), one on a private address when it is fetched; **`GET …/downloads/{id}`** reports `queued`, `downloading` (bytes so far), `checking`, `ready` or `failed` (with an error code).
+- **`POST /projects/{id}/gtfs/downloads`** downloads a catalogue feed when it is added (the copy the row's check confirmed, or the latest), or a pasted link, and returns `202 {id}` at once. A new link is always downloaded afresh, so nobody learns from the cache what someone else fetched; once pinned, its cached copy serves, checked against its SHA-256. A link that is not plain https is refused at once (`gtfs_link_refused`), one on a private address when it is fetched; a link's download stops after 10 minutes. The id covers the project's days, hours and filters as well as the file, so after a change of days the card's check is run again (from the cached file); **`GET …/downloads/{id}`** reports `queued`, `downloading` (bytes so far), `checking`, `ready` or `failed` (with an error code).
   - The download goes into the same Tier-1 cache the run reads, so the run does not download it again.
   - When it is ready, the full check (`full_check` in `_gtfs_check.py`) adds:
     - the file's SHA-256;
@@ -254,7 +254,7 @@ from its catalogue copy.
 
     That last count comes from the loader's own `_compute_one_feed` on the feed alone, over the days the project will use for it (its timetables' stated days, or the pick among the timetables that state none plus this one) and the project's hours, so it cannot differ from the run's.
   - The registry lives in the API process; a restarted server answers 404, and the client starts the download again from the caches.
-- **`/projects/{id}/gtfs/days`** returns the hours (the first timetable's, or the methodology's default ones) and the days `pick_days` gives for the draft's timetables, `per_feed` in their order. A fetched feed's three calendar members are read with range requests and its trips per date cached 6 h; an uploaded one is read from its file. A Transitland feed is left out of the pick (it needs the key), with `null` in `per_feed`.
+- **`/projects/{id}/gtfs/days`** returns the hours (the first timetable's, or the methodology's default ones) and the days `pick_days` gives for the draft's timetables, `per_feed` in their order. A fetched feed's three calendar members are read with range requests (10 s at most, the zip directory checked like a downloaded zip's) and its trips per date cached 6 h; a pinned one is read from the copy that was added (its trips per date are kept by SHA-256 when its download is checked); an uploaded one is read from its file. A timetable that cannot be read here (a Transitland feed, which needs the key; a server without range support; calendars over 16 MB compressed; a zip that does not parse) is left out of the pick on its own, with `null` in `per_feed`; the others' days are still picked.
 
 ## 8. References
 
