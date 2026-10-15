@@ -989,7 +989,7 @@ class GtfsLoader:
         # the configured window. This becomes BOTH the served_stops
         # gate AND the emitted ``num_trips`` value (the indicator-
         # relevant count, not gtfs-kit's all-day reading).
-        in_window_counts = _compute_in_window_trip_counts(
+        in_window_counts, served_days = _in_window_counts_and_days(
             feed=feed,
             dates=dates,
             time_start=time_start,
@@ -1058,6 +1058,11 @@ class GtfsLoader:
                     stop_split = split_directions and bool(
                         stop_stats["directions_labelled"]
                     )
+            if params.headway_model == "gtfs_kit":
+                # The share of dates with a departure IN the window (TCQSM): gtfs-kit's
+                # rows count any departure that day, so a stop served midday every
+                # day and in the window one day in five read as covered.
+                service_coverage = served_days.get(stop_id, 0) / len(dates)
             # num_trips is the IN-WINDOW count we computed above —
             # NOT gtfs-kit's all-day reading. Indicator-relevant
             # semantics; matches the headway window.
@@ -1255,14 +1260,32 @@ def _compute_in_window_trip_counts(
     comparing in seconds (not lexicographically) stays correct for both
     >24h times and feeds that omit zero-padding ("9:30:00").
     """
+    return _in_window_counts_and_days(
+        feed=feed, dates=dates, time_start=time_start, time_end=time_end
+    )[0]
+
+
+def _in_window_counts_and_days(
+    *,
+    feed: Any,
+    dates: list[str],
+    time_start: str,
+    time_end: str,
+) -> tuple[dict[str, int], dict[str, int]]:
+    """:func:`_compute_in_window_trip_counts` (the busiest date's in-window trips
+    per stop) and, from the same pass, the number of ``dates`` on which each stop
+    has an in-window departure: the days its service is measured on."""
     folded: dict[str, int] = {}
+    served: dict[str, int] = {}
     for date in dates:
         for stop_id, count in _in_window_trip_counts_on_date(
             feed=feed, date=date, time_start=time_start, time_end=time_end
         ).items():
             if count > folded.get(stop_id, 0):
                 folded[stop_id] = count
-    return folded
+            if count > 0:
+                served[stop_id] = served.get(stop_id, 0) + 1
+    return folded, served
 
 
 def reduce_stop_stats(stats: Any, *, dates: list[str], split_directions: bool) -> Any:
