@@ -149,7 +149,8 @@ test('with Population on, a zoom fetches each archive range once', async ({ page
 	// those requests, then for the idle after them: a map loading tiles fires no
 	// idle, so it is the zoom's, not one left over from the layer turning on.
 	ranges.length = 0;
-	await page.locator('canvas.maplibregl-canvas').click();
+	// Focus, not a click: a click pins the card of the feature under it.
+	await page.locator('canvas.maplibregl-canvas').focus();
 	await page.keyboard.press('Equal');
 	await expect.poll(() => ranges.length).toBeGreaterThan(0);
 	idles = await mapIdles(page);
@@ -229,7 +230,8 @@ async function zoomBy(page: Page, key: 'Equal' | 'Minus'): Promise<void> {
 
 /** One zoom step in from the framed study area reaches native cells. */
 async function zoomToNativeCells(page: Page): Promise<void> {
-	await page.locator('canvas.maplibregl-canvas').click();
+	// Focus, not a click: a click pins the card of the feature under it.
+	await page.locator('canvas.maplibregl-canvas').focus();
 	await zoomBy(page, 'Equal');
 }
 
@@ -308,6 +310,34 @@ test('a still pointer reads the metric switched to on the same tiles', async ({ 
 		.locator('dd')
 		.first();
 	await expect.poll(async () => Number.parseFloat((await transit.textContent()) ?? '')).toBe(40);
+});
+
+test('a click pins the card: it stays when the pointer leaves, and Escape or Close shuts it', async ({
+	page
+}) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+	await zoomToNativeCells(page);
+	const points = await probes(page);
+	const cell = points[(await hoverAt(page, 'Access to fresh food', points)).indexOf(20)];
+	const card = page.getByTestId('feature-tooltip');
+
+	// Off the map, the pinned card stays, reads the cell, and a screen reader hears it.
+	await page.mouse.click(cell.x, cell.y);
+	await page.mouse.move(0, 0);
+	await expect(card).toHaveCount(1);
+	await expect(card.locator('dd').first()).toHaveText(/^20/);
+	await expect(page.getByTestId('map-card-live')).toContainText('Access to fresh food');
+	await expectNoViolations(page, 'a pinned map card');
+
+	await page.keyboard.press('Escape');
+	await expect(card).toHaveCount(0);
+
+	await page.mouse.click(cell.x, cell.y);
+	await page.mouse.move(0, 0);
+	await card.getByRole('button', { name: 'Close' }).click();
+	await expect(card).toHaveCount(0);
 });
 
 test('tiles the server cannot serve yet are asked for again, and paint once it can', async ({
