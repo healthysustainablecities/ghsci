@@ -1,8 +1,10 @@
 <script lang="ts">
 	// Finding timetables: the catalogue's feeds whose box crosses the study area,
 	// ranked by how much of it they cover, each checked (four at a time). A feed
-	// is listed once its check finds stops in the area; one that cannot be checked
-	// from here folds into a line, and one with none is left out. National and
+	// is listed once its check finds stops in the area; until then its place holds
+	// an unnamed row of the same size, so the rows that land do not push down what
+	// is below (the link and file box). One that cannot be checked from here folds
+	// into a line, and one with none is left out. National and
 	// international feeds wait, folded, until opened. A search lists every match
 	// with its check. A network the catalogue lacks can be linked or uploaded.
 	import Search from '@lucide/svelte/icons/search';
@@ -13,6 +15,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import {
 		gtfsCandidatesQuery,
 		gtfsCheckOptions,
@@ -135,12 +138,10 @@
 		}
 		return c?.isError ? 'unknown' : 'pending';
 	}
-	const listedCurrent = $derived(
-		searching ? current : current.filter((r) => verdict(r) === 'listed')
-	);
-	const listedExpired = $derived(
-		searching ? expired : expired.filter((r) => verdict(r) === 'listed')
-	);
+	// Listed, or still checking: a row being checked keeps its place on the list.
+	const onList = (r: Candidate) => verdict(r) === 'listed' || verdict(r) === 'pending';
+	const listedCurrent = $derived(searching ? current : current.filter(onList));
+	const listedExpired = $derived(searching ? expired : expired.filter(onList));
 	const unknownRows = $derived(
 		searching ? [] : [...current, ...expired].filter((r) => verdict(r) === 'unknown')
 	);
@@ -168,6 +169,21 @@
 	);
 	const code = $derived(problemOf(list.error)?.code);
 </script>
+
+{#snippet listed(candidate: Candidate)}
+	{#if !searching && verdict(candidate) === 'pending'}
+		<!-- A TimetableRow's box, unnamed until its check finds stops in the area. -->
+		<li class="flex flex-wrap items-center gap-3 px-4 py-3" aria-hidden="true">
+			<div class="min-w-0 flex-[1_1_18rem]">
+				<div class="flex h-6 items-center"><Skeleton class="h-4 w-48 max-w-full" /></div>
+				<div class="mt-0.5 flex h-5 items-center"><Skeleton class="h-3.5 w-72 max-w-full" /></div>
+			</div>
+			<Skeleton class="h-7 w-16" />
+		</li>
+	{:else}
+		{@render row(candidate)}
+	{/if}
+{/snippet}
 
 {#snippet row(candidate: Candidate)}
 	{@const check = checkOf.get(candidate.feed_id)}
@@ -239,11 +255,11 @@
 				points={points ?? null}
 				class="h-[260px] min-h-0"
 			/>
-			{#if shownRow && points}
-				<figcaption class="text-muted-foreground text-xs">
-					{m.gtfs_map_stops_of({ name: shownRow.operator })}
-				</figcaption>
-			{/if}
+			<!-- Its line is kept while empty: a caption arriving with the first check
+				 would push the whole list down. -->
+			<figcaption class="text-muted-foreground min-h-4 text-xs">
+				{#if shownRow && points}{m.gtfs_map_stops_of({ name: shownRow.operator })}{/if}
+			</figcaption>
 		</figure>
 
 		<p class="sr-only" aria-live="polite">
@@ -258,14 +274,14 @@
 			{#if listedCurrent.length || listedExpired.length}
 				<ul aria-label={m.gtfs_timetables()} class="divide-y rounded-lg border">
 					{#each listedCurrent as candidate (candidate.feed_id)}
-						{@render row(candidate)}
+						{@render listed(candidate)}
 					{/each}
 					{#if listedExpired.length}
 						<li class="text-muted-foreground bg-muted/40 px-4 py-2 text-xs">
 							{m.gtfs_expired_group()}
 						</li>
 						{#each listedExpired as candidate (candidate.feed_id)}
-							{@render row(candidate)}
+							{@render listed(candidate)}
 						{/each}
 					{/if}
 				</ul>
