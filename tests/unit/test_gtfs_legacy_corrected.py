@@ -749,3 +749,15 @@ def test_the_parameter_takes_the_corrected_model_and_round_trips() -> None:
     dumped = params.model_dump(mode="json")
     assert dumped["headway_model"] == "legacy_corrected"
     assert GtfsLoaderParams.model_validate(dumped) == params
+
+
+def test_an_unpadded_window_counts_the_legacy_departures_it_names(
+    tmp_path: Path,
+) -> None:
+    """Review item 2: a window written "7:00:00" sorted after every "07:xx" time
+    in the legacy text comparison, so every stop had a null headway; now it is
+    read as 07:00:00."""
+    trips, stop_times = _line("t", ["A", "B"], [7 * 60 + 30 * k for k in range(6)])
+    path = _zipped(_feed(trips, stop_times), tmp_path / "feed.zip")
+    window = {"start": "7:00:00", "end": "19:00:00"}
+    assert _loader_headways(path, "legacy", time_window=window)["A"] == 120.0

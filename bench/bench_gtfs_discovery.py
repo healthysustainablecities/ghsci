@@ -9,9 +9,12 @@ catalogue and files (keyless):
    four at a time), the national and international rows included.
 
 For each city it records how long the list took, the slowest check, how many
-checks failed, the process's peak memory, and whether the city's main operator
-is offered, and where (the list, the expired group, or the folded national
-feeds), with its stops inside the city.
+checks failed, the process's peak memory, how many rows the page shows (a row is
+listed once its check finds stops in the area; one that cannot be checked folds
+into "can't be checked until added"), and whether the city's main operator is
+shown, and where (the list, the expired group, the folded national feeds, or
+"unchecked"), with its stops inside the city. A feed with no catalogue box is
+found by search only (Melbourne's PTV).
 
 Each city runs in its own process, so its peak memory is its own. The city boxes
 are the review's (``ghsci-gtfs-review-evidence-2026-10-13/cities.py``).
@@ -102,12 +105,12 @@ def run_city(name: str, cache_dir: Path) -> dict[str, object]:
         rank_candidates,
     )
 
-    bbox, country = CITIES[name]
+    bbox, _country = CITIES[name]
+    area = box(*bbox)
     started = time.perf_counter()
     rows = catalogue_rows(cache_dir=cache_dir)
-    feeds, wide = rank_candidates(rows, bbox, country, None)
+    feeds, wide = rank_candidates(rows, area)
     listed_s = time.perf_counter() - started
-    area = box(*bbox)
 
     def check(candidate: object) -> dict[str, object]:
         feed_id = candidate.feed_id  # type: ignore[attr-defined]
@@ -139,6 +142,17 @@ def run_city(name: str, cache_dir: Path) -> dict[str, object]:
         checks = list(pool.map(check, everyone))
     by_id = {c["feed_id"]: c for c in checks}
 
+    # What the page shows: a row once its check finds stops in the area; one that
+    # cannot be checked folds into "can't be checked until added".
+    def shown(candidate: object) -> bool:
+        stops = by_id.get(candidate.feed_id, {}).get("stops_in_area")  # type: ignore[attr-defined]
+        return bool(stops)
+
+    unchecked = sum(
+        1
+        for c in checks
+        if c["stops_in_area"] is None and c["feed_id"] in {f.feed_id for f in feeds}
+    )
     wanted = MAIN.get(name)
     found, where, stops = None, None, None
     if wanted:
@@ -146,12 +160,12 @@ def run_city(name: str, cache_dir: Path) -> dict[str, object]:
             for candidate in rows_:
                 if wanted in candidate.operator or wanted == candidate.feed_id:
                     found = candidate.operator
-                    where = (
-                        "expired"
-                        if group == "list" and candidate.status == "expired"
-                        else group
-                    )
                     stops = by_id.get(candidate.feed_id, {}).get("stops_in_area")
+                    where = (
+                        ("expired" if candidate.status == "expired" else group)
+                        if shown(candidate)
+                        else "unchecked"
+                    )
                     break
             if found:
                 break
@@ -159,8 +173,11 @@ def run_city(name: str, cache_dir: Path) -> dict[str, object]:
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return {
         "city": name,
-        "listed": len(feeds),
+        "candidates": len(feeds),
+        "listed": sum(1 for c in feeds if shown(c)),
+        "unchecked": unchecked,
         "national": len(wide),
+        "national_listed": sum(1 for c in wide if shown(c)),
         "list_seconds": round(listed_s, 2),
         "checks": len(checks),
         # A server that sends the file whole is checked on Add: not a failure.
@@ -212,7 +229,8 @@ def main() -> None:
         result = json.loads(child.stdout.strip().splitlines()[-1])
         results.append(result)
         print(
-            f"{name:16} list {result['list_seconds']:>5}s  {result['listed']:>3}+{result['national']:<3} "
+            f"{name:16} list {result['list_seconds']:>5}s  listed {result['listed']:>3}/{result['candidates']:<3} "
+            f"unchecked {result['unchecked']:>2}  national {result['national_listed']:>2}/{result['national']:<3} "
             f"slowest {result['slowest_check_seconds']}s  errors {result['errors_by_kind']}  "
             f"peak {result['peak_mb']} MB  main {result['main_where'] or '-'} "
             f"({result['main_stops_in_area']})",

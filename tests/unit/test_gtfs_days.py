@@ -338,3 +338,132 @@ def test_a_fetched_feeds_days_follow_it_to_its_downloaded_path(
     )
     assert resolved["feed_paths"] == [str(local)]
     assert resolved["feed_dates"] == {str(local): days}
+
+
+# --- Review 2026-10-15, items 3, 7 and n ------------------------------------------
+
+
+def _calendar_zip(
+    path: Path, rows: list[tuple[str, int, str, str]], dates: str = ""
+) -> Path:
+    """A feed whose services run Mon-Fri: (service_id, trips, start, end) each."""
+    trips = "".join(f"R,{sid},{sid}{i}\n" for sid, n, _, _ in rows for i in range(n))
+    calendar = "".join(
+        f"{sid},1,1,1,1,1,0,0,{start},{end}\n" for sid, _, start, end in rows
+    )
+    return _zip(
+        path,
+        {
+            "trips.txt": "route_id,service_id,trip_id\n" + trips,
+            "calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,"
+            "saturday,sunday,start_date,end_date\n" + calendar,
+            **(
+                {"calendar_dates.txt": "service_id,date,exception_type\n" + dates}
+                if dates
+                else {}
+            ),
+        },
+    )
+
+
+def _pick(path: Path, around: date) -> FeedDates | None:
+    with zipfile.ZipFile(path) as zf:
+        profile = service_profile(zf, around)
+    return pick_days([profile], WEEKDAYS, around).shared
+
+
+def test_a_far_end_date_does_not_make_a_two_trip_week_usual(tmp_path: Path) -> None:
+    """Review 3(a): a 2-trip service running to 2099 (a common placeholder) made
+    2 trips the median weekday, so a 2-trip week counted as full."""
+    feed = _calendar_zip(
+        tmp_path / "a.zip",
+        [("W", 100, "20261102", "20270326"), ("E", 2, "20261102", "20991231")],
+    )
+    assert _pick(feed, anchor(2027, 45.5)) == _week("20270322")
+
+
+def test_a_holiday_is_reduced_beside_a_long_low_service(tmp_path: Path) -> None:
+    """Review 3(b): with the placeholder service present, Wednesday 6 May (21
+    trips against 101) still counts as a holiday, and the pick leaves its week."""
+    feed = _calendar_zip(
+        tmp_path / "b.zip",
+        [
+            ("W", 100, "20260105", "20261231"),
+            ("E", 1, "20260105", "20991231"),
+            ("H", 20, "20260101", "20260101"),
+        ],
+        dates="W,20260506,2\nH,20260506,1\n",
+    )
+    picked = _pick(feed, anchor(2026, 45.5))
+    assert picked is not None and picked.date_range is not None
+    assert not picked.date_range[0] <= "20260506" < picked.date_range[1]
+
+
+def test_a_longer_cut_back_timetable_is_not_the_usual_one(tmp_path: Path) -> None:
+    """Review 3(c), Milan-shaped: 25,000 weekday trips for five weeks, then a
+    cut-back 9,000 for six months. For a study of 2027 (anchor after the feed)
+    the old median made the cut-back usual and picked its last week; the full
+    service is the usual one, so its last full week is picked."""
+    feed = _calendar_zip(
+        tmp_path / "c.zip",
+        [("F", 250, "20260914", "20261019"), ("C", 90, "20261020", "20270430")],
+    )
+    assert _pick(feed, anchor(2027, 45.5)) == _week("20261012")
+
+
+def test_a_calendar_from_year_1_to_9999_is_profiled_fast(tmp_path: Path) -> None:
+    """Review 7: the walk is bounded by the study's horizon, never the row's span."""
+    import time
+
+    feed = _calendar_zip(tmp_path / "y.zip", [("W", 3, "00010101", "99991230")])
+    started = time.monotonic()
+    with zipfile.ZipFile(feed) as zf:
+        profile = service_profile(zf, anchor(2026, 45.5))
+    assert time.monotonic() - started < 0.5
+    assert profile and max(profile) - min(profile) < timedelta(days=5 * 366)
+
+
+def test_a_tie_goes_to_the_week_whose_days_are_nearer(tmp_path: Path) -> None:
+    """Review n: the anchor's own week is reduced; the weeks either side are a
+    Monday-to-Monday tie, and the later one's days are nearer a Friday anchor."""
+    feed = _calendar_zip(
+        tmp_path / "n.zip",
+        [("W", 100, "20260406", "20260626"), ("X", 1, "20260406", "20260626")],
+        dates="".join(f"W,202605{d:02d},2\n" for d in range(4, 9)),
+    )
+    assert _pick(feed, date(2026, 5, 8)) == _week("20260511")
+
+
+def test_a_range_without_its_representative_date_is_refused() -> None:
+    """Review item b: a stated date_range was dropped and the days picked instead."""
+    from ghsci.loaders.builtins._gtfs_days import days_of_entries
+    from ghsci.storage.errors import UnresolvableConfigError
+
+    with pytest.raises(UnresolvableConfigError) as raised:
+        days_of_entries(
+            [{"source_path": "a.zip", "date_range": ["20260914", "20260921"]}], 2026
+        )
+    assert raised.value.context["error_code"] == "gtfs_service_day_invalid"
+
+
+def test_two_copies_of_one_feed_keep_their_own_days() -> None:
+    """Review item j: the copy (dataset_id) is part of a fetched feed's key, so two
+    pinned copies of one feed do not share, or swap, their days."""
+    from ghsci.loaders.builtins._gtfs_days import days_of_entries
+
+    entries = [
+        {
+            "fetch": {
+                "provider": "mobilitydatabase",
+                "feed_id": "mdb-1",
+                "dataset_id": f"mdb-1-{stamp}",
+            },
+            "representative_date": day,
+        }
+        for stamp, day in (("202301010000", "20230503"), ("202401010000", "20240508"))
+    ]
+    own = days_of_entries(entries, 2024)["feed_dates"]
+    assert sorted(d["representative_date"] for d in own.values()) == [
+        "20230503",
+        "20240508",
+    ]
