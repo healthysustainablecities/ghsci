@@ -7,6 +7,7 @@ feed from the catalogue, never from the request.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -596,7 +597,7 @@ def test_a_pinned_timetable_is_read_from_the_copy_that_was_added(
     monkeypatch.setattr(routes, "RangeFile", never)
     sha = "b" * 64
     get_cache("gtfs_check", client.app.state.deployment).set(
-        routes._days_key(sha),
+        routes._days_key(sha, date(2026, 5, 5)),  # Milan's anchor in 2026
         {f"2026-09-{d:02d}": 2 for d in range(14, 19)},
     )
     pid = _milan_with(
