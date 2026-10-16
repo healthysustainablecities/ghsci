@@ -147,6 +147,18 @@ def ingestion_idempotency_key(
         for k, v in params.items()
         if k not in _EXECUTION_ONLY_PARAMS and k not in _SECRET_PARAMS
     }
+    # A GTFS upload is staged under a new random name on every apply; its bytes
+    # are in ``source_content_sha256``, feed by feed in order, so the key takes the
+    # feeds' positions, not their paths (and their own days by position).
+    paths = params_for_key.get("feed_paths")
+    if isinstance(paths, list):
+        position = {path: str(i) for i, path in enumerate(paths)}
+        params_for_key["feed_paths"] = len(paths)
+        if isinstance(params_for_key.get("feed_dates"), dict):
+            params_for_key["feed_dates"] = {
+                position.get(path, path): days
+                for path, days in params_for_key["feed_dates"].items()
+            }
     # A region file is staged the same way, under ``file.path``.
     if isinstance(params_for_key.get("file"), dict):
         params_for_key["file"] = {

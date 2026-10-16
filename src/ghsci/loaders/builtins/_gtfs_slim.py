@@ -99,9 +99,12 @@ def area_slim_zip(
 
 
 def _header(src: zipfile.ZipFile, info: zipfile.ZipInfo) -> list[str]:
+    """A member's field names, stripped: GTFS asks for no spaces around them,
+    some publishers add them, and gtfs-kit (like the canonical validator) strips
+    them, so the cut must too."""
     with src.open(info) as fh:
         first = fh.readline().decode("utf-8-sig").rstrip("\r\n")
-    return next(csv.reader([first]))
+    return [name.strip() for name in next(csv.reader([first]))]
 
 
 def _batches(
