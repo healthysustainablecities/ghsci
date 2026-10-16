@@ -8,6 +8,7 @@ import {
 	displayedValues,
 	layerFilter,
 	layerPaint,
+	manifestHoverLayers,
 	paintLayerIds,
 	hoverNativeMinZoom,
 	resolveDisplayCutoff,
@@ -16,7 +17,7 @@ import {
 	tileSourceUrls,
 	tooltipFor
 } from './layerCatalog';
-import { fieldRow } from '#lib/components/map/tooltip.js';
+import { fieldRow, tooltipTitle } from '#lib/components/map/tooltip.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ThresholdCfg } from '#lib/stores/project/types.js';
@@ -392,5 +393,37 @@ describe('hoverNativeMinZoom', () => {
 		['geojson', 12, null]
 	] as const)('%s with native_min_zoom %s hovers from %s', (transport, nativeMinZoom, expected) => {
 		expect(hoverNativeMinZoom({ transport, native_min_zoom: nativeMinZoom })).toBe(expected);
+	});
+});
+
+describe('manifestHoverLayers', () => {
+	const shown = (layer: LayerManifestEntry, visible = true) => ({ ...layer, visible });
+
+	it("registers every painted layer id of a visible layer, and none of a hidden one's", () => {
+		const ids = manifestHoverLayers([
+			shown(manifestLayer('open_space')),
+			shown(manifestLayer('region'), false)
+		]).map(([id]) => id);
+		expect(ids).toEqual(['open_space:fill', 'open_space:outline']);
+	});
+
+	it('titles a tooltip by its descriptor, else by the catalog name; highlight-only has none', () => {
+		const [[, poi]] = manifestHoverLayers([
+			shown({ ...manifestLayer('poi'), render_as: 'circle' })
+		]);
+		expect(tooltipTitle(poi.tooltip!, { name: 'Café' })).toBe('Café');
+		const [[, grid]] = manifestHoverLayers([shown(manifestLayer('grid_cell', 'population_total'))]);
+		expect(tooltipTitle(grid.tooltip!, {})).toBe('Population');
+		const [[, network]] = manifestHoverLayers([
+			shown({ ...manifestLayer('network'), render_as: 'line' })
+		]);
+		expect(network.tooltip).toBeUndefined();
+	});
+
+	it('marks overview blocks only on a layer drawn from tiles', () => {
+		const tiled = { ...manifestLayer('grid_cell'), transport: 'mvt' as const, native_min_zoom: 12 };
+		expect(manifestHoverLayers([shown(tiled)])[0][1].nativeMinZoom).toBe(12);
+		const drawn = { ...tiled, transport: 'geojson' as const };
+		expect(manifestHoverLayers([shown(drawn)])[0][1].nativeMinZoom).toBeNull();
 	});
 });

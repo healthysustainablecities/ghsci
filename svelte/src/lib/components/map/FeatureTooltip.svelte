@@ -9,18 +9,15 @@
 	let {
 		descriptor,
 		properties,
-		fallbackTitle = '',
 		aggregate = false
 	}: {
 		descriptor: TooltipDescriptor;
 		properties: FeatureProps;
-		/** Heading used when the descriptor has no `title` (typically the layer name). */
-		fallbackTitle?: string;
 		/** The feature is an overview block, so its values are averages: say so. */
 		aggregate?: boolean;
 	} = $props();
 
-	const title = $derived(tooltipTitle(descriptor, properties, fallbackTitle));
+	const title = $derived(tooltipTitle(descriptor, properties));
 	const rows = $derived(tooltipRows(descriptor, properties));
 </script>
 

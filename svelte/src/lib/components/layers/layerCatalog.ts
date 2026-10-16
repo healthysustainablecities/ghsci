@@ -25,7 +25,8 @@ import type {
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 import type { FilterSpecification } from 'maplibre-gl';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
-import { fmt, type TooltipDescriptor } from '#lib/components/map/tooltip.js';
+import { fmt, tooltipTitle, type TooltipDescriptor } from '#lib/components/map/tooltip.js';
+import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 
 /** The resolved display cutoff for a choropleth layer: show cells whose value is
  *  `> min` (inclusive=false) or `>= min` (inclusive=true). Produced by
@@ -394,13 +395,36 @@ export function sourceZoomRange(layer: LayerManifestEntry): {
 	return { minzoom: layer.minzoom ?? undefined, maxzoom: layer.maxzoom ?? undefined };
 }
 
-/** Where per-feature hover starts on an input layer. The manifest's `native_min_zoom`
- *  describes the layer's TILES, which below it carry overview blocks; a layer drawn
- *  from GeoJSON shows native features at every zoom, so it hovers at every zoom. */
+/** Below which zoom a hover on an input layer meets an overview block. The
+ *  manifest's `native_min_zoom` describes the layer's TILES; a layer drawn from
+ *  GeoJSON shows native features at every zoom, so it never does. */
 export function hoverNativeMinZoom(
 	layer: Pick<LayerManifestEntry, 'transport' | 'native_min_zoom'>
 ): number | null {
 	return layer.transport === 'mvt' ? (layer.native_min_zoom ?? null) : null;
+}
+
+/** The hover registrations (`MapHover`) for the visible manifest layers, by MapLibre
+ *  layer id. A layer with a tooltip is titled by its descriptor or, failing that, its
+ *  catalog name; one without highlights only. */
+export function manifestHoverLayers(
+	layers: readonly (LayerManifestEntry & { visible: boolean })[]
+): [string, HoverLayer][] {
+	return layers
+		.filter((layer) => layer.visible)
+		.flatMap((layer) => {
+			const descriptor = tooltipFor(layer);
+			const name = CATALOG_BY_SLUG[layer.type_slug]?.name ?? '';
+			const registration: HoverLayer = {
+				nativeMinZoom: hoverNativeMinZoom(layer),
+				tooltip: descriptor
+					? { ...descriptor, title: (p) => tooltipTitle(descriptor, p) || name }
+					: undefined
+			};
+			return paintLayerIds(layer.type_slug, layer.render_as as RenderKind).map(
+				(id): [string, HoverLayer] => [id, registration]
+			);
+		});
 }
 
 /** The deterministic MapLibre layer id(s) a layer renders as, by render kind. The

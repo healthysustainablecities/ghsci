@@ -8,22 +8,15 @@
 	import type * as GeoJSON from 'geojson';
 	import type { Map as MlMap, FillLayerSpecification, LineLayerSpecification } from 'maplibre-gl';
 	import { untrack } from 'svelte';
-	import { VectorTileSource, FillLayer, LineLayer, FeatureState, Popup } from 'svelte-maplibre-gl';
+	import { VectorTileSource, FillLayer, LineLayer } from 'svelte-maplibre-gl';
 	import BaseMap from '#lib/components/map/BaseMap.svelte';
 	import type { MapBbox } from '#lib/components/map/mapCamera.js';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
+	import { choroplethFillPaint, hoverValue } from '#lib/components/layers/paint.js';
 	import {
-		choroplethFillPaint,
-		hoverValue,
-		type RenderKind
-	} from '#lib/components/layers/paint.js';
-	import {
-		CATALOG_BY_SLUG,
-		hoverNativeMinZoom,
-		paintLayerIds,
+		manifestHoverLayers,
 		sourceZoomRange,
-		resolveLayerStyle,
-		tooltipFor
+		resolveLayerStyle
 	} from '#lib/components/layers/layerCatalog.js';
 	import { ensurePmtilesProtocol } from '#lib/components/layers/pmtilesProtocol.js';
 	import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
@@ -31,12 +24,12 @@
 	import { whenSourceReady } from './sourceSwap';
 	import { browser } from '$app/env';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
-	import { formatNumber } from '#lib/utils.js';
+	import { formatHeadline } from '#lib/utils.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
-	import FeatureTooltip from '#lib/components/map/FeatureTooltip.svelte';
+	import MapHover from '#lib/components/map/MapHover.svelte';
 	import ManifestLayers from '#lib/components/layers/ManifestLayers.svelte';
 	import type { LayerManifestEntry } from '#lib/api/layers.js';
-	import { createFeatureHover, type HoverLayer } from '#lib/components/map/featureHover.svelte.js';
+	import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 	import type { TooltipDescriptor } from '#lib/components/map/tooltip.js';
 
 	let {
@@ -308,21 +301,17 @@
 				key: ATTR,
 				label: 'Value',
 				format: (value) => {
-					const n = Number(value);
-					const formatted = formatNumber(n, {
-						maximumFractionDigits: Math.abs(n) < 10 ? 2 : 0
-					});
+					const formatted = formatHeadline(Number(value), metricUnit);
 					return metricUnit ? `${formatted} ${metricUnit}` : formatted;
 				}
 			}
 		]
 	});
 
-	// The map's ONE hover controller: the visible result cells, then the visible
-	// input layers under them. Hits come topmost first, so a result cell wins, and
-	// one with nothing painted is a miss that lets the input layer below answer. A
-	// hidden surface leaves the set, which drops its hover; the staging source is
-	// never in it.
+	// The map's hover set: the visible result cells, then the visible input layers
+	// under them. Hits come topmost first, so a result cell wins, and one with
+	// nothing painted is a miss that lets the input layer below answer. A hidden
+	// surface leaves the set; the staging source is never in it.
 	const RESULT_FILL = $derived(`${slotId(active)}:fill`);
 	const hoverLayers = $derived.by(() => {
 		const entries: [string, HoverLayer][] = [];
@@ -331,7 +320,7 @@
 			entries.push([
 				RESULT_FILL,
 				{
-					slug: grain,
+					tooltip: tooltipDescriptor,
 					nativeMinZoom: grainLayer?.native_min_zoom,
 					resolve: (feature) => {
 						const value = hoverValue(feature, painted.attribute, {
@@ -342,23 +331,7 @@
 				}
 			]);
 		}
-		for (const layer of manifestLayers) {
-			if (!layer.visible) continue;
-			for (const id of paintLayerIds(layer.type_slug, layer.render_as as RenderKind)) {
-				entries.push([id, { slug: layer.type_slug, nativeMinZoom: hoverNativeMinZoom(layer) }]);
-			}
-		}
-		return new Map(entries);
-	});
-	const hover = createFeatureHover(() => map, { layers: () => hoverLayers });
-	const hoverTooltip = $derived.by(() => {
-		const hovered = hover.current;
-		if (!hovered) return null;
-		if (hovered.layerId === RESULT_FILL)
-			return { descriptor: tooltipDescriptor, title: metricLabel };
-		const layer = manifestLayers.find((entry) => entry.type_slug === hovered.slug);
-		const descriptor = layer ? tooltipFor(layer) : null;
-		return descriptor && { descriptor, title: CATALOG_BY_SLUG[hovered.slug]?.name ?? '' };
+		return new Map([...entries, ...manifestHoverLayers(manifestLayers)]);
 	});
 </script>
 
@@ -436,37 +409,5 @@
 		/>
 	{/if}
 
-	{#if hover.current}
-		{@const hovered = hover.current}
-		<!-- Highlight the hovered feature via feature-state, keyed so the prior one
-			 clears on change. Only features with a stable id can be highlighted. -->
-		{#if hovered.id != null}
-			{#key `${hovered.source}:${hovered.id}`}
-				<FeatureState
-					source={hovered.source}
-					sourceLayer={hovered.sourceLayer}
-					id={hovered.id}
-					state={{ hover: true }}
-				/>
-			{/key}
-		{/if}
-		<!-- A tooltip for the result surface and for input layers that declare one;
-			 the rest highlight only. -->
-		{#if hoverTooltip}
-			<Popup
-				lnglat={hovered.lngLat}
-				closeButton={false}
-				closeOnClick={false}
-				offset={12}
-				class="ghsci-tooltip-popup"
-			>
-				<FeatureTooltip
-					descriptor={hoverTooltip.descriptor}
-					properties={hovered.properties}
-					fallbackTitle={hoverTooltip.title}
-					aggregate={hovered.aggregate}
-				/>
-			</Popup>
-		{/if}
-	{/if}
+	<MapHover layers={hoverLayers} />
 </BaseMap>

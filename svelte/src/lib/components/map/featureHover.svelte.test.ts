@@ -11,9 +11,9 @@ const valueOf = (f: QueriedFeature) => {
 	return typeof v === 'number' ? { v } : null;
 };
 const LAYERS = new Map<string, HoverLayer>([
-	[RESULT, { slug: 'grid_cell', nativeMinZoom: 12, resolve: valueOf }],
-	['grid_cell:fill', { slug: 'grid_cell', nativeMinZoom: 12 }],
-	['region:line', { slug: 'region' }]
+	[RESULT, { nativeMinZoom: 12, resolve: valueOf }],
+	['grid_cell:fill', { nativeMinZoom: 12 }],
+	['region:line', {}]
 ]);
 const hit = (layer: string, id: string, extra: Partial<QueriedFeature> = {}): QueriedFeature => ({
 	layer: { id: layer },
@@ -36,7 +36,7 @@ describe('pickTopmost', () => {
 		);
 		expect(picked).toMatchObject({
 			layerId: RESULT,
-			slug: 'grid_cell',
+			layer: LAYERS.get(RESULT),
 			properties: { v: 7 },
 			aggregate: false
 		});
@@ -124,10 +124,7 @@ describe('createFeatureHover', () => {
 		await expect.element(hovered).toHaveTextContent(`${RESULT} {"v":7}`);
 
 		// Another metric painted on the same tiles: the value follows once it is drawn.
-		layers = new Map(LAYERS).set(RESULT, {
-			slug: 'grid_cell',
-			resolve: (f) => ({ v: f.properties?.w })
-		});
+		layers = new Map(LAYERS).set(RESULT, { resolve: (f) => ({ v: f.properties?.w }) });
 		handlers.idle({});
 		await expect.element(hovered).toHaveTextContent(`${RESULT} {"v":3}`);
 
