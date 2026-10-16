@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get } }));
 import {
+	bandProblem,
+	bandTime,
 	copyForYear,
 	coversYear,
 	daysUntil,
@@ -14,6 +16,7 @@ import {
 	outsideService,
 	sameNetworks,
 	weekOf,
+	windowDays,
 	type Candidate,
 	type Dataset,
 	type QuickCheck
@@ -99,6 +102,20 @@ describe('dates', () => {
 	it('reads a GTFS date as a local calendar day', () => {
 		const d = gtfsDate('20261019');
 		expect([d.getFullYear(), d.getMonth(), d.getDate()]).toEqual([2026, 9, 19]);
+	});
+
+	it('reads a band as the backend does: HH:MM:SS, the end after the start', () => {
+		expect(bandTime('7:30:00')).toBe('07:30:00');
+		expect(bandTime('25:00:00')).toBe('25:00:00');
+		expect(bandTime('7:00')).toBeNull();
+		expect(bandTime('07:60:00')).toBeNull();
+		expect(bandProblem('07:00:00', '10:00:00')).toBeNull();
+		expect(bandProblem('22:00:00', '30:00:00')).toBeNull();
+		expect(bandProblem('22:00:00', '06:00:00')).toBe('order');
+		expect(bandProblem('07:00:00', '07:00:00')).toBe('order');
+		expect(bandProblem('7h', '10:00:00')).toBe('time');
+		expect(windowDays('saturday_daytime')).toEqual(['saturday']);
+		expect(windowDays({ start: '07:00:00', end: '10:00:00' })).toHaveLength(5);
 	});
 
 	it('says when a measured week runs past its timetable', () => {

@@ -12,7 +12,10 @@ tester.run('no-raw-text', noRawText, {
 		{ code: '<span>·</span><span>—</span><span>%</span><span>3</span><span>×</span>' },
 		{ code: '<button aria-label={m.close()}>×</button>' },
 		{ code: '<div class="text-sm" data-testid="city-summary"></div>' },
-		{ code: '<script>const label = "not template text";</script><p>{label}</p>' }
+		{ code: '<script>const label = "not template text";</script><p>{label}</p>' },
+		{
+			code: '<style>/* Not shown: the popup must not eat pointer events. */ p { color: red; }</style>'
+		}
 	],
 	invalid: [
 		{ code: '<p>City summary</p>', errors: [{ messageId: 'raw' }] },

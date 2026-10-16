@@ -10,6 +10,18 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Legacy GHSCI 4.16's method no longer refuses a large study area. It used to stop at
+  "This area is too large for legacy GHSCI 4.16's method" above 1.5 million street
+  network nodes; Greater London (2.7 million) now builds its street network that way in
+  about 5 minutes and 12 GiB, half of what one run may use. A run that needs more memory
+  than the deployment allows is stopped by the same limit as every other step. Every
+  project's data preparation reruns once after this deploy, since the loaders' code
+  changed.
+
+- Public transport (GTFS) inputs: a custom window bound is read as GTFS `HH:MM:SS` (a one-digit hour such as `7:00:00` is padded; under `legacy_v4_16` such a window used to give every stop a null headway, and now gives its real one), and malformed bounds are refused. Header names with spaces around them no longer stop a run. The same timetable added twice is read once. Days that cannot be meant (a range without its representative date, a representative date outside its range, a range over a year) are refused instead of being changed silently. Two pinned copies of one feed keep their own days. A project with an uploaded timetable no longer recomputes its transit layer on every apply.
+- Settings › Public transport lists only timetables that serve the study area: a timetable appears once its check finds stops inside the area, not because the catalogue's box for it grazes the area. Timetables that can't be checked before they are added fold into one line, those with no stops in the area are left out, and those the catalogue gives no location (Melbourne's PTV) are found by search. Feeds served from a CDN can now be checked.
+- Public transport (GTFS) fetches are tighter: every zip is checked for its compression ratio as a whole, the row checks included; a cancelled or stalled catalogue download stops within its read time; addresses that hide a private IPv4 inside IPv6 are refused; secrets named after their service (`transitland_api_key`, `GHSCI_GTFS__…`) are redacted from stored diagnostics; and a project's settings can no longer force a refetch of the copy other projects share. If a Transitland key was ever configured, rotate it.
+- Public transport (GTFS): the days ghsci picks are judged against the usual service near the study year, from the days that run: a small service listed to 2099, or a cut-back timetable longer than the full one, no longer makes a few-trip week count as a full one (all methodologies, projects that state no days). A calendar row to 2099, or a crafted one to year 9999, is read only around the study year, and of two weeks as near, the one whose days come nearer is picked.
 - The results map paints every indicator on the grid as soon as it is published, at every zoom: an indicator its tile
   archive does not carry (computed mid-run, after a failed tile build, past the 24-indicator archive cap, or from an
   older archive after a rerun) is drawn from tiles made on request, with exactly the archive's values. "Not on the map
@@ -44,6 +56,8 @@ Add the line on the day the build ships, not later.
   - Under `v1`, a stop counts as covered on a day only when it has a departure inside the hours measured, not any departure that day: a stop served every weekday at midday but in the morning peak only on Mondays is no longer frequent.
   - A requested day past a timetable's calendar is left out of its coverage share instead of counted as a day without service, so a timetable that ends mid-week no longer drops its stops under `v1` (methodology decision).
   - Stops that every trip passes with blank times (GTFS allows them between timepoints) are counted and said; `v1` interpolates their times, as gtfs-kit and ArcGIS do, unless the project chooses otherwise (methodology decision; every `v1` GTFS project runs its transit layer once more).
+  - Under the legacy methodology, a stop served only by a frequency-based trip (`frequencies.txt`, how many metros and BRT lines are written) is no longer dropped when the trip's template times fall outside the hours measured; its trip count is the frequency's departures, and its coverage the share of the days the trip runs.
+  - Hours that cannot be measured (not HH:MM:SS, or ending before they start) are said next to the field and not saved; days set that new hours do not measure go back to being picked; a single day the hours do not measure cannot be chosen. The server names such days or hours (`gtfs_service_day_invalid`) instead of calling the timetable unreadable, and the page shows why.
   - Results do not move for any project that states its days. Under `legacy_v0` and `v1`, stops served by frequency-based trips (`frequencies.txt`) now get their headway.
   - Transit stop ids change once, since a feed is now named by its content. Every GTFS project's data preparation runs once more after this deploy.
 

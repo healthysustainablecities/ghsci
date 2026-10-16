@@ -128,6 +128,8 @@
 	"error.gtfs_link_refused.detail": "draft",
 	"error.gtfs_checked_on_add.title": "draft",
 	"error.gtfs_checked_on_add.detail": "draft",
+	"error.gtfs_service_day_invalid.title": "draft",
+	"error.gtfs_service_day_invalid.detail": "draft",
 	"error.region_resolution_failed.title": "draft",
 	"error.geocoder_unavailable.title": "draft",
 	"error.upload_rejected.title": "draft",

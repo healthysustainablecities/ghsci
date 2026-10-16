@@ -25,17 +25,13 @@ describe('getPath', () => {
 });
 
 describe('fmt', () => {
-	it('formats minutes / area / int', () => {
+	it('formats minutes and hectares', () => {
 		expect(fmt.minutes(7.6)).toBe('8 min');
-		expect(fmt.km2(1.234)).toBe('1.2 km²');
-		expect(fmt.int(12345)).toBe((12345).toLocaleString());
+		expect(fmt.ha(1.234)).toBe('1.2 ha');
 	});
 	it('count rounds a (possibly fractional) value with locale grouping', () => {
 		expect(fmt.count(12345.6)).toBe((12346).toLocaleString());
 		expect(fmt.count(999)).toBe((999).toLocaleString());
-	});
-	it('formats lists', () => {
-		expect(fmt.list(['bus', 'rail'])).toBe('bus, rail');
 	});
 	it('maps coded values, passing unknown codes through', () => {
 		const m = fmt.map({ OA: 'Public', RA: 'Restricted' });
@@ -80,7 +76,7 @@ describe('fieldRow / tooltipRows', () => {
 	it('drops empty values (null / "" / [])', () => {
 		expect(fieldRow({ key: 'name', label: 'Name' }, { name: null })).toBeNull();
 		expect(fieldRow({ key: 'name', label: 'Name' }, {})).toBeNull();
-		expect(fieldRow({ key: 'modes', label: 'Modes', format: fmt.list }, { modes: [] })).toBeNull();
+		expect(fieldRow({ key: 'modes', label: 'Modes' }, { modes: [] })).toBeNull();
 	});
 	it('shows a placeholder for an empty value instead of dropping the row', () => {
 		const f = { key: 'pop', label: 'Population', format: fmt.count, placeholder: 'No data' };
@@ -104,18 +100,16 @@ describe('fieldRow / tooltipRows', () => {
 
 describe('tooltipTitle', () => {
 	it('uses a string title', () => {
-		expect(tooltipTitle({ title: 'Study region', fields: [] }, {}, 'fallback')).toBe(
-			'Study region'
-		);
+		expect(tooltipTitle({ title: 'Study region', fields: [] }, {})).toBe('Study region');
 	});
 	it('uses a function title', () => {
 		expect(
-			tooltipTitle({ title: (p) => (p.name as string) ?? 'X', fields: [] }, { name: 'Café' }, 'fb')
+			tooltipTitle({ title: (p) => (p.name as string) ?? 'X', fields: [] }, { name: 'Café' })
 		).toBe('Café');
 	});
-	it('falls back when the title is missing or blank', () => {
-		expect(tooltipTitle({ fields: [] }, {}, 'Open space')).toBe('Open space');
-		expect(tooltipTitle({ title: '  ', fields: [] }, {}, 'fb')).toBe('fb');
-		expect(tooltipTitle({ title: () => '', fields: [] }, {}, 'fb')).toBe('fb');
+	it('is empty when the title is missing or blank', () => {
+		expect(tooltipTitle({ fields: [] }, {})).toBe('');
+		expect(tooltipTitle({ title: '  ', fields: [] }, {})).toBe('');
+		expect(tooltipTitle({ title: () => '', fields: [] }, {})).toBe('');
 	});
 });

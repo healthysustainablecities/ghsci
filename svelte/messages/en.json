@@ -214,7 +214,10 @@
 	"gtfs_copy_of": "Copy of {date} from Mobility Database",
 	"gtfs_day": "Day",
 	"gtfs_day_and_hours": "Day and hours",
+	"gtfs_day_not_measured": "{day} is not one of the days these hours measure.",
 	"gtfs_days_automatic": "Pick from the timetables",
+	"gtfs_days_failed": "The days could not be worked out.",
+	"gtfs_days_invalid": "Its days or hours cannot be used: change them below.",
 	"gtfs_days_label": "Days",
 	"gtfs_days_outside_service": "It runs {span}: the days measured outside that are left out.",
 	"gtfs_days_per_feed": "Each timetable is measured in its own week: they share no full week.",
@@ -296,6 +299,17 @@
 	],
 	"gtfs_timetables": "Timetables",
 	"gtfs_try_again": "Try again",
+	"gtfs_unchecked_group": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} more timetable crosses your area but can't be checked until added",
+				"countPlural=other": "{count} more timetables cross your area but can't be checked until added"
+			}
+		}
+	],
+	"gtfs_unchecked_timetables": "Timetables checked when added",
 	"gtfs_untimed_stops": [
 		{
 			"declarations": ["input count", "input shown", "local countPlural = count: plural"],
@@ -313,20 +327,13 @@
 	"gtfs_use_year_copy": "Use the {year} copy",
 	"gtfs_week_of": "A day in the week",
 	"gtfs_weekdays": "Weekdays",
-	"gtfs_wide_group": [
-		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
-			"match": {
-				"countPlural=one": "{count} national or international timetable also crosses your area",
-				"countPlural=other": "{count} national and international timetables also cross your area"
-			}
-		}
-	],
+	"gtfs_wide_none": "None of them has stops in your area.",
 	"gtfs_wide_timetables": "National and international timetables",
+	"gtfs_window_bad_time": "Write each time as HH:MM:SS, such as 07:30:00.",
 	"gtfs_window_band_hint": "{format}. Past midnight, keep counting: {from} to {to}.",
 	"gtfs_window_custom": "Custom…",
 	"gtfs_window_end": "Window end",
+	"gtfs_window_end_before_start": "The end must be after the start. Past midnight, write 25:00:00 for 01:00.",
 	"gtfs_window_saturday_daytime": "Saturday daytime (09:00–18:00)",
 	"gtfs_window_start": "Window start",
 	"gtfs_window_sunday_daytime": "Sunday daytime (09:00–18:00)",
@@ -473,10 +480,12 @@
 	"maintenance_this_project": "this project",
 	"map_behavior_description": "Controls that affect how map geometry responds while you pan and zoom.",
 	"map_behavior_title": "Map behavior",
+	"map_loading": "Loading map…",
 	"map_not_yet": "Not on the map yet · it appears after the next update",
 	"map_reset_all": "Reset all",
 	"map_reset_description": "Restore palette, classification, layer colors, symbol sizes and opacity to defaults.",
 	"map_reset_title": "Reset map preferences",
+	"map_tooltip_area_average": "Average of the cells in this area",
 	"network_clip": "Keep points inside grid cells",
 	"network_clip_hint": "Drops points outside every population grid cell.",
 	"network_connection_threshold": "Connection threshold (nodes)",
@@ -772,6 +781,7 @@
 	"settings_threshold_keep": "Keep",
 	"settings_unit_people": "people",
 	"skip_to_main": "Skip to main content",
+	"spinner_loading": "Loading",
 	"step_general": "Project basics",
 	"step_general_desc": "Name, country, and target year.",
 	"step_osm": "OpenStreetMap source",

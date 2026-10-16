@@ -96,9 +96,9 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         default_visible=True,
         # NOTE: tiled grid_cell serves native cells from PYRAMID_NATIVE_Z (z12)
         # up and ~4-px aggregate blocks below (see FeaturePolicy in
-        # ghsci/spatial/pmtiles.py). Every block carries a real member cell's
-        # `id`, so the feature-state value join, hover, and this choropleth
-        # keep resolving at every zoom — no `minzoom` floor is needed and the
+        # ghsci/spatial/pmtiles.py). Every block carries its own average of each
+        # attribute under a member cell's `id`, so this choropleth and hover
+        # resolve at every zoom — no `minzoom` floor is needed and the
         # all-layers-visible rule above stands
         # (`test_all_layers_are_visible_at_every_zoom_by_default` pins it).
         # Grid cells carry the vectorised population raster as a per-cell

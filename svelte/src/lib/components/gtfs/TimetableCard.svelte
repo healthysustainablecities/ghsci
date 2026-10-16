@@ -218,7 +218,9 @@
 					? m.gtfs_download_changed()
 					: problem === 'gtfs_link_refused'
 						? m.gtfs_link_refused()
-						: m.gtfs_download_failed()}
+						: problem === 'gtfs_service_day_invalid'
+							? m.gtfs_days_invalid()
+							: m.gtfs_download_failed()}
 			</p>
 		{:else if stage === 'downloading'}
 			<Progress

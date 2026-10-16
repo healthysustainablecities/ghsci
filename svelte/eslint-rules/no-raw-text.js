@@ -44,6 +44,8 @@ export default {
 			});
 		return {
 			SvelteText(node) {
+				// A <style> block's CSS (comments included) is text to the parser, not copy.
+				if (node.parent?.type === 'SvelteStyleElement') return;
 				if (hasWord(node.value)) report(node, node.value);
 			},
 			SvelteAttribute(node) {

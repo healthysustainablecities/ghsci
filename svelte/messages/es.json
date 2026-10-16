@@ -192,7 +192,10 @@
 	"gtfs_copy_of": "Copia del {date} de Mobility Database",
 	"gtfs_day": "Día",
 	"gtfs_day_and_hours": "Día y horas",
+	"gtfs_day_not_measured": "{day} no es uno de los días que miden estas horas.",
 	"gtfs_days_automatic": "Elegir a partir de los horarios",
+	"gtfs_days_failed": "No se pudieron calcular los días.",
+	"gtfs_days_invalid": "Sus días u horas no se pueden usar: cámbielos abajo.",
 	"gtfs_days_label": "Días",
 	"gtfs_days_outside_service": "Circula {span}: los días medidos fuera de ese periodo quedan fuera.",
 	"gtfs_days_per_feed": "Cada horario se mide en su propia semana: no comparten ninguna semana completa.",
@@ -274,6 +277,17 @@
 	],
 	"gtfs_timetables": "Horarios",
 	"gtfs_try_again": "Reintentar",
+	"gtfs_unchecked_group": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} horario más cruza tu área, pero no se puede comprobar hasta añadirlo",
+				"countPlural=other": "{count} horarios más cruzan tu área, pero no se pueden comprobar hasta añadirlos"
+			}
+		}
+	],
+	"gtfs_unchecked_timetables": "Horarios que se comprueban al añadirlos",
 	"gtfs_untimed_stops": [
 		{
 			"declarations": ["input count", "input shown", "local countPlural = count: plural"],
@@ -291,20 +305,13 @@
 	"gtfs_use_year_copy": "Usar la copia de {year}",
 	"gtfs_week_of": "Un día de la semana",
 	"gtfs_weekdays": "Entre semana",
-	"gtfs_wide_group": [
-		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
-			"match": {
-				"countPlural=one": "{count} horario nacional o internacional también cruza tu área",
-				"countPlural=other": "{count} horarios nacionales e internacionales también cruzan tu área"
-			}
-		}
-	],
+	"gtfs_wide_none": "Ninguno tiene paradas en tu área.",
 	"gtfs_wide_timetables": "Horarios nacionales e internacionales",
+	"gtfs_window_bad_time": "Escriba cada hora como HH:MM:SS, por ejemplo 07:30:00.",
 	"gtfs_window_band_hint": "{format}. Pasada la medianoche, sigue contando: de {from} a {to}.",
 	"gtfs_window_custom": "Personalizado…",
 	"gtfs_window_end": "Fin de la franja",
+	"gtfs_window_end_before_start": "El final debe ser posterior al inicio. Pasada la medianoche, escriba 25:00:00 para la 01:00.",
 	"gtfs_window_saturday_daytime": "Sábado durante el día (09:00–18:00)",
 	"gtfs_window_start": "Inicio de la franja",
 	"gtfs_window_sunday_daytime": "Domingo durante el día (09:00–18:00)",
@@ -446,10 +453,12 @@
 	"maintenance_this_project": "este proyecto",
 	"map_behavior_description": "Controles de cómo responde la geometría del mapa cuando lo desplazas o haces zoom.",
 	"map_behavior_title": "Comportamiento del mapa",
+	"map_loading": "Cargando el mapa…",
 	"map_not_yet": "Aún no está en el mapa · aparecerá tras la próxima actualización",
 	"map_reset_all": "Restablecer todo",
 	"map_reset_description": "Devuelve la paleta, la clasificación, los colores de las capas, el tamaño de los símbolos y la opacidad a sus valores predeterminados.",
 	"map_reset_title": "Restablecer las preferencias de mapa",
+	"map_tooltip_area_average": "Media de las celdas de esta zona",
 	"network_clip": "Conservar los puntos dentro de las celdas",
 	"network_clip_hint": "Descarta los puntos que quedan fuera de todas las celdas de población.",
 	"network_connection_threshold": "Umbral de conexión (nodos)",
@@ -740,6 +749,7 @@
 	"settings_threshold_drop": "Descartar",
 	"settings_threshold_keep": "Conservar",
 	"settings_unit_people": "personas",
+	"spinner_loading": "Cargando",
 	"step_general": "Datos básicos del proyecto",
 	"step_general_desc": "Nombre, país y año de referencia.",
 	"step_osm": "Fuente de OpenStreetMap",

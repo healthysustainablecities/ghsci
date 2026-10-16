@@ -384,6 +384,37 @@ def test_gtfs_fetch_entry_wires_fetch_feeds(
     assert "GtfsLoader" in [c.__name__ for c in args.loader_classes]
 
 
+def test_one_catalogue_feed_added_twice_is_fetched_once(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """Review item 11: the same feed (provider, id, copy) listed twice is one fetch;
+    another copy of it is another fetch."""
+    other_copy = _fetch_gtfs_source().model_copy(
+        update={
+            "params": {
+                **_fetch_gtfs_source().params,
+                "fetch": {
+                    "provider": "mobilitydatabase",
+                    "feed_id": "tfl",
+                    "dataset_id": "tfl-202401010000",
+                },
+            }
+        }
+    )
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=_uploaded_pop(),
+        gtfs=[_fetch_gtfs_source(), _fetch_gtfs_source(), other_copy],
+    )
+    fetched = resolve_apply_args(
+        cfg, project_backend, gtfs_cache_dir=tmp_path
+    ).params_by_role["gtfs"]["fetch_feeds"]
+    assert [(f["feed_id"], f.get("dataset_id")) for f in fetched] == [
+        ("tfl", None),
+        ("tfl", "tfl-202401010000"),
+    ]
+
+
 @pytest.mark.parametrize(
     ("provider", "expected"), [("mobilitydatabase", None), ("transitland", "k")]
 )

@@ -316,11 +316,11 @@ export function configSchemaQuery() {
 /** The catalogue's timetables for the project's study area, ranked; no feed is
  *  downloaded. Keeps the previous list while a search is typed. */
 export function gtfsCandidatesQuery(
-	input: () => { projectId: string; region: unknown; q: string }
+	input: () => { projectId: string; region: unknown; q: string; enabled: boolean }
 ) {
 	return createQuery(() => ({
 		queryKey: queryKeys.gtfsCandidates(input().projectId, input().region, input().q),
-		enabled: browser && !!input().projectId,
+		enabled: browser && !!input().projectId && input().enabled,
 		staleTime: 5 * 60_000,
 		placeholderData: keepPreviousData,
 		retry: false,
