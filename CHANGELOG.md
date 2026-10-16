@@ -54,6 +54,7 @@ Add the line on the day the build ships, not later.
   - Under `v1`, a stop counts as covered on a day only when it has a departure inside the hours measured, not any departure that day: a stop served every weekday at midday but in the morning peak only on Mondays is no longer frequent.
   - A requested day past a timetable's calendar is left out of its coverage share instead of counted as a day without service, so a timetable that ends mid-week no longer drops its stops under `v1` (methodology decision).
   - Stops that every trip passes with blank times (GTFS allows them between timepoints) are counted and said; `v1` interpolates their times, as gtfs-kit and ArcGIS do, unless the project chooses otherwise (methodology decision; every `v1` GTFS project runs its transit layer once more).
+  - Under the legacy methodology, a stop served only by a frequency-based trip (`frequencies.txt`, how many metros and BRT lines are written) is no longer dropped when the trip's template times fall outside the hours measured; its trip count is the frequency's departures, and its coverage the share of the days the trip runs.
   - Results do not move for any project that states its days. Under `legacy_v0` and `v1`, stops served by frequency-based trips (`frequencies.txt`) now get their headway.
   - Transit stop ids change once, since a feed is now named by its content. Every GTFS project's data preparation runs once more after this deploy.
 
