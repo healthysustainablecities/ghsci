@@ -390,6 +390,13 @@ def rank_candidates(
     return [c for c, wide in picked if not wide], [c for c, wide in picked if wide]
 
 
+def fetch_key(spec: GtfsFetchSpec) -> str:
+    """A fetched feed's name until it is downloaded (``feed_dates`` keys): its
+    provider, id and, when pinned, its copy, so two copies of one feed differ."""
+    copy = f":{spec.dataset_id}" if spec.dataset_id else ""
+    return f"fetch:{spec.provider}:{spec.feed_id}{copy}"
+
+
 def _broken(box: Bbox) -> bool:
     """A box no real network has: impossible coordinates, or stretched to (0, 0)
     by a stray stop across more than 5 degrees."""

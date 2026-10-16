@@ -65,3 +65,50 @@ def test_the_product_the_request_resolved_to_still_re_keys() -> None:
 
 def test_a_param_that_is_not_plumbing_still_re_keys() -> None:
     assert _key() != _key(active_grid_name="g1_mollweide_500m")
+
+
+def _gtfs_key(
+    feed_paths: list[str], feed_dates: dict[str, Any] | None = None, **params: Any
+) -> str:
+    return ingestion_idempotency_key(
+        project_id=_PROJECT,
+        source_id=_SOURCE,
+        spec=_SPEC,
+        params={
+            "feed_paths": feed_paths,
+            **({"feed_dates": feed_dates} if feed_dates else {}),
+            "representative_date": "20260914",
+            **params,
+        },
+        upstream_ingestion_run_ids=["r1"],
+        source_content_sha256="the bytes, in order",
+    )
+
+
+def test_a_restaged_upload_keeps_its_key() -> None:
+    """Review item a: an upload is staged under a new random name on every apply;
+    its bytes are in source_content_sha256, so its path must not re-key the run."""
+    days = {"representative_date": "20260915"}
+    assert _gtfs_key(
+        ["/up/staged_a1.zip", "/c/f.zip"], {"/c/f.zip": days}
+    ) == _gtfs_key(["/up/staged_b2.zip", "/c/f.zip"], {"/c/f.zip": days})
+
+
+def test_what_changes_the_result_still_changes_the_key() -> None:
+    base = _gtfs_key(
+        ["/a.zip", "/b.zip"], {"/b.zip": {"representative_date": "20260915"}}
+    )
+    assert base != _gtfs_key(
+        ["/a.zip", "/b.zip"], {"/a.zip": {"representative_date": "20260915"}}
+    )
+    assert base != _gtfs_key(
+        ["/a.zip", "/b.zip"], {"/b.zip": {"representative_date": "20260916"}}
+    )
+    assert base != _gtfs_key(
+        ["/a.zip"], {"/b.zip": {"representative_date": "20260915"}}
+    )
+    assert base != _gtfs_key(
+        ["/a.zip", "/b.zip"],
+        {"/b.zip": {"representative_date": "20260915"}},
+        headway_model="legacy",
+    )

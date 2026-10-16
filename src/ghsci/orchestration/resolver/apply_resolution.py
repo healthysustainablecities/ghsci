@@ -612,9 +612,16 @@ def _shape_osm_chain(
     feed_paths: list[str] = [
         str(e["source_path"]) for e in gtfs_canonical if e.get("source_path")
     ]
-    fetch_feeds: list[dict[str, Any]] = [
-        dict(e["fetch"]) for e in gtfs_canonical if e.get("fetch")
-    ]
+    # One catalogue feed (or copy) added twice is fetched once.
+    fetch_feeds: list[dict[str, Any]] = list(
+        {
+            tuple(
+                e["fetch"].get(k) for k in ("provider", "feed_id", "dataset_id")
+            ): dict(e["fetch"])
+            for e in reversed(gtfs_canonical)
+            if e.get("fetch")
+        }.values()
+    )[::-1]
 
     first = gtfs_canonical[0]
     gtfs_params: dict[str, Any] = {
