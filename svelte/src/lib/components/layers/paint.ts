@@ -244,16 +244,13 @@ export const presentOf = (key: string): ExpressionSpecification =>
  *
  *  It reads the attribute `valueOf` paints from, so the tooltip can never
  *  disagree with the colour under the cursor. Null also covers what the paint
- *  does not claim: an aggregate block and values below `hideBelowValue`. */
+ *  does not claim: values below `hideBelowValue`. */
 export function hoverValue(
 	feature: { properties?: unknown } | undefined,
 	key: string,
-	{
-		aggregate = false,
-		hideBelowValue = null
-	}: { aggregate?: boolean; hideBelowValue?: number | null } = {}
+	{ hideBelowValue = null }: { hideBelowValue?: number | null } = {}
 ): number | null {
-	if (!feature || aggregate) return null;
+	if (!feature) return null;
 	const raw = (feature.properties as Record<string, unknown> | null | undefined)?.[key];
 	if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
 	return hideBelowValue != null && raw < hideBelowValue ? null : raw;
