@@ -76,7 +76,6 @@ function show(steps: FailedStep[], root: Incident | null = null) {
 // plain error (refused inside a loader or the indicator planner), or a
 // configuration the resolver refused.
 test.each([
-	['legacy_fold_too_large', 'expectation_failure', 'Choose another grid', 'aggregation'],
 	['metric_crs_invalid', 'unknown_error', 'Edit map projection', 'region'],
 	['no_schedulable_indicators', 'unknown_error', 'Edit indicators', 'indicators'],
 	['directed_network_profile', 'unknown_error', 'Edit street network', 'network'],
@@ -98,12 +97,6 @@ test.each([
 	await expect.element(page.getByText(/Use Run again/)).not.toBeInTheDocument();
 });
 
-test('the legacy build limit is explained in plain words', async () => {
-	await show([step('legacy_fold_too_large')]);
-
-	await expect.element(page.getByText(/choose a grid other than legacy GHSCI's/)).toBeVisible();
-});
-
 test('a run refused before any step ran is explained by its run incident', async () => {
 	// No step failed: the configuration was refused at launch.
 	await show([], incident('metric_crs_invalid'));
@@ -117,9 +110,9 @@ test('a run refused before any step ran is explained by its run incident', async
 });
 
 test('a failed step outranks the run incident', async () => {
-	await show([step('legacy_fold_too_large')], incident('metric_crs_invalid'));
+	await show([step('osm_source_coverage_insufficient')], incident('metric_crs_invalid'));
 
-	await expect.element(page.getByRole('link', { name: 'Choose another grid' })).toBeVisible();
+	await expect.element(page.getByRole('link', { name: 'Edit OSM data' })).toBeVisible();
 	await expect
 		.element(page.getByRole('link', { name: 'Edit map projection' }))
 		.not.toBeInTheDocument();
@@ -162,7 +155,7 @@ test('a failure worth repeating points at the run control instead of adding one'
 
 test('the card names a step the way the workflow panel does', async () => {
 	await show([
-		{ ...step('legacy_fold_too_large'), task_id: 't1', node_ref: 'derived.network.derive' },
+		{ ...step('osm_network_graph_empty'), task_id: 't1', node_ref: 'derived.network.derive' },
 		{ ...step(null, 'unknown_error'), task_id: 't2', node_ref: 'OpenStreetMap.osm.download' }
 	]);
 

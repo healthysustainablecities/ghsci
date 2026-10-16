@@ -144,12 +144,6 @@ reproduce, so `single_overpass_request` is false, a warning is logged, and the
 directions and keys may differ from legacy's. A prune that leaves no street fails the
 build with `osm_network_graph_empty`.
 
-The fold builds the whole graph with OSMnx and networkx, so it is refused above
-1,500,000 selected nodes (`legacy_fold_too_large`; the process grew by 6.0 KB per
-selected node on Las Palmas 2025, 67,866 nodes, and on an 11 km square of Turin cut from
-Geofabrik's 559 MB Nord-Ovest extract, 134,183 nodes, which is about 9 GB at the limit).
-A columnar port certified bit-equal against this build is the way to metro scale.
-
 Las Palmas 2025, from the PBF ghsci held: 27,644 arcs, 17,775 streets after the fold
 (50 pairs of different ways merged), 410 dead ends dropped, 17,365 edges and 11,979
 nodes. Against legacy's tables the node ids, street counts, `(u, v, key)` with the ends
