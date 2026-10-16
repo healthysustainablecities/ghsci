@@ -180,6 +180,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         assert policy.large_open_space_strict is False
         assert policy.gtfs_headway_model == "gtfs_kit"
         assert policy.gtfs_default_time_window is None
+        assert policy.gtfs_interpolate_stop_times is (version == "v1")
         assert policy.absent_category_score == "zero"
         assert policy.grid_cell_min_inside is None
         assert policy.regional_mean_missing_cells == "leave_out"

@@ -1,12 +1,12 @@
 // A data-driven, map-agnostic tooltip descriptor + value formatters. A map layer
-// gets a hover tooltip simply by declaring a `TooltipDescriptor`; the generic
-// `FeatureTooltip` renders it from a feature's properties, and `featureHover`
-// surfaces the hovered feature. Reusable across any map — nothing here knows about
-// GHSCI layers (the per-layer descriptors live in `explore/layerCatalog.ts`).
+// gets a hover tooltip simply by registering a `TooltipDescriptor` with `MapHover`;
+// the generic `FeatureTooltip` renders it from a feature's properties. Reusable
+// across any map — nothing here knows about GHSCI layers (the per-layer descriptors
+// live in `layers/layerCatalog.ts`).
 //
 // The minimal descriptor is `{ fields: [{ key, label }] }`: `format` is optional
-// (plain string otherwise), `title` defaults to the renderer's fallback (the layer
-// name), and `key` resolves dotted paths — so adding a field is one line.
+// (plain string otherwise), `title` is optional, and `key` resolves dotted paths —
+// so adding a field is one line.
 
 import { formatNumber } from '#lib/utils.js';
 
@@ -27,7 +27,7 @@ interface TooltipField {
 /** Declares a layer's hover tooltip. A layer shows a tooltip iff it has one. */
 export interface TooltipDescriptor {
 	/** Heading: a literal string, or a function of the feature's properties (e.g.
-	 *  `(p) => p.name ?? 'Open space'`). Omitted ⇒ the renderer's fallback. */
+	 *  `(p) => p.name ?? 'Open space'`). Omitted or blank ⇒ no heading. */
 	title?: string | ((props: FeatureProps) => string);
 	fields: TooltipField[];
 }
@@ -58,11 +58,9 @@ const isEmpty = (v: unknown): boolean =>
 /** Opt-in value formatters for the common cases. A field with no `format` falls
  *  back to plain string coercion (and is skipped entirely when empty). */
 export const fmt = {
-	int: (v: unknown) => formatNumber(Number(v)),
 	/** A count: rounded to a whole number with locale grouping — e.g. a grid cell's
 	 *  population (the vectorised raster value can be fractional). */
 	count: (v: unknown) => formatNumber(Math.round(Number(v))),
-	km2: (v: unknown) => `${Number(v).toFixed(1)} km²`,
 	ha: (v: unknown) => `${Number(v).toFixed(1)} ha`,
 	minutes: (v: unknown) => `${Math.round(Number(v))} min`,
 	/** Classify a transit stop's `headway_min` against the two frequent-service
@@ -90,7 +88,6 @@ export const fmt = {
 		if (min <= 30) return '≤30 min';
 		return 'Infrequent (>30 min)';
 	},
-	list: (v: unknown) => (Array.isArray(v) ? v.join(', ') : String(v)),
 	/** Map coded values to labels (e.g. pub_access OA→Public); unknown codes pass through. */
 	map:
 		(table: Record<string, string>) =>
@@ -122,12 +119,8 @@ export function tooltipRows(descriptor: TooltipDescriptor, props: FeatureProps):
 		.filter((r): r is TooltipRow => r !== null);
 }
 
-/** The heading: the descriptor's `title` (string or fn) if non-empty, else `fallback`. */
-export function tooltipTitle(
-	descriptor: TooltipDescriptor,
-	props: FeatureProps,
-	fallback: string
-): string {
+/** The heading: the descriptor's `title` (string or fn), or '' when it has none. */
+export function tooltipTitle(descriptor: TooltipDescriptor, props: FeatureProps): string {
 	const t = typeof descriptor.title === 'function' ? descriptor.title(props) : descriptor.title;
-	return t && t.trim() ? t : fallback;
+	return t?.trim() ? t : '';
 }

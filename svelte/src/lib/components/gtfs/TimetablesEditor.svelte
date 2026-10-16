@@ -50,7 +50,9 @@
 				projectId,
 				region,
 				f.params.fetch?.feed_id ?? '',
-				f.params.fetch?.provider === 'mobilitydatabase' && !!f.params.fetch?.dataset_id
+				projectStore.syncStatus === 'synced' &&
+					f.params.fetch?.provider === 'mobilitydatabase' &&
+					!!f.params.fetch?.dataset_id
 			)
 		)
 	}));
@@ -204,5 +206,5 @@
 		/>
 	{/if}
 
-	<DayAndHours {feeds} days={days.data} onchange={write} />
+	<DayAndHours {feeds} days={days.data} error={days.error} onchange={write} />
 </div>

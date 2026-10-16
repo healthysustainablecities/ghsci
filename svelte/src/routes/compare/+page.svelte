@@ -17,7 +17,7 @@
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { projectPath } from '#lib/nav/paths.js';
-	import { formatNumber } from '#lib/utils.js';
+	import { formatHeadline } from '#lib/utils.js';
 
 	const ids = $derived(
 		[...new Set((page.url.searchParams.get('projects') ?? '').split(','))].filter(Boolean)
@@ -34,8 +34,6 @@
 		new Set((compare.data ?? []).map((summary) => summary?.methodology).filter(Boolean))
 	);
 
-	const format = (value: number) =>
-		formatNumber(value, { maximumFractionDigits: Math.abs(value) >= 100 ? 0 : 1 });
 	const percent = (value: number) => `${Math.min(100, Math.max(0, value))}%`;
 
 	function choose(next: string[]): void {
@@ -177,7 +175,7 @@
 														index === row.best && 'font-semibold'
 													]}
 												>
-													{format(value)}{row.share ? '%' : ''}
+													{formatHeadline(value, row.unit)}{row.share ? '%' : ''}
 												</span>
 												{#if row.share}
 													<span class="bg-muted h-1.5 flex-1 overflow-hidden rounded-full">

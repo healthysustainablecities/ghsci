@@ -3,16 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pickTopmost, type HoverLayer, type QueriedFeature } from './featureHover.svelte';
 import FeatureHoverHarness from './FeatureHoverHarness.svelte';
 
-// The results map's shape: result cells on top of an input grid and the region.
-const RESULT = 'result-mvt-grid_cell:fill';
+// The results map's shape: result cells (one slot of the double buffer) on top
+// of an input grid and the region.
+const RESULT = 'result-mvt-grid_cell-0:fill';
 const valueOf = (f: QueriedFeature) => {
-	const v = f.state?.v;
+	const v = f.properties?.v;
 	return typeof v === 'number' ? { v } : null;
 };
 const LAYERS = new Map<string, HoverLayer>([
-	[RESULT, { slug: 'grid_cell', nativeMinZoom: 12, resolve: valueOf }],
-	['grid_cell:fill', { slug: 'grid_cell', nativeMinZoom: 12 }],
-	['region:line', { slug: 'region' }]
+	[RESULT, { nativeMinZoom: 12, resolve: valueOf }],
+	['grid_cell:fill', { nativeMinZoom: 12 }],
+	['region:line', {}]
 ]);
 const hit = (layer: string, id: string, extra: Partial<QueriedFeature> = {}): QueriedFeature => ({
 	layer: { id: layer },
@@ -26,14 +27,19 @@ describe('pickTopmost', () => {
 	it('takes the topmost hit: a painted result cell over the input layers', () => {
 		const picked = pickTopmost(
 			[
-				hit(RESULT, 'c1', { state: { v: 7 } }),
+				hit(RESULT, 'c1', { properties: { v: 7 } }),
 				hit('grid_cell:fill', 'c1'),
 				hit('region:line', 'r')
 			],
 			LAYERS,
 			14
 		);
-		expect(picked).toMatchObject({ layerId: RESULT, slug: 'grid_cell', properties: { v: 7 } });
+		expect(picked).toMatchObject({
+			layerId: RESULT,
+			layer: LAYERS.get(RESULT),
+			properties: { v: 7 },
+			aggregate: false
+		});
 	});
 
 	it('lets a result cell with nothing painted fall through to the layer below', () => {
@@ -41,14 +47,16 @@ describe('pickTopmost', () => {
 		expect(picked).toMatchObject({ layerId: 'grid_cell:fill', properties: { name: 'c1' } });
 	});
 
-	it('treats aggregate blocks as a miss, down to a layer with no pyramid', () => {
-		const hits = [
-			hit(RESULT, 'c1', { state: { v: 7 } }),
-			hit('grid_cell:fill', 'c1'),
-			hit('region:line', 'r')
-		];
-		expect(pickTopmost(hits, LAYERS, 11)?.layerId).toBe('region:line');
-		expect(pickTopmost(hits, LAYERS, 12)?.layerId).toBe(RESULT);
+	it('marks a hit below the native zoom as an overview block, and still reports it', () => {
+		const block = [hit(RESULT, 'c1', { properties: { v: 7 } }), hit('region:line', 'r')];
+		expect(pickTopmost(block, LAYERS, 11)).toMatchObject({
+			layerId: RESULT,
+			properties: { v: 7 },
+			aggregate: true
+		});
+		expect(pickTopmost(block, LAYERS, 12)?.aggregate).toBe(false);
+		// A layer with no pyramid is never a block.
+		expect(pickTopmost([hit('region:line', 'r')], LAYERS, 3)?.aggregate).toBe(false);
 	});
 
 	it('skips clusters and layers it was not given; nothing left is null', () => {
@@ -61,17 +69,24 @@ describe('pickTopmost', () => {
 describe('createFeatureHover', () => {
 	const handlers: Record<string, (e: unknown) => void> = {};
 	const canvas = { style: { cursor: '' } };
+	// What the map draws: a hit-test returns what is drawn on the layers it asks for.
+	let drawn: QueriedFeature[] = [];
 	const map = {
 		on: (ev: string, cb: (e: unknown) => void) => (handlers[ev] = cb),
 		off: () => {},
 		getLayer: (id: string) => ({ id }),
-		queryRenderedFeatures: () => [hit('region:line', 'r')],
+		queryRenderedFeatures: (_point: unknown, { layers }: { layers: string[] }) =>
+			drawn.filter((f) => layers.includes(f.layer.id)),
 		getCanvas: () => canvas,
 		getZoom: () => 14
 	} as unknown as import('maplibre-gl').Map;
 	const move = () => handlers.mousemove({ point: { x: 1, y: 1 }, lngLat: { lng: 5, lat: 6 } });
 
+	let layers: ReadonlyMap<string, HoverLayer> = LAYERS;
+
 	beforeEach(() => {
+		drawn = [hit('region:line', 'r')];
+		layers = LAYERS;
 		// Run the rAF callback at once, and return 0 so the per-frame coalescing
 		// flag resets and every move is hit-tested.
 		vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => (cb(0), 0));
@@ -80,7 +95,7 @@ describe('createFeatureHover', () => {
 	afterEach(() => vi.unstubAllGlobals());
 
 	it('is the one cursor writer: pointer on a hit, cleared on mouseout and movestart', async () => {
-		const screen = await render(FeatureHoverHarness, { map, layers: LAYERS });
+		const screen = await render(FeatureHoverHarness, { map, layers: () => layers });
 		const hovered = screen.getByTestId('hovered');
 
 		move();
@@ -95,20 +110,50 @@ describe('createFeatureHover', () => {
 		handlers.movestart({});
 		await expect.element(hovered).toHaveTextContent('none');
 		expect(canvas.style.cursor).toBe('');
+
+		// A pointer that left, or a camera that moved, leaves nothing to hit-test.
+		handlers.idle({});
+		await expect.element(hovered).toHaveTextContent('none');
 	});
 
-	it('drops the hover when a layer is hidden, not when the same layers recompute', async () => {
-		const screen = await render(FeatureHoverHarness, { map, layers: LAYERS });
+	it('hit-tests a still pointer again when the map settles', async () => {
+		drawn = [hit(RESULT, 'c1', { properties: { v: 7, w: 3 } }), hit('region:line', 'r')];
+		const screen = await render(FeatureHoverHarness, { map, layers: () => layers });
 		const hovered = screen.getByTestId('hovered');
 		move();
-		await expect.element(hovered).toMatchTextContent(/^region:line/);
+		await expect.element(hovered).toHaveTextContent(`${RESULT} {"v":7}`);
 
-		await screen.rerender({ layers: new Map(LAYERS) });
-		await expect.element(hovered).toMatchTextContent(/^region:line/);
+		// Another metric painted on the same tiles: the value follows once it is drawn.
+		layers = new Map(LAYERS).set(RESULT, { resolve: (f) => ({ v: f.properties?.w }) });
+		handlers.idle({});
+		await expect.element(hovered).toHaveTextContent(`${RESULT} {"v":3}`);
 
+		// The result surface hidden: the layer under it answers.
 		const hidden = new Map(LAYERS);
 		hidden.delete(RESULT);
-		await screen.rerender({ layers: hidden });
+		layers = hidden;
+		handlers.idle({});
+		await expect.element(hovered).toMatchTextContent(/^region:line/);
+
+		// Nothing drawn under the pointer any more.
+		drawn = [];
+		handlers.idle({});
 		await expect.element(hovered).toHaveTextContent('none');
+		expect(canvas.style.cursor).toBe('');
+	});
+
+	it('changes nothing when the map settles on the same hit', async () => {
+		const screen = await render(FeatureHoverHarness, { map, layers: () => layers });
+		move();
+		await expect.element(screen.getByTestId('hovered')).toMatchTextContent(/^region:line/);
+		const updates = screen.getByTestId('updates');
+		const before = updates.element().textContent;
+
+		// The highlight a new hover writes renders a frame, and its idle hit-tests again:
+		// a new value each time would loop.
+		handlers.idle({});
+		handlers.idle({});
+		await new Promise((done) => setTimeout(done, 50));
+		expect(updates.element().textContent).toBe(before);
 	});
 });

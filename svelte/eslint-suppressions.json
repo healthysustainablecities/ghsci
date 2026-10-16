@@ -36,7 +36,7 @@
   },
   "src/lib/components/admin/UserProjects.svelte": {
     "ghsci/no-raw-text": {
-      "count": 4
+      "count": 3
     }
   },
   "src/lib/components/admin/UserSummaryCards.svelte": {
@@ -86,7 +86,7 @@
   },
   "src/lib/components/map/BaseMap.svelte": {
     "ghsci/no-raw-text": {
-      "count": 8
+      "count": 7
     }
   },
   "src/lib/components/nav/AppTopBar.svelte": {
@@ -101,7 +101,7 @@
   },
   "src/lib/components/project/ProjectList.svelte": {
     "ghsci/no-raw-text": {
-      "count": 4
+      "count": 3
     }
   },
   "src/lib/components/project/ProjectSelector.svelte": {
@@ -120,11 +120,6 @@
     }
   },
   "src/lib/components/project/home/ProjectRegionPreview.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
-  "src/lib/components/widgets/MapPreview.svelte": {
     "ghsci/no-raw-text": {
       "count": 1
     }

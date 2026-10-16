@@ -441,10 +441,18 @@ def days_of_entries(entries: list[dict[str, Any]], target_year: int) -> dict[str
     keyed by the feed's path, or ``fetch:{provider}:{feed_id}`` until it is
     downloaded); entries that state none get days picked from their timetables
     around the target year (``auto_days_year``)."""
-    from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec
+    from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec, fetch_key
+    from ghsci.storage.errors import UnresolvableConfigError
 
     def days(entry: dict[str, Any]) -> FeedDates | None:
         if not entry.get("representative_date"):
+            if entry.get("date_range"):
+                raise UnresolvableConfigError(
+                    "A GTFS date_range needs its representative_date (a date "
+                    "inside it on an analysed day); without one the range would "
+                    "be dropped and the days picked from the timetables instead.",
+                    context={"error_code": "gtfs_service_day_invalid"},
+                )
             return None
         return FeedDates(
             representative_date=entry["representative_date"],
@@ -454,8 +462,7 @@ def days_of_entries(entries: list[dict[str, Any]], target_year: int) -> dict[str
     def key(entry: dict[str, Any]) -> str:
         if entry.get("source_path"):
             return str(entry["source_path"])
-        spec = GtfsFetchSpec.model_validate(entry["fetch"])
-        return f"fetch:{spec.provider}:{spec.feed_id}"
+        return fetch_key(GtfsFetchSpec.model_validate(entry["fetch"]))
 
     stated = [days(entry) for entry in entries]
     if stated and stated[0] is not None and all(d == stated[0] for d in stated):

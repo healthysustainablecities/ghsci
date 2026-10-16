@@ -594,13 +594,6 @@ so each project's loaders re-ingest once after the deploy.) The intersection rul
 next step: under `legacy_v4_16` the intersection candidates still come from the stored
 street count.
 
-The build holds the whole graph in memory, 6 KB per selected node (Las Palmas, 67,866
-nodes; an 11 km square of Turin, 134,183), and is refused above 1.5 million selected nodes.
-The largest regions cannot run under `legacy_v4_16` until a columnar port certified
-against this build exists. Since `legacy_v4_16` is the default method, a new project over
-such a region has to choose another grid than legacy GHSCI's (Settings › Aggregation),
-which runs the GHSCI method, until then.
-
 **Why.** The direction an edge is stored in decides where its sample points sit: they
 start at the edge's first vertex and repeat every 30 m. Legacy keeps one edge per street,
 in the direction networkx visited it last. That is a by-product of `to_undirected()`, not a
@@ -1927,6 +1920,52 @@ ties, Saturday windows, feeds sharing no week).
 **What would change our mind.** A feed whose busiest tenth of a weekday's dates is special service (a long festival
 season) would make ordinary days read as reduced; a reviewed per-country list of special periods would then be the better
 reference. The rule changes only days ghsci picks; days a project states are used as stated.
+
+## A stop's service coverage is taken over the dates its timetable describes
+
+**What we do.** A requested analysis date outside a feed's declared calendar span (before its first `calendar.txt`
+`start_date` or `calendar_dates.txt` date, or after its last) is left out of that feed's analysis: the headways, the
+in-window trip count and the `service_coverage` share are taken over the requested dates inside the span. The number left
+out is still stored on each stop as `dates_outside_feed_span` and logged. A feed with no requested date inside its span
+gives no stops, as before. This holds for every headway model.
+
+**Why.** The loader already called such dates "absence of data, not absence of service", yet counted them as days without
+service in the share. A feed ending on a Wednesday, asked about Monday to Friday, gave a stop served in the window every day
+it describes a coverage of 0.6, and the `v1` gate (0.8) dropped it as intermittent (review of 2026-10-15, item 6, reproduced
+on a synthetic feed). The MobilityData validator treats a feed whose calendar ends before the analysis as a feed problem
+(`service_window_outside_feed_period`), not as a service pattern. Headways and trip counts do not change: no service runs
+on a date outside the span, so those dates had no rows.
+
+**The alternative.** Keep the requested dates as the denominator, as before. It reads a feed's publication window as
+reduced service, and it fails exactly the projects whose timetable expires during the analysed week.
+
+**What would change our mind.** Feeds that declare a short calendar but are known to run beyond it (a rolling 7-day
+export), where a date past the span is likely service the export left out; then the right answer is a fresher copy, which
+the Settings page offers.
+
+## Under v1, a stop a trip passes with blank times is given interpolated ones
+
+**What we do.** Under `v1`, a project whose first GTFS feed does not set `interpolate_stop_times` has it set: blank
+`arrival_time` / `departure_time` values are filled linearly between the trip's timed stops before the headways are
+counted (`gtfs_interpolate_stop_times` in the methodology). A value the project sets is used as set. `legacy_v0` and
+`legacy_v4_16` send nothing, so their stops and ingestion keys are as they were; in every methodology the stops left
+without a time are counted in a warning and in the timetable's full check (`untimed_stops_in_area`).
+
+**Why.** The GTFS Reference requires times only at a trip's first and last stop and at timepoints; between them they may
+be blank, and consumers are expected to interpolate (it asks producers who can to give interpolated times with
+`timepoint=0`). gtfs-kit, ArcGIS ("Interpolate blank stop times") and gtfslib interpolate. Without it, the loader's
+in-window count reads departures, so a stop every trip passes untimed had none and vanished from the layer without a word
+(review of 2026-10-15, item 5, reproduced on a synthetic feed: the middle stop of a three-stop line, every 10 minutes,
+dropped). Linear interpolation is what those tools do and is enough for a headway: the gaps between departures at a stop
+come from the gaps between trips, which the interpolation keeps.
+
+**The alternative.** Keep the stops out and say so (what `legacy_v0` and `legacy_v4_16` do now). It is legacy's rule, so
+the legacy versions keep it for parity. Interpolating by `shape_dist_traveled` is what a router needs for arrival times; a
+headway does not.
+
+**What would change our mind.** A feed whose untimed stops are not passed at all (a stop listed but skipped, which GTFS
+writes with `pickup_type` and `drop_off_type` 1, not with blank times); the interpolated departures would then be
+services that do not exist there.
 
 ## Under v1, an extended route type counts as its base mode
 

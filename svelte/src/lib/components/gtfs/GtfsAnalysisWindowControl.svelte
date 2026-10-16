@@ -12,7 +12,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
-	import { TCQSM_TIME_WINDOWS, type TimeWindow } from '#lib/api/gtfs.js';
+	import { bandProblem, bandTime, TCQSM_TIME_WINDOWS, type TimeWindow } from '#lib/api/gtfs.js';
 	import { slots } from '#lib/i18n/around.js';
 	import * as m from '#lib/paraglide/messages.js';
 
@@ -65,14 +65,26 @@
 		// "Custom" never leaves the config in a half-built state.
 		// The select's options are exactly TCQSM_TIME_WINDOWS + CUSTOM, so the
 		// non-custom branch is a preset literal by construction.
+		typed = null;
 		if (id === DEFAULT) onchange(undefined);
 		else onchange(id === CUSTOM ? { start: '07:00:00', end: '19:00:00' } : (id as TimeWindow));
 	}
 
 	// COMMIT on blur/Enter (native `onchange`), not per keystroke (`oninput`): each
-	// change is saved to the draft and asks the server for the days again.
+	// change is saved to the draft and asks the server for the days again. Only a
+	// band the backend can measure is saved; until then the field says what is wrong.
+	let typed = $state<{ start: string; end: string } | null>(null);
+	const shown = $derived(typed ?? band);
+	const problem = $derived(shown ? bandProblem(shown.start, shown.end) : null);
+
 	function setBand(part: 'start' | 'end', next: string): void {
-		onchange({ start: band?.start ?? '', end: band?.end ?? '', [part]: next });
+		const draft = { start: shown?.start ?? '', end: shown?.end ?? '', [part]: next };
+		if (bandProblem(draft.start, draft.end)) {
+			typed = draft;
+			return;
+		}
+		typed = null;
+		onchange({ start: bandTime(draft.start) as string, end: bandTime(draft.end) as string });
 	}
 </script>
 
@@ -80,22 +92,31 @@
 	<Label for="gtfs-window">{m.gtfs_hours()}</Label>
 	<Select id="gtfs-window" value={selected} options={OPTIONS} onvalue={pick} />
 
-	{#if band}
+	{#if shown}
 		<div class="flex items-center gap-2">
 			<Input
 				aria-label={m.gtfs_window_start()}
 				placeholder="07:00:00"
-				value={band.start}
+				value={shown.start}
+				aria-invalid={problem ? true : undefined}
+				aria-describedby={problem ? 'gtfs-window-problem' : undefined}
 				onchange={(e) => setBand('start', e.currentTarget.value)}
 			/>
 			<span class="text-muted-foreground text-sm">{m.gtfs_window_to()}</span>
 			<Input
 				aria-label={m.gtfs_window_end()}
 				placeholder="19:00:00"
-				value={band.end}
+				value={shown.end}
+				aria-invalid={problem ? true : undefined}
+				aria-describedby={problem ? 'gtfs-window-problem' : undefined}
 				onchange={(e) => setBand('end', e.currentTarget.value)}
 			/>
 		</div>
+		{#if problem}
+			<p id="gtfs-window-problem" class="text-destructive text-sm" role="alert">
+				{problem === 'time' ? m.gtfs_window_bad_time() : m.gtfs_window_end_before_start()}
+			</p>
+		{/if}
 		<p class="text-muted-foreground text-xs">
 			{#each bandHint as part, i (i)}{#if typeof part === 'string'}{part}{:else}<code
 						>{BAND_SAMPLES[part.slot]}</code

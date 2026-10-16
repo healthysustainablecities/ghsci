@@ -31,10 +31,11 @@ than an opaque name a reader has to look up.)
 
 from __future__ import annotations
 
-from typing import Literal
+import re
+from typing import Any, Literal
 
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 # ---------------------------------------------------------------------
 # Day-of-week vocabulary (GTFS calendar.txt column names).
@@ -88,6 +89,10 @@ so ``time_window_to_days`` reads it back out (``saturday_daytime`` → Saturday)
 Anything TCQSM does not name is a ``TimeOfDayWindow``."""
 
 
+_GTFS_TIME = re.compile(r"\d{2,}:[0-5]\d:[0-5]\d", re.ASCII)
+_ONE_DIGIT_HOUR = re.compile(r"\d:[0-5]\d:[0-5]\d", re.ASCII)
+
+
 class TimeOfDayWindow(BaseModel):
     """An explicit ``HH:MM:SS`` measurement band — for every window TCQSM does
     not name (e.g. a 06:30–20:00 service day).
@@ -112,6 +117,23 @@ class TimeOfDayWindow(BaseModel):
 
     start: str
     end: str
+
+    @field_validator("start", "end", mode="before")
+    @classmethod
+    def _gtfs_time(cls, raw: Any) -> Any:
+        """GTFS ``Time``: HH:MM:SS, H:MM:SS also accepted, hours past 24 allowed.
+        A one-digit hour is padded: the legacy counter compares times as text, so
+        "7:00:00" would sort after every "07:xx" departure. Nothing else passes:
+        gtfs-kit's int() parser would also take a sign, spaces, full-width digits
+        or a minute of 75."""
+        if isinstance(raw, str) and _ONE_DIGIT_HOUR.fullmatch(raw):
+            raw = "0" + raw
+        if not isinstance(raw, str) or not _GTFS_TIME.fullmatch(raw):
+            raise ValueError(
+                f"{raw!r} is not a GTFS time: write HH:MM:SS, with minutes and "
+                "seconds 00-59 (hours may pass 24, as in '25:30:00')."
+            )
+        return raw
 
     @model_validator(mode="after")
     def _parseable_by_the_headway_engine_and_forward(self) -> TimeOfDayWindow:

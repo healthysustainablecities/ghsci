@@ -23,13 +23,12 @@ test('a timetable is found, added and ready, with its days picked', async ({ pag
 	await expect(page.getByText('Expired. Useful for a study of an earlier year.')).toBeVisible();
 	await expectNoViolations(page, 'list checked');
 
-	const folded = page.getByText('2 national and international timetables also cross your area');
-	await folded.click();
-	await expect(
-		page
-			.getByRole('list', { name: 'National and international timetables' })
-			.getByText('No stops in your area')
-	).toBeVisible();
+	// National feeds are checked once opened, and only those with stops in the
+	// area are listed: DELFI (12), not the Netherlands feed (none here).
+	await page.getByText('National and international timetables', { exact: true }).click();
+	const national = page.getByRole('list', { name: 'National and international timetables' });
+	await expect(national.getByText('Germany (DELFI)')).toBeVisible();
+	await expect(page.getByText('OVapi (Netherlands)')).toHaveCount(0);
 	await expectNoViolations(page, 'national feeds open');
 
 	await page.getByRole('button', { name: 'Add Azienda Trasporti Milanesi (ATM)' }).click();

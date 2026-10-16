@@ -137,15 +137,15 @@ def test_a_loader_code_carried_by_an_expectation_failure_is_the_subtype(
     """The failure screen picks the setting that fixes it from this subtype."""
     envelope = _factory(tmp_path).from_exception(
         ExpectationSuiteFailed(
-            "NetworkLoader: too many nodes",
-            context={"error_code": "legacy_fold_too_large", "limit": 1_500_000},
+            "NetworkLoader: no street left",
+            context={"error_code": "osm_network_graph_empty"},
         ),
         component="loader.network",
         operation="execute",
     )
 
     assert envelope.error_code == "expectation_failure"
-    assert envelope.error_subtype == "legacy_fold_too_large"
+    assert envelope.error_subtype == "osm_network_graph_empty"
 
 
 @pytest.mark.unit

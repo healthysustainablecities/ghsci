@@ -128,6 +128,8 @@
 	"error.gtfs_link_refused.detail": "Da un enlace https a un .zip GTFS en internet público, sin nombre ni contraseña.",
 	"error.gtfs_checked_on_add.title": "Este horario se comprueba al añadirlo",
 	"error.gtfs_checked_on_add.detail": "Su servidor envía el archivo entero, así que se comprueba una vez descargado.",
+	"error.gtfs_service_day_invalid.title": "No se pueden usar estos días u horas",
+	"error.gtfs_service_day_invalid.detail": "Las horas son HH:MM:SS con el final después del inicio (pasada la medianoche como 25:00:00), y un día fijado debe ser uno de los que miden las horas.",
 	"error.region_resolution_failed.title": "No se ha podido resolver la región",
 	"error.geocoder_unavailable.title": "La búsqueda de lugares no está disponible temporalmente",
 	"error.upload_rejected.title": "Archivo rechazado",

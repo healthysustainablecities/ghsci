@@ -26,7 +26,7 @@ import httpx
 from fastapi import APIRouter, Query, Request
 from fastapi import Path as PathParam
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
 
@@ -37,6 +37,7 @@ from ghsci.api.errors import (
     GtfsBusy,
     GtfsCatalogueUnavailable,
     GtfsCheckedOnAdd,
+    GtfsDaysInvalid,
     GtfsFeedUnreadable,
     GtfsLinkRefused,
     GtfsNoStudyArea,
@@ -169,25 +170,25 @@ class GtfsCandidates(BaseModel):
 
     area_bbox: tuple[float, float, float, float]
     feeds: list[Candidate]
-    """Feeds whose catalogue box touches the study area (or, with no box, in its
-    country), current before expired, best coverage first."""
+    """Feeds whose catalogue box intersects the study area, current before
+    expired, best coverage first; the page lists each once its check finds stops
+    in the area. With a search, the matches anywhere."""
     wide: list[Candidate]
-    """National and international feeds: a box far larger than the area."""
+    """National and international feeds (a box far larger than the area) and
+    feeds with a broken box: checked only on demand."""
 
 
 async def _study_area(
     project_id: UUID, request: Request, repo: Any, gate: Any
-) -> tuple[BaseGeometry, str | None]:
-    """The draft's study area (buffered, as the loader reads it) and country."""
+) -> BaseGeometry:
+    """The draft's study area, buffered as the loader reads it."""
     draft = await gate.run(
         lambda: repo.get_draft(ProjectId(project_id)), label="gtfs:draft"
     )
     return await _area_of(draft, request)
 
 
-async def _area_of(
-    draft: dict[str, Any] | None, request: Request
-) -> tuple[BaseGeometry, str | None]:
+async def _area_of(draft: dict[str, Any] | None, request: Request) -> BaseGeometry:
     region = (draft or {}).get("region")
     if not region:
         raise GtfsNoStudyArea()
@@ -206,10 +207,7 @@ async def _area_of(
     geometry = summary.buffer_geojson or summary.geometry_geojson
     if geometry is None:
         raise GtfsNoStudyArea()
-    country = ((draft or {}).get("country") or {}).get("code") or region.get(
-        "country_code"
-    )
-    return shape(geometry.get("geometry", geometry)), country
+    return shape(geometry.get("geometry", geometry))
 
 
 @project_router.get("/{project_id}/gtfs/candidates", response_model=GtfsCandidates)
@@ -221,14 +219,14 @@ async def gtfs_candidates(
     q: str | None = Query(default=None, max_length=100),
 ) -> Any:
     """Catalogue feeds for the study area, ranked; no feed is downloaded."""
-    area, country = await _study_area(project_id, request, repo, gate)
+    area = await _study_area(project_id, request, repo, gate)
     try:
         rows = await run_in_threadpool(
             _gtfs_fetch.catalogue_rows, cache_dir=_gtfs_cache_dir(request)
         )
     except (RuntimeError, httpx.HTTPError) as exc:
         raise GtfsCatalogueUnavailable() from exc
-    feeds, wide = _gtfs_fetch.rank_candidates(rows, area.bounds, country, q)
+    feeds, wide = _gtfs_fetch.rank_candidates(rows, area, q)
     return GtfsCandidates(area_bbox=area.bounds, feeds=feeds, wide=wide).model_dump(
         mode="json"
     )
@@ -247,7 +245,7 @@ async def gtfs_feed_check(
 ) -> Any:
     """One feed's facts for the study area, read with range requests."""
     _count_check(request)
-    area, _country = await _study_area(project_id, request, repo, gate)
+    area = await _study_area(project_id, request, repo, gate)
     try:
         url = await run_in_threadpool(
             _gtfs_fetch.download_url_for,
@@ -361,6 +359,8 @@ class _Project(NamedTuple):
     hours: GtfsHours
     default_hours: GtfsHours
     headway_model: Literal["gtfs_kit", "legacy", "legacy_corrected"]
+    interpolate: bool
+    """Blank stop times interpolated: the project's choice, else its methodology's."""
     routes: RouteFilter
     """The routes the run measures, which the day pick counts too."""
     around: date
@@ -374,7 +374,7 @@ async def _project(
         lambda: repo.get_draft(ProjectId(project_id)), label="gtfs:project"
     )
     draft: dict[str, Any] = dict(stored or {})
-    area, _country = await _area_of(draft, request)
+    area = await _area_of(draft, request)
     entries = [_entry_params(e) for e in (draft.get("sources") or {}).get("gtfs") or []]
     first = entries[0] if entries else {}
     policy = resolve_methodology(
@@ -388,7 +388,10 @@ async def _project(
         if policy.gtfs_default_time_window
         else "weekday_am_peak"
     )
-    window = _TIME_WINDOW.validate_python(first.get("time_window") or default)
+    try:
+        window = _TIME_WINDOW.validate_python(first.get("time_window") or default)
+    except ValidationError as exc:
+        raise GtfsDaysInvalid() from exc
     days = resolve_service_days(window, tuple(first.get("service_days") or ()) or None)
     start, end = time_window_to_hhmm(window)
     default_start, default_end = time_window_to_hhmm(default)
@@ -411,6 +414,11 @@ async def _project(
             is_default=True,
         ),
         headway_model=policy.gtfs_headway_model,
+        interpolate=bool(
+            policy.gtfs_interpolate_stop_times
+            if first.get("interpolate_stop_times") is None
+            else first["interpolate_stop_times"]
+        ),
         routes=RouteFilter.of(
             route_types=first.get("route_types"),
             agency_ids=first.get("agency_ids"),
@@ -479,10 +487,12 @@ _FULL_CHECK_SLOT = threading.Lock()
 _DOWNLOADS_PER_OWNER = RequestRateLimiter(max_requests=30, window_s=3600)
 _DOWNLOADS_GLOBAL = RequestRateLimiter(max_requests=300, window_s=3600)
 _LINKS_PER_OWNER = RequestRateLimiter(max_requests=10, window_s=3600)
-# A pasted link's whole download, and each of its reads: a server that trickles
-# cannot hold one of the two download threads for long.
+# A download's whole time, and each of its reads: a server that trickles cannot
+# hold one of the two download threads for long. A national catalogue feed is up
+# to 2 GiB; a pasted link is a city's.
+_CATALOGUE_DEADLINE_S = 1800.0
 _LINK_DEADLINE_S = 600.0
-_LINK_READ_TIMEOUT_S = 60.0
+_READ_TIMEOUT_S = 60.0
 # Finished downloads kept for polling; older ones are forgotten (404, start again).
 _KEPT_DOWNLOADS = 256
 
@@ -542,7 +552,7 @@ async def start_gtfs_download(
             url=body.url,
             sha256=body.sha256,
             force_refetch=body.provider == "url" and body.sha256 is None,
-            **({"timeout_s": _LINK_READ_TIMEOUT_S} if body.provider == "url" else {}),
+            timeout_s=_READ_TIMEOUT_S,
         )
     except ValueError as exc:
         raise (
@@ -673,7 +683,9 @@ def _download(
                 if deployment is not None
                 else None,
                 cache_enabled=deployment.cache.enabled if deployment else True,
-                deadline_s=_LINK_DEADLINE_S if spec.provider == "url" else None,
+                deadline_s=_LINK_DEADLINE_S
+                if spec.provider == "url"
+                else _CATALOGUE_DEADLINE_S,
             )
         current.state = "checking"
         with _FULL_CHECK_SLOT:
@@ -681,10 +693,14 @@ def _download(
         current.state = "ready"
     except Exception as exc:  # every failure is the card's, never the server's
         _LOG.warning("GTFS download %s failed", spec.feed_id, exc_info=True)
-        current.problem = getattr(exc, "error_code", None) or (
-            "gtfs_link_refused"
-            if isinstance(exc, PublicFetchRefused) and spec.provider == "url"
-            else "gtfs_feed_unreadable"
+        current.problem = (
+            getattr(exc, "error_code", None)
+            or getattr(exc, "problem_code", None)
+            or (
+                "gtfs_link_refused"
+                if isinstance(exc, PublicFetchRefused) and spec.provider == "url"
+                else "gtfs_feed_unreadable"
+            )
         )
         current.state = "failed"
 
@@ -721,25 +737,12 @@ def _checked(
         pick = pick_days([*others, mine], project.days, project.around)
         days = pick.shared or (pick.per_feed or [None])[-1]
     first = project.entries[0] if project.entries else {}
-    params = (
-        GtfsLoaderParams(
-            feature_type_id="check",
-            feed_paths=[str(path)],
-            time_window=project.window,
-            service_days=first.get("service_days"),
-            route_types=first.get("route_types"),
-            agency_ids=first.get("agency_ids"),
-            interpolate_stop_times=bool(first.get("interpolate_stop_times")),
-            legacy_no_direction_split=bool(first.get("legacy_no_direction_split")),
-            headway_model=project.headway_model,
-            extended_route_types="base_mode" if project.routes.base_mode else "as_is",
-            **days.model_dump(),
-        )
-        if days is not None
-        else None
-    )
+    try:
+        params = _loader_params(path, project, first, days)
+    except ValidationError as exc:
+        raise GtfsDaysInvalid() from exc
     key = hashlib.sha256(
-        f"full|{sha256}|{project.area.wkb_hex}|"
+        f"full|{sha256}|{spec.dataset_id}|{project.area.wkb_hex}|"
         f"{params.model_dump_json() if params else None}".encode()
     ).hexdigest()
     cached = cache.get(key)
@@ -748,6 +751,28 @@ def _checked(
     result = full_check(path, project.area, params, dataset_id=spec.dataset_id)
     cache.set(key, result.model_dump(mode="json"))
     return result
+
+
+def _loader_params(
+    path: Path, project: _Project, first: dict[str, Any], days: FeedDates | None
+) -> GtfsLoaderParams | None:
+    """The loader's params of the full check: this feed on ``days``, with the
+    project's hours and filters; None when it runs on none of the days."""
+    if days is None:
+        return None
+    return GtfsLoaderParams(
+        feature_type_id="check",
+        feed_paths=[str(path)],
+        time_window=project.window,
+        service_days=first.get("service_days"),
+        route_types=first.get("route_types"),
+        agency_ids=first.get("agency_ids"),
+        interpolate_stop_times=project.interpolate,
+        legacy_no_direction_split=bool(first.get("legacy_no_direction_split")),
+        headway_model=project.headway_model,
+        extended_route_types="base_mode" if project.routes.base_mode else "as_is",
+        **days.model_dump(),
+    )
 
 
 _TIME_WINDOW: TypeAdapter[TimeWindow] = TypeAdapter(TimeWindow)
@@ -769,6 +794,8 @@ def _profiles(
     link, with range requests, or a pinned one's added copy); ``None`` for one that
     cannot be read here: without a key (Transitland), not in time, not at all, or
     with calendars too large to read with range requests. Each fails on its own."""
+    # One deadline for the request, whatever the number of timetables.
+    deadline = time.monotonic() + _DAYS_DEADLINE_S
     cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
 
     def read(entry: dict[str, Any]) -> dict[str, int] | None:
@@ -794,7 +821,7 @@ def _profiles(
         key = hashlib.sha256(f"days|{url}|{around}|{routes.key()}".encode()).hexdigest()
         cached = cache.get(key)
         if cached is None:
-            remote = RangeFile(url, deadline=time.monotonic() + _DAYS_DEADLINE_S)
+            remote = RangeFile(url, deadline=deadline)
             with zipfile.ZipFile(remote) as zf:
                 members = zf.infolist()
                 check_feed_members(members)

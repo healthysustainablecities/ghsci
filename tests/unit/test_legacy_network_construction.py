@@ -570,26 +570,6 @@ def test_the_folded_graph_has_one_arc_per_street_and_no_reverse_arc(
 
 
 @pytest.mark.unit
-def test_the_fold_is_refused_for_a_region_with_too_many_nodes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    nodes, ways, _ = _chain({"highway": "residential"})
-    pbf = tmp_path / "net.osm.pbf"
-    _write_pbf(pbf, nodes=nodes, ways=ways)
-    monkeypatch.setattr(network_module, "LEGACY_FOLD_MAX_SELECTED_NODES", 2)
-    with pytest.raises(NetworkExtractionError) as caught:
-        NetworkLoader()._build_graph(
-            pbf_path=pbf,
-            region_polygon=_REGION,
-            params=_params(),
-            target_crs=_CRS,
-            work_dir=tmp_path / "work",
-        )
-    assert caught.value.error_code == "legacy_fold_too_large"
-    assert caught.value.context == {"selected_nodes": 3, "limit": 2}
-
-
-@pytest.mark.unit
 def test_a_prune_that_leaves_no_street_is_an_error_not_an_empty_network(
     tmp_path: Path,
 ) -> None:

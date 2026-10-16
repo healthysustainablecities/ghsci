@@ -43,7 +43,6 @@ from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._legacy_network import (
-    LEGACY_FOLD_MAX_SELECTED_NODES,
     legacy_network_sha256,
     legacy_single_overpass_request,
     merged_distinct_ways,
@@ -984,21 +983,6 @@ class NetworkLoader:
             # The fold's directions and keys follow the order the elements are read in.
             require_sorted=fold is not None,
         )
-        if (
-            fold is not None
-            and extraction.selected_nodes > LEGACY_FOLD_MAX_SELECTED_NODES
-        ):
-            raise NetworkExtractionError(
-                f"The legacy network build would hold {extraction.selected_nodes:,} "
-                f"selected nodes in memory (more than {LEGACY_FOLD_MAX_SELECTED_NODES:,}): "
-                "it builds the whole graph with OSMnx and networkx, and a columnar port "
-                "of it does not exist yet.",
-                error_code="legacy_fold_too_large",
-                context={
-                    "selected_nodes": extraction.selected_nodes,
-                    "limit": LEGACY_FOLD_MAX_SELECTED_NODES,
-                },
-            )
         graph = _build_osmnx_graph(
             xml_path=xml_path,
             region_polygon=region_polygon,

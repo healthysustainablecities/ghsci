@@ -30,6 +30,35 @@ export const TCQSM_TIME_WINDOWS = [
 /** A named TCQSM bucket, or an explicit band (GTFS times, `>24:00` past midnight). */
 export type TimeWindow = (typeof TCQSM_TIME_WINDOWS)[number] | { start: string; end: string };
 
+/** A band time as the backend reads it (GTFS `Time`): `HH:MM:SS`, hours past 23
+ *  for after midnight, a one-digit hour padded; null when it is not one. */
+export function bandTime(text: string): string | null {
+	const time = /^\d:[0-5]\d:[0-5]\d$/.test(text.trim()) ? `0${text.trim()}` : text.trim();
+	return /^\d{2,}:[0-5]\d:[0-5]\d$/.test(time) ? time : null;
+}
+
+function seconds(time: string): number {
+	const [h, m, s] = time.split(':').map(Number);
+	return h * 3600 + m * 60 + s;
+}
+
+/** What is wrong with a band, or null: a time that is not `HH:MM:SS`, or an end
+ *  not after the start (a band past midnight is written 22:00:00–30:00:00). */
+export function bandProblem(start: string, end: string): 'time' | 'order' | null {
+	const from = bandTime(start);
+	const to = bandTime(end);
+	if (!from || !to) return 'time';
+	return seconds(to) > seconds(from) ? null : 'order';
+}
+
+/** The weekdays a window measures when no `service_days` are set: a TCQSM
+ *  bucket's own day, Monday to Friday otherwise (`time_window_to_days`). */
+export function windowDays(window: TimeWindow): readonly string[] {
+	if (window === 'saturday_daytime') return ['saturday'];
+	if (window === 'sunday_daytime') return ['sunday'];
+	return ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
+}
+
 const project = (projectId: string) => ({ path: { project_id: projectId } });
 
 export async function fetchCandidates(projectId: string, q: string, signal?: AbortSignal) {
@@ -252,6 +281,11 @@ export function modeList(routeTypes: readonly number[]): string {
 		.map((mode) => MODE_NAMES[mode]())
 		.join(', ');
 	return text.charAt(0).toLocaleUpperCase(getLocale()) + text.slice(1);
+}
+
+/** The weekday name (`monday` …) of a GTFS date. */
+export function weekdayOf(text: string): string {
+	return WEEKDAY_NAMES[gtfsDate(text).getDay()];
 }
 
 const WEEKDAY_NAMES = [
