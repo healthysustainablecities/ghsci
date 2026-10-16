@@ -13,7 +13,7 @@ const valueOf = (f: QueriedFeature) => {
 const LAYERS = new Map<string, HoverLayer>([
 	[RESULT, { nativeMinZoom: 12, resolve: valueOf }],
 	['grid_cell:fill', { nativeMinZoom: 12 }],
-	['region:line', {}]
+	['region:line', { tooltip: { title: 'Region', fields: [] } }]
 ]);
 const hit = (layer: string, id: string, extra: Partial<QueriedFeature> = {}): QueriedFeature => ({
 	layer: { id: layer },
@@ -68,9 +68,12 @@ describe('pickTopmost', () => {
 
 describe('createFeatureHover', () => {
 	const handlers: Record<string, (e: unknown) => void> = {};
-	const canvas = { style: { cursor: '' } };
+	const canvas = { style: { cursor: '' }, clientWidth: 100, clientHeight: 100 };
 	// What the map draws: a hit-test returns what is drawn on the layers it asks for.
 	let drawn: QueriedFeature[] = [];
+	let sources = new Set<string>();
+	const setFeatureState = vi.fn();
+	const removeFeatureState = vi.fn();
 	const map = {
 		on: (ev: string, cb: (e: unknown) => void) => (handlers[ev] = cb),
 		off: () => {},
@@ -78,15 +81,23 @@ describe('createFeatureHover', () => {
 		queryRenderedFeatures: (_point: unknown, { layers }: { layers: string[] }) =>
 			drawn.filter((f) => layers.includes(f.layer.id)),
 		getCanvas: () => canvas,
-		getZoom: () => 14
+		getZoom: () => 14,
+		project: () => ({ x: 1, y: 1 }),
+		getSource: (id: string) => (sources.has(id) ? { id } : undefined),
+		setFeatureState,
+		removeFeatureState
 	} as unknown as import('maplibre-gl').Map;
-	const move = () => handlers.mousemove({ point: { x: 1, y: 1 }, lngLat: { lng: 5, lat: 6 } });
-
+	const at = { point: { x: 1, y: 1 }, lngLat: { lng: 5, lat: 6 } };
+	const move = () => handlers.mousemove(at);
+	const click = () => handlers.click(at);
 	let layers: ReadonlyMap<string, HoverLayer> = LAYERS;
 
 	beforeEach(() => {
 		drawn = [hit('region:line', 'r')];
+		sources = new Set(['region', 'grid_cell', RESULT.split(':')[0]]);
 		layers = LAYERS;
+		setFeatureState.mockClear();
+		removeFeatureState.mockClear();
 		// Run the rAF callback at once, and return 0 so the per-frame coalescing
 		// flag resets and every move is hit-tested.
 		vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => (cb(0), 0));
@@ -94,8 +105,10 @@ describe('createFeatureHover', () => {
 	});
 	afterEach(() => vi.unstubAllGlobals());
 
-	it('is the one cursor writer: pointer on a hit, cleared on mouseout and movestart', async () => {
-		const screen = await render(FeatureHoverHarness, { map, layers: () => layers });
+	const mount = () => render(FeatureHoverHarness, { map, layers: () => layers });
+
+	it('is the one cursor writer: pointer on a card to pin, cleared on mouseout and movestart', async () => {
+		const screen = await mount();
 		const hovered = screen.getByTestId('hovered');
 
 		move();
@@ -114,11 +127,17 @@ describe('createFeatureHover', () => {
 		// A pointer that left, or a camera that moved, leaves nothing to hit-test.
 		handlers.idle({});
 		await expect.element(hovered).toHaveTextContent('none');
+
+		// A highlight-only layer highlights, but there is nothing to click for.
+		drawn = [hit('grid_cell:fill', 'c1')];
+		move();
+		await expect.element(hovered).toMatchTextContent(/^grid_cell:fill/);
+		expect(canvas.style.cursor).toBe('');
 	});
 
 	it('hit-tests a still pointer again when the map settles', async () => {
 		drawn = [hit(RESULT, 'c1', { properties: { v: 7, w: 3 } }), hit('region:line', 'r')];
-		const screen = await render(FeatureHoverHarness, { map, layers: () => layers });
+		const screen = await mount();
 		const hovered = screen.getByTestId('hovered');
 		move();
 		await expect.element(hovered).toHaveTextContent(`${RESULT} {"v":7}`);
@@ -143,7 +162,7 @@ describe('createFeatureHover', () => {
 	});
 
 	it('changes nothing when the map settles on the same hit', async () => {
-		const screen = await render(FeatureHoverHarness, { map, layers: () => layers });
+		const screen = await mount();
 		move();
 		await expect.element(screen.getByTestId('hovered')).toMatchTextContent(/^region:line/);
 		const updates = screen.getByTestId('updates');
@@ -155,5 +174,60 @@ describe('createFeatureHover', () => {
 		handlers.idle({});
 		await new Promise((done) => setTimeout(done, 50));
 		expect(updates.element().textContent).toBe(before);
+	});
+
+	it('a click pins a feature with a card; it outlives the pointer; a click on nothing to read unpins', async () => {
+		const screen = await mount();
+		const pinned = screen.getByTestId('pinned');
+		click();
+		await expect.element(pinned).toMatchTextContent(/^region:line/);
+		handlers.mouseout({});
+		handlers.movestart({});
+		await expect.element(pinned).toMatchTextContent(/^region:line/);
+
+		drawn = [hit('grid_cell:fill', 'c1')];
+		click();
+		await expect.element(pinned).toHaveTextContent('none');
+	});
+
+	it('a pin no longer drawn where it was clicked closes when the map settles', async () => {
+		const screen = await mount();
+		const pinned = screen.getByTestId('pinned');
+		click();
+		await expect.element(pinned).toMatchTextContent(/^region:line/);
+		drawn = [];
+		handlers.idle({});
+		await expect.element(pinned).toHaveTextContent('none');
+	});
+
+	it('dismiss closes both cards, and the hover stays closed until the pointer moves', async () => {
+		const screen = await mount();
+		move();
+		click();
+		await expect.element(screen.getByTestId('pinned')).toMatchTextContent(/^region:line/);
+		await screen.getByTestId('dismiss').click();
+		await expect.element(screen.getByTestId('pinned')).toHaveTextContent('none');
+		await expect.element(screen.getByTestId('hovered')).toHaveTextContent('none');
+		handlers.idle({});
+		await expect.element(screen.getByTestId('hovered')).toHaveTextContent('none');
+		move();
+		await expect.element(screen.getByTestId('hovered')).toMatchTextContent(/^region:line/);
+	});
+
+	it('highlights the hovered and pinned feature, and never writes to a source that is gone', async () => {
+		const screen = await mount();
+		click();
+		await expect.element(screen.getByTestId('pinned')).toMatchTextContent(/^region:line/);
+		expect(setFeatureState).toHaveBeenCalledWith(
+			{ source: 'region', sourceLayer: undefined, id: 'r' },
+			{ hover: true }
+		);
+
+		// Its layer hidden takes the source with it: closing the pin writes nothing.
+		sources.delete('region');
+		drawn = [];
+		handlers.idle({});
+		await expect.element(screen.getByTestId('pinned')).toHaveTextContent('none');
+		expect(removeFeatureState).not.toHaveBeenCalled();
 	});
 });
