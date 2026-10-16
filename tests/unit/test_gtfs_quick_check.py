@@ -204,3 +204,50 @@ def test_with_time_left_every_fact_is_read() -> None:
     with zipfile.ZipFile(FEED) as zf:
         facts = _facts(zf, AREA, deadline=time.monotonic() + 60)
     assert facts["stops_in_area"] and facts["modes"] and facts["service"]
+
+
+def _serving(blob: bytes, headers: dict[str, str] | None = None) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        start, end = (
+            int(x) for x in request.headers["range"].removeprefix("bytes=").split("-")
+        )
+        end = min(end, len(blob) - 1)
+        return httpx.Response(
+            206,
+            content=blob[start : end + 1],
+            headers={
+                "Content-Range": f"bytes {start}-{end}/{len(blob)}",
+                **(headers or {}),
+            },
+        )
+
+    return httpx.MockTransport(handler)
+
+
+def test_a_zip_bomb_is_refused_by_the_quick_check() -> None:
+    """The same zip check every reader makes: a stops.txt that unpacks 600:1."""
+    from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedRefused
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "stops.txt", "stop_id,stop_lat,stop_lon\n" + "s,45.0,7.0\n" * 200_000
+        )
+    with pytest.raises(GtfsFeedRefused):
+        quick_check(
+            "https://feeds.example/f.zip", AREA, transport=_serving(buffer.getvalue())
+        )
+
+
+def test_a_malformed_last_modified_leaves_the_dataset_unconfirmed() -> None:
+    """The header is the server's: a date it cannot be, or one past 9999 with an
+    offset, only leaves the copy unpinned; the facts stand."""
+    for modified in ("not a date", "Fri, 31 Dec 9999 23:59:59 -2359"):
+        result = quick_check(
+            f"{HOSTED}mdb-1/latest.zip",
+            AREA,
+            feed_id="mdb-1",
+            transport=_serving(BLOB, {"ETag": '"v1"', "Last-Modified": modified}),
+        )
+        assert result.dataset_id is None
+        assert result.stops_in_area

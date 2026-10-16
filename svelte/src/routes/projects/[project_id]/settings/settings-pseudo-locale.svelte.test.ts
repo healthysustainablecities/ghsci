@@ -212,6 +212,10 @@ async function open(slug: string) {
 		country: { code: 'IT' },
 		region: { kind: 'place', query: '⟦Turin⟧', country_code: 'IT', osm_type: 'relation', osm_id: 1 }
 	};
+	// A project opens on its saved draft: nothing to autosave, so the pages that
+	// wait for a saved draft (the timetable list) load at once, as they do in use.
+	projectStore.lastSavedJson = JSON.stringify(projectStore.config);
+	projectStore.syncStatus = 'synced';
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const screen = await render(Harness, {
 		page: (await PAGES[`./${slug}/+page.svelte`]()).default,

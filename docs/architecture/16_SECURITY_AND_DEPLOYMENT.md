@@ -133,9 +133,9 @@ the Mobility Database catalogue lists publishers' own servers, so its links are
 not ours to trust.
 
 - **Rules at every hop:** https only, port 443, no credentials in the URL.
-- **Address check:** every address the host resolves to must be public (`ipaddress.is_global`, not multicast; IPv4-mapped IPv6 unwrapped).
+- **Address check:** every address the host resolves to must be public (`ipaddress.is_global`, not multicast). An IPv6 address that carries an IPv4 one (IPv4-mapped, NAT64 `64:ff9b::/96`, the deprecated IPv4-compatible `::/96`) is judged by the IPv4 inside, which `is_global` does not look at (OWASP SSRF).
 - **Pinning:** the connection goes to the address that was checked, while `Host` and `sni_hostname` keep the name, so the certificate is still verified against it.
-- **Redirects** are followed by hand and re-checked, at most 5. Caller headers (a provider key) reach the first host only.
+- **Redirects** are followed by hand and re-checked, at most 5. Caller headers (a provider key) reach the first host only, except `Range`, which is no credential (RFC 9110) and follows a redirect to a CDN.
 - **Range reads:** `RangeFile` reads single zip members through the same guard with HTTP `Range` requests.
 
 Refusals raise `PublicFetchRefused`.
@@ -150,14 +150,20 @@ The settings page's download endpoint (`POST /projects/{id}/gtfs/downloads`) has
 - it answers 202 at once, so the maintenance lease is not held during the transfer;
 - each user may start 30 downloads an hour, 10 of them new links (a check of a file already downloaded, after the days change, is not counted; a link not yet pinned is downloaded afresh, so it always counts);
 - two run at a time, and the check after each runs one at a time;
-- a link's download stops after 10 minutes in all, and 60 s without data, so a server that trickles cannot hold the two threads;
-- a downloaded zip is checked (`check_feed_zip`: size, compression ratio) before anything reads it.
+- a download stops after 30 minutes in all (a pasted link's after 10), and 60 s without data, so a server that trickles cannot hold the two threads; every network read is a chunk, so a cancel, the deadline and the size cap apply as bytes arrive;
+- a downloaded zip is checked (`check_feed_zip`: size, the compression ratio of each file and of the zip as a whole) before anything reads it; a range-read zip gets the same check (`check_feed_members`), in the row check and in the days route.
+
+A project's configuration names a fetched feed and its copy, nothing more: `force_refetch` (which rebuilds the copy every project shares) comes only from the apply's refresh intent, and the read timeout is the server's.
 
 A deadline (`open_public(deadline=…)`) holds every socket operation of the request to the time left: the connection, the TLS handshake and the response headers as well as the body, through a network backend that gives each read and write only that time. A server that trickles its headers is cut off like one that trickles its body. Name resolution is outside the sockets, so no hop (the first request or a redirect) starts once the deadline has passed. The Mobility Database API client runs under the same deadline and refuses an answer over 16 MB.
 
-Reading a remote zip with range requests (`RangeFile`, for the row checks and the days) takes at most the bytes each request asked for, whatever the server sends; refuses a file the server says is over 2 GiB and any single read over 64 MiB (a zip's directory states its own size, and the reader asks for that much at once); and stops at the reader's deadline. The days route checks the zip directory the same way and leaves calendars over 16 MB compressed for the Add. A calendar is summed per weekday, never walked day by day, and one spanning more than 200 years is refused.
+Reading a remote zip with range requests (`RangeFile`, for the row checks and the days) asks for the bytes as stored (`Accept-Encoding: identity`) and takes at most the bytes each request asked for, whatever the server sends; refuses a file the server says is over 2 GiB and any single read over 64 MiB (a zip's directory states its own size, and the reader asks for that much at once); and stops at the reader's deadline. The days route has one 10 s deadline for the request, whatever the number of timetables, checks the zip directory the same way and leaves calendars over 16 MB compressed for the Add. A calendar is summed per weekday, never walked day by day, and one spanning more than 200 years is refused.
 
 A link is checked when the draft is saved, not only when it is fetched: `PUT /projects/{id}/draft` refuses a GTFS `fetch` of `provider: "url"` that `GtfsFetchSpec` refuses (not https, a name and password in it, another port). Its citation is the address without its query, and download errors name the URL without its query, since a query string often carries a key. `configure_logging` sets the `httpx` and `httpcore` loggers to WARNING, since httpx logs every request's full URL at INFO.
+
+Stored diagnostics are redacted by key (`src/ghsci/redaction.py`): an exact sensitive name, or a name with a sensitive suffix (`_api_key`, `_apikey`, `_token`, `_secret`, `_password`), in JSON and in `name=value` text. That covers `transitland_api_key`, `mobilitydatabase_refresh_token` and their environment spelling `GHSCI_GTFS__…`.
+
+**Rotate the Transitland key if one was ever set before the scrub migrations** (project `0017_scrub_gtfs_secret`, Postgres `0020_scrub_gtfs_secret`). They clear the key from stored runs, but DuckDB keeps freed blocks until they are reused, and backups, support bundles and logs taken before them still hold it. The migrations' header comments carry the numbers they had before they were renumbered; they are left as they are, since editing an applied migration changes its checksum.
 
 ### DuckDB-file corruption recovery
 

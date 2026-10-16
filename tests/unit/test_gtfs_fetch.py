@@ -451,3 +451,59 @@ def test_applying_a_link_needs_its_pin(tmp_path: Path) -> None:
             },
             {},
         )
+
+
+def test_many_small_members_that_unpack_to_gigabytes_are_refused() -> None:
+    """Each member under the 1 MiB floor of the per-member ratio, but 2,000 of
+    them at 1,000:1 unpack to 2 GB from 2 MB: the whole zip's ratio refuses it
+    (real feeds stay under 40:1)."""
+    from zipfile import ZipInfo
+
+    from ghsci.loaders.builtins._gtfs_fetch import check_feed_members
+
+    members = []
+    for i in range(2000):
+        info = ZipInfo(f"f{i}.txt")
+        info.file_size, info.compress_size = 2**20 - 1, 2**10
+        members.append(info)
+    with pytest.raises(GtfsFeedRefused, match="whole"):
+        check_feed_members(members)
+    real = ZipInfo("stop_times.txt")
+    real.file_size, real.compress_size = 200 * 2**20, 10 * 2**20
+    check_feed_members([real])
+
+
+def test_a_project_config_cannot_steer_the_shared_download(tmp_path: Path) -> None:
+    """``force_refetch`` (a rebuild of the cross-project cache entry) comes only
+    from the apply's refresh intent, and a config's read timeout is not used."""
+    from ghsci.loaders.builtins import _gtfs_fetch as fetch_module
+    from ghsci.loaders.builtins.gtfs import GtfsLoader
+
+    seen: list[GtfsFetchSpec] = []
+
+    def fetch(spec: GtfsFetchSpec, *_: object, **__: object) -> Path:
+        seen.append(spec)
+        return tmp_path / "f.zip"
+
+    entry = {
+        "provider": "mobilitydatabase",
+        "feed_id": "mdb-1",
+        "force_refetch": True,
+        "timeout_s": 999_999.0,
+    }
+    params = {
+        "feature_type_id": "ft",
+        "fetch_feeds": [entry],
+        "fetch_cache_dir": str(tmp_path),
+        "representative_date": "20240515",
+    }
+    import pytest as _pytest
+
+    with _pytest.MonkeyPatch.context() as mp:
+        mp.setattr(fetch_module, "fetch_feed", fetch)
+        GtfsLoader._download_fetched(params, force_refresh=False)
+        GtfsLoader._download_fetched(params, force_refresh=True)
+    assert [(s.force_refetch, s.timeout_s) for s in seen] == [
+        (False, GtfsFetchSpec.model_fields["timeout_s"].default),
+        (True, GtfsFetchSpec.model_fields["timeout_s"].default),
+    ]

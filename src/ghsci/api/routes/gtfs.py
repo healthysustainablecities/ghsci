@@ -168,25 +168,25 @@ class GtfsCandidates(BaseModel):
 
     area_bbox: tuple[float, float, float, float]
     feeds: list[Candidate]
-    """Feeds whose catalogue box touches the study area (or, with no box, in its
-    country), current before expired, best coverage first."""
+    """Feeds whose catalogue box intersects the study area, current before
+    expired, best coverage first; the page lists each once its check finds stops
+    in the area. With a search, the matches anywhere."""
     wide: list[Candidate]
-    """National and international feeds: a box far larger than the area."""
+    """National and international feeds (a box far larger than the area) and
+    feeds with a broken box: checked only on demand."""
 
 
 async def _study_area(
     project_id: UUID, request: Request, repo: Any, gate: Any
-) -> tuple[BaseGeometry, str | None]:
-    """The draft's study area (buffered, as the loader reads it) and country."""
+) -> BaseGeometry:
+    """The draft's study area, buffered as the loader reads it."""
     draft = await gate.run(
         lambda: repo.get_draft(ProjectId(project_id)), label="gtfs:draft"
     )
     return await _area_of(draft, request)
 
 
-async def _area_of(
-    draft: dict[str, Any] | None, request: Request
-) -> tuple[BaseGeometry, str | None]:
+async def _area_of(draft: dict[str, Any] | None, request: Request) -> BaseGeometry:
     region = (draft or {}).get("region")
     if not region:
         raise GtfsNoStudyArea()
@@ -205,10 +205,7 @@ async def _area_of(
     geometry = summary.buffer_geojson or summary.geometry_geojson
     if geometry is None:
         raise GtfsNoStudyArea()
-    country = ((draft or {}).get("country") or {}).get("code") or region.get(
-        "country_code"
-    )
-    return shape(geometry.get("geometry", geometry)), country
+    return shape(geometry.get("geometry", geometry))
 
 
 @project_router.get("/{project_id}/gtfs/candidates", response_model=GtfsCandidates)
@@ -220,14 +217,14 @@ async def gtfs_candidates(
     q: str | None = Query(default=None, max_length=100),
 ) -> Any:
     """Catalogue feeds for the study area, ranked; no feed is downloaded."""
-    area, country = await _study_area(project_id, request, repo, gate)
+    area = await _study_area(project_id, request, repo, gate)
     try:
         rows = await run_in_threadpool(
             _gtfs_fetch.catalogue_rows, cache_dir=_gtfs_cache_dir(request)
         )
     except (RuntimeError, httpx.HTTPError) as exc:
         raise GtfsCatalogueUnavailable() from exc
-    feeds, wide = _gtfs_fetch.rank_candidates(rows, area.bounds, country, q)
+    feeds, wide = _gtfs_fetch.rank_candidates(rows, area, q)
     return GtfsCandidates(area_bbox=area.bounds, feeds=feeds, wide=wide).model_dump(
         mode="json"
     )
@@ -246,7 +243,7 @@ async def gtfs_feed_check(
 ) -> Any:
     """One feed's facts for the study area, read with range requests."""
     _count_check(request)
-    area, _country = await _study_area(project_id, request, repo, gate)
+    area = await _study_area(project_id, request, repo, gate)
     try:
         url = await run_in_threadpool(
             _gtfs_fetch.download_url_for,
@@ -371,7 +368,7 @@ async def _project(
         lambda: repo.get_draft(ProjectId(project_id)), label="gtfs:project"
     )
     draft: dict[str, Any] = dict(stored or {})
-    area, _country = await _area_of(draft, request)
+    area = await _area_of(draft, request)
     entries = [_entry_params(e) for e in (draft.get("sources") or {}).get("gtfs") or []]
     first = entries[0] if entries else {}
     policy = resolve_methodology(
@@ -432,7 +429,9 @@ async def gtfs_days(
     if not _CHECK_SLOTS.acquire(blocking=False):
         raise GtfsBusy()
     try:
-        profiles = await run_in_threadpool(_profiles, project.entries, request)
+        profiles = await run_in_threadpool(
+            _profiles, project.entries, request, project.around
+        )
     except _UNREADABLE as exc:
         raise GtfsFeedUnreadable() from exc
     finally:
@@ -468,10 +467,12 @@ _FULL_CHECK_SLOT = threading.Lock()
 _DOWNLOADS_PER_OWNER = RequestRateLimiter(max_requests=30, window_s=3600)
 _DOWNLOADS_GLOBAL = RequestRateLimiter(max_requests=300, window_s=3600)
 _LINKS_PER_OWNER = RequestRateLimiter(max_requests=10, window_s=3600)
-# A pasted link's whole download, and each of its reads: a server that trickles
-# cannot hold one of the two download threads for long.
+# A download's whole time, and each of its reads: a server that trickles cannot
+# hold one of the two download threads for long. A national catalogue feed is up
+# to 2 GiB; a pasted link is a city's.
+_CATALOGUE_DEADLINE_S = 1800.0
 _LINK_DEADLINE_S = 600.0
-_LINK_READ_TIMEOUT_S = 60.0
+_READ_TIMEOUT_S = 60.0
 # Finished downloads kept for polling; older ones are forgotten (404, start again).
 _KEPT_DOWNLOADS = 256
 
@@ -531,7 +532,7 @@ async def start_gtfs_download(
             url=body.url,
             sha256=body.sha256,
             force_refetch=body.provider == "url" and body.sha256 is None,
-            **({"timeout_s": _LINK_READ_TIMEOUT_S} if body.provider == "url" else {}),
+            timeout_s=_READ_TIMEOUT_S,
         )
     except ValueError as exc:
         raise (
@@ -661,7 +662,9 @@ def _download(
                 if deployment is not None
                 else None,
                 cache_enabled=deployment.cache.enabled if deployment else True,
-                deadline_s=_LINK_DEADLINE_S if spec.provider == "url" else None,
+                deadline_s=_LINK_DEADLINE_S
+                if spec.provider == "url"
+                else _CATALOGUE_DEADLINE_S,
             )
         current.state = "checking"
         with _FULL_CHECK_SLOT:
@@ -687,9 +690,11 @@ def _checked(
     cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
     with path.open("rb") as fh:
         sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
-    mine = feed_profile(path)
+    mine = feed_profile(path, project.around)
     # The added copy's days: what the days route reads for a pinned timetable.
-    cache.set(_days_key(sha256), {d.isoformat(): n for d, n in mine.items()})
+    cache.set(
+        _days_key(sha256, project.around), {d.isoformat(): n for d, n in mine.items()}
+    )
     stated = days_of_entries(project.entries, project.around.year)
     if "representative_date" in stated:
         days: FeedDates | None = FeedDates(
@@ -698,7 +703,7 @@ def _checked(
         )
     else:
         auto = [e for e in project.entries if not e.get("representative_date")]
-        others = [p for p in _profiles(auto, request) if p is not None]
+        others = [p for p in _profiles(auto, request, project.around) if p is not None]
         pick = pick_days([*others, mine], project.days, project.around)
         days = pick.shared or (pick.per_feed or [None])[-1]
     first = project.entries[0] if project.entries else {}
@@ -719,7 +724,7 @@ def _checked(
         else None
     )
     key = hashlib.sha256(
-        f"full|{sha256}|{project.area.wkb_hex}|"
+        f"full|{sha256}|{spec.dataset_id}|{project.area.wkb_hex}|"
         f"{params.model_dump_json() if params else None}".encode()
     ).hexdigest()
     cached = cache.get(key)
@@ -743,20 +748,26 @@ def _entry_params(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def _profiles(
-    entries: list[dict[str, Any]], request: Request
+    entries: list[dict[str, Any]], request: Request, around: date
 ) -> list[dict[date, int] | None]:
     """Each timetable's trips per date, four read at once (a catalogue feed or a
     link, with range requests, or a pinned one's added copy); ``None`` for one that
     cannot be read here: without a key (Transitland), not in time, not at all, or
     with calendars too large to read with range requests. Each fails on its own."""
+    # One deadline for the request, whatever the number of timetables.
+    deadline = time.monotonic() + _DAYS_DEADLINE_S
     cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
 
     def read(entry: dict[str, Any]) -> dict[str, int] | None:
         if entry.get("source_path"):
             path = _checked_source_path(str(entry["source_path"]), request)
-            return {d.isoformat(): n for d, n in feed_profile(Path(path)).items()}
+            return {
+                d.isoformat(): n for d, n in feed_profile(Path(path), around).items()
+            }
         fetch = entry.get("fetch") or {}
-        if fetch.get("sha256") and (pinned := cache.get(_days_key(fetch["sha256"]))):
+        if fetch.get("sha256") and (
+            pinned := cache.get(_days_key(fetch["sha256"], around))
+        ):
             return dict(pinned)
         spec = GtfsFetchSpec.model_validate(
             {k: fetch.get(k) for k in ("provider", "feed_id", "dataset_id", "url")}
@@ -766,10 +777,10 @@ def _profiles(
         url = _gtfs_fetch.download_url_for(
             spec, api_key=None, cache_dir=_gtfs_cache_dir(request), transport=None
         )
-        key = hashlib.sha256(f"days|{url}".encode()).hexdigest()
+        key = hashlib.sha256(f"days|{url}|{around}".encode()).hexdigest()
         cached = cache.get(key)
         if cached is None:
-            remote = RangeFile(url, deadline=time.monotonic() + _DAYS_DEADLINE_S)
+            remote = RangeFile(url, deadline=deadline)
             with zipfile.ZipFile(remote) as zf:
                 members = zf.infolist()
                 check_feed_members(members)
@@ -780,7 +791,9 @@ def _profiles(
                     in ("trips.txt", "calendar.txt", "calendar_dates.txt")
                 ):
                     return None  # read once the timetable is added
-                cached = {d.isoformat(): n for d, n in service_profile(zf).items()}
+                cached = {
+                    d.isoformat(): n for d, n in service_profile(zf, around).items()
+                }
             cache.set(key, cached)
         return dict(cached)
 
@@ -800,8 +813,8 @@ def _profiles(
         return list(pool.map(one, entries))
 
 
-def _days_key(sha256: str) -> str:
-    return hashlib.sha256(f"days|sha256|{sha256}".encode()).hexdigest()
+def _days_key(sha256: str, around: date) -> str:
+    return hashlib.sha256(f"days|sha256|{sha256}|{around}".encode()).hexdigest()
 
 
 __all__ = ["project_router"]
