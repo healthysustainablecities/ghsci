@@ -51,6 +51,9 @@ Add the line on the day the build ships, not later.
   - A run whose public transport layer would be empty now stops with a message pointing to the settings.
   - A zip of feeds, one per mode (Melbourne's PTV), is read as its feeds: 13,993 Melbourne stops measured from one download.
   - The loader holds about half the memory on a city feed (Rome: 3.2 GB to 1.4 GB), with the same results.
+  - Under `v1`, a stop counts as covered on a day only when it has a departure inside the hours measured, not any departure that day: a stop served every weekday at midday but in the morning peak only on Mondays is no longer frequent.
+  - A requested day past a timetable's calendar is left out of its coverage share instead of counted as a day without service, so a timetable that ends mid-week no longer drops its stops under `v1` (methodology decision).
+  - Stops that every trip passes with blank times (GTFS allows them between timepoints) are counted and said; `v1` interpolates their times, as gtfs-kit and ArcGIS do, unless the project chooses otherwise (methodology decision; every `v1` GTFS project runs its transit layer once more).
   - Results do not move for any project that states its days. Under `legacy_v0` and `v1`, stops served by frequency-based trips (`frequencies.txt`) now get their headway.
   - Transit stop ids change once, since a feed is now named by its content. Every GTFS project's data preparation runs once more after this deploy.
 

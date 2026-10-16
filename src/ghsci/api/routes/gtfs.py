@@ -357,6 +357,8 @@ class _Project(NamedTuple):
     hours: GtfsHours
     default_hours: GtfsHours
     headway_model: Literal["gtfs_kit", "legacy", "legacy_corrected"]
+    interpolate: bool
+    """Blank stop times interpolated: the project's choice, else its methodology's."""
     around: date
     """The anchor of the day pick (``_gtfs_days.anchor``)."""
 
@@ -405,6 +407,11 @@ async def _project(
             is_default=True,
         ),
         headway_model=policy.gtfs_headway_model,
+        interpolate=bool(
+            policy.gtfs_interpolate_stop_times
+            if first.get("interpolate_stop_times") is None
+            else first["interpolate_stop_times"]
+        ),
         around=anchor(year, (area.bounds[1] + area.bounds[3]) / 2),
     )
 
@@ -715,7 +722,7 @@ def _checked(
             service_days=first.get("service_days"),
             route_types=first.get("route_types"),
             agency_ids=first.get("agency_ids"),
-            interpolate_stop_times=bool(first.get("interpolate_stop_times")),
+            interpolate_stop_times=project.interpolate,
             legacy_no_direction_split=bool(first.get("legacy_no_direction_split")),
             headway_model=project.headway_model,
             **days.model_dump(),

@@ -681,6 +681,13 @@ def _shape_osm_chain(
     if "time_window" not in gtfs_params and policy.gtfs_default_time_window:
         start, end = policy.gtfs_default_time_window
         gtfs_params["time_window"] = {"start": start, "end": end}
+    # Blank stop times interpolated where the methodology asks and the project does not
+    # choose; nothing is sent otherwise, so other projects' ingestion keys stay as they were.
+    if (
+        policy.gtfs_interpolate_stop_times
+        and "interpolate_stop_times" not in gtfs_params
+    ):
+        gtfs_params["interpolate_stop_times"] = True
     # Headways counted the way legacy counts them, only under a methodology that asks, so
     # every other project's params (and so its ingestion key) stay as they were.
     if policy.gtfs_headway_model != "gtfs_kit":

@@ -122,6 +122,10 @@ class FullCheck(BaseModel):
     served_stops_in_area: int
     """Stops the run will emit: inside the study area, with a departure in the
     hours on those days. Worked out by the loader itself, so it cannot differ."""
+    untimed_stops_in_area: int | None = None
+    """Stops inside the study area with no departure time on any trip (GTFS allows
+    blank times between timepoints), which the run leaves out unless it interpolates.
+    None when the feed runs on none of the days, or for a check stored before it."""
 
 
 def full_check(
@@ -148,10 +152,11 @@ def full_check(
     facts = each[0] if len(each) == 1 else _together(each)
     # ponytail: the loader's own computation, so the count cannot drift from the
     # run's; costs the loader's memory for the area cut (a city feed's own size).
+    loader = GtfsLoader()
     served = (
         sum(
             1
-            for _ in GtfsLoader()._compute_one_feed(
+            for _ in loader._compute_one_feed(
                 feed_path=path, params=params, region_polygon=area
             )
         )
@@ -166,6 +171,7 @@ def full_check(
         representative_date=params.representative_date if params else None,
         date_range=params.date_range if params else None,
         served_stops_in_area=served,
+        untimed_stops_in_area=loader.untimed_stops_in_area if params else None,
         **facts,
     )
 
