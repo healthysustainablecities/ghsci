@@ -72,15 +72,6 @@ const NO_STREETS: SettingsFailure = {
 /** Keyed by `error_subtype`, the code the backend names the cause with. None of
  *  these offers Retry: the same configuration fails the same way. */
 const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
-	// Legacy GHSCI 4.16's method folds the whole street network in memory and
-	// refuses a region over its node limit; the method follows the grid.
-	legacy_fold_too_large: {
-		title: "This area is too large for legacy GHSCI 4.16's method",
-		message:
-			"Legacy GHSCI 4.16's method cannot yet build the street network of an area this large. Under Aggregation, choose a grid other than legacy GHSCI's: it uses the GHSCI method, which handles large areas. Then run the analysis again.",
-		section: 'aggregation',
-		label: 'Choose another grid'
-	},
 	metric_crs_invalid: {
 		title: 'The map projection does not fit this study area',
 		message:

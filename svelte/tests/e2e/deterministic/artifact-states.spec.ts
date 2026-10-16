@@ -110,13 +110,18 @@ for (const scenario of ['current', 'current_tiles'] as const) {
 		// the archive bakes into it.
 		await zoomToNativeCells(page);
 		const points = await probes(page);
-		expect(distinct(await hoverAt(page, 'Access to fresh food', points))).toEqual([10, 20, 30, 40]);
+		const cells = await hoverAt(page, 'Access to fresh food', points);
+		expect(distinct(cells)).toEqual([10, 20, 30, 40]);
+		await expect(await tooltipAt(page, points, cells)).not.toContainText(AREA_AVERAGE);
 
-		// Below it the grid is overview blocks, and no block presents one member
-		// cell's value as its own.
+		// Below it the grid is overview blocks. Each reports its own average of the
+		// cells under it, the value it is painted with, and says it is one.
 		await zoomBy(page, 'Minus');
 		await zoomBy(page, 'Minus');
-		expect(distinct(await hoverAt(page, 'Access to fresh food', points))).toEqual([]);
+		const blocks = await hoverAt(page, 'Access to fresh food', points);
+		expect(distinct(blocks).length).toBeGreaterThan(0);
+		expect(distinct(blocks).every((value) => value >= 10 && value <= 40)).toBe(true);
+		await expect(await tooltipAt(page, points, blocks)).toContainText(AREA_AVERAGE);
 	});
 }
 
@@ -199,6 +204,18 @@ async function hoverAt(page: Page, metric: string, points: Point[]): Promise<(nu
 	return values;
 }
 
+/** The caption a tooltip on an overview block carries. */
+const AREA_AVERAGE = 'Average of the cells in this area';
+
+/** The tooltip with the pointer back on the first point that showed a value. */
+async function tooltipAt(page: Page, points: Point[], values: (number | null)[]) {
+	const at = points[values.findIndex((value) => value !== null)];
+	await page.mouse.move(at.x, at.y);
+	const tooltip = page.getByTestId('feature-tooltip');
+	await expect(tooltip).toBeVisible();
+	return tooltip;
+}
+
 const distinct = (values: (number | null)[]) =>
 	[...new Set(values.filter((value) => value !== null))].sort((a, b) => a - b);
 
@@ -260,8 +277,38 @@ for (const scenario of ['current', 'current_tiles'] as const) {
 			)
 		).toBe(true);
 		expect(await alphaAt(page, await canvasCentre(page))).toBeGreaterThan(0);
+		const blocks = await hoverAt(page, UNBAKED_METRIC.name, points);
+		expect(distinct(blocks).length).toBeGreaterThan(0);
+		expect(distinct(blocks).every((value) => value >= 25 && value <= 100)).toBe(true);
+		await expect(await tooltipAt(page, points, blocks)).toContainText(AREA_AVERAGE);
 	});
 }
+
+test('a still pointer reads the metric switched to on the same tiles', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+	await zoomToNativeCells(page);
+	const points = await probes(page);
+	const values = await hoverAt(page, 'Access to fresh food', points);
+	// The cell baked with 10 for fresh food carries 40 for transit.
+	const cell = points[values.indexOf(10)];
+	await page.mouse.move(cell.x, cell.y);
+
+	// Chosen from the keyboard, so the pointer never moves: only what is drawn under
+	// it changes, and the tooltip follows.
+	await page
+		.getByTestId('indicators-panel')
+		.getByRole('button', { name: /Access to public transport/ })
+		.focus();
+	await page.keyboard.press('Enter');
+	const transit = page
+		.getByTestId('feature-tooltip')
+		.filter({ hasText: 'Access to public transport' })
+		.locator('dd')
+		.first();
+	await expect.poll(async () => Number.parseFloat((await transit.textContent()) ?? '')).toBe(40);
+});
 
 test('tiles the server cannot serve yet are asked for again, and paint once it can', async ({
 	page

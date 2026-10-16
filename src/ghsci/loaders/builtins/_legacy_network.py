@@ -16,13 +16,6 @@ from typing import Any
 
 import networkx as nx
 
-#: Selected nodes above which the fold is refused. The fold copies every edge's
-#: attributes and geometry (``to_undirected`` deep-copies them) on top of OSMnx's own
-#: graph, and a columnar port certified against it does not exist yet. The process grew
-#: by 6.0 KB per selected node on Las Palmas 2025 (67,866 nodes) and on a Turin region
-#: (134,183), so this limit is about 9 GB, well inside a 24 GiB worker.
-LEGACY_FOLD_MAX_SELECTED_NODES = 1_500_000
-
 
 def prune_short_dangles(graph: Any, threshold_m: float) -> tuple[int, int]:
     """Remove short dead-end edges and the nodes they leave alone, in one pass.
