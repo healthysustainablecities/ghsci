@@ -25,24 +25,34 @@ test('renders the title + formatted, non-empty rows (empty fields dropped)', asy
 	expect(screen.getByText('Missing').query()).toBeNull();
 });
 
-test('resolves dotted keys + uses the fallback title when none given', async () => {
+test('resolves dotted keys, and renders no heading when the descriptor has none', async () => {
 	const descriptor: TooltipDescriptor = { fields: [{ key: 'addr.full', label: 'Address' }] };
 	const screen = await render(FeatureTooltip, {
 		descriptor,
-		properties: { addr: { full: '12 Main St' } },
-		fallbackTitle: 'Point of interest'
+		properties: { addr: { full: '12 Main St' } }
 	});
-	await expect.element(screen.getByText('Point of interest')).toBeInTheDocument();
 	await expect.element(screen.getByText('12 Main St')).toBeInTheDocument();
+	expect(screen.container.querySelector('p')).toBeNull();
 });
 
 test('the minimal descriptor — { fields: [{ key, label }] } — renders (the easy-add path)', async () => {
 	const screen = await render(FeatureTooltip, {
 		descriptor: { fields: [{ key: 'pop', label: 'Population' }] },
-		properties: { pop: '1,234' },
-		fallbackTitle: 'Grid cell'
+		properties: { pop: '1,234' }
 	});
-	await expect.element(screen.getByText('Grid cell')).toBeInTheDocument();
 	await expect.element(screen.getByText('Population')).toBeInTheDocument();
 	await expect.element(screen.getByText('1,234')).toBeInTheDocument();
+});
+
+test('an overview block says its values are averages', async () => {
+	const descriptor: TooltipDescriptor = {
+		title: 'Walkability',
+		fields: [{ key: 'v', label: 'Value' }]
+	};
+	const screen = await render(FeatureTooltip, {
+		descriptor,
+		properties: { v: 3 },
+		aggregate: true
+	});
+	await expect.element(screen.getByText('Average of the cells in this area')).toBeInTheDocument();
 });

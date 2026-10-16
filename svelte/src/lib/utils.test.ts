@@ -35,6 +35,12 @@ describe('formatHeadline', () => {
 		expect(formatHeadline(1900, 'people per km²')).toBe('1.9k');
 	});
 
+	test('a share reads to a tenth, always', () => {
+		expect(formatHeadline(98, '% with access')).toBe('98.0');
+		expect(formatHeadline(72.46, ' % of people')).toBe('72.5');
+		expect(formatHeadline(0.04, '% with access')).toBe('0.0');
+	});
+
 	test('a small headline keeps its significant digits (compact would read 0 and 100)', () => {
 		expect(formatHeadline(0.4353)).toBe('0.44');
 		expect(formatHeadline(99.6)).toBe('99.6');
