@@ -136,13 +136,17 @@ def preload(phase: Phase) -> None:
 
 
 def warn_on_thread_imports() -> None:
-    """Log a WARNING the first time a package is imported on a thread other than
-    the main one: the next gap in :data:`PRELOAD`, named before it can deadlock.
+    """Log a WARNING when a top-level package is first imported on a thread
+    other than the main one: its ``__init__`` then runs on that thread, holding
+    the package's lock, which is how the deadlocks come about. It names the next
+    gap for :data:`FOUND_RUNNING` before it can deadlock.
 
-    Uses the ``import`` audit event, which Python raises only when a module is
-    actually loaded, never for one already in ``sys.modules``. The hook stays for
-    the life of the process (audit hooks cannot be removed); the worker installs
-    it once, before dispatch.
+    A submodule of a package already loaded is not reported: a library loading
+    its own internals as it works can deadlock only through an import cycle, and
+    this code's own deferred imports are held by the tests. Uses the ``import``
+    audit event, which Python raises only when a module is actually loaded, never
+    for one already in ``sys.modules``. The hook stays for the life of the process
+    (audit hooks cannot be removed); the worker installs it once, before dispatch.
     """
     log = logging.getLogger(__name__)
     main = threading.main_thread()
@@ -154,7 +158,7 @@ def warn_on_thread_imports() -> None:
             return
         thread = threading.current_thread()
         package = str(args[0]).partition(".")[0]
-        if thread is main or package in seen:
+        if thread is main or package in seen or package in sys.modules:
             return
         seen.add(package)
         logging_now.on = True

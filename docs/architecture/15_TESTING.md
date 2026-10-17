@@ -188,7 +188,7 @@ The rules, each held by `tests/unit/test_imports_and_threads.py`:
   - `ghsci.loaders` never imports `ghsci.indicators`.
   - A shared primitive goes below both, like `ghsci._abort` and `ghsci._hashing`.
 - **Third-party imports deferred inside functions go in the preload.** A module imported inside a function in `loaders/`, `indicators/`, `spatial/` or `roi/` is listed in `ghsci/orchestration/preload.py`. The orchestrator imports that list before it starts the download, publication and indicator pools. The test compares the list with the source both ways, so a missing entry and a stale one both fail.
-- **What no scan sees is logged.** The worker reports any package first imported on a thread other than the main one: `module first imported on thread …`. A library's own deferred imports are the usual case, along with a module found by name. Add each one to `FOUND_RUNNING` in `preload.py`, with what triggers it. The Las Palmas parity runs log none.
+- **What no scan sees is logged.** The worker reports any top-level package first imported on a thread other than the main one: `module first imported on thread …`. A library's own deferred imports are the usual case, along with a module found by name. Add each one to `FOUND_RUNNING` in `preload.py`, with what triggers it. The Las Palmas parity runs log none.
 
 ### Fixture conventions
 
