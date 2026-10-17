@@ -52,6 +52,39 @@ test('the page works at phone width with no sideways scroll', async ({ page }) =
 	);
 });
 
+// A timetable still being checked holds a row's room, and the map keeps its
+// caption's line: the checks that land do not push the link box below them down.
+// They did, by a layout shift over the budget on a slow CI runner (2026-10-16).
+test('the list keeps its height while its timetables are checked', async ({ page }) => {
+	let answer!: () => void;
+	const answered = new Promise<void>((resolve) => (answer = resolve));
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
+	await page.route(
+		(url) => /\/gtfs\/feeds\/mobilitydatabase\/[^/]+$/.test(url.pathname),
+		async (route) => {
+			await answered;
+			await route.fallback();
+		}
+	);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);
+	const map = page.getByRole('figure');
+	const list = page.getByRole('list', { name: 'Timetables' });
+	const span = async () => {
+		const top = (await map.boundingBox())?.y ?? 0;
+		const box = await list.boundingBox();
+		return box ? box.y + box.height - top : 0;
+	};
+	await expect(list).toBeVisible();
+	const checking = await span();
+	await expectNoViolations(page, 'timetables being checked');
+
+	answer();
+	for (const name of ['Azienda Trasporti Milanesi (ATM)', 'Trenord', 'Trenitalia', 'STAV Vigevano'])
+		await expect(page.getByRole('button', { name: `Add ${name}` })).toBeVisible();
+	await expect(page.getByText(/Stops of the timetable/)).toBeVisible();
+	expect(await span()).toBe(checking);
+});
+
 test('a network the catalogue lacks is added from a link', async ({ page }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);
