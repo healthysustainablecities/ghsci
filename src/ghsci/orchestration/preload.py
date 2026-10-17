@@ -106,8 +106,11 @@ FOUND_RUNNING: dict[Phase, tuple[str, ...]] = {
         "ghsci.indicators.reporting_scope",
         # _code_identity.storage_code_files: find_spec imports the parent package.
         "ghsci_server",
-        # numba, at its first compilation.
+        # numba, at its first compilation: cffi, which loads its backend and
+        # parser as it is used.
+        "_cffi_backend",
         "cffi",
+        "pycparser",
         "colorama",
         "coverage",
         # geopandas and pandas, converting to and from Arrow.
