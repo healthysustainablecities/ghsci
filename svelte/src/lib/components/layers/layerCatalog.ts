@@ -26,6 +26,7 @@ import type { LayerManifestEntry } from '#lib/api/layers.js';
 import type { FilterSpecification } from 'maplibre-gl';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { fmt, tooltipTitle, type TooltipDescriptor } from '#lib/components/map/tooltip.js';
+import * as m from '#lib/paraglide/messages.js';
 import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 
 /** The resolved display cutoff for a choropleth layer: show cells whose value is
@@ -51,42 +52,77 @@ interface LayerCatalogEntry {
 	tooltip?: TooltipDescriptor;
 }
 
+// Every word below is a getter over a message, read when it is shown, so it follows
+// the reader's language; a plain `m.…()` here would freeze the language the module
+// loaded in.
+
 /** Open-greenspace public-access codes → human labels. */
-const PUB_ACCESS = { OA: 'Public', RA: 'Restricted', XA: 'Excluded' };
+const PUB_ACCESS = {
+	get OA() {
+		return m.map_tooltip_access_public();
+	},
+	get RA() {
+		return m.map_tooltip_access_restricted();
+	},
+	get XA() {
+		return m.map_tooltip_access_excluded();
+	}
+};
 
 /** Observation attribute key → human label, shared by the choropleth legend AND the
  *  hover tooltip (single source). */
-const ATTR_LABEL: Record<string, string> = { population_total: 'Population' };
+const ATTR_LABEL: Record<string, () => string> = { population_total: m.map_layer_population };
 
 /** Human label for an observation attribute key (population_total → "Population";
  *  unknown keys → underscores-to-spaces fallback). */
 export function attrLabel(attr: string): string {
-	return ATTR_LABEL[attr] ?? attr.replace(/_/g, ' ');
+	return ATTR_LABEL[attr]?.() ?? attr.replace(/_/g, ' ');
 }
 
 /** Ordered by z_index (= the layer-panel order). */
 export const LAYER_CATALOG: LayerCatalogEntry[] = [
 	{
 		slug: 'region',
-		name: 'Region',
+		get name() {
+			return m.map_layer_region();
+		},
 		renderAs: 'line',
 		color: '#0ea5e9',
 		size: 2,
 		tooltip: {
-			title: 'Study region',
+			get title() {
+				return m.map_tooltip_study_region();
+			},
 			fields: [
-				{ key: 'kind', label: 'Type' },
-				{ key: 'crs', label: 'CRS' },
-				{ key: 'display_name', label: 'Place' }
+				{
+					key: 'kind',
+					get label() {
+						return m.map_tooltip_type();
+					}
+				},
+				{
+					key: 'crs',
+					get label() {
+						return m.map_tooltip_crs();
+					}
+				},
+				{
+					key: 'display_name',
+					get label() {
+						return m.map_tooltip_place();
+					}
+				}
 			]
 		}
 	},
 	// Population is backed by the grid_cell feature type and rendered as a
 	// choropleth, so the fill is near-opaque — a low overlay opacity would wash the
-	// colour ramp out. Highlight-only (no tooltip).
+	// colour ramp out. Its tooltip is derived from the choropleth (`tooltipFor`).
 	{
 		slug: 'grid_cell',
-		name: 'Population',
+		get name() {
+			return m.map_layer_population();
+		},
 		renderAs: 'fill',
 		color: '#6366f1',
 		size: 1,
@@ -94,59 +130,121 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 	},
 	{
 		slug: 'open_space',
-		name: 'Open spaces',
+		get name() {
+			return m.map_layer_open_space();
+		},
 		renderAs: 'fill',
 		color: '#22c55e',
 		size: 1,
 		opacity: 0.25,
 		tooltip: {
-			title: (p) => (p.name as string) || 'Open space',
+			title: (p) => (p.name as string) || m.map_tooltip_open_space(),
 			fields: [
-				{ key: 'function', label: 'Type' },
-				{ key: 'pub_access', label: 'Access', format: fmt.map(PUB_ACCESS) },
-				{ key: 'area_ha', label: 'Area', format: fmt.ha }
+				{
+					key: 'function',
+					get label() {
+						return m.map_tooltip_type();
+					}
+				},
+				{
+					key: 'pub_access',
+					get label() {
+						return m.map_tooltip_access();
+					},
+					format: fmt.map(PUB_ACCESS)
+				},
+				{
+					key: 'area_ha',
+					get label() {
+						return m.map_tooltip_area();
+					},
+					format: fmt.ha
+				}
 			]
 		}
 	},
 	// Network MVT edges expose only an id → highlight-only.
-	{ slug: 'network', name: 'Street network', renderAs: 'line', color: '#737373', size: 1 },
+	{
+		slug: 'network',
+		get name() {
+			return m.map_layer_network();
+		},
+		renderAs: 'line',
+		color: '#737373',
+		size: 1
+	},
 	{
 		slug: 'pt_stop',
-		name: 'Transit stops',
+		get name() {
+			return m.map_layer_pt_stop();
+		},
 		renderAs: 'circle',
 		color: '#f59e0b',
 		size: 5,
 		opacity: 0.85,
 		tooltip: {
-			title: 'Transit stop',
+			get title() {
+				return m.map_tooltip_transit_stop();
+			},
 			fields: [
-				{ key: 'stop_id', label: 'Stop' },
-				{ key: 'headway_min', label: 'Headway', format: fmt.minutes },
+				{
+					key: 'stop_id',
+					get label() {
+						return m.map_tooltip_stop();
+					}
+				},
+				{
+					key: 'headway_min',
+					get label() {
+						return m.map_tooltip_headway();
+					},
+					format: fmt.minutes
+				},
 				// Same key, classified — the loader no longer ships a `passes_threshold`
 				// boolean, because a cutoff is a view of the headway, not a fact about it.
-				{ key: 'headway_min', label: 'Service', format: fmt.headwayClass }
+				{
+					key: 'headway_min',
+					get label() {
+						return m.map_tooltip_service();
+					},
+					format: fmt.headwayClass
+				}
 			]
 		}
 	},
 	{
 		slug: 'poi',
-		name: 'Points of interest',
+		get name() {
+			return m.map_layer_poi();
+		},
 		renderAs: 'circle',
 		color: '#e15759',
 		size: 5,
 		opacity: 0.85,
 		tooltip: {
-			title: (p) => (p.name as string) || 'Point of interest',
+			title: (p) => (p.name as string) || m.map_tooltip_point_of_interest(),
 			fields: [
-				{ key: 'category_label', label: 'Category' },
-				{ key: 'addr.full', label: 'Address' }
+				{
+					key: 'category_label',
+					get label() {
+						return m.map_tooltip_category();
+					}
+				},
+				{
+					key: 'addr.full',
+					get label() {
+						return m.map_tooltip_address();
+					}
+				}
 			]
 		}
 	},
 	// Sample points carry only routing-internal indices → highlight-only.
 	{
 		slug: 'sample_point',
-		name: 'Sample points',
+		get name() {
+			return m.map_layer_sample_point();
+		},
 		renderAs: 'circle',
 		color: '#b07aa1',
 		size: 4,
@@ -174,7 +272,9 @@ export function tooltipFor(layer: LayerManifestEntry): TooltipDescriptor | null 
 					key: layer.choropleth_attribute,
 					label: attrLabel(layer.choropleth_attribute),
 					format: fmt.count,
-					placeholder: 'No data'
+					get placeholder() {
+						return m.map_tooltip_no_data();
+					}
 				}
 			]
 		};

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_PREFS, type MapPrefs } from './paint';
 import {
 	CATALOG_BY_SLUG,
@@ -17,7 +17,8 @@ import {
 	tileSourceUrls,
 	tooltipFor
 } from './layerCatalog';
-import { fieldRow, tooltipTitle } from '#lib/components/map/tooltip.js';
+import { fieldRow, fmt, tooltipRows, tooltipTitle } from '#lib/components/map/tooltip.js';
+import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ThresholdCfg } from '#lib/stores/project/types.js';
@@ -425,5 +426,24 @@ describe('manifestHoverLayers', () => {
 		expect(manifestHoverLayers([shown(tiled)])[0][1].nativeMinZoom).toBe(12);
 		const drawn = { ...tiled, transport: 'geojson' as const };
 		expect(manifestHoverLayers([shown(drawn)])[0][1].nativeMinZoom).toBeNull();
+	});
+});
+
+describe("map cards in the reader's language", () => {
+	const locale = getLocale;
+	afterEach(() => overwriteGetLocale(locale));
+
+	it('reads names, titles, labels, codes, units and bands when shown, not when loaded', () => {
+		overwriteGetLocale(() => 'es');
+		const openSpace = CATALOG_BY_SLUG.open_space;
+		expect(openSpace.name).toBe('Espacios abiertos');
+		expect(tooltipTitle(openSpace.tooltip!, {})).toBe('Espacio abierto');
+		expect(tooltipRows(openSpace.tooltip!, { pub_access: 'OA', area_ha: 1.25 })).toEqual([
+			{ label: 'Acceso', value: 'Público' },
+			{ label: 'Superficie', value: fmt.ha(1.25) }
+		]);
+		expect(fmt.ha(1.25)).toMatch(/^1,3\s?ha$/);
+		expect(fmt.headwayClass(8)).toBe('Frecuente (≤20 min)');
+		expect(tooltipTitle(CATALOG_BY_SLUG.pt_stop.tooltip!, {})).toBe('Parada de transporte público');
 	});
 });

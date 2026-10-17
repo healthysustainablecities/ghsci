@@ -8,6 +8,7 @@
 // (plain string otherwise), `title` is optional, and `key` resolves dotted paths —
 // so adding a field is one line.
 
+import * as m from '#lib/paraglide/messages.js';
 import { formatNumber } from '#lib/utils.js';
 
 export type FeatureProps = Record<string, unknown>;
@@ -61,8 +62,15 @@ export const fmt = {
 	/** A count: rounded to a whole number with locale grouping — e.g. a grid cell's
 	 *  population (the vectorised raster value can be fractional). */
 	count: (v: unknown) => formatNumber(Math.round(Number(v))),
-	ha: (v: unknown) => `${Number(v).toFixed(1)} ha`,
-	minutes: (v: unknown) => `${Math.round(Number(v))} min`,
+	// Units through Intl, so they read in the reader's language ("1.2 ha", "8 min").
+	ha: (v: unknown) =>
+		formatNumber(Number(v), {
+			style: 'unit',
+			unit: 'hectare',
+			minimumFractionDigits: 1,
+			maximumFractionDigits: 1
+		}),
+	minutes: (v: unknown) => formatNumber(Math.round(Number(v)), { style: 'unit', unit: 'minute' }),
 	/** Classify a transit stop's `headway_min` against the two frequent-service
 	 *  thresholds this app actually publishes — ≤20 min (WHO Healthy Cities lean) and
 	 *  ≤30 min (Boeing & Higgs 2022) — which are the SAME cutoffs the
@@ -84,9 +92,9 @@ export const fmt = {
 		if (v == null || v === '') return '';
 		const min = Number(v);
 		if (!Number.isFinite(min)) return '';
-		if (min <= 20) return 'Frequent (≤20 min)';
-		if (min <= 30) return '≤30 min';
-		return 'Infrequent (>30 min)';
+		if (min <= 20) return m.map_tooltip_headway_frequent();
+		if (min <= 30) return m.map_tooltip_headway_within_30();
+		return m.map_tooltip_headway_infrequent();
 	},
 	/** Map coded values to labels (e.g. pub_access OA→Public); unknown codes pass through. */
 	map:
