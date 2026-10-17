@@ -20,7 +20,7 @@ from typing import Any, Self
 import shapely
 from pydantic import PositiveFloat, model_validator
 
-from ghsci.indicators._abort import raise_if_aborted
+from ghsci._abort import raise_if_aborted
 from ghsci.indicators.builtins._accessibility_config import (
     _CURATED_CRS,
     DESTINATION_CATEGORIES,
