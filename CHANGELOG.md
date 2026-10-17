@@ -51,6 +51,8 @@ Add the line on the day the build ships, not later.
   - A run whose public transport layer would be empty now stops with a message pointing to the settings.
   - A zip of feeds, one per mode (Melbourne's PTV), is read as its feeds: 13,993 Melbourne stops measured from one download.
   - The loader holds about half the memory on a city feed (Rome: 3.2 GB to 1.4 GB), with the same results.
+  - "Use the newer copy" downloads that copy and pins it with its own hash (it pinned the new copy with the old file's hash, and the next run was refused); "Try again" refreshes the card; a card checks its timetable again when the saved days, hours or area change, and stops asking for a download the server has forgotten twice.
+  - A card says how many stops in the area have no times in the timetable (left out unless interpolated), and when the days measured run past the timetable's dates; a picked week reads in order whatever its representative day; a link already listed is shown, not added twice.
   - Under `v1`, a stop counts as covered on a day only when it has a departure inside the hours measured, not any departure that day: a stop served every weekday at midday but in the morning peak only on Mondays is no longer frequent.
   - A requested day past a timetable's calendar is left out of its coverage share instead of counted as a day without service, so a timetable that ends mid-week no longer drops its stops under `v1` (methodology decision).
   - Stops that every trip passes with blank times (GTFS allows them between timepoints) are counted and said; `v1` interpolates their times, as gtfs-kit and ArcGIS do, unless the project chooses otherwise (methodology decision; every `v1` GTFS project runs its transit layer once more).

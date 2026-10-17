@@ -219,6 +219,7 @@
 	"gtfs_days_failed": "The days could not be worked out.",
 	"gtfs_days_invalid": "Its days or hours cannot be used: change them below.",
 	"gtfs_days_label": "Days",
+	"gtfs_days_outside_service": "It runs {span}: the days measured outside that are left out.",
 	"gtfs_days_per_feed": "Each timetable is measured in its own week: they share no full week.",
 	"gtfs_days_picked_day": "Picked from your timetables: a day inside all of them.",
 	"gtfs_days_picked_week": "Averaged. Picked from your timetables: a full week inside all of them.",
@@ -309,6 +310,16 @@
 		}
 	],
 	"gtfs_unchecked_timetables": "Timetables checked when added",
+	"gtfs_untimed_stops": [
+		{
+			"declarations": ["input count", "input shown", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{shown} stop in your area has no times in this timetable and is left out.",
+				"countPlural=other": "{shown} stops in your area have no times in this timetable and are left out."
+			}
+		}
+	],
 	"gtfs_uploaded": "Uploaded file · {name}",
 	"gtfs_use_newer": "Use the newer copy",
 	"gtfs_use_own_days": "Use {span} for this timetable",

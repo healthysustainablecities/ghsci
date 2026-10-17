@@ -305,17 +305,31 @@ export function formatPicked(
 	analysed: readonly string[]
 ): string {
 	if (!dates.date_range) return formatGtfsDate(dates.representative_date);
+	// The first and last analysed day, in order (the representative date may be
+	// any of them).
 	const [start, end] = dates.date_range.map(gtfsDate);
-	let last = start;
+	const days: Date[] = [];
 	for (let day = new Date(start); day < end; day.setDate(day.getDate() + 1)) {
-		if (analysed.includes(WEEKDAY_NAMES[day.getDay()])) last = new Date(day);
+		if (analysed.includes(WEEKDAY_NAMES[day.getDay()])) days.push(new Date(day));
 	}
-	const first = gtfsDate(dates.representative_date);
+	if (!days.length) return formatGtfsDate(dates.representative_date);
 	return new Intl.DateTimeFormat(getLocale(), {
 		day: 'numeric',
 		month: 'short',
 		year: 'numeric'
-	}).formatRange(first, last);
+	}).formatRange(days[0], days[days.length - 1]);
+}
+
+/** Whether some measured day of a full check falls outside its timetable's
+ *  service span: those days are left out of the stop's coverage (absence of data). */
+export function outsideService(facts: {
+	service: { start: string; end: string } | null;
+	date_range?: readonly string[] | null;
+}): boolean {
+	if (!facts.service || !facts.date_range) return false;
+	const last = gtfsDate(facts.date_range[1]);
+	last.setDate(last.getDate() - 1);
+	return facts.service.start > facts.date_range[0] || facts.service.end < ymd(last);
 }
 
 function ymd(day: Date): string {

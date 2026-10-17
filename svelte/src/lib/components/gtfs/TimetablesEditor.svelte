@@ -33,6 +33,20 @@
 		new Set(feeds.flatMap((f) => (f.params.fetch ? [f.params.fetch.feed_id] : [])))
 	);
 
+	// What a timetable's full check reads from the saved draft: every timetable's
+	// days, hours and filters (the pinned copy aside), the area, method and year.
+	// Null while the draft is unsaved, so a card checks what the server will read.
+	const checkedFor = $derived(
+		projectStore.syncStatus === 'synced'
+			? JSON.stringify([
+					region,
+					projectStore.config.methodology,
+					projectStore.config.target_year,
+					feeds.map((f) => ({ ...f.params, fetch: undefined }))
+				])
+			: null
+	);
+
 	let finding = $state(false);
 	const showFinder = $derived(feeds.length === 0 || finding);
 
@@ -127,6 +141,14 @@
 	function addLink(url: string): boolean {
 		const citation = linkCitation(url);
 		if (!citation) return false;
+		// A link already listed is not added twice (one feed twice stops the run's
+		// writer): its card is shown instead.
+		const listed = feeds.findIndex((f) => f.params.fetch?.url === url);
+		if (listed >= 0) {
+			finding = false;
+			void tick().then(() => document.getElementById(`gtfs-card-${listed}`)?.focus());
+			return true;
+		}
 		const parsed = new URL(citation);
 		let name = parsed.pathname.split('/').pop() || parsed.hostname;
 		try {
@@ -181,6 +203,7 @@
 					latest={latest[i]?.data ?? null}
 					ownDays={days.data?.pick?.per_feed?.[i] ?? null}
 					analysed={days.data?.hours.days ?? []}
+					{checkedFor}
 					onchange={(next) => write(feeds.map((f, j) => (j === i ? next : f)))}
 					onremove={() => write(feeds.filter((_, j) => j !== i))}
 					onusedays={() => useOwnDays(i)}
