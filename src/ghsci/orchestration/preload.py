@@ -14,12 +14,12 @@ Each tuple holds exactly the third-party modules imported inside functions in
 that phase's code (``tests/unit/test_imports_and_threads.py`` derives it from
 the source and compares), so a new deferred import fails the tests until it is
 listed here. What no scan of this code can see — a library's own deferred
-imports — :func:`warn_on_thread_imports` reports from the running worker.
+imports, a module found by name — :func:`warn_on_thread_imports` reports from the
+running worker, and :data:`FOUND_RUNNING` lists.
 """
 
 from __future__ import annotations
 
-import contextlib
 import importlib
 import logging
 import sys
@@ -94,13 +94,45 @@ PRELOAD: dict[Phase, tuple[str, ...]] = {
 }
 
 
+# What the worker's detector reported on the Las Palmas parity runs (OSM,
+# population, GTFS; legacy_v4_16, legacy_v0, v1) once PRELOAD was in place:
+# imports no scan of this code finds. Add what it reports next.
+FOUND_RUNNING: dict[Phase, tuple[str, ...]] = {
+    "data_preparation": (),
+    "indicators": (
+        # First-party, imported inside functions by the reach search and the
+        # tile and snapshot builders; numba and llvmlite come with the first.
+        "ghsci.indicators.builtins._reach_kernel",
+        "ghsci.indicators.reporting_scope",
+        # _code_identity.storage_code_files: find_spec imports the parent package.
+        "ghsci_server",
+        # numba, at its first compilation.
+        "cffi",
+        "colorama",
+        "coverage",
+        # geopandas and pandas, converting to and from Arrow.
+        "geopandas.io._geoarrow",
+        "pandas.core.arrays.arrow.extension_types",
+        "pyarrow.pandas_compat",
+        # An optional import tried while reading Arrow; absent here.
+        "substrait",
+    ),
+}
+
+# Modules preload tried and found not installed. A thread's later attempt holds
+# no lock past the search, so the detector does not report it.
+_absent: set[str] = set()
+
+
 def preload(phase: Phase) -> None:
     """Import ``phase``'s modules on the calling thread. A module that isn't
     installed (an optional dependency) is skipped: the code that needs it raises
     where it uses it, as before."""
-    for name in PRELOAD[phase]:
-        with contextlib.suppress(ModuleNotFoundError):
+    for name in (*PRELOAD[phase], *FOUND_RUNNING[phase]):
+        try:
             importlib.import_module(name)
+        except ModuleNotFoundError:
+            _absent.add(name)
 
 
 def warn_on_thread_imports() -> None:
@@ -118,7 +150,7 @@ def warn_on_thread_imports() -> None:
     logging_now = threading.local()
 
     def hook(event: str, args: tuple[Any, ...]) -> None:
-        if event != "import" or getattr(logging_now, "on", False):
+        if event != "import" or getattr(logging_now, "on", False) or args[0] in _absent:
             return
         thread = threading.current_thread()
         package = str(args[0]).partition(".")[0]

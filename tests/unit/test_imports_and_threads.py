@@ -245,18 +245,26 @@ def test_packages_the_threads_import_lazily_are_loaded_before_the_pools() -> Non
 
 def test_a_first_import_on_a_thread_is_reported() -> None:
     """The worker's detector for what no scan of this code sees (a library's own
-    deferred imports): a package first imported on a thread is logged by name,
-    one on the main thread is not."""
+    deferred imports): a package first imported on a thread is logged by name;
+    one on the main thread is not, nor one preload found not installed."""
     out = _output(
         _python(
             "import logging, threading\n"
             "logging.basicConfig(stream=sys.stdout, format='%(message)s')\n"
-            "from ghsci.orchestration.preload import warn_on_thread_imports\n"
-            "warn_on_thread_imports()\n"
+            "from ghsci.orchestration import preload\n"
+            "preload.warn_on_thread_imports()\n"
+            "preload._absent.add('no_such_module')  # as preload records one not installed\n"
             "import colorsys\n"
-            "t = threading.Thread(target=lambda: __import__('tabnanny'), name='download_0')\n"
+            "def run():\n"
+            "    import tabnanny\n"
+            "    try:\n"
+            "        import no_such_module\n"
+            "    except ImportError:\n"
+            "        pass\n"
+            "t = threading.Thread(target=run, name='download_0')\n"
             "t.start(); t.join()\n"
         )
     )
     assert "module first imported on thread download_0: tabnanny" in out
     assert "colorsys" not in out
+    assert "no_such_module" not in out
