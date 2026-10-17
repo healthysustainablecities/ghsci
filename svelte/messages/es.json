@@ -466,6 +466,7 @@
 	"map_tooltip_headway": "Intervalo",
 	"map_tooltip_headway_frequent": "Frecuente (≤20 min)",
 	"map_tooltip_headway_infrequent": "Poco frecuente (>30 min)",
+	"map_tooltip_headway_some_days": "Solo en algunos de los días medidos",
 	"map_tooltip_headway_within_30": "≤30 min",
 	"map_tooltip_no_data": "Sin datos",
 	"map_tooltip_open_space": "Espacio abierto",

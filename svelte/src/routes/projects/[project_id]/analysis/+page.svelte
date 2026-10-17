@@ -332,6 +332,7 @@
 						visible={results.indicatorVisible}
 						manifestLayers={layerState.activeLayers}
 						manifestVersion={prepared?.generation ?? null}
+						coverageGate={workflow.coverageGate}
 					/>
 					{#snippet failed(error, reset)}
 						<RenderFailure title={msg.boundary_map_failed()} {error} {reset} />

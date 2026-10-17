@@ -3217,6 +3217,8 @@ export interface components {
             network_mode: string;
             /** Methodology */
             methodology?: string | null;
+            /** Gtfs Coverage Gate */
+            gtfs_coverage_gate?: number | null;
         };
         /**
          * IndicatorValueSummaryResponse

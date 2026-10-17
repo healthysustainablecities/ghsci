@@ -182,35 +182,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		color: '#f59e0b',
 		size: 5,
 		opacity: 0.85,
-		tooltip: {
-			get title() {
-				return m.map_tooltip_transit_stop();
-			},
-			fields: [
-				{
-					key: 'stop_id',
-					get label() {
-						return m.map_tooltip_stop();
-					}
-				},
-				{
-					key: 'headway_min',
-					get label() {
-						return m.map_tooltip_headway();
-					},
-					format: fmt.minutes
-				},
-				// Same key, classified — the loader no longer ships a `passes_threshold`
-				// boolean, because a cutoff is a view of the headway, not a fact about it.
-				{
-					key: 'headway_min',
-					get label() {
-						return m.map_tooltip_service();
-					},
-					format: fmt.headwayClass
-				}
-			]
-		}
+		tooltip: transitStopTooltip(null)
 	},
 	{
 		slug: 'poi',
@@ -252,6 +224,41 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 	}
 ];
 
+/** A transit stop's card under a methodology's coverage gate (`gtfs_coverage_gate`,
+ *  null when it has none): its service row states what the frequent-service
+ *  indicators count (`fmt.headwayClass`). */
+function transitStopTooltip(coverageGate: number | null): TooltipDescriptor {
+	return {
+		get title() {
+			return m.map_tooltip_transit_stop();
+		},
+		fields: [
+			{
+				key: 'stop_id',
+				get label() {
+					return m.map_tooltip_stop();
+				}
+			},
+			{
+				key: 'headway_min',
+				get label() {
+					return m.map_tooltip_headway();
+				},
+				format: fmt.minutes
+			},
+			// Same key, classified — the loader no longer ships a `passes_threshold`
+			// boolean, because a cutoff is a view of the headway, not a fact about it.
+			{
+				key: 'headway_min',
+				get label() {
+					return m.map_tooltip_service();
+				},
+				format: (v, props) => fmt.headwayClass(v, props, coverageGate)
+			}
+		]
+	};
+}
+
 export const CATALOG_BY_SLUG: Record<string, LayerCatalogEntry> = Object.fromEntries(
 	LAYER_CATALOG.map((e) => [e.slug, e])
 );
@@ -261,8 +268,15 @@ export const CATALOG_BY_SLUG: Record<string, LayerCatalogEntry> = Object.fromEnt
  *  gets a derived tooltip showing its per-feature value — the choropleth value IS the
  *  layer's metadata, so e.g. grid cells read out "Population: 12,345" with no per-layer
  *  config (and any future choropleth layer gets one automatically). Cells with no
- *  observation show "No data" rather than dropping the row. Everything else → `null`. */
-export function tooltipFor(layer: LayerManifestEntry): TooltipDescriptor | null {
+ *  observation show "No data" rather than dropping the row. Everything else → `null`.
+ *  A transit stop under the built methodology's `coverageGate` gets the card that
+ *  applies it. */
+export function tooltipFor(
+	layer: LayerManifestEntry,
+	coverageGate: number | null = null
+): TooltipDescriptor | null {
+	if (layer.type_slug === 'pt_stop' && coverageGate != null)
+		return transitStopTooltip(coverageGate);
 	const staticTip = CATALOG_BY_SLUG[layer.type_slug]?.tooltip;
 	if (staticTip) return staticTip;
 	if (layer.choropleth_attribute) {
@@ -506,14 +520,16 @@ export function hoverNativeMinZoom(
 
 /** The hover registrations (`MapHover`) for the visible manifest layers, by MapLibre
  *  layer id. A layer with a tooltip is titled by its descriptor or, failing that, its
- *  catalog name; one without highlights only. */
+ *  catalog name; one without highlights only. `coverageGate` is the built methodology's
+ *  (`tooltipFor`). */
 export function manifestHoverLayers(
-	layers: readonly (LayerManifestEntry & { visible: boolean })[]
+	layers: readonly (LayerManifestEntry & { visible: boolean })[],
+	coverageGate: number | null = null
 ): [string, HoverLayer][] {
 	return layers
 		.filter((layer) => layer.visible)
 		.flatMap((layer) => {
-			const descriptor = tooltipFor(layer);
+			const descriptor = tooltipFor(layer, coverageGate);
 			const name = CATALOG_BY_SLUG[layer.type_slug]?.name ?? '';
 			const registration: HoverLayer = {
 				nativeMinZoom: hoverNativeMinZoom(layer),

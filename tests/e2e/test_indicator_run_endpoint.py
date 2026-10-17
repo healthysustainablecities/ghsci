@@ -273,6 +273,20 @@ def test_workflow_state_for_an_unknown_project_is_404(
     assert response.status_code == 404, response.text
 
 
+def test_the_indicator_listing_names_the_built_methodology_s_coverage_gate(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """The share of the analysed days a transit stop needs for the frequent-service
+    indicators, under the methodology the project was built with: the map's stop
+    card applies it, so its label states what they count."""
+    pid = str(uuid4())
+    _ingest(workflow_client, pid, tmp_path, methodology="v1")
+
+    listing = workflow_client.get(f"/api/v1/projects/{pid}/indicators").json()
+    assert listing["methodology"] == "v1"
+    assert listing["gtfs_coverage_gate"] == 0.8
+
+
 def test_the_indicator_listing_reflects_what_was_computed(
     workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:
@@ -288,6 +302,7 @@ def test_the_indicator_listing_reflects_what_was_computed(
     # The built configuration's methodology (here the default): what makes two
     # cities comparable.
     assert before["methodology"] == "legacy_v4_16"
+    assert before["gtfs_coverage_gate"] is None  # legacy gates on headway alone
     by_slug = {i["slug"]: i for i in before["items"]}
     assert "population_per_sqkm" in by_slug
     assert not any(i["computed"] for i in before["items"])

@@ -270,7 +270,8 @@ _TCQSM_DAYS: dict[TCQSMTimeWindow, tuple[DayOfWeek, ...]] = {
 # The threshold belongs to whoever CONSUMES the headway, not to the loader that measures
 # it: the indicators own theirs (slug-encoded, per "different formula → different slug"),
 # and the map's frequent-service label is a client-side classification of ``headway_min``
-# (``tooltip.ts`` ``fmt.headwayClass``). The loader's job is to emit ``headway_min``.
+# (and, under the methodology's coverage gate, ``service_coverage``: ``tooltip.ts``
+# ``fmt.headwayClass``). The loader's job is to emit them.
 #
 # A project that genuinely needs a different cutoff (≤25 min) needs a new indicator slug,
 # not a loader knob.
