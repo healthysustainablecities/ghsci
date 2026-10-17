@@ -625,7 +625,7 @@ test('an indicator run keeps this run’s input layers and previews what is comi
 
 	const rail = screen.getByRole('complementary', { name: 'Analysis panel' });
 	await expect.element(rail.getByText('Computing', { exact: true })).toBeVisible();
-	await expect.element(rail.getByText('14 of 32')).toBeVisible();
+	expect(rail.getByText('14 of 32').query()).toBeNull();
 	const coming = rail.getByRole('list', { name: 'Indicators being computed' });
 	await expect.element(coming.getByText('Density and street connectivity')).toBeVisible();
 	await expect.element(coming.getByText('Walkability')).toBeVisible();

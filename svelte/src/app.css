@@ -236,6 +236,46 @@
 	animation: progress-indeterminate 1.2s ease-in-out infinite;
 }
 
+/* The run strip (ui/segmented-progress): a sheen crosses the segment that is
+   filling, and stripes move on one held short of full past its estimate. */
+@keyframes progress-sheen {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(100%);
+	}
+}
+
+.animate-progress-sheen {
+	position: relative;
+	overflow: hidden;
+}
+
+.animate-progress-sheen::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.6), transparent);
+	animation: progress-sheen 1.6s ease-in-out infinite;
+}
+
+@keyframes progress-stripes {
+	to {
+		background-position: 1rem 0;
+	}
+}
+
+.animate-progress-stripes {
+	background-image: repeating-linear-gradient(
+		-45deg,
+		rgb(255 255 255 / 0.35) 0 0.375rem,
+		transparent 0.375rem 0.75rem
+	);
+	background-size: 1rem 1rem;
+	animation: progress-stripes 0.8s linear infinite;
+}
+
 /* 18_FRONTEND_ARCHITECTURE.md requires reduced motion to be honoured, and exactly
    one module did it (the guided tour). Status dots pulsed and pinged, the
    indeterminate progress chip slid, and the map curtain faded regardless. Doing it

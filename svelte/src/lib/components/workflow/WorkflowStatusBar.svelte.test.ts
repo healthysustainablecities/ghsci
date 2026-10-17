@@ -1,6 +1,6 @@
 import { render } from 'vitest-browser-svelte';
-import { afterEach, expect, test, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
 
 import WorkflowStatusTestHarness from './WorkflowStatusTestHarness.svelte';
 
@@ -11,6 +11,9 @@ import WorkflowStatusTestHarness from './WorkflowStatusTestHarness.svelte';
 // good. Tests that time a running row pin the clock (Date only; timers stay real).
 const NOW = Date.parse('2026-08-04T10:00:00Z');
 afterEach(() => vi.useRealTimers());
+// A desktop window: below 40rem the run strip folds into its phone layout,
+// which has its own test.
+beforeEach(() => page.viewport(1280, 800));
 
 const phases = [
 	{
@@ -83,14 +86,19 @@ test('a stopped run outranks the freshness verdict', async () => {
 	expect(screen.getByText('Up to date').query()).toBeNull();
 });
 
-test('shows compact active-phase progress and opens reusable details', async () => {
+test('a run names the phase and the step running now, and opens reusable details', async () => {
 	const screen = await render(WorkflowStatusTestHarness, { phases });
 
 	const bar = screen.getByTestId('workflow-status-bar');
-	await expect.element(bar.getByText('3 of 10')).toBeInTheDocument();
+	await expect.element(bar.getByRole('status')).toHaveTextContent('Computing indicators');
 	await expect
-		.element(bar.getByRole('progressbar', { name: 'Compute indicators overall phase progress' }))
-		.toHaveAttribute('aria-valuenow', '30');
+		.element(bar.getByText('Step 4 of 10 · Population density', { exact: true }))
+		.toBeInTheDocument();
+	// No phase has run before: no figure and no time is invented.
+	await expect.element(bar.getByText('No estimate yet')).toBeInTheDocument();
+	expect(
+		bar.getByRole('progressbar', { name: 'Analysis run' }).element().getAttribute('aria-valuenow')
+	).toBeNull();
 
 	await bar.getByRole('button', { name: 'Details' }).click();
 	const details = screen.getByTestId('workflow-inspector');
@@ -120,7 +128,9 @@ test('one split control offers the complete workflow and every lifecycle phase',
 	const onPhaseAction = vi.fn();
 	const onAction = vi.fn();
 	const screen = await render(WorkflowStatusTestHarness, {
-		phases,
+		phases: phases.map((phase) =>
+			phase.status === 'running' ? { ...phase, status: 'succeeded', freshness: 'current' } : phase
+		),
 		action: { label: 'Run workflow', kind: 'run' },
 		onAction,
 		onPhaseAction
@@ -147,7 +157,7 @@ test('one split control offers the complete workflow and every lifecycle phase',
 	expect(onPhaseAction).toHaveBeenCalledWith('data_preparation');
 });
 
-test('keeps the primary workflow command beside compact progress', async () => {
+test('while a run goes, Cancel sits beside its progress', async () => {
 	const onAction = vi.fn();
 	const screen = await render(WorkflowStatusTestHarness, {
 		phases,
@@ -159,7 +169,7 @@ test('keeps the primary workflow command beside compact progress', async () => {
 	expect(onAction).toHaveBeenCalledOnce();
 	expect(screen.getByRole('button', { name: 'Choose workflow run' }).query()).toBeNull();
 	await expect
-		.element(screen.getByRole('progressbar', { name: 'Compute indicators overall phase progress' }))
+		.element(screen.getByRole('progressbar', { name: 'Analysis run' }))
 		.toBeInTheDocument();
 });
 
@@ -180,7 +190,7 @@ test('the executing phase spins and shows how long it has been running', async (
 // on every reload of a run already an hour in.
 test('a phase with no server start instant shows no timer', async () => {
 	const screen = await render(WorkflowStatusTestHarness, { phases: [phases[1]] });
-	await expect.element(screen.getByText('3 of 10')).toBeInTheDocument();
+	await expect.element(screen.getByText(/^Step 4 of 10/)).toBeInTheDocument();
 	expect(screen.getByText(/^(\d+m )?\d+s$/).query()).toBeNull();
 });
 
@@ -385,4 +395,129 @@ test('data preparation lists its sources apart from its processing steps', async
 	const processing = details.getByRole('list', { name: 'Prepare data processing' });
 	await expect.element(processing.getByText('Waiting on OpenStreetMap')).toBeVisible();
 	await expect.element(details.getByText('Setup')).toBeVisible();
+});
+
+// London, 9 min 41 s into the run of 16 Oct 2026, with its previous run's phase
+// times as the estimate (7:00 / 6:40 / 6:10).
+const RUN_START = NOW - 581_000;
+const london = [
+	{
+		key: 'data_preparation',
+		label: 'Prepare data',
+		status: 'succeeded',
+		freshness: 'current',
+		startedAt: new Date(RUN_START + 1_000).toISOString(),
+		completedAt: new Date(RUN_START + 444_000).toISOString(),
+		expectedSeconds: 420,
+		inRun: true
+	},
+	{
+		key: 'indicator_computation',
+		label: 'Compute indicators',
+		status: 'running',
+		freshness: 'stale',
+		tasksTotal: 58,
+		tasksSucceeded: 11,
+		startedAt: new Date(RUN_START + 447_000).toISOString(),
+		expectedSeconds: 400,
+		inRun: true,
+		tasks: [
+			{
+				key: 'indicator:pt',
+				label: 'Grid-cell access to public transport (mapped stops)',
+				status: 'running'
+			}
+		]
+	},
+	{
+		key: 'report_generation',
+		label: 'Generate report',
+		status: 'blocked',
+		freshness: 'stale',
+		expectedSeconds: 370,
+		inRun: true
+	}
+];
+
+test('with a previous run, the strip weighs the whole run by time and says how long is left', async () => {
+	vi.setSystemTime(NOW);
+	const screen = await render(WorkflowStatusTestHarness, {
+		phases: london,
+		action: { label: 'Cancel', kind: 'cancel' }
+	});
+	const bar = screen.getByTestId('workflow-status-bar');
+	await expect.element(bar.getByText('About 11 min left')).toBeInTheDocument();
+	await expect.element(bar.getByText('9m 40s elapsed')).toBeInTheDocument();
+	await expect
+		.element(bar.getByText('Step 12 of 58 · Grid-cell access to public transport (mapped stops)'))
+		.toBeInTheDocument();
+	// One progressbar for the run, never one per phase.
+	const progress = bar.getByRole('progressbar', { name: 'Analysis run' });
+	await expect.element(progress).toHaveAttribute('aria-valuenow', '47');
+	await expect.element(progress).toHaveAttribute('aria-valuetext', '47% done, About 11 min left');
+	expect(bar.getByRole('progressbar').elements()).toHaveLength(1);
+	// Each phase under its own stretch of the track: done with its time, the
+	// running one with its share.
+	await expect.element(bar.getByText('· 7m 23s')).toBeInTheDocument();
+	await expect.element(bar.getByText('· 34%')).toBeInTheDocument();
+});
+
+test('on a phone the run fits two lines, and the whole run opens in a sheet', async () => {
+	vi.setSystemTime(NOW);
+	await page.viewport(390, 844);
+	const onAction = vi.fn();
+	const screen = await render(WorkflowStatusTestHarness, {
+		phases: london,
+		action: { label: 'Cancel', kind: 'cancel' },
+		onAction
+	});
+	const bar = screen.getByTestId('workflow-status-bar');
+	await expect.element(bar.getByText('11 min left')).toBeInTheDocument();
+	await expect.element(bar.getByText('Step 12 of 58 · 9m 40s')).toBeInTheDocument();
+	// The step's name waits in the sheet; the strip has no room for it.
+	expect(bar.getByText(/Grid-cell access/).query()).toBeNull();
+
+	await bar.getByRole('button', { name: /Show the run/ }).click();
+	const sheet = screen.getByRole('dialog', { name: 'Analysis run' });
+	await expect.element(sheet.getByText('About 11 min left')).toBeVisible();
+	await expect.element(sheet.getByText(/Grid-cell access to public transport/)).toBeVisible();
+	await sheet.getByRole('button', { name: 'All steps' }).click();
+	await expect.poll(() => screen.getByRole('dialog').elements()).toHaveLength(0);
+	await expect.element(screen.getByTestId('workflow-inspector')).toBeInTheDocument();
+
+	await bar.getByRole('button', { name: 'Cancel' }).click();
+	expect(onAction).toHaveBeenCalledOnce();
+});
+
+test('a past-estimate last phase says it is finishing, not a time it already missed', async () => {
+	vi.setSystemTime(NOW);
+	const screen = await render(WorkflowStatusTestHarness, {
+		phases: london.map((phase) =>
+			phase.key === 'report_generation'
+				? { ...phase, status: 'running', startedAt: new Date(NOW - 400_000).toISOString() }
+				: { ...phase, status: 'succeeded', completedAt: new Date(NOW - 401_000).toISOString() }
+		)
+	});
+	await expect
+		.element(screen.getByText('Finishing up · longer than last time'))
+		.toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('progressbar', { name: 'Analysis run' }))
+		.not.toHaveAttribute('aria-valuenow', '100');
+});
+
+test('a run that ends well turns the track green and says how long it took', async () => {
+	vi.setSystemTime(NOW);
+	const screen = await render(WorkflowStatusTestHarness, { phases: london });
+	await expect.element(screen.getByText('About 11 min left')).toBeInTheDocument();
+
+	await screen.rerender({
+		phases: london.map((phase) => ({
+			...phase,
+			status: 'succeeded',
+			completedAt: phase.completedAt ?? new Date(NOW).toISOString()
+		}))
+	});
+	await expect.element(screen.getByRole('status')).toHaveTextContent('Analysis complete');
+	await expect.element(screen.getByText('Took 9m 40s')).toBeInTheDocument();
 });

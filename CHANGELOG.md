@@ -10,6 +10,13 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Analysis: while a run goes, the workflow bar shows the whole run instead of a 2 px line for one phase. It says what is
+  happening and the step running now, how long is left ("About 11 min left", from how long this project's last run
+  took), and has a real Cancel button, over one track whose phases are as wide as they took last time. The track never
+  starts again at zero between phases, never shows 100 % before the run has ended, and holds short of full with
+  "Finishing up · longer than last time" when a phase runs past its estimate; a first run says "No estimate yet". On a
+  phone the run fits two lines, and tapping it opens the whole run in a sheet. A run that ends well turns the track
+  green for a moment and says how long it took. The Indicators panel no longer repeats the step count.
 - Legacy GHSCI 4.16's method no longer refuses a large study area. It used to stop at
   "This area is too large for legacy GHSCI 4.16's method" above 1.5 million street
   network nodes; Greater London (2.7 million) now builds its street network that way in

@@ -90,16 +90,12 @@ export function createAnalysisWorkflowController(options: {
 			.filter((phase) => ['pending', 'blocked', 'ready'].includes(phase.status))
 			.map((phase) => phase.phase_key)
 	);
-	// The indicator rail panel counts what is coming from the scheduled steps, so
-	// the step rows load while indicators compute even with the panel closed.
-	const indicatorsRunning = $derived(
-		!!observedWorkflow?.phases?.some(
-			(phase) => phase.phase_key === 'indicator_computation' && phase.status === 'running'
-		)
-	);
+	// The step rows load for as long as a run goes, inspector open or not: the
+	// run strip names the step running now, and the indicator rail panel counts
+	// what is coming from the scheduled steps.
 	const workflowDetail = workflowRunDetailQuery(
 		() => observedWorkflow?.workflow_run_id ?? null,
-		() => inspectorOpen || indicatorsRunning
+		() => inspectorOpen || !!activeWorkflow
 	);
 	const indicatorList = projectIndicatorsQuery(projectId);
 	let updating = $state(false);
@@ -179,8 +175,8 @@ export function createAnalysisWorkflowController(options: {
 		}
 		if (watchedRunId !== workflow.workflow_run_id) return;
 		watchedRunId = null;
-		if (workflow.status === 'succeeded') toast.success('Analysis finished.');
-		else if (workflow.status === 'failed')
+		// Success says itself in the workflow bar, which turns green for a moment.
+		if (workflow.status === 'failed')
 			toast.error('Analysis stopped. Review diagnostics for the safe next step.');
 		else if (workflow.status === 'cancelled') toast.info('Analysis cancelled.');
 		invalidateOutputs();

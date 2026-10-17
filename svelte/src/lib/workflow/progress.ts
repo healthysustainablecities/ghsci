@@ -18,7 +18,8 @@ export type TimedPhase = {
 	completedAt?: string | null;
 	/** How long the phase took last time; null when it never ran here. */
 	expectedSeconds?: number | null;
-	/** False for a phase shown from an earlier run: not work this run does. */
+	/** False for a phase shown from an earlier run, or a placeholder: not work
+	 *  this run does. Absent counts as in the run. */
 	inRun?: boolean;
 };
 
@@ -51,6 +52,7 @@ export const PARK = 0.95;
 const FLOOR_SECONDS = 20;
 
 const DONE = new Set(['succeeded', 'skipped']);
+const EXECUTING = new Set(['running', 'cancelling']);
 const STOPPED = new Set(['failed', 'cancelled', 'unavailable']);
 
 export function fromSummary(phase: WorkflowPhase): TimedPhase {
@@ -65,7 +67,7 @@ export function fromSummary(phase: WorkflowPhase): TimedPhase {
 }
 
 export function runProgress(phases: readonly TimedPhase[], now: number): RunProgress {
-	const own = phases.filter((phase) => phase.inRun);
+	const own = phases.filter((phase) => phase.inRun !== false);
 	// One phase without history leaves the weights a guess, and a guessed time
 	// left is worse than none: the bar says so and shows the step tally instead.
 	const estimated = own.length > 0 && own.every((phase) => (phase.expectedSeconds ?? 0) > 0);
@@ -87,7 +89,7 @@ export function runProgress(phases: readonly TimedPhase[], now: number): RunProg
 		} else if (STOPPED.has(phase.status)) {
 			state = 'stopped';
 			fill = share;
-		} else if (!Number.isNaN(started)) {
+		} else if (EXECUTING.has(phase.status) || !Number.isNaN(started)) {
 			state = 'running';
 			fill = share;
 			const later = own.slice(index + 1).some((next) => !DONE.has(next.status));

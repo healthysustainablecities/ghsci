@@ -34,18 +34,13 @@
 
 <div class="min-w-0 space-y-3" data-testid="indicators-panel" data-tour={TOUR_ANCHORS.indicator}>
 	{#if workspace.indicatorProgress}
-		{@const progress = workspace.indicatorProgress}
+		<!-- No tally here: the run strip above the map counts the steps. -->
 		<div class="space-y-1">
 			<div class="flex items-center gap-2 text-sm">
 				<Spinner class={`size-3.5 ${conditionTextClass('busy')}`} aria-hidden="true" />
 				<span class="font-medium">Computing</span>
-				<span class="text-muted-foreground ml-auto text-xs tabular-nums">
-					{progress.done} of {progress.total}
-				</span>
 			</div>
-			<p class="text-muted-foreground text-[11px]">
-				These open on the map when all are computed. Progress by step is in the workflow panel.
-			</p>
+			<p class="text-muted-foreground text-[11px]">These open on the map when all are computed.</p>
 		</div>
 		<ul class="space-y-2" aria-label="Indicators being computed">
 			{#each workspace.upcomingTopics as topic (topic.topic)}
