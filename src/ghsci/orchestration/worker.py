@@ -437,6 +437,9 @@ def main() -> int:
         # the run failed best-effort and returns), so a clean exit 0 means a
         # terminal status WAS reported.
         orch.prepare(run_row=run_row)
+        from ghsci.orchestration.preload import warn_on_thread_imports
+
+        warn_on_thread_imports()
         orch.dispatch()
     except Exception as exc:  # noqa: BLE001 - final worker crash guard
         error = f"worker crashed: {type(exc).__name__}: {exc}"

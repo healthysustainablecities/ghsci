@@ -172,6 +172,24 @@ Tests that need canonical state use a real, ephemeral DuckDB (not a hand-rolled 
 
 This means we don't need mock libraries for kernel tests. Tests stay fast and easy to read.
 
+### Imports and threads
+
+**A process finishes its imports before it starts threads.**
+- **Why.** Python takes one lock per module while importing it. Two threads whose first imports take two locks in opposite orders deadlock, and CPython raises `_DeadlockError` in one of them.
+- **How it happened here.** A package whose `__init__` imports its own submodules inverts the order as soon as one thread imports the package and another a submodule. That stopped a data preparation run with `deadlock detected by _ModuleLock('ghsci.cache.sources')`.
+
+The rules, each held by `tests/unit/test_imports_and_threads.py`:
+
+- **First-party code loads at startup.**
+  - A package the pool threads import is imported at module top somewhere on the startup path, so `python -m ghsci.orchestration.worker` and the API load it on the main thread.
+  - A function-local first-party import needs a comment naming the cycle it breaks.
+- **Lower layers never import upper ones.** The import contracts in `pyproject.toml` hold it:
+  - `ghsci.cache` never imports the loaders, indicators, orchestration, workflow or API;
+  - `ghsci.loaders` never imports `ghsci.indicators`.
+  - A shared primitive goes below both, like `ghsci._abort` and `ghsci._hashing`.
+- **Third-party imports deferred inside functions go in the preload.** A module imported inside a function in `loaders/`, `indicators/`, `spatial/` or `roi/` is listed in `ghsci/orchestration/preload.py`. The orchestrator imports that list before it starts the download, publication and indicator pools. The test compares the list with the source both ways, so a missing entry and a stale one both fail.
+- **What no scan sees is logged.** The worker reports any package first imported on a thread other than the main one: `module first imported on thread …`. A library's own deferred imports are the usual case. Treat the warning as the next entry for the preload.
+
 ### Fixture conventions
 
 - Builders for typed project configs (`make_project_config`, `make_project_sources`, `make_osm_source`, `make_population_source`) live in `src/ghsci/testing/factories.py` and are part of the public test surface for downstream contributors.
