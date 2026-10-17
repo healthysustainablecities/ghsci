@@ -10,6 +10,12 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A running analysis follows you off the Analysis page. On Settings and Data the top bar's black "Running… 3/10" button
+  is now a capsule — a ring that fills with the run, the phase and the time left — that opens the same run card the
+  phone sheet shows, with a way back to Analysis. The browser tab shows the run's share in its title and icon, and a
+  tick (or a cross) once it has ended unseen; coming back says what happened. On a computer, "Notify me when it
+  finishes" raises a notification when a run ends in a background tab (the browser asks for permission only then).
+  Phones get the tab and the message, not notifications: their browsers stop background tabs.
 - Analysis: while a run goes, the workflow bar shows the whole run instead of a 2 px line for one phase. It says what is
   happening and the step running now, how long is left ("About 11 min left", from how long this project's last run
   took), and has a real Cancel button, over one track whose phases are as wide as they took last time. The track never

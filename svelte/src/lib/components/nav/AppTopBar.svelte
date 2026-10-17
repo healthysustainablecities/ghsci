@@ -17,7 +17,6 @@
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import HelpMenu from '#lib/components/nav/HelpMenu.svelte';
 	import AccountMenu from '#lib/components/nav/AccountMenu.svelte';
-	import RunIndicator from '#lib/components/nav/RunIndicator.svelte';
 	import { projectPath, projectRouteOf } from '#lib/nav/paths.js';
 	import {
 		activeProjectSection,
@@ -100,6 +99,13 @@
 	const showRunBadge = $derived(
 		workflowActivity.running && !projectSectionStatesWorkflow(page.url.pathname, projectStore.id)
 	);
+	// The run's capsule and its signals load the first time a run is seen, and
+	// the signals stay: they have to see the run end. Every page's first download
+	// carries this bar, and most visits see no run at all.
+	let signals = $state(false);
+	$effect(() => {
+		if (workflowActivity.running) signals = true;
+	});
 </script>
 
 <!-- A surface, not the canvas: on `bg-background` the bar was the exact colour of
@@ -179,17 +185,16 @@
 	<div class="ml-auto flex items-center gap-3" data-testid="utility-actions">
 		{#if projectStore.id}
 			{#if showRunBadge}
-				<!-- Same pill the owning page shows inline (RunIndicator), so navigating
-					 mid-run never changes the indicator's appearance. Shown on routes that
-					 DON'T own the run so the background job is followable from anywhere. -->
-				<RunIndicator
-					label={m.topbar_running()}
-					done={workflowActivity.phase?.tasks_succeeded ?? 0}
-					total={workflowActivity.phase?.tasks_total ?? 0}
-					data-testid="run-badge"
-					title={m.topbar_running_title()}
-					onclick={() => goto(projectSectionHref(projectStore.id, 'analysis'))}
-				/>
+				<!-- Shown on routes that DON'T state the run, so a background run is
+					 followable from anywhere; it opens the same run card as the
+					 Analysis page's phone sheet. -->
+				{#await import('#lib/components/nav/RunIndicator.svelte') then { default: RunIndicator }}
+					<RunIndicator
+						projectName={projectStore.config.name}
+						data-testid="run-badge"
+						onOpenAnalysis={() => goto(projectSectionHref(projectStore.id, 'analysis'))}
+					/>
+				{/await}
 			{/if}
 			<a
 				href={projectSectionHref(projectStore.id, 'settings')}
@@ -222,3 +227,8 @@
 		<AccountMenu />
 	</div>
 </header>
+{#if signals}
+	{#await import('#lib/components/nav/RunSignals.svelte') then { default: RunSignals }}
+		<RunSignals />
+	{/await}
+{/if}
