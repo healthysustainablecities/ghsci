@@ -36,6 +36,10 @@ export type WorkflowPhaseView = {
 	 *  happens. Same pair as a task carries — {@link runDuration} reads either. */
 	startedAt?: string | null;
 	completedAt?: string | null;
+	/** How long the phase took the last time it ran here; null when never. */
+	expectedSeconds?: number | null;
+	/** Planned by the run being shown, not history beside it. */
+	inRun?: boolean;
 	tasks?: ReadonlyArray<WorkflowTaskView>;
 	action?: WorkflowPhaseAction | null;
 };
@@ -231,8 +235,27 @@ export function formatElapsed(startedAt: string | null | undefined, now: number)
 	const seconds = total % 60;
 	const minutes = Math.floor(total / 60) % 60;
 	const hours = Math.floor(total / 3600);
-	if (hours) return `${hours}h ${minutes}m`;
-	return minutes ? `${minutes}m ${seconds}s` : `${seconds}s`;
+	if (hours) return formatDuration({ hours, minutes }, 'minutesDisplay');
+	return minutes
+		? formatDuration({ minutes, seconds }, 'secondsDisplay')
+		: formatDuration({ seconds }, 'secondsDisplay');
+}
+
+const durationFormats = new Map<string, Intl.DurationFormat>();
+
+/** "7m 23s" in English, "7min 23s" in Spanish. The smallest unit always shows,
+ *  so a zero still prints ("1h 0m", "0s") as the hand-built format did. */
+function formatDuration(
+	duration: Partial<Record<Intl.DurationFormatUnit, number>>,
+	always: 'minutesDisplay' | 'secondsDisplay'
+): string {
+	const key = `${getLocale()}|${always}`;
+	let format = durationFormats.get(key);
+	if (!format) {
+		format = new Intl.DurationFormat(getLocale(), { style: 'narrow', [always]: 'always' });
+		durationFormats.set(key, format);
+	}
+	return format.format(duration);
 }
 
 /** Anything the inspector times: a task, or the phase containing it. */

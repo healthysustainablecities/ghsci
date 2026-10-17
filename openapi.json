@@ -8539,6 +8539,22 @@
             ],
             "title": "Completed At"
           },
+          "expected_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Seconds"
+          },
+          "in_run": {
+            "type": "boolean",
+            "title": "In Run",
+            "default": true
+          },
           "freshness": {
             "type": "string",
             "title": "Freshness"
@@ -11647,7 +11663,7 @@
           "target_phase"
         ],
         "title": "WorkflowStateResponse",
-        "description": "What a client polls while a workflow runs.\n\nCarries execution and freshness separately for every phase, and task counts\nrather than a single percentage: the phases measure different things (tasks\nfor data preparation, indicators for computation), so one bar spanning both\nwould be a fiction."
+        "description": "What a client polls while a workflow runs.\n\nCarries execution and freshness separately for every phase, and task counts\nrather than a single percentage: the phases count different things (source\nsteps for data preparation, indicators for computation), so a bar of tasks\nspanning both would be a fiction. Time is what they share: each phase's\n``expected_seconds`` lets the client weight one run-wide bar honestly."
       },
       "WorkspaceIndicatorArtifacts": {
         "properties": {
