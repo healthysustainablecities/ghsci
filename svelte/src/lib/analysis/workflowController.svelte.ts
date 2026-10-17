@@ -293,6 +293,11 @@ export function createAnalysisWorkflowController(options: {
 		get timeline() {
 			return view.timeline;
 		},
+		/** A run of THIS project is going, by this page's own poll (the app-wide
+		 *  activity signal can still hold the previous project's run). */
+		get workflowActive() {
+			return !!activeWorkflow;
+		},
 		get running() {
 			return running;
 		},

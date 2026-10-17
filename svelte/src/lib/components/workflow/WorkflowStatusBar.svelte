@@ -77,30 +77,36 @@
 
 	// The moment it ends well: the track turns green and says how long it took,
 	// then the bar settles back to rest. Failure and cancellation have their own
-	// banner and toast.
+	// banner and toast. Only the run this bar watched: the phases' earliest start
+	// names it, so another project's last run never ends here.
 	let finished = $state<{ took: string; weights: number[] } | null>(null);
-	let wasActive = false;
+	let watchedStart: string | null = null;
+	const firstStart = (list: ReadonlyArray<WorkflowPhaseView>) =>
+		list
+			.filter((phase) => phase.inRun !== false)
+			.map((phase) => phase.startedAt ?? '')
+			.filter(Boolean)
+			.sort()[0] ?? null;
 	$effect(() => {
-		const now = active;
-		if (wasActive && !now) {
-			const own = phases.filter((phase) => phase.inRun !== false);
-			if (own.length && own.every((phase) => phase.status === 'succeeded')) {
-				const start = own
-					.map((phase) => phase.startedAt ?? '')
-					.filter(Boolean)
-					.sort()[0];
-				const end = own
-					.map((phase) => phase.completedAt ?? '')
-					.filter(Boolean)
-					.sort()
-					.at(-1);
-				finished = {
-					took: (start && end && formatElapsed(start, Date.parse(end))) || '',
-					weights: own.map((phase) => phase.expectedSeconds || 1)
-				};
-			}
+		if (active) {
+			watchedStart = firstStart(phases);
+			return;
 		}
-		wasActive = now;
+		const start = watchedStart;
+		watchedStart = null;
+		if (!start || firstStart(phases) !== start) return;
+		const own = phases.filter((phase) => phase.inRun !== false);
+		if (!own.every((phase) => phase.status === 'succeeded')) return;
+		const end = own
+			.map((phase) => phase.completedAt ?? '')
+			.filter(Boolean)
+			.sort()
+			.at(-1);
+		finished = {
+			took: (end && formatElapsed(start, Date.parse(end))) || '',
+			// The same widths the strip drew: runProgress decides when they are times.
+			weights: runProgress(phases, Date.now()).segments.map((segment) => segment.weight)
+		};
 	});
 	$effect(() => {
 		if (!finished) return;
@@ -114,6 +120,11 @@
 	}
 </script>
 
+<!-- The one live region for the run, outside the swapped branches below so it
+	 outlives them: it says the phase as it changes and the end as it comes. -->
+<span class="sr-only" role="status" data-testid="run-announcer">
+	{view?.headline ?? (finished ? m.run_complete() : '')}
+</span>
 {#if view}
 	<RunStrip
 		{view}
@@ -136,7 +147,7 @@
 			>
 				<Check class="size-3" strokeWidth={3} aria-hidden="true" />
 			</span>
-			<span class="text-[15px] font-semibold" role="status">{m.run_complete()}</span>
+			<span class="text-[15px] font-semibold">{m.run_complete()}</span>
 			{#if finished.took}
 				<span class="text-muted-foreground ml-auto text-sm tabular-nums">
 					{m.run_took({ time: finished.took })}
