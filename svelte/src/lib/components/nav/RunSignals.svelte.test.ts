@@ -9,9 +9,18 @@ const { goto, pageState, toast } = vi.hoisted(() => ({
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/state', () => ({ page: pageState }));
 vi.mock('svelte-sonner', () => ({ toast }));
+// The project store saves a changed config through the API; a real request
+// would 401 and send the test frame to /login.
+vi.mock('#lib/api/client.js', () => ({
+	api: {
+		GET: vi.fn(async () => ({ data: undefined, error: undefined })),
+		PUT: vi.fn(async () => ({ error: undefined, response: { status: 200 } }))
+	}
+}));
 
 import RunSignals from './RunSignals.svelte';
 import type { WorkflowState } from '#lib/api/workflow.js';
+import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 
@@ -134,4 +143,23 @@ test('on the page that shows the run, its end is left to that page', async () =>
 	workflowActivity.state = DONE;
 	await expect.poll(() => document.title).toBe('Settings — GHSCI');
 	expect(toast.success).not.toHaveBeenCalled();
+});
+
+test('the tab title keeps one prefix while it ticks, in any language', async () => {
+	// A first run has no estimate, so the title says the run is going in words;
+	// Spanish puts a space inside the parentheses ("(En curso) ").
+	const locale = getLocale;
+	overwriteGetLocale(() => 'es');
+	try {
+		render(RunSignals);
+		workflowActivity.state = {
+			...RUNNING,
+			phases: (RUNNING.phases ?? []).map((phase) => ({ ...phase, expected_seconds: null }))
+		};
+		await expect.poll(() => document.title).toBe('(En curso) Settings — GHSCI');
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		expect(document.title).toBe('(En curso) Settings — GHSCI');
+	} finally {
+		overwriteGetLocale(locale);
+	}
 });

@@ -7,9 +7,7 @@
 	import { runNotify } from '#lib/workflow/notify.svelte.js';
 
 	const id = $props.id();
-	const blocked = $derived(
-		runNotify.supported && !runNotify.wanted && Notification.permission === 'denied'
-	);
+	const blocked = $derived(runNotify.supported && runNotify.permission === 'denied');
 </script>
 
 {#if runNotify.supported}

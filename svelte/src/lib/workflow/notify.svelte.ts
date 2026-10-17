@@ -7,6 +7,11 @@ const KEY = 'ghsci_run_notify';
 
 class RunNotify {
 	wanted = $state(readJson<boolean>(KEY, false));
+	/** The browser's answer, kept here because Notification.permission is not
+	 *  reactive: a refusal must show at once. */
+	permission = $state<NotificationPermission>(
+		typeof Notification === 'undefined' ? 'denied' : Notification.permission
+	);
 
 	/** Whether this browser can raise a notification from the page at all. */
 	get supported(): boolean {
@@ -14,13 +19,14 @@ class RunNotify {
 	}
 
 	get on(): boolean {
-		return this.wanted && this.supported && Notification.permission === 'granted';
+		return this.wanted && this.permission === 'granted';
 	}
 
 	/** Permission is asked here, when someone turns it on — never on load. */
 	async set(next: boolean): Promise<void> {
-		if (next && this.supported && Notification.permission !== 'granted') {
-			next = (await Notification.requestPermission()) === 'granted';
+		if (next && this.supported && this.permission !== 'granted') {
+			this.permission = await Notification.requestPermission();
+			next = this.permission === 'granted';
 		}
 		this.wanted = next;
 		writeJson(KEY, next);

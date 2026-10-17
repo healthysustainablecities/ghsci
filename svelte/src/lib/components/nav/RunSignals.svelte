@@ -18,11 +18,16 @@
 	// A run that ended while the tab was hidden, until the tab is seen again.
 	let unseen = $state<Ended | null>(null);
 
-	// The route sets its own <title>; the run only prefixes it, so the prefix is
-	// stripped and laid again rather than tracked.
-	const PREFIX = /^(\(\S+\) |✓ |✕ )/;
+	// The route sets its own <title>; the run only prefixes it. The prefix laid
+	// last is remembered and taken off before the next one goes on, whatever it
+	// says ("(En curso) " has a space a pattern would have to foresee).
+	let applied = '';
 	function prefixTitle(prefix: string): void {
-		const base = document.title.replace(PREFIX, '');
+		const base =
+			applied && document.title.startsWith(applied)
+				? document.title.slice(applied.length)
+				: document.title;
+		applied = prefix;
 		if (document.title !== prefix + base) document.title = prefix + base;
 	}
 

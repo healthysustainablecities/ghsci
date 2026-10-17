@@ -194,6 +194,8 @@
 						data-testid="run-badge"
 						onOpenAnalysis={() => goto(projectSectionHref(projectStore.id, 'analysis'))}
 					/>
+				{:catch}
+					<!-- A chunk gone with a deploy: the badge is a convenience, the page works. -->
 				{/await}
 			{/if}
 			<a
@@ -230,5 +232,7 @@
 {#if signals}
 	{#await import('#lib/components/nav/RunSignals.svelte') then { default: RunSignals }}
 		<RunSignals />
+	{:catch}
+		<!-- Nothing to show: the tab simply keeps its own title and icon. -->
 	{/await}
 {/if}

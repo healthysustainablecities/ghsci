@@ -63,8 +63,8 @@
 		{:else}
 			<span
 				class="relative size-5 shrink-0 rounded-full"
-				style:background="conic-gradient(var(--color-busy) {view.percent * 3.6}deg, color-mix(in
-				oklab, var(--color-foreground) 15%, transparent) 0deg)"
+				style:background="conic-gradient(var(--busy) {view.percent * 3.6}deg, color-mix(in oklab,
+				var(--foreground) 15%, transparent) 0deg)"
 				aria-hidden="true"
 			>
 				<span class="bg-card absolute inset-[3px] rounded-full"></span>
