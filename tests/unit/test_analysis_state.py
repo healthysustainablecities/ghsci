@@ -558,3 +558,63 @@ def test_a_failed_report_phase_fails_the_report(plane: Any) -> None:
 
     assert state.reports.status == "failed"
     assert state.last_failed_phase == REPORTS
+
+
+def test_indicators_are_updating_once_preparation_hands_over(plane: Any) -> None:
+    """A re-run's data preparation has published, and its indicator phase has not
+    been readied yet (measured: 1-6 s later). The previous results will be
+    replaced, so they must not read as current in between: the map painted the
+    old choropleth there, then dropped it a poll later when the phase started."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    done = _workflow(plane)
+    _publish(plane, done.id, DATA, desired.map_layers, position=100)
+    _publish(plane, done.id, INDICATORS, desired.indicators, position=200)
+    active = _workflow(plane, status="running")
+    _phase(plane, active.id, DATA, status="succeeded", position=100)
+    _phase(plane, active.id, INDICATORS, status="blocked", position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "current"
+    assert state.indicators.status == "running"
+    assert state.results.status == "running"
+
+
+def test_a_run_waiting_to_start_leaves_its_results_current(plane: Any) -> None:
+    """Nothing has been replaced while the run waits for capacity: the previous
+    results stay on the map until its data preparation actually starts."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    done = _workflow(plane)
+    _publish(plane, done.id, DATA, desired.map_layers, position=100)
+    _publish(plane, done.id, INDICATORS, desired.indicators, position=200)
+    active = _workflow(plane, status="running")
+    _phase(plane, active.id, DATA, status="pending", position=100)
+    _phase(plane, active.id, INDICATORS, status="blocked", position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "current"
+    assert state.results.status == "current"
+
+
+def test_indicators_are_updating_while_a_run_that_recomputes_them_prepares(
+    plane: Any,
+) -> None:
+    """Once the run's data preparation has started, its indicator phase will
+    replace the previous results; a preparation-only rebuild leaves them stale
+    (test_a_rebuild_invalidates_previous_results_for_consumers)."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    done = _workflow(plane)
+    _publish(plane, done.id, DATA, desired.map_layers, position=100)
+    _publish(plane, done.id, INDICATORS, desired.indicators, position=200)
+    active = _workflow(plane, status="running")
+    _phase(plane, active.id, DATA, status="running", position=100)
+    _phase(plane, active.id, INDICATORS, status="blocked", position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "running"
+    assert state.results.status == "running"

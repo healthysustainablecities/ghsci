@@ -25,6 +25,7 @@
 	import { browser } from '$app/env';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { formatHeadline } from '#lib/utils.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import MapHover from '#lib/components/map/MapHover.svelte';
 	import ManifestLayers from '#lib/components/layers/ManifestLayers.svelte';
@@ -41,7 +42,7 @@
 		onUnavailable,
 		grain,
 		pending = false,
-		metricLabel = 'Value',
+		metricLabel = m.map_tooltip_value(),
 		metricUnit = '',
 		regionBounds = null,
 		regionLoading = false,
@@ -299,7 +300,7 @@
 		fields: [
 			{
 				key: ATTR,
-				label: 'Value',
+				label: m.map_tooltip_value(),
 				format: (value) => {
 					const formatted = formatHeadline(Number(value), metricUnit);
 					return metricUnit ? `${formatted} ${metricUnit}` : formatted;

@@ -1,8 +1,9 @@
-// The one map-feature hover controller. On pointer move it hit-tests the
-// interactive layers, takes the topmost hit its layer resolves, exposes it
-// reactively (for the tooltip and a <FeatureState> highlight), and is the only
-// writer of the pointer cursor. It DETECTS only; the highlight itself is paint
-// (`feature-state.hover`, see `layers/paint.ts`), and `MapHover` draws the rest.
+// The one map-feature interaction controller. On pointer move it hit-tests the
+// interactive layers and takes the topmost hit its layer resolves (the hover); a
+// click or tap on a layer with a tooltip pins that feature until it is dismissed
+// (the pin: touch has no hover, and a pinned card can be read and left open). It
+// exposes both reactively for `MapHover`, writes their highlight (`feature-state`
+// `hover`, painted by `layers/paint.ts`), and is the only writer of the cursor.
 import type { Map as MlMap, MapMouseEvent, PointLike } from 'maplibre-gl';
 
 import type { TooltipDescriptor } from './tooltip';
@@ -21,7 +22,7 @@ export interface HoverLayer {
 	resolve?: (feature: QueriedFeature) => Record<string, unknown> | null;
 }
 
-interface HoveredFeature {
+export interface HoveredFeature {
 	layerId: string;
 	/** The registration the hit came from: what it shows is decided with it. */
 	layer: HoverLayer;
@@ -51,7 +52,14 @@ interface FeatureHoverOptions {
 }
 
 export interface FeatureHover {
+	/** The feature under the pointer. */
 	readonly current: HoveredFeature | null;
+	/** The feature last clicked or tapped, while its card is open. */
+	readonly pinned: HoveredFeature | null;
+	/** Close the pinned card. */
+	unpin(): void;
+	/** Escape: close the pinned card and the hover card, until the pointer moves. */
+	dismiss(): void;
 }
 
 /** Pure: the topmost hit its layer resolves. `features` comes from
@@ -80,9 +88,9 @@ export function pickTopmost(
 	return null;
 }
 
-/** Create the hover controller. MUST be called during component init (it registers
+/** Create the controller. MUST be called during component init (it registers
  *  `$effect`s); pass `() => map` so it attaches once the map exists and detaches on
- *  teardown. Returns a reactive `{ current }`. */
+ *  teardown. */
 export function createFeatureHover(
 	getMap: () => MlMap | undefined,
 	opts: FeatureHoverOptions
@@ -90,32 +98,56 @@ export function createFeatureHover(
 	// Raw: a hit is replaced whole, never mutated, and must keep the identity of the
 	// registration it came from (a deep proxy would not).
 	let current = $state.raw<HoveredFeature | null>(null);
+	let pinned = $state.raw<HoveredFeature | null>(null);
+	// Where the pointer rests, for a hit-test with no move: none while it is off the
+	// map, the camera is moving under it, or the cards were dismissed.
+	let pointer: { point: PointLike; lngLat: [number, number] } | null = null;
+
+	const setCursor = (cursor: string) => {
+		const map = getMap();
+		if (map) map.getCanvas().style.cursor = cursor;
+	};
+	const clear = () => {
+		pointer = null;
+		current = null;
+		setCursor('');
+	};
 
 	$effect(() => {
 		const map = getMap();
 		if (!map) return;
 		let raf = 0;
-		// Where the pointer rests, for a hit-test with no move: none while it is off
-		// the map or the camera is moving under it.
-		let pointer: { point: PointLike; lngLat: [number, number] } | null = null;
+		pointer = null;
 
-		const clear = () => {
-			pointer = null;
-			current = null;
-			map.getCanvas().style.cursor = '';
+		const hitAt = (point: PointLike) => {
+			const layers = opts.layers();
+			const ids = [...layers.keys()].filter((id) => map.getLayer(id));
+			const hits = ids.length ? map.queryRenderedFeatures(point, { layers: ids }) : [];
+			return pickTopmost(hits, layers, map.getZoom());
 		};
 
 		const hitTest = () => {
 			if (!pointer) return;
-			const layers = opts.layers();
-			const ids = [...layers.keys()].filter((id) => map.getLayer(id));
-			const hits = ids.length ? map.queryRenderedFeatures(pointer.point, { layers: ids }) : [];
-			const picked = pickTopmost(hits, layers, map.getZoom());
-			map.getCanvas().style.cursor = picked ? 'pointer' : '';
+			const picked = hitAt(pointer.point);
+			// The pointer cursor promises a click does something: a card to pin.
+			setCursor(picked?.layer.tooltip ? 'pointer' : '');
 			const next = picked && { ...picked, lngLat: pointer.lngLat };
 			// An unchanged hit is no change: the highlight it would rewrite renders a
 			// frame, and that frame's `idle` would hit-test again, forever.
 			if (!sameHover(current, next)) current = next;
+		};
+
+		// The pinned feature, looked up again where it was pinned: a click there now
+		// would pick this. Off-screen it is left as it was (nothing is drawn there to
+		// read); a miss closes the card.
+		const pinTest = () => {
+			if (!pinned) return;
+			const { x, y } = map.project(pinned.lngLat);
+			const canvas = map.getCanvas();
+			if (x < 0 || y < 0 || x > canvas.clientWidth || y > canvas.clientHeight) return;
+			const picked = hitAt([x, y]);
+			const next = picked?.layer.tooltip ? { ...picked, lngLat: pinned.lngLat } : null;
+			if (!sameHover(pinned, next)) pinned = next;
 		};
 
 		const onMove = (e: MapMouseEvent) => {
@@ -127,30 +159,78 @@ export function createFeatureHover(
 			});
 		};
 
+		const onClick = (e: MapMouseEvent) => {
+			const picked = hitAt(e.point);
+			pinned = picked?.layer.tooltip ? { ...picked, lngLat: [e.lngLat.lng, e.lngLat.lat] } : null;
+		};
+
+		// What is drawn changed: another metric painted on the same tiles, a slot
+		// swapped, a layer hidden, new tiles in. `idle` is when the frame settles, so
+		// the hit-tests read what is on screen.
+		const onIdle = () => {
+			hitTest();
+			pinTest();
+		};
+
 		map.on('mousemove', onMove);
+		map.on('click', onClick);
 		map.on('mouseout', clear);
 		// The camera moved under a still pointer: the feature beneath it changed, or a
-		// zoom crossed into aggregate blocks. The next move hit-tests afresh.
+		// zoom crossed into aggregate blocks. The next move hit-tests afresh. The pin
+		// stays: its card is anchored to the map, and moves with it.
 		map.on('movestart', clear);
-		// What is drawn under a still pointer changed: another metric painted on the
-		// same tiles, a layer hidden, new tiles in. `idle` is when the frame settles,
-		// so the hit-test reads what is on screen.
-		map.on('idle', hitTest);
+		map.on('idle', onIdle);
 		return () => {
 			if (raf) cancelAnimationFrame(raf);
 			map.off('mousemove', onMove);
+			map.off('click', onClick);
 			map.off('mouseout', clear);
 			map.off('movestart', clear);
-			map.off('idle', hitTest);
+			map.off('idle', onIdle);
 			map.getCanvas().style.cursor = '';
 		};
+	});
+
+	// The highlight, written here and not with svelte-maplibre-gl's <FeatureState>:
+	// that one removes state from a source that hiding its layer already removed, and
+	// MapLibre reports the miss as a map error. A source that is gone (or not yet
+	// back after a basemap switch) has no state left to write.
+	$effect(() => {
+		const map = getMap();
+		const lit = [current, pinned].filter((f): f is HoveredFeature => f?.id != null);
+		if (!map || !lit.length) return;
+		const write = (on: boolean) => {
+			for (const f of lit) {
+				if (!map.getSource(f.source)) continue;
+				const target = { source: f.source, sourceLayer: f.sourceLayer, id: f.id };
+				if (on) map.setFeatureState(target, { hover: true });
+				else map.removeFeatureState(target, 'hover');
+			}
+		};
+		write(true);
+		return () => write(false);
 	});
 
 	return {
 		get current() {
 			return current;
+		},
+		get pinned() {
+			return pinned;
+		},
+		unpin() {
+			pinned = null;
+		},
+		dismiss() {
+			pinned = null;
+			clear();
 		}
 	};
+}
+
+/** Whether two hits name the same feature of the same layer. */
+export function sameFeature(a: HoveredFeature | null, b: HoveredFeature | null): boolean {
+	return !!a && !!b && a.layerId === b.layerId && a.id != null && a.id === b.id;
 }
 
 function sameHover(a: HoveredFeature | null, b: HoveredFeature | null): boolean {
