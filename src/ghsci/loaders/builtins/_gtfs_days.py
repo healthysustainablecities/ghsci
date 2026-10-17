@@ -15,14 +15,17 @@ from __future__ import annotations
 
 import zipfile
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.loaders.taxonomies.gtfs_vocab import DAYS_OF_WEEK, DayOfWeek
+from ghsci.loaders.taxonomies.gtfs_vocab import DAYS_OF_WEEK, DayOfWeek, base_route_type
 
 REDUCED = 0.8
 """A date with fewer trips than this share of its weekday's usual is reduced."""
@@ -59,12 +62,104 @@ class Pick(BaseModel):
     feed with no service on any analysed day."""
 
 
+class RouteFilter(NamedTuple):
+    """The routes a run measures: the project's ``route_types`` and ``agency_ids``,
+    and under a legacy headway model legacy's ten modes when it names none. The
+    loader cuts the feed with it and the day pick counts trips with it, so the
+    days are judged on the service the run measures."""
+
+    route_types: frozenset[int] | None = None
+    agency_ids: frozenset[str] | None = None
+    base_mode: bool = False
+    """An extended route type (100-1700) is read as its base mode (``v1``)."""
+
+    @classmethod
+    def of(
+        cls,
+        *,
+        route_types: Iterable[int] | None,
+        agency_ids: Iterable[str] | None,
+        headway_model: str,
+        extended_route_types: str,
+    ) -> RouteFilter:
+        from ghsci.loaders.builtins._gtfs_legacy_headway import LEGACY_MODE_ROUTE_TYPES
+
+        if route_types is None and headway_model != "gtfs_kit":
+            route_types = LEGACY_MODE_ROUTE_TYPES
+        return cls(
+            None if route_types is None else frozenset(route_types),
+            None if agency_ids is None else frozenset(agency_ids),
+            extended_route_types == "base_mode",
+        )
+
+    @property
+    def keeps_all(self) -> bool:
+        return self.route_types is None and self.agency_ids is None
+
+    def key(self) -> str:
+        """The filter as a cache-key part; empty when every route is kept."""
+        if self.keeps_all:
+            return ""
+        return repr(
+            (
+                None if self.route_types is None else sorted(self.route_types),
+                None if self.agency_ids is None else sorted(self.agency_ids),
+                self.base_mode,
+            )
+        )
+
+    def route_ids(
+        self, routes: Iterable[tuple[Any, Any, Any]], agencies: list[Any]
+    ) -> set[str]:
+        """The ids of ``routes`` (``route_id``, ``route_type``, ``agency_id``) kept.
+
+        A route with no ``agency_id`` (GTFS allows it with one agency) is run by the
+        one agency of ``agency.txt`` (``agencies``: its ids). With an agency filter
+        and no such agency, the operator of the route is unknown and the filter
+        cannot be applied: refused (``GtfsAgencyUnknown``)."""
+        named = [a for a in agencies if isinstance(a, str) and a.strip()]
+        sole = named[0].strip() if len(named) == 1 and len(agencies) == 1 else None
+        kept = set()
+        for route_id, route_type, agency_id in routes:
+            if self.route_types is not None:
+                try:
+                    kind: int | None = int(route_type)
+                except (TypeError, ValueError):
+                    kind = None
+                if kind is not None and self.base_mode:
+                    kind = base_route_type(kind)
+                if kind not in self.route_types:
+                    continue
+            if self.agency_ids is not None:
+                operator = agency_id.strip() if isinstance(agency_id, str) else ""
+                if not operator:
+                    if sole is None:
+                        from ghsci.loaders.builtins.gtfs import GtfsAgencyUnknown
+
+                        raise GtfsAgencyUnknown(
+                            "The timetable's routes do not say which operator runs "
+                            "them, and it lists other than one operator, so the "
+                            "operator filter (agency_ids) cannot be applied. Remove "
+                            "the filter, or use a timetable that names its operators."
+                        )
+                    operator = sole
+                if operator not in self.agency_ids:
+                    continue
+            kept.add(str(route_id))
+        return kept
+
+
+EVERY_ROUTE = RouteFilter()
+
+
 def anchor(year: int, latitude: float) -> date:
     """The middle of legacy's seasonal window in ``year``."""
     return date(year, 5, 5) if latitude >= 0 else date(year, 11, 6)
 
 
-def feed_profile(path: Path, around: date | None = None) -> dict[date, int]:
+def feed_profile(
+    path: Path, around: date | None = None, routes: RouteFilter = EVERY_ROUTE
+) -> dict[date, int]:
     """:func:`service_profile` of a local feed, checked first; for a zip of feeds
     (``gtfs_parts``), the trips of all of them."""
     from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip, gtfs_parts
@@ -74,11 +169,16 @@ def feed_profile(path: Path, around: date | None = None) -> dict[date, int]:
     with gtfs_parts(path) as parts:
         for part in parts:
             with zipfile.ZipFile(part) as zf:
-                total.update(service_profile(zf, around))
+                total.update(service_profile(zf, around, routes=routes))
     return dict(total)
 
 
-def service_profile(zf: zipfile.ZipFile, around: date | None = None) -> dict[date, int]:
+def service_profile(
+    zf: zipfile.ZipFile,
+    around: date | None = None,
+    *,
+    routes: RouteFilter = EVERY_ROUTE,
+) -> dict[date, int]:
     """Trips running on each date, from ``calendar.txt``, ``calendar_dates.txt``
     and the number of trips of each ``service_id`` in ``trips.txt``. Only dates
     with service are present. Works on a range-read zip: the three members are
@@ -104,7 +204,16 @@ def service_profile(zf: zipfile.ZipFile, around: date | None = None) -> dict[dat
     names = {info.filename.rsplit("/", 1)[-1]: info for info in zf.infolist()}
     trips: Counter[str] = Counter()
     if "trips.txt" in names:
-        for batch in _batches(zf, names["trips.txt"], ("service_id",)):
+        # Without routes.txt (which GTFS requires) no route can be told apart.
+        keep = (
+            None
+            if routes.keeps_all or "routes.txt" not in names
+            else pa.array(sorted(_kept_routes(zf, names, routes)), pa.string())
+        )
+        read = ("service_id",) if keep is None else ("route_id", "service_id")
+        for batch in _batches(zf, names["trips.txt"], read):
+            if keep is not None:
+                batch = batch.filter(pc.is_in(batch.column("route_id"), value_set=keep))
             for row in batch.column("service_id").value_counts().to_pylist():
                 trips[row["values"]] += row["counts"]
 
@@ -156,6 +265,32 @@ def service_profile(zf: zipfile.ZipFile, around: date | None = None) -> dict[dat
                 elif kind.strip() == "1" and not on:
                     profile[when] += trips[sid]
     return {day: n for day, n in profile.items() if n > 0}
+
+
+def _kept_routes(
+    zf: zipfile.ZipFile, names: dict[str, zipfile.ZipInfo], routes: RouteFilter
+) -> set[str]:
+    """:meth:`RouteFilter.route_ids` of a zip's ``routes.txt`` and ``agency.txt``."""
+    from ghsci.loaders.builtins._gtfs_slim import _batches, _header
+
+    def column(name: str, field: str) -> list[Any]:
+        info = names.get(name)
+        if info is None:
+            return []
+        if field not in (h.strip() for h in _header(zf, info)):
+            rows = sum(len(b) for b in _batches(zf, info, ()))
+            return [None] * rows
+        return [
+            v for b in _batches(zf, info, (field,)) for v in b.column(field).to_pylist()
+        ]
+
+    rows = zip(
+        column("routes.txt", "route_id"),
+        column("routes.txt", "route_type"),
+        column("routes.txt", "agency_id"),
+        strict=True,
+    )
+    return routes.route_ids(rows, column("agency.txt", "agency_id"))
 
 
 def pick_days(

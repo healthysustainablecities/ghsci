@@ -67,6 +67,7 @@ from ghsci.loaders.builtins._gtfs_check import (
 from ghsci.loaders.builtins._gtfs_days import (
     FeedDates,
     Pick,
+    RouteFilter,
     anchor,
     days_of_entries,
     feed_profile,
@@ -360,6 +361,8 @@ class _Project(NamedTuple):
     headway_model: Literal["gtfs_kit", "legacy", "legacy_corrected"]
     interpolate: bool
     """Blank stop times interpolated: the project's choice, else its methodology's."""
+    routes: RouteFilter
+    """The routes the run measures, which the day pick counts too."""
     around: date
     """The anchor of the day pick (``_gtfs_days.anchor``)."""
 
@@ -416,6 +419,12 @@ async def _project(
             if first.get("interpolate_stop_times") is None
             else first["interpolate_stop_times"]
         ),
+        routes=RouteFilter.of(
+            route_types=first.get("route_types"),
+            agency_ids=first.get("agency_ids"),
+            headway_model=policy.gtfs_headway_model,
+            extended_route_types=policy.gtfs_extended_route_types,
+        ),
         around=anchor(year, (area.bounds[1] + area.bounds[3]) / 2),
     )
 
@@ -441,7 +450,7 @@ async def gtfs_days(
         raise GtfsBusy()
     try:
         profiles = await run_in_threadpool(
-            _profiles, project.entries, request, project.around
+            _profiles, project.entries, request, project.around, project.routes
         )
     except _UNREADABLE as exc:
         raise GtfsFeedUnreadable() from exc
@@ -590,6 +599,7 @@ def _check_inputs(project: _Project) -> str:
             project.window,
             project.days,
             project.headway_model,
+            project.routes.key(),
             project.around,
         ],
         sort_keys=True,
@@ -705,10 +715,11 @@ def _checked(
     cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
     with path.open("rb") as fh:
         sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
-    mine = feed_profile(path, project.around)
+    mine = feed_profile(path, project.around, project.routes)
     # The added copy's days: what the days route reads for a pinned timetable.
     cache.set(
-        _days_key(sha256, project.around), {d.isoformat(): n for d, n in mine.items()}
+        _days_key(sha256, project.around, project.routes),
+        {d.isoformat(): n for d, n in mine.items()},
     )
     stated = days_of_entries(project.entries, project.around.year)
     if "representative_date" in stated:
@@ -718,7 +729,11 @@ def _checked(
         )
     else:
         auto = [e for e in project.entries if not e.get("representative_date")]
-        others = [p for p in _profiles(auto, request, project.around) if p is not None]
+        others = [
+            p
+            for p in _profiles(auto, request, project.around, project.routes)
+            if p is not None
+        ]
         pick = pick_days([*others, mine], project.days, project.around)
         days = pick.shared or (pick.per_feed or [None])[-1]
     first = project.entries[0] if project.entries else {}
@@ -755,6 +770,7 @@ def _loader_params(
         interpolate_stop_times=project.interpolate,
         legacy_no_direction_split=bool(first.get("legacy_no_direction_split")),
         headway_model=project.headway_model,
+        extended_route_types="base_mode" if project.routes.base_mode else "as_is",
         **days.model_dump(),
     )
 
@@ -772,7 +788,7 @@ def _entry_params(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def _profiles(
-    entries: list[dict[str, Any]], request: Request, around: date
+    entries: list[dict[str, Any]], request: Request, around: date, routes: RouteFilter
 ) -> list[dict[date, int] | None]:
     """Each timetable's trips per date, four read at once (a catalogue feed or a
     link, with range requests, or a pinned one's added copy); ``None`` for one that
@@ -786,11 +802,12 @@ def _profiles(
         if entry.get("source_path"):
             path = _checked_source_path(str(entry["source_path"]), request)
             return {
-                d.isoformat(): n for d, n in feed_profile(Path(path), around).items()
+                d.isoformat(): n
+                for d, n in feed_profile(Path(path), around, routes).items()
             }
         fetch = entry.get("fetch") or {}
         if fetch.get("sha256") and (
-            pinned := cache.get(_days_key(fetch["sha256"], around))
+            pinned := cache.get(_days_key(fetch["sha256"], around, routes))
         ):
             return dict(pinned)
         spec = GtfsFetchSpec.model_validate(
@@ -801,7 +818,7 @@ def _profiles(
         url = _gtfs_fetch.download_url_for(
             spec, api_key=None, cache_dir=_gtfs_cache_dir(request), transport=None
         )
-        key = hashlib.sha256(f"days|{url}|{around}".encode()).hexdigest()
+        key = hashlib.sha256(f"days|{url}|{around}|{routes.key()}".encode()).hexdigest()
         cached = cache.get(key)
         if cached is None:
             remote = RangeFile(url, deadline=deadline)
@@ -812,11 +829,18 @@ def _profiles(
                     m.compress_size > _MAX_MEMBER_BYTES
                     for m in members
                     if m.filename.rsplit("/", 1)[-1]
-                    in ("trips.txt", "calendar.txt", "calendar_dates.txt")
+                    in (
+                        "trips.txt",
+                        "calendar.txt",
+                        "calendar_dates.txt",
+                        "routes.txt",
+                        "agency.txt",
+                    )
                 ):
                     return None  # read once the timetable is added
                 cached = {
-                    d.isoformat(): n for d, n in service_profile(zf, around).items()
+                    d.isoformat(): n
+                    for d, n in service_profile(zf, around, routes=routes).items()
                 }
             cache.set(key, cached)
         return dict(cached)
@@ -837,8 +861,10 @@ def _profiles(
         return list(pool.map(one, entries))
 
 
-def _days_key(sha256: str, around: date) -> str:
-    return hashlib.sha256(f"days|sha256|{sha256}|{around}".encode()).hexdigest()
+def _days_key(sha256: str, around: date, routes: RouteFilter) -> str:
+    return hashlib.sha256(
+        f"days|sha256|{sha256}|{around}|{routes.key()}".encode()
+    ).hexdigest()
 
 
 __all__ = ["project_router"]

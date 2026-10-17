@@ -56,6 +56,9 @@ Add the line on the day the build ships, not later.
   - Stops that every trip passes with blank times (GTFS allows them between timepoints) are counted and said; `v1` interpolates their times, as gtfs-kit and ArcGIS do, unless the project chooses otherwise (methodology decision; every `v1` GTFS project runs its transit layer once more).
   - Under the legacy methodology, a stop served only by a frequency-based trip (`frequencies.txt`, how many metros and BRT lines are written) is no longer dropped when the trip's template times fall outside the hours measured; its trip count is the frequency's departures, and its coverage the share of the days the trip runs.
   - Hours that cannot be measured (not HH:MM:SS, or ending before they start) are said next to the field and not saved; days set that new hours do not measure go back to being picked; a single day the hours do not measure cannot be chosen. The server names such days or hours (`gtfs_service_day_invalid`) instead of calling the timetable unreadable, and the page shows why.
+  - The days picked from the timetables count only the trips of the routes the project measures (its modes and operators, and legacy's ten modes).
+  - An operator filter on a timetable with one operator, whose routes leave the operator out (GTFS allows it), keeps or drops the timetable by that operator instead of being ignored.
+  - Under `v1`, a mode filter counts a route of an extended type (100–1700, used by Swiss and German timetables) as its base mode, so 700s are buses (methodology decision). Legacy's ten modes still leave them out, now with a warning, and an empty layer's message names the filters.
   - Results do not move for any project that states its days. Under `legacy_v0` and `v1`, stops served by frequency-based trips (`frequencies.txt`) now get their headway.
   - Transit stop ids change once, since a feed is now named by its content. Every GTFS project's data preparation runs once more after this deploy.
 

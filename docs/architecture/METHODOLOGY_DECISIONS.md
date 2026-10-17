@@ -1966,3 +1966,23 @@ headway does not.
 **What would change our mind.** A feed whose untimed stops are not passed at all (a stop listed but skipped, which GTFS
 writes with `pickup_type` and `drop_off_type` 1, not with blank times); the interpolated departures would then be
 services that do not exist there.
+
+## Under v1, an extended route type counts as its base mode
+
+**What we do.** Under `v1`, a project's `route_types` filter reads a route of an extended type (100-1700, Google's
+extended route types, the HVT table) as its base mode: 100 rail, 200 and 700 bus, 400 metro, 800 trolleybus, 900 tram,
+1000 and 1200 ferry, 1300 aerial lift, 1400 funicular (`gtfs_vocab.base_route_type`, the table the Settings page already
+shows modes by). Air, taxi and miscellaneous services have no base mode and are left out by a filter. Without a filter
+every route counts, as before. `legacy_v0` and `legacy_v4_16` read the codes as they are; legacy's ten modes still leave
+the extended types out, and the loader now says how many routes that is.
+
+**Why.** Swiss and German feeds (Zurich's national SKI feed, DELFI) write most routes with extended types. `route_types`
+names only the ten standard codes, so a `v1` project that measured its buses (`[3]`) on such a feed lost every 700 route,
+and the empty-layer error blamed the days (review of 2026-10-15, item e, reproduced on a synthetic feed). Google Maps
+supports most of the extended table, and OpenTripPlanner maps its transit modes from the codes by range in the same way.
+
+**The alternative.** Let `route_types` take the extended codes themselves. It would make a project list every code an
+operator might use for a bus (700-716, 200-209) to keep its buses, which no one does correctly.
+
+**What would change our mind.** An extended code whose base mode is wrong for accessibility (a 1700 service that is in
+fact a bus), which would argue for reading the route's own mode rather than its code.
