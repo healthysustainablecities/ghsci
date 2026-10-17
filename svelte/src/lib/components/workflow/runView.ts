@@ -93,7 +93,11 @@ export function runView(
 
 	let left: string;
 	let leftShort: string;
-	if (progress.overEstimate) {
+	// A run being cancelled has no time left to give.
+	if (cancelling) {
+		left = '';
+		leftShort = '';
+	} else if (progress.overEstimate) {
 		left = m.run_finishing();
 		leftShort = m.run_finishing_short();
 	} else if (progress.secondsLeft !== null) {
@@ -115,7 +119,11 @@ export function runView(
 		leftShort,
 		percent,
 		percentText: estimated ? percentText : null,
-		valueText: estimated ? m.run_value_text({ percent: percentText, left }) : left,
+		valueText: !left
+			? headline
+			: estimated
+				? m.run_value_text({ percent: percentText, left })
+				: left,
 		segments: progress.segments.map((segment) => ({
 			weight: segment.weight,
 			fill: segment.fill,

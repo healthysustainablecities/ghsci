@@ -54,7 +54,7 @@
 		{/if}
 	</div>
 	<div>
-		<p class="text-2xl font-semibold tracking-tight">{view.left}</p>
+		<p class="text-2xl font-semibold tracking-tight">{view.left || view.headline}</p>
 		<p class="text-muted-foreground mt-0.5 text-sm tabular-nums">
 			{[view.percentText, view.elapsed && m.run_elapsed({ time: view.elapsed })]
 				.filter(Boolean)

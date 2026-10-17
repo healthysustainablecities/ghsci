@@ -75,15 +75,17 @@
 	{#if wide.current}
 		<div class="flex min-h-8 items-center gap-2.5">
 			<Spinner class="text-busy-foreground size-4" aria-hidden="true" />
-			<span class="text-[15px] font-semibold whitespace-nowrap" role="status">{view.headline}</span>
+			<span class="text-[15px] font-semibold whitespace-nowrap">{view.headline}</span>
 			{#if view.step}
 				<span class="text-muted-foreground min-w-0 truncate text-sm">{view.step}</span>
 			{/if}
 			<span class="text-muted-foreground ml-auto text-sm whitespace-nowrap tabular-nums">
 				{view.elapsed ? m.run_elapsed({ time: view.elapsed }) : ''}
 			</span>
-			<span class="bg-border h-4 w-px shrink-0" aria-hidden="true"></span>
-			<span class="text-sm font-semibold whitespace-nowrap tabular-nums">{view.left}</span>
+			{#if view.left}
+				<span class="bg-border h-4 w-px shrink-0" aria-hidden="true"></span>
+				<span class="text-sm font-semibold whitespace-nowrap tabular-nums">{view.left}</span>
+			{/if}
 			{#if onCancel}
 				<Button variant="outline" disabled={cancelDisabled} onclick={onCancel}>
 					<Square class="size-3" aria-hidden="true" />
@@ -125,11 +127,11 @@
 				aria-expanded={sheetOpen}
 				onclick={() => (sheetOpen = true)}
 				class="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
-				aria-label={`${view.headline}, ${view.left}. ${m.run_show()}`}
+				aria-label={`${[view.headline, view.left].filter(Boolean).join(', ')}. ${m.run_show()}`}
 			>
 				<Spinner class="text-busy-foreground size-4" aria-hidden="true" />
 				<span class="flex min-w-0 flex-col">
-					<span class="truncate text-sm font-semibold" role="status">{view.headline}</span>
+					<span class="truncate text-sm font-semibold">{view.headline}</span>
 					<span class="text-muted-foreground truncate text-xs tabular-nums">
 						{[view.stepShort, view.elapsed].filter(Boolean).join(' · ')}
 					</span>

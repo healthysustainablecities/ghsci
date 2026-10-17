@@ -32,7 +32,6 @@
 	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
 	import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
-	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 
 	const projectId = () => projectStore.id;
 	const projectWorkspace = projectWorkspaceQuery(projectId);
@@ -169,7 +168,7 @@
 		title="Project workflow"
 		projectName={projectStore.config?.name ?? ''}
 		phases={workflow.timeline}
-		running={workflowActivity.running}
+		running={workflow.workflowActive}
 		action={workflow.barAction}
 		detailsOpen={workflow.inspectorOpen}
 		onDetailsToggle={workflow.toggleInspector}

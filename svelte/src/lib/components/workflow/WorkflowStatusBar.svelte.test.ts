@@ -90,7 +90,10 @@ test('a run names the phase and the step running now, and opens reusable details
 	const screen = await render(WorkflowStatusTestHarness, { phases });
 
 	const bar = screen.getByTestId('workflow-status-bar');
-	await expect.element(bar.getByRole('status')).toHaveTextContent('Computing indicators');
+	// The one live region says the phase; the step and the clock stay out of it.
+	await expect
+		.element(screen.getByTestId('run-announcer'))
+		.toHaveTextContent('Computing indicators');
 	await expect
 		.element(bar.getByText('Step 4 of 10 · Population density', { exact: true }))
 		.toBeInTheDocument();
@@ -518,6 +521,36 @@ test('a run that ends well turns the track green and says how long it took', asy
 			completedAt: phase.completedAt ?? new Date(NOW).toISOString()
 		}))
 	});
-	await expect.element(screen.getByRole('status')).toHaveTextContent('Analysis complete');
+	await expect.element(screen.getByTestId('run-announcer')).toHaveTextContent('Analysis complete');
 	await expect.element(screen.getByText('Took 9m 40s')).toBeInTheDocument();
+});
+
+test('the end of a run this bar did not watch is not celebrated', async () => {
+	vi.setSystemTime(NOW);
+	const screen = await render(WorkflowStatusTestHarness, { phases: london });
+	await expect.element(screen.getByText('About 11 min left')).toBeInTheDocument();
+	// Another project's last run arrives (a project switch): it started elsewhere.
+	await screen.rerender({
+		phases: london.map((phase) => ({
+			...phase,
+			status: 'succeeded',
+			startedAt: new Date(NOW - 86_400_000).toISOString(),
+			completedAt: new Date(NOW - 80_000_000).toISOString()
+		}))
+	});
+	await expect.element(screen.getByText('Up to date').first()).toBeInTheDocument();
+	expect(screen.getByText('Analysis complete').query()).toBeNull();
+});
+
+test('a run being cancelled says so and no longer gives a time', async () => {
+	vi.setSystemTime(NOW);
+	const screen = await render(WorkflowStatusTestHarness, {
+		phases: london.map((phase) =>
+			phase.status === 'running' ? { ...phase, status: 'cancelling' } : phase
+		),
+		action: { label: 'Cancelling…', kind: 'cancel', disabled: true }
+	});
+	await expect.element(screen.getByTestId('run-announcer')).toHaveTextContent('Cancelling the run');
+	expect(screen.getByText(/min left/).query()).toBeNull();
+	await expect.element(screen.getByRole('button', { name: 'Cancelling…' })).toBeDisabled();
 });
