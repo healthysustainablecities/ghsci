@@ -542,6 +542,19 @@ class GtfsCheckedOnAdd(ProblemError):
     )
 
 
+class GtfsDaysInvalid(ProblemError):
+    """The project's GTFS hours or days cannot be measured: a band that is not
+    ``HH:MM:SS`` or ends before it starts, or a stated day the hours do not cover."""
+
+    http_status = 422
+    problem_code = "gtfs_service_day_invalid"
+    problem_title = "These days or hours cannot be used"
+    problem_detail = (
+        "Hours are HH:MM:SS with the end after the start (past midnight as "
+        "25:00:00), and a day set must be one the hours measure."
+    )
+
+
 class GtfsLinkRefused(ProblemError):
     """A pasted link is not one ghsci fetches."""
 

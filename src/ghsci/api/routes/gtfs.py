@@ -26,7 +26,7 @@ import httpx
 from fastapi import APIRouter, Query, Request
 from fastapi import Path as PathParam
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
 
@@ -37,6 +37,7 @@ from ghsci.api.errors import (
     GtfsBusy,
     GtfsCatalogueUnavailable,
     GtfsCheckedOnAdd,
+    GtfsDaysInvalid,
     GtfsFeedUnreadable,
     GtfsLinkRefused,
     GtfsNoStudyArea,
@@ -384,7 +385,10 @@ async def _project(
         if policy.gtfs_default_time_window
         else "weekday_am_peak"
     )
-    window = _TIME_WINDOW.validate_python(first.get("time_window") or default)
+    try:
+        window = _TIME_WINDOW.validate_python(first.get("time_window") or default)
+    except ValidationError as exc:
+        raise GtfsDaysInvalid() from exc
     days = resolve_service_days(window, tuple(first.get("service_days") or ()) or None)
     start, end = time_window_to_hhmm(window)
     default_start, default_end = time_window_to_hhmm(default)
@@ -679,10 +683,14 @@ def _download(
         current.state = "ready"
     except Exception as exc:  # every failure is the card's, never the server's
         _LOG.warning("GTFS download %s failed", spec.feed_id, exc_info=True)
-        current.problem = getattr(exc, "error_code", None) or (
-            "gtfs_link_refused"
-            if isinstance(exc, PublicFetchRefused) and spec.provider == "url"
-            else "gtfs_feed_unreadable"
+        current.problem = (
+            getattr(exc, "error_code", None)
+            or getattr(exc, "problem_code", None)
+            or (
+                "gtfs_link_refused"
+                if isinstance(exc, PublicFetchRefused) and spec.provider == "url"
+                else "gtfs_feed_unreadable"
+            )
         )
         current.state = "failed"
 
@@ -714,22 +722,10 @@ def _checked(
         pick = pick_days([*others, mine], project.days, project.around)
         days = pick.shared or (pick.per_feed or [None])[-1]
     first = project.entries[0] if project.entries else {}
-    params = (
-        GtfsLoaderParams(
-            feature_type_id="check",
-            feed_paths=[str(path)],
-            time_window=project.window,
-            service_days=first.get("service_days"),
-            route_types=first.get("route_types"),
-            agency_ids=first.get("agency_ids"),
-            interpolate_stop_times=project.interpolate,
-            legacy_no_direction_split=bool(first.get("legacy_no_direction_split")),
-            headway_model=project.headway_model,
-            **days.model_dump(),
-        )
-        if days is not None
-        else None
-    )
+    try:
+        params = _loader_params(path, project, first, days)
+    except ValidationError as exc:
+        raise GtfsDaysInvalid() from exc
     key = hashlib.sha256(
         f"full|{sha256}|{spec.dataset_id}|{project.area.wkb_hex}|"
         f"{params.model_dump_json() if params else None}".encode()
@@ -740,6 +736,27 @@ def _checked(
     result = full_check(path, project.area, params, dataset_id=spec.dataset_id)
     cache.set(key, result.model_dump(mode="json"))
     return result
+
+
+def _loader_params(
+    path: Path, project: _Project, first: dict[str, Any], days: FeedDates | None
+) -> GtfsLoaderParams | None:
+    """The loader's params of the full check: this feed on ``days``, with the
+    project's hours and filters; None when it runs on none of the days."""
+    if days is None:
+        return None
+    return GtfsLoaderParams(
+        feature_type_id="check",
+        feed_paths=[str(path)],
+        time_window=project.window,
+        service_days=first.get("service_days"),
+        route_types=first.get("route_types"),
+        agency_ids=first.get("agency_ids"),
+        interpolate_stop_times=project.interpolate,
+        legacy_no_direction_split=bool(first.get("legacy_no_direction_split")),
+        headway_model=project.headway_model,
+        **days.model_dump(),
+    )
 
 
 _TIME_WINDOW: TypeAdapter[TimeWindow] = TypeAdapter(TimeWindow)

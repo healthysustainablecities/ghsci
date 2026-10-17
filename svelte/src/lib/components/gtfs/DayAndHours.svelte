@@ -7,7 +7,16 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { DatePicker } from '#lib/components/ui/date-picker/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
-	import { formatPicked, gtfsDate, weekOf, type GtfsDays, type TimeWindow } from '#lib/api/gtfs.js';
+	import {
+		formatPicked,
+		gtfsDate,
+		weekdayOf,
+		weekOf,
+		windowDays,
+		type GtfsDays,
+		type TimeWindow
+	} from '#lib/api/gtfs.js';
+	import { problemOf } from '#lib/api/submit.js';
 	import type { GtfsSource } from '#lib/stores/project.svelte.js';
 	import GtfsAnalysisWindowControl from './GtfsAnalysisWindowControl.svelte';
 	import * as m from '#lib/paraglide/messages.js';
@@ -16,11 +25,14 @@
 	let {
 		feeds,
 		days,
+		error = null,
 		onchange
 	}: {
 		feeds: GtfsSource[];
 		/** The server's answer for the saved draft (`GET …/gtfs/days`). */
 		days: GtfsDays | undefined;
+		/** Why it could not answer (days or hours it cannot use, among others). */
+		error?: unknown;
 		onchange: (next: GtfsSource[]) => void;
 	} = $props();
 
@@ -60,6 +72,15 @@
 	let changing = $state(false);
 	let kind = $state<'week' | 'day'>('week');
 	let picked = $state('');
+	// A single day must be one the hours measure (a Sunday is not, on weekdays).
+	const offDay = $derived(
+		kind === 'day' &&
+			picked &&
+			analysed.length &&
+			!(analysed as readonly string[]).includes(weekdayOf(picked))
+			? picked
+			: null
+	);
 
 	function write(params: (p: GtfsSource['params']) => GtfsSource['params']): void {
 		onchange(feeds.map((f) => ({ ...f, params: params({ ...f.params }) })));
@@ -75,7 +96,7 @@
 	}
 
 	function applyDays(): void {
-		if (!picked) return;
+		if (!picked || offDay) return;
 		const dates = kind === 'day' ? { representative_date: picked } : weekOf(picked, analysed);
 		write((p) => {
 			delete p.date_range;
@@ -84,10 +105,22 @@
 		changing = false;
 	}
 
+	// Days set that the new hours do not measure (a Monday under Saturday's hours)
+	// go back to being picked from the timetables.
 	function setHours(next: TimeWindow | undefined): void {
+		const measured = first?.service_days?.length
+			? first.service_days
+			: next === undefined
+				? (days?.default_hours.days ?? [])
+				: windowDays(next);
+		const fits = !stated || measured.includes(weekdayOf(stated.representative_date));
 		write((p) => {
 			if (next === undefined) delete p.time_window;
 			else p.time_window = next;
+			if (!fits) {
+				delete p.representative_date;
+				delete p.date_range;
+			}
 			return p;
 		});
 	}
@@ -124,6 +157,10 @@
 					</p>
 				{:else if days?.pick?.kind === 'per_feed'}
 					<p class="mt-0.5 text-sm">{m.gtfs_days_per_feed()}</p>
+				{:else if error}
+					<p class="text-destructive mt-0.5 text-sm" role="alert">
+						{problemOf(error)?.detail ?? m.gtfs_days_failed()}
+					</p>
 				{:else}
 					<p class="text-muted-foreground mt-0.5 text-sm">{m.gtfs_days_picking()}</p>
 				{/if}
@@ -157,8 +194,17 @@
 				<div class="space-y-1.5">
 					<Label for="gtfs-day">{kind === 'week' ? m.gtfs_week_of() : m.gtfs_day()}</Label>
 					<DatePicker id="gtfs-day" bind:value={picked} />
+					{#if offDay}
+						<p class="text-destructive text-sm" role="alert">
+							{m.gtfs_day_not_measured({
+								day: formatPicked({ representative_date: offDay }, analysed)
+							})}
+						</p>
+					{/if}
 				</div>
-				<Button size="sm" disabled={!picked} onclick={applyDays}>{m.gtfs_use_these_days()}</Button>
+				<Button size="sm" disabled={!picked || !!offDay} onclick={applyDays}
+					>{m.gtfs_use_these_days()}</Button
+				>
 			</div>
 		{/if}
 
