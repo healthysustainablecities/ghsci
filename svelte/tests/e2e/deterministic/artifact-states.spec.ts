@@ -139,22 +139,30 @@ test('with Population on, a zoom fetches each archive range once', async ({ page
 	await expect(page.getByTestId('results-legend')).toBeVisible();
 
 	// The input grid reads the same archive through a source of its own.
-	let idles = await mapIdles(page);
+	const idles = await mapIdles(page);
 	const tool = page.getByRole('button', { name: 'Input layers' });
 	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
 	await page.getByRole('checkbox', { name: 'Show Population' }).check();
 	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
 
-	// A zoom step: both sources ask for the new tiles in the same frame. Wait for
-	// those requests, then for the idle after them: a map loading tiles fires no
-	// idle, so it is the zoom's, not one left over from the layer turning on.
+	// A zoom step: both sources ask for the new tiles in the same frame. A map
+	// that is moving or loading tiles fires no idle, so a count read while one of
+	// the zoom's requests is held back is one the zoom's idle must pass, and not
+	// one left over from the layer turning on. A count read after the requests
+	// arrive can already include that idle, and then the wait never ends.
+	let zoomed = false;
+	let idlesWhileLoading: number | undefined;
+	await page.route('**/tile-archives/**', async (route) => {
+		if (zoomed) idlesWhileLoading ??= await mapIdles(page);
+		await route.fallback();
+	});
 	ranges.length = 0;
 	// Focus, not a click: a click pins the card of the feature under it.
 	await page.locator('canvas.maplibregl-canvas').focus();
 	await page.keyboard.press('Equal');
-	await expect.poll(() => ranges.length).toBeGreaterThan(0);
-	idles = await mapIdles(page);
-	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
+	zoomed = true;
+	await expect.poll(() => idlesWhileLoading).toBeDefined();
+	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idlesWhileLoading as number);
 	expect(ranges.filter((range, index) => ranges.indexOf(range) !== index)).toEqual([]);
 });
 
