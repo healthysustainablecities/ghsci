@@ -10,6 +10,13 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Analysis: the workflow bar is one bar, the same size at rest, while a run goes and when it ends, so the map under
+  it no longer jumps three times every run (it was 44 px at rest, about 90 px running and 66 px finished; now 87 px
+  throughout). Each phase has a third of the track, whatever it took last time, so no name is cut off; its fill still
+  follows time. At rest the bar says whether the results are ready, need an update or did not finish, and shows each
+  phase's state and time; a phone shows the same two rows with short names and icon buttons, with no sideways scroll.
+  The time left now comes from the median of each phase's last three runs instead of the last one, so one slow report
+  (Florence's took 17, 35, 168 and 69 s) no longer turns into "About 3 min left".
 - The worker imports every module its threads load before it starts them, so a download, publication or indicator thread never makes a module's first import (the cause of the `_ModuleLock` deadlock). Tests compare that list with the code, and the worker logs `module first imported on thread …` for anything they cannot see. A data preparation worker starts about 1 s later on its first pool, an indicator worker about 0.8 s. No result moves.
 
 - A data preparation run no longer stops with `deadlock detected by _ModuleLock('ghsci.cache.sources')`. The worker's download threads (OpenStreetMap, population, public transport) each made the process's first import of the shared cache, from two sides at once, and Python's import locks deadlocked; the cache now loads when the worker and the API start, before any thread, and two import contracts keep it below the loaders. No result moves. Every project's data preparation reruns once after this deploy, since the loaders' code changed.
@@ -20,6 +27,12 @@ Add the line on the day the build ships, not later.
   "Finishing up · longer than last time" when a phase runs past its estimate; a first run says "No estimate yet". On a
   phone the run fits two lines, and tapping it opens the whole run in a sheet. A run that ends well turns the track
   green for a moment and says how long it took. The Indicators panel no longer repeats the step count.
+- A running analysis follows you off the Analysis page. On Settings and Data the top bar's black "Running… 3/10" button
+  is now a capsule — a ring that fills with the run, the phase and the time left — that opens the same run card the
+  phone sheet shows, with a way back to Analysis. The browser tab shows the run's share in its title and icon, and a
+  tick (or a cross) once it has ended unseen; coming back says what happened. On a computer, "Notify me when it
+  finishes" raises a notification when a run ends in a background tab (the browser asks for permission only then).
+  Phones get the tab and the message, not notifications: their browsers stop background tabs.
 
 - Under `v1`, a transit stop's card on the Analysis map no longer calls a stop "Frequent" (or "≤30 min") when it has service in the hours on too few of the days measured for the frequent-service indicators to count it (`v1` asks for 80 %); it says "Only on some of the days measured". The indicators response now names the built methodology's `gtfs_coverage_gate`. Legacy methodologies are unchanged.
 

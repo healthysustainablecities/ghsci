@@ -89,6 +89,10 @@ export function projectWorkflowStateQuery(projectId: () => string | null) {
 				if (!current || isWorkflowTerminal(current.status)) return false;
 				return 1500;
 			},
+			// A run is followed from a background tab too: its title, icon and the
+			// notification at the end all read this poll. The browser slows hidden
+			// timers on its own.
+			refetchIntervalInBackground: true,
 			queryFn: async (): Promise<WorkflowState | null> => {
 				if (!id) return null;
 				const { data, error, response } = await api.GET(

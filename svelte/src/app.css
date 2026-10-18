@@ -236,7 +236,7 @@
 	animation: progress-indeterminate 1.2s ease-in-out infinite;
 }
 
-/* The run strip (ui/segmented-progress): a sheen crosses the segment that is
+/* The workflow bar's track (ui/segmented-progress): a sheen crosses the segment that is
    filling, and stripes move on one held short of full past its estimate. */
 @keyframes progress-sheen {
 	from {

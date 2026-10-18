@@ -5,8 +5,14 @@ import type { ProgressSegment } from '#lib/components/ui/segmented-progress/inde
 import * as m from '#lib/paraglide/messages.js';
 import { formatNumber } from '#lib/utils.js';
 import type { RunProgress } from '#lib/workflow/progress.js';
-import { phaseActivity, phaseName, runLabel } from '#lib/workflow/vocabulary.js';
-import { formatElapsed } from './model';
+import {
+	phaseActivity,
+	phaseName,
+	phaseShortName,
+	runLabel,
+	type Condition
+} from '#lib/workflow/vocabulary.js';
+import { formatElapsed, phaseState, runDuration, showsDuration } from './model';
 
 /** What a surface knows about each phase beyond the model. */
 export type RunPhaseInfo = {
@@ -124,10 +130,13 @@ export function runView(
 			: estimated
 				? m.run_value_text({ percent: percentText, left })
 				: left,
+		// Equal widths: the model's weights are times, and a phase's last time can
+		// be 2 s beside a report's 168 s, too narrow for its name. Time still sets
+		// each fill, the run's percent and the time left.
 		segments: progress.segments.map((segment) => ({
-			weight: segment.weight,
+			weight: 1,
 			fill: segment.fill,
-			tone: segment.state === 'stopped' ? 'muted' : 'busy',
+			tone: segment.state === 'stopped' ? 'muted' : segment.state === 'done' ? 'ok' : 'busy',
 			motion:
 				segment.state !== 'running' || cancelling
 					? undefined
@@ -154,4 +163,83 @@ export function runView(
 		startedAt: started ?? null,
 		estimated
 	};
+}
+
+/** A phase as the bar's track reads it. */
+export type TrackPhase = {
+	key: string;
+	label?: string;
+	status: string;
+	freshness?: string;
+	startedAt?: string | null;
+	completedAt?: string | null;
+};
+
+export type TrackCell = {
+	key: string;
+	name: string;
+	/** For a phone's third of the bar. */
+	short: string;
+	/** "Up to date", "Out of date"… for a phase at rest; null for one the run does. */
+	status: string | null;
+	condition: Condition;
+	/** Its time, or the running phase's share. */
+	meta: string;
+	segment: ProgressSegment;
+};
+
+const TONES: Record<Condition, ProgressSegment['tone']> = {
+	none: 'muted',
+	ok: 'ok',
+	busy: 'busy',
+	attention: 'attention',
+	error: 'destructive'
+};
+
+const RUN_CONDITIONS: Record<RunLabel['state'], Condition> = {
+	done: 'ok',
+	running: 'busy',
+	queued: 'none',
+	stopped: 'error'
+};
+
+/** The bar's track in every state: one equal cell per phase, so starting,
+ *  running and finishing a run only recolour and refill it. A phase the run
+ *  is doing reads from the run; the rest, and every phase at rest, from its
+ *  own state. */
+export function barTrack(
+	phases: ReadonlyArray<TrackPhase>,
+	view: RunView | null,
+	now: number
+): TrackCell[] {
+	return phases.map((phase) => {
+		const index = view ? view.labels.findIndex((label) => label.key === phase.key) : -1;
+		if (view && index >= 0) {
+			const label = view.labels[index];
+			return {
+				key: phase.key,
+				name: label.name,
+				short: phaseShortName(phase.key),
+				status: null,
+				condition: RUN_CONDITIONS[label.state],
+				meta: label.meta,
+				segment: view.segments[index]
+			};
+		}
+		const state = phaseState(phase);
+		const name = phase.label || phaseName(phase.key);
+		return {
+			key: phase.key,
+			name,
+			short: phaseShortName(phase.key) || name,
+			status: state.label,
+			condition: state.condition,
+			meta: (showsDuration(phase) && runDuration(phase, now)) || '',
+			segment: {
+				weight: 1,
+				fill: state.condition === 'none' ? 0 : 1,
+				tone: TONES[state.condition]
+			}
+		};
+	});
 }

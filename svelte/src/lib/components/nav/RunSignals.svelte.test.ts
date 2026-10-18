@@ -1,0 +1,165 @@
+import { render } from 'vitest-browser-svelte';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+
+const { goto, pageState, toast } = vi.hoisted(() => ({
+	goto: vi.fn(),
+	pageState: { url: { pathname: '/projects/p1/settings/general' } },
+	toast: { success: vi.fn(), error: vi.fn() }
+}));
+vi.mock('$app/navigation', () => ({ goto }));
+vi.mock('$app/state', () => ({ page: pageState }));
+vi.mock('svelte-sonner', () => ({ toast }));
+// The project store saves a changed config through the API; a real request
+// would 401 and send the test frame to /login.
+vi.mock('#lib/api/client.js', () => ({
+	api: {
+		GET: vi.fn(async () => ({ data: undefined, error: undefined })),
+		PUT: vi.fn(async () => ({ error: undefined, response: { status: 200 } }))
+	}
+}));
+
+import RunSignals from './RunSignals.svelte';
+import type { WorkflowState } from '#lib/api/workflow.js';
+import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
+import { projectStore } from '#lib/stores/project.svelte.js';
+import { workflowActivity } from '#lib/workflow/activity.svelte.js';
+
+// London, 9 min 41 s into its run, the previous run's phase times as the estimate.
+const NOW = Date.parse('2026-10-16T22:15:31Z');
+const at = (seconds: number) => new Date(NOW + seconds * 1000).toISOString();
+function phase(
+	key: string,
+	status: string,
+	start: number | null,
+	end: number | null,
+	expected: number
+) {
+	return {
+		id: key,
+		phase_key: key,
+		position: 0,
+		status,
+		tasks_total: 0,
+		tasks_succeeded: 0,
+		warning_count: 0,
+		error: null,
+		started_at: start === null ? null : at(start),
+		completed_at: end === null ? null : at(end),
+		expected_seconds: expected,
+		in_run: true,
+		freshness: 'stale',
+		tasks: []
+	};
+}
+function run(status: string, phases: ReturnType<typeof phase>[]): WorkflowState {
+	return {
+		workflow_run_id: 'wf1',
+		status,
+		scope: 'required',
+		target_phase: 'report_generation',
+		error: null,
+		phases
+	} as WorkflowState;
+}
+const RUNNING = run('running', [
+	phase('data_preparation', 'succeeded', -580, -137, 420),
+	phase('indicator_computation', 'running', -134, null, 400),
+	phase('report_generation', 'blocked', null, null, 370)
+]);
+const DONE = run('succeeded', [
+	phase('data_preparation', 'succeeded', -580, -137, 420),
+	phase('indicator_computation', 'succeeded', -134, 250, 400),
+	phase('report_generation', 'succeeded', 251, 640, 370)
+]);
+
+let hidden = false;
+const icon = () => document.querySelector<HTMLLinkElement>('link[rel="icon"]')!.href;
+beforeEach(() => {
+	Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+	hidden = false;
+	vi.setSystemTime(NOW);
+	document.title = 'Settings — GHSCI';
+	if (!document.querySelector('link[rel="icon"]')) {
+		const link = document.createElement('link');
+		link.rel = 'icon';
+		link.href = '/favicon.svg';
+		document.head.append(link);
+	}
+	projectStore.id = 'p1';
+	projectStore.config = { ...projectStore.config, name: 'London' };
+	workflowActivity.state = null;
+	pageState.url.pathname = '/projects/p1/settings/general';
+	toast.success.mockReset();
+	toast.error.mockReset();
+});
+afterEach(() => vi.useRealTimers());
+
+test('a run in flight puts its share in the tab title and draws it in the tab icon', async () => {
+	render(RunSignals);
+	workflowActivity.state = RUNNING;
+	await expect.poll(() => document.title).toBe('(47%) Settings — GHSCI');
+	expect(icon()).toMatch(/^data:image\/svg\+xml,/);
+
+	// Cancelled: someone's choice, nothing to tell. The tab returns to itself.
+	workflowActivity.state = { ...RUNNING, status: 'cancelled' };
+	await expect.poll(() => document.title).toBe('Settings — GHSCI');
+	expect(icon()).toMatch(/\/favicon\.svg$/);
+	expect(toast.success).not.toHaveBeenCalled();
+});
+
+test('a run that ends in a hidden tab keeps a tick in the title and says so on return', async () => {
+	render(RunSignals);
+	workflowActivity.state = RUNNING;
+	await expect.poll(() => document.title).toBe('(47%) Settings — GHSCI');
+
+	hidden = true;
+	workflowActivity.state = DONE;
+	await expect.poll(() => document.title).toBe('✓ Settings — GHSCI');
+	expect(toast.success).not.toHaveBeenCalled();
+
+	hidden = false;
+	document.dispatchEvent(new Event('visibilitychange'));
+	await expect.poll(() => toast.success.mock.calls.length).toBe(1);
+	expect(toast.success.mock.calls[0][0]).toBe(
+		'While you were away, the analysis finished in 20m 20s.'
+	);
+	await expect.poll(() => document.title).toBe('Settings — GHSCI');
+});
+
+test('seen as it ends on a page that does not show the run, a toast says it', async () => {
+	render(RunSignals);
+	workflowActivity.state = RUNNING;
+	await expect.poll(() => document.title).toBe('(47%) Settings — GHSCI');
+	workflowActivity.state = { ...DONE, status: 'failed' };
+	await expect.poll(() => toast.error.mock.calls.length).toBe(1);
+	expect(toast.error.mock.calls[0][0]).toBe('The analysis stopped.');
+});
+
+test('on the page that shows the run, its end is left to that page', async () => {
+	pageState.url.pathname = '/projects/p1/analysis';
+	render(RunSignals);
+	workflowActivity.state = RUNNING;
+	await expect.poll(() => document.title).toBe('(47%) Settings — GHSCI');
+	workflowActivity.state = DONE;
+	await expect.poll(() => document.title).toBe('Settings — GHSCI');
+	expect(toast.success).not.toHaveBeenCalled();
+});
+
+test('the tab title keeps one prefix while it ticks, in any language', async () => {
+	// A first run has no estimate, so the title says the run is going in words;
+	// Spanish puts a space inside the parentheses ("(En curso) ").
+	const locale = getLocale;
+	overwriteGetLocale(() => 'es');
+	try {
+		render(RunSignals);
+		workflowActivity.state = {
+			...RUNNING,
+			phases: (RUNNING.phases ?? []).map((phase) => ({ ...phase, expected_seconds: null }))
+		};
+		await expect.poll(() => document.title).toBe('(En curso) Settings — GHSCI');
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		expect(document.title).toBe('(En curso) Settings — GHSCI');
+	} finally {
+		overwriteGetLocale(locale);
+	}
+});

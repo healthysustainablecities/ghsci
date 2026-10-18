@@ -11,7 +11,7 @@ import WorkflowStatusTestHarness from './WorkflowStatusTestHarness.svelte';
 // good. Tests that time a running row pin the clock (Date only; timers stay real).
 const NOW = Date.parse('2026-08-04T10:00:00Z');
 afterEach(() => vi.useRealTimers());
-// A desktop window: below 40rem the run strip folds into its phone layout,
+// A desktop window: below 40rem the workflow bar folds into its phone layout,
 // which has its own test.
 beforeEach(() => page.viewport(1280, 800));
 

@@ -36,7 +36,7 @@ export type WorkflowPhaseView = {
 	 *  happens. Same pair as a task carries — {@link runDuration} reads either. */
 	startedAt?: string | null;
 	completedAt?: string | null;
-	/** How long the phase took the last time it ran here; null when never. */
+	/** How long the phase takes here (median of its last three runs); null when never. */
 	expectedSeconds?: number | null;
 	/** Planned by the run being shown, not history beside it. */
 	inRun?: boolean;

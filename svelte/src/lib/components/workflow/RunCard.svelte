@@ -11,6 +11,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { cn } from '#lib/utils.js';
+	import RunNotifySwitch from './RunNotifySwitch.svelte';
 	import type { RunView } from './runView';
 
 	let {
@@ -20,7 +21,7 @@
 		cancelDisabled = false,
 		onCancel,
 		action,
-		children
+		notify = false
 	}: {
 		view: RunView;
 		/** The heading, e.g. the project's name. */
@@ -31,8 +32,8 @@
 		/** The way onward: "All steps" in the Analysis sheet, "Open Analysis"
 		 *  from the top bar. */
 		action?: { label: string; run: () => void };
-		/** Extra rows under the phases (the notification switch). */
-		children?: Snippet;
+		/** Offer "Notify me when it finishes" (desktop only: see notify.svelte.ts). */
+		notify?: boolean;
 	} = $props();
 
 	const startedAt = $derived(
@@ -109,7 +110,7 @@
 			</li>
 		{/each}
 	</ul>
-	{@render children?.()}
+	{#if notify}<RunNotifySwitch />{/if}
 	{#if onCancel || action}
 		<div class="flex gap-2">
 			{#if onCancel}

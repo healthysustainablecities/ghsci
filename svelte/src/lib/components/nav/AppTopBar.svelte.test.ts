@@ -1,6 +1,7 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
+import { page } from 'vitest/browser';
 
 // The bar calls projectsQuery() → api.GET('/api/v1/projects'); goto() for project
 // management actions; and reads page.url.pathname for the active highlight.
@@ -203,12 +204,37 @@ test('no run badge when idle', async () => {
 	expect(screen.getByTestId('run-badge').query()).toBeNull();
 });
 
-test('clicking the run badge always routes to the analysis workspace', async () => {
+test('the run badge says the run and opens its card, which leads to Analysis', async () => {
+	pageState.url.pathname = '/projects/p1/settings/general';
+	workflowResponse = RUNNING_WORKFLOW;
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+	const badge = screen.getByTestId('run-badge');
+	// No phase has a previous run here: no figure and no time are invented.
+	await expect
+		.element(badge)
+		.toHaveAccessibleName('Computing indicators, No estimate yet. Show the run');
+	await badge.click();
+	// A phone-width window: the card comes up in a sheet.
+	const card = screen.getByRole('dialog', { name: 'Analysis run' });
+	await expect.element(card.getByText('Step 4 of 10')).toBeInTheDocument();
+	await card.getByRole('button', { name: 'Open Analysis' }).click();
+	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis');
+});
+
+test('on a desktop the run badge opens its card in a popover, with the notify switch', async () => {
+	await page.viewport(1280, 800);
 	pageState.url.pathname = '/projects/p1/settings/general';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByTestId('run-badge').click();
+	const card = screen.getByTestId('run-card');
+	await expect.element(card.getByText('Alpha City · Analysis run')).toBeInTheDocument();
+	await expect
+		.element(card.getByRole('switch', { name: 'Notify me when it finishes' }))
+		.toBeInTheDocument();
+	await card.getByRole('button', { name: 'Open Analysis' }).click();
 	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis');
+	await page.viewport(414, 896);
 });
 
 test('a workflow run on /analysis is owned there (no duplicate badge)', async () => {
