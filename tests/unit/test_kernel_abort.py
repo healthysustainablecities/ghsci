@@ -1,4 +1,4 @@
-"""Tier 2 — the in-kernel cancellation seam (`ghsci.indicators._abort`).
+"""Tier 2 — the in-kernel cancellation seam (`ghsci._abort`).
 
 Cancellation is polled between tasks, and in-flight kernels drain — they hold
 the serialization lock and run native work, so they cannot be yanked. The
@@ -18,7 +18,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.indicators._abort import (
+from ghsci._abort import (
     IndicatorAbortedError,
     bind_abort_check,
     raise_if_aborted,

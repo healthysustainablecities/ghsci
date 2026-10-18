@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
 
+from ghsci._abort import bind_abort_check
 from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.auth_errors import RateLimitedProblem
 from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep
@@ -48,7 +49,6 @@ from ghsci.auth.ratelimit import RequestRateLimiter
 from ghsci.bundled_data import example_asset_paths, resolve_source_locator
 from ghsci.caching import get_cache
 from ghsci.catalog.resolution import resolve_source_selection
-from ghsci.indicators._abort import bind_abort_check
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders._download import (
     PublicFetchRefused,

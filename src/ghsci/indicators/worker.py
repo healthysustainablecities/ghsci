@@ -22,9 +22,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ghsci._abort import IndicatorAbortedError
 from ghsci._hashing import canonical_digest
 from ghsci._params import validate_params
-from ghsci.indicators._abort import IndicatorAbortedError
 from ghsci.indicators._analysed_cells import analysed_cell_ids, restrict_to_cells
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._ephemeral import (

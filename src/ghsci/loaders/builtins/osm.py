@@ -44,9 +44,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci._abort import raise_if_aborted
 from ghsci._hashing import sha256_file, tagged_digest
+from ghsci.cache.sources import source_catalog_for
 from ghsci.domain import SourceUpdateMode
-from ghsci.indicators._abort import raise_if_aborted
 from ghsci.loaders._download import content_length, report_download_progress
 from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.loaders.builtins import _osm_clip
@@ -670,8 +671,6 @@ def _resolve_auto_extract_for_policy(
         )
     if cache_catalog_path is None:
         return _network_resolve()
-
-    from ghsci.cache.sources import source_catalog_for
 
     selector = tagged_digest(
         "osm_extract_selector_v1",

@@ -432,6 +432,31 @@ type = "forbidden"
 source_modules = ["ghsci.storage"]
 forbidden_modules = ["ghsci.workflow"]
 
+# The cache sits under the loaders. An edge back up (the cache imported
+# ghsci.indicators for its cancellation probe, which loads the indicators and
+# the loaders) made the loaders import the cache inside functions, so its first
+# import happened on the worker's download threads and deadlocked there
+# (tests/unit/test_imports_and_threads.py).
+[[tool.importlinter.contracts]]
+name = "the cache never imports the layers above it"
+type = "forbidden"
+source_modules = ["ghsci.cache"]
+forbidden_modules = [
+    "ghsci.api",
+    "ghsci.indicators",
+    "ghsci.loaders",
+    "ghsci.orchestration",
+    "ghsci.workflow",
+]
+
+# The indicators read what the loaders wrote; the loaders never need the
+# indicators. Shared primitives (cancellation: ghsci._abort) live below both.
+[[tool.importlinter.contracts]]
+name = "the loaders never import the indicators"
+type = "forbidden"
+source_modules = ["ghsci.loaders"]
+forbidden_modules = ["ghsci.indicators"]
+
 [tool.mypy]
 python_version = "3.12"
 strict = true

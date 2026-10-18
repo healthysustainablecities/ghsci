@@ -34,6 +34,8 @@ from pathlib import Path
 from typing import Any, cast
 
 from ghsci._params import validate_params
+from ghsci.cache.artifacts import artifact_cache_for
+from ghsci.cache.sources import source_catalog_for
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders._ingestion import (
     IngestionRunLifecycle,
@@ -551,8 +553,6 @@ class LoaderRunner:
             and self._cache_enabled
             and self._cache_catalog_path is not None
         ):
-            from ghsci.cache.sources import source_catalog_for
-
             source_catalog_for(
                 str(self._cache_catalog_path.resolve())
             ).pin_project_source(
@@ -957,8 +957,6 @@ class LoaderRunner:
         if self._cache_catalog_path is None:
             return
         try:
-            from ghsci.cache import artifact_cache_for
-
             cache = artifact_cache_for(str(self._cache_catalog_path.resolve()))
             for path in asset_paths:
                 cache.touch_path(path.parent)
