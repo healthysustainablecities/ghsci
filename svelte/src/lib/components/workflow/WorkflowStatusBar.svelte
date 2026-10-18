@@ -2,7 +2,7 @@
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import { SegmentedProgress } from '#lib/components/ui/segmented-progress/index.js';
 	import { cn } from '#lib/utils.js';
-	import { Check, ChevronDown, PanelRight, Play, Square } from '@lucide/svelte';
+	import { Bell, BellRing, Check, ChevronDown, PanelRight, Play, Square } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
@@ -11,6 +11,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 	import { clock } from '#lib/workflow/clock.svelte.js';
+	import { runNotify } from '#lib/workflow/notify.svelte.js';
 	import { runProgress } from '#lib/workflow/progress.js';
 	import { formatElapsed, type WorkflowBarAction, type WorkflowPhaseView } from './model';
 	import { barTrack, runView } from './runView';
@@ -294,6 +295,22 @@
 			</Button>
 		{/if}
 
+		{#if view && wide.current && runNotify.supported}
+			<Button
+				variant="ghost"
+				size="icon"
+				aria-label={m.run_notify()}
+				title={m.run_notify()}
+				aria-pressed={runNotify.on}
+				onclick={() => void runNotify.set(!runNotify.on)}
+			>
+				{#if runNotify.on}
+					<BellRing class="text-busy-foreground size-4" aria-hidden="true" />
+				{:else}
+					<Bell class="size-4" aria-hidden="true" />
+				{/if}
+			</Button>
+		{/if}
 		<Button
 			variant="ghost"
 			class="shrink-0 max-sm:size-9 max-sm:px-0"

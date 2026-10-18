@@ -60,15 +60,18 @@ def test_an_unchanged_sheet_round_trips_byte_for_byte(root: Path) -> None:
 
 def test_a_review_lands_in_both_catalogues(root: Path) -> None:
     rows = _rows(root)
-    _row(rows, "web", "topbar_running").update(
-        translation="En marcha", status="approved"
+    _row(rows, "web", "topbar_switch_project").update(
+        translation="Cambiar de proyecto", status="approved"
     )
     _row(rows, "server", "layer.network").update(status="approved")
     assert _import(root, rows) == []
 
     reread = _rows(root)
-    running = _row(reread, "web", "topbar_running")
-    assert (running["translation"], running["status"]) == ("En marcha", "approved")
+    running = _row(reread, "web", "topbar_switch_project")
+    assert (running["translation"], running["status"]) == (
+        "Cambiar de proyecto",
+        "approved",
+    )
     assert _row(reread, "server", "layer.network")["status"] == "approved"
     assert _row(reread, "web", "topbar_close_project")["status"] == "draft"
 
@@ -103,11 +106,12 @@ def test_a_plural_has_a_row_per_form_and_is_approved_when_every_form_is(
 
 def test_an_empty_translation_removes_the_message(root: Path) -> None:
     rows = _rows(root)
-    _row(rows, "web", "topbar_running").update(translation="", status="")
+    _row(rows, "web", "topbar_switch_project").update(translation="", status="")
     assert _import(root, rows) == []
-    assert _row(_rows(root), "web", "topbar_running")["translation"] == ""
+    assert _row(_rows(root), "web", "topbar_switch_project")["translation"] == ""
     assert (
-        '"topbar_running"' not in (root / "svelte/messages/es.review.json").read_text()
+        '"topbar_switch_project"'
+        not in (root / "svelte/messages/es.review.json").read_text()
     )
 
 
