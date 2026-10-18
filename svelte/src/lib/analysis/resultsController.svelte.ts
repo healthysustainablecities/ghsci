@@ -109,6 +109,8 @@ export function createAnalysisResultsController(
 	let selectedFamilyKey = $state<string | null>(null);
 	let indicatorVisible = $state(true);
 	let lastProjectId: string | null = null;
+	/** Result sets a run is replacing; see the recompute effect below. */
+	let replaced: string[] | null = null;
 
 	const selectedMetric = $derived(
 		metrics.find((metric) => metric.key === selectedFamilyKey) ?? null
@@ -132,6 +134,7 @@ export function createAnalysisResultsController(
 		if (id === lastProjectId) return;
 		lastProjectId = id;
 		selectedFamilyKey = null;
+		replaced = null;
 		selection.clear();
 		heldFrame.reset();
 	});
@@ -250,24 +253,29 @@ export function createAnalysisResultsController(
 	//
 	// Only the frame is dropped. `metrics` and the current selection survive, so
 	// the picker does not empty underneath the user and the same metric repaints
-	// by itself once the new generation publishes — recomputed or from cache. A
-	// set from cache keeps its id, so the dropped id waits only while the run is
-	// updating; a set the run publishes mid-phase has a new id and paints at once.
+	// by itself once the new generation publishes — recomputed or from cache.
+	// While the run is updating, no set published before it paints: `replaced`
+	// holds their ids. They are remembered from before the run, not read when it
+	// starts, because data preparation withdraws every set first and the indicator
+	// phase then lists the old ones again. A set from cache keeps its id, so it
+	// waits for the run to settle; a set the run publishes mid-phase has a new id
+	// and paints at once. A page opened mid-run takes the first sets it sees.
 	let lastIndicatorStatus: typeof indicatorStatus | null = null;
-	let dropped: string | null = null;
 	$effect(() => {
 		const status = indicatorStatus;
 		const resultSetId = selection.selectedResultSetId;
+		const ids = published.map((item) => item.result_set_id);
+		if (ids.length && (status !== 'updating' || !replaced)) replaced = ids;
 		if (status !== lastIndicatorStatus) {
 			lastIndicatorStatus = status;
-			dropped = status === 'updating' ? resultSetId : null;
 			if (status === 'updating') heldFrame.reset();
 		}
 		const url = urlOf(target?.tiles ?? []);
 		// No tiles at all (no grid layer yet): nothing to wait for.
 		const tilesIn =
 			!frame || !url || url === urlOf(frame.tiles) || url === loadedUrl || url === timedOutUrl;
-		const ready = !!target && tilesIn && !(status === 'updating' && resultSetId === dropped);
+		const ready =
+			!!target && tilesIn && !(status === 'updating' && replaced?.includes(resultSetId ?? ''));
 		heldFrame.sync(resultSetId && `${resultSetId}|${url}`, ready, () => ({
 			item: target!.item,
 			grain,
