@@ -158,6 +158,8 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "cell_bounds": "lattice",
     }
     assert resolve_methodology("v1").population_border_cells == "share"
+    assert resolve_methodology("v1").gtfs_extended_route_types == "base_mode"
+    assert resolve_methodology("legacy_v0").gtfs_extended_route_types == "as_is"
     # ghsci's own street-network build and intersection rule in every other version.
     for version in ("legacy_v0", "v1"):
         policy = resolve_methodology(version)

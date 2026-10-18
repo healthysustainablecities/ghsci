@@ -496,6 +496,33 @@ class SqliteWorkflowRepository:
             for row in rows
         }
 
+    def last_phase_durations(
+        self, project_id: str, scenario_key: str, *, excluding_workflow_run_id: str
+    ) -> dict[str, float]:
+        rows = fetch_all(
+            self._con,
+            "SELECT phase_key, started_at, completed_at FROM ("
+            "SELECT p.phase_key, p.started_at, p.completed_at, ROW_NUMBER() OVER ("
+            "PARTITION BY p.phase_key ORDER BY p.completed_at DESC, p.rowid DESC"
+            ") AS n FROM phase_runs p JOIN workflow_runs w ON w.id = p.workflow_run_id "
+            "WHERE w.project_id = ? AND w.scenario_key = ? AND w.id != ? "
+            "AND p.status = 'succeeded' AND p.reused_output_id IS NULL "
+            "AND p.started_at IS NOT NULL AND p.completed_at IS NOT NULL"
+            ") WHERE n = 1",
+            (
+                to_uuid_text(project_id),
+                scenario_key,
+                to_uuid_text(excluding_workflow_run_id),
+            ),
+        )
+        durations: dict[str, float] = {}
+        for row in rows:
+            started = from_timestamp_text(row["started_at"])
+            completed = from_timestamp_text(row["completed_at"])
+            if started is not None and completed is not None and completed > started:
+                durations[row["phase_key"]] = (completed - started).total_seconds()
+        return durations
+
     def increment_publication_attempts(self, phase_run_id: str) -> int:
         return self._increment(phase_run_id, column="publication_attempts")
 

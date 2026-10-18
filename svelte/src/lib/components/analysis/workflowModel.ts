@@ -136,6 +136,8 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 		error: phase.error,
 		startedAt: phase.started_at,
 		completedAt: phase.completed_at,
+		expectedSeconds: phase.expected_seconds,
+		inRun: phase.in_run,
 		tasks: taskViews(detailTasks.get(phase.phase_key) ?? [], input.indicatorCatalog)
 	}));
 	const byKey = new Map(planned.map((phase) => [phase.key, phase]));
@@ -143,7 +145,8 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 		key: 'data_preparation',
 		label: phaseName('data_preparation'),
 		status: componentRunStatus(input.analysis?.map_layers.status),
-		freshness: input.analysis?.map_layers.status
+		freshness: input.analysis?.map_layers.status,
+		inRun: false
 	};
 	const indicators = byKey.get('indicator_computation') ?? {
 		key: 'indicator_computation',
@@ -152,13 +155,15 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 			input.analysis?.indicators.status,
 			input.analysis?.map_layers.status !== 'current'
 		),
-		freshness: input.analysis?.indicators.status
+		freshness: input.analysis?.indicators.status,
+		inRun: false
 	};
 	const report = byKey.get('report_generation') ?? {
 		key: 'report_generation',
 		label: phaseName('report_generation'),
 		status: 'not_started',
-		freshness: 'unavailable'
+		freshness: 'unavailable',
+		inRun: false
 	};
 	const busy = input.updating || input.running;
 	const timeline: WorkflowPhaseView[] = [

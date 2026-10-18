@@ -385,6 +385,8 @@ def test_gtfs_loader_route_types_filter_that_keeps_no_service_is_refused(
     with pytest.raises(GtfsNoStopsInArea) as excinfo:
         GtfsLoader().derive(ctx, {"region": region_upstream})
     assert excinfo.value.error_code == "gtfs_no_stops_in_area"
+    # The message names the filter, not only the days and hours (review e).
+    assert "the modes it keeps (route_types)" in str(excinfo.value)
 
 
 @pytest.mark.contract

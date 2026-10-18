@@ -21,6 +21,7 @@ from ghsci.auth.ratelimit import RequestRateLimiter
 from ghsci.loaders._download import PublicFetchRefused
 from ghsci.loaders.builtins import _gtfs_fetch
 from ghsci.loaders.builtins._gtfs_check import QuickCheck
+from ghsci.loaders.builtins._gtfs_days import RouteFilter
 from ghsci.settings import DeploymentConfig
 from tests._support.duckdb_backend import duckdb_backend
 
@@ -597,7 +598,17 @@ def test_a_pinned_timetable_is_read_from_the_copy_that_was_added(
     monkeypatch.setattr(routes, "RangeFile", never)
     sha = "b" * 64
     get_cache("gtfs_check", client.app.state.deployment).set(
-        routes._days_key(sha, date(2026, 5, 5)),  # Milan's anchor in 2026
+        # Milan's anchor in 2026; legacy's ten modes, the default methodology's.
+        routes._days_key(
+            sha,
+            date(2026, 5, 5),
+            RouteFilter.of(
+                route_types=None,
+                agency_ids=None,
+                headway_model="legacy",
+                extended_route_types="as_is",
+            ),
+        ),
         {f"2026-09-{d:02d}": 2 for d in range(14, 19)},
     )
     pid = _milan_with(

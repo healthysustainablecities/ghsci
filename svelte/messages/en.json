@@ -219,6 +219,7 @@
 	"gtfs_days_failed": "The days could not be worked out.",
 	"gtfs_days_invalid": "Its days or hours cannot be used: change them below.",
 	"gtfs_days_label": "Days",
+	"gtfs_days_outside_service": "It runs {span}: the days measured outside that are left out.",
 	"gtfs_days_per_feed": "Each timetable is measured in its own week: they share no full week.",
 	"gtfs_days_picked_day": "Picked from your timetables: a day inside all of them.",
 	"gtfs_days_picked_week": "Averaged. Picked from your timetables: a full week inside all of them.",
@@ -309,6 +310,16 @@
 		}
 	],
 	"gtfs_unchecked_timetables": "Timetables checked when added",
+	"gtfs_untimed_stops": [
+		{
+			"declarations": ["input count", "input shown", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{shown} stop in your area has no times in this timetable and is left out.",
+				"countPlural=other": "{shown} stops in your area have no times in this timetable and are left out."
+			}
+		}
+	],
 	"gtfs_uploaded": "Uploaded file · {name}",
 	"gtfs_use_newer": "Use the newer copy",
 	"gtfs_use_own_days": "Use {span} for this timetable",
@@ -723,6 +734,28 @@
 	"report_settings_title": "Report",
 	"report_view": "View",
 	"report_view_label": "View the report in {language}",
+	"run_all_steps": "All steps",
+	"run_cancelling": "Cancelling the run",
+	"run_card_started": "Started {time}",
+	"run_card_title": "Analysis run",
+	"run_complete": "Analysis complete",
+	"run_elapsed": "{time} elapsed",
+	"run_finishing": "Finishing up · longer than last time",
+	"run_finishing_short": "Finishing up",
+	"run_left_minute": "About a minute left",
+	"run_left_minutes": "About {count} min left",
+	"run_left_short_minutes": "{count} min left",
+	"run_left_short_under_minute": "< 1 min left",
+	"run_left_under_minute": "Less than a minute left",
+	"run_no_estimate": "No estimate yet",
+	"run_no_estimate_short": "No estimate",
+	"run_progress_label": "Analysis run",
+	"run_show": "Show the run",
+	"run_starting": "Starting…",
+	"run_step": "Step {done} of {total}",
+	"run_took": "Took {time}",
+	"run_value_text": "{percent} done, {left}",
+	"run_waiting": "Waiting to start",
 	"scale_symbols": "Scale symbols with zoom",
 	"scale_symbols_description": "Keep points, lines and boundaries legible as you zoom in. Turn this off when you need exact pixel sizes at every zoom level.",
 	"settings_advanced": "Advanced settings",

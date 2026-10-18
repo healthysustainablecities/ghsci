@@ -264,6 +264,57 @@ def test_blank_stop_times_are_interpolated_under_v1_unless_the_project_chooses(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    ("methodology", "route_types", "expected"),
+    [
+        ("v1", [3], {"extended_route_types": "base_mode"}),
+        ("v1", None, {}),
+        ("legacy_v0", [3], {}),
+        ("legacy_v4_16", [3], {}),
+    ],
+)
+def test_extended_route_types_read_as_base_modes_only_under_v1_with_a_filter(
+    project_backend: Any,
+    tmp_path: Path,
+    methodology: str,
+    route_types: list[int] | None,
+    expected: dict[str, str],
+) -> None:
+    """Only a route_types filter reads an extended type, so the param is sent with one
+    and every other project's ingestion key stays as it was."""
+    feed = tmp_path / "feed.zip"
+    feed.write_bytes(b"fake-gtfs-zip")
+    params: dict[str, Any] = {
+        "source_path": str(feed),
+        "representative_date": "20240515",
+    }
+    if route_types is not None:
+        params["route_types"] = route_types
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=_uploaded_pop(),
+        methodology=methodology,
+        gtfs=[
+            SourceSelection(
+                loader="gtfs_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="Test GTFS feed",
+                    attribution="Test agency",
+                    license="CC-BY-4.0",
+                    citations=["Test agency 2024"],
+                ),
+                params=params,
+            )
+        ],
+    )
+    gtfs_params = resolve_apply_args(cfg, project_backend).params_by_role["gtfs"]
+    assert {
+        k: v for k, v in gtfs_params.items() if k == "extended_route_types"
+    } == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     ("methodology", "window", "expected"),
     [
         # no window chosen: legacy's twelve hours, nothing at all elsewhere

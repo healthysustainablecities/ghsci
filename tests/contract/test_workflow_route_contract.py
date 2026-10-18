@@ -14,7 +14,7 @@ route be tested before that migration rather than after it.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -490,10 +490,53 @@ def test_state_backfills_phases_the_served_run_does_not_carry(
     assert backfilled["completed_at"] is not None
     # The summary poll stays counts-only for backfilled phases too.
     assert backfilled["tasks"] == []
+    # History beside the run, not work the run will do: it stays out of the
+    # client's progress bar.
+    assert backfilled["in_run"] is False
+    assert summary["phases"][1]["in_run"] is True
 
     detail = client.get(f"/api/v1/workflow-runs/{second['workflow_run_id']}").json()
     assert [p["phase_key"] for p in detail["phases"]] == [DATA, INDICATORS]
     assert "tasks" in detail["phases"][0]
+
+
+def test_each_phase_carries_how_long_it_took_last_time(
+    app: FastAPI, client: TestClient, project: str
+) -> None:
+    """Time is the one unit the phases share, so it is what a run-wide progress
+    bar can weigh them by. The served run never counts as its own history: its
+    phases finishing would otherwise reweigh the bar halfway through."""
+    first = _post(client, project).json()
+    plane = app.state.control_plane
+    phases = {
+        p.phase_key: p for p in plane.workflow.list_phases(first["workflow_run_id"])
+    }
+    start = datetime(2026, 10, 16, 22, 5, tzinfo=UTC)
+    for key, seconds in ((DATA, 443), (INDICATORS, 384)):
+        phase = phases[key]
+        plane.workflow.set_phase_ready(phase.id)
+        plane.workflow.claim_phase_start(phase.id, now=start, fingerprint="fp")
+        plane.workflow.complete_phase(
+            phase.id, status="succeeded", now=start + timedelta(seconds=seconds)
+        )
+    plane.workflow.set_workflow_status(
+        first["workflow_run_id"],
+        status="succeeded",
+        expected="running",
+        completed_at=start + timedelta(seconds=827),
+    )
+    own = client.get(f"/api/v1/projects/{project}/workflow-state").json()
+    assert [p["expected_seconds"] for p in own["phases"]] == [None, None]
+
+    second = _post(client, project).json()
+
+    state = client.get(f"/api/v1/projects/{project}/workflow-state").json()
+    assert state["workflow_run_id"] == second["workflow_run_id"]
+    assert {p["phase_key"]: p["expected_seconds"] for p in state["phases"]} == {
+        DATA: 443.0,
+        INDICATORS: 384.0,
+    }
+    assert all(p["in_run"] for p in state["phases"])
 
 
 def test_the_summary_poll_carries_counts_not_task_rows(

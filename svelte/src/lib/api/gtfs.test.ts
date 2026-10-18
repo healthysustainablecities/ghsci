@@ -13,6 +13,7 @@ import {
 	gtfsDate,
 	modeList,
 	modesOf,
+	outsideService,
 	sameNetworks,
 	weekOf,
 	windowDays,
@@ -117,6 +118,16 @@ describe('dates', () => {
 		expect(windowDays({ start: '07:00:00', end: '10:00:00' })).toHaveLength(5);
 	});
 
+	it('says when a measured week runs past its timetable', () => {
+		const week = ['20260914', '20260921'];
+		const service = (start: string, end: string) => ({ service: { start, end }, date_range: week });
+		expect(outsideService(service('20260101', '20261231'))).toBe(false);
+		expect(outsideService(service('20260101', '20260920'))).toBe(false); // Sunday the 20th is last
+		expect(outsideService(service('20260101', '20260916'))).toBe(true);
+		expect(outsideService(service('20260915', '20261231'))).toBe(true);
+		expect(outsideService({ service: null, date_range: week })).toBe(false);
+	});
+
 	it('counts the days left to the end of a timetable', () => {
 		const today = new Date(2026, 9, 13, 18, 30);
 		expect(daysUntil('20261019', today)).toBe(6);
@@ -134,6 +145,9 @@ describe('dates', () => {
 				year: 'numeric'
 			}).formatRange(new Date(2026, 8, 14), new Date(2026, 8, 18))
 		);
+		// The representative date may be any analysed day: the range is still in order.
+		const friday = { representative_date: '20260918', date_range: ['20260914', '20260921'] };
+		expect(formatPicked(friday, weekdays)).toBe(formatPicked(week, weekdays));
 		const saturday = { representative_date: '20260919', date_range: ['20260914', '20260921'] };
 		expect(formatPicked(saturday, ['saturday'])).toBe(
 			new Date(2026, 8, 19).toLocaleDateString('en', {

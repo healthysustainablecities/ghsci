@@ -197,6 +197,7 @@
 	"gtfs_days_failed": "No se pudieron calcular los días.",
 	"gtfs_days_invalid": "Sus días u horas no se pueden usar: cámbielos abajo.",
 	"gtfs_days_label": "Días",
+	"gtfs_days_outside_service": "Circula {span}: los días medidos fuera de ese periodo quedan fuera.",
 	"gtfs_days_per_feed": "Cada horario se mide en su propia semana: no comparten ninguna semana completa.",
 	"gtfs_days_picked_day": "Elegido a partir de tus horarios: un día incluido en todos ellos.",
 	"gtfs_days_picked_week": "Promediado. Elegido a partir de tus horarios: una semana completa incluida en todos ellos.",
@@ -287,6 +288,16 @@
 		}
 	],
 	"gtfs_unchecked_timetables": "Horarios que se comprueban al añadirlos",
+	"gtfs_untimed_stops": [
+		{
+			"declarations": ["input count", "input shown", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{shown} parada de su zona no tiene horas en este horario y queda fuera.",
+				"countPlural=other": "{shown} paradas de su zona no tienen horas en este horario y quedan fuera."
+			}
+		}
+	],
 	"gtfs_uploaded": "Archivo subido · {name}",
 	"gtfs_use_newer": "Usar la copia más reciente",
 	"gtfs_use_own_days": "Usar {span} para este horario",
@@ -692,6 +703,28 @@
 	"report_settings_text_hint": "Deja un cuadro vacío para imprimir la redacción estándar del informe.",
 	"report_settings_text_language": "Idioma del texto",
 	"report_settings_title": "Informe",
+	"run_all_steps": "Todos los pasos",
+	"run_cancelling": "Cancelando el análisis",
+	"run_card_started": "Empezó a las {time}",
+	"run_card_title": "Análisis en curso",
+	"run_complete": "Análisis completado",
+	"run_elapsed": "{time} transcurridos",
+	"run_finishing": "Terminando · tarda más que la última vez",
+	"run_finishing_short": "Terminando",
+	"run_left_minute": "Falta un minuto aproximadamente",
+	"run_left_minutes": "Faltan unos {count} min",
+	"run_left_short_minutes": "Faltan {count} min",
+	"run_left_short_under_minute": "< 1 min",
+	"run_left_under_minute": "Falta menos de un minuto",
+	"run_no_estimate": "Aún sin estimación",
+	"run_no_estimate_short": "Sin estimación",
+	"run_progress_label": "Análisis en curso",
+	"run_show": "Ver el análisis en curso",
+	"run_starting": "Empezando…",
+	"run_step": "Paso {done} de {total}",
+	"run_took": "Tardó {time}",
+	"run_value_text": "{percent} completado, {left}",
+	"run_waiting": "Esperando para empezar",
 	"scale_symbols": "Escalar los símbolos con el zoom",
 	"scale_symbols_description": "Mantiene legibles los puntos, las líneas y los límites al acercarte. Desactívalo si necesitas tamaños exactos en píxeles en todos los niveles de zoom.",
 	"settings_advanced": "Ajustes avanzados",

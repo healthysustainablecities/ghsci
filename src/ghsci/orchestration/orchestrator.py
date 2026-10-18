@@ -44,10 +44,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ghsci._abort import IndicatorAbortedError, bind_abort_check
 from ghsci.diagnostics import FailureEnvelopeFactory, FailureRole
 from ghsci.domain import SourceUpdateMode
 from ghsci.indicators import indicator_registry
-from ghsci.indicators._abort import IndicatorAbortedError, bind_abort_check
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders._download import bind_download_progress
@@ -67,6 +67,7 @@ from ghsci.orchestration.lineage import (
     event_type_for_status,
     make_run_event,
 )
+from ghsci.orchestration.preload import preload
 from ghsci.orchestration.publication import (
     RunArtifactPublisher,
     ServingArtifactConfig,
@@ -469,7 +470,7 @@ class Orchestrator:
         cancellation the remaining tasks transition to ``cancelled``
         and the run aggregates to ``cancelled``. Long kernels are
         covered separately: the same flag is bound as an abort probe
-        around each kernel invocation (``ghsci.indicators._abort``),
+        around each kernel invocation (``ghsci._abort``),
         and the accessibility block iterators poll it between blocks —
         an in-flight minutes-long kernel exits as ``cancelled`` at its
         next block boundary instead of draining to completion. Short
@@ -510,6 +511,10 @@ class Orchestrator:
         # RasterGrid — only the failed loader's transitive dependents skip.
         failed_roles: set[str] = set()
         loader_results: dict[str, Any] = {}
+        if plan.download_task_ids:
+            # The download threads run beside this thread's loader chain: what
+            # either imports is imported now, before the first one starts.
+            preload("data_preparation")
         download_pool = (
             _cf.ThreadPoolExecutor(
                 max_workers=min(3, len(plan.download_task_ids)),
@@ -759,6 +764,8 @@ class Orchestrator:
             artifact_root=self._artifact_root,
             config=self._serving,
         )
+        # Publication's threads, then the indicator pool: their imports first.
+        preload("indicators")
         publisher.start_overlapped(run_id=run_id, has_loaders=bool(plan.loader_classes))
 
         # One shared read-cache for the whole indicator phase: sibling

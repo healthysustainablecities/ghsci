@@ -34,7 +34,7 @@ def test_loader_code_identity_covers_prep_code_and_nothing_else() -> None:
             (
                 "ghsci/api/",
                 # The kernels; the loaders do import the cancellation probe
-                # (``indicators/_abort.py``), and that one counts.
+                # (``ghsci/_abort.py``), and that one counts.
                 "ghsci/indicators/builtins/",
                 "ghsci/orchestration/",
                 "ghsci/workflow/",

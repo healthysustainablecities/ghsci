@@ -688,6 +688,13 @@ def _shape_osm_chain(
         and "interpolate_stop_times" not in gtfs_params
     ):
         gtfs_params["interpolate_stop_times"] = True
+    # An extended route type read as its base mode where the methodology asks; only a
+    # route_types filter reads it, so other projects' ingestion keys stay as they were.
+    if (
+        policy.gtfs_extended_route_types != "as_is"
+        and gtfs_params.get("route_types") is not None
+    ):
+        gtfs_params["extended_route_types"] = policy.gtfs_extended_route_types
     # Headways counted the way legacy counts them, only under a methodology that asks, so
     # every other project's params (and so its ingestion key) stay as they were.
     if policy.gtfs_headway_model != "gtfs_kit":

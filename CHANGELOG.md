@@ -10,6 +10,17 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The worker imports every module its threads load before it starts them, so a download, publication or indicator thread never makes a module's first import (the cause of the `_ModuleLock` deadlock). Tests compare that list with the code, and the worker logs `module first imported on thread …` for anything they cannot see. A data preparation worker starts about 1 s later on its first pool, an indicator worker about 0.8 s. No result moves.
+
+- A data preparation run no longer stops with `deadlock detected by _ModuleLock('ghsci.cache.sources')`. The worker's download threads (OpenStreetMap, population, public transport) each made the process's first import of the shared cache, from two sides at once, and Python's import locks deadlocked; the cache now loads when the worker and the API start, before any thread, and two import contracts keep it below the loaders. No result moves. Every project's data preparation reruns once after this deploy, since the loaders' code changed.
+- Analysis: while a run goes, the workflow bar shows the whole run instead of a 2 px line for one phase. It says what is
+  happening and the step running now, how long is left ("About 11 min left", from how long this project's last run
+  took), and has a real Cancel button, over one track whose phases are as wide as they took last time. The track never
+  starts again at zero between phases, never shows 100 % before the run has ended, and holds short of full with
+  "Finishing up · longer than last time" when a phase runs past its estimate; a first run says "No estimate yet". On a
+  phone the run fits two lines, and tapping it opens the whole run in a sheet. A run that ends well turns the track
+  green for a moment and says how long it took. The Indicators panel no longer repeats the step count.
+
 - Under `v1`, a transit stop's card on the Analysis map no longer calls a stop "Frequent" (or "≤30 min") when it has service in the hours on too few of the days measured for the frequent-service indicators to count it (`v1` asks for 80 %); it says "Only on some of the days measured". The indicators response now names the built methodology's `gtfs_coverage_gate`. Legacy methodologies are unchanged.
 
 - Legacy GHSCI 4.16's method no longer refuses a large study area. It used to stop at
@@ -53,11 +64,16 @@ Add the line on the day the build ships, not later.
   - A run whose public transport layer would be empty now stops with a message pointing to the settings.
   - A zip of feeds, one per mode (Melbourne's PTV), is read as its feeds: 13,993 Melbourne stops measured from one download.
   - The loader holds about half the memory on a city feed (Rome: 3.2 GB to 1.4 GB), with the same results.
+  - "Use the newer copy" downloads that copy and pins it with its own hash (it pinned the new copy with the old file's hash, and the next run was refused); "Try again" refreshes the card; a card checks its timetable again when the saved days, hours or area change, and stops asking for a download the server has forgotten twice.
+  - A card says how many stops in the area have no times in the timetable (left out unless interpolated), and when the days measured run past the timetable's dates; a picked week reads in order whatever its representative day; a link already listed is shown, not added twice.
   - Under `v1`, a stop counts as covered on a day only when it has a departure inside the hours measured, not any departure that day: a stop served every weekday at midday but in the morning peak only on Mondays is no longer frequent.
   - A requested day past a timetable's calendar is left out of its coverage share instead of counted as a day without service, so a timetable that ends mid-week no longer drops its stops under `v1` (methodology decision).
   - Stops that every trip passes with blank times (GTFS allows them between timepoints) are counted and said; `v1` interpolates their times, as gtfs-kit and ArcGIS do, unless the project chooses otherwise (methodology decision; every `v1` GTFS project runs its transit layer once more).
   - Under the legacy methodology, a stop served only by a frequency-based trip (`frequencies.txt`, how many metros and BRT lines are written) is no longer dropped when the trip's template times fall outside the hours measured; its trip count is the frequency's departures, and its coverage the share of the days the trip runs.
   - Hours that cannot be measured (not HH:MM:SS, or ending before they start) are said next to the field and not saved; days set that new hours do not measure go back to being picked; a single day the hours do not measure cannot be chosen. The server names such days or hours (`gtfs_service_day_invalid`) instead of calling the timetable unreadable, and the page shows why.
+  - The days picked from the timetables count only the trips of the routes the project measures (its modes and operators, and legacy's ten modes).
+  - An operator filter on a timetable with one operator, whose routes leave the operator out (GTFS allows it), keeps or drops the timetable by that operator instead of being ignored.
+  - Under `v1`, a mode filter counts a route of an extended type (100–1700, used by Swiss and German timetables) as its base mode, so 700s are buses (methodology decision). Legacy's ten modes still leave them out, now with a warning, and an empty layer's message names the filters.
   - Results do not move for any project that states its days. Under `legacy_v0` and `v1`, stops served by frequency-based trips (`frequencies.txt`) now get their headway.
   - Transit stop ids change once, since a feed is now named by its content. Every GTFS project's data preparation runs once more after this deploy.
 
