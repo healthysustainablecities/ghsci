@@ -416,8 +416,10 @@ class WorkflowRepository(Protocol):
     def last_phase_durations(
         self, project_id: str, scenario_key: str, *, excluding_workflow_run_id: str
     ) -> dict[str, float]:
-        """``{phase_key: seconds}`` — how long each phase took the last time it
-        executed to success for this project, outside the given workflow.
+        """``{phase_key: seconds}`` — how long each phase takes for this project:
+        the median of its last three executions to success, outside the given
+        workflow. One run seldom says it: Florence's report took 17, 35, 168
+        and 69 s on four consecutive runs.
 
         Phases that reused an output are skipped: they say nothing about how
         long the work takes. The served run is excluded so its own phases

@@ -91,7 +91,7 @@ export function createAnalysisWorkflowController(options: {
 			.map((phase) => phase.phase_key)
 	);
 	// The step rows load for as long as a run goes, inspector open or not: the
-	// run strip names the step running now, and the indicator rail panel counts
+	// workflow bar names the step running now, and the indicator rail panel counts
 	// what is coming from the scheduled steps.
 	const workflowDetail = workflowRunDetailQuery(
 		() => observedWorkflow?.workflow_run_id ?? null,

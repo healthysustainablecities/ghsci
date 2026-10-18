@@ -4,7 +4,7 @@
 		weight: number;
 		/** 0–1. */
 		fill: number;
-		tone?: 'busy' | 'ok' | 'muted' | 'destructive';
+		tone?: 'busy' | 'ok' | 'attention' | 'muted' | 'destructive';
 		/** `live` sweeps a sheen over the fill, `parked` moves stripes on it, and
 		 *  `sweep` replaces the fill with the indeterminate chip. */
 		motion?: 'live' | 'parked' | 'sweep';
@@ -36,6 +36,7 @@
 	const TONE = {
 		busy: 'bg-busy',
 		ok: 'bg-ok',
+		attention: 'bg-attention',
 		muted: 'bg-muted-foreground/50',
 		destructive: 'bg-destructive'
 	} as const;
