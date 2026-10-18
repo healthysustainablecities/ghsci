@@ -210,9 +210,7 @@ test('the run badge says the run and opens its card, which leads to Analysis', a
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	const badge = screen.getByTestId('run-badge');
 	// No phase has a previous run here: no figure and no time are invented.
-	await expect
-		.element(badge)
-		.toHaveAccessibleName('Computing indicators, No estimate yet. Show the run');
+	await expect.element(badge).toHaveAccessibleName('Computing indicators. Show the run');
 	await badge.click();
 	// A phone-width window: the card comes up in a sheet.
 	const card = screen.getByRole('dialog', { name: 'Analysis run' });

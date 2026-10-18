@@ -97,21 +97,15 @@ export function runView(
 		step = m.run_starting();
 	} else headline = m.run_waiting();
 
-	let left: string;
-	let leftShort: string;
-	// A run being cancelled has no time left to give.
-	if (cancelling) {
-		left = '';
-		leftShort = '';
-	} else if (progress.overEstimate) {
-		left = m.run_finishing();
-		leftShort = m.run_finishing_short();
-	} else if (progress.secondsLeft !== null) {
+	// No time is given while a run is cancelled, nor without history to take it
+	// from (a project's first run): the elapsed time and the step say enough.
+	let left = '';
+	let leftShort = '';
+	if (!cancelling && progress.overEstimate) {
+		left = leftShort = m.run_finishing();
+	} else if (!cancelling && progress.secondsLeft !== null) {
 		left = minutesLeft(progress.secondsLeft, false);
 		leftShort = minutesLeft(progress.secondsLeft, true);
-	} else {
-		left = m.run_no_estimate();
-		leftShort = m.run_no_estimate_short();
 	}
 
 	const percent = estimated ? Math.round((progress.fraction as number) * 100) : null;

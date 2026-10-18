@@ -55,7 +55,7 @@
 
 {#if current}
 	{@const view = current}
-	{@const label = `${view.headline}, ${view.valueText}. ${m.run_show()}`}
+	{@const label = `${[view.headline, view.left && view.valueText].filter(Boolean).join(', ')}. ${m.run_show()}`}
 
 	{#snippet face()}
 		{#if view.percent === null}
@@ -75,8 +75,10 @@
 			{#if view.percentText}
 				<span class="text-muted-foreground tabular-nums">{view.percentText}</span>
 			{/if}
-			<span class="text-muted-foreground" aria-hidden="true">·</span>
-			<span class="text-muted-foreground whitespace-nowrap tabular-nums">{view.leftShort}</span>
+			{#if view.leftShort}
+				<span class="text-muted-foreground" aria-hidden="true">·</span>
+				<span class="text-muted-foreground whitespace-nowrap tabular-nums">{view.leftShort}</span>
+			{/if}
 		{/if}
 	{/snippet}
 

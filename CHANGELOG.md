@@ -24,8 +24,8 @@ Add the line on the day the build ships, not later.
   happening and the step running now, how long is left ("About 11 min left", from how long this project's last run
   took), and has a real Cancel button, over one track whose phases are as wide as they took last time. The track never
   starts again at zero between phases, never shows 100 % before the run has ended, and holds short of full with
-  "Finishing up · longer than last time" when a phase runs past its estimate; a first run says "No estimate yet". On a
-  phone the run fits two lines, and tapping it opens the whole run in a sheet. A run that ends well turns the track
+  "Finishing up" when a phase runs past its estimate; a project's first run gives no time left, only the time elapsed
+  and the step. On a phone the run fits two lines, and tapping it opens the whole run in a sheet. A run that ends well turns the track
   green for a moment and says how long it took. The Indicators panel no longer repeats the step count.
 - A running analysis follows you off the Analysis page. On Settings and Data the top bar's black "Running… 3/10" button
   is now a capsule — a ring that fills with the run, the phase and the time left — that opens the same run card the

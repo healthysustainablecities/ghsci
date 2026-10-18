@@ -97,8 +97,9 @@ test('a run names the phase and the step running now, and opens reusable details
 	await expect
 		.element(bar.getByText('Step 4 of 10 · Population density', { exact: true }))
 		.toBeInTheDocument();
-	// No phase has run before: no figure and no time is invented.
-	await expect.element(bar.getByText('No estimate yet')).toBeInTheDocument();
+	// No phase has run before: no figure and no time is invented, and none is
+	// apologised for either.
+	expect(bar.getByText(/min left|estimate/i).query()).toBeNull();
 	expect(
 		bar.getByRole('progressbar', { name: 'Analysis run' }).element().getAttribute('aria-valuenow')
 	).toBeNull();
@@ -501,9 +502,7 @@ test('a past-estimate last phase says it is finishing, not a time it already mis
 				: { ...phase, status: 'succeeded', completedAt: new Date(NOW - 401_000).toISOString() }
 		)
 	});
-	await expect
-		.element(screen.getByText('Finishing up · longer than last time'))
-		.toBeInTheDocument();
+	await expect.element(screen.getByText('Finishing up', { exact: true })).toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('progressbar', { name: 'Analysis run' }))
 		.not.toHaveAttribute('aria-valuenow', '100');
