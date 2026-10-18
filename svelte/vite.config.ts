@@ -57,6 +57,13 @@ export default defineConfig({
 			// adapter-static defaults it to false, so omitting it would silently drop
 			// the .br/.gz files nginx serves via gzip_static (2954 KiB -> 885 KiB).
 			adapter: adapter({ fallback: 'index.html', precompress: true }),
+			// svelte-sonner ships its toast styles inside its components. The toaster is a
+			// deferred unit (ui/sonner), but SvelteKit still lists a dynamic import's
+			// stylesheet among a route's preloads, which put 14 KB (2.6 KB Brotli) in every
+			// route's initial graph. Injected at runtime the styles ride with the toaster
+			// instead; the `style-src 'unsafe-inline'` below already covers a runtime <style>.
+			dynamicCompileOptions: ({ filename }) =>
+				filename.includes('/node_modules/svelte-sonner/') ? { css: 'injected' } : undefined,
 
 			// Hash mode, not nonce: a static shell has no per-request server to stamp
 			// a nonce, so SvelteKit hashes its own inline bootstrap script at build

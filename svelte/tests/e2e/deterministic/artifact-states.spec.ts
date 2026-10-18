@@ -645,6 +645,9 @@ test('the region tab applies a searched place with no save step', async ({ page 
 	const toast = page.locator('[data-sonner-toast]');
 	await expect(toast).toHaveCount(1);
 	await expect(toast).toContainText(/deterministic city/i);
+	// Its styles come with the toaster (svelte-sonner injects them when it loads),
+	// not in every page's stylesheet: without them it would sit in the page flow.
+	await expect(page.locator('[data-sonner-toaster]')).toHaveCSS('position', 'fixed');
 
 	// Each disclosure panel, open, is a state the end-of-test audit cannot reach.
 	for (const label of [/coordinates/i, /paste wkt or geojson/i, /upload boundary/i]) {

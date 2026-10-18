@@ -124,8 +124,18 @@ Paraglide compiles every language into each message function, so a Spanish
 draft of any message the Analysis page shows (the Settings section names,
 readiness, region labels, indicator families) adds to its graph. Translating
 Settings took it from 188.1 KiB to 191.1 KiB. Loading one language at a time
-would stop that growth, and is due before the Analysis page itself is
-translated.
+was measured on 2026-10-18 and not built: Spanish costs 2.3 KiB on Analysis
+(1.7 KiB on an average page), and Paraglide offers a single-page app no
+client-side split, only one build per language with the server choosing it.
+Worth revisiting when a third language ships.
+
+On 2026-10-18 the graph stood at 199.4 KiB, grown by features. The toaster's
+stylesheet left it instead of the cap rising: SvelteKit lists a dynamic import's
+stylesheet among a route's preloads, so svelte-sonner's 14 KB of styles (2.4 KiB
+Brotli) loaded on every route although the toaster itself is a deferred unit.
+They are now injected when the toaster loads (`dynamicCompileOptions` in
+`vite.config.ts`), and every route's initial graph is 2.2-2.4 KiB smaller
+(Analysis 197.0 KiB). The region journey checks the toaster still positions.
 
 ### Activation-boundary result
 
