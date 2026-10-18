@@ -3,7 +3,7 @@
 	// now, the time left, Cancel — over one track for the whole run, each phase as
 	// wide as it took last time. On a phone the same facts fit two lines and the
 	// rest opens in a sheet.
-	import { ChevronDown, PanelRight, Square } from '@lucide/svelte';
+	import { Bell, BellRing, ChevronDown, PanelRight, Square } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { SegmentedProgress } from '#lib/components/ui/segmented-progress/index.js';
@@ -11,6 +11,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
+	import { runNotify } from '#lib/workflow/notify.svelte.js';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
 	import type { RunView } from './runView';
 
@@ -89,6 +90,22 @@
 				<Button variant="outline" disabled={cancelDisabled} onclick={onCancel}>
 					<Square class="size-3" aria-hidden="true" />
 					{cancelLabel}
+				</Button>
+			{/if}
+			{#if runNotify.supported}
+				<Button
+					variant="ghost"
+					size="icon"
+					aria-label={m.run_notify()}
+					title={m.run_notify()}
+					aria-pressed={runNotify.on}
+					onclick={() => void runNotify.set(!runNotify.on)}
+				>
+					{#if runNotify.on}
+						<BellRing class="text-busy-foreground size-4" aria-hidden="true" />
+					{:else}
+						<Bell class="size-4" aria-hidden="true" />
+					{/if}
 				</Button>
 			{/if}
 			<Button

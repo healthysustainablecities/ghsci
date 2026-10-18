@@ -20,6 +20,12 @@ Add the line on the day the build ships, not later.
   "Finishing up · longer than last time" when a phase runs past its estimate; a first run says "No estimate yet". On a
   phone the run fits two lines, and tapping it opens the whole run in a sheet. A run that ends well turns the track
   green for a moment and says how long it took. The Indicators panel no longer repeats the step count.
+- A running analysis follows you off the Analysis page. On Settings and Data the top bar's black "Running… 3/10" button
+  is now a capsule — a ring that fills with the run, the phase and the time left — that opens the same run card the
+  phone sheet shows, with a way back to Analysis. The browser tab shows the run's share in its title and icon, and a
+  tick (or a cross) once it has ended unseen; coming back says what happened. On a computer, "Notify me when it
+  finishes" raises a notification when a run ends in a background tab (the browser asks for permission only then).
+  Phones get the tab and the message, not notifications: their browsers stop background tabs.
 - Legacy GHSCI 4.16's method no longer refuses a large study area. It used to stop at
   "This area is too large for legacy GHSCI 4.16's method" above 1.5 million street
   network nodes; Greater London (2.7 million) now builds its street network that way in
