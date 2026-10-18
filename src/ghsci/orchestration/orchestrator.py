@@ -67,6 +67,7 @@ from ghsci.orchestration.lineage import (
     event_type_for_status,
     make_run_event,
 )
+from ghsci.orchestration.preload import preload
 from ghsci.orchestration.publication import (
     RunArtifactPublisher,
     ServingArtifactConfig,
@@ -510,6 +511,10 @@ class Orchestrator:
         # RasterGrid — only the failed loader's transitive dependents skip.
         failed_roles: set[str] = set()
         loader_results: dict[str, Any] = {}
+        if plan.download_task_ids:
+            # The download threads run beside this thread's loader chain: what
+            # either imports is imported now, before the first one starts.
+            preload("data_preparation")
         download_pool = (
             _cf.ThreadPoolExecutor(
                 max_workers=min(3, len(plan.download_task_ids)),
@@ -759,6 +764,8 @@ class Orchestrator:
             artifact_root=self._artifact_root,
             config=self._serving,
         )
+        # Publication's threads, then the indicator pool: their imports first.
+        preload("indicators")
         publisher.start_overlapped(run_id=run_id, has_loaders=bool(plan.loader_classes))
 
         # One shared read-cache for the whole indicator phase: sibling

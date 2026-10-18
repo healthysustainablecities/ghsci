@@ -10,12 +10,8 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
-- A running analysis follows you off the Analysis page. On Settings and Data the top bar's black "Running… 3/10" button
-  is now a capsule — a ring that fills with the run, the phase and the time left — that opens the same run card the
-  phone sheet shows, with a way back to Analysis. The browser tab shows the run's share in its title and icon, and a
-  tick (or a cross) once it has ended unseen; coming back says what happened. On a computer, "Notify me when it
-  finishes" raises a notification when a run ends in a background tab (the browser asks for permission only then).
-  Phones get the tab and the message, not notifications: their browsers stop background tabs.
+- The worker imports every module its threads load before it starts them, so a download, publication or indicator thread never makes a module's first import (the cause of the `_ModuleLock` deadlock). Tests compare that list with the code, and the worker logs `module first imported on thread …` for anything they cannot see. A data preparation worker starts about 1 s later on its first pool, an indicator worker about 0.8 s. No result moves.
+
 - A data preparation run no longer stops with `deadlock detected by _ModuleLock('ghsci.cache.sources')`. The worker's download threads (OpenStreetMap, population, public transport) each made the process's first import of the shared cache, from two sides at once, and Python's import locks deadlocked; the cache now loads when the worker and the API start, before any thread, and two import contracts keep it below the loaders. No result moves. Every project's data preparation reruns once after this deploy, since the loaders' code changed.
 - Analysis: while a run goes, the workflow bar shows the whole run instead of a 2 px line for one phase. It says what is
   happening and the step running now, how long is left ("About 11 min left", from how long this project's last run
@@ -24,6 +20,12 @@ Add the line on the day the build ships, not later.
   "Finishing up · longer than last time" when a phase runs past its estimate; a first run says "No estimate yet". On a
   phone the run fits two lines, and tapping it opens the whole run in a sheet. A run that ends well turns the track
   green for a moment and says how long it took. The Indicators panel no longer repeats the step count.
+- A running analysis follows you off the Analysis page. On Settings and Data the top bar's black "Running… 3/10" button
+  is now a capsule — a ring that fills with the run, the phase and the time left — that opens the same run card the
+  phone sheet shows, with a way back to Analysis. The browser tab shows the run's share in its title and icon, and a
+  tick (or a cross) once it has ended unseen; coming back says what happened. On a computer, "Notify me when it
+  finishes" raises a notification when a run ends in a background tab (the browser asks for permission only then).
+  Phones get the tab and the message, not notifications: their browsers stop background tabs.
 - Legacy GHSCI 4.16's method no longer refuses a large study area. It used to stop at
   "This area is too large for legacy GHSCI 4.16's method" above 1.5 million street
   network nodes; Greater London (2.7 million) now builds its street network that way in
