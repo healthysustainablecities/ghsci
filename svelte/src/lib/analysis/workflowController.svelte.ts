@@ -287,6 +287,10 @@ export function createAnalysisWorkflowController(options: {
 
 	return {
 		analysisState,
+		/** The built methodology's transit coverage gate (null when it has none). */
+		get coverageGate() {
+			return indicatorList.data?.gtfs_coverage_gate ?? null;
+		},
 		get readiness() {
 			return readiness;
 		},

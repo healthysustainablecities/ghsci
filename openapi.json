@@ -7657,6 +7657,17 @@
               }
             ],
             "title": "Methodology"
+          },
+          "gtfs_coverage_gate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gtfs Coverage Gate"
           }
         },
         "additionalProperties": false,

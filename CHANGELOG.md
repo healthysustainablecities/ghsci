@@ -33,6 +33,9 @@ Add the line on the day the build ships, not later.
   tick (or a cross) once it has ended unseen; coming back says what happened. On a computer, "Notify me when it
   finishes" raises a notification when a run ends in a background tab (the browser asks for permission only then).
   Phones get the tab and the message, not notifications: their browsers stop background tabs.
+
+- Under `v1`, a transit stop's card on the Analysis map no longer calls a stop "Frequent" (or "≤30 min") when it has service in the hours on too few of the days measured for the frequent-service indicators to count it (`v1` asks for 80 %); it says "Only on some of the days measured". The indicators response now names the built methodology's `gtfs_coverage_gate`. Legacy methodologies are unchanged.
+
 - Legacy GHSCI 4.16's method no longer refuses a large study area. It used to stop at
   "This area is too large for legacy GHSCI 4.16's method" above 1.5 million street
   network nodes; Greater London (2.7 million) now builds its street network that way in

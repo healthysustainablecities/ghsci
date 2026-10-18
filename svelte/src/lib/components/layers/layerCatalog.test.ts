@@ -172,6 +172,15 @@ describe('tooltipFor (choropleth value as metadata)', () => {
 		expect(attrLabel('population_total')).toBe('Population');
 	});
 
+	it("a transit stop's service row applies the run's coverage gate", () => {
+		const stop = { stop_id: 's1', headway_min: 8, service_coverage: 0.4 };
+		const service = (gate?: number | null) =>
+			tooltipRows(tooltipFor(manifestLayer('pt_stop'), gate)!, stop).at(-1)?.value;
+		expect(service(0.8)).toBe('Only on some of the days measured');
+		expect(service(null)).toBe('Frequent (≤20 min)');
+		expect(service()).toBe('Frequent (≤20 min)');
+	});
+
 	it('a non-choropleth layer with no static tooltip is highlight-only (null)', () => {
 		expect(tooltipFor(manifestLayer('network'))).toBeNull();
 		expect(tooltipFor(manifestLayer('sample_point'))).toBeNull();

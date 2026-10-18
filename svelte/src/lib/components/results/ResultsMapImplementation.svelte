@@ -51,7 +51,8 @@
 		regionFallbackGeometry = null,
 		visible = true,
 		manifestLayers = [],
-		manifestVersion = null
+		manifestVersion = null,
+		coverageGate = null
 
 		/** The manifest entry for the grain being painted — the zoom range and the
 		 *  native zoom. `null` before the manifest resolves. */
@@ -104,6 +105,9 @@
 		visible?: boolean;
 		manifestLayers?: (LayerManifestEntry & { visible: boolean })[];
 		manifestVersion?: string | null;
+		/** The built methodology's transit coverage gate: a stop's card states what the
+		 *  frequent-service indicators count. */
+		coverageGate?: number | null;
 	} = $props();
 
 	// The key the tooltip reads the hovered value from.
@@ -332,7 +336,7 @@
 				}
 			]);
 		}
-		return new Map([...entries, ...manifestHoverLayers(manifestLayers)]);
+		return new Map([...entries, ...manifestHoverLayers(manifestLayers, coverageGate)]);
 	});
 </script>
 

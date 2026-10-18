@@ -60,6 +60,22 @@ describe('fmt', () => {
 		expect(fmt.headwayClass(undefined)).toBe('');
 		expect(fmt.headwayClass('n/a')).toBe('');
 	});
+
+	// Under a methodology with a coverage gate (v1: 0.8), the frequent-service indicators
+	// count a stop only when its share of the analysed days with in-window service
+	// reaches the gate; the label states the same (review of 2026-10-15, item o).
+	it('under a coverage gate, a frequent headway on too few days is said', () => {
+		const someDays = 'Only on some of the days measured';
+		expect(fmt.headwayClass(8, { service_coverage: 0.5 }, 0.8)).toBe(someDays);
+		expect(fmt.headwayClass(25, { service_coverage: 0.5 }, 0.8)).toBe(someDays);
+		expect(fmt.headwayClass(8, { service_coverage: 'n/a' }, 0.8)).toBe(someDays);
+		expect(fmt.headwayClass(8, { service_coverage: 0.8 }, 0.8)).toBe('Frequent (≤20 min)');
+		// a stop whose coverage is unknown passes on its headway, as the indicator does
+		expect(fmt.headwayClass(8, {}, 0.8)).toBe('Frequent (≤20 min)');
+		// no gate (the legacy methodologies): the headway alone
+		expect(fmt.headwayClass(8, { service_coverage: 0.5 })).toBe('Frequent (≤20 min)');
+		expect(fmt.headwayClass(45, { service_coverage: 0.1 }, 0.8)).toBe('Infrequent (>30 min)');
+	});
 });
 
 describe('fieldRow / tooltipRows', () => {
