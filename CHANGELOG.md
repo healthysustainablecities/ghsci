@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A data preparation run no longer stops with `deadlock detected by _ModuleLock('ghsci.cache.sources')`. The worker's download threads (OpenStreetMap, population, public transport) each made the process's first import of the shared cache, from two sides at once, and Python's import locks deadlocked; the cache now loads when the worker and the API start, before any thread, and two import contracts keep it below the loaders. No result moves. Every project's data preparation reruns once after this deploy, since the loaders' code changed.
 - Analysis: while a run goes, the workflow bar shows the whole run instead of a 2 px line for one phase. It says what is
   happening and the step running now, how long is left ("About 11 min left", from how long this project's last run
   took), and has a real Cancel button, over one track whose phases are as wide as they took last time. The track never

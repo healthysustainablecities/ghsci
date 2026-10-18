@@ -36,7 +36,7 @@ from uuid import uuid4
 if TYPE_CHECKING:
     import httpx
 
-from ghsci.indicators._abort import raise_if_aborted
+from ghsci._abort import raise_if_aborted
 from ghsci.performance import current_task_performance
 
 _PROGRESS: ContextVar[Callable[[int, int | None], None] | None] = ContextVar(

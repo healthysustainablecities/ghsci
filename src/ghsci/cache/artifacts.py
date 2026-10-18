@@ -19,9 +19,9 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from ghsci._abort import raise_if_aborted
 from ghsci._hashing import sha256_file
 from ghsci.domain import CacheAccessOutcome
-from ghsci.indicators._abort import raise_if_aborted
 from ghsci.storage.interfaces.cache_catalog import (
     CacheArtifactMember,
     CacheArtifactRecord,

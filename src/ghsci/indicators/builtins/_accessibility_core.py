@@ -22,7 +22,7 @@ from typing import Any
 import shapely.geometry
 from shapely.geometry.base import BaseGeometry
 
-from ghsci.indicators._abort import raise_if_aborted
+from ghsci._abort import raise_if_aborted
 
 _log = logging.getLogger("ghsci.indicators.accessibility_core")
 

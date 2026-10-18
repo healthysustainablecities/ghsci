@@ -1359,6 +1359,42 @@ test('a recompute that reuses the result set paints it again when the run settle
 	await expect.element(map).toHaveAttribute('data-attribute', 'population_per_sqkm');
 });
 
+test('a full re-run never paints the sets it replaces when they come back mid-run', async () => {
+	// Data preparation withdraws every set while it reports the results as updating.
+	// The indicator phase then reads the previous generation again, under the same
+	// ids, until it publishes. Those ids are the ones being replaced: no paint.
+	const client = new QueryClient();
+	const wire = (resultsStatus: string, mapLayersStatus: string, indicators: ListItem[]) =>
+		wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+			indicators,
+			resultsStatus,
+			mapLayersStatus,
+			values: { c0: 1000, c1: 3000 }
+		});
+	wire('current', 'current', [densityItem]);
+	const screen = await render(Harness, { client });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-attribute', 'population_per_sqkm');
+
+	wire('running', 'running', []);
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect.element(map).toHaveAttribute('data-attribute', '');
+
+	wire('running', 'current', [densityItem]);
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect
+		.element(
+			screen.getByTestId('indicators-panel').getByRole('button', { name: 'Population density' })
+		)
+		.toBeInTheDocument();
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	expect(map.element().getAttribute('data-attribute')).toBe('');
+
+	wire('current', 'current', [{ ...densityItem, result_set_id: 'rs-2' }]);
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect.element(map).toHaveAttribute('data-attribute', 'population_per_sqkm');
+});
+
 test('a run whose indicators come from cache still ends on the Indicators tool', async () => {
 	// Reused results take the indicator phase from queued to done between two polls:
 	// the page never sees it computing. The run queued them, so it ends on them.

@@ -687,7 +687,7 @@ def test_an_abort_stops_a_trickling_download_without_waiting_for_a_chunk(
     server that trickles cannot hold a cancelled download."""
     import time
 
-    from ghsci.indicators._abort import IndicatorAbortedError, bind_abort_check
+    from ghsci._abort import IndicatorAbortedError, bind_abort_check
 
     _resolving(monkeypatch, _PUBLIC)
     transport = httpx.MockTransport(

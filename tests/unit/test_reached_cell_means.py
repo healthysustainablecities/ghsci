@@ -25,7 +25,7 @@ import pytest
 import rustworkx as rx
 
 import ghsci.indicators.builtins._reach_kernel as reach_kernel
-from ghsci.indicators._abort import IndicatorAbortedError, bind_abort_check
+from ghsci._abort import IndicatorAbortedError, bind_abort_check
 from ghsci.indicators.builtins._accessibility_core import (
     _reach_csr_arrays,
     reached_cell_means,
