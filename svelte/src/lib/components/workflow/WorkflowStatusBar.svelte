@@ -2,24 +2,18 @@
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import { SegmentedProgress } from '#lib/components/ui/segmented-progress/index.js';
 	import { cn } from '#lib/utils.js';
-	import { Check, ChevronDown, ChevronRight, Play, Square } from '@lucide/svelte';
+	import { Check, ChevronDown, PanelRight, Play, Square } from '@lucide/svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 	import { clock } from '#lib/workflow/clock.svelte.js';
 	import { runProgress } from '#lib/workflow/progress.js';
-	import {
-		formatElapsed,
-		phaseState,
-		runDuration,
-		runTimes,
-		showsDuration,
-		type WorkflowBarAction,
-		type WorkflowPhaseView
-	} from './model';
-	import RunStrip from './RunStrip.svelte';
-	import { runView } from './runView';
+	import { formatElapsed, type WorkflowBarAction, type WorkflowPhaseView } from './model';
+	import { barTrack, runView } from './runView';
 
 	let {
 		title = 'Workflow',
@@ -51,8 +45,11 @@
 	const active = $derived(running ?? phases.some((phase) => EXECUTING.has(phase.status)));
 	const phaseActions = $derived(phases.filter((phase) => phase.action));
 
-	// While a run is going the bar becomes the run strip: one time-weighted track
-	// for the whole run (lib/workflow/progress.ts), read against the shared clock.
+	// One bar in every state, the same two rows at the same height: what is going
+	// on, then one equal cell per phase. Starting, running and finishing a run
+	// change words, colours and fills, never the layout, so the map below never
+	// moves. While a run goes its figures come from the time model
+	// (lib/workflow/progress.ts), read against the shared clock.
 	const view = $derived.by(() => {
 		if (!active) return null;
 		const now = clock.now;
@@ -75,11 +72,11 @@
 		);
 	});
 
-	// The moment it ends well: the track turns green and says how long it took,
-	// then the bar settles back to rest. Failure and cancellation have their own
+	// The moment it ends well: the track is green and the bar says how long it
+	// took, then it settles back to rest. Failure and cancellation have their own
 	// banner and toast. Only the run this bar watched: the phases' earliest start
 	// names it, so another project's last run never ends here.
-	let finished = $state<{ took: string; weights: number[] } | null>(null);
+	let finished = $state<{ took: string } | null>(null);
 	let watchedStart: string | null = null;
 	const firstStart = (list: ReadonlyArray<WorkflowPhaseView>) =>
 		list
@@ -102,16 +99,41 @@
 			.filter(Boolean)
 			.sort()
 			.at(-1);
-		finished = {
-			took: (end && formatElapsed(start, Date.parse(end))) || '',
-			// The same widths the strip drew: runProgress decides when they are times.
-			weights: runProgress(phases, Date.now()).segments.map((segment) => segment.weight)
-		};
+		finished = { took: (end && formatElapsed(start, Date.parse(end))) || '' };
 	});
 	$effect(() => {
 		if (!finished) return;
 		const settle = setTimeout(() => (finished = null), 8000);
 		return () => clearTimeout(settle);
+	});
+
+	// At rest the clock is not read: durations of finished phases do not tick.
+	const track = $derived(barTrack(phases, view, view ? clock.now : Date.now()));
+	const conditions = $derived(new Set(track.map((cell) => cell.condition)));
+	const restCondition = $derived(
+		conditions.has('error')
+			? 'error'
+			: conditions.has('attention')
+				? 'attention'
+				: conditions.has('ok')
+					? 'ok'
+					: 'none'
+	);
+	const restHeadline = $derived(
+		{
+			error: m.run_bar_stopped(),
+			attention: m.run_bar_update(),
+			ok: m.run_bar_ready(),
+			none: m.run_bar_never()
+		}[restCondition]
+	);
+
+	// The page's own breakpoint: the analysis rail moves to a bottom sheet at the
+	// same width. Below it the run opens in a sheet and buttons keep their icons.
+	const wide = new MediaQuery('min-width: 40rem', true);
+	let sheetOpen = $state(false);
+	$effect(() => {
+		if (!view) sheetOpen = false;
 	});
 
 	function runPhase(phase: WorkflowPhaseView) {
@@ -120,111 +142,99 @@
 	}
 </script>
 
-<!-- The one live region for the run, outside the swapped branches below so it
-	 outlives them: it says the phase as it changes and the end as it comes. -->
+<!-- The one live region for the run, outside the bar's changing text so it
+	 outlives it: it says the phase as it changes and the end as it comes. -->
 <span class="sr-only" role="status" data-testid="run-announcer">
 	{view?.headline ?? (finished ? m.run_complete() : '')}
 </span>
-{#if view}
-	<RunStrip
-		{view}
-		{projectName}
-		cancelLabel={action?.kind === 'cancel' ? action.label : undefined}
-		cancelDisabled={!!action?.disabled}
-		onCancel={action?.kind === 'cancel' ? () => void onAction?.() : undefined}
-		{detailsOpen}
-		{onDetailsToggle}
-	/>
-{:else if finished}
-	<section
-		class="border-border bg-card flex shrink-0 flex-col gap-2 border-b px-3 pt-1.5 pb-2.5 sm:px-4 sm:pt-2.5"
-		aria-label={title}
-		data-testid="workflow-status-bar"
-	>
-		<div class="flex min-h-11 items-center gap-2.5 sm:min-h-8">
-			<span
-				class="bg-ok text-background flex size-[18px] shrink-0 items-center justify-center rounded-full"
-			>
-				<Check class="size-3" strokeWidth={3} aria-hidden="true" />
-			</span>
-			<span class="text-[15px] font-semibold">{m.run_complete()}</span>
-			{#if finished.took}
-				<span class="text-muted-foreground ml-auto text-sm tabular-nums">
-					{m.run_took({ time: finished.took })}
-				</span>
+
+{#snippet headline()}
+	{#if view}
+		<Spinner class="text-busy-foreground size-4 shrink-0" aria-hidden="true" />
+		{#if wide.current}
+			<span class="text-[15px] font-semibold whitespace-nowrap">{view.headline}</span>
+			{#if view.step}
+				<span class="text-muted-foreground min-w-0 truncate text-sm">{view.step}</span>
 			{/if}
-		</div>
-		<SegmentedProgress
-			segments={finished.weights.map((weight) => ({ weight, fill: 1, tone: 'ok' as const }))}
-			value={100}
-			label={m.run_progress_label()}
-		/>
-	</section>
-{:else}
-	<section
-		class="border-border bg-card/95 relative flex min-h-11 shrink-0 items-center gap-2 border-b px-3 py-1.5"
-		aria-label={title}
-		data-testid="workflow-status-bar"
-		data-tour={TOUR_ANCHORS.workflow}
-	>
-		<div class="flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto">
-			<ol class="flex min-w-max items-center gap-1.5" aria-label="Workflow phases">
-				{#each phases as phase, index (phase.key)}
-					{@const state = phaseState(phase)}
-					{@const duration = runDuration(phase, Date.now())}
-					<li class="flex items-center gap-1.5">
-						{#if index > 0}
-							<!-- A stepper rail, not a breadcrumb chevron: a connector that fills
-								 once the phase behind it has finished says how far the last run got.
-								 Neutral on purpose — the dots carry condition, and a coloured rail
-								 would read as a verdict on the phase behind it, which "finished" is
-								 not: a failed phase has a `completedAt` too. -->
-							{@const traversed = Boolean(phases[index - 1].completedAt)}
-							<span
-								class={`h-px w-8 shrink-0 ${traversed ? 'bg-muted-foreground/50' : 'bg-border'}`}
-								aria-hidden="true"
-							></span>
-						{/if}
-						<span class={`size-2 shrink-0 rounded-full ${conditionDotClass(state.condition)}`}
-						></span>
-						<span class="text-foreground text-sm font-medium whitespace-nowrap">{phase.label}</span>
-						<span class={`hidden text-xs sm:inline ${conditionTextClass(state.condition)}`}>
-							{state.label}
-						</span>
-						{#if duration && showsDuration(phase)}
-							<!-- Total run time of a finished phase. Same `runDuration` the
-								 inspector rows use, so the two never disagree. Muted and
-								 responsive-hidden alongside the status word it trails.
-								 Hidden when the row is reporting that there is no output: a
-								 clock beside "Unavailable" times a build that is gone. -->
-							<span
-								class="text-muted-foreground/70 hidden text-xs tabular-nums sm:inline"
-								title={runTimes(phase)}
-							>
-								{duration}
-							</span>
-						{/if}
-					</li>
-				{/each}
-			</ol>
-		</div>
+		{:else}
+			<span class="flex min-w-0 flex-col">
+				<span class="truncate text-sm leading-5 font-semibold">{view.headline}</span>
+				<span class="text-muted-foreground truncate text-xs leading-4 tabular-nums">
+					{[view.stepShort, view.elapsed].filter(Boolean).join(' · ')}
+				</span>
+			</span>
+		{/if}
+	{:else if finished}
+		<span
+			class="bg-ok text-background flex size-4 shrink-0 items-center justify-center rounded-full"
+		>
+			<Check class="size-3" strokeWidth={3} aria-hidden="true" />
+		</span>
+		<span class="text-[15px] font-semibold whitespace-nowrap">{m.run_complete()}</span>
+		{#if finished.took}
+			<span class="text-muted-foreground truncate text-sm tabular-nums">
+				{m.run_took({ time: finished.took })}
+			</span>
+		{/if}
+	{:else}
+		<span class="size-2 shrink-0 rounded-full {conditionDotClass(restCondition)}"></span>
+		<span class="truncate text-[15px] font-semibold">{restHeadline}</span>
+	{/if}
+{/snippet}
+
+<section
+	class="border-border bg-card flex shrink-0 flex-col gap-2 border-b px-3 py-2 sm:px-4"
+	aria-label={title}
+	data-testid="workflow-status-bar"
+	data-tour={TOUR_ANCHORS.workflow}
+>
+	<div class="flex h-9 items-center gap-2.5">
+		{#if view && !wide.current}
+			<button
+				type="button"
+				aria-haspopup="dialog"
+				aria-expanded={sheetOpen}
+				onclick={() => (sheetOpen = true)}
+				class="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2"
+				aria-label={`${[view.headline, view.left].filter(Boolean).join(', ')}. ${m.run_show()}`}
+			>
+				{@render headline()}
+				<span class="ml-auto text-sm font-semibold whitespace-nowrap tabular-nums">
+					{view.leftShort}
+				</span>
+				<ChevronDown class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+			</button>
+		{:else}
+			<div class="flex min-w-0 flex-1 items-center gap-2.5">
+				{@render headline()}
+				{#if view}
+					<span class="text-muted-foreground ml-auto text-sm whitespace-nowrap tabular-nums">
+						{view.elapsed ? m.run_elapsed({ time: view.elapsed }) : ''}
+					</span>
+					{#if view.left}
+						<span class="bg-border h-4 w-px shrink-0" aria-hidden="true"></span>
+						<span class="text-sm font-semibold whitespace-nowrap tabular-nums">{view.left}</span>
+					{/if}
+				{/if}
+			</div>
+		{/if}
 
 		{#if action?.kind === 'run' && phaseActions.length}
 			<div class="flex shrink-0" data-slot="workflow-run-control" data-tour={TOUR_ANCHORS.run}>
 				<Button
-					class="rounded-r-none border-r-white/20"
+					class="rounded-r-none border-r-white/20 max-sm:size-9 max-sm:px-0"
 					disabled={action.disabled}
 					onclick={() => void onAction?.()}
 				>
 					<Play class="size-3" aria-hidden="true" />
-					{action.label}
+					<span class="max-sm:sr-only">{action.label}</span>
 				</Button>
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger
 						disabled={action.disabled}
 						class={cn(
 							buttonVariants({ variant: 'default', size: 'icon' }),
-							'rounded-l-none border-l-white/20'
+							'rounded-l-none border-l-white/20 max-sm:size-9'
 						)}
 						aria-label="Choose workflow run"
 					>
@@ -275,30 +285,87 @@
 		{:else if action}
 			<Button
 				variant="outline"
-				class="shrink-0"
+				class="shrink-0 max-sm:size-9 max-sm:px-0"
 				disabled={action.disabled}
 				onclick={() => void onAction?.()}
 			>
 				<Square class="size-3" aria-hidden="true" />
-				{action.label}
+				<span class="max-sm:sr-only">{action.label}</span>
 			</Button>
 		{/if}
 
-		<button
-			type="button"
-			class={cn(
-				buttonVariants({ variant: 'ghost', size: 'sm' }),
-				'h-8 shrink-0 gap-1 px-2 text-sm'
-			)}
+		<Button
+			variant="ghost"
+			class="shrink-0 max-sm:size-9 max-sm:px-0"
 			aria-expanded={detailsOpen}
 			aria-controls="workflow-inspector"
 			onclick={onDetailsToggle}
 		>
-			{detailsOpen ? 'Hide details' : 'Details'}
-			<ChevronRight
-				class={`size-3 transition-transform ${detailsOpen ? 'rotate-180' : ''}`}
-				aria-hidden="true"
-			/>
-		</button>
-	</section>
+			<PanelRight class="size-4" aria-hidden="true" />
+			<span class="max-sm:sr-only">{detailsOpen ? 'Hide details' : 'Details'}</span>
+		</Button>
+	</div>
+
+	<div class="flex flex-col gap-1">
+		<SegmentedProgress
+			segments={track.map((cell) => cell.segment)}
+			value={view ? view.percent : finished ? 100 : null}
+			valueText={view?.valueText ?? (finished ? m.run_complete() : restHeadline)}
+			label={m.run_progress_label()}
+		/>
+		<ol class="flex h-4 gap-1" aria-label="Workflow phases">
+			{#each track as cell (cell.key)}
+				<li
+					class="flex min-w-0 flex-1 basis-0 items-center gap-1 text-xs leading-4 whitespace-nowrap"
+				>
+					<span
+						class={cn(
+							'truncate font-medium',
+							cell.condition === 'none' ? 'text-muted-foreground' : 'text-foreground'
+						)}
+					>
+						<span class="sm:hidden">{cell.short}</span>
+						<span class="max-sm:hidden">{cell.name}</span>
+					</span>
+					{#if cell.status}
+						<span class="hidden truncate sm:inline {conditionTextClass(cell.condition)}">
+							{cell.status}
+						</span>
+					{/if}
+					{#if cell.meta}
+						<span
+							class={cn(
+								'shrink-0 tabular-nums',
+								cell.condition === 'busy' ? 'text-busy-foreground' : 'text-muted-foreground'
+							)}>· {cell.meta}</span
+						>
+					{/if}
+				</li>
+			{/each}
+		</ol>
+	</div>
+</section>
+
+{#if view && sheetOpen}
+	<DeferredComponent
+		load={() => import('./RunSheet.svelte')}
+		failureTitle="The run's details failed to load"
+		props={{
+			view,
+			heading: [projectName, m.run_card_title()].filter(Boolean).join(' · '),
+			cancelLabel: action?.kind === 'cancel' ? action.label : undefined,
+			cancelDisabled: !!action?.disabled,
+			onCancel: action?.kind === 'cancel' ? () => void onAction?.() : undefined,
+			action: {
+				label: m.run_all_steps(),
+				run: () => {
+					sheetOpen = false;
+					if (!detailsOpen) onDetailsToggle();
+				}
+			},
+			onClose: () => (sheetOpen = false)
+		}}
+	>
+		{#snippet pending()}{/snippet}
+	</DeferredComponent>
 {/if}

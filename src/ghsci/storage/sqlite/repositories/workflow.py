@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import datetime
+from statistics import median
 from typing import Any
 
 from ghsci.performance import TaskPerformanceMetrics
@@ -85,6 +86,9 @@ _OUTPUT_COLUMNS = (
     "upstream_output_ids_json, artifact_manifest_json, validation_result_json, "
     "created_at"
 )
+# A phase's expected time is the median of its last three executions: one slow
+# or fast run (a cold cache, a first report in a new language) does not swing it.
+_DURATION_HISTORY = 3
 _STATE_COLUMNS = (
     "project_id, scenario_key, phase_key, current_output_id, generation, "
     "input_fingerprint, stale_since, invalidated_by_output_id, invalidation_reason, "
@@ -508,20 +512,23 @@ class SqliteWorkflowRepository:
             "WHERE w.project_id = ? AND w.scenario_key = ? AND w.id != ? "
             "AND p.status = 'succeeded' AND p.reused_output_id IS NULL "
             "AND p.started_at IS NOT NULL AND p.completed_at IS NOT NULL"
-            ") WHERE n = 1",
+            ") WHERE n <= ?",
             (
                 to_uuid_text(project_id),
                 scenario_key,
                 to_uuid_text(excluding_workflow_run_id),
+                _DURATION_HISTORY,
             ),
         )
-        durations: dict[str, float] = {}
+        durations: dict[str, list[float]] = {}
         for row in rows:
             started = from_timestamp_text(row["started_at"])
             completed = from_timestamp_text(row["completed_at"])
             if started is not None and completed is not None and completed > started:
-                durations[row["phase_key"]] = (completed - started).total_seconds()
-        return durations
+                durations.setdefault(row["phase_key"], []).append(
+                    (completed - started).total_seconds()
+                )
+        return {key: median(values) for key, values in durations.items()}
 
     def increment_publication_attempts(self, phase_run_id: str) -> int:
         return self._increment(phase_run_id, column="publication_attempts")

@@ -45,7 +45,7 @@ test('while computing, topics are a preview with nothing to open', async () => {
 	});
 
 	await expect.element(screen.getByText('Computing', { exact: true })).toBeVisible();
-	// The run strip counts the steps; the panel does not say it twice.
+	// The workflow bar counts the steps; the panel does not say it twice.
 	expect(screen.getByText('14 of 32').query()).toBeNull();
 	await expect.element(screen.getByText('Access to destinations')).toBeVisible();
 	await expect.element(screen.getByText('10')).toBeVisible();

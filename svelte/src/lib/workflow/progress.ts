@@ -3,8 +3,9 @@
 // The phases count different things — source steps, indicators, one report —
 // so a tally of tasks says 44 % while a single step runs for four minutes, 100 %
 // while tiles still bake, and 0 % for the whole report. Time is the unit they
-// share: each phase weighs what it took the last time it ran for this project
-// (`expected_seconds`), and fills by its own elapsed time against that.
+// share: each phase weighs what it takes for this project (`expected_seconds`,
+// the median of its last three runs), and fills by its own elapsed time against
+// that.
 //
 // Pure: the reading clock is a parameter, so the tests replay a real run.
 import type { WorkflowPhase } from '#lib/api/workflow.js';
@@ -16,7 +17,8 @@ export type TimedPhase = {
 	status: string;
 	startedAt?: string | null;
 	completedAt?: string | null;
-	/** How long the phase took last time; null when it never ran here. */
+	/** How long the phase takes here (median of its last three runs); null when
+	 *  it never ran here. */
 	expectedSeconds?: number | null;
 	/** False for a phase shown from an earlier run, or a placeholder: not work
 	 *  this run does. Absent counts as in the run. */
@@ -27,7 +29,8 @@ export type SegmentState = 'done' | 'running' | 'queued' | 'stopped';
 
 export type RunSegment = {
 	key: string;
-	/** Relative width: the phase's expected seconds, or 1 when unknown. */
+	/** Its share of the run's figures: the phase's expected seconds, or 1 when
+	 *  unknown. Not a width: the bar draws every phase the same width. */
 	weight: number;
 	/** 0–1. Never 1 before the phase has really ended. */
 	fill: number;

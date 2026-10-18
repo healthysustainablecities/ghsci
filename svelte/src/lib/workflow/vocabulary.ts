@@ -24,13 +24,22 @@ export type Condition = 'none' | 'ok' | 'busy' | 'attention' | 'error';
  *  so they cannot drift — three spellings of "compute indicators" is how the
  *  vocabularies multiplied in the first place. */
 export const PHASES = {
-	data_preparation: { name: 'Prepare data', active: 'Preparing data' },
-	indicator_computation: { name: 'Compute indicators', active: 'Computing indicators' },
-	report_generation: { name: 'Generate report', active: 'Generating report' }
+	data_preparation: { name: 'Prepare data', short: 'Data', active: 'Preparing data' },
+	indicator_computation: {
+		name: 'Compute indicators',
+		short: 'Indicators',
+		active: 'Computing indicators'
+	},
+	report_generation: { name: 'Generate report', short: 'Report', active: 'Generating report' }
 } as const;
 
 export function phaseName(phaseKey: string | null | undefined): string {
 	return PHASES[phaseKey as keyof typeof PHASES]?.name ?? '';
+}
+
+/** The one-word name a phone's run bar has room for. */
+export function phaseShortName(phaseKey: string | null | undefined): string {
+	return PHASES[phaseKey as keyof typeof PHASES]?.short ?? phaseName(phaseKey);
 }
 
 /** What a phase is doing right now. '' when nothing maps — callers that need a

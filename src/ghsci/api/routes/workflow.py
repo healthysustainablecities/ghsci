@@ -159,8 +159,8 @@ class PhaseSummary(BaseModel):
     # of restarting at zero — and a settled phase can still report its total.
     started_at: datetime | None = None
     completed_at: datetime | None = None
-    # How long this phase took the last time it ran to success for the project,
-    # outside this run (null: never). Time is the one unit the phases share —
+    # How long this phase takes for the project: the median of its last three
+    # runs to success, outside this run (null: never). Time is the one unit the phases share —
     # they count different kinds of task — so the client weights its run-wide
     # progress and its time left by it.
     expected_seconds: float | None = None
