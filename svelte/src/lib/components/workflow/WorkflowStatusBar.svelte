@@ -197,13 +197,10 @@
 				aria-expanded={sheetOpen}
 				onclick={() => (sheetOpen = true)}
 				class="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2"
-				aria-label={`${[view.headline, view.left].filter(Boolean).join(', ')}. ${m.run_show()}`}
+				aria-label={`${view.headline}. ${m.run_show()}`}
 			>
 				{@render headline()}
-				<span class="ml-auto text-sm font-semibold whitespace-nowrap tabular-nums">
-					{view.leftShort}
-				</span>
-				<ChevronDown class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+				<ChevronDown class="text-muted-foreground ml-auto size-4 shrink-0" aria-hidden="true" />
 			</button>
 		{:else}
 			<div class="flex min-w-0 flex-1 items-center gap-2.5">
@@ -212,10 +209,6 @@
 					<span class="text-muted-foreground ml-auto text-sm whitespace-nowrap tabular-nums">
 						{view.elapsed ? m.run_elapsed({ time: view.elapsed }) : ''}
 					</span>
-					{#if view.left}
-						<span class="bg-border h-4 w-px shrink-0" aria-hidden="true"></span>
-						<span class="text-sm font-semibold whitespace-nowrap tabular-nums">{view.left}</span>
-					{/if}
 				{/if}
 			</div>
 		{/if}

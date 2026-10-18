@@ -162,7 +162,7 @@ class PhaseSummary(BaseModel):
     # How long this phase takes for the project: the median of its last three
     # runs to success, outside this run (null: never). Time is the one unit the phases share —
     # they count different kinds of task — so the client weights its run-wide
-    # progress and its time left by it.
+    # progress by it.
     expected_seconds: float | None = None
     # False for a phase backfilled from an earlier run: it is history shown
     # beside this run, not work this run will do, so it stays out of progress.

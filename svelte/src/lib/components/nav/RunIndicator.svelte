@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The run, followable from pages that do not show it themselves: a ring that
-	// fills with the run, the phase, and the time left. It opens the same run card
+	// fills with the run, and its phase. It opens the same run card
 	// the Analysis page's phone sheet shows — in a popover here, a sheet on a
 	// phone. The card loads on first open: this lives in every page's top bar.
 	import { MediaQuery } from 'svelte/reactivity';
@@ -55,7 +55,7 @@
 
 {#if current}
 	{@const view = current}
-	{@const label = `${view.headline}, ${view.valueText}. ${m.run_show()}`}
+	{@const label = `${[view.headline, view.percentText].filter(Boolean).join(', ')}. ${m.run_show()}`}
 
 	{#snippet face()}
 		{#if view.percent === null}
@@ -75,8 +75,6 @@
 			{#if view.percentText}
 				<span class="text-muted-foreground tabular-nums">{view.percentText}</span>
 			{/if}
-			<span class="text-muted-foreground" aria-hidden="true">·</span>
-			<span class="text-muted-foreground whitespace-nowrap tabular-nums">{view.leftShort}</span>
 		{/if}
 	{/snippet}
 
