@@ -43,16 +43,10 @@ export type RunProgress = {
 	segments: RunSegment[];
 	/** 0–1 of the whole run, or null without an estimate (a first run). */
 	fraction: number | null;
-	/** Rounded by the reader; null without an estimate or once past it. */
-	secondsLeft: number | null;
-	/** The last phase has run past its estimate. */
-	overEstimate: boolean;
 };
 
 /** A running phase never fills past this before it ends. */
 export const PARK = 0.95;
-/** Nor is it ever said to need less than this, while it still runs. */
-const FLOOR_SECONDS = 20;
 
 const DONE = new Set(['succeeded', 'skipped']);
 const EXECUTING = new Set(['running', 'cancelling']);
@@ -71,14 +65,12 @@ export function fromSummary(phase: WorkflowPhase): TimedPhase {
 
 export function runProgress(phases: readonly TimedPhase[], now: number): RunProgress {
 	const own = phases.filter((phase) => phase.inRun !== false);
-	// One phase without history leaves the weights a guess, and a guessed time
-	// left is worse than none: the bar says so and shows the step tally instead.
+	// One phase without history leaves the weights a guess, and a guessed
+	// fraction is worse than none: the bar sweeps and shows the step tally.
 	const estimated = own.length > 0 && own.every((phase) => (phase.expectedSeconds ?? 0) > 0);
 	let filled = 0;
 	let total = 0;
-	let left = 0;
-	let overEstimate = false;
-	const segments = own.map((phase, index): RunSegment => {
+	const segments = own.map((phase): RunSegment => {
 		const weight = estimated ? (phase.expectedSeconds as number) : 1;
 		const started = phase.startedAt ? Date.parse(phase.startedAt) : NaN;
 		const ended = phase.completedAt ? Date.parse(phase.completedAt) : now;
@@ -95,24 +87,12 @@ export function runProgress(phases: readonly TimedPhase[], now: number): RunProg
 		} else if (EXECUTING.has(phase.status) || !Number.isNaN(started)) {
 			state = 'running';
 			fill = share;
-			const later = own.slice(index + 1).some((next) => !DONE.has(next.status));
-			if (estimated && elapsed > weight && !later) overEstimate = true;
-			left += Math.max(weight - elapsed, FLOOR_SECONDS);
 		} else {
 			state = 'queued';
-			left += weight;
 		}
 		filled += fill * weight;
 		total += weight;
 		return { key: phase.key, weight, fill, state, parked: state === 'running' && share >= PARK };
 	});
-	const active = segments.some(
-		(segment) => segment.state === 'running' || segment.state === 'queued'
-	);
-	return {
-		segments,
-		fraction: estimated && total > 0 ? filled / total : null,
-		secondsLeft: estimated && active && !overEstimate ? left : null,
-		overEstimate
-	};
+	return { segments, fraction: estimated && total > 0 ? filled / total : null };
 }

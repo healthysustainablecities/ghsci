@@ -41,8 +41,6 @@ export type RunView = {
 	stepShort: string | null;
 	/** Since the run's first phase began. */
 	elapsed: string | null;
-	left: string;
-	leftShort: string;
 	/** Whole percent, or null without an estimate. */
 	percent: number | null;
 	/** The same, written for the UI locale ("47%", "47 %"). */
@@ -55,15 +53,6 @@ export type RunView = {
 	/** Run-wide progress is a guess no better than the step tally. */
 	estimated: boolean;
 };
-
-function minutesLeft(seconds: number, short: boolean): string {
-	if (seconds >= 90) {
-		const count = Math.round(seconds / 60);
-		return short ? m.run_left_short_minutes({ count }) : m.run_left_minutes({ count });
-	}
-	if (!short && seconds >= 40) return m.run_left_minute();
-	return short ? m.run_left_short_under_minute() : m.run_left_under_minute();
-}
 
 export function runView(
 	progress: RunProgress,
@@ -97,17 +86,6 @@ export function runView(
 		step = m.run_starting();
 	} else headline = m.run_waiting();
 
-	// No time is given while a run is cancelled, nor without history to take it
-	// from (a project's first run): the elapsed time and the step say enough.
-	let left = '';
-	let leftShort = '';
-	if (!cancelling && progress.overEstimate) {
-		left = leftShort = m.run_finishing();
-	} else if (!cancelling && progress.secondsLeft !== null) {
-		left = minutesLeft(progress.secondsLeft, false);
-		leftShort = minutesLeft(progress.secondsLeft, true);
-	}
-
 	const percent = estimated ? Math.round((progress.fraction as number) * 100) : null;
 	const percentText = formatNumber(progress.fraction ?? 0, { style: 'percent' });
 	return {
@@ -115,18 +93,12 @@ export function runView(
 		step,
 		stepShort,
 		elapsed: started ? formatElapsed(started, now) : null,
-		left,
-		leftShort,
 		percent,
 		percentText: estimated ? percentText : null,
-		valueText: !left
-			? headline
-			: estimated
-				? m.run_value_text({ percent: percentText, left })
-				: left,
+		valueText: estimated ? m.run_value_text({ percent: percentText }) : headline,
 		// Equal widths: the model's weights are times, and a phase's last time can
 		// be 2 s beside a report's 168 s, too narrow for its name. Time still sets
-		// each fill, the run's percent and the time left.
+		// each fill and the run's percent.
 		segments: progress.segments.map((segment) => ({
 			weight: 1,
 			fill: segment.fill,

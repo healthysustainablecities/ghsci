@@ -97,9 +97,8 @@ test('a run names the phase and the step running now, and opens reusable details
 	await expect
 		.element(bar.getByText('Step 4 of 10 · Population density', { exact: true }))
 		.toBeInTheDocument();
-	// No phase has run before: no figure and no time is invented, and none is
-	// apologised for either.
-	expect(bar.getByText(/min left|estimate/i).query()).toBeNull();
+	// No phase has run before: no figure is invented.
+	expect(bar.getByText(/%/).query()).toBeNull();
 	expect(
 		bar.getByRole('progressbar', { name: 'Analysis run' }).element().getAttribute('aria-valuenow')
 	).toBeNull();
@@ -443,22 +442,23 @@ const london = [
 	}
 ];
 
-test('with a previous run, the strip weighs the whole run by time and says how long is left', async () => {
+test('with a previous run, the bar weighs the whole run by time and gives only the time elapsed', async () => {
 	vi.setSystemTime(NOW);
 	const screen = await render(WorkflowStatusTestHarness, {
 		phases: london,
 		action: { label: 'Cancel', kind: 'cancel' }
 	});
 	const bar = screen.getByTestId('workflow-status-bar');
-	await expect.element(bar.getByText('About 11 min left')).toBeInTheDocument();
 	await expect.element(bar.getByText('9m 40s elapsed')).toBeInTheDocument();
+	// No prediction of the time left, in any form.
+	expect(bar.getByText(/left|finishing|estimate/i).query()).toBeNull();
 	await expect
 		.element(bar.getByText('Step 12 of 58 · Grid-cell access to public transport (mapped stops)'))
 		.toBeInTheDocument();
 	// One progressbar for the run, never one per phase.
 	const progress = bar.getByRole('progressbar', { name: 'Analysis run' });
 	await expect.element(progress).toHaveAttribute('aria-valuenow', '47');
-	await expect.element(progress).toHaveAttribute('aria-valuetext', '47% done, About 11 min left');
+	await expect.element(progress).toHaveAttribute('aria-valuetext', '47% done');
 	expect(bar.getByRole('progressbar').elements()).toHaveLength(1);
 	// Each phase under its own stretch of the track: done with its time, the
 	// running one with its share.
@@ -476,14 +476,14 @@ test('on a phone the run fits two lines, and the whole run opens in a sheet', as
 		onAction
 	});
 	const bar = screen.getByTestId('workflow-status-bar');
-	await expect.element(bar.getByText('11 min left')).toBeInTheDocument();
 	await expect.element(bar.getByText('Step 12 of 58 · 9m 40s')).toBeInTheDocument();
+	expect(bar.getByText(/min left/).query()).toBeNull();
 	// The step's name waits in the sheet; the strip has no room for it.
 	expect(bar.getByText(/Grid-cell access/).query()).toBeNull();
 
 	await bar.getByRole('button', { name: /Show the run/ }).click();
 	const sheet = screen.getByRole('dialog', { name: 'Analysis run' });
-	await expect.element(sheet.getByText('About 11 min left')).toBeVisible();
+	await expect.element(sheet.getByText('9m 40s elapsed', { exact: false })).toBeVisible();
 	await expect.element(sheet.getByText(/Grid-cell access to public transport/)).toBeVisible();
 	await sheet.getByRole('button', { name: 'All steps' }).click();
 	await expect.poll(() => screen.getByRole('dialog').elements()).toHaveLength(0);
@@ -493,7 +493,7 @@ test('on a phone the run fits two lines, and the whole run opens in a sheet', as
 	expect(onAction).toHaveBeenCalledOnce();
 });
 
-test('a past-estimate last phase says it is finishing, not a time it already missed', async () => {
+test('a last phase past its usual time is held short of full, without a word about time', async () => {
 	vi.setSystemTime(NOW);
 	const screen = await render(WorkflowStatusTestHarness, {
 		phases: london.map((phase) =>
@@ -502,7 +502,8 @@ test('a past-estimate last phase says it is finishing, not a time it already mis
 				: { ...phase, status: 'succeeded', completedAt: new Date(NOW - 401_000).toISOString() }
 		)
 	});
-	await expect.element(screen.getByText('Finishing up', { exact: true })).toBeInTheDocument();
+	await expect.element(screen.getByTestId('run-announcer')).toHaveTextContent('Generating report');
+	expect(screen.getByText(/finishing|longer|left/i).query()).toBeNull();
 	await expect
 		.element(screen.getByRole('progressbar', { name: 'Analysis run' }))
 		.not.toHaveAttribute('aria-valuenow', '100');
@@ -511,7 +512,7 @@ test('a past-estimate last phase says it is finishing, not a time it already mis
 test('a run that ends well turns the track green and says how long it took', async () => {
 	vi.setSystemTime(NOW);
 	const screen = await render(WorkflowStatusTestHarness, { phases: london });
-	await expect.element(screen.getByText('About 11 min left')).toBeInTheDocument();
+	await expect.element(screen.getByText('9m 40s elapsed')).toBeInTheDocument();
 
 	await screen.rerender({
 		phases: london.map((phase) => ({
@@ -527,7 +528,7 @@ test('a run that ends well turns the track green and says how long it took', asy
 test('the end of a run this bar did not watch is not celebrated', async () => {
 	vi.setSystemTime(NOW);
 	const screen = await render(WorkflowStatusTestHarness, { phases: london });
-	await expect.element(screen.getByText('About 11 min left')).toBeInTheDocument();
+	await expect.element(screen.getByText('9m 40s elapsed')).toBeInTheDocument();
 	// Another project's last run arrives (a project switch): it started elsewhere.
 	await screen.rerender({
 		phases: london.map((phase) => ({
@@ -541,7 +542,7 @@ test('the end of a run this bar did not watch is not celebrated', async () => {
 	expect(screen.getByText('Analysis complete').query()).toBeNull();
 });
 
-test('a run being cancelled says so and no longer gives a time', async () => {
+test('a run being cancelled says so', async () => {
 	vi.setSystemTime(NOW);
 	const screen = await render(WorkflowStatusTestHarness, {
 		phases: london.map((phase) =>
@@ -550,6 +551,5 @@ test('a run being cancelled says so and no longer gives a time', async () => {
 		action: { label: 'Cancelling…', kind: 'cancel', disabled: true }
 	});
 	await expect.element(screen.getByTestId('run-announcer')).toHaveTextContent('Cancelling the run');
-	expect(screen.getByText(/min left/).query()).toBeNull();
 	await expect.element(screen.getByRole('button', { name: 'Cancelling…' })).toBeDisabled();
 });

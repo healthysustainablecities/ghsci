@@ -38,10 +38,9 @@ describe('runProgress', () => {
 		expect(runProgress(londonAt(1222), T0 + 1222 * 1000).fraction).toBe(1);
 	});
 
-	test('two minutes in: a tenth done and about eighteen minutes left', () => {
+	test('two minutes in: a tenth done', () => {
 		const progress = runProgress(londonAt(120), T0 + 120 * 1000);
 		expect(progress.fraction).toBeCloseTo(0.1, 2);
-		expect(progress.secondsLeft).toBe(1071);
 		expect(progress.segments.map((s) => s.state)).toEqual(['running', 'queued', 'queued']);
 		expect(progress.segments.map((s) => s.weight)).toEqual([420, 400, 370]);
 	});
@@ -49,22 +48,17 @@ describe('runProgress', () => {
 	test('a phase past its estimate is held short of full until it ends', () => {
 		const progress = runProgress(londonAt(440), T0 + 440 * 1000);
 		expect(progress.segments[0]).toMatchObject({ state: 'running', fill: PARK, parked: true });
-		// Later phases remain, so it still says how long they take.
-		expect(progress.overEstimate).toBe(false);
-		expect(progress.secondsLeft).toBe(20 + 400 + 370);
 	});
 
-	test('the last phase past its estimate says so instead of a time', () => {
+	test('the last phase past its estimate never reads as done', () => {
 		const progress = runProgress(londonAt(1210), T0 + 1210 * 1000);
-		expect(progress.overEstimate).toBe(true);
-		expect(progress.secondsLeft).toBeNull();
+		expect(progress.segments[2]).toMatchObject({ state: 'running', parked: true });
 		expect(progress.fraction).toBeLessThan(1);
 	});
 
-	test('a first run has no estimate: equal widths, no fraction, no time', () => {
+	test('a first run has no estimate: equal widths, no fraction', () => {
 		const progress = runProgress(londonAt(120, false), T0 + 120 * 1000);
 		expect(progress.fraction).toBeNull();
-		expect(progress.secondsLeft).toBeNull();
 		expect(progress.segments.map((s) => s.weight)).toEqual([1, 1, 1]);
 		expect(progress.segments[0]).toMatchObject({ state: 'running', fill: 0 });
 	});

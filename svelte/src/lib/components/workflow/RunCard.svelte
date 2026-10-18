@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The whole run on one card: time left in large type, the phases, the step
+	// The whole run on one card: what is happening in large type, the phases, the step
 	// running now, and what can be done about it. One component in two
 	// containers — the phone's bottom sheet and the top-bar capsule's popover —
 	// so the run reads the same wherever it is opened.
@@ -54,7 +54,7 @@
 		{/if}
 	</div>
 	<div>
-		<p class="text-2xl font-semibold tracking-tight">{view.left || view.headline}</p>
+		<p class="text-2xl font-semibold tracking-tight">{view.headline}</p>
 		<p class="text-muted-foreground mt-0.5 text-sm tabular-nums">
 			{[view.percentText, view.elapsed && m.run_elapsed({ time: view.elapsed })]
 				.filter(Boolean)
