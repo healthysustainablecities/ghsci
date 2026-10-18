@@ -66,7 +66,7 @@
   },
   "src/lib/components/analysis/panels/IndicatorsPanel.svelte": {
     "ghsci/no-raw-text": {
-      "count": 7
+      "count": 6
     }
   },
   "src/lib/components/auth/ProviderButtons.svelte": {
@@ -131,7 +131,7 @@
   },
   "src/lib/components/workflow/WorkflowStatusBar.svelte": {
     "ghsci/no-raw-text": {
-      "count": 7
+      "count": 5
     }
   },
   "src/routes/(auth)/invite/+page.svelte": {

@@ -166,7 +166,9 @@
 <div class="flex h-full min-h-0 flex-col">
 	<WorkflowStatusBar
 		title="Project workflow"
+		projectName={projectStore.config?.name ?? ''}
 		phases={workflow.timeline}
+		running={workflow.workflowActive}
 		action={workflow.barAction}
 		detailsOpen={workflow.inspectorOpen}
 		onDetailsToggle={workflow.toggleInspector}

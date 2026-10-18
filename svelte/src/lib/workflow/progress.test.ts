@@ -86,6 +86,12 @@ describe('runProgress', () => {
 		expect(progress.fraction).toBeCloseTo((152.9 / 400) * (400 / 770), 3);
 	});
 
+	test('a phase the server calls running is running, start instant or not', () => {
+		const phases = londonAt(0);
+		phases[0] = { ...phases[0], status: 'running' };
+		expect(runProgress(phases, T0).segments[0]).toMatchObject({ state: 'running', fill: 0 });
+	});
+
 	test('a stopped phase keeps the share it reached', () => {
 		const phases = londonAt(231);
 		phases[0] = { ...phases[0], status: 'failed', completedAt: at(231) };
