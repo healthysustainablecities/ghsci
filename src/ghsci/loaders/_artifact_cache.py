@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from ghsci._hashing import canonical_digest
+from ghsci.cache.artifacts import artifact_cache_for, stage_members
 from ghsci.domain import CacheAccessOutcome
 
 if TYPE_CHECKING:
@@ -140,8 +141,6 @@ def get_or_build(
     try:
         # Shared with the leased catalog path (cache/artifacts.stage_members):
         # the declared-members check must not drift between the two dances.
-        from ghsci.cache.artifacts import stage_members
-
         stage_members(staging, members, build)
         # Promote: replace any stale landing (force-refresh or a prior partial) with
         # the freshly-staged dir. rmtree+rename is atomic enough for single-writer v1.
@@ -234,8 +233,6 @@ def get_or_build_cached_at(
     no loader context) lands artifacts through the identical code path and
     key discipline as the loader itself."""
     if cache_enabled and cache_catalog_path is not None:
-        from ghsci.cache import artifact_cache_for
-
         artifact = artifact_cache_for(str(cache_catalog_path.resolve())).get_or_build(
             landing_dir,
             members,

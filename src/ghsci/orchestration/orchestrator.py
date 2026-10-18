@@ -44,10 +44,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ghsci._abort import IndicatorAbortedError, bind_abort_check
 from ghsci.diagnostics import FailureEnvelopeFactory, FailureRole
 from ghsci.domain import SourceUpdateMode
 from ghsci.indicators import indicator_registry
-from ghsci.indicators._abort import IndicatorAbortedError, bind_abort_check
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders._download import bind_download_progress
@@ -469,7 +469,7 @@ class Orchestrator:
         cancellation the remaining tasks transition to ``cancelled``
         and the run aggregates to ``cancelled``. Long kernels are
         covered separately: the same flag is bound as an abort probe
-        around each kernel invocation (``ghsci.indicators._abort``),
+        around each kernel invocation (``ghsci._abort``),
         and the accessibility block iterators poll it between blocks —
         an in-flight minutes-long kernel exits as ``cancelled`` at its
         next block boundary instead of draining to completion. Short
