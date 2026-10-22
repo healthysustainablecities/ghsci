@@ -85,6 +85,30 @@ test('the list keeps its height while its timetables are checked', async ({ page
 	expect(await span()).toBe(checking);
 });
 
+// The link box comes with the list, not before it: offered under "Listing
+// timetables…", it was pushed down by the list arriving after a fill had focused
+// its field, a layout shift over the budget on a slow CI runner (2026-10-18).
+test('the link box waits for the list, so the list does not push it down', async ({ page }) => {
+	let answer!: () => void;
+	const answered = new Promise<void>((resolve) => (answer = resolve));
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
+	await page.route(
+		(url) => url.pathname.endsWith('/gtfs/candidates'),
+		async (route) => {
+			await answered;
+			await route.fallback();
+		}
+	);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);
+	await expect(page.getByText('Listing timetables…')).toBeVisible();
+	await expect(page.getByLabel('Link to a GTFS .zip')).toHaveCount(0);
+	await expectNoViolations(page, 'timetables being listed');
+
+	answer();
+	await expect(page.getByRole('list', { name: 'Timetables' })).toBeVisible();
+	await expect(page.getByLabel('Link to a GTFS .zip')).toBeVisible();
+});
+
 test('a network the catalogue lacks is added from a link', async ({ page }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);

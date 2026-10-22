@@ -6,7 +6,9 @@
 	// is below (the link and file box). One that cannot be checked from here folds
 	// into a line, and one with none is left out. National and
 	// international feeds wait, folded, until opened. A search lists every match
-	// with its check. A network the catalogue lacks can be linked or uploaded.
+	// with its check. A network the catalogue lacks can be linked or uploaded, once
+	// the list is in: a box offered under "Listing timetables…" was pushed down by
+	// the list arriving, its field focused or not.
 	import Search from '@lucide/svelte/icons/search';
 	import { createQueries } from '@tanstack/svelte-query';
 	import type * as GeoJSON from 'geojson';
@@ -341,45 +343,47 @@
 		{/if}
 	{/if}
 
-	<section aria-labelledby="gtfs-own" class="bg-muted/40 space-y-3 rounded-lg border p-4">
-		<div>
-			<h3 id="gtfs-own" class="text-sm font-semibold">{m.gtfs_missing_network()}</h3>
-			<p class="text-muted-foreground mt-0.5 text-sm">{m.gtfs_missing_network_hint()}</p>
-		</div>
-		<div class="flex flex-wrap gap-3">
-			<form
-				class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5"
-				onsubmit={(event) => {
-					event.preventDefault();
-					if (!link.trim()) return;
-					linkRefused = !onlink(link.trim());
-					if (!linkRefused) link = '';
-				}}
-			>
-				<label for="gtfs-link" class="text-muted-foreground text-xs">{m.gtfs_link_label()}</label>
-				<div class="flex gap-2">
-					<Input
-						id="gtfs-link"
-						type="url"
-						inputmode="url"
-						placeholder={m.gtfs_link_placeholder()}
-						aria-invalid={linkRefused || undefined}
-						aria-describedby={linkRefused ? 'gtfs-link-refused' : undefined}
-						bind:value={link}
-						oninput={() => (linkRefused = false)}
-					/>
-					<Button type="submit" size="sm" disabled={!link.trim()}>{m.gtfs_link_check()}</Button>
-				</div>
-				{#if linkRefused}
-					<p id="gtfs-link-refused" class="text-destructive text-xs" role="alert">
-						{m.gtfs_link_refused()}
-					</p>
-				{/if}
-			</form>
-			<div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5">
-				<span class="text-muted-foreground text-xs">{m.gtfs_or_file()}</span>
-				<FileUploadField kind="gtfs_zip" onuploaded={(file) => onuploaded(file)} />
+	{#if !list.isPending}
+		<section aria-labelledby="gtfs-own" class="bg-muted/40 space-y-3 rounded-lg border p-4">
+			<div>
+				<h3 id="gtfs-own" class="text-sm font-semibold">{m.gtfs_missing_network()}</h3>
+				<p class="text-muted-foreground mt-0.5 text-sm">{m.gtfs_missing_network_hint()}</p>
 			</div>
-		</div>
-	</section>
+			<div class="flex flex-wrap gap-3">
+				<form
+					class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5"
+					onsubmit={(event) => {
+						event.preventDefault();
+						if (!link.trim()) return;
+						linkRefused = !onlink(link.trim());
+						if (!linkRefused) link = '';
+					}}
+				>
+					<label for="gtfs-link" class="text-muted-foreground text-xs">{m.gtfs_link_label()}</label>
+					<div class="flex gap-2">
+						<Input
+							id="gtfs-link"
+							type="url"
+							inputmode="url"
+							placeholder={m.gtfs_link_placeholder()}
+							aria-invalid={linkRefused || undefined}
+							aria-describedby={linkRefused ? 'gtfs-link-refused' : undefined}
+							bind:value={link}
+							oninput={() => (linkRefused = false)}
+						/>
+						<Button type="submit" size="sm" disabled={!link.trim()}>{m.gtfs_link_check()}</Button>
+					</div>
+					{#if linkRefused}
+						<p id="gtfs-link-refused" class="text-destructive text-xs" role="alert">
+							{m.gtfs_link_refused()}
+						</p>
+					{/if}
+				</form>
+				<div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5">
+					<span class="text-muted-foreground text-xs">{m.gtfs_or_file()}</span>
+					<FileUploadField kind="gtfs_zip" onuploaded={(file) => onuploaded(file)} />
+				</div>
+			</div>
+		</section>
+	{/if}
 </section>
