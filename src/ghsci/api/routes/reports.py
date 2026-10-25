@@ -13,6 +13,7 @@ from starlette.responses import FileResponse
 
 from ghsci.api.dependencies import get_db_gate
 from ghsci.api.errors import PipelineRunningError
+from ghsci.api.openapi import content
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.storage.errors import NotFoundError
@@ -29,6 +30,14 @@ _CACHE_CONTROL = "private, max-age=31536000, immutable"
     "/{project_id}/reports/{report_run_id}",
     status_code=status.HTTP_200_OK,
     response_class=FileResponse,
+    responses={
+        200: content("application/pdf", binary=True),
+        206: content(
+            "application/pdf",
+            binary=True,
+            description="The byte range a Range header asked for",
+        ),
+    },
 )
 async def download_report(
     project_id: UUID,

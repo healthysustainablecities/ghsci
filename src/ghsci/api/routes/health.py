@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Request, Response, status
 
 from ghsci.api.db_gate import DbAdmissionError
+from ghsci.api.openapi import content
 from ghsci.code_version import code_version
 
 router = APIRouter(prefix="/api/v1", tags=["health"])
@@ -37,7 +38,17 @@ async def health(response: Response) -> dict[str, str]:
     return {"status": "ok", "code_version": _CODE_VERSION}
 
 
-@router.get("/ready")
+@router.get(
+    "/ready",
+    responses={
+        503: content(
+            "application/json",
+            description="Storage cannot accept work within the probe's deadline "
+            "(status not_ready). A readiness report, not a problem: a load "
+            "balancer reads it as one.",
+        )
+    },
+)
 async def ready(request: Request, response: Response) -> dict[str, Any]:
     """Readiness — one bounded admission + a minimal non-mutating query via the DB gate.
 

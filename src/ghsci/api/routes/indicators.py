@@ -19,6 +19,7 @@ from ghsci.api.city_summary import CitySummaryResponse, city_figures
 from ghsci.api.dependencies import ProjectConfigRepoDep, get_db_gate
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.indicator_service import IndicatorListResponse, build_indicator_list
+from ghsci.api.openapi import content
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.indicators.metrics import published_metrics
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
@@ -93,7 +94,7 @@ async def get_city_summary(
     "/{project_id}/city-card",
     status_code=status.HTTP_200_OK,
     response_class=Response,
-    responses={200: {"content": {"image/png": {}, "application/pdf": {}}}},
+    responses={200: content("image/png", "application/pdf", binary=True)},
 )
 async def get_city_card(
     project_id: UUID,

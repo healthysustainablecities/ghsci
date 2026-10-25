@@ -51,7 +51,8 @@ from collections.abc import Callable
 from typing import Any, TypeVar
 
 import anyio
-from fastapi import HTTPException, status
+
+from ghsci.api.errors import ProblemError
 
 _log = logging.getLogger("ghsci.api.db_gate")
 
@@ -63,16 +64,30 @@ _UNSET: Any = object()
 _SLOW_EXECUTION_S = 1.0
 
 
-class DbAdmissionError(HTTPException):
+class DbAdmissionError(ProblemError):
     """503 — the DB gate could not admit the request (pending full, or the admission
-    deadline elapsed before execution started). Carries ``Retry-After: 1``."""
+    deadline elapsed before execution started). Carries ``Retry-After: 1``.
+
+    A problem like every other error. As an ``HTTPException`` it answered
+    FastAPI's ``{"detail": {...}}`` instead: the refusal a deployment sends most
+    often under load was the one outside problem+json."""
+
+    http_status = 503
+    problem_code = "db_unavailable"
+    problem_title = "The database is busy"
+    problem_detail = (
+        "The server has as much database work queued as it accepts; retry shortly."
+    )
 
     def __init__(self, reason: str) -> None:
-        super().__init__(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"code": "db_unavailable", "reason": reason},
-            headers={"Retry-After": "1"},
-        )
+        self.reason = reason
+        super().__init__(f"db gate could not admit the request ({reason})")
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"reason": self.reason}
+
+    def problem_headers(self) -> dict[str, str] | None:
+        return {"Retry-After": "1"}
 
 
 class DbExecutionGate:

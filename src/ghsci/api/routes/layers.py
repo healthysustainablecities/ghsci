@@ -50,6 +50,7 @@ from ghsci.api.map_generation import (
     generation_was_built,
     resolve_current_map_generation,
 )
+from ghsci.api.openapi import content, problem_responses
 from ghsci.api.project_db import (
     executing_phase,
     open_project_backend_or_404,
@@ -362,7 +363,11 @@ async def get_layers_manifest(
     return await get_db_gate(request).run(_build, label="layers:manifest")
 
 
-@router.get("/{project_id}/layers/{type_slug}/geojson", status_code=status.HTTP_200_OK)
+@router.get(
+    "/{project_id}/layers/{type_slug}/geojson",
+    status_code=status.HTTP_200_OK,
+    responses=problem_responses(409, 410),
+)
 async def get_layer_geojson(
     project_id: UUID,
     type_slug: str,
@@ -415,7 +420,12 @@ async def get_layer_geojson(
     )
 
 
-@router.get("/{project_id}/layers/{type_slug}/export", status_code=status.HTTP_200_OK)
+@router.get(
+    "/{project_id}/layers/{type_slug}/export",
+    status_code=status.HTTP_200_OK,
+    response_class=Response,
+    responses={200: content("application/geo+json"), **problem_responses(409)},
+)
 async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Response:
     """Download one input layer whole, as GeoJSON: every current feature, with the
     attribute the map colours it by (population on the grid). The ``/geojson``
@@ -510,6 +520,15 @@ def _tile_response(
 @router.get(
     "/{project_id}/tile-archives/{type_slug}.pmtiles",
     status_code=status.HTTP_200_OK,
+    response_class=FileResponse,
+    responses={
+        200: content("application/vnd.pmtiles", binary=True),
+        206: content(
+            "application/vnd.pmtiles",
+            binary=True,
+            description="The byte range a Range header asked for",
+        ),
+    },
 )
 async def get_layer_pmtiles(
     project_id: UUID,
@@ -634,6 +653,12 @@ def _tile_indicator(project_backend: Any, result_set_id: UUID) -> TileIndicator:
 @router.get(
     "/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt",
     status_code=status.HTTP_200_OK,
+    response_class=Response,
+    responses={
+        200: content(_MVT_MEDIA_TYPE, binary=True),
+        204: {"description": "No feature of the layer falls in this tile"},
+        **problem_responses(409, 410, 422),
+    },
 )
 async def get_layer_tile(
     project_id: UUID,

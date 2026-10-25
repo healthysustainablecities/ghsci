@@ -58,8 +58,9 @@ async def test_pending_bound_rejects_excess_with_503() -> None:
 
     with pytest.raises(DbAdmissionError) as exc:
         await gate.run(lambda: "second", label="second")
-    assert exc.value.status_code == 503
-    assert exc.value.headers.get("Retry-After") == "1"
+    assert exc.value.http_status == 503
+    assert exc.value.problem_headers() == {"Retry-After": "1"}
+    assert exc.value.problem_context() == {"reason": "gate_full"}
 
     release.set()
     assert await t1 == "done"
@@ -82,7 +83,8 @@ async def test_admission_deadline_returns_503() -> None:
     with pytest.raises(DbAdmissionError) as exc:
         # Admitted (pending free) but can't get the execution slot in 0.2s → 503.
         await gate.run(lambda: ran.set(), label="second")
-    assert exc.value.status_code == 503
+    assert exc.value.http_status == 503
+    assert exc.value.problem_context() == {"reason": "admission_timeout"}
     assert not ran.is_set()  # never started
 
     release.set()

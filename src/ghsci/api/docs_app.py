@@ -11,7 +11,10 @@ factory builds exactly that, hermetically:
   no secret material, but determinism keeps ``openapi.json`` reproducible);
 - no persistent writes, and **no reads of production environment
   credentials** — the config is constructed programmatically, never from
-  env.
+  env;
+- **no database until something reads one.** The schema and the routing
+  table touch no storage, so the contract builds on a machine that cannot
+  open DuckDB at all (no spatial extension, and no network to fetch it).
 
 ``make dump-openapi`` calls :func:`build_documentation_app`; committing its
 output is what keeps ``schema.d.ts`` and Swagger honest about
@@ -21,13 +24,18 @@ authentication (§2.6).
 from __future__ import annotations
 
 import tempfile
+import threading
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import FastAPI
 from pydantic import SecretStr
 
 from ghsci.settings.deployment import AuthSettings, DeploymentConfig
 from ghsci.storage.sqlite.auth_store import AuthStore
+
+if TYPE_CHECKING:
+    from ghsci.storage.interfaces.backend import GlobalBackend
 
 #: Deterministic, clearly-non-production material. 32+ bytes to satisfy the
 #: constructors; never used to protect anything.
@@ -45,6 +53,29 @@ def documentation_auth_settings(sentinel_path: Path) -> AuthSettings:
         sentinel_path=sentinel_path,
         cookie_secure=False,
     )
+
+
+class _StorageOnFirstUse:
+    """The DuckDB backend, opened by the first attribute read.
+
+    A test that serves this app gets the real backend the moment a route, or
+    the test itself through ``app.state.backend``, touches it. Opening is
+    serialized: the first requests can arrive together on the DB gate's
+    worker threads, and two opens of one file would leak the loser's lock.
+    """
+
+    def __init__(self, deployment: DeploymentConfig) -> None:
+        self._deployment = deployment
+        self._backend: GlobalBackend | None = None
+        self._lock = threading.Lock()
+
+    def __getattr__(self, name: str) -> Any:
+        with self._lock:
+            if self._backend is None:
+                from ghsci.storage.duckdb import DuckdbBackend
+
+                self._backend = DuckdbBackend(self._deployment)
+        return getattr(self._backend, name)
 
 
 def build_documentation_app(scratch_dir: Path | None = None) -> FastAPI:
@@ -66,10 +97,12 @@ def build_documentation_app(scratch_dir: Path | None = None) -> FastAPI:
         }
     )
     from ghsci.api.app import create_app
-    from ghsci.storage.duckdb import DuckdbBackend
 
     return create_app(
-        DuckdbBackend(deployment),
+        cast("GlobalBackend", _StorageOnFirstUse(deployment)),
+        # A database created a moment ago holds no orphaned runs, and looking
+        # for them would open it.
+        reconcile_at_startup=False,
         auth=documentation_auth_settings(sentinel),
         auth_store=AuthStore(root / "auth.sqlite"),
     )

@@ -40,6 +40,7 @@ from ghsci.api.maintenance_service import (
     repair_curated_integrity,
     reset_project_data,
 )
+from ghsci.api.openapi import content
 from ghsci.api.pagination import (
     PageEnvelope,
     decode_cursor,
@@ -478,6 +479,9 @@ async def list_snapshots(
     "/{project_id}/snapshots/{snapshot_id}",
     status_code=status.HTTP_200_OK,
     dependencies=[_OWN],
+    # The snapshot as JSON, or its config as a YAML download per `Accept`.
+    response_class=Response,
+    responses={200: content("application/json", "application/yaml")},
 )
 async def get_snapshot(
     project_id: UUID,

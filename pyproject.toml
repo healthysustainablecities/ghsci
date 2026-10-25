@@ -160,6 +160,9 @@ test = [
     # fail only with a coded error. A failing case shrinks to its smallest form,
     # which a seeded random loop cannot do.
     "hypothesis>=6.100",
+    # The running app against its own OpenAPI contract: every status, media
+    # type and body it answers must be one the contract documents.
+    "schemathesis>=4.30",
     "ruff>=0.15.0",
     "mypy>=1.20,<2.5",                 # bounded pin: the CI type-check gate is
                                        # mandatory (ci.yml), so an unrelated mypy

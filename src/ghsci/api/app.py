@@ -27,6 +27,7 @@ from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
 from ghsci.api.account_deletion import AccountDeletionService
@@ -48,6 +49,7 @@ from ghsci.api.errors import (
     ApiRouteNotFoundError,
     MaintenanceInProgressError,
     ProblemError,
+    http_exception_handler,
     problem_error_handler,
     project_in_use_handler,
     register_static_problem_handlers,
@@ -63,6 +65,7 @@ from ghsci.api.middleware import (
     SecurityHeadersMiddleware,
 )
 from ghsci.api.network_guard import LocalCallersOnlyMiddleware
+from ghsci.api.openapi import install_contract, operation_id
 from ghsci.api.origin_guard import OriginGuardMiddleware
 from ghsci.api.routes.admin import router as admin_router
 from ghsci.api.routes.analysis import router as analysis_router
@@ -270,6 +273,8 @@ def create_app(
         # `/docs/oauth2-redirect` along with `docs_url`.
         docs_url="/docs" if enable_docs else None,
         redoc_url="/redoc" if enable_docs else None,
+        # Handler names, not `<name>_api_v1_<path>_<method>` (ghsci.api.openapi).
+        generate_unique_id_function=operation_id,
         # NEVER add dependencies=[...] here: app.frontend() builds a
         # _FrontendRouteGroup that inherits the app router's dependency list and
         # solves it on every match — an app-wide auth dependency would gate the
@@ -277,6 +282,9 @@ def create_app(
         # Cross-cutting dependencies attach per-router at the include_router
         # calls below.
     )
+    # The schema documents the errors the handlers below send: a default
+    # problem, 400 for validation, and what each route's gates answer.
+    install_contract(app)
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
     # Shared/exclusive coordinator gating mutations against an in-flight factory reset
@@ -407,6 +415,9 @@ def create_app(
     app.add_exception_handler(ProblemError, problem_error_handler)
     app.add_exception_handler(ValidationError, validation_handler)
     app.add_exception_handler(RequestValidationError, request_validation_handler)
+    # Starlette's own 404/405 and any HTTPException a route raises, which
+    # FastAPI would otherwise answer as `{"detail": ...}`.
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     # Safety net: any typed StorageError subclass without a specific handler
     # above (PreconditionFailed/CycleDetected/DuplicateRun/…) keeps its own
     # status/code instead of collapsing to the 500 catch-all. Registered last

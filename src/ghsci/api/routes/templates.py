@@ -26,6 +26,7 @@ from ghsci.api.errors import (
     InstantiationRequiresIdentityError,
 )
 from ghsci.api.idempotency import require_idempotency_key
+from ghsci.api.openapi import content, problem_responses
 from ghsci.api.template_instantiation import TemplateInstantiationService
 from ghsci.templates import PROJECT_TEMPLATES, ProjectTemplate, get_template
 from ghsci.templates.preview import load_image, load_manifest
@@ -291,7 +292,10 @@ async def list_templates(
     "/{template_id}",
     status_code=status.HTTP_200_OK,
     response_model=TemplateDetail,
-    responses={304: {"description": "Template unchanged since the client's ETag"}},
+    responses={
+        304: {"description": "Template unchanged since the client's ETag"},
+        **problem_responses(404),
+    },
 )
 async def get_template_detail(
     template_id: str, request: Request, response: Response
@@ -308,7 +312,12 @@ async def get_template_detail(
     return _detail(template_id)
 
 
-@router.get("/{template_id}/preview.svg", status_code=status.HTTP_200_OK)
+@router.get(
+    "/{template_id}/preview.svg",
+    status_code=status.HTTP_200_OK,
+    response_class=Response,
+    responses={200: content("image/svg+xml"), **problem_responses(404)},
+)
 async def get_template_preview(template_id: str) -> Response:
     """PUBLIC. The checked-in preview image.
 
@@ -358,6 +367,7 @@ async def get_template_preview(template_id: str) -> Response:
         Depends(require_session),
         Depends(require_shared_maintenance_lease),
     ],
+    responses=problem_responses(404, 409),
 )
 async def instantiate_template(
     template_id: str,

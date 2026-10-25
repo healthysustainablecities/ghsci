@@ -11,7 +11,7 @@
           "auth"
         ],
         "summary": "Login",
-        "operationId": "login_api_v1_auth_login_post",
+        "operationId": "login",
         "requestBody": {
           "content": {
             "application/json": {
@@ -33,15 +33,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -58,10 +66,16 @@
         ],
         "summary": "Logout",
         "description": "Idempotent (\u00a79.4): no valid session still answers 204 + a cleared\ncookie.",
-        "operationId": "logout_api_v1_auth_logout_post",
+        "operationId": "logout",
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -78,7 +92,7 @@
         ],
         "summary": "Me",
         "description": "The SPA's session probe \u2014 cheap, 401-never-redirect, and accepts a\n``pending_mfa`` session so a refresh mid-challenge can resume (\u00a79.4).",
-        "operationId": "me_api_v1_auth_me_get",
+        "operationId": "me",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -89,6 +103,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -105,7 +125,7 @@
         ],
         "summary": "Update Preferences",
         "description": "The signed-in user's own preferences, saved to the account so they\nfollow the user to another device: today, the app language. Only an\noffered language is accepted (preview ones only where this deployment\nlists them).",
-        "operationId": "update_preferences_api_v1_auth_me_preferences_patch",
+        "operationId": "update_preferences",
         "requestBody": {
           "content": {
             "application/json": {
@@ -127,15 +147,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -152,7 +177,7 @@
         ],
         "summary": "Probe Invite",
         "description": "Validate a token (arriving from the URL fragment via POST \u2014 \u00a74.5) and\nset the one-time invite-flow cookie that later carries the association\ninto an OAuth start without a token in any URL.",
-        "operationId": "probe_invite_api_v1_auth_invites_probe_post",
+        "operationId": "probe_invite",
         "requestBody": {
           "content": {
             "application/json": {
@@ -174,15 +199,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -194,7 +227,7 @@
         ],
         "summary": "Accept Invite",
         "description": "Create the account \u2014 or, for an existing account, reset its password\n(\u00a74.5 recovery) \u2014 then establish a session. One transaction; the invite\ncan be redeemed exactly once.",
-        "operationId": "accept_invite_api_v1_auth_invites_accept_post",
+        "operationId": "accept_invite",
         "requestBody": {
           "content": {
             "application/json": {
@@ -216,15 +249,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -241,7 +279,7 @@
         ],
         "summary": "Change Password",
         "description": "Active session only; rotates it and revokes every other one (\u00a79.4).\n``current_password`` is required iff a hash exists \u2014 an OAuth-only user\nsets their first password without one.",
-        "operationId": "change_password_api_v1_auth_password_post",
+        "operationId": "change_password",
         "requestBody": {
           "content": {
             "application/json": {
@@ -256,15 +294,23 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -281,7 +327,7 @@
         ],
         "summary": "Totp Enroll",
         "description": "Provisioning URI + recovery codes, exactly once, ``no-store`` (\u00a74.9).\nRe-enrolling before confirmation replaces the secret (fresh QR); after\nconfirmation it is a 409 \u2014 recovery is an admin re-invite.",
-        "operationId": "totp_enroll_api_v1_auth_totp_enroll_post",
+        "operationId": "totp_enroll",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -292,6 +338,21 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -308,7 +369,7 @@
         ],
         "summary": "Totp Verify",
         "description": "Complete an admin login (``pending_mfa`` \u2192 rotated active session), or\nrefresh the recent-MFA window on an already-active session (\u00a74.9).",
-        "operationId": "totp_verify_api_v1_auth_totp_verify_post",
+        "operationId": "totp_verify",
         "requestBody": {
           "content": {
             "application/json": {
@@ -330,15 +391,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -355,7 +424,7 @@
         ],
         "summary": "List Providers",
         "description": "Which providers are usable \u2014 a half-configured one is treated as absent\n(\u00a74.6a), so the login page never offers a button that cannot work.",
-        "operationId": "list_providers_api_v1_auth_providers_get",
+        "operationId": "list_providers",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -366,6 +435,9 @@
                 }
               }
             }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -377,7 +449,7 @@
         ],
         "summary": "Oauth Start",
         "description": "Begin a provider flow. A **link**, never a form POST (\u00a74.4): top-level\nnavigation is governed by no shipping CSP directive, while ``form-action``\nwould block the redirect chain.",
-        "operationId": "oauth_start_api_v1_auth_oauth__provider__start_get",
+        "operationId": "oauth_start",
         "parameters": [
           {
             "name": "provider",
@@ -406,23 +478,27 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
+          "302": {
+            "description": "A redirect to the provider or the app, or back to /login?error=<reason>",
+            "headers": {
+              "Location": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "string"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -434,7 +510,7 @@
         ],
         "summary": "Oauth Callback",
         "description": "Complete a provider flow: consume the transaction, exchange the code,\nresolve a verified identity, then apply the \u00a74.7 linking rules.",
-        "operationId": "oauth_callback_api_v1_auth_oauth__provider__callback_get",
+        "operationId": "oauth_callback",
         "parameters": [
           {
             "name": "provider",
@@ -479,23 +555,27 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
+          "302": {
+            "description": "A redirect to the provider or the app, or back to /login?error=<reason>",
+            "headers": {
+              "Location": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "string"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -507,7 +587,7 @@
         ],
         "summary": "Request Access",
         "description": "PUBLIC. Ask an administrator for an account (\u00a74.5).\n\n**Always the same 202**, whatever happens: stored, already queued, honeypot\nhit, or dropped because the queue is full. A stranger must not be able to\nuse this endpoint to learn whether an address is already known \u2014 that is an\naccount-enumeration oracle, and it is exactly what distinct responses would\nhand over.\n\nRate limited by REQUEST COUNT, per IP and globally. A failure-count limiter\nwould never fire here, because a form that accepts everything never records\na failure.",
-        "operationId": "request_access_api_v1_auth_access_requests_post",
+        "operationId": "request_access",
         "requestBody": {
           "content": {
             "application/json": {
@@ -528,20 +608,28 @@
                     "type": "string"
                   },
                   "type": "object",
-                  "title": "Response Request Access Api V1 Auth Access Requests Post"
+                  "title": "Response Request Access"
                 }
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -552,7 +640,7 @@
           "admin"
         ],
         "summary": "Create Invite",
-        "operationId": "create_invite_api_v1_admin_invites_post",
+        "operationId": "create_invite",
         "security": [
           {
             "APIKeyCookie": []
@@ -579,15 +667,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       },
@@ -597,7 +693,7 @@
         ],
         "summary": "List Invites",
         "description": "Newest first, keyset-paged on ``(created_at, id)``.\n\nPaged for the same reason the access-request queue is, only more so:\nreissuing is revoke-and-create, so one address accumulates a row per\nattempt and this table outgrows the user table it describes.",
-        "operationId": "list_invites_api_v1_admin_invites_get",
+        "operationId": "list_invites",
         "security": [
           {
             "APIKeyCookie": []
@@ -644,15 +740,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -664,7 +762,7 @@
         ],
         "summary": "Resend Invite",
         "description": "Mint a fresh link on the SAME invitation and send it again.\n\nNot revoke-and-create, which is what the console used to do client-side:\nthat minted a new row, silently rewrote ``purpose`` to ``invite``, and on\nhalf-failure left the address with no working invitation at all. Rotating\nin place keeps the row identity ``auth_access_request.invite_id`` points\nat and the ``created_at`` the keyset cursor depends on. It is also what\nOkta (``/lifecycle/reactivate``) and Cognito (``MessageAction=RESEND``) do.\n\n``invite_url`` is always returned, and a failed delivery is still a 200:\nthe previous link is already dead, so this response is the only place the\nworking credential exists.\n\nDeclared ``def``, like every sibling \u2014 Starlette runs sync handlers in the\nworker threadpool, and an ``async def`` would put the retry pause and the\nblocking SMTP call on the event loop.",
-        "operationId": "resend_invite_api_v1_admin_invites__invite_id__resend_post",
+        "operationId": "resend_invite",
         "security": [
           {
             "APIKeyCookie": []
@@ -693,15 +791,26 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -713,7 +822,7 @@
         ],
         "summary": "Revoke Invite",
         "description": "No ``require_recent_admin``, deliberately, and the asymmetry is a decision.\n\nRevoking only REMOVES access. A walked-away session can lock people out\nwith it, which is recoverable; it cannot let anybody in. Resend mints a\nlive credential, so that one is gated.",
-        "operationId": "revoke_invite_api_v1_admin_invites__invite_id__delete",
+        "operationId": "revoke_invite",
         "security": [
           {
             "APIKeyCookie": []
@@ -735,15 +844,17 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -755,7 +866,7 @@
         ],
         "summary": "List Users",
         "description": "Every account, in one response, newest first.\n\nNo `q`, `role`, `sort`, `offset` or `limit`: search, sorting, filtering and\npagination all happen in the browser over the loaded set. Server-side search\nwould re-run the DuckDB project scan on every keystroke, and every DuckDB\nstatement takes a process-wide lock \u2014 an administrator typing while an apply\nruns would interleave a full scan between that apply's statements several\ntimes a second. Sorting on project counts is impossible in SQL here anyway:\nthey live in a different database file.\n\nDeliberately NOT audited. It would emit a line per mount and per refetch\nafter every PATCH and DELETE, competing for the same journald retention as\nthe login failures an intrusion investigation actually needs. The file that\nleaves the machine is the recordable event, and that is the export.",
-        "operationId": "list_users_api_v1_admin_users_get",
+        "operationId": "list_users",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -766,6 +877,15 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -782,7 +902,7 @@
         ],
         "summary": "Get Usage Refresh",
         "description": "Poll the sweep. Two segments after `/users`, so `GET /users/{user_id}`\ncannot capture this path and declaration order is free.",
-        "operationId": "get_usage_refresh_api_v1_admin_users_usage_refresh_get",
+        "operationId": "get_usage_refresh",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -793,6 +913,15 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -807,7 +936,7 @@
         ],
         "summary": "Refresh Usage",
         "description": "Start a storage sweep. 202 \u2014 the walk takes minutes.\n\nRecent MFA because this is the only endpoint in the surface that lets an\nunattended administrator session pin the box's I/O for that long.\n\nSingle-flight WITHOUT a lock: this deployment runs one uvicorn worker, and\nthe check-and-set below has no `await` between the read and the write, so\nnothing can interleave on the event loop. A lock would be worse than\nunnecessary \u2014 `anyio.Lock` can only be released by the task that acquired\nit, so a handler-acquires / sweep-releases design wedges permanently on the\nfirst refresh.",
-        "operationId": "refresh_usage_api_v1_admin_users_usage_refresh_post",
+        "operationId": "refresh_usage",
         "responses": {
           "202": {
             "description": "Successful Response",
@@ -818,6 +947,15 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -834,7 +972,7 @@
         ],
         "summary": "Get User",
         "description": "One account, with the SAME numbers its row in the table shows.\n\nIt reuses the list's reads and assembles ONE user out of them, rather than\nthe cheaper-looking `_owned_projects` scan: that one bypasses the DB gate,\nand a detail page that disagreed with the row it was opened from would be\nworse than one that is occasionally degraded in the same way.\n\nAssembling a one-user snapshot rather than searching the list's output also\nsidesteps the console's page cap: over it the list slices, and an account\noutside that slice still has a detail page.",
-        "operationId": "get_user_api_v1_admin_users__user_id__get",
+        "operationId": "get_user",
         "security": [
           {
             "APIKeyCookie": []
@@ -863,15 +1001,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       },
@@ -880,7 +1020,7 @@
           "admin"
         ],
         "summary": "Patch User",
-        "operationId": "patch_user_api_v1_admin_users__user_id__patch",
+        "operationId": "patch_user",
         "security": [
           {
             "APIKeyCookie": []
@@ -919,15 +1059,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       },
@@ -937,7 +1079,7 @@
         ],
         "summary": "Delete User",
         "description": "Close an account and everything it owns. **202, and uncancellable.**\n\nAsynchronous because it deletes projects, project databases, artifacts and\nuploads before the identity \u2014 minutes of work that must survive a restart.\nThe freeze is synchronous and destructive on its own: sessions are revoked,\nlive invites for the address are revoked, and the account is disabled\nbefore this returns.\n\n``409`` for the last active administrator, for self-deletion, and for an\nin-flight ownership transfer \u2014 including one transferring a project TO this\nuser, which would hand them a project moments before their account goes.",
-        "operationId": "delete_user_api_v1_admin_users__user_id__delete",
+        "operationId": "delete_user",
         "security": [
           {
             "APIKeyCookie": []
@@ -976,15 +1118,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -996,7 +1143,7 @@
         ],
         "summary": "Export Users",
         "description": "The rows the administrator is looking at, as CSV.\n\nIds in, not filter parameters: search and sorting run in the browser over\nthe whole loaded set, so re-deriving them here would be a second\nimplementation of the same predicates, free to drift from the first. The\nserver formats, escapes and audits.\n\nRecent MFA, like every other consequential admin action \u2014 this is the one\nroute that puts the entire member register into a file that then leaves the\nmanaged device.",
-        "operationId": "export_users_api_v1_admin_users_export_post",
+        "operationId": "export_users",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1011,20 +1158,24 @@
           "200": {
             "description": "Successful Response",
             "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
+              "text/csv": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "string"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -1041,7 +1192,7 @@
         ],
         "summary": "List User Projects",
         "description": "What this account owns \u2014 what an administrator needs before choosing\nbetween transferring the projects out and deleting them with the account.",
-        "operationId": "list_user_projects_api_v1_admin_users__user_id__projects_get",
+        "operationId": "list_user_projects",
         "security": [
           {
             "APIKeyCookie": []
@@ -1069,20 +1220,22 @@
                   "items": {
                     "$ref": "#/components/schemas/OwnedProject"
                   },
-                  "title": "Response List User Projects Api V1 Admin Users  User Id  Projects Get"
+                  "title": "Response List User Projects"
                 }
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1094,7 +1247,7 @@
         ],
         "summary": "Get User Deletion",
         "description": "Follow an account deletion. Readable AFTER the user and their projects\nare gone \u2014 the operation outlives its target by design.",
-        "operationId": "get_user_deletion_api_v1_admin_user_deletions__operation_id__get",
+        "operationId": "get_user_deletion",
         "security": [
           {
             "APIKeyCookie": []
@@ -1122,15 +1275,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1142,7 +1297,7 @@
         ],
         "summary": "Resume User Deletion",
         "description": "Clear a terminal failure so the reconciler picks it up again.\n\nDeliberately explicit: a `terminal` error stopped retrying because\nsomething needs a human \u2014 a permanent EACCES does not fix itself, and\nretrying it forever hides it.",
-        "operationId": "resume_user_deletion_api_v1_admin_user_deletions__operation_id__resume_post",
+        "operationId": "resume_user_deletion",
         "security": [
           {
             "APIKeyCookie": []
@@ -1170,15 +1325,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1190,7 +1347,7 @@
         ],
         "summary": "Transfer Project",
         "description": "Move a project and its referenced uploads to another account.\n\nSynchronous by design: the operation is durable and resumable, so a client\nthat times out retries with the same ``Idempotency-Key`` header and picks\nup where this left off. A background job would need its own status surface\nto say the same thing.",
-        "operationId": "transfer_project_api_v1_admin_projects__project_id__transfer_post",
+        "operationId": "transfer_project",
         "security": [
           {
             "APIKeyCookie": []
@@ -1245,15 +1402,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1265,7 +1427,7 @@
         ],
         "summary": "List Access Requests",
         "description": "The queue, oldest first. Keyset-paged on ``(created_at, id)`` \u2014 an\noffset cursor would skip or repeat rows as the queue is worked through.",
-        "operationId": "list_access_requests_api_v1_admin_access_requests_get",
+        "operationId": "list_access_requests",
         "security": [
           {
             "APIKeyCookie": []
@@ -1333,15 +1495,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1353,7 +1517,7 @@
         ],
         "summary": "Convert Access Request",
         "description": "Turn a pending request into an invite, in ONE transaction.\n\nBoth rows live in ``auth.sqlite``, so this is genuinely atomic: there is no\nstate where the invite exists and the request still reads as pending, which\nwould show the address twice in the queue and invite a second invite.\n\nThe transition is a conditional UPDATE on ``status = 'pending'``, so two\nadministrators acting at once resolve by row count \u2014 the loser is told,\nrather than silently creating a duplicate invite.",
-        "operationId": "convert_access_request_api_v1_admin_access_requests__request_id__invite_post",
+        "operationId": "convert_access_request",
         "security": [
           {
             "APIKeyCookie": []
@@ -1381,15 +1545,26 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1401,7 +1576,7 @@
         ],
         "summary": "Update Access Request",
         "description": "Dismiss a request. PATCH rather than DELETE: the decision is the record.",
-        "operationId": "update_access_request_api_v1_admin_access_requests__request_id__patch",
+        "operationId": "update_access_request",
         "security": [
           {
             "APIKeyCookie": []
@@ -1439,15 +1614,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1459,7 +1636,7 @@
         ],
         "summary": "Get Project Workflow State",
         "description": "The project's active workflow, or its latest terminal workflow.\n\nReturning terminal state keeps the phase timeline useful after completion;\na reload must not erase the user's execution history from the Analysis UI.\n\nThis is the always-on summary poll: task *counts* per phase, no task rows\n\u2014 the per-run detail endpoint carries those for the opened inspector.",
-        "operationId": "get_project_workflow_state_api_v1_projects__project_id__workflow_state_get",
+        "operationId": "get_project_workflow_state",
         "security": [
           {
             "APIKeyCookie": []
@@ -1491,20 +1668,25 @@
                       "type": "null"
                     }
                   ],
-                  "title": "Response Get Project Workflow State Api V1 Projects  Project Id  Workflow State Get"
+                  "title": "Response Get Project Workflow State"
                 }
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1516,7 +1698,7 @@
         ],
         "summary": "Create Workflow Run",
         "description": "Plan and start a workflow.\n\n202, not 201: the workflow is durably planned when this returns, but the\nwork it describes has barely begun. A 201 would imply the thing the client\nasked for exists, and what exists is the intention to produce it.",
-        "operationId": "create_workflow_run_api_v1_projects__project_id__workflow_runs_post",
+        "operationId": "create_workflow_run",
         "security": [
           {
             "APIKeyCookie": []
@@ -1571,15 +1753,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1591,7 +1781,7 @@
         ],
         "summary": "Get Workflow Run",
         "description": "The durable state of one workflow, with full per-task detail.\n\nRead from the control plane, not from process memory, so a client that\nreconnects after a restart \u2014 or one that was never connected \u2014 sees the same\nanswer as one that watched the whole thing. Polled only while the task\ninspector is open, which is why the task rows ride here and not on the\nproject summary.",
-        "operationId": "get_workflow_run_api_v1_workflow_runs__workflow_run_id__get",
+        "operationId": "get_workflow_run",
         "security": [
           {
             "APIKeyCookie": []
@@ -1619,15 +1809,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1639,7 +1834,7 @@
         ],
         "summary": "Cancel Workflow Run",
         "description": "Request cancellation of the workflow's currently executing phase.",
-        "operationId": "cancel_workflow_run_api_v1_workflow_runs__workflow_run_id__cancel_post",
+        "operationId": "cancel_workflow_run",
         "security": [
           {
             "APIKeyCookie": []
@@ -1667,15 +1862,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1687,7 +1890,7 @@
         ],
         "summary": "Health",
         "description": "Liveness only \u2014 no DB, no shared threadpool.",
-        "operationId": "health_api_v1_health_get",
+        "operationId": "health",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1698,10 +1901,13 @@
                     "type": "string"
                   },
                   "type": "object",
-                  "title": "Response Health Api V1 Health Get"
+                  "title": "Response Health"
                 }
               }
             }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1713,7 +1919,7 @@
         ],
         "summary": "Ready",
         "description": "Readiness \u2014 one bounded admission + a minimal non-mutating query via the DB gate.\n\nReturns ``503`` (``code=not_ready``) when storage cannot accept work within the short\nadmission deadline, without starting a query or leaving a worker behind.",
-        "operationId": "ready_api_v1_ready_get",
+        "operationId": "ready",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1722,10 +1928,23 @@
                 "schema": {
                   "additionalProperties": true,
                   "type": "object",
-                  "title": "Response Ready Api V1 Ready Get"
+                  "title": "Response Ready"
                 }
               }
             }
+          },
+          "503": {
+            "description": "Storage cannot accept work within the probe's deadline (status not_ready). A readiness report, not a problem: a load balancer reads it as one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1737,7 +1956,7 @@
         ],
         "summary": "Get Admission State",
         "description": "Read-only. The deploy script polls this until ``shared_lease_count``\nand ``executing`` reach zero before switching the release symlink.\n\nWhy an endpoint and not a CLI: both counts live in this process's\nmemory, and a separate process cannot read them. This is also why the barrier\nassumes a single-worker Uvicorn \u2014 which the architecture already requires,\nthe API being the sole writer of the global database.\n\nDeliberately not gated by the DB gate: it touches no database, and it must\nkeep answering precisely when the database is busy or wedged.\n\n**And deliberately not gated by auth either**, which is why it sits on its\nown router rather than the admin-gated one beside it. `switch.sh` runs on\nthe box with no session and no credential, so under\n``GHSCI_AUTH__MODE=enforced`` this route answered 401, `curl -f` failed, and\nthe drain treated a perfectly healthy API as *unreachable*: it skipped the\nlease count AND the `blocked` assertion that proves the API can see the\nadmission marker, then stopped services on the worker-process signal alone.\nSilently \u2014 the log said \"API is not answering\". Every deploy after the\nhpc4ai cutover ran with the barrier half-off.\n\nThe alternative, minting a deploy credential, buys nothing here: the\nresponse carries no user or project data \u2014 a boolean, a count, and this\ndeployment's own marker path \u2014 which is the same class of operational\nsignal ``/health`` already serves unauthenticated. Loopback-only would be\nthe tighter rule but cannot be expressed reliably: nginx proxies every real\nrequest from 127.0.0.1 too, so the API cannot tell the deploy script from\nthe internet without trusting a forwarded header.",
-        "operationId": "get_admission_state_api_v1_system_admission_get",
+        "operationId": "get_admission_state",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1748,6 +1967,9 @@
                 }
               }
             }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1759,7 +1981,7 @@
         ],
         "summary": "List Templates",
         "description": "PUBLIC. The catalog, computed from code \u2014 never read from a database.\n\nThat is why an existing member sees a new template on the next page load\nwith no seeding step, and why no row can squat a codename.",
-        "operationId": "list_templates_api_v1_templates_get",
+        "operationId": "list_templates",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1770,13 +1992,16 @@
                     "$ref": "#/components/schemas/TemplateSummary"
                   },
                   "type": "array",
-                  "title": "Response List Templates Api V1 Templates Get"
+                  "title": "Response List Templates"
                 }
               }
             }
           },
           "304": {
             "description": "Catalog unchanged since the client's ETag"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1788,7 +2013,7 @@
         ],
         "summary": "Get Template Detail",
         "description": "PUBLIC. Inspecting a template creates nothing and computes nothing.",
-        "operationId": "get_template_detail_api_v1_templates__template_id__get",
+        "operationId": "get_template_detail",
         "parameters": [
           {
             "name": "template_id",
@@ -1814,15 +2039,14 @@
           "304": {
             "description": "Template unchanged since the client's ETag"
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1834,7 +2058,7 @@
         ],
         "summary": "Get Template Preview",
         "description": "PUBLIC. The checked-in preview image.\n\nGenerated at build time and served verbatim \u2014 nothing is rendered on\nrequest, because anonymous computation is forbidden. Immutable for a given\ntemplate version, so it carries a strong ETag and a long cache lifetime;\nthe manifest's config hash is what a regeneration changes.",
-        "operationId": "get_template_preview_api_v1_templates__template_id__preview_svg_get",
+        "operationId": "get_template_preview",
         "parameters": [
           {
             "name": "template_id",
@@ -1850,20 +2074,21 @@
           "200": {
             "description": "Successful Response",
             "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
+              "image/svg+xml": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "string"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1875,7 +2100,7 @@
         ],
         "summary": "Instantiate Template",
         "description": "AUTHENTICATED. Create a private project from a template.\n\nStarts no workflow: the user confirms instantiation, opens the project they\nnow own, and confirms again to run it.",
-        "operationId": "instantiate_template_api_v1_templates__template_id__instantiate_post",
+        "operationId": "instantiate_template",
         "security": [
           {
             "APIKeyCookie": []
@@ -1929,15 +2154,26 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -1949,7 +2185,7 @@
         ],
         "summary": "List Projects",
         "description": "The caller's projects, newest-first \u2014 powers the web project selector.\n\nIn enforced mode the query is owner-scoped in storage (\u00a75.1), so another\nuser's projects never reach this handler. In ``disabled`` mode there is\nno identity and the legacy full list is returned.",
-        "operationId": "list_projects_api_v1_projects_get",
+        "operationId": "list_projects",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1960,10 +2196,19 @@
                     "$ref": "#/components/schemas/ProjectSummary"
                   },
                   "type": "array",
-                  "title": "Response List Projects Api V1 Projects Get"
+                  "title": "Response List Projects"
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -1980,7 +2225,7 @@
         ],
         "summary": "Save Draft",
         "description": "Persist the project's work-in-progress draft config.\n\nUnlike apply (a complete, validated ``ProjectConfig``), this accepts\na **partial** config object and stores it verbatim. Only ``name`` /\n``codename`` are required (for the ``projects`` identity row); every\nother section is optional. Completeness is validated only at apply.\n\nUpdate-only by default: an unknown ``project_id`` is ``404``. Pass\n``create_if_absent=true`` to create, which is the one call the client\nmakes when the user actually asks for a new project. This used to\nupsert unconditionally, so any writer could conjure a project from any\nid \u2014 a save against a deleted project brought it back under the blank\ndefault name, which is what a stale resume pointer and a tab left open\nacross a delete both did.\n\nA **query parameter**, deliberately not a body field: ``DraftBody`` is\n``extra=\"allow\"`` and the whole body is stored verbatim as the draft\nconfig, so a flag in the body would be persisted as project config.\n\nThis is the one project route the ownership guard cannot ride (\u00a75.1): the\ncreate path must NOT 404 an absent project. Ownership is enforced in-body\ninstead \u2014 an existing project owned by someone else is 404 (fail-closed),\nand a create stamps the authenticated owner on INSERT.\n\nNot quite verbatim: a pasted timetable link is stored without its query\nstring, which may hold its key. The query is sealed in the project's store\nfirst (``GtfsLinkKeys.keep``), and the keys of links the draft no longer\nhas are dropped once it is saved. Without a ring to seal it with, a new\nlink with a query string is refused (``gtfs_link_key_unkept``).",
-        "operationId": "save_draft_api_v1_projects__project_id__draft_put",
+        "operationId": "save_draft",
         "security": [
           {
             "APIKeyCookie": []
@@ -2029,15 +2274,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       },
@@ -2047,7 +2297,7 @@
         ],
         "summary": "Get Draft",
         "description": "The project's current draft config. 404s distinguish an unknown\nproject (``not_found``) from a project that has no draft yet\n(``no_draft``); the web store hydrates from defaults on either.\n\nYAML rendering is served by the stateless ``POST /api/v1/config/annotate``\n(which renders the *current* client config, not the persisted draft).",
-        "operationId": "get_draft_api_v1_projects__project_id__draft_get",
+        "operationId": "get_draft",
         "security": [
           {
             "APIKeyCookie": []
@@ -2073,20 +2323,25 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": true,
-                  "title": "Response Get Draft Api V1 Projects  Project Id  Draft Get"
+                  "title": "Response Get Draft"
                 }
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2098,7 +2353,7 @@
         ],
         "summary": "Delete Project",
         "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible, and once\nstarted, uncancellable.**\n\n``202`` with an operation to follow, ``404`` if the project is unknown,\n``409`` if a workflow is running or another process owns the project's\ndatabase. Both refusals are answered *before* a ledger row exists, so the\ninteractive caller still gets its interactive answer.\n\n202 rather than 204 for the same reason account deletion is: the work spans\nDuckDB, the filesystem and the control plane, it is recorded in a durable\nledger, and it survives a restart. A 204 claimed the whole thing had\nfinished when the caller's connection happened to outlive it \u2014 and gave a\ndeletion that *did* stop half-way no surface at all to see or resume from.\n``GET /api/v1/project-deletions/{operation_id}`` is that surface.\n\n``403`` for the SERVER-SEEDED built-in example \u2014 the unowned row the startup\nreconcile maintains. The guard keys on ownership, not on the codename alone:\na project instantiated from a template, and a user's own copy of an example,\nare ordinary owned projects and must be as deletable as any other. Only the\nrow the server seeds and then has to defend from its own users is refused,\nand a fresh startup would re-seed it regardless.\n\nThe guard lives HERE, not in ``backend.delete_project`` \u2014 the reconcile's own\nreset path calls the backend directly and MUST still be able to remove it.",
-        "operationId": "delete_project_api_v1_projects__project_id__delete",
+        "operationId": "delete_project",
         "security": [
           {
             "APIKeyCookie": []
@@ -2127,15 +2382,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2147,7 +2410,7 @@
         ],
         "summary": "Reset Project",
         "description": "Reset a project's DATA but KEEP its config \u2014 wipes features/observations/\nindicator results + derived artifacts and the project's runs/tasks, leaving\nthe project identity, draft, and config snapshots so a re-apply rebuilds it\nfrom scratch. The data-only counterpart to ``DELETE /{id}``.\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database. The backend\norchestrates the cross-tier + filesystem wipe.",
-        "operationId": "reset_project_api_v1_projects__project_id__reset_post",
+        "operationId": "reset_project",
         "security": [
           {
             "APIKeyCookie": []
@@ -2169,15 +2432,23 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2189,7 +2460,7 @@
         ],
         "summary": "Audit Project Curated Integrity",
         "description": "Audit current curated dependent rows for one project.\n\nThis is the production diagnostic for stale canonical attachments: current\nobservations on retired features, current relationships with retired\nendpoints, and choropleth layers whose current features lack current values.",
-        "operationId": "audit_project_curated_integrity_api_v1_projects__project_id__curated_integrity_get",
+        "operationId": "audit_project_curated_integrity",
         "security": [
           {
             "APIKeyCookie": []
@@ -2218,15 +2489,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2238,7 +2514,7 @@
         ],
         "summary": "Repair Project Curated Integrity",
         "description": "Retire invalid current dependent rows and invalidate layer cache.\n\nThe repair is intentionally conservative: it does not guess-remap values.\nAffected projects should be re-applied afterwards so loaders re-emit\nauthoritative observations against current feature row IDs.",
-        "operationId": "repair_project_curated_integrity_api_v1_projects__project_id__curated_integrity_repair_post",
+        "operationId": "repair_project_curated_integrity",
         "security": [
           {
             "APIKeyCookie": []
@@ -2267,15 +2543,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2286,7 +2570,7 @@
           "projects"
         ],
         "summary": "List Snapshots",
-        "operationId": "list_snapshots_api_v1_projects__project_id__snapshots_get",
+        "operationId": "list_snapshots",
         "security": [
           {
             "APIKeyCookie": []
@@ -2343,15 +2627,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2362,7 +2651,7 @@
           "projects"
         ],
         "summary": "Get Snapshot",
-        "operationId": "get_snapshot_api_v1_projects__project_id__snapshots__snapshot_id__get",
+        "operationId": "get_snapshot",
         "security": [
           {
             "APIKeyCookie": []
@@ -2395,19 +2684,31 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "object"
+                }
+              },
+              "application/yaml": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2419,7 +2720,7 @@
         ],
         "summary": "Get Project Deletion",
         "description": "Follow a project deletion. Readable AFTER the project is gone \u2014 that is\nthe whole reason the ledger exists.",
-        "operationId": "get_project_deletion_api_v1_project_deletions__operation_id__get",
+        "operationId": "get_project_deletion",
         "security": [
           {
             "APIKeyCookie": []
@@ -2447,15 +2748,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2467,7 +2770,7 @@
         ],
         "summary": "Resume Project Deletion",
         "description": "Clear a terminal failure so the reconciler picks it up again.\n\nDeliberately explicit: a `terminal` error stopped retrying because\nsomething needs a human \u2014 a permanent EACCES does not fix itself, and\nretrying it forever hides it. Replaying from the first stage is safe\nbecause every deletion primitive treats an absent target as success.",
-        "operationId": "resume_project_deletion_api_v1_project_deletions__operation_id__resume_post",
+        "operationId": "resume_project_deletion",
         "security": [
           {
             "APIKeyCookie": []
@@ -2495,15 +2798,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2514,7 +2822,7 @@
           "regions"
         ],
         "summary": "Preview",
-        "operationId": "preview_api_v1_regions_preview_post",
+        "operationId": "preview",
         "security": [
           {
             "APIKeyCookie": []
@@ -2561,15 +2869,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2581,7 +2894,7 @@
         ],
         "summary": "Search Place Candidates",
         "description": "Ranked areal candidates for a place query \u2014 the picker's read.\n\nSeparate from ``/place/resolve`` because this one is called per keystroke:\nit must not resolve full geometry, and a no-match is a 200 with an empty\nlist rather than an error.",
-        "operationId": "search_place_candidates_api_v1_regions_place_search_post",
+        "operationId": "search_place_candidates",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2603,15 +2916,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -2627,7 +2945,7 @@
           "regions"
         ],
         "summary": "Resolve Place Region",
-        "operationId": "resolve_place_region_api_v1_regions_place_resolve_post",
+        "operationId": "resolve_place_region",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2649,15 +2967,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -2673,7 +2996,7 @@
           "regions"
         ],
         "summary": "Get Current Region",
-        "operationId": "get_current_region_api_v1_projects__project_id__region_get",
+        "operationId": "get_current_region",
         "security": [
           {
             "APIKeyCookie": []
@@ -2712,15 +3035,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2732,7 +3063,7 @@
         ],
         "summary": "List Run Incidents",
         "description": "Newest first. Does **not** touch the ``runs`` table \u2014 see the module\ndocstring; a reset removes the run and keeps the incidents.",
-        "operationId": "list_run_incidents_api_v1_runs__run_id__incidents_get",
+        "operationId": "list_run_incidents",
         "security": [
           {
             "APIKeyCookie": []
@@ -2760,15 +3091,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2780,7 +3116,7 @@
         ],
         "summary": "Get Run Diagnostics",
         "description": "The failure view for one run: root cause plus per-failed-step detail.\n\nDual-read by id. A workflow phase's incidents and task rows live in the\nSQLite control plane (recorded against the phase run id); the legacy\nledger's live in DuckDB. The id says which \u2014 a phase run never has a\nDuckDB run row \u2014 so one endpoint serves both and ``RunFailure`` keeps\nexplaining failures across the cutover. Degrades rather than 404s when\nneither knows the id: the incidents are the durable part.",
-        "operationId": "get_run_diagnostics_api_v1_runs__run_id__diagnostics_get",
+        "operationId": "get_run_diagnostics",
         "security": [
           {
             "APIKeyCookie": []
@@ -2808,15 +3144,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2828,7 +3169,7 @@
         ],
         "summary": "List Project Incidents",
         "description": "Newest first, keyset-paged.\n\nKeyset rather than OFFSET because incidents arrive while a user is reading:\nan OFFSET page silently shifts under a new row, showing one incident twice\nand hiding another. The cursor compares the whole\n``(occurred_at, created_at, id)`` tuple, matching ``ORDER BY`` exactly.\n\nDecode failures propagate as ``InvalidCursorError`` /\n``UnsupportedCursorVersionError``, which the central handlers in\n``ghsci.api.errors`` render as ``invalid_cursor`` /\n``cursor_version_unsupported``.",
-        "operationId": "list_project_incidents_api_v1_projects__project_id__incidents_get",
+        "operationId": "list_project_incidents",
         "security": [
           {
             "APIKeyCookie": []
@@ -2885,15 +3226,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2904,7 +3250,7 @@
           "incidents"
         ],
         "summary": "Get Incident",
-        "operationId": "get_incident_api_v1_incidents__incident_id__get",
+        "operationId": "get_incident",
         "security": [
           {
             "APIKeyCookie": []
@@ -2932,15 +3278,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -2951,7 +3302,7 @@
           "catalog"
         ],
         "summary": "List Presets",
-        "operationId": "list_presets_api_v1_catalog_presets_get",
+        "operationId": "list_presets",
         "security": [
           {
             "APIKeyCookie": []
@@ -2984,15 +3335,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3003,7 +3356,7 @@
           "catalog"
         ],
         "summary": "List Loaders",
-        "operationId": "list_loaders_api_v1_catalog_loaders_get",
+        "operationId": "list_loaders",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3012,6 +3365,15 @@
                 "schema": {}
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -3028,7 +3390,7 @@
         ],
         "summary": "Get Enums",
         "description": "Country names in the request's language, from CLDR.",
-        "operationId": "get_enums_api_v1_catalog_enums_get",
+        "operationId": "get_enums",
         "security": [
           {
             "APIKeyCookie": []
@@ -3063,15 +3425,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3083,7 +3447,7 @@
         ],
         "summary": "List Languages",
         "description": "The languages a user can choose for the app, base language first: the\nstable and beta ones, plus the preview ones this deployment lists\n(``i18n.preview_languages``). See ``ghsci.i18n.languages``.",
-        "operationId": "list_languages_api_v1_catalog_languages_get",
+        "operationId": "list_languages",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3094,6 +3458,15 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -3110,7 +3483,7 @@
         ],
         "summary": "List Grids",
         "description": "The registered canonical lattices (the ``aggregation`` resolution ladder).\n\nThe grid registry is the single source of truth \u2014 the UI's resolution\nselector renders from this instead of hardcoding grains. Registry entries\nare append-only and change only on app release, so the catalog cache\nposture applies. Ordered fine\u2192coarse so clients render in array order.",
-        "operationId": "list_grids_api_v1_catalog_grids_get",
+        "operationId": "list_grids",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3119,6 +3492,15 @@
                 "schema": {}
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -3135,7 +3517,7 @@
         ],
         "summary": "List Metrics",
         "description": "The **portal metric catalog** \u2014 one entry per conceptual indicator, carrying\nthe copy a reader needs (label, one-line summary, unit phrase, topic) and the\ngrains it is published at.\n\nDeliberately narrower than the registry. Each entry is a metric *family* reduced\nto the grains the portal exposes: ``grid_cell`` paints the choropleth,\n``region`` is the city figure. ``sample_point`` is a compute intermediate and is\nabsent, as are the families that exist only at that grain \u2014 the distance\nproducers. Every indicator still runs; this is what the portal *indexes*, not\nwhat the pipeline computes.\n\nOrdered by topic then label, so a client renders in array order and owns no\nranking table of its own. Copy and order follow the request's language.",
-        "operationId": "list_metrics_api_v1_catalog_metrics_get",
+        "operationId": "list_metrics",
         "security": [
           {
             "APIKeyCookie": []
@@ -3172,15 +3554,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3192,7 +3576,7 @@
         ],
         "summary": "Validate Config",
         "description": "Stateless validation. JSON or YAML in, JSON or YAML out per ``Accept``.",
-        "operationId": "validate_config_api_v1_config_validate_post",
+        "operationId": "validate_config",
         "requestBody": {
           "content": {
             "application/json": {
@@ -3215,9 +3599,31 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "application/yaml": {
+                "schema": {
+                  "type": "string"
+                }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -3234,7 +3640,7 @@
         ],
         "summary": "Annotate Config",
         "description": "Render a (possibly partial) config to readable, commented YAML \u2014 the\n\"edit / download config as YAML\" surface. Stateless and permissive (no\ncompleteness validation; the draft is partial). Comments come from the single\n``CONFIG_YAML_COMMENTS`` catalog, with a blank line before each section.\n\nA pasted link is rendered without its query string (its key) when the server\nkeeps link keys apart: the page may still hold the link as pasted, and its\nkey is the project's, kept by the save. Without a ring, a link saved with its\nkey before is the one copy of it, so the YAML edited here keeps it.",
-        "operationId": "annotate_config_api_v1_config_annotate_post",
+        "operationId": "annotate_config",
         "requestBody": {
           "content": {
             "application/json": {
@@ -3250,10 +3656,27 @@
           "200": {
             "description": "Successful Response",
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/yaml": {
+                "schema": {
+                  "type": "string"
+                }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -3270,7 +3693,7 @@
         ],
         "summary": "Config Schema",
         "description": "The generated JSON Schema (2020-12) for ``ProjectConfig`` \u2014 the single UI\ncontract for the YAML editor (validation/autocomplete) and the schema-driven\nforms, whose field titles and descriptions arrive in the reader's language.\nGenerated from the typed model, never hand-authored\n(per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.",
-        "operationId": "config_schema_api_v1_config_schema_get",
+        "operationId": "config_schema",
         "security": [
           {
             "APIKeyCookie": []
@@ -3305,15 +3728,17 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3325,7 +3750,7 @@
         ],
         "summary": "Gtfs Candidates",
         "description": "Catalogue feeds for the study area, ranked; no feed is downloaded.",
-        "operationId": "gtfs_candidates_api_v1_projects__project_id__gtfs_candidates_get",
+        "operationId": "gtfs_candidates",
         "security": [
           {
             "APIKeyCookie": []
@@ -3371,15 +3796,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3391,7 +3824,7 @@
         ],
         "summary": "Gtfs Feed Check",
         "description": "One feed's facts for the study area, read with range requests.",
-        "operationId": "gtfs_feed_check_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__get",
+        "operationId": "gtfs_feed_check",
         "security": [
           {
             "APIKeyCookie": []
@@ -3430,15 +3863,29 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
           "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3450,7 +3897,7 @@
         ],
         "summary": "Gtfs Feed Datasets",
         "description": "A catalogue feed's earlier copies, newest first, for a study of an earlier\nyear (needs the deployment's Mobility Database token).",
-        "operationId": "gtfs_feed_datasets_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__datasets_get",
+        "operationId": "gtfs_feed_datasets",
         "security": [
           {
             "APIKeyCookie": []
@@ -3489,15 +3936,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3509,7 +3964,7 @@
         ],
         "summary": "Gtfs Days",
         "description": "The hours and the days the draft's timetables are measured in, picked from\ntheir calendars as the loader picks them (a fetched feed is read with range\nrequests, ``stop_times`` never).",
-        "operationId": "gtfs_days_api_v1_projects__project_id__gtfs_days_get",
+        "operationId": "gtfs_days",
         "security": [
           {
             "APIKeyCookie": []
@@ -3538,15 +3993,29 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
           "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3558,7 +4027,7 @@
         ],
         "summary": "Start Gtfs Download",
         "description": "Download a catalogue feed, or a pasted link, and check it in the background;\npoll the id. Starting the same feed again returns the same id.",
-        "operationId": "start_gtfs_download_api_v1_projects__project_id__gtfs_downloads_post",
+        "operationId": "start_gtfs_download",
         "security": [
           {
             "APIKeyCookie": []
@@ -3597,15 +4066,32 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
           "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3617,7 +4103,7 @@
         ],
         "summary": "Gtfs Download",
         "description": "Where a download stands; ``feed`` once it is checked.",
-        "operationId": "gtfs_download_api_v1_projects__project_id__gtfs_downloads__download_id__get",
+        "operationId": "gtfs_download",
         "security": [
           {
             "APIKeyCookie": []
@@ -3656,15 +4142,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3676,7 +4167,7 @@
         ],
         "summary": "List Profiles",
         "description": "The accepted file types + size caps per upload kind \u2014 the read-only\nsingle source the web file-upload component configures itself from.",
-        "operationId": "list_profiles_api_v1_uploads_profiles_get",
+        "operationId": "list_profiles",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3687,10 +4178,19 @@
                     "$ref": "#/components/schemas/UploadProfileInfo"
                   },
                   "type": "object",
-                  "title": "Response List Profiles Api V1 Uploads Profiles Get"
+                  "title": "Response List Profiles"
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -3706,7 +4206,7 @@
           "uploads"
         ],
         "summary": "Upload",
-        "operationId": "upload_api_v1_uploads_post",
+        "operationId": "upload",
         "security": [
           {
             "APIKeyCookie": []
@@ -3736,15 +4236,29 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "507": {
+            "$ref": "#/components/responses/InsufficientStorage"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "requestBody": {
@@ -3777,7 +4291,7 @@
         ],
         "summary": "List Indicators",
         "description": "The project's indicator catalog joined with computed status.\n\nThe catalog is the in-process indicator registry, so the list is ALWAYS\nreadable \u2014 including while an indicator run holds the project DB. ``computed``\nreflects a current succeeded result_set under the last ingest's travel mode;\nthat status is read from the (per-project) DB only when no run is in flight.\nDuring a run the DB is locked, so ``computed`` reads ``false`` and the run's\nlive task progress conveys status instead \u2014 the listing never 409s (reading\nthe catalog must not depend on the compute being idle).",
-        "operationId": "list_indicators_api_v1_projects__project_id__indicators_get",
+        "operationId": "list_indicators",
         "security": [
           {
             "APIKeyCookie": []
@@ -3806,15 +4320,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3826,7 +4345,7 @@
         ],
         "summary": "Get City Summary",
         "description": "The city's whole-city figures: every published region result at the\nanalysis region, with the 25-city reference the report draws it against\n(see ``ghsci.api.city_summary``). Empty before the first indicator run.\n\n- 404 ``not_found`` for an unknown project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
-        "operationId": "get_city_summary_api_v1_projects__project_id__city_summary_get",
+        "operationId": "get_city_summary",
         "security": [
           {
             "APIKeyCookie": []
@@ -3855,15 +4374,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3875,7 +4399,7 @@
         ],
         "summary": "Get City Card",
         "description": "The city's shareable card (``ghsci.reports.card``): the city summary's\nheadline figures and the study area's outline, as PNG or PDF.\n\n- 404 ``not_found`` for an unknown project, or one with no whole-city\n  results yet.\n- 409 ``pipeline_running`` while a run holds the project DB.",
-        "operationId": "get_city_card_api_v1_projects__project_id__city_card_get",
+        "operationId": "get_city_card",
         "security": [
           {
             "APIKeyCookie": []
@@ -3911,19 +4435,34 @@
           "200": {
             "description": "Successful Response",
             "content": {
-              "image/png": {},
-              "application/pdf": {}
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
+              "image/png": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3935,7 +4474,7 @@
         ],
         "summary": "Delete Indicator Results",
         "description": "Delete ALL computed indicator results for one project, keeping its\ningested features/observations and config. Lets you recompute indicators\nwithout a full re-ingest (Settings \u2192 Maintenance).\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running. No-op (still ``204``) when the project has no results.",
-        "operationId": "delete_indicator_results_api_v1_projects__project_id__indicator_results_delete",
+        "operationId": "delete_indicator_results",
         "security": [
           {
             "APIKeyCookie": []
@@ -3957,15 +4496,23 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -3977,7 +4524,7 @@
         ],
         "summary": "Get Indicator Result Values",
         "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.\n\n``format=summary`` returns a bounded 101-quantile distribution for a metric\nalready carried by vector tiles. ``minimum`` applies the same inclusive\ndisplay floor before summarising; it is rejected for the other formats.",
-        "operationId": "get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get",
+        "operationId": "get_indicator_result_values",
         "security": [
           {
             "APIKeyCookie": []
@@ -4059,20 +4606,31 @@
                       "$ref": "#/components/schemas/IndicatorValueSummaryResponse"
                     }
                   ],
-                  "title": "Response Get Indicator Result Values Api V1 Projects  Project Id  Indicator Results  Result Set Id  Values Get"
+                  "title": "Response Get Indicator Result Values"
                 }
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
           "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4084,7 +4642,7 @@
         ],
         "summary": "Export Indicator Result",
         "description": "Download one computed result_set as CSV (``feature_id,value`` plus the\n``methodology`` it was computed under and the SHA-256 of that methodology's\nrules) or GeoJSON (the values joined onto each feature's geometry, and a\ntop-level ``result_set`` member naming the methodology and the software).\nTwo results under one methodology label but different rules have different\n``methodology_sha256``, so the export alone tells them apart.\n\nEach carries the data's credits (``catalog.attribution``) the way its format\nallows: GeoJSON in a top-level ``attribution`` member, CSV, which has no\nplace for them, in a ``Link`` header naming each licence and the project's\ncredits as its ``describedby``.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist.\n- 409 ``pipeline_running`` while a run holds the project DB.\n\nGeoJSON geometry comes from ``list_current_features_geojson`` for the\nindicator's result grain, which already reprojects ``sample_point`` from the\nnetwork metric CRS to EPSG:4326 \u2014 so the export is canonical lon/lat.",
-        "operationId": "export_indicator_result_api_v1_projects__project_id__indicator_results__result_set_id__export_get",
+        "operationId": "export_indicator_result",
         "security": [
           {
             "APIKeyCookie": []
@@ -4130,20 +4688,35 @@
           "200": {
             "description": "Successful Response",
             "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
+              "text/csv": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "string"
+                }
+              },
+              "application/geo+json": {
+                "schema": {
+                  "type": "object"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4155,7 +4728,7 @@
         ],
         "summary": "List Assets",
         "description": "The project's file-asset inventory, newest-first; ``zone`` filters to\none medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
-        "operationId": "list_assets_api_v1_projects__project_id__assets_get",
+        "operationId": "list_assets",
         "security": [
           {
             "APIKeyCookie": []
@@ -4207,15 +4780,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4227,7 +4808,7 @@
         ],
         "summary": "Get Attribution",
         "description": "The credits of the data the project's published figures were computed\nfrom, as each source's licence asks. 409 ``pipeline_running`` while a run\nholds the project DB.",
-        "operationId": "get_attribution_api_v1_projects__project_id__attribution_get",
+        "operationId": "get_attribution",
         "security": [
           {
             "APIKeyCookie": []
@@ -4256,15 +4837,23 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4275,7 +4864,7 @@
           "analysis"
         ],
         "summary": "Get Analysis State",
-        "operationId": "get_analysis_state_api_v1_projects__project_id__analysis_state_get",
+        "operationId": "get_analysis_state",
         "security": [
           {
             "APIKeyCookie": []
@@ -4304,15 +4893,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4323,7 +4917,7 @@
           "layers"
         ],
         "summary": "Get Layers Manifest",
-        "operationId": "get_layers_manifest_api_v1_projects__project_id__layers_get",
+        "operationId": "get_layers_manifest",
         "security": [
           {
             "APIKeyCookie": []
@@ -4387,15 +4981,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4406,7 +5005,7 @@
           "layers"
         ],
         "summary": "Get Layer Geojson",
-        "operationId": "get_layer_geojson_api_v1_projects__project_id__layers__type_slug__geojson_get",
+        "operationId": "get_layer_geojson",
         "security": [
           {
             "APIKeyCookie": []
@@ -4493,15 +5092,26 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/Gone"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4513,7 +5123,7 @@
         ],
         "summary": "Export Layer",
         "description": "Download one input layer whole, as GeoJSON: every current feature, with the\nattribute the map colours it by (population on the grid). The ``/geojson``\nfeed above is capped for drawing; this is the file a user takes away, so it\ncarries the data's credits (``catalog.attribution``) in a top-level\n``attribution`` member.\n\n- 404 ``not_found`` for an unknown layer or project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
-        "operationId": "export_layer_api_v1_projects__project_id__layers__type_slug__export_get",
+        "operationId": "export_layer",
         "security": [
           {
             "APIKeyCookie": []
@@ -4544,20 +5154,30 @@
           "200": {
             "description": "Successful Response",
             "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
+              "application/geo+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "object"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4569,7 +5189,7 @@
         ],
         "summary": "Get Layer Pmtiles",
         "description": "Serve one immutable PMTiles archive with HTTP range support.\n\nA SUPERSEDED generation is served here deliberately, unlike on the dynamic\nroute: the archive is a frozen artifact that already IS the bytes of the\ngeneration its path names, so a retained old archive can honour its own\nimmutable URL. Retention is the file's existence \u2014 no archive, no answer.\n\n``r`` names the revision of a BAKED archive. Results recomputed under the\nsame generation publish a new revision, never new bytes under an old URL; the\nprevious revision stays for a client still holding the old manifest.",
-        "operationId": "get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get",
+        "operationId": "get_layer_pmtiles",
         "security": [
           {
             "APIKeyCookie": []
@@ -4627,20 +5247,39 @@
           "200": {
             "description": "Successful Response",
             "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
+              "application/vnd.pmtiles": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
+          },
+          "206": {
+            "description": "The byte range a Range header asked for",
+            "content": {
+              "application/vnd.pmtiles": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4651,7 +5290,7 @@
           "layers"
         ],
         "summary": "Get Layer Tile",
-        "operationId": "get_layer_tile_api_v1_projects__project_id__tiles__type_slug___z___x___y__mvt_get",
+        "operationId": "get_layer_tile",
         "security": [
           {
             "APIKeyCookie": []
@@ -4766,20 +5405,40 @@
           "200": {
             "description": "Successful Response",
             "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
+              "application/vnd.mapbox-vector-tile": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
+          },
+          "204": {
+            "description": "No feature of the layer falls in this tile"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/Gone"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4791,7 +5450,7 @@
         ],
         "summary": "Get Workspace Manifest",
         "description": "Return the project's artifact and action capabilities in one stable read.",
-        "operationId": "get_workspace_manifest_api_v1_projects__project_id__workspace_get",
+        "operationId": "get_workspace_manifest",
         "security": [
           {
             "APIKeyCookie": []
@@ -4820,15 +5479,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4840,7 +5504,7 @@
         ],
         "summary": "Download Report",
         "description": "One rendered report, as its PDF: an attachment to save, or with\n``view=true`` shown inline in the browser's own PDF viewer.\n\n- 404 ``not_found`` for an unknown project, a report that is not this\n  project's or did not finish, or one whose file was pruned.\n- 409 ``pipeline_running`` while a run holds the project DB.",
-        "operationId": "download_report_api_v1_projects__project_id__reports__report_run_id__get",
+        "operationId": "download_report",
         "security": [
           {
             "APIKeyCookie": []
@@ -4880,17 +5544,41 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
+            "description": "Successful Response",
             "content": {
-              "application/json": {
+              "application/pdf": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
+          },
+          "206": {
+            "description": "The byte range a Range header asked for",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -4902,7 +5590,7 @@
         ],
         "summary": "Get Worker Capacity",
         "description": "Admin-only, DB-independent worker budgets and live consumption.\n\nThis is deliberately local and dependency-free: it remains useful during a\ndatabase incident and can feed either the built-in UI or ordinary polling.",
-        "operationId": "get_worker_capacity_api_v1_system_capacity_get",
+        "operationId": "get_worker_capacity",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -4913,6 +5601,15 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -4929,7 +5626,7 @@
         ],
         "summary": "Get Storage Usage",
         "description": "Disk footprint per category (downloads, artifacts, project DBs, global\nDB, scratch, uploads). Read-only; powers the Maintenance overview.\n\nPure filesystem walk (no DuckDB, so no ``_GLOBAL_LOCK``) \u2014 stays a sync\n``def`` in Starlette's threadpool; tracked under the separate non-DB\nblocking-I/O audit, not the DB gate.",
-        "operationId": "get_storage_usage_api_v1_system_storage_get",
+        "operationId": "get_storage_usage",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -4940,6 +5637,15 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -4956,10 +5662,22 @@
         ],
         "summary": "Clear Download Cache",
         "description": "Clear the cross-project Tier-1 download cache (OSM extracts, population\nrasters, GTFS, geocoding). Forces a fresh re-download on the next apply.\n``204`` on success, ``409`` if any workflow is live. Irreversible.",
-        "operationId": "clear_download_cache_api_v1_system_cache_delete",
+        "operationId": "clear_download_cache",
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -4976,10 +5694,22 @@
         ],
         "summary": "Clear Scratch",
         "description": "Clear temporary/scratch files (orphaned run staging + worker logs). No\ncanonical data lost. ``204`` on success, ``409`` if any workflow is live.",
-        "operationId": "clear_scratch_api_v1_system_scratch_delete",
+        "operationId": "clear_scratch",
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -4996,10 +5726,22 @@
         ],
         "summary": "Clear All Indicator Results",
         "description": "Delete ALL indicator results across every project (features + config kept).\nLets you recompute indicators system-wide without re-ingesting. ``204`` on\nsuccess, ``409`` if any workflow is live.",
-        "operationId": "clear_all_indicator_results_api_v1_system_indicator_results_delete",
+        "operationId": "clear_all_indicator_results",
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -5016,7 +5758,7 @@
         ],
         "summary": "Reclaim Project Space",
         "description": "Reclaim one project's disk: retention-prune result history (published\ngeneration members + the newest set per key + running sets survive),\ndelete stale tile generations, and \u2014 unless ``dry_run`` \u2014 compact the\ndatabase file. The dry run (the default) returns identical counts while\ntouching nothing. ``409`` while any workflow is live.",
-        "operationId": "reclaim_project_space_api_v1_system_projects__project_id__reclaim_post",
+        "operationId": "reclaim_project_space",
         "security": [
           {
             "APIKeyCookie": []
@@ -5065,15 +5807,20 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         }
       }
@@ -5085,7 +5832,7 @@
         ],
         "summary": "Factory Reset",
         "description": "**Online factory reset** \u2014 logically reset the running deployment to first-run\nstate: purge all global rows (schema + the global DB *file* retained), strictly\nclear the managed filesystem roots (downloads, scratch, staging, artifacts, project\nDBs, uploads, lineage). Physical deletion of the global DB file is the separate\noffline command.\n\nNothing is re-seeded here. The purge takes the built-in example fixture and every\naccount's copy of it with the other rows; the fixture returns at the next startup's\nreconcile, and no account gets a new copy (one is made only when an account is\ncreated). Templates are packaged code, so the catalog is unaffected.\n\n``204`` on success; ``409`` if any workflow is live; ``409``\n``maintenance_unsafe_configuration`` if a target fails path validation (no state\nchanged); ``500`` ``maintenance_cleanup_failed`` if cleanup didn't converge\n(partially complete, safe to retry). Idempotent.\n\nThe route owns coordination: it holds the **exclusive** maintenance lease for the\nwhole operation (new mutations \u2192 503) and phases the DB gate so the minutes-long\nfilesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).\n\nThe exact confirmation phrase is validated by this API, not only by the SPA:\ndirect HTTP clients face the same irreversible-action boundary.",
-        "operationId": "factory_reset_api_v1_system_reset_post",
+        "operationId": "factory_reset",
         "requestBody": {
           "content": {
             "application/json": {
@@ -5100,15 +5847,20 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
@@ -7517,19 +8269,6 @@
         ],
         "title": "GtfsHours"
       },
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "type": "array",
-            "title": "Detail"
-          }
-        },
-        "type": "object",
-        "title": "HTTPValidationError"
-      },
       "IncidentResponse": {
         "properties": {
           "id": {
@@ -9292,6 +10031,76 @@
           "existing_account"
         ],
         "title": "ProbeResponse"
+      },
+      "Problem": {
+        "additionalProperties": true,
+        "description": "RFC 9457 problem details: the body of every error this API answers.",
+        "examples": [
+          {
+            "code": "not_found",
+            "context": {
+              "project_id": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12"
+            },
+            "detail": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12",
+            "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+            "status": 404,
+            "title": "Project not found",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+            "type": "https://docs.ghsci.org/errors/not_found"
+          }
+        ],
+        "properties": {
+          "type": {
+            "description": "URI of the problem type: the row of the error catalogue that documents this code.",
+            "title": "Type",
+            "type": "string"
+          },
+          "title": {
+            "description": "Short summary of the problem type, in the request's language where a translation exists.",
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "description": "The HTTP status code of this response.",
+            "title": "Status",
+            "type": "integer"
+          },
+          "detail": {
+            "description": "What went wrong in this occurrence.",
+            "title": "Detail",
+            "type": "string"
+          },
+          "code": {
+            "description": "Stable machine-readable code, one per problem type. Branch on this, not on the status or the text.",
+            "title": "Code",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "The request's id, as in X-Request-ID.",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "trace_id": {
+            "description": "W3C trace id, as in traceparent.",
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "context": {
+            "additionalProperties": true,
+            "description": "Structured facts about this occurrence; their keys depend on the code.",
+            "title": "Context",
+            "type": "object"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code"
+        ],
+        "title": "Problem",
+        "type": "object"
       },
       "ProjectDeletionOut": {
         "properties": {
@@ -11616,46 +12425,6 @@
         "title": "UserUsage",
         "description": "What one account is HOLDING. Not a quota: there is no limit anywhere in\nthis model, and nothing refuses anything on the strength of it.\n\n``None`` means NOT MEASURED / NOT AVAILABLE, never zero \u2014 no field defaults\nto 0, so a construction path that omits one cannot claim the account owns\nnothing."
       },
-      "ValidationError": {
-        "properties": {
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "type": "array",
-            "title": "Location"
-          },
-          "msg": {
-            "type": "string",
-            "title": "Message"
-          },
-          "type": {
-            "type": "string",
-            "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
-          }
-        },
-        "type": "object",
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError"
-      },
       "WorkerCapacityState": {
         "properties": {
           "configured_max": {
@@ -12358,6 +13127,269 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "ghsci_session"
+      }
+    },
+    "responses": {
+      "Problem": {
+        "description": "Any other error, as an RFC 9457 problem; the code says which.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "BadRequest": {
+        "description": "The request is malformed or did not validate.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/request_validation_failed",
+              "title": "Request validation failed",
+              "status": 400,
+              "detail": "The request did not validate against the expected schema.",
+              "code": "request_validation_failed",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "context": {
+                "errors": [
+                  {
+                    "type": "missing",
+                    "loc": [
+                      "body",
+                      "email"
+                    ],
+                    "msg": "Field required"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "No active session, or the credentials are invalid.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/invalid_credentials",
+              "title": "Authentication required or credentials invalid",
+              "status": 401,
+              "detail": "Sign in to continue.",
+              "code": "invalid_credentials",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Refused: an administrator gate, an authentication too old for the action, or a mutation from another origin.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/not_permitted",
+              "title": "Not permitted",
+              "status": 403,
+              "detail": "This action requires administrator privileges.",
+              "code": "not_permitted",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "The resource does not exist, or the caller may not see it.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/not_found",
+              "title": "Project not found",
+              "status": 404,
+              "detail": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12",
+              "code": "not_found",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "context": {
+                "project_id": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12"
+              }
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "The request conflicts with the resource's current state.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/pipeline_running",
+              "title": "Pipeline running",
+              "status": 409,
+              "detail": "an apply is in progress for project 0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12; project data is unavailable until it completes",
+              "code": "pipeline_running",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "context": {
+                "project_id": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12"
+              }
+            }
+          }
+        }
+      },
+      "Gone": {
+        "description": "The resource existed and is gone for good.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/superseded_generation",
+              "title": "Map generation superseded",
+              "status": 410,
+              "detail": "map generation g1 is superseded for project 0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12; current generation is g2",
+              "code": "superseded_generation",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "context": {
+                "project_id": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12",
+                "requested_generation": "g1",
+                "current_generation": "g2"
+              }
+            }
+          }
+        }
+      },
+      "ContentTooLarge": {
+        "description": "The request body is larger than this operation accepts.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/payload_too_large",
+              "title": "Payload Too Large",
+              "status": 413,
+              "detail": "upload exceeds the 104857600-byte limit for this file type",
+              "code": "payload_too_large",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "context": {
+                "max_bytes": 104857600
+              }
+            }
+          }
+        }
+      },
+      "UnprocessableContent": {
+        "description": "Well-formed, but not something this operation can do; the code says why.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/workflow_request_invalid",
+              "title": "The workflow request is not valid",
+              "status": 422,
+              "detail": "unknown phase 'reporting'",
+              "code": "workflow_request_invalid",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+            }
+          }
+        }
+      },
+      "TooManyRequests": {
+        "description": "Too many requests. Retry after Retry-After seconds.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/rate_limited",
+              "title": "Too many attempts",
+              "status": 429,
+              "detail": "Retry after the indicated delay.",
+              "code": "rate_limited",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait before retrying.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "Temporarily unavailable: maintenance, a full database gate, the multi-user cutover or an upstream outage. Retry after Retry-After seconds where it is sent.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/maintenance_in_progress",
+              "title": "Maintenance in progress",
+              "status": 503,
+              "detail": "Maintenance is in progress; mutating requests are refused. Retry shortly.",
+              "code": "maintenance_in_progress",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait before retrying.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "InsufficientStorage": {
+        "description": "The server has no room to keep what the request sends.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/upload_storage_full",
+              "title": "Not enough space for this upload",
+              "status": 507,
+              "detail": "the server is short of disk space; an administrator has to free some",
+              "code": "upload_storage_full",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+            }
+          }
+        }
       }
     }
   }

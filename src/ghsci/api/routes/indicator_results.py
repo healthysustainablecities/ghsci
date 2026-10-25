@@ -30,6 +30,7 @@ from ghsci.api.distributions import percentile_sample
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.map_generation import resolve_current_map_generation
+from ghsci.api.openapi import content, problem_responses
 from ghsci.api.project_db import (
     assert_not_busy,
     open_project_backend_or_404,
@@ -201,6 +202,7 @@ class IndicatorValueSummaryResponse(BaseModel):
     "/{project_id}/indicator-results/{result_set_id}/values",
     status_code=status.HTTP_200_OK,
     response_model=IndicatorValuesResponse | IndicatorValueSummaryResponse,
+    responses=problem_responses(409, 422),
 )
 async def get_indicator_result_values(
     project_id: UUID,
@@ -323,6 +325,11 @@ async def get_indicator_result_values(
 @router.get(
     "/{project_id}/indicator-results/{result_set_id}/export",
     status_code=status.HTTP_200_OK,
+    response_class=Response,
+    responses={
+        200: content("text/csv", "application/geo+json"),
+        **problem_responses(409),
+    },
 )
 async def export_indicator_result(
     project_id: UUID,

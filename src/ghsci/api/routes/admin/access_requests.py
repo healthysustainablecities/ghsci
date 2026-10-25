@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep
 from ghsci.api.auth_errors import AuthUnavailableProblem
 from ghsci.api.errors import ProblemError
+from ghsci.api.openapi import problem_responses
 from ghsci.api.routes.admin._shared import (
     DEFAULT_ADMIN_PAGE,
     MAX_ADMIN_PAGE,
@@ -151,6 +152,7 @@ def list_access_requests(
     "/access-requests/{request_id}/invite",
     status_code=201,
     response_model=AccessRequestInvited,
+    responses=problem_responses(404, 409, 429),
 )
 def convert_access_request(
     request_id: str, request: Request, response: Response, admin: RecentAdminDep

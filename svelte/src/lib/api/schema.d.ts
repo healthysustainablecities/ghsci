@@ -14,7 +14,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Login */
-        post: operations["login_api_v1_auth_login_post"];
+        post: operations["login"];
         delete?: never;
         options?: never;
         head?: never;
@@ -35,7 +35,7 @@ export interface paths {
          * @description Idempotent (§9.4): no valid session still answers 204 + a cleared
          *     cookie.
          */
-        post: operations["logout_api_v1_auth_logout_post"];
+        post: operations["logout"];
         delete?: never;
         options?: never;
         head?: never;
@@ -54,7 +54,7 @@ export interface paths {
          * @description The SPA's session probe — cheap, 401-never-redirect, and accepts a
          *     ``pending_mfa`` session so a refresh mid-challenge can resume (§9.4).
          */
-        get: operations["me_api_v1_auth_me_get"];
+        get: operations["me"];
         put?: never;
         post?: never;
         delete?: never;
@@ -83,7 +83,7 @@ export interface paths {
          *     offered language is accepted (preview ones only where this deployment
          *     lists them).
          */
-        patch: operations["update_preferences_api_v1_auth_me_preferences_patch"];
+        patch: operations["update_preferences"];
         trace?: never;
     };
     "/api/v1/auth/invites/probe": {
@@ -101,7 +101,7 @@ export interface paths {
          *     set the one-time invite-flow cookie that later carries the association
          *     into an OAuth start without a token in any URL.
          */
-        post: operations["probe_invite_api_v1_auth_invites_probe_post"];
+        post: operations["probe_invite"];
         delete?: never;
         options?: never;
         head?: never;
@@ -123,7 +123,7 @@ export interface paths {
          *     (§4.5 recovery) — then establish a session. One transaction; the invite
          *     can be redeemed exactly once.
          */
-        post: operations["accept_invite_api_v1_auth_invites_accept_post"];
+        post: operations["accept_invite"];
         delete?: never;
         options?: never;
         head?: never;
@@ -145,7 +145,7 @@ export interface paths {
          *     ``current_password`` is required iff a hash exists — an OAuth-only user
          *     sets their first password without one.
          */
-        post: operations["change_password_api_v1_auth_password_post"];
+        post: operations["change_password"];
         delete?: never;
         options?: never;
         head?: never;
@@ -167,7 +167,7 @@ export interface paths {
          *     Re-enrolling before confirmation replaces the secret (fresh QR); after
          *     confirmation it is a 409 — recovery is an admin re-invite.
          */
-        post: operations["totp_enroll_api_v1_auth_totp_enroll_post"];
+        post: operations["totp_enroll"];
         delete?: never;
         options?: never;
         head?: never;
@@ -188,7 +188,7 @@ export interface paths {
          * @description Complete an admin login (``pending_mfa`` → rotated active session), or
          *     refresh the recent-MFA window on an already-active session (§4.9).
          */
-        post: operations["totp_verify_api_v1_auth_totp_verify_post"];
+        post: operations["totp_verify"];
         delete?: never;
         options?: never;
         head?: never;
@@ -207,7 +207,7 @@ export interface paths {
          * @description Which providers are usable — a half-configured one is treated as absent
          *     (§4.6a), so the login page never offers a button that cannot work.
          */
-        get: operations["list_providers_api_v1_auth_providers_get"];
+        get: operations["list_providers"];
         put?: never;
         post?: never;
         delete?: never;
@@ -229,7 +229,7 @@ export interface paths {
          *     navigation is governed by no shipping CSP directive, while ``form-action``
          *     would block the redirect chain.
          */
-        get: operations["oauth_start_api_v1_auth_oauth__provider__start_get"];
+        get: operations["oauth_start"];
         put?: never;
         post?: never;
         delete?: never;
@@ -250,7 +250,7 @@ export interface paths {
          * @description Complete a provider flow: consume the transaction, exchange the code,
          *     resolve a verified identity, then apply the §4.7 linking rules.
          */
-        get: operations["oauth_callback_api_v1_auth_oauth__provider__callback_get"];
+        get: operations["oauth_callback"];
         put?: never;
         post?: never;
         delete?: never;
@@ -282,7 +282,7 @@ export interface paths {
          *     would never fire here, because a form that accepts everything never records
          *     a failure.
          */
-        post: operations["request_access_api_v1_auth_access_requests_post"];
+        post: operations["request_access"];
         delete?: never;
         options?: never;
         head?: never;
@@ -304,10 +304,10 @@ export interface paths {
          *     reissuing is revoke-and-create, so one address accumulates a row per
          *     attempt and this table outgrows the user table it describes.
          */
-        get: operations["list_invites_api_v1_admin_invites_get"];
+        get: operations["list_invites"];
         put?: never;
         /** Create Invite */
-        post: operations["create_invite_api_v1_admin_invites_post"];
+        post: operations["create_invite"];
         delete?: never;
         options?: never;
         head?: never;
@@ -342,7 +342,7 @@ export interface paths {
          *     worker threadpool, and an ``async def`` would put the retry pause and the
          *     blocking SMTP call on the event loop.
          */
-        post: operations["resend_invite_api_v1_admin_invites__invite_id__resend_post"];
+        post: operations["resend_invite"];
         delete?: never;
         options?: never;
         head?: never;
@@ -367,7 +367,7 @@ export interface paths {
          *     with it, which is recoverable; it cannot let anybody in. Resend mints a
          *     live credential, so that one is gated.
          */
-        delete: operations["revoke_invite_api_v1_admin_invites__invite_id__delete"];
+        delete: operations["revoke_invite"];
         options?: never;
         head?: never;
         patch?: never;
@@ -397,7 +397,7 @@ export interface paths {
          *     the login failures an intrusion investigation actually needs. The file that
          *     leaves the machine is the recordable event, and that is the export.
          */
-        get: operations["list_users_api_v1_admin_users_get"];
+        get: operations["list_users"];
         put?: never;
         post?: never;
         delete?: never;
@@ -418,7 +418,7 @@ export interface paths {
          * @description Poll the sweep. Two segments after `/users`, so `GET /users/{user_id}`
          *     cannot capture this path and declaration order is free.
          */
-        get: operations["get_usage_refresh_api_v1_admin_users_usage_refresh_get"];
+        get: operations["get_usage_refresh"];
         put?: never;
         /**
          * Refresh Usage
@@ -434,7 +434,7 @@ export interface paths {
          *     it, so a handler-acquires / sweep-releases design wedges permanently on the
          *     first refresh.
          */
-        post: operations["refresh_usage_api_v1_admin_users_usage_refresh_post"];
+        post: operations["refresh_usage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -461,7 +461,7 @@ export interface paths {
          *     sidesteps the console's page cap: over it the list slices, and an account
          *     outside that slice still has a detail page.
          */
-        get: operations["get_user_api_v1_admin_users__user_id__get"];
+        get: operations["get_user"];
         put?: never;
         post?: never;
         /**
@@ -478,11 +478,11 @@ export interface paths {
          *     in-flight ownership transfer — including one transferring a project TO this
          *     user, which would hand them a project moments before their account goes.
          */
-        delete: operations["delete_user_api_v1_admin_users__user_id__delete"];
+        delete: operations["delete_user"];
         options?: never;
         head?: never;
         /** Patch User */
-        patch: operations["patch_user_api_v1_admin_users__user_id__patch"];
+        patch: operations["patch_user"];
         trace?: never;
     };
     "/api/v1/admin/users/export": {
@@ -507,7 +507,7 @@ export interface paths {
          *     route that puts the entire member register into a file that then leaves the
          *     managed device.
          */
-        post: operations["export_users_api_v1_admin_users_export_post"];
+        post: operations["export_users"];
         delete?: never;
         options?: never;
         head?: never;
@@ -526,7 +526,7 @@ export interface paths {
          * @description What this account owns — what an administrator needs before choosing
          *     between transferring the projects out and deleting them with the account.
          */
-        get: operations["list_user_projects_api_v1_admin_users__user_id__projects_get"];
+        get: operations["list_user_projects"];
         put?: never;
         post?: never;
         delete?: never;
@@ -547,7 +547,7 @@ export interface paths {
          * @description Follow an account deletion. Readable AFTER the user and their projects
          *     are gone — the operation outlives its target by design.
          */
-        get: operations["get_user_deletion_api_v1_admin_user_deletions__operation_id__get"];
+        get: operations["get_user_deletion"];
         put?: never;
         post?: never;
         delete?: never;
@@ -573,7 +573,7 @@ export interface paths {
          *     something needs a human — a permanent EACCES does not fix itself, and
          *     retrying it forever hides it.
          */
-        post: operations["resume_user_deletion_api_v1_admin_user_deletions__operation_id__resume_post"];
+        post: operations["resume_user_deletion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -598,7 +598,7 @@ export interface paths {
          *     up where this left off. A background job would need its own status surface
          *     to say the same thing.
          */
-        post: operations["transfer_project_api_v1_admin_projects__project_id__transfer_post"];
+        post: operations["transfer_project"];
         delete?: never;
         options?: never;
         head?: never;
@@ -617,7 +617,7 @@ export interface paths {
          * @description The queue, oldest first. Keyset-paged on ``(created_at, id)`` — an
          *     offset cursor would skip or repeat rows as the queue is worked through.
          */
-        get: operations["list_access_requests_api_v1_admin_access_requests_get"];
+        get: operations["list_access_requests"];
         put?: never;
         post?: never;
         delete?: never;
@@ -647,7 +647,7 @@ export interface paths {
          *     administrators acting at once resolve by row count — the loser is told,
          *     rather than silently creating a duplicate invite.
          */
-        post: operations["convert_access_request_api_v1_admin_access_requests__request_id__invite_post"];
+        post: operations["convert_access_request"];
         delete?: never;
         options?: never;
         head?: never;
@@ -671,7 +671,7 @@ export interface paths {
          * Update Access Request
          * @description Dismiss a request. PATCH rather than DELETE: the decision is the record.
          */
-        patch: operations["update_access_request_api_v1_admin_access_requests__request_id__patch"];
+        patch: operations["update_access_request"];
         trace?: never;
     };
     "/api/v1/projects/{project_id}/workflow-state": {
@@ -691,7 +691,7 @@ export interface paths {
          *     This is the always-on summary poll: task *counts* per phase, no task rows
          *     — the per-run detail endpoint carries those for the opened inspector.
          */
-        get: operations["get_project_workflow_state_api_v1_projects__project_id__workflow_state_get"];
+        get: operations["get_project_workflow_state"];
         put?: never;
         post?: never;
         delete?: never;
@@ -717,7 +717,7 @@ export interface paths {
          *     work it describes has barely begun. A 201 would imply the thing the client
          *     asked for exists, and what exists is the intention to produce it.
          */
-        post: operations["create_workflow_run_api_v1_projects__project_id__workflow_runs_post"];
+        post: operations["create_workflow_run"];
         delete?: never;
         options?: never;
         head?: never;
@@ -741,7 +741,7 @@ export interface paths {
          *     inspector is open, which is why the task rows ride here and not on the
          *     project summary.
          */
-        get: operations["get_workflow_run_api_v1_workflow_runs__workflow_run_id__get"];
+        get: operations["get_workflow_run"];
         put?: never;
         post?: never;
         delete?: never;
@@ -763,7 +763,7 @@ export interface paths {
          * Cancel Workflow Run
          * @description Request cancellation of the workflow's currently executing phase.
          */
-        post: operations["cancel_workflow_run_api_v1_workflow_runs__workflow_run_id__cancel_post"];
+        post: operations["cancel_workflow_run"];
         delete?: never;
         options?: never;
         head?: never;
@@ -781,7 +781,7 @@ export interface paths {
          * Health
          * @description Liveness only — no DB, no shared threadpool.
          */
-        get: operations["health_api_v1_health_get"];
+        get: operations["health"];
         put?: never;
         post?: never;
         delete?: never;
@@ -804,7 +804,7 @@ export interface paths {
          *     Returns ``503`` (``code=not_ready``) when storage cannot accept work within the short
          *     admission deadline, without starting a query or leaving a worker behind.
          */
-        get: operations["ready_api_v1_ready_get"];
+        get: operations["ready"];
         put?: never;
         post?: never;
         delete?: never;
@@ -851,7 +851,7 @@ export interface paths {
          *     request from 127.0.0.1 too, so the API cannot tell the deploy script from
          *     the internet without trusting a forwarded header.
          */
-        get: operations["get_admission_state_api_v1_system_admission_get"];
+        get: operations["get_admission_state"];
         put?: never;
         post?: never;
         delete?: never;
@@ -874,7 +874,7 @@ export interface paths {
          *     That is why an existing member sees a new template on the next page load
          *     with no seeding step, and why no row can squat a codename.
          */
-        get: operations["list_templates_api_v1_templates_get"];
+        get: operations["list_templates"];
         put?: never;
         post?: never;
         delete?: never;
@@ -894,7 +894,7 @@ export interface paths {
          * Get Template Detail
          * @description PUBLIC. Inspecting a template creates nothing and computes nothing.
          */
-        get: operations["get_template_detail_api_v1_templates__template_id__get"];
+        get: operations["get_template_detail"];
         put?: never;
         post?: never;
         delete?: never;
@@ -919,7 +919,7 @@ export interface paths {
          *     template version, so it carries a strong ETag and a long cache lifetime;
          *     the manifest's config hash is what a regeneration changes.
          */
-        get: operations["get_template_preview_api_v1_templates__template_id__preview_svg_get"];
+        get: operations["get_template_preview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -944,7 +944,7 @@ export interface paths {
          *     Starts no workflow: the user confirms instantiation, opens the project they
          *     now own, and confirms again to run it.
          */
-        post: operations["instantiate_template_api_v1_templates__template_id__instantiate_post"];
+        post: operations["instantiate_template"];
         delete?: never;
         options?: never;
         head?: never;
@@ -966,7 +966,7 @@ export interface paths {
          *     user's projects never reach this handler. In ``disabled`` mode there is
          *     no identity and the legacy full list is returned.
          */
-        get: operations["list_projects_api_v1_projects_get"];
+        get: operations["list_projects"];
         put?: never;
         post?: never;
         delete?: never;
@@ -991,7 +991,7 @@ export interface paths {
          *     YAML rendering is served by the stateless ``POST /api/v1/config/annotate``
          *     (which renders the *current* client config, not the persisted draft).
          */
-        get: operations["get_draft_api_v1_projects__project_id__draft_get"];
+        get: operations["get_draft"];
         /**
          * Save Draft
          * @description Persist the project's work-in-progress draft config.
@@ -1024,7 +1024,7 @@ export interface paths {
          *     has are dropped once it is saved. Without a ring to seal it with, a new
          *     link with a query string is refused (``gtfs_link_key_unkept``).
          */
-        put: operations["save_draft_api_v1_projects__project_id__draft_put"];
+        put: operations["save_draft"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1070,7 +1070,7 @@ export interface paths {
          *     The guard lives HERE, not in ``backend.delete_project`` — the reconcile's own
          *     reset path calls the backend directly and MUST still be able to remove it.
          */
-        delete: operations["delete_project_api_v1_projects__project_id__delete"];
+        delete: operations["delete_project"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1096,7 +1096,7 @@ export interface paths {
          *     is running or another process owns the project's database. The backend
          *     orchestrates the cross-tier + filesystem wipe.
          */
-        post: operations["reset_project_api_v1_projects__project_id__reset_post"];
+        post: operations["reset_project"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1118,7 +1118,7 @@ export interface paths {
          *     observations on retired features, current relationships with retired
          *     endpoints, and choropleth layers whose current features lack current values.
          */
-        get: operations["audit_project_curated_integrity_api_v1_projects__project_id__curated_integrity_get"];
+        get: operations["audit_project_curated_integrity"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1144,7 +1144,7 @@ export interface paths {
          *     Affected projects should be re-applied afterwards so loaders re-emit
          *     authoritative observations against current feature row IDs.
          */
-        post: operations["repair_project_curated_integrity_api_v1_projects__project_id__curated_integrity_repair_post"];
+        post: operations["repair_project_curated_integrity"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1159,7 +1159,7 @@ export interface paths {
             cookie?: never;
         };
         /** List Snapshots */
-        get: operations["list_snapshots_api_v1_projects__project_id__snapshots_get"];
+        get: operations["list_snapshots"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1176,7 +1176,7 @@ export interface paths {
             cookie?: never;
         };
         /** Get Snapshot */
-        get: operations["get_snapshot_api_v1_projects__project_id__snapshots__snapshot_id__get"];
+        get: operations["get_snapshot"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1197,7 +1197,7 @@ export interface paths {
          * @description Follow a project deletion. Readable AFTER the project is gone — that is
          *     the whole reason the ledger exists.
          */
-        get: operations["get_project_deletion_api_v1_project_deletions__operation_id__get"];
+        get: operations["get_project_deletion"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1224,7 +1224,7 @@ export interface paths {
          *     retrying it forever hides it. Replaying from the first stage is safe
          *     because every deletion primitive treats an absent target as success.
          */
-        post: operations["resume_project_deletion_api_v1_project_deletions__operation_id__resume_post"];
+        post: operations["resume_project_deletion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1241,7 +1241,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Preview */
-        post: operations["preview_api_v1_regions_preview_post"];
+        post: operations["preview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1265,7 +1265,7 @@ export interface paths {
          *     it must not resolve full geometry, and a no-match is a 200 with an empty
          *     list rather than an error.
          */
-        post: operations["search_place_candidates_api_v1_regions_place_search_post"];
+        post: operations["search_place_candidates"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1282,7 +1282,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Resolve Place Region */
-        post: operations["resolve_place_region_api_v1_regions_place_resolve_post"];
+        post: operations["resolve_place_region"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1297,7 +1297,7 @@ export interface paths {
             cookie?: never;
         };
         /** Get Current Region */
-        get: operations["get_current_region_api_v1_projects__project_id__region_get"];
+        get: operations["get_current_region"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1318,7 +1318,7 @@ export interface paths {
          * @description Newest first. Does **not** touch the ``runs`` table — see the module
          *     docstring; a reset removes the run and keeps the incidents.
          */
-        get: operations["list_run_incidents_api_v1_runs__run_id__incidents_get"];
+        get: operations["list_run_incidents"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1345,7 +1345,7 @@ export interface paths {
          *     explaining failures across the cutover. Degrades rather than 404s when
          *     neither knows the id: the incidents are the durable part.
          */
-        get: operations["get_run_diagnostics_api_v1_runs__run_id__diagnostics_get"];
+        get: operations["get_run_diagnostics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1375,7 +1375,7 @@ export interface paths {
          *     ``ghsci.api.errors`` render as ``invalid_cursor`` /
          *     ``cursor_version_unsupported``.
          */
-        get: operations["list_project_incidents_api_v1_projects__project_id__incidents_get"];
+        get: operations["list_project_incidents"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1392,7 +1392,7 @@ export interface paths {
             cookie?: never;
         };
         /** Get Incident */
-        get: operations["get_incident_api_v1_incidents__incident_id__get"];
+        get: operations["get_incident"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1409,7 +1409,7 @@ export interface paths {
             cookie?: never;
         };
         /** List Presets */
-        get: operations["list_presets_api_v1_catalog_presets_get"];
+        get: operations["list_presets"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1426,7 +1426,7 @@ export interface paths {
             cookie?: never;
         };
         /** List Loaders */
-        get: operations["list_loaders_api_v1_catalog_loaders_get"];
+        get: operations["list_loaders"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1446,7 +1446,7 @@ export interface paths {
          * Get Enums
          * @description Country names in the request's language, from CLDR.
          */
-        get: operations["get_enums_api_v1_catalog_enums_get"];
+        get: operations["get_enums"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1468,7 +1468,7 @@ export interface paths {
          *     stable and beta ones, plus the preview ones this deployment lists
          *     (``i18n.preview_languages``). See ``ghsci.i18n.languages``.
          */
-        get: operations["list_languages_api_v1_catalog_languages_get"];
+        get: operations["list_languages"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1493,7 +1493,7 @@ export interface paths {
          *     are append-only and change only on app release, so the catalog cache
          *     posture applies. Ordered fine→coarse so clients render in array order.
          */
-        get: operations["list_grids_api_v1_catalog_grids_get"];
+        get: operations["list_grids"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1525,7 +1525,7 @@ export interface paths {
          *     Ordered by topic then label, so a client renders in array order and owns no
          *     ranking table of its own. Copy and order follow the request's language.
          */
-        get: operations["list_metrics_api_v1_catalog_metrics_get"];
+        get: operations["list_metrics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1547,7 +1547,7 @@ export interface paths {
          * Validate Config
          * @description Stateless validation. JSON or YAML in, JSON or YAML out per ``Accept``.
          */
-        post: operations["validate_config_api_v1_config_validate_post"];
+        post: operations["validate_config"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1575,7 +1575,7 @@ export interface paths {
          *     key is the project's, kept by the save. Without a ring, a link saved with its
          *     key before is the one copy of it, so the YAML edited here keeps it.
          */
-        post: operations["annotate_config_api_v1_config_annotate_post"];
+        post: operations["annotate_config"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1597,7 +1597,7 @@ export interface paths {
          *     Generated from the typed model, never hand-authored
          *     (per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.
          */
-        get: operations["config_schema_api_v1_config_schema_get"];
+        get: operations["config_schema"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1617,7 +1617,7 @@ export interface paths {
          * Gtfs Candidates
          * @description Catalogue feeds for the study area, ranked; no feed is downloaded.
          */
-        get: operations["gtfs_candidates_api_v1_projects__project_id__gtfs_candidates_get"];
+        get: operations["gtfs_candidates"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1637,7 +1637,7 @@ export interface paths {
          * Gtfs Feed Check
          * @description One feed's facts for the study area, read with range requests.
          */
-        get: operations["gtfs_feed_check_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__get"];
+        get: operations["gtfs_feed_check"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1658,7 +1658,7 @@ export interface paths {
          * @description A catalogue feed's earlier copies, newest first, for a study of an earlier
          *     year (needs the deployment's Mobility Database token).
          */
-        get: operations["gtfs_feed_datasets_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__datasets_get"];
+        get: operations["gtfs_feed_datasets"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1680,7 +1680,7 @@ export interface paths {
          *     their calendars as the loader picks them (a fetched feed is read with range
          *     requests, ``stop_times`` never).
          */
-        get: operations["gtfs_days_api_v1_projects__project_id__gtfs_days_get"];
+        get: operations["gtfs_days"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1703,7 +1703,7 @@ export interface paths {
          * @description Download a catalogue feed, or a pasted link, and check it in the background;
          *     poll the id. Starting the same feed again returns the same id.
          */
-        post: operations["start_gtfs_download_api_v1_projects__project_id__gtfs_downloads_post"];
+        post: operations["start_gtfs_download"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1721,7 +1721,7 @@ export interface paths {
          * Gtfs Download
          * @description Where a download stands; ``feed`` once it is checked.
          */
-        get: operations["gtfs_download_api_v1_projects__project_id__gtfs_downloads__download_id__get"];
+        get: operations["gtfs_download"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1742,7 +1742,7 @@ export interface paths {
          * @description The accepted file types + size caps per upload kind — the read-only
          *     single source the web file-upload component configures itself from.
          */
-        get: operations["list_profiles_api_v1_uploads_profiles_get"];
+        get: operations["list_profiles"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1761,7 +1761,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Upload */
-        post: operations["upload_api_v1_uploads_post"];
+        post: operations["upload"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1787,7 +1787,7 @@ export interface paths {
          *     live task progress conveys status instead — the listing never 409s (reading
          *     the catalog must not depend on the compute being idle).
          */
-        get: operations["list_indicators_api_v1_projects__project_id__indicators_get"];
+        get: operations["list_indicators"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1812,7 +1812,7 @@ export interface paths {
          *     - 404 ``not_found`` for an unknown project.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
          */
-        get: operations["get_city_summary_api_v1_projects__project_id__city_summary_get"];
+        get: operations["get_city_summary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1837,7 +1837,7 @@ export interface paths {
          *       results yet.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
          */
-        get: operations["get_city_card_api_v1_projects__project_id__city_card_get"];
+        get: operations["get_city_card"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1865,7 +1865,7 @@ export interface paths {
          *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
          *     is running. No-op (still ``204``) when the project has no results.
          */
-        delete: operations["delete_indicator_results_api_v1_projects__project_id__indicator_results_delete"];
+        delete: operations["delete_indicator_results"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1894,7 +1894,7 @@ export interface paths {
          *     already carried by vector tiles. ``minimum`` applies the same inclusive
          *     display floor before summarising; it is rejected for the other formats.
          */
-        get: operations["get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get"];
+        get: operations["get_indicator_result_values"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1931,7 +1931,7 @@ export interface paths {
          *     indicator's result grain, which already reprojects ``sample_point`` from the
          *     network metric CRS to EPSG:4326 — so the export is canonical lon/lat.
          */
-        get: operations["export_indicator_result_api_v1_projects__project_id__indicator_results__result_set_id__export_get"];
+        get: operations["export_indicator_result"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1953,7 +1953,7 @@ export interface paths {
          *     one medallion zone. 409 ``pipeline_running`` while a run holds the
          *     project DB.
          */
-        get: operations["list_assets_api_v1_projects__project_id__assets_get"];
+        get: operations["list_assets"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1975,7 +1975,7 @@ export interface paths {
          *     from, as each source's licence asks. 409 ``pipeline_running`` while a run
          *     holds the project DB.
          */
-        get: operations["get_attribution_api_v1_projects__project_id__attribution_get"];
+        get: operations["get_attribution"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1992,7 +1992,7 @@ export interface paths {
             cookie?: never;
         };
         /** Get Analysis State */
-        get: operations["get_analysis_state_api_v1_projects__project_id__analysis_state_get"];
+        get: operations["get_analysis_state"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2009,7 +2009,7 @@ export interface paths {
             cookie?: never;
         };
         /** Get Layers Manifest */
-        get: operations["get_layers_manifest_api_v1_projects__project_id__layers_get"];
+        get: operations["get_layers_manifest"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2026,7 +2026,7 @@ export interface paths {
             cookie?: never;
         };
         /** Get Layer Geojson */
-        get: operations["get_layer_geojson_api_v1_projects__project_id__layers__type_slug__geojson_get"];
+        get: operations["get_layer_geojson"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2053,7 +2053,7 @@ export interface paths {
          *     - 404 ``not_found`` for an unknown layer or project.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
          */
-        get: operations["export_layer_api_v1_projects__project_id__layers__type_slug__export_get"];
+        get: operations["export_layer"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2082,7 +2082,7 @@ export interface paths {
          *     same generation publish a new revision, never new bytes under an old URL; the
          *     previous revision stays for a client still holding the old manifest.
          */
-        get: operations["get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get"];
+        get: operations["get_layer_pmtiles"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2099,7 +2099,7 @@ export interface paths {
             cookie?: never;
         };
         /** Get Layer Tile */
-        get: operations["get_layer_tile_api_v1_projects__project_id__tiles__type_slug___z___x___y__mvt_get"];
+        get: operations["get_layer_tile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2119,7 +2119,7 @@ export interface paths {
          * Get Workspace Manifest
          * @description Return the project's artifact and action capabilities in one stable read.
          */
-        get: operations["get_workspace_manifest_api_v1_projects__project_id__workspace_get"];
+        get: operations["get_workspace_manifest"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2144,7 +2144,7 @@ export interface paths {
          *       project's or did not finish, or one whose file was pruned.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
          */
-        get: operations["download_report_api_v1_projects__project_id__reports__report_run_id__get"];
+        get: operations["download_report"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2167,7 +2167,7 @@ export interface paths {
          *     This is deliberately local and dependency-free: it remains useful during a
          *     database incident and can feed either the built-in UI or ordinary polling.
          */
-        get: operations["get_worker_capacity_api_v1_system_capacity_get"];
+        get: operations["get_worker_capacity"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2192,7 +2192,7 @@ export interface paths {
          *     ``def`` in Starlette's threadpool; tracked under the separate non-DB
          *     blocking-I/O audit, not the DB gate.
          */
-        get: operations["get_storage_usage_api_v1_system_storage_get"];
+        get: operations["get_storage_usage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2217,7 +2217,7 @@ export interface paths {
          *     rasters, GTFS, geocoding). Forces a fresh re-download on the next apply.
          *     ``204`` on success, ``409`` if any workflow is live. Irreversible.
          */
-        delete: operations["clear_download_cache_api_v1_system_cache_delete"];
+        delete: operations["clear_download_cache"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2238,7 +2238,7 @@ export interface paths {
          * @description Clear temporary/scratch files (orphaned run staging + worker logs). No
          *     canonical data lost. ``204`` on success, ``409`` if any workflow is live.
          */
-        delete: operations["clear_scratch_api_v1_system_scratch_delete"];
+        delete: operations["clear_scratch"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2260,7 +2260,7 @@ export interface paths {
          *     Lets you recompute indicators system-wide without re-ingesting. ``204`` on
          *     success, ``409`` if any workflow is live.
          */
-        delete: operations["clear_all_indicator_results_api_v1_system_indicator_results_delete"];
+        delete: operations["clear_all_indicator_results"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2283,7 +2283,7 @@ export interface paths {
          *     database file. The dry run (the default) returns identical counts while
          *     touching nothing. ``409`` while any workflow is live.
          */
-        post: operations["reclaim_project_space_api_v1_system_projects__project_id__reclaim_post"];
+        post: operations["reclaim_project_space"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2324,7 +2324,7 @@ export interface paths {
          *     The exact confirmation phrase is validated by this API, not only by the SPA:
          *     direct HTTP clients face the same irreversible-action boundary.
          */
-        post: operations["factory_reset_api_v1_system_reset_post"];
+        post: operations["factory_reset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3202,11 +3202,6 @@ export interface components {
             /** Is Default */
             is_default: boolean;
         };
-        /** HTTPValidationError */
-        HTTPValidationError: {
-            /** Detail */
-            detail?: components["schemas"]["ValidationError"][];
-        };
         /**
          * IncidentResponse
          * @description One persisted incident, as served.
@@ -3832,6 +3827,68 @@ export interface components {
             expires_at: string;
             /** Existing Account */
             existing_account: boolean;
+        };
+        /**
+         * Problem
+         * @description RFC 9457 problem details: the body of every error this API answers.
+         * @example {
+         *       "code": "not_found",
+         *       "context": {
+         *         "project_id": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12"
+         *       },
+         *       "detail": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12",
+         *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+         *       "status": 404,
+         *       "title": "Project not found",
+         *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+         *       "type": "https://docs.ghsci.org/errors/not_found"
+         *     }
+         */
+        Problem: {
+            /**
+             * Type
+             * @description URI of the problem type: the row of the error catalogue that documents this code.
+             */
+            type: string;
+            /**
+             * Title
+             * @description Short summary of the problem type, in the request's language where a translation exists.
+             */
+            title: string;
+            /**
+             * Status
+             * @description The HTTP status code of this response.
+             */
+            status: number;
+            /**
+             * Detail
+             * @description What went wrong in this occurrence.
+             */
+            detail: string;
+            /**
+             * Code
+             * @description Stable machine-readable code, one per problem type. Branch on this, not on the status or the text.
+             */
+            code: string;
+            /**
+             * Request Id
+             * @description The request's id, as in X-Request-ID.
+             */
+            request_id?: string;
+            /**
+             * Trace Id
+             * @description W3C trace id, as in traceparent.
+             */
+            trace_id?: string;
+            /**
+             * Context
+             * @description Structured facts about this occurrence; their keys depend on the code.
+             */
+            context?: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
         };
         /**
          * ProjectDeletionOut
@@ -4790,19 +4847,6 @@ export interface components {
             /** Storage Measured At */
             storage_measured_at: string | null;
         };
-        /** ValidationError */
-        ValidationError: {
-            /** Location */
-            loc: (string | number)[];
-            /** Message */
-            msg: string;
-            /** Error Type */
-            type: string;
-            /** Input */
-            input?: unknown;
-            /** Context */
-            ctx?: Record<string, never>;
-        };
         /**
          * WorkerCapacityState
          * @description Locally measured apply capacity and active worker resource usage.
@@ -5042,7 +5086,267 @@ export interface components {
             ui_language?: string | null;
         };
     };
-    responses: never;
+    responses: {
+        /** @description Any other error, as an RFC 9457 problem; the code says which. */
+        Problem: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The request is malformed or did not validate. */
+        BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/request_validation_failed",
+                 *       "title": "Request validation failed",
+                 *       "status": 400,
+                 *       "detail": "The request did not validate against the expected schema.",
+                 *       "code": "request_validation_failed",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+                 *       "context": {
+                 *         "errors": [
+                 *           {
+                 *             "type": "missing",
+                 *             "loc": [
+                 *               "body",
+                 *               "email"
+                 *             ],
+                 *             "msg": "Field required"
+                 *           }
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description No active session, or the credentials are invalid. */
+        Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/invalid_credentials",
+                 *       "title": "Authentication required or credentials invalid",
+                 *       "status": 401,
+                 *       "detail": "Sign in to continue.",
+                 *       "code": "invalid_credentials",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Refused: an administrator gate, an authentication too old for the action, or a mutation from another origin. */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/not_permitted",
+                 *       "title": "Not permitted",
+                 *       "status": 403,
+                 *       "detail": "This action requires administrator privileges.",
+                 *       "code": "not_permitted",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The resource does not exist, or the caller may not see it. */
+        NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/not_found",
+                 *       "title": "Project not found",
+                 *       "status": 404,
+                 *       "detail": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12",
+                 *       "code": "not_found",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+                 *       "context": {
+                 *         "project_id": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12"
+                 *       }
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The request conflicts with the resource's current state. */
+        Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/pipeline_running",
+                 *       "title": "Pipeline running",
+                 *       "status": 409,
+                 *       "detail": "an apply is in progress for project 0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12; project data is unavailable until it completes",
+                 *       "code": "pipeline_running",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+                 *       "context": {
+                 *         "project_id": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12"
+                 *       }
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The resource existed and is gone for good. */
+        Gone: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/superseded_generation",
+                 *       "title": "Map generation superseded",
+                 *       "status": 410,
+                 *       "detail": "map generation g1 is superseded for project 0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12; current generation is g2",
+                 *       "code": "superseded_generation",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+                 *       "context": {
+                 *         "project_id": "0198c0de-7a6b-7c1e-9f3a-2b4c6d8e0f12",
+                 *         "requested_generation": "g1",
+                 *         "current_generation": "g2"
+                 *       }
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The request body is larger than this operation accepts. */
+        ContentTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/payload_too_large",
+                 *       "title": "Payload Too Large",
+                 *       "status": 413,
+                 *       "detail": "upload exceeds the 104857600-byte limit for this file type",
+                 *       "code": "payload_too_large",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+                 *       "context": {
+                 *         "max_bytes": 104857600
+                 *       }
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Well-formed, but not something this operation can do; the code says why. */
+        UnprocessableContent: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/workflow_request_invalid",
+                 *       "title": "The workflow request is not valid",
+                 *       "status": 422,
+                 *       "detail": "unknown phase 'reporting'",
+                 *       "code": "workflow_request_invalid",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Too many requests. Retry after Retry-After seconds. */
+        TooManyRequests: {
+            headers: {
+                /** @description Seconds to wait before retrying. */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/rate_limited",
+                 *       "title": "Too many attempts",
+                 *       "status": 429,
+                 *       "detail": "Retry after the indicated delay.",
+                 *       "code": "rate_limited",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Temporarily unavailable: maintenance, a full database gate, the multi-user cutover or an upstream outage. Retry after Retry-After seconds where it is sent. */
+        ServiceUnavailable: {
+            headers: {
+                /** @description Seconds to wait before retrying. */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/maintenance_in_progress",
+                 *       "title": "Maintenance in progress",
+                 *       "status": 503,
+                 *       "detail": "Maintenance is in progress; mutating requests are refused. Retry shortly.",
+                 *       "code": "maintenance_in_progress",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The server has no room to keep what the request sends. */
+        InsufficientStorage: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/upload_storage_full",
+                 *       "title": "Not enough space for this upload",
+                 *       "status": 507,
+                 *       "detail": "the server is short of disk space; an administrator has to free some",
+                 *       "code": "upload_storage_full",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+    };
     parameters: never;
     requestBodies: never;
     headers: never;
@@ -5050,7 +5354,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    login_api_v1_auth_login_post: {
+    login: {
         parameters: {
             query?: never;
             header?: never;
@@ -5072,18 +5376,15 @@ export interface operations {
                     "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    logout_api_v1_auth_logout_post: {
+    logout: {
         parameters: {
             query?: never;
             header?: never;
@@ -5099,9 +5400,11 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    me_api_v1_auth_me_get: {
+    me: {
         parameters: {
             query?: never;
             header?: never;
@@ -5119,9 +5422,11 @@ export interface operations {
                     "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Problem"];
         };
     };
-    update_preferences_api_v1_auth_me_preferences_patch: {
+    update_preferences: {
         parameters: {
             query?: never;
             header?: never;
@@ -5143,18 +5448,14 @@ export interface operations {
                     "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    probe_invite_api_v1_auth_invites_probe_post: {
+    probe_invite: {
         parameters: {
             query?: never;
             header?: never;
@@ -5176,18 +5477,15 @@ export interface operations {
                     "application/json": components["schemas"]["ProbeResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    accept_invite_api_v1_auth_invites_accept_post: {
+    accept_invite: {
         parameters: {
             query?: never;
             header?: never;
@@ -5209,18 +5507,14 @@ export interface operations {
                     "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    change_password_api_v1_auth_password_post: {
+    change_password: {
         parameters: {
             query?: never;
             header?: never;
@@ -5240,18 +5534,15 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    totp_enroll_api_v1_auth_totp_enroll_post: {
+    totp_enroll: {
         parameters: {
             query?: never;
             header?: never;
@@ -5269,9 +5560,14 @@ export interface operations {
                     "application/json": components["schemas"]["TotpEnrollResponse"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    totp_verify_api_v1_auth_totp_verify_post: {
+    totp_verify: {
         parameters: {
             query?: never;
             header?: never;
@@ -5293,18 +5589,15 @@ export interface operations {
                     "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_providers_api_v1_auth_providers_get: {
+    list_providers: {
         parameters: {
             query?: never;
             header?: never;
@@ -5322,9 +5615,10 @@ export interface operations {
                     "application/json": components["schemas"]["ProvidersResponse"];
                 };
             };
+            default: components["responses"]["Problem"];
         };
     };
-    oauth_start_api_v1_auth_oauth__provider__start_get: {
+    oauth_start: {
         parameters: {
             query?: {
                 next?: string | null;
@@ -5337,27 +5631,21 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
-            200: {
+            /** @description A redirect to the provider or the app, or back to /login?error=<reason> */
+            302: {
                 headers: {
+                    Location?: string;
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    oauth_callback_api_v1_auth_oauth__provider__callback_get: {
+    oauth_callback: {
         parameters: {
             query?: {
                 code?: string | null;
@@ -5371,27 +5659,21 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
-            200: {
+            /** @description A redirect to the provider or the app, or back to /login?error=<reason> */
+            302: {
                 headers: {
+                    Location?: string;
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    request_access_api_v1_auth_access_requests_post: {
+    request_access: {
         parameters: {
             query?: never;
             header?: never;
@@ -5415,18 +5697,15 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_invites_api_v1_admin_invites_get: {
+    list_invites: {
         parameters: {
             query?: {
                 cursor?: string | null;
@@ -5447,18 +5726,13 @@ export interface operations {
                     "application/json": components["schemas"]["InvitePage"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    create_invite_api_v1_admin_invites_post: {
+    create_invite: {
         parameters: {
             query?: never;
             header?: never;
@@ -5480,18 +5754,15 @@ export interface operations {
                     "application/json": components["schemas"]["InviteIssued"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Problem"];
         };
     };
-    resend_invite_api_v1_admin_invites__invite_id__resend_post: {
+    resend_invite: {
         parameters: {
             query?: never;
             header?: never;
@@ -5511,18 +5782,16 @@ export interface operations {
                     "application/json": components["schemas"]["InviteIssued"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Problem"];
         };
     };
-    revoke_invite_api_v1_admin_invites__invite_id__delete: {
+    revoke_invite: {
         parameters: {
             query?: never;
             header?: never;
@@ -5540,18 +5809,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_users_api_v1_admin_users_get: {
+    list_users: {
         parameters: {
             query?: never;
             header?: never;
@@ -5569,9 +5833,12 @@ export interface operations {
                     "application/json": components["schemas"]["UserPage"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_usage_refresh_api_v1_admin_users_usage_refresh_get: {
+    get_usage_refresh: {
         parameters: {
             query?: never;
             header?: never;
@@ -5589,9 +5856,12 @@ export interface operations {
                     "application/json": components["schemas"]["UsageRefreshStatus"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    refresh_usage_api_v1_admin_users_usage_refresh_post: {
+    refresh_usage: {
         parameters: {
             query?: never;
             header?: never;
@@ -5609,9 +5879,12 @@ export interface operations {
                     "application/json": components["schemas"]["UsageRefreshStatus"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_user_api_v1_admin_users__user_id__get: {
+    get_user: {
         parameters: {
             query?: never;
             header?: never;
@@ -5631,18 +5904,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserDetailOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    delete_user_api_v1_admin_users__user_id__delete: {
+    delete_user: {
         parameters: {
             query?: never;
             header?: never;
@@ -5666,18 +5934,14 @@ export interface operations {
                     "application/json": components["schemas"]["UserDeletionOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    patch_user_api_v1_admin_users__user_id__patch: {
+    patch_user: {
         parameters: {
             query?: never;
             header?: never;
@@ -5701,18 +5965,13 @@ export interface operations {
                     "application/json": components["schemas"]["ghsci__api__routes__admin__users__UserOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    export_users_api_v1_admin_users_export_post: {
+    export_users: {
         parameters: {
             query?: never;
             header?: never;
@@ -5731,21 +5990,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "text/csv": string;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_user_projects_api_v1_admin_users__user_id__projects_get: {
+    list_user_projects: {
         parameters: {
             query?: never;
             header?: never;
@@ -5765,18 +6019,13 @@ export interface operations {
                     "application/json": components["schemas"]["OwnedProject"][];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_user_deletion_api_v1_admin_user_deletions__operation_id__get: {
+    get_user_deletion: {
         parameters: {
             query?: never;
             header?: never;
@@ -5796,18 +6045,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserDeletionOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    resume_user_deletion_api_v1_admin_user_deletions__operation_id__resume_post: {
+    resume_user_deletion: {
         parameters: {
             query?: never;
             header?: never;
@@ -5827,18 +6071,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserDeletionOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    transfer_project_api_v1_admin_projects__project_id__transfer_post: {
+    transfer_project: {
         parameters: {
             query?: never;
             header?: {
@@ -5864,18 +6103,14 @@ export interface operations {
                     "application/json": components["schemas"]["TransferOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_access_requests_api_v1_admin_access_requests_get: {
+    list_access_requests: {
         parameters: {
             query?: {
                 status?: ("pending" | "invited" | "dismissed") | null;
@@ -5897,18 +6132,13 @@ export interface operations {
                     "application/json": components["schemas"]["AccessRequestPage"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    convert_access_request_api_v1_admin_access_requests__request_id__invite_post: {
+    convert_access_request: {
         parameters: {
             query?: never;
             header?: never;
@@ -5928,18 +6158,16 @@ export interface operations {
                     "application/json": components["schemas"]["AccessRequestInvited"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Problem"];
         };
     };
-    update_access_request_api_v1_admin_access_requests__request_id__patch: {
+    update_access_request: {
         parameters: {
             query?: never;
             header?: never;
@@ -5963,18 +6191,13 @@ export interface operations {
                     "application/json": components["schemas"]["AccessRequestOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_project_workflow_state_api_v1_projects__project_id__workflow_state_get: {
+    get_project_workflow_state: {
         parameters: {
             query?: never;
             header?: never;
@@ -5994,18 +6217,14 @@ export interface operations {
                     "application/json": components["schemas"]["WorkflowStateResponse"] | null;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    create_workflow_run_api_v1_projects__project_id__workflow_runs_post: {
+    create_workflow_run: {
         parameters: {
             query?: never;
             header?: {
@@ -6031,18 +6250,15 @@ export interface operations {
                     "application/json": components["schemas"]["CreateWorkflowResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_workflow_run_api_v1_workflow_runs__workflow_run_id__get: {
+    get_workflow_run: {
         parameters: {
             query?: never;
             header?: never;
@@ -6062,18 +6278,14 @@ export interface operations {
                     "application/json": components["schemas"]["WorkflowStateResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    cancel_workflow_run_api_v1_workflow_runs__workflow_run_id__cancel_post: {
+    cancel_workflow_run: {
         parameters: {
             query?: never;
             header?: never;
@@ -6093,18 +6305,15 @@ export interface operations {
                     "application/json": components["schemas"]["CancelWorkflowResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    health_api_v1_health_get: {
+    health: {
         parameters: {
             query?: never;
             header?: never;
@@ -6124,9 +6333,10 @@ export interface operations {
                     };
                 };
             };
+            default: components["responses"]["Problem"];
         };
     };
-    ready_api_v1_ready_get: {
+    ready: {
         parameters: {
             query?: never;
             header?: never;
@@ -6146,9 +6356,19 @@ export interface operations {
                     };
                 };
             };
+            /** @description Storage cannot accept work within the probe's deadline (status not_ready). A readiness report, not a problem: a load balancer reads it as one. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            default: components["responses"]["Problem"];
         };
     };
-    get_admission_state_api_v1_system_admission_get: {
+    get_admission_state: {
         parameters: {
             query?: never;
             header?: never;
@@ -6166,9 +6386,10 @@ export interface operations {
                     "application/json": components["schemas"]["AdmissionState"];
                 };
             };
+            default: components["responses"]["Problem"];
         };
     };
-    list_templates_api_v1_templates_get: {
+    list_templates: {
         parameters: {
             query?: never;
             header?: never;
@@ -6193,9 +6414,10 @@ export interface operations {
                 };
                 content?: never;
             };
+            default: components["responses"]["Problem"];
         };
     };
-    get_template_detail_api_v1_templates__template_id__get: {
+    get_template_detail: {
         parameters: {
             query?: never;
             header?: never;
@@ -6222,18 +6444,12 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_template_preview_api_v1_templates__template_id__preview_svg_get: {
+    get_template_preview: {
         parameters: {
             query?: never;
             header?: never;
@@ -6250,21 +6466,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "image/svg+xml": string;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Problem"];
         };
     };
-    instantiate_template_api_v1_templates__template_id__instantiate_post: {
+    instantiate_template: {
         parameters: {
             query?: never;
             header?: {
@@ -6290,18 +6500,16 @@ export interface operations {
                     "application/json": components["schemas"]["InstantiateResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_projects_api_v1_projects_get: {
+    list_projects: {
         parameters: {
             query?: never;
             header?: never;
@@ -6319,9 +6527,12 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectSummary"][];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_draft_api_v1_projects__project_id__draft_get: {
+    get_draft: {
         parameters: {
             query?: never;
             header?: never;
@@ -6343,18 +6554,14 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    save_draft_api_v1_projects__project_id__draft_put: {
+    save_draft: {
         parameters: {
             query?: {
                 create_if_absent?: boolean;
@@ -6380,18 +6587,14 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectSummary"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    delete_project_api_v1_projects__project_id__delete: {
+    delete_project: {
         parameters: {
             query?: never;
             header?: never;
@@ -6411,18 +6614,15 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectDeletionOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    reset_project_api_v1_projects__project_id__reset_post: {
+    reset_project: {
         parameters: {
             query?: never;
             header?: never;
@@ -6440,18 +6640,15 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    audit_project_curated_integrity_api_v1_projects__project_id__curated_integrity_get: {
+    audit_project_curated_integrity: {
         parameters: {
             query?: never;
             header?: never;
@@ -6471,18 +6668,14 @@ export interface operations {
                     "application/json": components["schemas"]["CuratedIntegrityAudit"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    repair_project_curated_integrity_api_v1_projects__project_id__curated_integrity_repair_post: {
+    repair_project_curated_integrity: {
         parameters: {
             query?: never;
             header?: never;
@@ -6502,18 +6695,15 @@ export interface operations {
                     "application/json": components["schemas"]["CuratedIntegrityAudit"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_snapshots_api_v1_projects__project_id__snapshots_get: {
+    list_snapshots: {
         parameters: {
             query?: {
                 limit?: number;
@@ -6536,18 +6726,14 @@ export interface operations {
                     "application/json": components["schemas"]["PageEnvelope_SnapshotSummary_"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_snapshot_api_v1_projects__project_id__snapshots__snapshot_id__get: {
+    get_snapshot: {
         parameters: {
             query?: never;
             header?: never;
@@ -6565,21 +6751,18 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": Record<string, never>;
+                    "application/yaml": string;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_project_deletion_api_v1_project_deletions__operation_id__get: {
+    get_project_deletion: {
         parameters: {
             query?: never;
             header?: never;
@@ -6599,18 +6782,13 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectDeletionOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    resume_project_deletion_api_v1_project_deletions__operation_id__resume_post: {
+    resume_project_deletion: {
         parameters: {
             query?: never;
             header?: never;
@@ -6630,18 +6808,14 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectDeletionOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    preview_api_v1_regions_preview_post: {
+    preview: {
         parameters: {
             query?: {
                 /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
@@ -6666,18 +6840,14 @@ export interface operations {
                     "application/json": components["schemas"]["RegionSummary"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    search_place_candidates_api_v1_regions_place_search_post: {
+    search_place_candidates: {
         parameters: {
             query?: never;
             header?: never;
@@ -6699,18 +6869,14 @@ export interface operations {
                     "application/json": components["schemas"]["PlaceSearchResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    resolve_place_region_api_v1_regions_place_resolve_post: {
+    resolve_place_region: {
         parameters: {
             query?: never;
             header?: never;
@@ -6732,18 +6898,14 @@ export interface operations {
                     "application/json": components["schemas"]["PlaceResolveResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_current_region_api_v1_projects__project_id__region_get: {
+    get_current_region: {
         parameters: {
             query?: {
                 include_geometry?: boolean;
@@ -6765,18 +6927,15 @@ export interface operations {
                     "application/json": components["schemas"]["CurrentRegionResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_run_incidents_api_v1_runs__run_id__incidents_get: {
+    list_run_incidents: {
         parameters: {
             query?: never;
             header?: never;
@@ -6796,18 +6955,14 @@ export interface operations {
                     "application/json": components["schemas"]["PageEnvelope_IncidentResponse_"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_run_diagnostics_api_v1_runs__run_id__diagnostics_get: {
+    get_run_diagnostics: {
         parameters: {
             query?: never;
             header?: never;
@@ -6827,18 +6982,14 @@ export interface operations {
                     "application/json": components["schemas"]["RunDiagnosticsResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_project_incidents_api_v1_projects__project_id__incidents_get: {
+    list_project_incidents: {
         parameters: {
             query?: {
                 limit?: number;
@@ -6861,18 +7012,14 @@ export interface operations {
                     "application/json": components["schemas"]["PageEnvelope_IncidentResponse_"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_incident_api_v1_incidents__incident_id__get: {
+    get_incident: {
         parameters: {
             query?: never;
             header?: never;
@@ -6892,18 +7039,14 @@ export interface operations {
                     "application/json": components["schemas"]["IncidentResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_presets_api_v1_catalog_presets_get: {
+    list_presets: {
         parameters: {
             query?: {
                 loader?: string | null;
@@ -6923,18 +7066,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_loaders_api_v1_catalog_loaders_get: {
+    list_loaders: {
         parameters: {
             query?: never;
             header?: never;
@@ -6952,9 +7090,12 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_enums_api_v1_catalog_enums_get: {
+    get_enums: {
         parameters: {
             query?: {
                 /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
@@ -6975,18 +7116,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_languages_api_v1_catalog_languages_get: {
+    list_languages: {
         parameters: {
             query?: never;
             header?: never;
@@ -7004,9 +7140,12 @@ export interface operations {
                     "application/json": components["schemas"]["UiLanguagesResponse"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_grids_api_v1_catalog_grids_get: {
+    list_grids: {
         parameters: {
             query?: never;
             header?: never;
@@ -7024,9 +7163,12 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_metrics_api_v1_catalog_metrics_get: {
+    list_metrics: {
         parameters: {
             query?: {
                 /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
@@ -7047,18 +7189,13 @@ export interface operations {
                     "application/json": components["schemas"]["PublishedMetricsResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    validate_config_api_v1_config_validate_post: {
+    validate_config: {
         parameters: {
             query?: never;
             header?: never;
@@ -7080,12 +7217,18 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": Record<string, never>;
+                    "application/yaml": string;
                 };
             };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    annotate_config_api_v1_config_annotate_post: {
+    annotate_config: {
         parameters: {
             query?: never;
             header?: never;
@@ -7106,12 +7249,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/yaml": string;
                 };
             };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    config_schema_api_v1_config_schema_get: {
+    config_schema: {
         parameters: {
             query?: {
                 /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
@@ -7132,18 +7280,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    gtfs_candidates_api_v1_projects__project_id__gtfs_candidates_get: {
+    gtfs_candidates: {
         parameters: {
             query?: {
                 q?: string | null;
@@ -7165,18 +7308,15 @@ export interface operations {
                     "application/json": components["schemas"]["GtfsCandidates"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    gtfs_feed_check_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__get: {
+    gtfs_feed_check: {
         parameters: {
             query?: never;
             header?: never;
@@ -7197,18 +7337,17 @@ export interface operations {
                     "application/json": components["schemas"]["QuickCheck"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    gtfs_feed_datasets_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__datasets_get: {
+    gtfs_feed_datasets: {
         parameters: {
             query?: never;
             header?: never;
@@ -7229,18 +7368,15 @@ export interface operations {
                     "application/json": components["schemas"]["GtfsDatasets"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    gtfs_days_api_v1_projects__project_id__gtfs_days_get: {
+    gtfs_days: {
         parameters: {
             query?: never;
             header?: never;
@@ -7260,18 +7396,17 @@ export interface operations {
                     "application/json": components["schemas"]["GtfsDays"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    start_gtfs_download_api_v1_projects__project_id__gtfs_downloads_post: {
+    start_gtfs_download: {
         parameters: {
             query?: never;
             header?: never;
@@ -7295,18 +7430,18 @@ export interface operations {
                     "application/json": components["schemas"]["GtfsDownloadStarted"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    gtfs_download_api_v1_projects__project_id__gtfs_downloads__download_id__get: {
+    gtfs_download: {
         parameters: {
             query?: never;
             header?: never;
@@ -7327,18 +7462,14 @@ export interface operations {
                     "application/json": components["schemas"]["GtfsDownload"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_profiles_api_v1_uploads_profiles_get: {
+    list_profiles: {
         parameters: {
             query?: never;
             header?: never;
@@ -7358,9 +7489,12 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    upload_api_v1_uploads_post: {
+    upload: {
         parameters: {
             query: {
                 /** @description Upload profile (e.g. region_boundary) */
@@ -7388,18 +7522,17 @@ export interface operations {
                     "application/json": components["schemas"]["UploadResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            413: components["responses"]["ContentTooLarge"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            507: components["responses"]["InsufficientStorage"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_indicators_api_v1_projects__project_id__indicators_get: {
+    list_indicators: {
         parameters: {
             query?: never;
             header?: never;
@@ -7419,18 +7552,14 @@ export interface operations {
                     "application/json": components["schemas"]["IndicatorListResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_city_summary_api_v1_projects__project_id__city_summary_get: {
+    get_city_summary: {
         parameters: {
             query?: never;
             header?: never;
@@ -7450,18 +7579,14 @@ export interface operations {
                     "application/json": components["schemas"]["CitySummaryResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_city_card_api_v1_projects__project_id__city_card_get: {
+    get_city_card: {
         parameters: {
             query?: {
                 format?: "png" | "pdf";
@@ -7480,22 +7605,18 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "image/png": unknown;
-                    "application/pdf": unknown;
+                    "image/png": string;
+                    "application/pdf": string;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    delete_indicator_results_api_v1_projects__project_id__indicator_results_delete: {
+    delete_indicator_results: {
         parameters: {
             query?: never;
             header?: never;
@@ -7513,18 +7634,15 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get: {
+    get_indicator_result_values: {
         parameters: {
             query?: {
                 include_nulls?: boolean;
@@ -7549,18 +7667,16 @@ export interface operations {
                     "application/json": components["schemas"]["IndicatorValuesResponse"] | components["schemas"]["IndicatorValueSummaryResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    export_indicator_result_api_v1_projects__project_id__indicator_results__result_set_id__export_get: {
+    export_indicator_result: {
         parameters: {
             query?: {
                 format?: "csv" | "geojson";
@@ -7580,21 +7696,19 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "text/csv": string;
+                    "application/geo+json": Record<string, never>;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    list_assets_api_v1_projects__project_id__assets_get: {
+    list_assets: {
         parameters: {
             query?: {
                 zone?: ("raw" | "standardized" | "curated" | "serving" | "report") | null;
@@ -7616,18 +7730,15 @@ export interface operations {
                     "application/json": components["schemas"]["AssetListResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_attribution_api_v1_projects__project_id__attribution_get: {
+    get_attribution: {
         parameters: {
             query?: never;
             header?: never;
@@ -7647,18 +7758,15 @@ export interface operations {
                     "application/json": components["schemas"]["AttributionResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_analysis_state_api_v1_projects__project_id__analysis_state_get: {
+    get_analysis_state: {
         parameters: {
             query?: never;
             header?: never;
@@ -7678,18 +7786,14 @@ export interface operations {
                     "application/json": components["schemas"]["AnalysisState"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_layers_manifest_api_v1_projects__project_id__layers_get: {
+    get_layers_manifest: {
         parameters: {
             query?: {
                 scenario_id?: string | null;
@@ -7713,18 +7817,14 @@ export interface operations {
                     "application/json": components["schemas"]["LayersManifestResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_layer_geojson_api_v1_projects__project_id__layers__type_slug__geojson_get: {
+    get_layer_geojson: {
         parameters: {
             query?: {
                 scenario_id?: string | null;
@@ -7749,18 +7849,16 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    export_layer_api_v1_projects__project_id__layers__type_slug__export_get: {
+    export_layer: {
         parameters: {
             query?: never;
             header?: never;
@@ -7778,21 +7876,18 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/geo+json": Record<string, never>;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get: {
+    get_layer_pmtiles: {
         parameters: {
             query: {
                 v: string;
@@ -7813,21 +7908,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/vnd.pmtiles": string;
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description The byte range a Range header asked for */
+            206: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/vnd.pmtiles": string;
                 };
             };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_layer_tile_api_v1_projects__project_id__tiles__type_slug___z___x___y__mvt_get: {
+    get_layer_tile: {
         parameters: {
             query?: {
                 scenario_id?: string | null;
@@ -7853,21 +7953,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/vnd.mapbox-vector-tile": string;
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description No feature of the layer falls in this tile */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
+                content?: never;
             };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
+            422: components["responses"]["UnprocessableContent"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_workspace_manifest_api_v1_projects__project_id__workspace_get: {
+    get_workspace_manifest: {
         parameters: {
             query?: never;
             header?: never;
@@ -7887,18 +7993,14 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectWorkspaceManifest"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    download_report_api_v1_projects__project_id__reports__report_run_id__get: {
+    download_report: {
         parameters: {
             query?: {
                 view?: boolean;
@@ -7917,20 +8019,27 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/pdf": string;
+                };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description The byte range a Range header asked for */
+            206: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/pdf": string;
                 };
             };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_worker_capacity_api_v1_system_capacity_get: {
+    get_worker_capacity: {
         parameters: {
             query?: never;
             header?: never;
@@ -7948,9 +8057,12 @@ export interface operations {
                     "application/json": components["schemas"]["WorkerCapacityState"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    get_storage_usage_api_v1_system_storage_get: {
+    get_storage_usage: {
         parameters: {
             query?: never;
             header?: never;
@@ -7968,9 +8080,12 @@ export interface operations {
                     "application/json": components["schemas"]["StorageUsage"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
         };
     };
-    clear_download_cache_api_v1_system_cache_delete: {
+    clear_download_cache: {
         parameters: {
             query?: never;
             header?: never;
@@ -7986,9 +8101,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    clear_scratch_api_v1_system_scratch_delete: {
+    clear_scratch: {
         parameters: {
             query?: never;
             header?: never;
@@ -8004,9 +8123,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    clear_all_indicator_results_api_v1_system_indicator_results_delete: {
+    clear_all_indicator_results: {
         parameters: {
             query?: never;
             header?: never;
@@ -8022,9 +8145,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    reclaim_project_space_api_v1_system_projects__project_id__reclaim_post: {
+    reclaim_project_space: {
         parameters: {
             query?: {
                 dry_run?: boolean;
@@ -8047,18 +8174,14 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectReclaimReport"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
-    factory_reset_api_v1_system_reset_post: {
+    factory_reset: {
         parameters: {
             query?: never;
             header?: never;
@@ -8078,15 +8201,11 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
         };
     };
 }
