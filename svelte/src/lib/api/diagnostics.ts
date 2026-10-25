@@ -122,6 +122,13 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 		section: 'gtfs',
 		label: 'Edit public transport'
 	},
+	gtfs_feed_unreadable: {
+		title: 'A timetable cannot be read',
+		message:
+			'The departures of a timetable this project uses could not be worked out from its file. Under Public transport, use another copy of it or another timetable, then run the analysis again.',
+		section: 'gtfs',
+		label: 'Edit public transport'
+	},
 	gtfs_no_stops_in_area: {
 		title: 'No public transport in the chosen days and hours',
 		message:

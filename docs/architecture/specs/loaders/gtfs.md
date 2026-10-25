@@ -135,7 +135,9 @@ The single `derive` step:
    kept, each trip whole. `trips`, the calendars and every other member are
    copied unchanged, so the feed-wide decisions read the whole feed: whether
    to split by direction, the feed's date span, and the `interpolated` flag
-   (a trip anywhere with an untimed row sets it). `shapes.txt` is dropped;
+   (a trip anywhere with an untimed row sets it). gtfs-kit's statistics are
+   handed only the trips with stop times, so a day on which only trips outside
+   the area run is a day with no service there (see §6). `shapes.txt` is dropped;
    the loader never reads it. Every per-stop value is unchanged, field by
    field (`tests/unit/test_gtfs_area_slim.py`); a national feed's
    `stop_times` never sits in memory whole (Lisbon's TML feed 9.4 → 6.9 GB
@@ -219,12 +221,21 @@ inventory").
   8 digits (both raised at param-parse time by field validators); a
   `feed_path` is a symlink (rejected in `source_fingerprint` — pass the
   regular-file target); the region feature `region_record_ref` is not
-  found in the upstream `region` loader's results; `gtfs-kit`'s
-  `compute_stop_stats` fails on a feed for the chosen date.
+  found in the upstream `region` loader's results.
 - `GtfsNoStopsInArea` (`error_code = "gtfs_no_stops_in_area"`, a
   `ValueError`) — no feed has a stop in the study area served in the chosen
-  hours on the chosen days, so the layer would be empty. The run's failure
-  screen sends the user to the public transport settings.
+  hours on the chosen days, so the layer would be empty. An analysed day on
+  which only trips outside the study area run (a weekday line on a Saturday,
+  a line that ends partway through the week) gives no stop: gtfs-kit, handed
+  only the trips with stop times after the area cut, has no trip for that day
+  and skips it, where it used to fail on an empty join (`At least one trip
+  direction ID value must be non-NaN`, or `KeyError: 'start_time'` pooled).
+  The run's failure screen sends the user to the public transport settings.
+- `GtfsFeedUnreadable` (`error_code = "gtfs_feed_unreadable"`, a
+  `ValueError`) — `gtfs-kit`'s `compute_stop_stats` still fails on a feed
+  for the chosen days. The code is the one the settings page gives a
+  timetable it cannot read; the run's failure screen sends the user to the
+  public transport settings to use another copy or another timetable.
 - `FileNotFoundError` — a feed file in `feed_paths` does not exist
   (raised in `source_fingerprint`).
 
