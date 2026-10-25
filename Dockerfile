@@ -74,7 +74,7 @@ RUN python -m venv /opt/venv
 # deploy/release.sh renders it, then installed by pip with --require-hashes. uv
 # is copied from its pinned image (Astral's documented way) and stays in this
 # stage.
-COPY --from=ghcr.io/astral-sh/uv:0.12.23@sha256:61d393e44e249f2e4b526b6c7ddcecce245946826e608e11c93ad4f5bba55b21 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.4@sha256:9f130421e930bfbdc563c00740466603f8723158e90297d07957c2294640262b /uv /bin/uv
 COPY pyproject.toml uv.lock ./
 RUN uv export --frozen --quiet --format requirements.txt --no-emit-project --no-dev \
         --extra server -o requirements.lock.txt \
