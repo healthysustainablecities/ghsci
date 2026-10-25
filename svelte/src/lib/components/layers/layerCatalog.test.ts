@@ -179,6 +179,9 @@ describe('tooltipFor (choropleth value as metadata)', () => {
 		expect(service(0.8)).toBe('Only on some of the days measured');
 		expect(service(null)).toBe('Frequent (≤20 min)');
 		expect(service()).toBe('Frequent (≤20 min)');
+		const oneDay = { stop_id: 's2', headway_min: 8, coverage_unmeasured: true };
+		const card = tooltipFor(manifestLayer('pt_stop'), 0.8)!;
+		expect(tooltipRows(card, oneDay).at(-1)?.value).toBe('Not counted: measured on one day');
 	});
 
 	it('a non-choropleth layer with no static tooltip is highlight-only (null)', () => {

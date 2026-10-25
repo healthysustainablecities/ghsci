@@ -11,7 +11,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: GtfsLoaderParams
 parameters_fields:
-  [agency_ids, auto_days_year, date_range, extended_route_types, feature_type_id, feed_dates, feed_paths, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_feeds, headway_model, interpolate_stop_times, legacy_no_direction_split, region_record_ref, representative_date, route_types, service_days, source_record_ref_prefix, time_window, transitland_api_key]
+  [agency_ids, auto_days_year, coverage_model, date_range, extended_route_types, feature_type_id, feed_dates, feed_paths, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_feeds, headway_model, interpolate_stop_times, legacy_no_direction_split, region_record_ref, representative_date, route_types, service_days, source_record_ref_prefix, time_window, transitland_api_key]
 expectation_set: GtfsExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -71,6 +71,7 @@ there is deliberately no frequency-threshold vocabulary in it (see the
 | `agency_ids` | `list[str] \| None` | `None` | — | Filter trips to these `agency_id`s. `None` keeps all agencies. A feed whose routes leave `agency_id` out (allowed with one agency) is run by the one agency of its `agency.txt`; with other than one, the filter cannot be applied and the run stops with `gtfs_no_stops_in_area`. |
 | `interpolate_stop_times` | `bool` | `False` | — | When `True`, linearly interpolate blank `stop_times` arrival/departure times per trip (GTFS allows them between timepoints). When `False`, a stop inside the study area that every trip leaves untimed has no departure and is left out; the loader counts those stops in a warning and the full check reports them (`untimed_stops_in_area`). The resolver sends the methodology's value when the project's first feed sets none (`gtfs_interpolate_stop_times`: on under `v1`, nothing under `legacy_v0` / `legacy_v4_16`). |
 | `headway_model` | `Literal["gtfs_kit","legacy","legacy_corrected"]` | `gtfs_kit` | — | How a stop's headway is worked out. `gtfs_kit`: the mean gap between its consecutive departures in the window (a stop with one departure has none; the window includes its end). `legacy`: legacy GHSCI's counter, per direction, mode and service date `round(window_minutes / departures)` over the departures in `[start, end)` compared as text, averaged over the dates the stop is served, the lowest direction and mode kept; a stop with one departure has the whole window; only the 10 standard route types count; a trip with no `direction_id` is a direction of its own; a `frequencies.txt` entry replaces the count (weighted average of `headway_secs`). `legacy_corrected`: that counter with two rules that depend on how the feed is written put right (times are read as seconds, not compared as text; the last stop of a trip and a `pickup_type` of 1 are not departures) and one made visible (a stop with a counted departure from a trip that has no `direction_id` is stored with `split_directions` false and counted in a warning; those trips are still one group, as in legacy). Resolver-owned from the methodology (`gtfs_headway_model`); left out of the dump while `gtfs_kit`. |
+| `coverage_model` | `Literal["stop","reported_service"]` | `stop` | — | How a stop's `service_coverage` (the share of the analysed days with a departure in the window) is measured. `stop`: in either direction, over the dates inside the calendar span of the routes the filters keep; 1.0 on a single analysed day. `reported_service`: in the direction whose headway is reported (the lowest; of two as low, the better covered; with the directions pooled, both), over the dates inside the whole timetable's calendar span, read before the `route_types` / `agency_ids` filters; on a single analysed day not measured (`service_coverage` null, `coverage_unmeasured` true). It also stores `coverage_basis_days`. For `headway_model: gtfs_kit` only: refused with a legacy counter, which keeps its own share. Resolver-owned from the methodology (`gtfs_coverage_model`: `reported_service` under `v1`); left out of the dump while `stop`. |
 | `legacy_no_direction_split` | `bool` | `False` | — | When `True`, skip the per-direction split + min-across-directions aggregation and pool the directions. Not legacy parity: legacy splits by direction and keeps the lowest too, so pooling reports a shorter headway than legacy on a bidirectional route. |
 | `source_record_ref_prefix` | `str` | `pt_stop` | — | Prefix for each emitted feature's `source_record_ref` (`{prefix}_{feed_id}:{stop_id}`). |
 
@@ -134,8 +135,10 @@ The single `derive` step:
    (grown by 1e-6°, so a boundary stop is never lost to float parsing) are
    kept, each trip whole. `trips`, the calendars and every other member are
    copied unchanged, so the feed-wide decisions read the whole feed: whether
-   to split by direction, the feed's date span, and the `interpolated` flag
-   (a trip anywhere with an untimed row sets it). gtfs-kit's statistics are
+   to split by direction, the feed's date span (after the `route_types` /
+   `agency_ids` filters, or before them under `coverage_model:
+   reported_service`), and the `interpolated` flag (a trip anywhere with an
+   untimed row sets it). gtfs-kit's statistics are
    handed only the trips with stop times, so a day on which only trips outside
    the area run is a day with no service there (see §6). `shapes.txt` is dropped;
    the loader never reads it. Every per-stop value is unchanged, field by
@@ -171,10 +174,22 @@ The single `derive` step:
    not gated) and `dates_outside_feed_span` (requested dates outside the
    feed's declared calendar span: absence of data, not of service, so they
    are left out of the headways and the share; logged, never an error; a
-   feed with no requested date inside its span gives no stops). Under `methodology: v1` the frequent-service predicates
-   (`headway_le_{20,30}`) also require `service_coverage >= 0.8`; a record
-   without the attribute (pre-coverage artifact) passes on headway alone
-   until the loader re-derives it.
+   feed with no requested date inside its span gives no stops). Under
+   `coverage_model: reported_service` (`v1`) the share is that of the
+   direction whose headway is reported, its span the whole timetable's (a
+   mode whose own calendar ends midweek is not running on the days after),
+   and two attributes are added: `coverage_basis_days` (how many dates the
+   share is taken over) and `coverage_unmeasured` (one date: the share of one
+   day says nothing of the others, so `service_coverage` is null). A stop
+   served one way every 10 minutes on Mondays only, and the other way hourly
+   every weekday, has a 10-minute headway and a coverage of 0.2 (it was 1.0).
+   Under `methodology: v1` the frequent-service predicates
+   (`headway_le_{20,30}`) also require `service_coverage >= 0.8`, and count
+   no stop with `coverage_unmeasured` (so a `v1` project measured on one day
+   has no frequent stop; the loader logs it); a record without the attribute
+   (pre-coverage artifact) passes on headway alone until the loader
+   re-derives it. The map's stop card says so ("Not counted: measured on one
+   day").
 
    **No frequency cutoff is applied and none is recorded.** Every stop is emitted with
    its measured `headway_min`; the threshold belongs to the consumer. The producers

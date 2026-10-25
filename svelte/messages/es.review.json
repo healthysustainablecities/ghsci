@@ -378,6 +378,7 @@
 	"map_tooltip_headway": "draft",
 	"map_tooltip_headway_frequent": "draft",
 	"map_tooltip_headway_infrequent": "draft",
+	"map_tooltip_headway_one_day": "draft",
 	"map_tooltip_headway_some_days": "draft",
 	"map_tooltip_headway_within_30": "draft",
 	"map_tooltip_no_data": "draft",

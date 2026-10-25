@@ -1951,6 +1951,11 @@ reduced service, and it fails exactly the projects whose timetable expires durin
 export), where a date past the span is likely service the export left out; then the right answer is a fresher copy, which
 the Settings page offers.
 
+*Revisited 2026-10-25.* Under `v1` the span is the whole timetable's, read before the `route_types` and `agency_ids`
+filters: a mode whose own calendar ends midweek, in a timetable that runs all week, is not running on the days after,
+which is absence of service (see "Under v1, a stop's service coverage is that of the service its headway reports"
+below). `legacy_v0` and `legacy_v4_16` keep the span of the routes the filters keep.
+
 ## Under v1, a stop a trip passes with blank times is given interpolated ones
 
 **What we do.** Under `v1`, a project whose first GTFS feed does not set `interpolate_stop_times` has it set: blank
@@ -2044,3 +2049,67 @@ that certification.
 
 **What would change our mind.** A certification run whose figures differ from legacy's reference outputs because of the
 clip or the derived region; then the example should carry the whole extract or legacy's own region polygon.
+
+## Under v1, a stop's service coverage is that of the service its headway reports
+
+**What we do.** Under `v1` (`gtfs_coverage_model = "reported_service"`), the GTFS loader measures a stop's
+`service_coverage`, the share of the analysed days with a departure in the window that the `v1` gate (0.8) reads, on the
+service the stop's headway reports:
+- in the direction whose headway is reported: the lowest of the directions' mean headways; of two as low, the better
+  covered. With the directions pooled (a feed that leaves `direction_id` blank on a trip, or `legacy_no_direction_split`),
+  the two together, as before;
+- over the analysed days inside the whole timetable's calendar span, read before the `route_types` and `agency_ids`
+  filters (the dated note on "A stop's service coverage is taken over the dates its timetable describes");
+- not on a single analysed day. One day measured (a stated date, a week of which the timetable describes one day, or the
+  nearest day the day pick gives a timetable with no full week) stores no coverage (`service_coverage` null,
+  `coverage_unmeasured` true), and the gate counts the stop as not frequent. The loader logs it, and the stop's card on
+  the map says "Not counted: measured on one day".
+
+Each stop also stores `coverage_basis_days`, the number of days its share is taken over, and `dates_outside_feed_span`
+counts the days outside the timetable's span. The headway, `headway_p85`, the in-window trip count and the stops emitted do
+not change. `legacy_v0` and `legacy_v4_16` send nothing, so their stops, parameters and ingestion keys are as they were. The
+legacy counters (`headway_model` `legacy` and `legacy_corrected`) keep their own share, and the loader refuses
+`reported_service` with them.
+
+**Why.** The gate counts a stop frequent when its headway is within the cutoff and that service runs on 80 % of the days
+measured. Three readings of the share measured something else. Each is reproduced on a synthetic feed in
+`tests/unit/test_gtfs_coverage_basis.py`, through the parameters the resolver gives a `v1` project and `v1`'s own
+predicate:
+- The headway is the lowest direction's (Conveyal R5 and OpenTripPlanner do the same, and so does legacy), and the days
+  were counted in either direction. A stop served one way every 10 minutes on Mondays only, and the other way hourly every
+  weekday, had a headway of 10 minutes and a coverage of 1.0, so `v1` counted it frequent within 20 minutes. The 10-minute
+  service runs on one day of five: 0.2.
+- On one analysed day every stop with service that day had a share of 1.0, so the gate passed every stop its headway
+  passed. One day says nothing of the regularity the gate is there to check.
+- The span decides which requested days are absence of data rather than of service. It was read after the filters, from
+  the calendars of the kept routes alone. A tram line whose calendar ends on a Wednesday, in a timetable whose buses run all
+  week, measured for its trams from Monday to Friday, read Thursday and Friday as absence of data and the stop as covered
+  (1.0). The timetable describes those days, and the trams do not run on them: 0.6.
+
+**The alternative.**
+- Gate each direction on its own: a stop is frequent when some direction is within the cutoff on 80 % of the days. It is
+  exact where the lowest direction is intermittent and another is frequent every day, which the rule above counts as not
+  frequent. It needs a headway and a coverage per direction on each stop, which the stop record does not carry. On Las
+  Palmas the two readings give the same stops (448 within 20 minutes and 661 within 30, over the example's days).
+- Keep a share of 1.0 on one day, as `legacy_v0` does. It is the reason a day measured passed every stop.
+- Ask for more than two days. Not done: at 80 %, two days already need both.
+
+**Evidence.**
+- `tests/unit/test_gtfs_coverage_basis.py`: the three reproductions, and the week of which the timetable describes one day,
+  fail `v1`'s gate on the code before this change and pass after it. Under `legacy_v0` and `legacy_v4_16` the same stops are
+  stored as before, with no new attribute, and stay frequent.
+- Las Palmas, the bundled 2023 feed: the GTFS parameters the resolver shapes for each methodology, the stops the loader
+  stores and each methodology's two frequent-service predicates. The days are the bundled example's (43 weekdays from 5
+  April to 5 June 2023, 07:00–19:00), the same with no window (the AM peak), its Saturdays (9), one date (19 April), a bus
+  filter, and the directions pooled; the areas are the study region (742 stops) and a box holding every stop (788).
+  - `legacy_v0` and `legacy_v4_16`: 24 configurations, every stop's attributes and both predicates identical. The loader's
+    own records under each headway model (66 configurations, 33,162 records) are identical too.
+  - `v1` over a range: no stop's coverage moves, so neither predicate does. Every stop's coverage is 1.0 before and after:
+    Las Palmas runs the same timetable on every weekday it measures, and in every stop's lowest direction. Each stop gains
+    `coverage_basis_days` (43, or 9 on Saturdays).
+  - `v1` on one date: every stop's coverage goes from 1.0 to unmeasured. The stops counted frequent go from 448 to none
+    within 20 minutes, and from 661 to none within 30 (676 on the box).
+
+**What would change our mind.** A reviewed method that gates each direction on its own headway and coverage, which would
+replace the rule. Or projects that can only be measured on one day (a timetable published for a single day), where a single
+day's service would have to stand for the week.

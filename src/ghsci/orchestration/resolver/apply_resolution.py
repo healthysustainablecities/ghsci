@@ -699,6 +699,10 @@ def _shape_osm_chain(
     # every other project's params (and so its ingestion key) stay as they were.
     if policy.gtfs_headway_model != "gtfs_kit":
         gtfs_params["headway_model"] = policy.gtfs_headway_model
+    # Coverage measured on the service the headway reports where the methodology asks;
+    # nothing is sent otherwise, so other projects' ingestion keys stay as they were.
+    if policy.gtfs_coverage_model != "stop":
+        gtfs_params["coverage_model"] = policy.gtfs_coverage_model
     params_by_role["gtfs"] = gtfs_params
     loader_classes.append(GtfsLoader)
 
