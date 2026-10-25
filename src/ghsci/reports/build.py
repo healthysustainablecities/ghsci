@@ -38,7 +38,7 @@ from ghsci.reports.context import (
     ReportPicture,
     ReportStats,
 )
-from ghsci.roi._geometry import resolve_metric_crs
+from ghsci.roi._geometry import resolve_metric_crs, validate_where_expression
 from ghsci.settings import ProjectConfig
 from ghsci.settings.reporting import ReportImage
 
@@ -225,7 +225,7 @@ def _read(
 
         def ids(grain: str) -> str:
             return (
-                f"id IN (SELECT feature_id FROM scope WHERE type_slug = '{grain}')"
+                f"id IN (SELECT feature_id FROM scope WHERE type_slug = '{grain}')"  # noqa: S608 - grain is 'region' or 'grid_cell'
                 if scoped
                 else "TRUE"
             )
@@ -296,12 +296,90 @@ def _bundled_only(path: str, field: str) -> str:
     return str(resolve_source_locator(path))
 
 
+#: GDAL's comparison words, as the region grammar spells them.
+_SQL_WORDS = {"AND": "and", "OR": "or", "NOT": "not", "IN": "in"}
+
+
+def _from_gdal_comparisons(where: str) -> str | None:
+    """``where`` in GDAL's comparison subset (``=``, ``<>``, ``AND``, ``OR``,
+    ``NOT``, ``IN``, ``'…'`` strings with ``''`` for a quote) rewritten in the
+    region grammar, or None when it is not that. It only respells: the result
+    is validated like any other filter, so nothing more is allowed."""
+    import io
+    import tokenize
+
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(where.strip()).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return None
+    pieces: list[str] = []
+    literal: str | None = None  # the string just written, which '' continues
+    end = (0, 0)
+    for token in tokens:
+        kind, text = token.type, token.string
+        if kind == tokenize.STRING:
+            if len(text) < 2 or text[0] != "'" or text[-1] != "'":
+                return None  # "…" is an identifier in SQL; prefixes are Python's
+            value = text[1:-1]  # SQL has no backslash escapes
+            if literal is not None and token.start == end:
+                literal += "'" + value
+                pieces[-1] = repr(literal)
+            else:
+                literal = value
+                pieces.append(repr(value))
+        else:
+            literal = None
+            if kind == tokenize.OP and text == "=":
+                text = "=="
+            elif kind == tokenize.OP and text == "<>":  # one token before 3.13
+                text = "!="
+            elif (
+                kind == tokenize.OP
+                and text == ">"
+                and pieces[-1:] == ["<"]
+                and token.start == end
+            ):
+                pieces[-1], text = "!=", ""
+            elif kind == tokenize.NAME and text.upper() in _SQL_WORDS:
+                text = _SQL_WORDS[text.upper()]
+            pieces.append(text)
+        end = token.end
+    return " ".join(piece for piece in pieces if piece.strip())
+
+
+def _region_filter(where: str) -> str:
+    """``where`` in the region grammar: as written when it is (the documented
+    form), else respelled from GDAL's comparisons, which legacy's boundary
+    filters were written in (``ogr2ogr -where``) and this setting took until
+    SEC-3b. ``ValueError`` for anything else."""
+    context = "report boundary layer"
+    try:
+        validate_where_expression(where, context=context)
+    except ValueError as refused:
+        respelled = _from_gdal_comparisons(where)
+        if respelled is None:
+            raise
+        try:
+            validate_where_expression(respelled, context=context)
+        except ValueError:
+            raise refused from None
+        return respelled
+    return where
+
+
 def to_metric_layer(path: str, where: str | None, crs: str) -> Any:
-    """A boundary layer's features (``where`` filters them, as legacy's
-    ``-where``), dissolved, in ``crs``."""
+    """A boundary layer's features (``where`` filters them, as for a region
+    file), dissolved, in ``crs``.
+
+    The filter is applied here, never handed to GDAL: pyogrio's ``where`` is
+    pasted into the driver's own SQL (SQLite, for a GeoPackage), and this is
+    project config that anyone who can edit the project writes."""
     import pyogrio
 
-    frame = pyogrio.read_dataframe(path, where=where)
+    query = None if where is None else _region_filter(where)
+    frame = pyogrio.read_dataframe(path)
+    if query is not None:
+        frame = frame.query(query)
     return shapely.union_all(frame.to_crs(crs).geometry.to_numpy())
 
 

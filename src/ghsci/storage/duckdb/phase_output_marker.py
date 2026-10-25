@@ -81,7 +81,7 @@ class DuckdbPhaseOutputMarkerRepository:
     def get_marker(self, phase_run_id: str) -> PhaseOutputMarker | None:
         row = fetch_one_dict(
             self._con.execute(
-                f"SELECT {_COLUMNS} FROM catalog.phase_output_marker "
+                f"SELECT {_COLUMNS} FROM catalog.phase_output_marker "  # noqa: S608 - constant columns
                 "WHERE phase_run_id = ?",
                 [phase_run_id],
             )

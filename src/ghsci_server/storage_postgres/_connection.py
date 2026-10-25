@@ -110,8 +110,10 @@ class _RecordingCursor(psycopg.Cursor[Any]):
 # A schema name reaches SQL by interpolation in a few places that cannot take a
 # parameter (CREATE SCHEMA, search_path). psycopg.sql.Identifier quotes them, but
 # the adapter also builds the three derived names by concatenation, so the base
-# name is validated once here rather than trusted at each use.
-_SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]{0,48}$")
+# name is validated once here rather than trusted at each use. ``\Z``, not ``$``:
+# ``$`` also matches before a trailing newline, and the migrations render the
+# name unquoted.
+_SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]{0,48}\Z")
 
 # The connection a unit of work has claimed, if one is open on this context.
 #

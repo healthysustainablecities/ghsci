@@ -197,7 +197,7 @@ class SqliteCacheCatalogRepository:
         where = "WHERE g.artifact_key = ?" if artifact_key is not None else ""
         rows = fetch_all(
             self._con,
-            "SELECT g.artifact_key, g.generation_id, g.landing_path, g.size_bytes, "
+            "SELECT g.artifact_key, g.generation_id, g.landing_path, g.size_bytes, "  # noqa: S608 - constant clause
             "g.created_at, g.retired_at, a.last_accessed_at, "
             "g.generation_id = a.active_generation_id AS is_active "
             "FROM cache_artifact_generations g JOIN cache_artifacts a "

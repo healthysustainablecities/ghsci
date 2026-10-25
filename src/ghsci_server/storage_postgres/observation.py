@@ -153,7 +153,7 @@ class PostgresObservationRepository:
             ids = [kept.get(i) or new_ids[i] for i in range(len(writes))]
             with dict_cursor(conn) as cur:
                 cur.execute(
-                    f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} WHERE o.id = ANY(%s)",
+                    f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} WHERE o.id = ANY(%s)",  # noqa: S608 - constant columns
                     (ids,),
                 )
                 by_id = {str(d["id"]): d for d in cur.fetchall()}
@@ -261,7 +261,7 @@ class PostgresObservationRepository:
             )
         params: list[Any] = [self._project_id, feature_type_slug]
         sql = (
-            f"SELECT {_O_COLUMNS} FROM observation o "
+            f"SELECT {_O_COLUMNS} FROM observation o "  # noqa: S608 - constant columns
             f"{_LINEAGE_JOIN} "
             "JOIN feature f ON f.project_id = o.project_id AND f.id = o.feature_id "
             "WHERE o.project_id = %s AND o.is_current AND f.is_current "

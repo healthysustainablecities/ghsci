@@ -110,7 +110,7 @@ class DuckdbRunRepository:
 
     def get(self, run_id: RunId) -> RunRow:
         row = fetch_one_dict(
-            self._con.execute(f"SELECT {_COLUMNS} FROM runs WHERE id = ?", [run_id])
+            self._con.execute(f"SELECT {_COLUMNS} FROM runs WHERE id = ?", [run_id])  # noqa: S608 - constant columns
         )
         if row is None:
             raise NotFoundError(f"run {run_id} not found")
@@ -123,7 +123,7 @@ class DuckdbRunRepository:
         params: list[Any] = [project_id, *([kind] if kind is not None else []), limit]
         rows = fetch_all_dicts(
             self._con.execute(
-                f"SELECT {_COLUMNS} FROM runs WHERE project_id = ? "
+                f"SELECT {_COLUMNS} FROM runs WHERE project_id = ? "  # noqa: S608 - constant columns
                 f"{kind_clause}"
                 "ORDER BY created_at DESC LIMIT ?",
                 params,

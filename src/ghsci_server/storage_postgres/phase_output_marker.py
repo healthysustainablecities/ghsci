@@ -49,7 +49,7 @@ class PostgresPhaseOutputMarkerRepository:
         """
         with self._connections.connection() as conn, dict_cursor(conn) as cur:
             cur.execute(
-                "INSERT INTO phase_output_marker (phase_output_id, project_id, "
+                "INSERT INTO phase_output_marker (phase_output_id, project_id, "  # noqa: S608 - constant columns
                 "workflow_run_id, phase_run_id, phase_key, input_fingerprint, "
                 "scenario_id, scenario_key, generation, semantic_fingerprint, "
                 "upstream_output_ids_json, artifact_manifest_json, "
@@ -89,7 +89,7 @@ class PostgresPhaseOutputMarkerRepository:
     def get_marker(self, phase_run_id: str) -> PhaseOutputMarker | None:
         with self._connections.connection() as conn, dict_cursor(conn) as cur:
             cur.execute(
-                f"SELECT {_COLUMNS} FROM phase_output_marker "
+                f"SELECT {_COLUMNS} FROM phase_output_marker "  # noqa: S608 - constant columns
                 "WHERE project_id = %s AND phase_run_id = %s",
                 (self._project_id, phase_run_id),
             )

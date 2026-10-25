@@ -288,7 +288,7 @@ and never makes the analysis stale.
 | `doi` | `str \| None` | `None` | The report's DOI; default: the report series' DOI. |
 | `cover_image`, `introduction_image` | `ReportImage \| None` | `None` | Photographs (`path` from a `report_image` upload, `credit`, `description` = alternative text). |
 | `boundary_citation` | `str` | `""` | Citation of the study-region boundary when no boundary layers are given. |
-| `boundary_layers` | `dict["administrative" \| "urban", BoundaryLayer]` | `{}` | Boundaries drawn on the study-region map for context (`path`, `where`, `source` for the legend, `citation`). |
+| `boundary_layers` | `dict["administrative" \| "urban", BoundaryLayer]` | `{}` | Boundaries drawn on the study-region map for context (`path`, `where`, `source` for the legend, `citation`). `where` is the region file's pandas-style filter (e.g. `"name == 'Las Palmas'"`), applied after read; it is never handed to GDAL as SQL. A filter in GDAL's comparison grammar (`=`, `<>`, `AND`, `OR`, `NOT`, `IN`, `'…'` strings), as legacy configs wrote them for `ogr2ogr -where`, is respelled into it; anything else in GDAL's grammar is refused. |
 
 `ReportLanguage` fields, all optional (a missing one falls back to the catalogue's
 wording for that language): `name`, `country`, `summary_spatial`, `city_context`,

@@ -25,7 +25,7 @@ class SqliteUserStorageUsageRepository:
         self._con = connection
 
     def list_all(self) -> dict[str, UserStorageUsage]:
-        rows = fetch_all(self._con, f"SELECT {_COLUMNS} FROM user_storage_usage")
+        rows = fetch_all(self._con, f"SELECT {_COLUMNS} FROM user_storage_usage")  # noqa: S608 - constant columns
         return {row["user_id"]: _to_usage(row) for row in rows}
 
     def replace_all(self, rows: list[UserStorageUsage]) -> None:
@@ -42,7 +42,7 @@ class SqliteUserStorageUsageRepository:
             for row in rows:
                 execute(
                     self._con,
-                    f"INSERT INTO user_storage_usage ({_COLUMNS}) "
+                    f"INSERT INTO user_storage_usage ({_COLUMNS}) "  # noqa: S608 - constant columns
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (
                         row.user_id,

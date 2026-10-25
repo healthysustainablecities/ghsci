@@ -35,8 +35,9 @@ _log = logging.getLogger(__name__)
 
 # A SQL-identifier guard for observation attribute_keys that get interpolated
 # into MVT struct field names / column aliases (DuckDB can't bind identifiers).
-# The keys are trusted registry constants; this is defence-in-depth.
-_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+# The keys are trusted registry constants; this is defence-in-depth. ``\Z``, not
+# ``$``: ``$`` also matches before a trailing newline.
+_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*\Z")
 
 
 def pop_weighted_block_agg_sql(slug: str) -> str:

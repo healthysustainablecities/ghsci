@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 import shapely
 
 from ghsci.analytics.snapshots import open_generation_snapshot
-from ghsci.reports.build import build_context, result_set_ids
+from ghsci.reports.build import build_context, result_set_ids, to_metric_layer
 from ghsci.reports.context import ReportBasemap
 from ghsci.settings.examples import las_palmas_template
 from ghsci.spatial.geoparquet import geo_metadata_json
@@ -232,3 +233,68 @@ def test_the_values_are_those_of_the_projects_network(tmp_path: Path) -> None:
     assert build_context(snapshot, cycling).stats.walkability_above_median is None
     assert result_set_ids(snapshot, "cycling") == []
     assert result_set_ids(snapshot, MODE) == [RESULT_SET]
+
+
+def _boundaries(tmp_path: Path) -> str:
+    """Three named squares side by side, 0.01° wide, in a GeoPackage: the
+    format GDAL answers in SQLite."""
+    import geopandas as gpd
+
+    path = tmp_path / "boundaries.gpkg"
+    gpd.GeoDataFrame(
+        {"name": ["inner", "outer", "it's"]},
+        geometry=[shapely.box(x, 0, x + 0.01, 0.01) for x in (0, 0.01, 0.02)],
+        crs="EPSG:4326",
+    ).to_file(path, layer="boundaries", driver="GPKG")
+    return str(path)
+
+
+def _squares(layer: Any) -> tuple[int, int]:
+    """Which squares a layer covers, as (first, last) of 0, 1, 2."""
+    x_min, _, x_max, _ = layer.bounds
+    return round(x_min / 1113.19), round(x_max / 1113.19) - 1
+
+
+def test_a_boundary_filter_selects_by_the_region_grammar(tmp_path: Path) -> None:
+    layer = to_metric_layer(_boundaries(tmp_path), 'name == "inner"', "EPSG:3857")
+    assert _squares(layer) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("where", "squares"),
+    [
+        ("name = 'inner'", (0, 0)),
+        ("name = 'inner' OR name = 'outer'", (0, 1)),
+        ("name <> 'inner' and NOT name = 'it''s'", (1, 1)),
+        ("name IN ('outer', 'it''s')", (1, 2)),
+        ("name = 'it''s'", (2, 2)),
+    ],
+)
+def test_a_filter_in_gdals_comparison_grammar_still_selects(
+    tmp_path: Path, where: str, squares: tuple[int, int]
+) -> None:
+    """Legacy's boundary filters went to ``ogr2ogr -where``, and this one went
+    to GDAL until SEC-3b, so a project may hold one in GDAL's grammar. Its
+    comparisons translate one to one (SQL's ``''`` included) and still select
+    the same features, without GDAL seeing them."""
+    assert (
+        _squares(to_metric_layer(_boundaries(tmp_path), where, "EPSG:3857")) == squares
+    )
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        # Both ran as SQL inside the GeoPackage: the filter went to GDAL verbatim.
+        "(SELECT count(*) FROM sqlite_master) > 0",
+        "name IN (SELECT name FROM boundaries)",
+        # Beyond the comparisons, GDAL's grammar is refused, saying why.
+        "name LIKE 'in%'",
+        "upper(name) = 'INNER'",
+    ],
+)
+def test_a_boundary_filter_is_not_sql(tmp_path: Path, where: str) -> None:
+    """``reporting.boundary_layers.*.where`` is project config, so anyone who
+    can edit a project writes it. It is the region file's filter, not SQL."""
+    with pytest.raises(ValueError, match="where filter"):
+        to_metric_layer(_boundaries(tmp_path), where, "EPSG:3857")

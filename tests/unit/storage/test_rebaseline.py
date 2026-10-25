@@ -91,6 +91,27 @@ def test_a_table_with_rows_is_refused_and_named(tmp_path: Path) -> None:
     assert plan.blocked == {"keeper": 2}
 
 
+def test_a_quote_in_a_table_name_does_not_hide_its_rows(tmp_path: Path) -> None:
+    """The row count reads the name from ``sqlite_master`` into SQL. Quoted raw,
+    a ``"`` in it was a syntax error, which the count reads as "no table": zero
+    rows, so the refusal above would wave the table through to a DROP."""
+
+    v1 = _V1.replace("CREATE TABLE keeper", 'CREATE TABLE "kee""per"')
+    v1 = v1.replace("ON keeper", 'ON "kee""per"')
+    store = _store(tmp_path, v1)
+    _create(store)
+    con = _open(store)
+    con.execute("""INSERT INTO "kee""per" (id, stage) VALUES ('1', 'a')""")
+    con.commit()
+    con.close()
+
+    _store(tmp_path, v1.replace("'a', 'b', 'gone'", "'a', 'b'"))
+    plan = plan_for(store)
+
+    assert plan.refused
+    assert plan.blocked == {'kee"per': 1}
+
+
 def test_an_empty_table_is_rebuilt_and_the_checksum_moves(tmp_path: Path) -> None:
     store = _store(tmp_path, _V1)
     _create(store)
