@@ -54,11 +54,16 @@ def project_backend(
         yield open_project(b, project_id).backend, project_id
 
 
+# The AOI's (12.5°E, 45°N) UTM zone. Web Mercator, which these tests used, measures
+# that latitude 1.41 times too long and is refused as a metric CRS there.
+_TARGET_CRS = "EPSG:32633"
+
+
 def _net_params(**kw: Any) -> NetworkLoaderParams:
     """``NetworkLoaderParams`` for tests, injecting the resolver-owned
     ``target_crs`` and disabling simplification for the synthetic graph; these
     tests exercise sentinel/persistence plumbing, not PBF parsing."""
-    kw.setdefault("target_crs", "EPSG:3857")
+    kw.setdefault("target_crs", _TARGET_CRS)
     kw.setdefault("apply_osmnx_simplify", False)
     kw.setdefault("builder_backend", "legacy_osmnx_xml")
     return NetworkLoaderParams(**kw)
@@ -120,12 +125,12 @@ def _synthetic_columnar_result() -> Any:
     from ghsci.storage.interfaces.osm_network import OsmNetworkReadStats
 
     nodes, edges = _synthetic_walking_network()
-    nodes = nodes.reset_index().to_crs("EPSG:3857")
+    nodes = nodes.reset_index().to_crs(_TARGET_CRS)
     nodes["x"] = nodes.geometry.x
     nodes["y"] = nodes.geometry.y
     nodes = nodes[["osmid", "x", "y", "street_count", "geometry"]]
     edges = edges.reset_index()[["u", "v", "key", "length", "geometry"]].to_crs(
-        "EPSG:3857"
+        _TARGET_CRS
     )
     counts = NetworkStageCount(nodes=len(nodes), edges=len(edges))
     return ColumnarNetworkResult(
@@ -371,7 +376,7 @@ def test_default_columnar_backend_round_trips_sentinel_through_backend(
     )
     params = NetworkLoaderParams(
         feature_type_id=str(net_ftype.id),
-        target_crs="EPSG:3857",
+        target_crs=_TARGET_CRS,
         apply_osmnx_simplify=False,
     )
     assert params.builder_backend == "columnar_v1"

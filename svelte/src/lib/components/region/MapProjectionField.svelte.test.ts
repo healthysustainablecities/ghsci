@@ -54,6 +54,13 @@ test('the map projection: empty is automatic, a code is stored, anything else is
 	expect(screen.getByText(/Enter an EPSG code/).query()).toBeNull();
 });
 
+test("the hint names the study area's UTM zone once the area is known", async () => {
+	const screen = await render(MapProjectionField, { utmCrs: 'EPSG:32630' });
+	await expect
+		.element(screen.getByRole('textbox', { name: 'Map projection' }))
+		.toHaveAccessibleDescription(/Empty uses your study area's UTM zone, EPSG:32630\./);
+});
+
 test('the field follows a stored code it did not type', async () => {
 	const screen = await render(MapProjectionField);
 	projectStore.config.metric_crs = { id: 'EPSG:5635' };

@@ -139,7 +139,8 @@ All raised as `ValueError` (the runner re-raises uniformly as a loader registry
 error):
 
 - `metric_crs` set but empty, or set to a CRS that does not cover the region
-  (geographic CRS / wrong UTM zone — `assert_crs_covers`).
+  (geographic CRS / wrong UTM zone / a world CRS that stretches distances there,
+  such as Web Mercator away from the equator — `assert_crs_covers`).
 - The upstream `osm` loader did not propagate a `standardized_asset`.
 - The `region_record_ref` feature is absent from the upstream region loader's
   results.

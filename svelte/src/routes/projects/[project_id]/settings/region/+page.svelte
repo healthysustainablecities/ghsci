@@ -369,7 +369,7 @@
 				onregion={(region) => void applyRegion(region)}
 			/>
 
-			<MapProjectionField />
+			<MapProjectionField utmCrs={data?.utm_crs ?? null} />
 
 			<div class="flex flex-wrap items-center gap-3">
 				<StatusPill variant={status.variant} label={status.label} />

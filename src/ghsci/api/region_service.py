@@ -43,7 +43,9 @@ from ghsci.roi import (
 from ghsci.roi._geometry import (
     LEGACY_STUDY_BUFFER_M,
     buffer_polygon,
+    geodesic_area_km2,
     geometry_from_geojson,
+    resolve_metric_crs,
 )
 from ghsci.settings.project_config import CRSReference
 from ghsci.settings.region import (
@@ -176,6 +178,11 @@ class RegionSummary(BaseModel):
     study area is reported as. Both are kept so a UI can label them apart
     instead of silently quoting the larger one. ``None`` where the caller holds
     only one geometry and cannot say which it is (see ``current_region_response``)."""
+    utm_crs: str | None = None
+    """The region's UTM zone (``EPSG:326##`` north, ``327##`` south), picked from its
+    centroid: the projection an empty ``metric_crs`` uses, and the one the Region page
+    suggests. A configured projection that cannot measure the region true to scale is
+    refused at run time with the same suggestion."""
     provenance: dict[str, Any]
     geometry_geojson: dict[str, Any] | None = None
     buffer_geojson: dict[str, Any] | None = None
@@ -210,26 +217,23 @@ class CurrentRegionResponse(RegionSummary):
     attributes: dict[str, Any]
 
 
-def _geodesic_area_sqkm(geom: Any) -> float:
-    area_m2, _perimeter_m = _GEOD.geometry_area_perimeter(geom)
-    return abs(float(area_m2)) / 1_000_000.0
-
-
 def _grid_estimate(geom: Any, grid_size_m: float | None) -> tuple[int, str | None]:
     """(estimated cells, ceiling warning) for a metric_regular grid on ``geom``.
 
     Geodesic area/perimeter rather than the loader's metric-CRS measure — the
     difference is far inside the estimator's own safety margin, and the preview
-    must not need a CRS pick to answer. The loader's guard stays authoritative."""
+    must not need a CRS pick to answer. The loader's guard stays authoritative.
+    The area is ``geodesic_area_km2``'s, which does not depend on ring winding; a
+    perimeter is a length and never did."""
     from ghsci.loaders.builtins._grid_allocation import estimate_retained_cells
     from ghsci.settings.aggregation import RegularGridAggregation
 
     gsize = (
         grid_size_m if grid_size_m is not None else RegularGridAggregation().grid_size_m
     )
-    area_m2, perimeter_m = _GEOD.geometry_area_perimeter(geom)
+    _area_m2, perimeter_m = _GEOD.geometry_area_perimeter(geom)
     estimated = estimate_retained_cells(
-        abs(float(area_m2)), abs(float(perimeter_m)), gsize
+        geodesic_area_km2(geom) * 1_000_000.0, abs(float(perimeter_m)), gsize
     )
     return estimated, grid_cell_warning(estimated, gsize)
 
@@ -330,10 +334,11 @@ def _summary_from_roi(
             float(extent_geom.bounds[3]),
         ),
         centroid=(float(centroid.x), float(centroid.y)),
-        area_sqkm=_geodesic_area_sqkm(extent_geom),
+        area_sqkm=geodesic_area_km2(extent_geom),
         boundary_area_sqkm=(
-            None if boundary_geom is None else _geodesic_area_sqkm(boundary_geom)
+            None if boundary_geom is None else geodesic_area_km2(boundary_geom)
         ),
+        utm_crs=resolve_metric_crs(roi.geometry, None),
         provenance=roi.provenance,
         geometry_geojson=_geometry_geojson(
             roi.geometry,
@@ -499,10 +504,11 @@ def preview_region(
         # still won't re-hit Nominatim.
         cache = get_cache("region_preview", deployment)
         cache_key = (
-            # v4: the summary now carries `boundary_area_sqkm`. The field is
-            # OPTIONAL, so a v3 entry would validate happily and serve null —
-            # the version segment is the only thing that retires it.
-            f"region_preview:v4:{preview_hash}:"
+            # v5: the areas no longer depend on ring winding (a v4 entry could
+            # hold 0 km² for a two-part region), and the summary carries
+            # `utm_crs`. Both fields would validate from a v4 entry, wrong or
+            # null — the version segment is the only thing that retires it.
+            f"region_preview:v5:{preview_hash}:"
             f"{int(request.include_geometry)}:{request.simplify_tolerance}:"
             f"{request.grid_size_m}"
         )
@@ -581,7 +587,7 @@ def _candidate_area_sqkm(candidate: GeocodeCandidate) -> float | None:
     still show the name, and the authoritative area arrives on resolve."""
 
     try:
-        return _geodesic_area_sqkm(geometry_from_geojson(candidate.geojson_geometry))
+        return geodesic_area_km2(geometry_from_geojson(candidate.geojson_geometry))
     except (ValueError, TypeError):
         return None
 

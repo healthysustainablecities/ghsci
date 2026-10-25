@@ -623,6 +623,7 @@
 	"region_paste_placeholder": "POLYGON((…)), o un polígono GeoJSON",
 	"region_preview_failed": "No se ha podido comprobar el área de estudio.",
 	"region_projection_hint": "Las distancias y la cuadrícula de 100 m del GHSCI original se miden en esta proyección. Si se deja vacía, se usa la zona UTM de tu área de estudio.",
+	"region_projection_hint_zone": "Las distancias y la cuadrícula de 100 m del GHSCI original se miden en esta proyección. Si se deja vacía, se usa la zona UTM de tu área de estudio, {zone}.",
 	"region_projection_invalid": "Introduce un código EPSG, como EPSG:5635, o déjalo vacío.",
 	"region_projection_label": "Proyección del mapa",
 	"region_projection_placeholder": "Automática",

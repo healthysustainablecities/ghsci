@@ -167,6 +167,36 @@ def _canonical_gtfs_source_params(
     return params_list, staged, hash_parts
 
 
+def _region_utm_crs(region: Any) -> str | None:
+    """The UTM zone an empty ``metric_crs`` would pick for ``region``, when the
+    region's geometry is in the config itself (bounds, WKT, GeoJSON); ``None`` for a
+    file or a place, which are read only at run time.
+
+    Only a suggestion for a refusal message: a region that cannot be read here is
+    refused, with its own error, by the region loader."""
+    import shapely.geometry
+
+    from ghsci.roi._geometry import (
+        geometry_from_geojson,
+        geometry_from_wkt,
+        resolve_metric_crs,
+    )
+    from ghsci.settings.region import RegionFromGeoJSON, RegionFromWKT
+
+    try:
+        if isinstance(region, RegionFromBounds):
+            geom = shapely.geometry.box(*region.bbox)
+        elif isinstance(region, RegionFromWKT):
+            geom = geometry_from_wkt(region.wkt, region.crs)
+        elif isinstance(region, RegionFromGeoJSON):
+            geom = geometry_from_geojson(region.geojson)
+        else:
+            return None
+        return resolve_metric_crs(geom, None)
+    except Exception:  # noqa: BLE001 — a suggestion must never become a second error
+        return None
+
+
 def _combine_content_hashes(parts: list[tuple[str, str | None]]) -> str | None:
     present = [(name, digest) for name, digest in parts if digest is not None]
     if not present:
@@ -242,7 +272,10 @@ def validate_static_apply_config(
     # ``target_crs`` (graph projection + consolidation tolerances measured in
     # metres) and the region-buffer CRS. A geographic CRS (e.g. EPSG:4326)
     # would silently compute those in degrees. ``CRSReference`` only checks the
-    # ``AUTHORITY:CODE`` shape, so enforce the projected requirement here.
+    # ``AUTHORITY:CODE`` shape, so enforce the projected requirement here. Whether
+    # it is in metres and measures the region true to scale (Web Mercator does not,
+    # away from the equator) needs the region, so ``resolve_metric_crs`` checks
+    # that wherever a loader projects into it.
     if project_config.metric_crs is not None:
         import pyproj
 
@@ -254,11 +287,22 @@ def validate_static_apply_config(
                 f"CRS ({exc})."
             ) from exc
         if not _metric_crs.is_projected:
+            utm = _region_utm_crs(project_config.region)
             raise UnresolvableConfigError(
                 f"metric_crs must be a projected (metric) CRS — the street network is "
                 f"built and consolidated in metres and the region buffer is metric. "
-                f"Got {project_config.metric_crs.id!r} (geographic). Use a local UTM "
-                f"zone (e.g. EPSG:32628) or EPSG:3857."
+                f"Got {project_config.metric_crs.id!r} (geographic). "
+                + (
+                    f"Use the study area's UTM zone, {utm}, or leave metric_crs "
+                    f"empty to pick it automatically."
+                    if utm is not None
+                    else "Use the study area's UTM zone, or leave metric_crs empty "
+                    "to pick it automatically."
+                ),
+                context={
+                    "error_code": "metric_crs_invalid",
+                    **({"suggested_crs": utm} if utm is not None else {}),
+                },
             )
 
     # Note: antimeridian-crossing bboxes (west > east) are rejected
