@@ -56,6 +56,42 @@ fi
 say() { echo "==> $*"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
 
+# The watchdog sends the box's liveness heartbeat (ghsci-heartbeat.sh) and is
+# stopped from the drain until this script exits — fifteen minutes by default,
+# hours with --drain-timeout. Without a stand-in, every long deploy would read
+# as the box going down. So while the watchdog is paused this keeps the
+# heartbeat going, saying a deploy is in progress, and stops with the script:
+# cleanup() kills it, and it also checks for its parent every 20 s, so even a
+# SIGKILLed switch cannot leave it pinging for a box nobody is watching.
+HEARTBEAT="$SCRIPT_DIR/systemd/ghsci-heartbeat.sh"
+KEEPALIVE_PID=""
+start_keepalive() {
+  [ -x "$HEARTBEAT" ] && "$HEARTBEAT" configured liveness || return 0
+  local parent=$$ what
+  what="deploy in progress: switch.sh to ${TARGET##*/}; the watchdog is paused"
+  (
+    trap - EXIT INT
+    # The sleep runs in the background so TERM interrupts `wait` at once and
+    # takes the sleep with it, rather than leaving it orphaned for 20 s.
+    sleeper=""
+    trap 'if [ -n "$sleeper" ]; then kill "$sleeper" 2>/dev/null; fi; exit 0' TERM
+    while kill -0 "$parent" 2>/dev/null; do
+      "$HEARTBEAT" ok liveness "$what"
+      sleep 20 &
+      sleeper=$!
+      wait "$sleeper"
+    done
+  ) 9>&- >/dev/null 2>&1 &
+  KEEPALIVE_PID=$!
+}
+stop_keepalive() {
+  if [ -n "${KEEPALIVE_PID:-}" ]; then
+    kill "$KEEPALIVE_PID" 2>/dev/null || true
+    wait "$KEEPALIVE_PID" 2>/dev/null || true
+    KEEPALIVE_PID=""
+  fi
+}
+
 # What is serving now, captured before anything changes: it is what a failed
 # switch restores. Resolved to the real release directory: `current` is the very
 # symlink this script repoints.
@@ -142,6 +178,7 @@ cleanup() {
   fi
   rm -f "$MARKER"
   if [ -n "${BODY:-}" ]; then rm -f "$BODY"; fi
+  stop_keepalive
   # `enable --now` rather than `start`: the timer must also survive a reboot, and
   # a watchdog that is merely running is one systemctl daemon-reload from gone.
   #
@@ -311,6 +348,7 @@ say "blocking admission and stopping the watchdog"
 # Watchdog FIRST. ghsci-watchdog.sh restarts the API when its DB probe hangs;
 # restarting it mid-switch would bring up a process against a half-flipped tree.
 sudo systemctl stop ghsci-watchdog.timer
+start_keepalive
 : > "$MARKER"
 
 say "draining (up to ${DRAIN_TIMEOUT_S}s)"

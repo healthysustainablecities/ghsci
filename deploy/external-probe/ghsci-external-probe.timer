@@ -1,0 +1,12 @@
+[Unit]
+Description=Probe GHSCI from outside every minute
+
+[Timer]
+# Every minute: with a heartbeat check of period 1 min and grace 3 min, the
+# alert for a box that stops answering arrives within about five minutes.
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
