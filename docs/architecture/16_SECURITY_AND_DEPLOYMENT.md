@@ -129,6 +129,28 @@ NOFOLLOW + size checks). Set it to an operator-controlled directory; `build_app`
 **Deferred:** GC of orphaned uploads (a file uploaded but never applied lingers) — the directory is
 operator-managed; a TTL sweep is a later add.
 
+**No upload lands before its limits are checked** (plan SEC-5). Two layers used to store the whole
+body first: nginx buffered it under `/var/lib/nginx` (1 GiB allowed on every path), and FastAPI's
+`UploadFile` had Starlette spool it into `/tmp`, so the route's size check counted bytes already on
+the root disk. Now:
+
+- nginx admits 10 MiB on every path, the API's JSON limit, and 1025 MiB on `POST /api/v1/uploads`
+  only, with `proxy_request_buffering off`, so the body passes through as it arrives.
+- The route reads the request stream itself (`ghsci.api.multipart_stream`) and writes the one file
+  part straight to its uuid name under the account's upload root, on the data volume. Nothing goes
+  to `/tmp`.
+- The read stops at the first byte past the profile's size (`413 payload_too_large`), the account's
+  `storage.uploads_quota_bytes` (`413 upload_quota_exceeded`), or the volume's free space less
+  `storage.uploads_reserve_bytes` (`507 upload_storage_full`). A declared `Content-Length` past one
+  of them is refused before any body is read. A refused, interrupted or oversized upload leaves no
+  file.
+- An account may start `storage.uploads_per_hour` uploads an hour (`429`, `Retry-After`).
+- A `.zip` gets the GTFS archive checks (`check_feed_zip`: unpacked size, compression ratio) before
+  it is kept, not first when a run opens it.
+
+Two uploads at once each see the same free space and quota; each can overshoot by at most its own
+size, and the next upload sees the result.
+
 ### Outbound fetches of feed URLs
 
 Every GTFS download goes through `open_public` (`src/ghsci/loaders/_download.py`):

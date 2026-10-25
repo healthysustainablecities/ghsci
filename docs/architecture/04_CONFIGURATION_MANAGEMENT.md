@@ -44,6 +44,9 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
     project_db_dir                   Path                = "data/projects"        # derives from data_dir if unset
     uploads_dir                      Path | None         = None      # upload sandbox; required for prod
     uploads_max_size_bytes           int                 = 1073741824 # 1 GiB cap per upload
+    uploads_quota_bytes              int | None          = 21474836480 # 20 GiB of uploads per account
+    uploads_reserve_bytes            int                 = 5368709120 # free space an upload must leave
+    uploads_per_hour                 int                 = 60        # uploads one account may start per hour
     allow_unrestricted_uploads       bool                = False     # explicit opt-out of the sandbox (dev only)
     geometry_shredding_min_rows      int                 = -1
     auth_db_path                     Path | None         = None      # derives from data_dir if unset

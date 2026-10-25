@@ -301,12 +301,18 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
   man's switch, and a probe for a second host, off until configured
   ([below](#alerting)).
 
-**Body-size — two layers, or uploads silently `413`:**
-`GHSCI_SERVER__BODY_SIZE_LIMIT_MB=1024` (API, default 10) and
-`client_max_body_size 1024m` (nginx). There used to be a third — adapter-node's
-512 KB `BODY_SIZE_LIMIT` — which went with the Node server, along with the undici
-dispatcher that existed purely to stop its 300 s timeout severing SSE streams and
-large uploads *through the extra hop*.
+**Body size.** JSON bodies are capped at 10 MB twice: nginx's server-scope
+`client_max_body_size 10m` and the API's `GHSCI_SERVER__BODY_SIZE_LIMIT_MB`
+(default 10). File uploads are the exception, in their own nginx location
+(`= /api/v1/uploads`: 1025m, `proxy_request_buffering off`); the route streams
+them to disk and refuses each at its own type's limit, the account's quota or the
+volume's free-space reserve, as the bytes arrive (plan SEC-5). The box's
+`/opt/ghsci/.env` set `GHSCI_SERVER__BODY_SIZE_LIMIT_MB=1024` for uploads, which
+let any JSON route buffer a gigabyte in memory. Remove that line or set it to 10;
+nginx caps JSON at 10m either way once this config is installed. There used to be
+a third layer — adapter-node's 512 KB `BODY_SIZE_LIMIT` — which went with the
+Node server, along with the undici dispatcher that existed purely to stop its
+300 s timeout severing SSE streams and large uploads *through the extra hop*.
 
 **One-time bootstrap** (on the server): install Python 3.12+ / Node 22+ / nginx / git / tippecanoe; `useradd -r -m -d
 /opt/ghsci ghsci`; clone (private repo) to `/opt/ghsci`; `python -m venv .venv && .venv/bin/pip install -e .`;

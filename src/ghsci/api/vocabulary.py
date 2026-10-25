@@ -163,6 +163,8 @@ def english() -> dict[str, str]:
         PayloadTooLargeError,
         RegionResolutionError,
         UploadContentRejectedError,
+        UploadQuotaExceededError,
+        UploadStorageFullError,
     )
     from ghsci.api.layer_registry import LAYER_REGISTRY
     from ghsci.api.region_service import GRID_CELL_WARNING
@@ -202,6 +204,8 @@ def english() -> dict[str, str]:
         RegionResolutionError,
         GeocoderUnavailableError,
         UploadContentRejectedError,
+        UploadQuotaExceededError,
+        UploadStorageFullError,
     ):
         words[f"error.{error.problem_code}.title"] = error.problem_title
         if error.problem_detail is not None:

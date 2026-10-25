@@ -8,7 +8,9 @@ middleware are bound.
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -52,6 +54,8 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
             "storage": {
                 "data_dir": str(tmp_path),
                 "uploads_dir": str(tmp_path / "uploads"),
+                # The host's free space must not decide these tests.
+                "uploads_reserve_bytes": 0,
             },
             "server": {"body_size_limit_mb": 10},
         }
@@ -121,6 +125,8 @@ def test_large_upload_bypasses_body_size_guard(tmp_path: Path) -> None:
             "storage": {
                 "data_dir": str(tmp_path),
                 "uploads_dir": str(tmp_path / "uploads"),
+                # The host's free space must not decide these tests.
+                "uploads_reserve_bytes": 0,
             },
             "server": {"body_size_limit_mb": 1},  # 1 MiB body guard
         }
@@ -183,7 +189,10 @@ def test_osm_pbf_rejects_non_pbf(client: TestClient) -> None:
 
 @pytest.mark.e2e
 def test_gtfs_zip_upload_accepts_zip(client: TestClient, tmp_path: Path) -> None:
-    resp = _upload(client, "tfl-gtfs.zip", b"PK\x03\x04zip-bytes", kind="gtfs_zip")
+    feed = io.BytesIO()
+    with zipfile.ZipFile(feed, "w") as zf:
+        zf.writestr("stops.txt", "stop_id,stop_lat,stop_lon\n1,28.1,-15.4\n")
+    resp = _upload(client, "tfl-gtfs.zip", feed.getvalue(), kind="gtfs_zip")
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["kind"] == "gtfs_zip"
