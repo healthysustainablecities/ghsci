@@ -118,6 +118,50 @@ test('days set that the new hours do not measure are picked again', async () => 
 	});
 });
 
+// Plan GTFS-3 d: every timetable's own days, not only days all of them share.
+test("a timetable's own days the new hours do not measure are picked again", async () => {
+	const own = (feed_id: string, days: Partial<GtfsSource['params']>) =>
+		timetable({ fetch: { provider: 'mobilitydatabase', feed_id }, ...days });
+	projectStore.config.sources.gtfs = [
+		// A weekday week of its own ("Use its own days"); a Saturday of its own,
+		// which the new hours measure; and no days of its own.
+		own('mdb-2666', { representative_date: '20260914', date_range: ['20260914', '20260921'] }),
+		own('mdb-855', { representative_date: '20260919' }),
+		own('mdb-1077', {})
+	];
+	const screen = await mount();
+	await screen
+		.getByRole('combobox', { name: 'Hours' })
+		.selectOptions('Saturday daytime (09:00–18:00)');
+	await vi.waitFor(() => {
+		for (const feed of gtfs()) expect(feed.params.time_window).toBe('saturday_daytime');
+		expect(gtfs()[0].params).not.toHaveProperty('representative_date');
+		expect(gtfs()[0].params).not.toHaveProperty('date_range');
+		expect(gtfs()[1].params.representative_date).toBe('20260919');
+	});
+});
+
+test('days picked under new hours are days they measure, before the server answers for them', async () => {
+	// The days route still answers for the weekday hours saved before.
+	projectStore.config.sources.gtfs = [timetable({ time_window: 'saturday_daytime' })];
+	const screen = await mount();
+	await screen.getByRole('button', { name: 'Change' }).click();
+	await screen.getByRole('textbox').fill('2026-09-16');
+	await screen.getByRole('button', { name: 'Use these days' }).click();
+	expect(gtfs()[0].params).toMatchObject({
+		representative_date: '20260919', // the Saturday of that week
+		date_range: ['20260914', '20260921']
+	});
+
+	await screen.getByRole('button', { name: 'Change' }).click();
+	await screen.getByText('One day').click();
+	await screen.getByRole('textbox').fill('2026-09-26'); // a Saturday
+	await expect.element(screen.getByRole('button', { name: 'Use these days' })).toBeEnabled();
+	await screen.getByRole('button', { name: 'Use these days' }).click();
+	expect(gtfs()[0].params.representative_date).toBe('20260926');
+	expect(gtfs()[0].params).not.toHaveProperty('date_range');
+});
+
 test('a single day the hours do not measure cannot be used', async () => {
 	projectStore.config.sources.gtfs = [timetable()];
 	const screen = await mount();

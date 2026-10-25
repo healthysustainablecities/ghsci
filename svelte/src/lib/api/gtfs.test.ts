@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
@@ -11,16 +12,28 @@ import {
 	fetchCheck,
 	formatPicked,
 	gtfsDate,
+	linkCitation,
 	modeList,
 	modesOf,
 	outsideService,
 	sameNetworks,
+	storedLink,
 	weekOf,
 	windowDays,
 	type Candidate,
 	type Dataset,
 	type QuickCheck
 } from './gtfs';
+
+// The links the server's rule is tested on too (tests/unit/test_gtfs_fetch.py).
+const LINKS: {
+	typed: string;
+	browser: string | null;
+	server: boolean;
+	server_as_typed: boolean;
+}[] = JSON.parse(
+	readFileSync(new URL('../../../../tests/fixtures/gtfs_links.json', import.meta.url), 'utf-8')
+).links;
 
 const row = (feed_id: string, operator: string) => ({ feed_id, operator }) as Candidate;
 
@@ -86,6 +99,28 @@ describe('sameNetworks', () => {
 			]
 		]);
 		expect(sameNetworks(rows, checks).size).toBe(0);
+	});
+});
+
+describe('a pasted link', () => {
+	it.each(LINKS.map((link) => [link.typed.slice(0, 48), link] as const))(
+		'is stored as the browser reads it, when the server takes that: %j',
+		(_, link) => {
+			let reading: string | null = null;
+			try {
+				reading = new URL(link.typed).href;
+			} catch {
+				// The browser refuses it.
+			}
+			expect(reading).toBe(link.browser);
+			expect(storedLink(link.typed)).toBe(link.server ? link.browser : null);
+		}
+	);
+
+	it('is cited without its query', () => {
+		expect(linkCitation('https://opendata.example/gtfs.zip?api_key=s3cret')).toBe(
+			'https://opendata.example/gtfs.zip'
+		);
 	});
 });
 

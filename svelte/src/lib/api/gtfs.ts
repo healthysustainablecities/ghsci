@@ -132,24 +132,45 @@ export async function fetchDownload(projectId: string, downloadId: string, signa
 	);
 }
 
-/** The rows that are the same network as an earlier row, and that row's operator:
- *  the same `stops.txt` (equal CRC, read free from the zip directory), or at least
- *  80 % of its stops in the area are the earlier row's (4-decimal coordinates). */
-/** What a pasted link is kept as in the timetable's citations: its address with no
- * query (which may carry a key). `null` for a link the server refuses outright:
- * not https, another port, or a name and password in it. */
-export function linkCitation(url: string): string | null {
+/** The longest link the server keeps (`GtfsFetchSpec.url`). */
+const LONGEST_LINK = 2048;
+
+/** What a pasted link is stored as: the browser's reading of it (`new URL`), when
+ * the server's rule for a link takes that reading; `null` otherwise. The rule is
+ * `GtfsFetchSpec`'s: https, a host, no name or password, no port but 443 (which
+ * the reading drops), at most 2,048 characters. The reading is the link written
+ * out in full (`https://host/path`), in which Python's `urlsplit` finds these same
+ * parts, so both sides decide alike (the cases in `tests/fixtures/gtfs_links.json`
+ * are checked on both). Never the text as typed: the browser repairs
+ * `https:/host` or `https://@host`, which the server refuses, and the draft would
+ * then never save. */
+export function storedLink(typed: string): string | null {
 	let link: URL;
 	try {
-		link = new URL(url);
+		link = new URL(typed);
 	} catch {
 		return null;
 	}
-	if (link.protocol !== 'https:' || !link.hostname || link.username || link.password || link.port)
-		return null;
-	return `${link.origin}${link.pathname}`;
+	const fetchable =
+		link.protocol === 'https:' &&
+		!!link.hostname &&
+		!link.username &&
+		!link.password &&
+		!link.port &&
+		link.href.length <= LONGEST_LINK;
+	return fetchable ? link.href : null;
 }
 
+/** What a stored link is kept as in the timetable's citations: its address with
+ * no query (which may carry a key). */
+export function linkCitation(link: string): string {
+	const url = new URL(link);
+	return `${url.origin}${url.pathname}`;
+}
+
+/** The rows that are the same network as an earlier row, and that row's operator:
+ *  the same `stops.txt` (equal CRC, read free from the zip directory), or at least
+ *  80 % of its stops in the area are the earlier row's (4-decimal coordinates). */
 export function sameNetworks(
 	rows: readonly Candidate[],
 	checks: ReadonlyMap<string, QuickCheck>

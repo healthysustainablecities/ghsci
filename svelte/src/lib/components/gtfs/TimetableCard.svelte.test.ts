@@ -228,6 +228,152 @@ test('stops without times and days past the timetable are said on the card', asy
 		.toBeVisible();
 });
 
+// Plan GTFS-3: b (two copies of one feed), c (a study year's copy), f (checks
+// answered out of order), g (a link whose file changed).
+
+function named(title: string, fetch: NonNullable<GtfsSource['params']['fetch']>): GtfsSource {
+	return { ...timetable(fetch), metadata: { ...timetable(fetch).metadata, title } };
+}
+
+test('two copies of one feed are two cards; removing one leaves the other its check', async () => {
+	projectStore.config.sources.gtfs = [
+		named('ATM 2023', {
+			provider: 'mobilitydatabase',
+			feed_id: 'mdb-2666',
+			dataset_id: 'Y2023',
+			sha256: 'a'.repeat(64)
+		}),
+		named('ATM 2026', {
+			provider: 'mobilitydatabase',
+			feed_id: 'mdb-2666',
+			dataset_id: 'Y2026',
+			sha256: 'b'.repeat(64)
+		})
+	];
+	downloads[id('Y2023')] = async () =>
+		ready(facts({ dataset_id: 'Y2023', served_stops_in_area: 111 }));
+	downloads[id('Y2026')] = async () =>
+		ready(facts({ dataset_id: 'Y2026', sha256: 'b'.repeat(64), served_stops_in_area: 222 }));
+	const screen = await mount();
+	const kept = screen.getByRole('article', { name: 'ATM 2026' });
+	await expect.element(screen.getByRole('article', { name: 'ATM 2023' })).toBeVisible();
+	await expect.element(kept.getByText(/222 stops in your area/)).toBeVisible();
+
+	await screen.getByRole('button', { name: 'Remove ATM 2023' }).click();
+	expect(gtfs().map((f) => f.params.fetch?.dataset_id)).toEqual(['Y2026']);
+	// The same card, still showing its own check: it is not handed the removed one's.
+	expect(kept.getByText(/222 stops in your area/).elements()).toHaveLength(1);
+	expect(screen.getByText(/111 stops in your area/).elements()).toHaveLength(0);
+	await new Promise((r) => setTimeout(r, 300));
+	expect(kept.getByText(/222 stops in your area/).elements()).toHaveLength(1);
+});
+
+test('a copy pinned for the study year is never offered the newer copy', async () => {
+	projectStore.config.target_year = 2023;
+	projectStore.config.sources.gtfs = [
+		named('ATM', {
+			provider: 'mobilitydatabase',
+			feed_id: 'mdb-2666',
+			dataset_id: 'OLD',
+			sha256: 'a'.repeat(64)
+		}),
+		// Added with "Use the 2023 copy".
+		named('Trenord', {
+			provider: 'mobilitydatabase',
+			feed_id: 'mdb-855',
+			dataset_id: 'Y2023',
+			sha256: 'b'.repeat(64),
+			pinned_for: 'study_year'
+		})
+	];
+	latest = { dataset_id: 'NEW', service: null, stops_in_area: 40, modes: [3] };
+	downloads[id('OLD')] = async () => ready(facts());
+	downloads[id('Y2023')] = async () =>
+		ready(facts({ dataset_id: 'Y2023', sha256: 'b'.repeat(64) }));
+	const screen = await mount();
+	const atm = screen.getByRole('article', { name: 'ATM' });
+	const year = screen.getByRole('article', { name: 'Trenord' });
+	// The latest copy was read: the copy pinned as the latest is offered it.
+	await expect.element(atm.getByRole('button', { name: 'Use the newer copy' })).toBeVisible();
+	await expect.element(year.getByText('Ready')).toBeVisible();
+	expect(year.getByText('A newer copy is available.').elements()).toHaveLength(0);
+	expect(year.getByRole('button', { name: 'Use the newer copy' }).elements()).toHaveLength(0);
+});
+
+test('a slow check never replaces the check of newer inputs', async () => {
+	projectStore.config.sources.gtfs = [
+		timetable({ provider: 'mobilitydatabase', feed_id: 'mdb-2666', dataset_id: 'OLD' })
+	];
+	let answer!: () => void;
+	const slow = new Promise<void>((go) => (answer = go));
+	let asked = 0;
+	post.mockImplementation(async (path: string) => {
+		if (!path.endsWith('/gtfs/downloads')) return { data: undefined };
+		asked += 1;
+		if (asked === 1) {
+			await slow;
+			return { data: { id: id('FIRST') } };
+		}
+		return { data: { id: id('SECOND') } };
+	});
+	downloads[id('FIRST')] = async () => ready(facts({ served_stops_in_area: 111 }));
+	downloads[id('SECOND')] = async () => ready(facts({ served_stops_in_area: 222 }));
+	const screen = await mount();
+	await vi.waitFor(() => expect(posted()).toHaveLength(1), { timeout: 3000 });
+
+	// New hours, saved: checked again while the first check is still being asked for.
+	projectStore.config.sources.gtfs = gtfs().map((f) => ({
+		...f,
+		params: { ...f.params, time_window: { start: '06:00:00', end: '09:00:00' } }
+	}));
+	await vi.waitFor(
+		() => expect(screen.getByText(/222 stops in your area/).elements()).toHaveLength(1),
+		{ timeout: 5000 }
+	);
+	answer();
+	await new Promise((r) => setTimeout(r, 500));
+	expect(screen.getByText(/222 stops in your area/).elements()).toHaveLength(1);
+	expect(screen.getByText(/111 stops in your area/).elements()).toHaveLength(0);
+});
+
+test('a link whose file changed can be pinned to the file as it is now', async () => {
+	const url = 'https://opendata.example/parma/gtfs.zip';
+	projectStore.config.sources.gtfs = [
+		timetable({ provider: 'url', feed_id: 'link-1', url, sha256: 'a'.repeat(64) })
+	];
+	post.mockImplementation(async (path: string, options: { body: Record<string, unknown> }) =>
+		path.endsWith('/gtfs/downloads')
+			? { data: { id: id(options.body.sha256 ? 'PINNED' : 'AFRESH') } }
+			: { data: undefined }
+	);
+	downloads[id('PINNED')] = async () => ({
+		data: {
+			state: 'failed',
+			done_bytes: 0,
+			total_bytes: null,
+			feed: null,
+			problem: 'gtfs_feed_changed'
+		}
+	});
+	downloads[id('AFRESH')] = async () => ready(facts({ dataset_id: null, sha256: 'b'.repeat(64) }));
+	const screen = await mount();
+	await expect
+		.element(screen.getByText('This timetable changed since it was added.'))
+		.toBeVisible();
+
+	await screen.getByRole('button', { name: 'Use the newer copy' }).click();
+	await expect.element(screen.getByText('Ready')).toBeVisible();
+	await vi.waitFor(() =>
+		expect(gtfs()[0].params.fetch).toEqual({
+			provider: 'url',
+			feed_id: 'link-1',
+			url,
+			sha256: 'b'.repeat(64)
+		})
+	);
+	expect(posted().at(-1)).toEqual({ provider: 'url', feed_id: 'link-1', url, sha256: null });
+});
+
 test('a link already listed is not added twice', async () => {
 	const url = 'https://opendata.example/parma/gtfs.zip';
 	projectStore.config.sources.gtfs = [

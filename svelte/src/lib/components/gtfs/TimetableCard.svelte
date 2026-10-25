@@ -5,6 +5,7 @@
 	// so a re-run reads the same file. Opening the page again asks for the same
 	// download, which the server answers from its caches; so does a change of the
 	// saved days, hours or area (`checkedFor`), whose check is then run again.
+	// A pinned file that has changed since (a link's) can be pinned again.
 	import X from '@lucide/svelte/icons/x';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -67,11 +68,15 @@
 	let downloadId = $state<string | null>(null);
 	let starting = $state(false);
 	let startError = $state<unknown>(null);
+	// The latest ask wins: an answer to an earlier one (for inputs changed since,
+	// or the copy before "Use the newer copy") is dropped when it comes late.
+	let asked = 0;
 
 	// `spec`: the copy to download, which "Use the newer copy" gives before the
 	// prop that carries it has changed.
 	async function start(spec: GtfsFetch | undefined = fetchSpec): Promise<void> {
 		if (!spec || (spec.provider !== 'mobilitydatabase' && spec.provider !== 'url')) return;
+		const ask = ++asked;
 		starting = true;
 		startError = null;
 		try {
@@ -90,13 +95,14 @@
 							dataset_id: spec.dataset_id ?? null
 						}
 			);
+			if (ask !== asked) return;
 			// The same download asked for again ("Try again", a restart): read it anew.
 			if (started.id === downloadId) void download.refetch();
 			else downloadId = started.id;
 		} catch (error) {
-			startError = error;
+			if (ask === asked) startError = error;
 		} finally {
-			starting = false;
+			if (ask === asked) starting = false;
 		}
 	}
 
@@ -145,14 +151,20 @@
 	});
 
 	const differs = $derived(!!facts && !!fetchSpec?.sha256 && fetchSpec.sha256 !== facts.sha256);
+	// Offered only to a copy pinned as the latest: the copy of the study year
+	// ("Use the {year} copy") is the one the study measures.
 	const newer = $derived(
-		(!!latest?.dataset_id &&
-			!!fetchSpec?.dataset_id &&
-			latest.dataset_id !== fetchSpec.dataset_id) ||
-			differs
+		fetchSpec?.pinned_for !== 'study_year' &&
+			((!!latest?.dataset_id &&
+				!!fetchSpec?.dataset_id &&
+				latest.dataset_id !== fetchSpec.dataset_id) ||
+				differs)
 	);
 	const failed = $derived(stage === 'failed' || startError != null);
 	const problem = $derived(download.data?.problem ?? problemOf(startError)?.code ?? null);
+	// The pinned file changed (a link whose file was replaced): it can be pinned
+	// again, to the file as it is now.
+	const changed = $derived(failed && problem === 'gtfs_feed_changed');
 	const percent = $derived(
 		download.data?.total_bytes
 			? Math.round((100 * download.data.done_bytes) / download.data.total_bytes)
@@ -181,6 +193,16 @@
 		const next: GtfsFetch = { provider: fetchSpec.provider, feed_id: fetchSpec.feed_id };
 		if (fetchSpec.url) next.url = fetchSpec.url;
 		if (latest?.dataset_id) next.dataset_id = latest.dataset_id;
+		onchange({ ...feed, params: { ...feed.params, fetch: next } });
+		downloadId = null;
+		void start(next);
+	}
+
+	function repin(): void {
+		if (!fetchSpec) return;
+		// The same feed, link and copy, without the hash of the file that was there.
+		const next: GtfsFetch = { ...fetchSpec };
+		delete next.sha256;
 		onchange({ ...feed, params: { ...feed.params, fetch: next } });
 		downloadId = null;
 		void start(next);
@@ -293,6 +315,9 @@
 
 		{#if failed || newer || (servesNone && ownDays)}
 			<div class="mt-1 flex flex-wrap gap-2">
+				{#if changed}
+					<Button variant="outline" size="sm" onclick={repin}>{m.gtfs_use_newer()}</Button>
+				{/if}
 				{#if failed}
 					<Button variant="outline" size="sm" onclick={() => void start()}
 						>{m.gtfs_try_again()}</Button

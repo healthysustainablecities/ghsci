@@ -309,12 +309,16 @@ export interface GtfsSource {
 		// it is pinned: `dataset_id` names one Mobility Database copy, `sha256` the
 		// file that was checked (a differing copy is refused at apply).
 		// A pasted link (`provider: 'url'`) carries its `url`, and is always pinned.
+		// `pinned_for` says why the copy is pinned: the latest when it was added
+		// (the default: a newer copy is offered once there is one), or the copy of
+		// the study year ("Use the {year} copy"), never offered a newer one.
 		fetch?: {
 			provider: string;
 			feed_id: string;
 			dataset_id?: string;
 			sha256?: string;
 			url?: string;
+			pinned_for?: 'latest' | 'study_year';
 		};
 	};
 	metadata: GtfsMetadata;

@@ -599,6 +599,7 @@ def _check_inputs(project: _Project) -> str:
             project.window,
             project.days,
             project.headway_model,
+            project.interpolate,
             project.routes.key(),
             project.around,
         ],
@@ -709,8 +710,10 @@ def _checked(
     path: Path, spec: GtfsFetchSpec, project: _Project, request: Request
 ) -> FullCheck:
     """The feed's full check, on the days the project will use for it: the
-    days its timetables state when they all state the same, else the pick
-    among the timetables that state none and this one."""
+    days its timetable states (shared with the others, or its own); else, for a
+    copy the saved draft does not list yet, the days they all state; else the
+    pick among the timetables that state none and this one. Days the hours do
+    not measure fail it (``GtfsDaysInvalid``), as they fail the run."""
     check_feed_zip(path)
     cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
     with path.open("rb") as fh:
@@ -722,8 +725,11 @@ def _checked(
         {d.isoformat(): n for d, n in mine.items()},
     )
     stated = days_of_entries(project.entries, project.around.year)
-    if "representative_date" in stated:
-        days: FeedDates | None = FeedDates(
+    own = _own_days(spec, project.entries)
+    if own is not None:
+        days: FeedDates | None = own
+    elif "representative_date" in stated:
+        days = FeedDates(
             representative_date=stated["representative_date"],
             date_range=stated.get("date_range"),
         )
@@ -751,6 +757,31 @@ def _checked(
     result = full_check(path, project.area, params, dataset_id=spec.dataset_id)
     cache.set(key, result.model_dump(mode="json"))
     return result
+
+
+def _own_days(spec: GtfsFetchSpec, entries: list[dict[str, Any]]) -> FeedDates | None:
+    """The days the project's timetable for this feed and copy states, if any
+    (the first one listed, when it is listed twice)."""
+    copy = (spec.provider, spec.feed_id, spec.dataset_id, spec.url)
+    for entry in entries:
+        fetch = entry.get("fetch") or {}
+        if (
+            fetch.get("provider"),
+            fetch.get("feed_id"),
+            fetch.get("dataset_id"),
+            fetch.get("url"),
+        ) != copy:
+            continue
+        if not entry.get("representative_date"):
+            return None
+        try:
+            return FeedDates(
+                representative_date=entry["representative_date"],
+                date_range=entry.get("date_range"),
+            )
+        except ValidationError as exc:
+            raise GtfsDaysInvalid() from exc
+    return None
 
 
 def _loader_params(

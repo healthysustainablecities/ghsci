@@ -42,7 +42,14 @@
 			? { representative_date: first.representative_date, date_range: first.date_range ?? null }
 			: null
 	);
-	const analysed = $derived(days?.hours.days ?? []);
+	// The days the hours measure, read from the timetables' own hours: the days
+	// route answers for the draft as last saved, which may be for other hours.
+	const analysed = $derived(measuredBy(first?.time_window as TimeWindow | undefined));
+
+	function measuredBy(hours: TimeWindow | undefined): readonly string[] {
+		if (first?.service_days?.length) return first.service_days;
+		return hours === undefined ? (days?.default_hours.days ?? []) : windowDays(hours);
+	}
 	const hoursLabel = (hours: GtfsDays['hours']) =>
 		m.gtfs_hours_value({
 			days: hours.days.length === 5 ? m.gtfs_weekdays() : dayNames(hours.days),
@@ -106,18 +113,18 @@
 	}
 
 	// Days set that the new hours do not measure (a Monday under Saturday's hours)
-	// go back to being picked from the timetables.
+	// go back to being picked from the timetables: every timetable's, the days
+	// they share or its own, so none is saved with days the run refuses.
 	function setHours(next: TimeWindow | undefined): void {
-		const measured = first?.service_days?.length
-			? first.service_days
-			: next === undefined
-				? (days?.default_hours.days ?? [])
-				: windowDays(next);
-		const fits = !stated || measured.includes(weekdayOf(stated.representative_date));
+		const measured = measuredBy(next);
 		write((p) => {
 			if (next === undefined) delete p.time_window;
 			else p.time_window = next;
-			if (!fits) {
+			if (
+				measured.length &&
+				p.representative_date &&
+				!measured.includes(weekdayOf(p.representative_date))
+			) {
 				delete p.representative_date;
 				delete p.date_range;
 			}
@@ -149,11 +156,12 @@
 					</p>
 					<p class="text-muted-foreground mt-0.5 text-sm">{m.gtfs_days_set_by_you()}</p>
 				{:else if days?.pick?.shared}
+					<!-- The server's pick, for the hours it was picked for. -->
 					<p class="mt-0.5 text-lg font-semibold tabular-nums">
-						{formatPicked(days.pick.shared, analysed)}
+						{formatPicked(days.pick.shared, days.hours.days)}
 					</p>
 					<p class="text-muted-foreground mt-0.5 text-sm">
-						{analysed.length > 1 ? m.gtfs_days_picked_week() : m.gtfs_days_picked_day()}
+						{days.hours.days.length > 1 ? m.gtfs_days_picked_week() : m.gtfs_days_picked_day()}
 					</p>
 				{:else if days?.pick?.kind === 'per_feed'}
 					<p class="mt-0.5 text-sm">{m.gtfs_days_per_feed()}</p>

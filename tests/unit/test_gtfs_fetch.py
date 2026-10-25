@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
+from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import httpx
@@ -361,6 +363,57 @@ def test_a_dataset_must_be_a_copy_of_its_feed(dataset_id: str) -> None:
         GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl", dataset_id=dataset_id)
 
 
+def test_a_copy_pinned_for_the_study_year_says_so_and_is_read_like_any_copy() -> None:
+    """``pinned_for`` records why a copy is pinned, so the settings page offers a
+    newer copy only for the latest one (plan GTFS-3 c). A configured copy with
+    days of its own is named by its spec, which must take it."""
+    from ghsci.loaders.builtins._gtfs_days import days_of_entries
+
+    year_copy = {
+        "provider": "mobilitydatabase",
+        "feed_id": "tfl",
+        "dataset_id": "tfl-202301010000",
+        "pinned_for": "study_year",
+    }
+    assert GtfsFetchSpec.model_validate(year_copy).pinned_for == "study_year"
+    assert GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl").pinned_for == (
+        "latest"
+    )
+    days = days_of_entries(
+        [
+            {"fetch": year_copy, "representative_date": "20230612"},
+            {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-1"}},
+        ],
+        2023,
+    )
+    assert days["feed_dates"] == {
+        "fetch:mobilitydatabase:tfl:tfl-202301010000": {
+            "representative_date": "20230612",
+            "date_range": None,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"provider": "mobilitydatabase", "feed_id": "tfl", "pinned_for": "study_year"},
+        {
+            "provider": "url",
+            "feed_id": "link-1",
+            "url": "https://feeds.example/gtfs.zip",
+            "pinned_for": "study_year",
+        },
+        {"provider": "mobilitydatabase", "feed_id": "tfl", "pinned_for": "2023"},
+    ],
+)
+def test_only_a_catalogue_copy_can_be_pinned_for_the_study_year(
+    spec: dict[str, str],
+) -> None:
+    with pytest.raises(ValidationError):
+        GtfsFetchSpec.model_validate(spec)
+
+
 def test_a_copy_that_is_not_the_one_added_is_refused_and_not_kept(
     tmp_path: Path,
 ) -> None:
@@ -409,6 +462,34 @@ def test_a_cached_copy_is_checked_too(tmp_path: Path) -> None:
 def test_a_link_must_be_plain_https(url: str) -> None:
     with pytest.raises(ValidationError):
         GtfsFetchSpec(provider="url", feed_id="link-1", url=url)
+
+
+_LINKS = json.loads(
+    (Path(__file__).parents[1] / "fixtures/gtfs_links.json").read_text()
+)["links"]
+
+
+def _takes(url: str) -> bool:
+    try:
+        GtfsFetchSpec(provider="url", feed_id="link-1", url=url)
+    except ValidationError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("case", _LINKS, ids=lambda case: repr(case["typed"][:48]))
+def test_the_server_reads_a_pasted_link_as_the_shared_cases_say(
+    case: dict[str, Any],
+) -> None:
+    """The settings page stores a link as the browser reads it, only when this
+    rule takes that reading; ``svelte/src/lib/api/gtfs.test.ts`` checks the
+    page's rule on the same cases (plan GTFS-3 a). Several the browser repairs
+    (``https:/host``, ``https://@host``) the rule refuses as typed."""
+    assert _takes(case["typed"]) is case["server_as_typed"]
+    if case["browser"] is not None:
+        assert _takes(case["browser"]) is case["server"]
+    else:
+        assert case["server"] is False
 
 
 def test_a_url_belongs_to_the_url_provider_only() -> None:

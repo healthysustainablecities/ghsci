@@ -94,6 +94,12 @@ class GtfsFetchSpec(BaseModel):
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     """The SHA-256 of the file that was added. A download or cached copy that
     differs is refused (``GtfsFeedChanged``), never used."""
+    pinned_for: Literal["latest", "study_year"] = "latest"
+    """Why this copy is pinned: ``latest``, the catalogue's current copy when it
+    was added (the settings page offers a newer one once the catalogue has it);
+    ``study_year``, the copy that runs in the project's target year (*Use the
+    {year} copy*), which is never offered a newer one. Not part of the feed's
+    identity: it changes no file that is read."""
     force_refetch: bool = False
     timeout_s: float = 600.0
 
@@ -126,6 +132,8 @@ class GtfsFetchSpec(BaseModel):
                 f"dataset_id {self.dataset_id!r} is not a Mobility Database copy of "
                 f"{self.feed_id!r}"
             )
+        if self.pinned_for == "study_year" and self.dataset_id is None:
+            raise ValueError("A copy pinned for the study year names its dataset_id.")
         return self
 
     @model_validator(mode="before")

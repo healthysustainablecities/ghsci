@@ -2,10 +2,8 @@ import { render } from 'vitest-browser-svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
 
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
-vi.mock('#lib/api/client.js', () => ({
-	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
-}));
+const { get, post, put } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
+vi.mock('#lib/api/client.js', () => ({ api: { GET: get, POST: post, PUT: put } }));
 vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
 	default: (await import('#lib/test/MapPreviewStub.svelte')).default
 }));
@@ -15,6 +13,7 @@ import TimetablesEditor from './TimetablesEditor.svelte';
 import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
 
 const gtfs = () => projectStore.config.sources.gtfs ?? [];
+type ProjectBody = { sources?: { gtfs?: GtfsSource[] } };
 
 const candidate = (feed_id: string, operator: string, status = 'current') => ({
 	provider: 'mobilitydatabase',
@@ -123,6 +122,8 @@ beforeEach(() => {
 	vi.setSystemTime(new Date(2026, 9, 13, 12));
 	get.mockReset();
 	post.mockReset();
+	put.mockReset();
+	put.mockResolvedValue({ error: undefined });
 	checks = {};
 	download = async () => ({ data: ready('mdb-2666') });
 	datasets = { available: false, datasets: [] };
@@ -438,6 +439,35 @@ test('a link with a name and password in it is refused before it is saved', asyn
 	expect(gtfs()).toHaveLength(0);
 });
 
+test('a link the browser repairs is saved as it reads it, so the draft saves and it is checked', async () => {
+	// The draft's rule for a link (GtfsFetchSpec, the cases in
+	// tests/fixtures/gtfs_links.json): `https://`, then a host with no name in it.
+	put.mockImplementation(async (_path: string, { body }: { body: ProjectBody }) => {
+		const links = (body.sources?.gtfs ?? []).map((f) => f.params.fetch?.url ?? '');
+		return links.every((url) => !url || /^https:\/\/[^/@\\]+\//.test(url))
+			? { error: undefined }
+			: { error: { status: 422 }, response: { status: 422 } };
+	});
+	const screen = await mount();
+	await screen.getByLabelText('Link to a GTFS .zip').fill('https:/opendata.example/parma/gtfs.zip'); // one slash missing
+	await screen.getByRole('button', { name: 'Check' }).click();
+
+	expect(gtfs()[0].params.fetch?.url).toBe('https://opendata.example/parma/gtfs.zip');
+	expect(gtfs()[0].metadata.citations).toEqual(['https://opendata.example/parma/gtfs.zip']);
+	await expect.element(screen.getByText('Ready')).toBeVisible();
+	// Its pin is saved too.
+	await vi.waitFor(() => expect(projectStore.syncStatus).toBe('synced'), { timeout: 3000 });
+});
+
+test('a link the server would refuse once the browser has read it is never saved', async () => {
+	const screen = await mount();
+	const field = screen.getByLabelText('Link to a GTFS .zip');
+	await field.fill(`https://opendata.example/${'a'.repeat(2048)}/gtfs.zip`);
+	await screen.getByRole('button', { name: 'Check' }).click();
+	await expect.element(field).toHaveAttribute('aria-invalid', 'true');
+	expect(gtfs()).toHaveLength(0);
+});
+
 test("a link's query string stays out of its citation", async () => {
 	const screen = await mount();
 	await screen
@@ -485,9 +515,11 @@ test('a study of an earlier year is offered the copy of that year', async () => 
 	const older = list.getByRole('button', { name: 'Use the 2023 copy' }).first();
 	await expect.element(older).toBeVisible();
 	await older.click();
+	// Pinned for the study year, so the card never offers the newer copy (plan GTFS-3 c).
 	expect(gtfs()[0].params.fetch).toMatchObject({
 		provider: 'mobilitydatabase',
-		dataset_id: 'mdb-2666-202305010000'
+		dataset_id: 'mdb-2666-202305010000',
+		pinned_for: 'study_year'
 	});
 });
 
