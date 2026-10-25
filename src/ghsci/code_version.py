@@ -30,7 +30,8 @@ UNKNOWN = "unknown"
 def _git_short_sha() -> str:
     try:
         sha = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
+            # A checkout's own git, from PATH; a release reads the env var.
+            ["git", "rev-parse", "--short", "HEAD"],  # noqa: S607
             capture_output=True,
             text=True,
             check=True,
@@ -42,7 +43,7 @@ def _git_short_sha() -> str:
         return UNKNOWN
     try:
         dirty = subprocess.run(
-            ["git", "status", "--porcelain"],
+            ["git", "status", "--porcelain"],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=2,

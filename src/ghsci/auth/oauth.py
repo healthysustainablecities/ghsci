@@ -164,7 +164,7 @@ class ProviderMetadata:
 GOOGLE = ProviderMetadata(
     name="google",
     authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
-    token_url="https://oauth2.googleapis.com/token",
+    token_url="https://oauth2.googleapis.com/token",  # noqa: S106 - a URL
     scopes="openid email profile",
     issuer="https://accounts.google.com",
     jwks_url="https://www.googleapis.com/oauth2/v3/certs",
@@ -173,7 +173,7 @@ GOOGLE = ProviderMetadata(
 GITHUB = ProviderMetadata(
     name="github",
     authorize_url="https://github.com/login/oauth/authorize",
-    token_url="https://github.com/login/oauth/access_token",
+    token_url="https://github.com/login/oauth/access_token",  # noqa: S106 - a URL
     # `user:email` is what makes the /user/emails call possible, which is the
     # only way to obtain a VERIFIED address from GitHub (§4.7).
     scopes="read:user user:email",

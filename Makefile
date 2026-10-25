@@ -202,6 +202,14 @@ lint:
 lock-check:
 	$(UV) lock --check
 
+# Every lock against known vulnerabilities, with expiring exceptions in
+# .github/vulnerability-allowlist.toml (scripts/audit_dependencies.py). Not part
+# of `make lint`: it needs PyPI's advisory feed, and a new advisory turns it red
+# on a commit that changed nothing.
+.PHONY: audit
+audit:
+	$(PY) scripts/audit_dependencies.py
+
 type-check:
 	@# Both trees: an overlay excluded from the type gate is an adapter whose
 	@# conformance to the ports is never checked, which is the one thing the

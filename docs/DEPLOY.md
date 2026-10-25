@@ -444,6 +444,42 @@ one ruleset:
 CODEOWNERS waits for a second maintainer. With one, it requests no review
 (GitHub never asks a PR's author), so it would add a file and no check.
 
+The same plan keeps four supply-chain features off. Switch each on with it:
+
+- artifact attestations (SLSA build provenance) for releases. These need a public
+  repository or GitHub Enterprise Cloud, and an Actions build to attest:
+  releases are built on the box (`release.sh`), so the build moves first;
+- code scanning with CodeQL, and secret scanning with push protection (GitHub
+  Advanced Security on a private repository);
+- private vulnerability reporting and a published OpenSSF Scorecard (public
+  repositories only). `SECURITY.md` names the email channel meanwhile.
+
+**Supply chain.** CI's contract job runs `make audit`
+(`scripts/audit_dependencies.py`): uv.lock's server and test extras and
+`build-requirements.lock.txt` against PyPI's advisories, from their hashes. Any
+known vulnerability fails it. Fix one by moving the package to its first fixed
+version: security fixes skip Dependabot's cooldown, and the smallest fixed version
+takes the least new code. Or accept it, for at most 90 days and with a reason, in
+`.github/vulnerability-allowlist.toml`; it fails again the day it expires. The
+same job runs gitleaks over the tree (`.gitleaks.toml`). Each release keeps
+`sbom/python.cdx.json`, `sbom/frontend.cdx.json` and `sbom/SHA256SUMS`, written by
+`deploy/sbom.sh` from the same locks.
+
+To move gitleaks to a new version, take the layer that holds `usr/bin/gitleaks` (the
+largest) from the image's linux/amd64 manifest, and set `LAYER`, `VERSION` and `DEST`
+in ci.yml's "Install gitleaks" step:
+
+```bash
+tag=v8.30.1; repo=zricethezav/gitleaks
+token=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$repo:pull" | jq -r .token)
+index=$(curl -s -H "Authorization: Bearer $token" \
+  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+  "https://registry-1.docker.io/v2/$repo/manifests/$tag" | jq -r '.manifests[] | select(.platform.architecture=="amd64") | .digest')
+curl -s -H "Authorization: Bearer $token" \
+  -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+  "https://registry-1.docker.io/v2/$repo/manifests/$index" | jq -r '.layers | max_by(.size) | .digest'
+```
+
 **The container image check (optional, rootless podman).** `container.yml`
 builds the optional image and smoke-runs it when one of its inputs changes, and
 weekly. It runs only once the repository variable `GHSCI_CI_PODMAN` is `1`, and

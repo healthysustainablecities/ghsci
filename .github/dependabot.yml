@@ -2,7 +2,9 @@
 # PR of its own, because ignoring them is how the frontend fell a major behind on
 # almost everything at once. A release is proposed only after a 7-day cooldown:
 # a broken or compromised version is usually caught and yanked within days.
-# Security fixes still surface as alerts regardless of these rules.
+# Security fixes still surface as alerts, and the cooldown holds back version
+# updates only: Dependabot's security-update PRs (Settings → Code security) open
+# at once. `make audit` fails CI on a known vulnerability either way.
 # Docs: https://docs.github.com/code-security/dependabot/dependabot-version-updates
 version: 2
 updates:

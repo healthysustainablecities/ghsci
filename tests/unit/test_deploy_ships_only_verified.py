@@ -51,6 +51,25 @@ def test_the_report_and_deploy_checks_ride_in_gate_jobs() -> None:
     assert '"$NGINX_BIN" -t -p' in contract
 
 
+def test_the_supply_chain_is_checked_before_promote() -> None:
+    """Known vulnerabilities in every lock, and secrets in the tree, ride in the
+    contract job, so promote waits for both (plan SEC-3)."""
+    contract = _job("ci.yml", "contract")
+    assert "run: make audit" in contract
+    assert '"$GITLEAKS" dir . --config .gitleaks.toml' in contract
+    # The scanner is fetched by its content digest and checked against it.
+    assert "sha256sum --check --quiet" in contract
+    assert "LAYER: sha256:" in contract
+    frontend = _job("ci.yml", "frontend-checks")
+    assert "npm audit --omit=dev --audit-level=high" in frontend
+    assert "npm audit signatures" in frontend
+    # Exceptions are matched on the secret, never on whole files, so a real key
+    # beside a false positive is still caught.
+    gitleaks = (_ROOT / ".gitleaks.toml").read_text()
+    assert 'regexTarget = "secret"' in gitleaks
+    assert "paths" not in gitleaks
+
+
 def test_the_python_jobs_run_the_whole_former_release_gate() -> None:
     """`test-fast` split across two jobs side by side, with nothing dropped."""
     python, contract = _job("ci.yml", "python"), _job("ci.yml", "contract")

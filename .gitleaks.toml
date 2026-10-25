@@ -1,0 +1,23 @@
+# gitleaks (ci.yml, the contract job): its default rules, less what is not a
+# secret here. Every pattern below was a false positive of `generic-api-key` on
+# this tree; a full scan of main's history (1,692 commits, 2026-10-25) found
+# nothing else. Matched on the secret itself, never on whole files, so a real key
+# added beside one of these is still caught.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Identifiers that look like keys"
+regexTarget = "secret"
+regexes = [
+  # UUIDs: idempotency keys and fixture ids.
+  '''^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$''',
+  # snake_case names, such as a report layout's "key": "neighbourhood_walkability_…",
+  # and a keyword argument the rule reads as one (`recompute_policy=`).
+  '''^[a-z0-9]+(?:_[a-z0-9]+)+=?$''',
+  # The test account's passphrase (tests/_support/auth_http.py) and a malformed
+  # page token a test sends on purpose (tests/e2e/test_incidents_endpoints.py).
+  '''^a-long-enough-passphrase-42$''',
+  '''^v1\.eyJhIjoxfQ$''',
+]

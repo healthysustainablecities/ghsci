@@ -34,6 +34,7 @@ from __future__ import annotations
 import io
 import re
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from urllib.request import urlopen
@@ -76,11 +77,11 @@ def _get(url: str) -> bytes:
 
 def main() -> None:
     codes = set(re.findall(r'href="([A-Z]{3})/"', _get(WORLDPOP_LISTING).decode()))
-    with zipfile.ZipFile(io.BytesIO(_get(NATURAL_EARTH))) as archive:
-        archive.extractall("/tmp/ne_10m_admin_0_map_units")
-    countries = gpd.read_file(
-        "/tmp/ne_10m_admin_0_map_units/ne_10m_admin_0_map_units.shp"
-    )
+    # A private directory, not a fixed /tmp path another user could plant first.
+    with tempfile.TemporaryDirectory(prefix="ne_10m_admin_0_map_units-") as unpacked:
+        with zipfile.ZipFile(io.BytesIO(_get(NATURAL_EARTH))) as archive:
+            archive.extractall(unpacked)
+        countries = gpd.read_file(f"{unpacked}/ne_10m_admin_0_map_units.shp")
 
     def iso3(row: gpd.GeoSeries) -> str | None:
         if row.get("GU_A3") in UNIT_RENAMED:

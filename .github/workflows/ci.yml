@@ -221,6 +221,54 @@ jobs:
       - name: zizmor (GitHub Actions security lint)
         run: zizmor --offline --config .github/zizmor.yml .github/workflows/ .github/actions/
 
+      # Known vulnerabilities in every Python lock against PyPI's advisory feed,
+      # what ships and what CI and the release build run; exceptions expire
+      # (scripts/audit_dependencies.py, .github/vulnerability-allowlist.toml).
+      # The npm tree is frontend-checks' `npm audit`.
+      - name: Known vulnerabilities in the Python locks (pip-audit)
+        if: ${{ !cancelled() }}
+        run: make audit
+
+      # gitleaks' default rules over the checked-out tree, less the identifiers
+      # that look like keys (.gitleaks.toml). The binary is the official image's
+      # layer, fetched from Docker Hub's registry API by its content digest and
+      # checked against it: no docker, no daemon (ADR 0010). Kept in the tool
+      # cache, so a runner downloads each version once.
+      - name: Install gitleaks
+        env:
+          # zricethezav/gitleaks:v8.30.1, linux/amd64: the layer holding
+          # usr/bin/gitleaks. A new version is a new digest, read off the
+          # image's manifest (docs/DEPLOY.md, "Supply chain").
+          LAYER: sha256:61fdfd7c017596d0815635bb8ae7dff0221723c481f12f265c9a9c91a3fe03ad
+          VERSION: "8.30.1"
+          DEST: ${{ runner.tool_cache }}/gitleaks/8.30.1
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64 || {
+            echo "::error::the pinned gitleaks layer is linux/amd64; this runner is $(uname -m)"
+            exit 1
+          }
+          if [ ! -x "$DEST/gitleaks" ]; then
+            work=$(mktemp -d)
+            token=$(curl -sSf --retry 3 \
+              "https://auth.docker.io/token?service=registry.docker.io&scope=repository:zricethezav/gitleaks:pull" \
+              | python -c 'import json, sys; print(json.load(sys.stdin)["token"])')
+            curl -sSfL --retry 3 -H "Authorization: Bearer $token" -o "$work/layer.tgz" \
+              "https://registry-1.docker.io/v2/zricethezav/gitleaks/blobs/$LAYER"
+            echo "${LAYER#sha256:}  $work/layer.tgz" | sha256sum --check --quiet
+            tar -xzf "$work/layer.tgz" -C "$work" usr/bin/gitleaks
+            rm -rf "$DEST.partial" && mkdir -p "$DEST.partial"
+            mv "$work/usr/bin/gitleaks" "$DEST.partial/gitleaks"
+            mv "$DEST.partial" "$DEST"
+            rm -rf "$work"
+          fi
+          test "$("$DEST/gitleaks" version)" = "v$VERSION"
+          echo "GITLEAKS=$DEST/gitleaks" >> "$GITHUB_ENV"
+
+      - name: gitleaks (secrets in the tree)
+        if: ${{ !cancelled() }}
+        run: '"$GITLEAKS" dir . --config .gitleaks.toml --redact --no-banner --exit-code 1'
+
       # The self-hosted runner lives on the deployment box, so the nginx under
       # test is the very binary that will serve this file — a better oracle than
       # a fresh apt package. /usr/sbin is not on an unprivileged user's PATH,

@@ -209,6 +209,9 @@ rm "$R/src"
 rm -rf "$R/web/node_modules"
 [ -f "$R/web/build/index.html" ] || die \
   "no index.html in the build — adapter-static needs fallback:'index.html'"
+# Its bills of materials, from the same two locks (deploy/sbom.sh): what this
+# release installs and bundles, named by version and hash, kept with it.
+bash "$R/source/deploy/sbom.sh" "$R" "$V/uv" || die "could not write the release's SBOM"
 
 say "9/11 digesting the frontend"
 # Written before the smoke test because the smoke test checks the served shell
