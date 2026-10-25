@@ -186,11 +186,14 @@ LAS_PALMAS = ProjectTemplate(
     # bump rule.
     # v6: the legacy GHSCI 4.16 method and its 100 m population grid, the new
     # project defaults. Same bump rule.
-    version="6",
+    # v7: the project description says the map is the latest OpenStreetMap
+    # extract, so the figures move with it. Same bump rule.
+    version="7",
     name="Las Palmas de Gran Canaria",
     description=(
-        "A complete worked example — published boundary, population raster, "
-        "transit feed and street network, all bundled."
+        "A complete worked example — published boundary, population raster and "
+        "transit feed, all bundled; the street map is the latest OpenStreetMap "
+        "extract, fetched when the data are prepared."
     ),
     config=las_palmas_template(),
     estimated_runtime_minutes=45,

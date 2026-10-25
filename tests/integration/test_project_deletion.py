@@ -208,15 +208,19 @@ def test_delete_refuses_the_seeded_example_but_not_a_users_copy(
         ensure_builtin_example,
         reconcile_builtin_examples,
     )
+    from ghsci.settings.examples import LAS_PALMAS_CODENAME
 
     reconcile_builtin_examples(backend)
     owner = str(uuid4())
     ensure_builtin_example(backend, owner)
 
-    projects = backend.project_config.list_projects()
+    projects = [
+        p
+        for p in backend.project_config.list_projects()
+        if p.codename == LAS_PALMAS_CODENAME
+    ]
     seeded = next(p for p in projects if p.owner_id is None)
     copy = next(p for p in projects if p.owner_id == owner)
-    assert seeded.codename == copy.codename
 
     client = TestClient(create_app(backend))
     refused = client.delete(f"/api/v1/projects/{seeded.id}")

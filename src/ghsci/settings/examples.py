@@ -9,9 +9,10 @@ frontend-only ``lasPalmasExampleDraft()`` TypeScript copy suffered — it
 duplicated the Pydantic schema in TS and went stale, leaving an ``open_space``
 key in persisted drafts after the field was removed.)
 
-The example keeps the published boundary, population and transit inputs. OSM is
-resolved as a current, checksum-pinned provider PBF so it covers the acquisition
-buffer plus OSMnx's graph-construction guard area.
+The first example keeps the published boundary, population and transit inputs. OSM
+is resolved as a current, checksum-pinned provider PBF so it covers the acquisition
+buffer plus OSMnx's graph-construction guard area. The second is legacy GHSCI 4.16's
+own reference run, every input bundled and pinned by SHA-256, the map included.
 """
 
 from __future__ import annotations
@@ -20,6 +21,11 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from ghsci.bundled_data import (
+    LAS_PALMAS_2025_GTFS_ZIP,
+    LAS_PALMAS_2025_OSM_PBF,
+    LAS_PALMAS_2025_POP_TIF,
+    LAS_PALMAS_2025_REGION_GEOJSON,
+    LAS_PALMAS_2025_URBAN_CENTRE_GPKG,
     LAS_PALMAS_GTFS_ZIP,
     LAS_PALMAS_POP_TIF,
     LAS_PALMAS_RAW_BOUNDARY_GEOJSON,
@@ -28,13 +34,17 @@ from ghsci.bundled_data import (
     LAS_PALMAS_REPORT_INTRODUCTION_JPG,
     LAS_PALMAS_URBAN_CENTRE_GPKG,
     bundled_data_locator,
+    pinned_bundled_data_locator,
 )
 from ghsci.settings.accessibility import SamplePointsConfig
 from ghsci.settings.aggregation import LegacyGridAggregation
 from ghsci.settings.metadata import (
+    GHS_POP_E2025_R2023A_DATASET_METADATA,
     GHS_POP_R2022A_DATASET_METADATA,
     GTFS_GUAGUAS_2023_DATASET_METADATA,
+    GTFS_GUAGUAS_2025_DATASET_METADATA,
     OSM_DATASET_METADATA,
+    OSM_LAS_PALMAS_20260728_DATASET_METADATA,
 )
 from ghsci.settings.project_config import (
     CountryReference,
@@ -57,6 +67,10 @@ if TYPE_CHECKING:
 
 #: The template's own codename.
 LAS_PALMAS_CODENAME = "las-palmas"
+#: The reference run's codename. Not ``las-palmas_…``: an account's copies of the
+#: first example are recognised by that prefix (``_clone_for_owner``).
+LAS_PALMAS_2025_CODENAME = "las-palmas-2025-reference"
+LAS_PALMAS_2025_NAME = "Las Palmas 2025 — reference run (legacy 4.16 inputs)"
 
 
 def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig:
@@ -75,7 +89,9 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
       2 dp). A wider buffer costs ingest time and buys edge fairness.
     - **OSM** = an automatically resolved Geofabrik PBF covering the complete
       acquisition extent. Its checksum and replication timestamp are retained
-      in lineage; refreshing data intentionally advances the map snapshot.
+      in lineage; refreshing data intentionally advances the map snapshot, so
+      this example's figures move with the map and the description says so
+      (the pinned one is ``las_palmas_2025_reference_template``).
     - **Street network** = the canonical PBF-to-OSMnx graph path.
     - **metric_crs = EPSG:5635** (the legacy analysis CRS) so the buffer and
       legacy's 100 m population grid match the published geometry. A *new*
@@ -112,7 +128,12 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
     return ProjectConfig(
         name="Las Palmas de Gran Canaria",
         codename=codename,
-        description="Example project — Las Palmas de Gran Canaria, Spain.",
+        description=(
+            "Example project — Las Palmas de Gran Canaria, Spain. Its street map is "
+            "the latest OpenStreetMap extract, fetched when its data are first "
+            "prepared, so its numbers move when the map is refreshed. For figures "
+            f"that are the same on every instance, use “{LAS_PALMAS_2025_NAME}”."
+        ),
         target_year=2026,
         country=CountryReference(code="ES"),
         region=RegionFromFile(
@@ -218,8 +239,135 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
     )
 
 
-def _las_palmas_reporting() -> ReportingConfig:
-    """Built per call, so no caller shares (and can mutate) one instance."""
+def las_palmas_2025_reference_template(
+    *, codename: str = LAS_PALMAS_2025_CODENAME
+) -> ProjectConfig:
+    """Legacy GHSCI 4.16's own Las Palmas reference run, every input pinned.
+
+    Legacy's worked example (global-indicators 08f9614e,
+    ``process/data/examples/ES_Las_Palmas_2025/configuration/ES_Las_Palmas_2025.yml``)
+    is the run the parity evidence in ``METHODOLOGY_DECISIONS.md`` was measured
+    against. This example carries its inputs, bundled and pinned by SHA-256
+    (``pinned_bundled_data_locator``): nothing is downloaded, so every instance
+    reads the same bytes. Each source's ``metadata.notes`` names the legacy file
+    and its digest; the licences are legacy's.
+
+    - **Year** 2025 (``year``), **CRS** EPSG:5635 (``crs.srid``), and legacy's
+      1600 m study buffer.
+    - **Region** = the municipality ∩ the GHS-UCDB R2024A urban centre
+      (``urban_intersection: true``), 37.21 km². Legacy builds it at run time and
+      ships no copy, so it is derived from legacy's two files
+      (``scripts/build_las_palmas_2025_region.py``).
+    - **Map** = legacy's OpenStreetMap.fr extract of 2026-07-28, clipped by legacy
+      to the municipality + 2,500 m without whole streets. For this region every
+      street the network reads is whole; for the other example's 62.99 km² region
+      it is not, and the network loader refuses it. Legacy built its street network
+      from Overpass as of 2026-07-28T00:00Z and everything else from this extract
+      (replicated 20:21Z that day); ghsci builds both from the extract.
+    - **Population** = legacy's clip of GHS-POP E2025 R2023A tile R6_C17, read as
+      the other example reads its tile (a count surface, NoData as no residents).
+    - **Timetable** = legacy's Guaguas feed over its window 20250405-20250605
+      (end-exclusive), weekdays, 07:00-19:00 (legacy's ``analysis_period``).
+    - **Method** = ``legacy_v4_16`` on legacy's 100 m grid, and the other
+      example's sample-point filters (legacy's ``pop_min_threshold: 1`` among them).
+    - **Report** = the other example's, with the R2024A urban centre on the map.
+    """
+    pin = pinned_bundled_data_locator
+    return ProjectConfig(
+        name=LAS_PALMAS_2025_NAME,
+        codename=codename,
+        description=(
+            "Reference run: legacy GHSCI 4.16's own Las Palmas worked example "
+            "(global-indicators 08f9614e, ES_Las_Palmas_2025). Every input is "
+            "bundled and pinned by SHA-256, so it runs offline and reads the same "
+            "data on every instance. Map: the OpenStreetMap.fr extract of 2026-07-28 "
+            "(ODbL 1.0). Population: GHS-POP E2025 R2023A (CC BY 4.0). Timetable: "
+            "the Guaguas 2025 feed, weekdays 5 April to 4 June 2025, 07:00-19:00; "
+            "the feed carries no licence statement (legacy describes it as published "
+            "for public reuse, with credit to Guaguas). Region: the municipality "
+            "intersected with the GHS-UCDB R2024A urban centre, derived by GHSCI from "
+            "legacy's two files because legacy builds it at run time and ships no "
+            "copy. For current data, use the “Las Palmas de Gran Canaria” example, "
+            "which fetches the latest map."
+        ),
+        target_year=2025,
+        country=CountryReference(code="ES"),
+        region=RegionFromFile(
+            path=pin(LAS_PALMAS_2025_REGION_GEOJSON),
+            buffer_m=1600.0,
+            # Shown by the region settings in place of the locator, digest and all.
+            original_filename=LAS_PALMAS_2025_REGION_GEOJSON,
+        ),
+        metric_crs=CRSReference(id="EPSG:5635"),
+        methodology="legacy_v4_16",
+        aggregation=LegacyGridAggregation(method="legacy_grid"),
+        street_network=StreetNetworkConfig(),
+        sample_points=SamplePointsConfig(
+            clip_to_grid_cells=True,
+            dedup_coincident=True,
+            exclude_open_space=True,
+            origin_pop_threshold=Threshold(enabled=True, value=1.0, on_missing="drop"),
+        ),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="raster_grid_loader",
+                preset=None,
+                params={
+                    "source_path": pin(LAS_PALMAS_2025_POP_TIF),
+                    # As for the other example's GHS-POP tile (see there).
+                    "nodata_policy": "zero",
+                    "value_semantics": "count",
+                },
+                metadata=GHS_POP_E2025_R2023A_DATASET_METADATA,
+            ),
+            # Mode A on legacy's extract: no provider is asked for a map.
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                params={"source_path": pin(LAS_PALMAS_2025_OSM_PBF)},
+                metadata=OSM_LAS_PALMAS_20260728_DATASET_METADATA,
+            ),
+            gtfs=[
+                SourceSelection(
+                    loader="gtfs_loader",
+                    preset=None,
+                    params={
+                        "source_path": pin(LAS_PALMAS_2025_GTFS_ZIP),
+                        # A Wednesday inside the window, after Holy Week.
+                        "representative_date": "20250423",
+                        "date_range": ["20250405", "20250605"],
+                        "time_window": {"start": "07:00:00", "end": "19:00:00"},
+                    },
+                    metadata=GTFS_GUAGUAS_2025_DATASET_METADATA,
+                )
+            ],
+        ),
+        reporting=_las_palmas_reporting(
+            locate=pin,
+            urban_centre=BoundaryLayer(
+                path=pin(LAS_PALMAS_2025_URBAN_CENTRE_GPKG),
+                source="GHS Urban Centre Database R2024A (EU JRC, 2024)",
+                citation=(
+                    "Pesaresi, M., Schiavina, M., Politis, P., Freire, S., "
+                    "Krasnodębska, K., Uhl, J. H., … Kemper, T. (2024). Advances on "
+                    "the Global Human Settlement Layer by joint assessment of Earth "
+                    "Observation and population survey data. International Journal "
+                    "of Digital Earth, 17(1)."
+                ),
+            ),
+        ),
+    )
+
+
+def _las_palmas_reporting(
+    *,
+    locate: Callable[[str], str] = bundled_data_locator,
+    urban_centre: BoundaryLayer | None = None,
+) -> ReportingConfig:
+    """Built per call, so no caller shares (and can mutate) one instance.
+
+    ``locate`` makes each asset's locator (the reference run pins them);
+    ``urban_centre`` replaces the GHS urban centre 2015 layer on the map."""
     return ReportingConfig(
         languages={
             "en": ReportLanguage(
@@ -241,7 +389,7 @@ def _las_palmas_reporting() -> ReportingConfig:
         },
         example=True,
         cover_image=ReportImage(
-            path=bundled_data_locator(LAS_PALMAS_REPORT_COVER_JPG),
+            path=locate(LAS_PALMAS_REPORT_COVER_JPG),
             credit=(
                 "Feature inspiring healthy, sustainable urban design from your city, "
                 "crediting the source, e.g.: Carl Higgs, Bing Image Creator, 2023"
@@ -253,7 +401,7 @@ def _las_palmas_reporting() -> ReportingConfig:
             ),
         ),
         introduction_image=ReportImage(
-            path=bundled_data_locator(LAS_PALMAS_REPORT_INTRODUCTION_JPG),
+            path=locate(LAS_PALMAS_REPORT_INTRODUCTION_JPG),
             credit=(
                 "Feature inspiring healthy, sustainable urban design from your city, "
                 "crediting the source, e.g.: Eugen Resendiz, Bing Image Creator, 2023"
@@ -265,7 +413,7 @@ def _las_palmas_reporting() -> ReportingConfig:
         ),
         boundary_layers={
             "administrative": BoundaryLayer(
-                path=bundled_data_locator(LAS_PALMAS_RAW_BOUNDARY_GEOJSON),
+                path=locate(LAS_PALMAS_RAW_BOUNDARY_GEOJSON),
                 source="Instituto Geográfico Nacional (2019)",
                 citation=(
                     "Instituto Geográfico Nacional (2019). Base de datos de divisiones "
@@ -273,8 +421,9 @@ def _las_palmas_reporting() -> ReportingConfig:
                     "https://datos.gob.es/en/catalogo/e00125901-spaignllm ."
                 ),
             ),
-            "urban": BoundaryLayer(
-                path=bundled_data_locator(LAS_PALMAS_URBAN_CENTRE_GPKG),
+            "urban": urban_centre
+            or BoundaryLayer(
+                path=locate(LAS_PALMAS_URBAN_CENTRE_GPKG),
                 source="Global Human Settlements urban centres: 2015 (EU JRC, 2019)",
                 citation=(
                     "Florczyk, A. et al. (2019): GHS Urban Centre Database 2015, "
@@ -293,7 +442,10 @@ def _las_palmas_reporting() -> ReportingConfig:
 #: left unowned by ``--adopt-unowned`` (``ghsci.auth.bootstrap``), with no other
 #: change. It lives here, below the API layer, because those auth commands must
 #: know the fixture too.
-BUILTIN_EXAMPLES: list[Callable[[], ProjectConfig]] = [las_palmas_template]
+BUILTIN_EXAMPLES: list[Callable[[], ProjectConfig]] = [
+    las_palmas_template,
+    las_palmas_2025_reference_template,
+]
 
 #: Codenames of the built-in fixtures. Computed once at import; each factory is
 #: a cheap in-memory build.

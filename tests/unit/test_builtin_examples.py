@@ -23,8 +23,10 @@ from ghsci.api.builtin_examples import (
     reconcile_builtin_examples,
 )
 from ghsci.catalog.resolution import hash_project_config
+from ghsci.settings import examples
 from ghsci.settings.examples import (
     BUILTIN_EXAMPLE_CODENAMES,
+    LAS_PALMAS_2025_CODENAME,
     LAS_PALMAS_CODENAME,
     las_palmas_template,
 )
@@ -38,6 +40,17 @@ from ghsci.storage.interfaces.workflow import (
 )
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.duckdb_backend import duckdb_backend
+
+
+@pytest.fixture(autouse=True)
+def _one_example(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reconcile's mechanics, on one fixture: these tests count rows and
+    unpack them. Every example of the registry is
+    ``test_every_builtin_example_is_seeded_and_cloned``'s."""
+    monkeypatch.setattr(builtin_examples, "BUILTIN_EXAMPLES", [las_palmas_template])
+    monkeypatch.setattr(
+        builtin_examples, "BUILTIN_EXAMPLE_CODENAMES", frozenset({LAS_PALMAS_CODENAME})
+    )
 
 
 def _example_hash() -> str:
@@ -384,6 +397,33 @@ def test_drift_reset_stops_serving_the_build_and_is_not_repeated(
 
 def test_example_codename_is_delete_protected() -> None:
     assert LAS_PALMAS_CODENAME in BUILTIN_EXAMPLE_CODENAMES
+    assert LAS_PALMAS_2025_CODENAME in BUILTIN_EXAMPLE_CODENAMES
+
+
+def test_every_builtin_example_is_seeded_and_cloned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both Las Palmas examples, the one on the latest map and the pinned
+    reference run: one unowned fixture each, and one copy each per account. The
+    reference run's codename does not start ``las-palmas_``, so the first
+    example's copy is not taken for it (``_clone_for_owner``)."""
+    monkeypatch.setattr(builtin_examples, "BUILTIN_EXAMPLES", examples.BUILTIN_EXAMPLES)
+    monkeypatch.setattr(
+        builtin_examples, "BUILTIN_EXAMPLE_CODENAMES", BUILTIN_EXAMPLE_CODENAMES
+    )
+    owner = str(uuid4())
+    with duckdb_backend(tmp_path) as backend:
+        reconcile_builtin_examples(backend, strict=True)
+        ensure_builtin_example(backend, owner)
+
+        fixtures = {
+            p.codename
+            for p in backend.project_config.list_projects()
+            if p.owner_id is None
+        }
+        assert fixtures == {LAS_PALMAS_CODENAME, LAS_PALMAS_2025_CODENAME}
+        owned = backend.project_config.list_projects_for_owner(owner)
+        assert sorted(p.codename for p in owned) == sorted(fixtures)
 
 
 def test_ensure_clones_the_example_for_a_new_account(tmp_path: Path) -> None:

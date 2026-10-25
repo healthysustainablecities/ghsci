@@ -141,3 +141,106 @@ GHS_POP_R2022A_DATASET_METADATA = DatasetMetadata(
     update_frequency="static",
     source_url=HttpUrl("https://doi.org/10.2905/D6D86A90-4351-4508-99C1-CB074B022C4A"),
 )
+
+# Provenance for the Las Palmas 2025 reference run's inputs: each is legacy GHSCI
+# 4.16's own file (global-indicators 08f9614e,
+# ``process/data/examples/ES_Las_Palmas_2025``, described in its DATA_LICENCES.md),
+# copied byte for byte. ``notes`` names the legacy file and its SHA-256, which the
+# example's locators pin (``ghsci.bundled_data.BUNDLED_SHA256``); licences are as
+# legacy states them. ``static``: bundled, never fetched.
+OSM_LAS_PALMAS_20260728_DATASET_METADATA = DatasetMetadata(
+    title="OpenStreetMap, Las Palmas de Gran Canaria (OpenStreetMap.fr, 2026-07-28)",
+    short_name="OpenStreetMap 2026-07-28",
+    attribution="© OpenStreetMap contributors",
+    license="ODbL-1.0",
+    citations=[
+        "OpenStreetMap contributors (2026): Las Palmas extract of 2026-07-28, "
+        "OpenStreetMap.fr, "
+        "https://download.openstreetmap.fr/extracts/africa/spain/canarias/"
+        "las_palmas-latest.osm.pbf"
+    ],
+    coverage_spatial="Las Palmas de Gran Canaria, Spain (municipality + 2,500 m)",
+    coverage_temporal=DateRange.model_validate(
+        {"from": date(2026, 7, 28), "to": date(2026, 7, 28)}
+    ),
+    update_frequency="static",
+    source_url=HttpUrl(
+        "https://download.openstreetmap.fr/extracts/africa/spain/canarias/"
+        "las_palmas-latest.osm.pbf"
+    ),
+    # The replication timestamp in the PBF header.
+    retrieved_at=datetime(2026, 7, 28, 20, 21, tzinfo=UTC),
+    notes=(
+        "Legacy GHSCI 4.16's own map (global-indicators 08f9614e, "
+        "process/data/examples/ES_Las_Palmas_2025/openstreetmap/"
+        "las_palmas-260728.osm.pbf), copied byte for byte: the OpenStreetMap.fr "
+        "Las Palmas extract of 2026-07-28, clipped by legacy with osmconvert to the "
+        "municipality buffered by 2,500 m. SHA-256 "
+        "aecd4829d7ce51df92c06795f84ca7563f131fe0716d96ae86994b54cf0923b2. Under the "
+        "ODbL 1.0, a database derived from it carries the same share-alike terms."
+    ),
+)
+
+GHS_POP_E2025_R2023A_DATASET_METADATA = DatasetMetadata(
+    title="GHS-POP E2025 R2023A (100 m, Mollweide, tile R6_C17, clipped)",
+    short_name="GHS-POP R2023A",
+    attribution="© European Union, 1995-2023, Joint Research Centre (JRC)",
+    license="CC-BY-4.0",
+    citations=[
+        "Schiavina M., Freire S., Carioli A., MacManus K. (2023): GHS-POP R2023A - "
+        "GHS population grid multitemporal (1975-2030). European Commission, Joint "
+        "Research Centre (JRC). doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE"
+    ],
+    # E2025: the 2025 epoch of the series, which GHSL projects rather than counts.
+    coverage_spatial="Las Palmas de Gran Canaria, Spain (municipality + 2,500 m)",
+    coverage_temporal=DateRange.model_validate(
+        {"from": date(2025, 1, 1), "to": date(2025, 12, 31)}
+    ),
+    update_frequency="static",
+    source_url=HttpUrl("https://doi.org/10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE"),
+    # Legacy's ``date_acquired: 20260822``.
+    retrieved_at=datetime(2026, 8, 22, tzinfo=UTC),
+    notes=(
+        "Legacy GHSCI 4.16's own population raster (global-indicators 08f9614e, "
+        "process/data/examples/ES_Las_Palmas_2025/population/ghsl_100m/"
+        "GHS_POP_E2025_GLOBE_R2023A_54009_100_V1_0_R6_C17.tif), copied byte for "
+        "byte: tile R6_C17 clipped by legacy to the municipality buffered by "
+        "2,500 m, in the tile's own Mollweide grid (no resampling), 485,053 people. "
+        "SHA-256 228f6e3b48355a324e4422f2046c7d9308094684d7186d41f5906c36e0fe2764."
+    ),
+)
+
+GTFS_GUAGUAS_2025_DATASET_METADATA = DatasetMetadata(
+    title="Guaguas GTFS feed (Las Palmas de Gran Canaria, 2025)",
+    short_name="Guaguas GTFS 2025",
+    attribution="© Guaguas Municipales, Las Palmas de Gran Canaria",
+    # Legacy's DATA_LICENCES.md: "published by the operator for public reuse in the
+    # GTFS format; no separate licence statement is distributed with the feed.
+    # Credit Guaguas." Not a licence, so none is named.
+    license="Not stated: the feed carries no licence (see notes)",
+    citations=[
+        "Guaguas Municipales (2025): GTFS feed, "
+        "https://www.guaguas.com/transit/google_transit.zip"
+    ],
+    coverage_spatial="Las Palmas de Gran Canaria, Spain",
+    # The analysis window legacy chose: no service exception falls inside it.
+    coverage_temporal=DateRange.model_validate(
+        {"from": date(2025, 4, 5), "to": date(2025, 6, 4)}
+    ),
+    update_frequency="static",
+    source_url=HttpUrl("https://www.guaguas.com/transit/google_transit.zip"),
+    # The day legacy downloaded and repacked it: every member of the zip is dated
+    # 2026-08-22 (legacy's config records no retrieval date for the feed).
+    retrieved_at=datetime(2026, 8, 22, tzinfo=UTC),
+    notes=(
+        "Legacy GHSCI 4.16's own feed (global-indicators 08f9614e, "
+        "process/data/examples/ES_Las_Palmas_2025/gtfs/"
+        "gtfs_es_las_palmas_guaguas.zip), copied byte for byte: the operator's "
+        "published feed repacked by legacy without its __MACOSX entries, 47 bus "
+        "routes of one agency. SHA-256 "
+        "48915294d6adced371aebc6928d660ab60a31ae8525f4fabd51986dc4afcfb44. Licence: "
+        "the feed ships with no licence statement; legacy describes it as published "
+        "by the operator for public reuse in the GTFS format and asks for credit to "
+        "Guaguas."
+    ),
+)

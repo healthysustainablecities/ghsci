@@ -126,12 +126,27 @@ def test_las_palmas_example_is_apply_ready() -> None:
 
 
 @pytest.mark.unit
+def test_las_palmas_example_says_its_numbers_move_with_the_map() -> None:
+    """It fetches the latest map, so its numbers change when the map is
+    refreshed. Its description says so and points to the pinned reference run
+    instead of offering a figure to cite."""
+    from ghsci.settings.examples import las_palmas_2025_reference_template
+
+    description = las_palmas_template().description
+    assert description is not None
+    assert "latest OpenStreetMap" in description
+    assert "numbers move" in description
+    assert las_palmas_2025_reference_template().name in description
+
+
+@pytest.mark.unit
 def test_example_assets_are_the_sandbox_allowlist() -> None:
     """The allowlist contains exactly the example's bundled file inputs,
     the report's boundary layers and photographs included.
 
-    OSM is provider-selected and therefore must not broaden the local-file
-    sandbox allowlist.
+    This example's OSM is provider-selected and therefore must not broaden the
+    local-file sandbox allowlist; the reference run's map is in it as one of that
+    example's own inputs.
     """
     from ghsci.bundled_data import example_asset_paths
 
@@ -149,7 +164,9 @@ def test_example_assets_are_the_sandbox_allowlist() -> None:
         assert resolved(layer.path) in allowlist
     for image in (cfg.reporting.cover_image, cfg.reporting.introduction_image):
         assert image is not None and resolved(image.path) in allowlist
-    assert len(allowlist) == 7
+    # This example's seven files, and the five only the reference run reads (its
+    # region, map, population, timetable and urban centre). Nothing else.
+    assert len(allowlist) == 12
 
 
 @pytest.mark.unit
