@@ -358,6 +358,7 @@ def _phase_lineage(
     to emit them (``START``, then its terminal status)."""
     from openlineage.client.run import RunState
 
+    from ghsci._code_identity import software_versions
     from ghsci.orchestration.lineage import event_type_for_status, make_run_event
 
     def emit(status: str) -> None:
@@ -377,6 +378,7 @@ def _phase_lineage(
                     code_version=code_version(),
                     trace_context=workflow.trace_context,
                     job="report_generation",
+                    software=software_versions(),
                 )
             )
         except Exception:  # noqa: BLE001 - lineage never fails the phase

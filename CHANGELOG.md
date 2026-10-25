@@ -47,6 +47,16 @@ Add the line on the day the build ships, not later.
 
 - Public transport (GTFS), under `v1`: a stop counts as frequent service only when the service its headway reports runs on 80 % of the days measured. Those days are now counted in the direction the headway comes from (a stop served every 10 minutes one way on Mondays only, and hourly the other way every weekday, used to count as frequent), and over the days the whole timetable covers, not only the routes the project keeps (a tram line whose calendar ends midweek used to count as running all week). A project measured on a single day has no such share, so no stop counts as frequent service there and the stop's card on the map says "Not counted: measured on one day": measure a week instead. In Las Palmas, over the example's days, no result moves; measured on one day, its 448 stops within 20 minutes become none. Each stop also stores how many days its coverage is taken over. `legacy_v0` and `legacy_v4_16` are unchanged. Every project's data preparation reruns once after this deploy, since the loaders' code changed.
 - Public transport (GTFS): a run no longer stops with an unexplained gtfs-kit error when, on a day it measures, the only trips running are outside the study area (a weekday line on a Saturday, or a line that ends partway through the stated week). That day has no service in the area: the other days are measured as before, and when no day has any, the run says "No public transport in the chosen days and hours". A timetable gtfs-kit still cannot work out now stops the run with "A timetable cannot be read", which points to the public transport settings. No result moves for a run that used to finish. Every project's data preparation reruns once after this deploy, since the loaders' code changed.
+- Every computed result names the rules and the software it was computed with. A result set records the SHA-256 of its
+  methodology's rules (`legacy_v0` included) and, under `legacy_v4_16`, whose rules change under one name at each parity
+  step, how many legacy rules are aligned ("25 of 38 aligned"). It also records, by name, the libraries it ran on, the
+  EPSG registry, typst, tippecanoe and DuckDB's spatial extension with its PROJ; the extension's GDAL and GEOS cannot be
+  read and are recorded as unknown. A result's CSV download gains `methodology` and `methodology_sha256` columns and its
+  GeoJSON a `result_set` member, so two results under one label but different rules can be told apart from the file
+  alone. A run's lineage events name the files it read (SHA-256, OpenStreetMap replication time, the population dataset's
+  DOI) and the result sets it computed, and an ingestion run that a later run reuses now names that later run instead of
+  the first. No value moves. Every project's data preparation and indicators run once more after this deploy, since the
+  loaders', the indicators' and the storage code changed.
 - Every page loads about 2.4 KiB less: the toast messages' styles now arrive with the toasts instead of in every page's stylesheet. Nothing looks different.
 - Analysis: the workflow bar is one bar, the same size at rest, while a run goes and when it ends, so the map under
   it no longer jumps three times every run (it was 44 px at rest, about 90 px running and 66 px finished; now 87 px

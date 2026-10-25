@@ -21,7 +21,11 @@ from ghsci.storage.duckdb._shared import (
     json_field,
 )
 from ghsci.storage.duckdb.transactions import atomic
-from ghsci.storage.errors import DuplicateIngestionError, NotFoundError
+from ghsci.storage.errors import (
+    DuplicateIngestionError,
+    NotFoundError,
+    PreconditionFailedError,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -162,6 +166,32 @@ class DuckdbIngestionRunRepository:
             )
         )
         return _row_from_dict(row) if row is not None else None
+
+    def record_reuse(
+        self, run_id: IngestionRunId, *, phase_run_id: RunId
+    ) -> IngestionRunRow:
+        existing = self.get(run_id)
+        if existing.status != "succeeded":
+            raise PreconditionFailedError(
+                f"ingestion_run {run_id} is {existing.status!r}; only a "
+                "succeeded run can be reused",
+                context={"run_id": str(run_id), "status": existing.status},
+            )
+        self._con.execute(
+            "UPDATE catalog.ingestion_run SET phase_run_id = ? WHERE id = ?",
+            [str(phase_run_id), str(run_id)],
+        )
+        return self.get(run_id)
+
+    def list_by_phase_run(self, phase_run_id: RunId) -> list[IngestionRunRow]:
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.ingestion_run "
+                "WHERE phase_run_id = ? ORDER BY started_at DESC",
+                [str(phase_run_id)],
+            )
+        )
+        return [_row_from_dict(r) for r in rows]
 
     def list_by_source(
         self,

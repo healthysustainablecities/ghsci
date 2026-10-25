@@ -20,7 +20,6 @@ source block is subject to the allocation-manifest precedence rule below.
 from __future__ import annotations
 
 import logging
-from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import PurePath
 from typing import Annotated, Any, Literal
@@ -31,7 +30,9 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from ghsci.api.dependencies import ReadableProjectBackendDep, get_db_gate
 from ghsci.api.etag import etagged_json
-from ghsci.loaders.builtins._population_dataset_registry import get_population_dataset
+from ghsci.loaders.builtins._population_dataset_registry import (
+    population_certification,
+)
 from ghsci.storage.interfaces.file_asset import FileAssetRow, FileAssetZone
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow, IngestionStatus
 from ghsci.storage.interfaces.source_catalog import (
@@ -339,33 +340,6 @@ def _current_rows(
     return current
 
 
-def _certification(details: dict[str, Any]) -> dict[str, Any]:
-    """The citation block of the dataset the run was certified as.
-
-    The canonical allocation manifest carries it (next to its audit, and the grid
-    refused a raster that did not match). Every other grid method reads any raster, so
-    it records which dataset it was told it read in ``population_source`` and whether
-    that was PROVEN (the fetch built the raster from it, or it was checked against the
-    dataset's CRS and pixel size): a census raster uploaded under the GHS-POP preset is
-    not cited as GHS-POP."""
-    manifest = details.get("allocation_manifest")
-    certification = (
-        manifest.get("certification") if isinstance(manifest, dict) else None
-    )
-    if isinstance(certification, dict):
-        return certification
-    source = details.get("population_source")
-    if not isinstance(source, dict) or source.get("certified") is not True:
-        return {}
-    dataset_id = source.get("dataset_id")
-    if isinstance(dataset_id, str):
-        try:
-            return asdict(get_population_dataset(dataset_id))
-        except (KeyError, ValueError):  # unknown id, or a malformed custom one
-            return {}
-    return {}
-
-
 def _vintage(details: dict[str, Any]) -> AssetVintage | None:
     source = details.get("population_source")
     fetch = source.get("fetch") if isinstance(source, dict) else None
@@ -423,7 +397,7 @@ async def list_assets(
             # the dataset the run read outranks the (deliberately generic)
             # slot-level citation on catalog.data_source.
             details = run.details_json if run else {}
-            certification = _certification(details)
+            certification = population_certification(details)
 
             file_name = (
                 str(row.metadata_json.get("original_name"))

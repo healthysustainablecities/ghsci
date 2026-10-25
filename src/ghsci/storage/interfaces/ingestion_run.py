@@ -87,6 +87,22 @@ class IngestionRunRepository(Protocol):
     def find_by_idempotency_key(self, idempotency_key: str) -> IngestionRunRow | None:
         """Returns the active ``running``/``succeeded`` row, if any."""
 
+    def record_reuse(
+        self, run_id: IngestionRunId, *, phase_run_id: RunId
+    ) -> IngestionRunRow:
+        """Point a ``succeeded`` run at ``phase_run_id``, a later phase that reused it.
+
+        A run is the latest state of one logical input, so it belongs to the phase
+        that last produced or reused it; the phase that first made it is the
+        earliest task naming it (``tasks.ingestion_run_id``), and its
+        ``started_at`` is still that phase's. Nothing else on the row changes.
+        Raises ``NotFoundError`` for an unknown run and ``PreconditionFailedError``
+        for one that has not succeeded: only a settled input is reused."""
+
+    def list_by_phase_run(self, phase_run_id: RunId) -> list[IngestionRunRow]:
+        """The runs ``phase_run_id`` produced or reused (:meth:`record_reuse`),
+        newest-first."""
+
     def reconcile_orphaned(self) -> int:
         """Flip every ``running`` ingestion_run to ``failed`` with
         ``error='orphaned'``. Called when a project backend is

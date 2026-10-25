@@ -9,8 +9,8 @@ provider name is ever used to guess aggregation semantics.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import asdict, dataclass
+from typing import Any, Literal
 
 ValueSemantics = Literal["count", "density"]
 CertificationKind = Literal["builtin", "operator_declared"]
@@ -170,8 +170,37 @@ def get_population_dataset(dataset_id: str) -> PopulationDatasetCertification:
         ) from None
 
 
+def population_certification(details: dict[str, Any]) -> dict[str, Any]:
+    """The citation block of the dataset an ingestion run was certified as, from
+    its ``details_json``; empty when it was certified as none.
+
+    The canonical allocation manifest carries it (next to its audit, and the grid
+    refused a raster that did not match). Every other grid method reads any raster, so
+    it records which dataset it was told it read in ``population_source`` and whether
+    that was PROVEN (the fetch built the raster from it, or it was checked against the
+    dataset's CRS and pixel size): a census raster uploaded under the GHS-POP preset is
+    not cited as GHS-POP."""
+    manifest = details.get("allocation_manifest")
+    certification = (
+        manifest.get("certification") if isinstance(manifest, dict) else None
+    )
+    if isinstance(certification, dict):
+        return certification
+    source = details.get("population_source")
+    if not isinstance(source, dict) or source.get("certified") is not True:
+        return {}
+    dataset_id = source.get("dataset_id")
+    if isinstance(dataset_id, str):
+        try:
+            return asdict(get_population_dataset(dataset_id))
+        except (KeyError, ValueError):  # unknown id, or a malformed custom one
+            return {}
+    return {}
+
+
 __all__ = [
     "PopulationDatasetCertification",
     "ValueSemantics",
     "get_population_dataset",
+    "population_certification",
 ]

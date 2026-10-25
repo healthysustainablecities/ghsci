@@ -234,7 +234,13 @@ Minimum fields:
 - `id`
 - `source_id`
 - `orchestrator`
-- `orchestrator_run_id`
+- `orchestrator_run_id` (stored as `phase_run_id`) — the phase that last produced
+  or reused this run. A row is the latest state of one logical input, so a later
+  phase that reuses it takes it over once its reuse holds (rehydrated, or derived
+  again and completed): `IngestionRunRepository.record_reuse`. A failed reuse
+  leaves it with the phase that last settled it. `list_by_phase_run` answers
+  "which inputs did this phase use", reused ones included; the phase that first
+  made a run is the earliest task naming it (`tasks.ingestion_run_id`).
 - `transformation_step`
 - `code_version`
 - `idempotency_key` — deterministic hash; see "Ingestion idempotency" below.
@@ -606,7 +612,12 @@ Minimum fields:
 - `input_fingerprint`
 - `code_version`
 - `status` — `running`, `succeeded`, `failed`, `stale`, `cancelled`.
-- `lineage_json`
+- `lineage_json` — always carries `methodology` (version, `label`,
+  `policy_sha256`, and for `legacy_v4_16` `sub_version` and `aligned`) and
+  `software` (the versions it was computed with, by name). See
+  [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md), step 4. Neither is
+  part of any hash, so a set written before they existed is identified by its
+  version name alone.
 - `created_at`
 - `completed_at`
 

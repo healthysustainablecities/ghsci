@@ -746,7 +746,7 @@ The ingest/indicator-split trigger and the per-feature result surface are routed
 | `GET` | `/api/v1/projects/{id}/city-card` | `13_REPORTS.md` (the city summary's headline figures and the study area's outline as a one-page card; `?format=png\|pdf`; 404 before any whole-city result) |
 | `DELETE` | `/api/v1/projects/{id}/indicator-results` | `10_INDICATOR_EXECUTION.md` (drop every result set for the project). **`DELETE` only — there is no `GET` on this path.** To enumerate result sets, read `GET /api/v1/projects/{id}/indicators`: each entry carries the slug's `result_set_id`. |
 | `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/values` | `10_INDICATOR_EXECUTION.md` (per-feature numeric values as JSON; `?format=summary` is the bounded 101-quantile distribution that classes the results map and draws its legend — the map's values ride its tiles) |
-| `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/export` | `10_INDICATOR_EXECUTION.md` (download a result_set as CSV or GeoJSON; `?format=csv\|geojson`) |
+| `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/export` | `10_INDICATOR_EXECUTION.md` (download a result_set as CSV or GeoJSON; `?format=csv\|geojson`. CSV columns `feature_id,value,methodology,methodology_sha256`; GeoJSON carries a top-level `result_set` member with the methodology identity and the software versions, so two results under one methodology label but different rules differ in the export) |
 
 ### Map layers + tiles (**live**)
 

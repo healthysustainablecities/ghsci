@@ -34,6 +34,7 @@ from ghsci.api.project_db import (
     open_project_backend_or_404,
     project_db_locked,
 )
+from ghsci.indicators.methodology import DEFAULT_METHODOLOGY
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
@@ -328,8 +329,12 @@ async def export_indicator_result(
     request: Request,
     fmt: Annotated[Literal["csv", "geojson"], Query(alias="format")] = "csv",
 ) -> Response:
-    """Download one computed result_set as CSV (``feature_id,value``) or GeoJSON
-    (the values joined onto each feature's geometry).
+    """Download one computed result_set as CSV (``feature_id,value`` plus the
+    ``methodology`` it was computed under and the SHA-256 of that methodology's
+    rules) or GeoJSON (the values joined onto each feature's geometry, and a
+    top-level ``result_set`` member naming the methodology and the software).
+    Two results under one methodology label but different rules have different
+    ``methodology_sha256``, so the export alone tells them apart.
 
     - 404 ``not_found`` when the project or the result_set doesn't exist.
     - 409 ``pipeline_running`` while a run holds the project DB.
@@ -360,13 +365,19 @@ async def export_indicator_result(
         )
         values_by_str = {str(fid): v for fid, v in values.items()}
         stem = f"{rs.indicator_slug}_{result_set_id}"
+        identity = _result_set_identity(rs)
+        methodology = identity["methodology"]
 
         if fmt == "csv":
             buf = io.StringIO()
             writer = csv.writer(buf)
-            writer.writerow(["feature_id", "value"])
+            writer.writerow(
+                ["feature_id", "value", "methodology", "methodology_sha256"]
+            )
+            label = methodology.get("label") or methodology.get("version")
+            digest = methodology.get("policy_sha256") or ""
             for fid, v in values_by_str.items():
-                writer.writerow([fid, "" if v is None else v])
+                writer.writerow([fid, "" if v is None else v, label, digest])
             return Response(
                 content=buf.getvalue(),
                 media_type="text/csv",
@@ -391,7 +402,12 @@ async def export_indicator_result(
             for row in rows
             if str(row.id) in values_by_str
         ]
-        collection = {"type": "FeatureCollection", "features": features}
+        # A foreign member (RFC 7946 §6.1): readers that do not know it skip it.
+        collection = {
+            "type": "FeatureCollection",
+            "result_set": identity,
+            "features": features,
+        }
         return Response(
             content=json.dumps(collection),
             media_type="application/geo+json",
@@ -399,6 +415,28 @@ async def export_indicator_result(
         )
 
     return await get_db_gate(request).run(_export, label="indicator-results:export")
+
+
+def _result_set_identity(rs: Any) -> dict[str, Any]:
+    """What a result set records about the rules and the software it was computed
+    with (``IndicatorWorker.run_indicator``).
+
+    A set computed before that record names its version only (from its
+    parameters, where an absent key means ``legacy_v0``) and has no digest: none
+    is guessed from the policy as it is today, which may not be the one it ran
+    under."""
+    lineage = rs.lineage_json or {}
+    methodology = lineage.get("methodology")
+    if not isinstance(methodology, dict):
+        version = (rs.parameters_json or {}).get("methodology", DEFAULT_METHODOLOGY)
+        methodology = {"version": version, "label": version, "policy_sha256": None}
+    return {
+        "id": str(rs.id),
+        "indicator_slug": rs.indicator_slug,
+        "code_version": rs.code_version,
+        "methodology": methodology,
+        "software": lineage.get("software"),
+    }
 
 
 __all__ = ["router"]

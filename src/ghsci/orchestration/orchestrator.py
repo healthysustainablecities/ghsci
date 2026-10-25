@@ -43,8 +43,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from ghsci._abort import IndicatorAbortedError, bind_abort_check
+from ghsci._code_identity import software_versions
 from ghsci.diagnostics import FailureEnvelopeFactory, FailureRole
 from ghsci.domain import SourceUpdateMode
 from ghsci.indicators import indicator_registry
@@ -65,7 +67,10 @@ from ghsci.orchestration.lineage import (
     NullLineageEmitter,
     RunState,
     event_type_for_status,
+    input_datasets,
+    lineage_producer,
     make_run_event,
+    output_datasets,
 )
 from ghsci.orchestration.preload import preload
 from ghsci.orchestration.publication import (
@@ -273,6 +278,12 @@ class Orchestrator:
         # path is branch-free; production wires File/HTTP emitter via
         # ``app.state.lineage_emitter``.
         self._lineage: LineageEmitter = lineage_emitter or NullLineageEmitter()
+        self._software: dict[str, str] | None = None
+        """What this run computes with (``software_versions``), read once: every
+        result set records it and every lineage event names it."""
+        self._lineage_result_sets: dict[str, Any] = {}
+        """slug -> the result set this run computed or reused, for the terminal
+        lineage event's output datasets."""
         # Files to unlink in the terminal handler regardless of run
         # outcome. Codex M6 review #16: the API's staged source
         # copies were leaking on the OWNER path (successful applies)
@@ -798,12 +809,14 @@ class Orchestrator:
             input_cache=input_cache,
             artifact_cache=artifact_cache,
             ephemeral_results=ephemeral_results,
+            software=self._software_versions(),
         )
 
         try:
             indicator_result_sets, indicators_failed, cancelled = (
                 self._dispatch_indicators(run_id, plan, worker)
             )
+            self._lineage_result_sets = dict(indicator_result_sets)
         finally:
             # Release the phase's shared payloads promptly; the run must not
             # report terminal status while the tile build still writes
@@ -1427,13 +1440,72 @@ class Orchestrator:
             except OSError:
                 _log.debug("post-terminal cleanup of %s failed", path, exc_info=True)
 
+    def _software_versions(self) -> dict[str, str]:
+        if self._software is None:
+            self._software = software_versions(
+                tippecanoe_path=self._serving.tippecanoe_path
+            )
+        return self._software
+
+    def _lineage_datasets(self, run_id: RunId) -> tuple[list[Any], list[Any]]:
+        """A terminal event's datasets: the files the data this run read was
+        loaded from, and the result sets it computed.
+
+        The data is this run's own when it ran loaders, else the data-preparation
+        phase it computed on (``ServingArtifactConfig.data_generation``). Either
+        way its ingestion runs are the ones that phase made or reused."""
+        producer = lineage_producer(self._code_version)
+        ran_loaders = self._plan is not None and bool(self._plan.loader_task_ids)
+        data_phase = str(run_id) if ran_loaders else self._serving.data_generation
+        runs = (
+            [
+                run
+                for run in self._project.ingestion_run.list_by_phase_run(
+                    RunId(UUID(data_phase))
+                )
+                if run.status == "succeeded"
+            ]
+            if data_phase
+            else []
+        )
+        inputs = input_datasets(self._project, ingestion_runs=runs, producer=producer)
+        outputs = output_datasets(
+            self._project,
+            project_id=self._project_id,
+            result_set_ids=[
+                self._lineage_result_sets[slug]
+                for slug in sorted(self._lineage_result_sets)
+            ],
+            producer=producer,
+        )
+        return inputs, outputs
+
     def _emit_lineage(self, event_type: RunState, run_id: RunId) -> None:
         """Emit a run-level OpenLineage event. Lineage is
         observability — emit failures (slow disk, transient network
         error from a future HTTP transport) must NOT propagate up
         and crash the orchestrator. The run row's terminal status is
         already persisted by the time we reach the terminal emit; a
-        START emit failure is recoverable via reconciliation."""
+        START emit failure is recoverable via reconciliation.
+
+        A terminal event names the run's datasets, read from the project
+        database; a read that fails, or a database a fatal invalidated, leaves
+        them out rather than the event. With no emitter they are not read."""
+        inputs: list[Any] = []
+        outputs: list[Any] = []
+        if (
+            event_type is not RunState.START
+            and not self._db_invalidated
+            and not isinstance(self._lineage, NullLineageEmitter)
+        ):
+            try:
+                inputs, outputs = self._lineage_datasets(run_id)
+            except Exception:
+                _log.exception(
+                    "lineage datasets for run %s could not be read; the event "
+                    "names none",
+                    run_id,
+                )
         try:
             self._lineage.emit(
                 make_run_event(
@@ -1445,6 +1517,9 @@ class Orchestrator:
                     code_version=self._code_version,
                     trace_context=self._trace_context,
                     job=self._run_kind,
+                    software=self._software_versions(),
+                    inputs=inputs,
+                    outputs=outputs,
                 )
             )
         except Exception:

@@ -2169,3 +2169,32 @@ never meant to see it. A one-digit hour is a form GTFS allows and legacy GHSCI l
 
 **What would change our mind.** A feed whose extra zeros mean something other than the hour (none is known), or legacy
 GHSCI reading times another way than as text.
+
+## A result names its methodology by the digest of its rules, not only by its name
+
+**What we do.** Every result set records the methodology it was computed under in its `lineage_json`
+(`methodology_identity` in [`methodology.py`](../../src/ghsci/indicators/methodology.py)): the version name, the SHA-256
+of the whole policy (every rule and the name, as canonical JSON) and, for `legacy_v4_16`, a sub-version that counts its
+aligned rules, shown as "25 of 38 aligned". `legacy_v0` and `v1` get the digest too. An aligned rule is how the policy
+table already records one: a field where `legacy_v4_16` differs from `legacy_v0`, the base it is built from (see "The
+default method is legacy GHSCI 4.16"); 38 is every rule a policy has. The CSV export of a result carries the label and
+the digest on each row, and the GeoJSON export carries them, with the software versions, in a top-level `result_set`
+member. The record is never part of `parameters_json` or a fingerprint: no value, hash or cache key moves.
+
+**Why.** `legacy_v4_16` is built one rule at a time and is not frozen until every legacy indicator matches, so the rules
+under that name change at each parity step while the name does not. Two results labelled `legacy_v4_16`, one computed
+before a step and one after, said the same thing about themselves, and an export of either carried no methodology at all.
+The digest tells them apart; the count tells a reader how far the parity work had got.
+
+**The alternative.** Rename the version at each step (`legacy_v4_16_r25`). It would identify the rules in the name
+itself, but every project's configuration would have to be migrated to each new name, the settings and the editor would
+gain a version per step, and results from one step to the next would read as different methods rather than successive
+states of one.
+
+**Evidence.** `tests/contract/test_run_identity_contract.py` computes one indicator twice under `legacy_v4_16`, once with a
+rule changed as a parity step would change it: the exported values are bit-identical, the label is
+`legacy_v4_16 (25 of 38 aligned)` in both, and the `methodology_sha256` differs. Result sets written before the record
+existed name their version only (an absent `methodology` parameter is `legacy_v0`) and no digest is guessed for them.
+
+**What would change our mind.** `legacy_v4_16` frozen: its rules would stop moving and the name would identify them
+again, though the digest would still guard a later edit.
