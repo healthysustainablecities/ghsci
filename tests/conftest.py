@@ -227,3 +227,23 @@ def _logging_errors_fail_the_run() -> Iterator[None]:
         f"{len(failures)} logging handler error(s) (--- Logging error ---):\n  "
         + "\n  ".join(failures)
     )
+
+
+# --- property-based tests (Hypothesis) ----------------------------------------
+#
+# One profile for every tier, derandomised: the same commit draws the same
+# examples on every machine, so a red property test is reproducible from the CI
+# log alone, as every other test here is. No deadline: the runner shares its host,
+# and a slow draw there says nothing about the code. A local hunt for new
+# counterexamples can opt out with HYPOTHESIS_PROFILE=explore.
+def _load_hypothesis_profile() -> None:
+    import os
+
+    from hypothesis import settings
+
+    settings.register_profile("ci", derandomize=True, deadline=None)
+    settings.register_profile("explore", deadline=None, max_examples=2000)
+    settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
+
+
+_load_hypothesis_profile()
