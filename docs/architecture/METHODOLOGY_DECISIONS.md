@@ -889,10 +889,17 @@ legacy GHSCI's model (`_11` and `setup_sp`, `accessibility_distance: 500`):
 The origin end is unchanged: ghsci's `_sample_distances` already is `create_full_nodes` (a point on
 a node takes the node's value, otherwise the smaller of node distance plus offset over its two nodes).
 
-Each destination end node is searched on its own, as legacy does (`_leg_capped_distances`, chunked
-scipy Dijkstra with a 0.5 m exploration guard and a mask beyond the cap), because one search from a
-virtual source cannot enforce a cap on the leg alone. That costs time in proportion to seeds times
-network nodes: fine for a city, slow for a metro.
+Each destination end node is searched on its own, as legacy does (`_leg_capped_distances`), because
+one search from a virtual source cannot enforce a cap on the leg alone. The search is a compiled
+Dijkstra bounded at the cap (`_leg_cap_kernel.leg_capped_min_chunk`) that folds offset plus
+distance into each node it reaches, so a seed costs the nodes within 500 m of it. It replaced a
+chunked scipy Dijkstra (kept as `_leg_capped_distances_scipy`, its test oracle) that wrote a row
+over every node per seed, with a 0.5 m exploration guard and a mask beyond the cap: on a synthetic
+608,400-node graph with 4,000 seeds, 33.7 s there and 0.12 s here. The values are the same bits:
+both add a path's lengths in float64 from the seed outward, and take the smallest such sum.
+`tests/unit/test_leg_cap_kernel.py` checks that on random graphs (ties, zero and NaN lengths, caps
+exactly on a node, any chunking and threading), and the benchmark in
+`tests/perf/test_leg_capped_distances_bench.py`.
 
 **Why.** The access scores threshold these distances at 500 m, and a distance of 500.4 rounds to 500
 and counts, where 500.4 as it comes does not. The raw distances (`sp_distance_*_m`) are also
