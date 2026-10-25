@@ -346,3 +346,137 @@ def test_anyone_but_root_is_refused(tmp_path: Path) -> None:
         pytest.skip("running as root")
     assert proc.returncode == 1
     assert "run as root" in proc.stderr
+
+
+# --- destructive migrations are held for a person (deploy/migration_lint.py) ---
+
+_LINT = _DEPLOY.parent / "migration_lint.py"
+# The candidate's release.sh records a migration inventory, as the real one does.
+_RELEASE_WITH_MIGRATIONS = """#!/usr/bin/env bash
+set -eu
+echo "release $1 $2" >> "$LOG"
+R="$GHSCI_APP_DIR/releases/$2"
+mkdir -p "$R"
+printf '{"commit": "%s", "migrations": %s}' "$1" "$MIGRATIONS_JSON" > "$R/release-manifest.json"
+"""
+_LIVE_MIGRATIONS = {"files": {"postgres/0001_a.sql": "a"}, "destructive": {}}
+_DESTRUCTIVE = {
+    "files": {"postgres/0001_a.sql": "a", "postgres/0002_b.sql": "b"},
+    "destructive": {"postgres/0002_b.sql": ["drop-column"]},
+}
+_ADDITIVE = {
+    "files": {"postgres/0001_a.sql": "a", "postgres/0002_b.sql": "b"},
+    "destructive": {},
+}
+
+
+def _commit_with_lint(box: Box) -> str:
+    """A commit whose deploy scripts carry the linter, like every one from now."""
+    shutil.copy(_LINT, box.upstream / "deploy" / "migration_lint.py")
+    (box.upstream / "deploy" / "release.sh").write_text(_RELEASE_WITH_MIGRATIONS)
+    _git(box.upstream, "add", "-A")
+    _git(box.upstream, "commit", "-q", "-m", "lint")
+    return _git(box.upstream, "rev-parse", "HEAD")
+
+
+def _run(
+    box: Box, *args: str, migrations: dict, monkeypatch: pytest.MonkeyPatch
+) -> tuple[int, str]:
+    monkeypatch.setenv("MIGRATIONS_JSON", json.dumps(migrations))
+    return box.run(*args)
+
+
+def _live_with_inventory(box: Box, sha: str) -> None:
+    box.live_on(sha)
+    manifest = box.app / "current" / "release-manifest.json"
+    manifest.write_text(json.dumps({"commit": sha, "migrations": _LIVE_MIGRATIONS}))
+
+
+def test_a_destructive_release_is_built_and_held_not_switched(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _commit_with_lint(box)
+    _live_with_inventory(box, box.c[0])
+    box.promote(target)
+
+    rc, out = _run(box, migrations=_DESTRUCTIVE, monkeypatch=monkeypatch)
+
+    assert rc == 0, out  # a hold is a decision, not a failure
+    assert "HOLD" in out and "postgres/0002_b.sql (drop-column)" in out
+    assert f"release {target}" in box.host()
+    assert "switch " not in box.host()
+    assert box.state() == f"{target} held"
+    assert box.live() == box.c[0]
+
+
+def test_a_held_release_waits_without_rebuilding(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _commit_with_lint(box)
+    _live_with_inventory(box, box.c[0])
+    box.promote(target)
+    _run(box, migrations=_DESTRUCTIVE, monkeypatch=monkeypatch)
+    box.log.write_text("")
+
+    rc, out = _run(box, migrations=_DESTRUCTIVE, monkeypatch=monkeypatch)
+
+    assert rc == 0, out
+    assert "is HELD" in out and "--approve-destructive" in out
+    assert "release " not in box.host() and "switch " not in box.host()
+
+
+def test_approving_ships_the_held_release(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _commit_with_lint(box)
+    _live_with_inventory(box, box.c[0])
+    box.promote(target)
+    _run(box, migrations=_DESTRUCTIVE, monkeypatch=monkeypatch)
+
+    rc, out = _run(
+        box, "--approve-destructive", migrations=_DESTRUCTIVE, monkeypatch=monkeypatch
+    )
+
+    assert rc == 0, out
+    assert "Reusing release" in out  # built once, while it was held
+    assert box.live() == target
+    assert box.state() == f"{target} done"
+    assert "disable --now ghsci-deploy.timer" not in box.host()
+
+
+def test_an_additive_release_with_new_migrations_ships_without_a_hold(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _commit_with_lint(box)
+    _live_with_inventory(box, box.c[0])
+    box.promote(target)
+
+    rc, out = _run(box, migrations=_ADDITIVE, monkeypatch=monkeypatch)
+
+    assert rc == 0, out
+    assert "HOLD" not in out
+    assert box.live() == target
+
+
+def test_a_person_deploying_a_destructive_commit_by_hand_is_told_it_did_not_ship(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _commit_with_lint(box)
+    _live_with_inventory(box, box.c[0])
+
+    rc, out = _run(box, target, migrations=_DESTRUCTIVE, monkeypatch=monkeypatch)
+
+    assert rc == 1
+    assert f"--approve-destructive {target}" in out
+    assert box.live() == box.c[0]
+
+    rc, out = _run(
+        box,
+        target,
+        "--approve-destructive",
+        migrations=_DESTRUCTIVE,
+        monkeypatch=monkeypatch,
+    )
+
+    assert rc == 0, out
+    assert box.live() == target

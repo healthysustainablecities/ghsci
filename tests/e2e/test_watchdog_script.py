@@ -57,6 +57,11 @@ exit 7
         "GHSCI_WATCHDOG_RETRIES": "1",  # single attempt → deterministic + fast
         "GHSCI_WATCHDOG_GAP": "0",
         "GHSCI_WATCHDOG_TIMEOUT": "1",
+        # These tests are the restart branches. The operational conditions
+        # (backups, disk, ...) make read-only systemctl calls and log on their
+        # own; tests/unit/test_watchdog_ops_conditions.py covers them.
+        "GHSCI_WATCHDOG_OPS_CHECKS": "0",
+        "GHSCI_WATCHDOG_STATE_DIR": str(tmp_path / "state"),
     }
     proc = subprocess.run(
         ["bash", str(_SCRIPT)], env=env, capture_output=True, text=True, timeout=30

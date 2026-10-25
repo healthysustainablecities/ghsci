@@ -239,6 +239,10 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
   + the `promote` job of `.github/workflows/ci.yml` — **auto-deploy** via immutable releases: once every
   CI check has passed on `main`, `promote` moves the `production` branch to that commit, and the box's
   timer pulls it, builds a release and switches to it ([below](#pull-deploy-adr-0013), ADR 0013).
+- `deploy/install-backups.sh`, `deploy/backup/`, `deploy/systemd/ghsci-pg-*`,
+  `ghsci-litestream.service`, `ghsci-restore-drill.{service,timer}` — **off-host
+  backups and the restore drill**, off until provisioned
+  ([below](#off-host-backups)).
 
 **Body-size — two layers, or uploads silently `413`:**
 `GHSCI_SERVER__BODY_SIZE_LIMIT_MB=1024` (API, default 10) and
@@ -558,6 +562,7 @@ journalctl -fu ghsci-deploy                       # merge a trivial PR and watch
 |---|---|
 | What would it do? | `deploy/deploy.sh --dry-run` |
 | Deploy, or roll back to, a commit on `main` | `deploy/deploy.sh <sha> [--drain-timeout 7200]`. It reuses an existing release, and it **pauses the timer**. |
+| Ship a release HELD for a destructive migration | `deploy/deploy.sh --approve-destructive` (the promoted commit; the timer keeps running) or `deploy/deploy.sh <sha> --approve-destructive`. Read [what it drops](#writing-migrations-that-roll-back) first. |
 | Resume automatic deploys | `systemctl enable --now ghsci-deploy.timer` |
 | Pause them | `systemctl disable --now ghsci-deploy.timer` |
 | Logs | `journalctl -u ghsci-deploy -u ghsci-api -u ghsci-watchdog -u ghsci-frontend-monitor` |
@@ -566,7 +571,11 @@ journalctl -fu ghsci-deploy                       # merge a trivial PR and watch
 A commit that failed to build or switch is not retried every minute; the next
 promoted commit is deployed instead. `/var/lib/ghsci-deploy/state` holds the
 last `<sha> <phase>`. A killed deploy is retried once, and its admission marker
-and stopped watchdog are repaired on the next run.
+and stopped watchdog are repaired on the next run. A release held for a
+destructive migration records `<sha> held`: it is built once, the timer leaves
+it alone, the journal says why (`journalctl -t ghsci-deploy`), and
+`ops-status.yml`'s deploy check goes red 30 minutes after the promotion, so the
+hold is never silent.
 
 ### Signed deploys
 
@@ -598,6 +607,7 @@ revert) adds a line for it, `<email> <key type> <public key>`, to
 When GitHub rotates its key, import the new one the same way. If a commit signed
 with a key the box does not have yet must ship first, `GHSCI_DEPLOY_ALLOW_UNSIGNED=1
 deploy/deploy.sh <sha>` ships it, loudly, in the journal too.
+
 ## Red means an issue (`ops-status.yml`)
 
 `ops-status.yml` keeps one `[ops] <what> is red` issue, label `ops-alert`, for
@@ -746,8 +756,17 @@ Both are application only. It never restores or overwrites a database, and it is
 only while every migration in the candidate is purely additive**: migrations apply
 forward on startup and `MigrationRunner` refuses on checksum mismatch, but nothing
 reverses them. **A migration that rebuilds or drops a table makes symlink rollback
-unsafe and needs a database restore instead** — three existing global migrations
-do exactly that, so treat this as a rule when writing new ones.
+unsafe and needs a database restore instead.** That used to be a rule to remember;
+it is now checked three times (see
+[Writing migrations that roll back](#writing-migrations-that-roll-back)):
+
+- CI fails a destructive migration that does not declare itself
+  (`make migration-lint`);
+- `deploy.sh` builds a release whose **new** migrations are destructive and then
+  **holds** it until a person runs `deploy.sh --approve-destructive`;
+- `switch.sh` takes a pre-switch snapshot (an incremental off-host backup and a
+  named restore point) of any release that brings migrations the serving release
+  has not run, after the drain and before anything stops.
 
 ### The shared asset store
 
@@ -866,6 +885,276 @@ It excludes the live server by MainPID (not merely by pattern) and refuses while
 since that deploy's smoke server is not an orphan. Observed once at 23 strays holding 9 GiB of deleted releases,
 caused by a missing `exec` in `release.sh` — fixed there, so this is now a safety net rather than routine
 maintenance.
+
+## Off-host backups
+
+Until this section is provisioned, the Postgres cluster production runs on has no
+backup at all, and the only identity backup is an hourly copy on the same disk. A
+lost volume, a bad `DELETE` or a release whose migrations must be undone cannot be
+recovered. What follows closes that against the pilot objectives in
+[22_PRODUCTION_READINESS.md](architecture/22_PRODUCTION_READINESS.md) §1:
+**recovery point ≤ 1 h, recovery time ≤ 4 h**.
+
+| What | How | How often | Kept |
+|---|---|---|---|
+| The Postgres cluster | pgBackRest to an S3-compatible store, AES-256 encrypted before it leaves the box | a full on Sunday night, a differential the other six (`ghsci-pg-backup-{full,diff}.timer`, 01:47) | 8 fulls and 14 differentials: 8 weekly and 14 daily restore points |
+| Every change in between (WAL) | `archive_command` → pgBackRest, asynchronous | continuously; a partly filled segment ships after `archive_timeout` (300 s) | back to the 14th newest backup: any moment of the last two weeks |
+| Proof that WAL reaches the store | `pgbackrest check` (`ghsci-pg-archive-check.timer`) | every 15 minutes | — |
+| `auth.sqlite` and `global.sqlite` | Litestream v0.3.13 to the same store, age-encrypted (`ghsci-litestream.service`) | continuously, within 10 s | 14 days of snapshots and WAL |
+| The same two, on the box | `ghsci-auth-backup.timer`, unchanged | hourly | 14 generations |
+| Proof that a backup restores | `deploy/restore_drill.py` (`ghsci-restore-drill.timer`) | monthly, once a first drill has passed by hand | `/var/lib/ghsci-backup/drills/` |
+
+Before a release that brings migrations, `switch.sh` adds an incremental backup
+and a named restore point ([Rollback](#rollback)).
+
+**Off until provisioned, but never silent.** Each unit above carries a
+`ConditionPathExists=` on a file that only `deploy/install-backups.sh` creates, so
+on a box without credentials they are skipped (not failed) and no deploy waits on
+them. Meanwhile the watchdog logs, once an hour:
+
+```
+ghsci-ops: WARN: off-host backups are NOT configured (/etc/ghsci-backup/backup.env is missing): ...
+```
+
+and `switch.sh` says the same on every release that brings Postgres migrations.
+`make backup-status` (or `python3 /opt/ghsci/deploy/backup_config.py status`)
+prints the age of each kind of backup against its thresholds.
+
+### What to provision, in order
+
+Every secret is a **systemd credential**: a root-only file under `/etc/credstore`,
+which systemd copies for each unit into a private directory that only the unit's
+user can read. Secrets never go in `backup.env`, an `EnvironmentFile`, argv or a
+config file. `deploy/systemd/ghsci-with-backup-credentials.sh` (installed as
+`/usr/local/lib/ghsci/with-backup-credentials`) turns them into the variables
+pgBackRest and Litestream read, for one process at a time.
+
+1. **A bucket**, on an S3-compatible store that is off this host and off its
+   storage (the university's object store or a provider's):
+   - no lifecycle rule that expires objects. pgBackRest and Litestream apply their
+     own retention, and a store-side expiry deletes WAL that a restore needs;
+   - versioning or object lock if the store has them, so a compromised box cannot
+     erase its own backups. Pair it with a noncurrent-version expiry of about
+     14 days, or deleted backups stay billable for ever;
+   - room for roughly the cluster size × 3 (eight weeks of compressed fulls and
+     differentials) plus two weeks of WAL. Measure first:
+     `sudo du -sh /var/lib/postgresql/17/main`. CI's `ghsci_cert` database is in
+     the same cluster, so it is backed up too.
+2. **An access key** for that bucket only (list, get, put, delete), ideally only
+   for the prefix in `backup.env`.
+3. **The repository passphrase**, `openssl rand -base64 48`. Without it every
+   Postgres backup is unreadable, so it goes in the team's password manager as
+   well as on the box.
+4. **An age key pair** for the identity replicas: `sudo apt-get install age`, then
+   `age-keygen -o identity.txt`. The public key (`age1…`) goes in `backup.env`.
+   The private key (`AGE-SECRET-KEY-1…`) is a credential, and also goes in the
+   password manager. The box needs it only to restore, never to replicate.
+5. **The credentials**, one file each:
+
+   ```bash
+   sudo install -d -m 0700 /etc/credstore
+   for name in ghsci-backup-s3-key ghsci-backup-s3-secret ghsci-backup-cipher-pass ghsci-backup-age-identity; do
+     echo "paste $name, then Ctrl-D"
+     sudo sh -c "umask 077; cat > /etc/credstore/$name"
+   done
+   sudo ls -l /etc/credstore        # four files, -rw------- root root
+   ```
+
+   Ubuntu 22.04's systemd (249) loads these with `LoadCredential=`. On systemd 250
+   or later they can also be encrypted at rest (`systemd-creds encrypt`) and
+   loaded with `LoadCredentialEncrypted=` from a drop-in for each unit.
+6. **The packages.** `sudo apt-get install pgbackrest` (from apt.postgresql.org,
+   where Postgres 17 already comes from). Litestream is pinned to v0.3.13, whose
+   parser the rendered config is tested against (`litestream databases` accepts
+   it and refuses a malformed age key). 0.5 changed the on-store format, and the
+   age encryption this config relies on is 0.3's, so do not upgrade without
+   checking both.
+
+   ```bash
+   curl -fLO https://github.com/benbjohnson/litestream/releases/download/v0.3.13/litestream-v0.3.13-linux-amd64.deb
+   echo "9b05043523c1fb1c4f9800623adf0015683da7fdd55e19b9fe5d28f63fae96b4  litestream-v0.3.13-linux-amd64.deb" | sha256sum -c
+   sudo dpkg -i litestream-v0.3.13-linux-amd64.deb
+   sudo systemctl disable --now litestream.service   # the package's own unit; ours is ghsci-litestream
+   ```
+7. **The settings file.** It holds no secret:
+
+   ```bash
+   sudo install -d -m 0755 /etc/ghsci-backup
+   sudo install -m 0644 /opt/ghsci/deploy/backup/backup.env.example /etc/ghsci-backup/backup.env
+   sudoedit /etc/ghsci-backup/backup.env      # endpoint, bucket, region, prefix, the age1… key
+   ```
+8. **Install.** `sudo /opt/ghsci/deploy/install-backups.sh` checks the
+   credentials and binaries, installs the wrapper, renders
+   `/etc/ghsci-backup/{pgbackrest.conf,litestream.yml}`, the cluster's
+   `conf.d/ghsci-archive.conf` and its credentials drop-in, and reloads systemd.
+   It restarts and enables nothing. Re-run it after any edit to `backup.env`.
+9. **Turn archiving on.** This restarts Postgres, which drops every connection and
+   any apply in flight, so pick a quiet moment:
+
+   ```bash
+   sudo systemctl restart postgresql@17-main
+   sudo -u postgres psql -p 5433 -XAtc 'SHOW archive_mode'   # on
+   ```
+10. **Create the repository and prove the path.** `deploy/backup-run.sh` runs
+    pgBackRest or Litestream by hand exactly as the units do, as the tool's own
+    user with the credentials:
+
+    ```bash
+    sudo /opt/ghsci/deploy/backup-run.sh pgbackrest stanza-create
+    sudo /opt/ghsci/deploy/backup-run.sh pgbackrest check    # a WAL segment reached the store
+    ```
+11. **The first full backup, then the schedule.** The full backup takes hours on a
+    large cluster.
+
+    ```bash
+    sudo systemctl start ghsci-pg-backup-full.service        # journalctl -fu ghsci-pg-backup-full
+    sudo /opt/ghsci/deploy/backup-run.sh pgbackrest info
+    sudo systemctl enable --now ghsci-pg-backup-full.timer ghsci-pg-backup-diff.timer ghsci-pg-archive-check.timer
+    sudo systemctl enable --now ghsci-litestream.service
+    sudo /opt/ghsci/deploy/backup-run.sh litestream snapshots /mnt/work/ghsci/data/auth.sqlite
+    ```
+12. **The first restore drill** ([next](#the-first-restore-drill)). Once it has
+    passed: `sudo systemctl enable --now ghsci-restore-drill.timer`.
+
+Three things to know once it runs:
+
+- **A broken archive path fills a disk.** If the store is unreachable, WAL waits in
+  `pg_wal` (on the root disk). Past `GHSCI_BACKUP_PG_ARCHIVE_QUEUE_MAX` (4 GiB)
+  pgBackRest drops WAL rather than let Postgres stop. Recovery to a point in that
+  gap is then impossible until the next full backup. The archive check stops
+  passing, and the watchdog pages after two hours.
+- **Never uninstall pgbackrest with `archive_mode = on`.** Each archive attempt
+  would fail, nothing would drop WAL, and `pg_wal` would grow until the disk is full.
+  To turn archiving off, comment out `archive_mode` in
+  `/etc/postgresql/17/main/conf.d/ghsci-archive.conf` and restart Postgres.
+- **Litestream starts a new generation when the API closes a database.** The API
+  issues `wal_checkpoint(TRUNCATE)` on close. Nothing is lost, but each restart
+  costs one fresh snapshot upload.
+
+### The first restore drill
+
+```bash
+sudo python3 /opt/ghsci/deploy/restore_drill.py plan    # dry run: every command, nothing touched
+sudo df -h /mnt/work                                     # room for one restored copy of the cluster
+sudo python3 /opt/ghsci/deploy/restore_drill.py run     # or: sudo systemctl start ghsci-restore-drill
+sudo cat /var/lib/ghsci-backup/drills/latest.json
+```
+
+The run restores the newest backup into `/mnt/work/ghsci-restore-drill`, starts a
+scratch postmaster on port 5533 with a private socket and no TCP, restores both
+identity databases from Litestream beside it, and starts a scratch API from the
+serving release against all of them. Production is only read: an anchor
+(`pg_current_wal_lsn()`) is taken and `pgbackrest check` is run. The scratch
+postmaster has `archive_mode=off` on its command line, which beats anything the
+restore brings back in `postgresql.auto.conf`, so it can never push WAL into
+production's repository. Everything scratch is removed afterwards, and the logs
+are kept in `/var/lib/ghsci-backup/drills/last-logs/`.
+
+The drill **passes** only if every check in the evidence passes:
+
+| Check | Means |
+|---|---|
+| `restored`, `reached_anchor` | the replay reached the WAL position production was at when the drill started |
+| `archiver_healthy`, `rpo_within_objective` | archiving is not failing, so a crash loses at most `archive_timeout` (300 s) of writes: RPO ≤ 1 h |
+| `rto_within_objective` | from the start of the drill to a ready API in under 4 h, measured (`rto.seconds`, split into restore, replay and API) |
+| `api_ready`, `sample_query` | `/api/v1/ready` answered 200, and `/api/v1/projects` lists as many projects as SQL counts |
+| `identity_restored`, `identity_off_host` | both identity databases came back from the off-host store and pass `integrity_check` |
+
+A failed drill names the step and keeps going to clean up. Its evidence is
+written all the same, and the watchdog pages on `"status": "fail"`. The first
+drill is also the measurement the RTO row of §5 in
+[22_PRODUCTION_READINESS.md](architecture/22_PRODUCTION_READINESS.md) asks for:
+keep its `latest.json` with the release checklist.
+
+### Restoring the database
+
+Every restore below **stops the API** and replaces the cluster's data, including
+CI's `ghsci_cert` (which is harmless). `--delta` restores in place and only rewrites
+what differs, which is fastest and needs no second copy of the data. If the disk
+has room to keep the broken state, move the data directory aside instead and drop
+`--delta`. Anything written after the restore target is lost: tell users which
+moment they are going back to.
+
+**Undo a release's migrations.** This is the most likely case, and it is what the
+pre-switch restore point is for:
+
+```bash
+sudo systemctl disable --now ghsci-deploy.timer ghsci-watchdog.timer
+sudo systemctl stop ghsci-api
+sudo cat /var/lib/ghsci-backup/pre-switch/<release-id>.json     # the restore point
+sudo systemctl stop postgresql@17-main
+sudo /opt/ghsci/deploy/backup-run.sh pgbackrest --delta \
+    --type=name --target=ghsci-pre-<release-id> --target-action=promote restore
+sudo systemctl start postgresql@17-main
+sudo -u postgres psql -p 5433 -XAtc 'SELECT pg_is_in_recovery()'   # f once replay is done
+sudo /opt/ghsci/deploy/switch.sh --rollback      # the release that wrote that state
+sudo systemctl enable --now ghsci-deploy.timer   # once main no longer carries the bad migration
+```
+
+**To a moment** (a bad `DELETE` at 14:03 UTC): the same, with
+`--type=time --target="2026-10-25 14:00:00+00"`. **The newest state** (a lost
+volume, a new host): install Postgres 17 + PostGIS, pgBackRest, the credentials
+and `backup.env`, run `install-backups.sh` and then `backup-run.sh pgbackrest
+restore`. After that, follow the bootstrap above.
+
+**The identity databases**, from Litestream. Stop the API and Litestream, restore
+into the archive directory under a new stamp, and let `ghsci.auth.restore` do the
+rest. It bumps the session generation and re-mirrors the activation marker, which
+copying the files back would not:
+
+```bash
+sudo systemctl stop ghsci-api ghsci-litestream
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+for db in auth.sqlite global.sqlite; do
+  sudo /opt/ghsci/deploy/backup-run.sh litestream restore \
+      -o /opt/ghsci/backups/auth/$db.$stamp /mnt/work/ghsci/data/$db   # add -timestamp <RFC3339> for a moment
+done
+sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.restore --stamp $stamp
+sudo systemctl start ghsci-api ghsci-litestream
+```
+
+### Writing migrations that roll back
+
+Migrations apply when the API starts and nothing reverses them, so **every
+migration must leave the previous release working**. A rollback is a symlink flip
+only while that holds. A change that breaks it is split into steps over
+**separate releases**, called expand and contract:
+
+1. **Expand**: add the new column, table or index next to the old one. The column
+   is nullable or has a default, so the old release keeps writing.
+2. **Migrate**: a release that writes both and reads the new one, plus a data
+   migration that backfills. Rolling back past it is still a flip.
+3. **Contract**: once no release on the box (`ls /opt/ghsci/releases`, and
+   `.previous-release`) reads the old one, a migration drops it. This is the only
+   destructive step, and it ships on its own, a release or more later.
+
+A rename is the same three steps (add the new name, copy, drop the old one).
+Tightening to `NOT NULL` is: backfill, then `SET NOT NULL` once no release writes
+NULL.
+
+`deploy/migration_lint.py` checks both trees for what breaks a rollback:
+`DROP TABLE`, `DROP COLUMN`, `DROP INDEX` or `DROP CONSTRAINT` (unless the same
+migration recreates it), dropping a view, function, type or policy, `RENAME`,
+`ALTER COLUMN … TYPE`, `ALTER TYPE`, `SET NOT NULL`, `ADD COLUMN … NOT NULL`
+without a default, `TRUNCATE`, `DELETE FROM` and `DETACH PARTITION`. CI fails on
+any of these unless the migration declares it in its header, naming each rule
+and the reason:
+
+```sql
+-- migration-lint: destructive drop-column -- contract step of #812; nothing
+--     since release 2026-11-02 reads observation.legacy_flag.
+ALTER TABLE @curated@.observation DROP COLUMN legacy_flag;
+```
+
+Declaring does not make the migration safe. It makes the deploy **hold** the
+release: `deploy.sh` builds it, records `<sha> held`, and waits for
+`deploy.sh --approve-destructive`. Approve after checking that
+`backup_config.py status` is green, so the pre-switch snapshot will succeed.
+History (the nine destructive migrations that shipped before the linter) is listed
+in `deploy/migration-lint-baseline.txt`, and none of it can hold a deploy, because
+every release on the box already ran it. The linter is lexical. It cannot see SQL
+built at run time (`EXECUTE format(…)`) and does not judge tightening constraints
+such as a new `UNIQUE` or `CHECK`, so review those by hand.
 
 ## Multi-user cutover (`disabled` → `enforced`)
 
@@ -1014,6 +1303,11 @@ Snapshots are taken with SQLite's online-backup API (no downtime), verified with
 `integrity_check` **before** they are given their final name, and written `0600`
 into a `0700` directory outside `data_dir` — a backup contains every password
 hash and session fingerprint in the deployment.
+
+These snapshots never leave the box. Off the box, `ghsci-litestream.service`
+streams both databases, age-encrypted, to the store the Postgres backups use, and
+a Litestream restore lands in this same directory, so `ghsci.auth.restore`
+restores it ([Off-host backups](#restoring-the-database)).
 
 ```bash
 python -m ghsci.auth.restore --list          # complete generations, newest first

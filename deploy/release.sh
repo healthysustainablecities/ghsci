@@ -356,6 +356,12 @@ say "11/11 writing the manifest"
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 WHEEL_SHA="$(sha "$WHEEL")"
 SPATIAL_SHA="$(sha "$SPATIAL")"
+# Every migration the release carries, by checksum, and which are destructive
+# (deploy/migration_lint.py). deploy.sh compares this with the serving
+# release's: a candidate bringing a NEW destructive migration is held until a
+# person approves it, because rolling back past it needs a database restore.
+"$V/python" "$R/source/deploy/migration_lint.py" report --root "$R/source" \
+  > "$R/.migrations.json" || die "could not inventory the release's migrations"
 
 # Built whole in memory and os.replace'd. Appending `sha256sum >> manifest.json`
 # would produce a file that is no longer valid JSON, which nothing downstream
@@ -387,6 +393,10 @@ doc = {
     "wheel": {"path": os.path.relpath("$WHEEL", r), "sha256": "$WHEEL_SHA"},
     "spatial": {"path": os.path.relpath("$SPATIAL", r), "sha256": "$SPATIAL_SHA"},
     "frontend": frontend,
+    # {"files": {id: sha256}, "destructive": {id: [rules]}} — see
+    # deploy/migration_lint.py. Absent from older releases, whose source/
+    # tree gives the same answer.
+    "migrations": json.loads((r / ".migrations.json").read_text()),
     "locks": {
         "uv_lock": "$(sha "$R/source/uv.lock")",
         "build_requirements": "$(sha "$R/source/build-requirements.lock.txt")",
@@ -397,7 +407,7 @@ tmp.write_text(json.dumps(doc, indent=2) + "\n")
 json.loads(tmp.read_text())          # validate before it becomes the manifest
 os.replace(tmp, r / "release-manifest.json")
 PY
-rm -f "$R/.frontend-manifest.json"
+rm -f "$R/.frontend-manifest.json" "$R/.migrations.json"
 "$V/pip" freeze > "$R/pip-freeze.txt"
 
 say "applying permissions PER FILE TYPE"

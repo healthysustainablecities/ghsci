@@ -1,0 +1,24 @@
+# Destructive migrations that shipped before deploy/migration_lint.py existed.
+#
+# Applied migrations are history: CHECKSUMS.txt locks every byte, so these
+# cannot carry the in-file declaration a new destructive migration needs
+# (`-- migration-lint: destructive <rule> -- <why>`). This file declares them
+# instead. Each line: <migration id> <rule>[,<rule>...]
+#
+# Append-only, and only for history. A new destructive migration declares
+# itself in its own header; it never goes here. `migration_lint.py check`
+# fails on an entry the migration no longer trips, and on one that names a
+# file that does not exist.
+#
+# Every release after these has applied them, so none is NEW relative to any
+# release still on the box: none of them can hold a deploy.
+
+postgres/0003_feature_pagination.sql drop-index
+postgres/0004_drop_unused_ingestion_run_indexes.sql drop-index
+postgres/0008_drop_dataset_preset.sql drop-constraint,drop-table
+postgres/0010_provenance_side_tables.sql drop-column
+postgres/0011_partition_curated_by_project.sql rename,drop-table
+postgres/0014_indicator_result_without_feature_fk.sql drop-constraint,drop-index
+embedded/control_sqlite/0008_drop_workflow_events.sql drop-table,drop-column
+embedded/project/0013_drop_dataset_preset.sql drop-table
+embedded/project/0015_observation_provenance_side_table.sql drop-column

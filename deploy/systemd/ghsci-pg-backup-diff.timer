@@ -1,0 +1,13 @@
+[Unit]
+Description=Take the daily GHSCI Postgres differential backup (Monday to Saturday)
+
+[Timer]
+# The six nights the full backup does not run. Fourteen are kept
+# (repo1-retention-diff=14): the daily restore points.
+OnCalendar=Mon..Sat *-*-* 01:47:00
+RandomizedDelaySec=10min
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

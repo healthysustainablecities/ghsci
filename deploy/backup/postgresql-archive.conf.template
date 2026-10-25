@@ -1,0 +1,17 @@
+# GHSCI — continuous WAL archiving to the off-host repository. RENDERED by
+# deploy/backup_config.py into this cluster's conf.d (Debian's postgresql.conf
+# includes it). archive_mode only changes on a Postgres RESTART.
+#
+# Turning this off again: comment out archive_mode, restart. Never uninstall
+# pgbackrest while archive_mode is on — every archive attempt would fail, WAL
+# would pile up in pg_wal, and the disk would fill.
+
+wal_level = replica
+archive_mode = on
+# Bounds the data a crash can lose while archiving is healthy: a partially
+# filled segment is shipped after this long if anything was written.
+archive_timeout = @PG_ARCHIVE_TIMEOUT_S@
+# The credentials come from the systemd drop-in rendered beside this file
+# (postgresql@@PG_VERSION@-@PG_CLUSTER@.service.d/ghsci-backup-credentials.conf):
+# systemd puts them in the directory named here, readable by postgres only.
+archive_command = '/usr/local/lib/ghsci/with-backup-credentials --credentials-dir /run/credentials/postgresql@@PG_VERSION@-@PG_CLUSTER@.service -- /usr/bin/pgbackrest --config=/etc/ghsci-backup/pgbackrest.conf --stanza=ghsci archive-push %p'
