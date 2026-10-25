@@ -380,7 +380,12 @@ gh variable set GHSCI_CI_POSTGRES_DSN --repo healthysustainablecities/ghsci \
   --body 'postgresql://ghsci_ci@127.0.0.1:5433/ghsci_cert'
 ```
 
-Unset, the Postgres legs skip. Contract tests bootstrap uniquely-named schemas
+Unset, CI's Python jobs fail before their first test, by design: they set
+`GHSCI_REQUIRE_POSTGRES=1`, so an unset variable or a stopped cluster cannot
+turn the server edition's legs into skips under a green check. Off CI the legs
+still skip. Tier 4 + 5 do not use this database: their legs create databases and
+act as the app role, so the contract job starts a cluster of its own for them,
+socket-only, in the job's temp directory. Contract tests bootstrap uniquely-named schemas
 per test and drop their own, so parallel runners do not collide; the
 certification's fixture schema has a fixed name, so its steps take a host-wide
 lock. Four python jobs at once open 4 × 8 xdist workers' worth of connections
@@ -422,6 +427,45 @@ or roll back by hand, use `deploy.sh <sha>` ([below](#pull-deploy-adr-0013)).
 The service user builds releases but runs no tests, so it needs no Postgres
 credential: if an earlier setup gave `ghsci` a `~/.pgpass` line for
 `ghsci_cert`, remove it.
+
+**What the GitHub plan still leaves open.** On a private repository on the Free
+plan, rulesets and branch protection are unavailable (the API answers "Upgrade
+to GitHub Pro or make this repository public"). So a PR with a red check can
+still be merged, and anyone who can push can push `main` or `production`
+directly. `promote` keeps a red `main` from deploying; nothing yet keeps it from
+being merged. Once the organisation is on Team, or the repository is public, add
+one ruleset:
+
+- on `main`: require the four `ci.yml` checks, a merge queue and signed commits,
+  and block force pushes and deletion, with no bypass;
+- on `production`: restrict updates to the GitHub Actions app, which `promote`
+  pushes as, and block force pushes and deletion.
+
+CODEOWNERS waits for a second maintainer. With one, it requests no review
+(GitHub never asks a PR's author), so it would add a file and no check.
+
+**The container image check (optional, rootless podman).** `container.yml`
+builds the optional image and smoke-runs it when one of its inputs changes, and
+weekly. It runs only once the repository variable `GHSCI_CI_PODMAN` is `1`, and
+is skipped until then. Rootless podman is not the Docker that ADR 0010 rejects.
+It has no daemon and no privileged group, and it builds and runs as `ghsci-ci`
+inside a user namespace, so a container gets no right on the host that the
+runner user lacks. It is still the owner's call, because it adds the setuid
+`newuidmap`/`newgidmap` helpers and a subordinate ID range to the box. As root,
+once, with a range no other line of `/etc/subuid` uses:
+
+```bash
+sudo apt-get install -y podman uidmap slirp4netns
+sudo usermod --add-subuids 200000-265535 --add-subgids 200000-265535 ghsci-ci
+sudo -u ghsci-ci podman info --format '{{.Host.Security.Rootless}}'   # true
+gh variable set GHSCI_CI_PODMAN --repo healthysustainablecities/ghsci --body 1
+```
+
+Do not enable lingering for `ghsci-ci`. A user systemd instance would move the
+containers into its own slice, out of `ci.slice` and its memory caps. Watch the
+first run with `systemd-cgls` to confirm the build stays inside `ci.slice`.
+Podman keeps images under the runner user's HOME, on the big volume, and the
+workflow removes each run's image.
 
 **Verify outbound egress** (HPC often restricts it): the DuckDB **spatial extension** downloads on first run —
 a blocked box won't start the API; geocoding + population/OSM data-fetch also need egress. Pre-seed or

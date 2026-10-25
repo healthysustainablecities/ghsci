@@ -46,6 +46,38 @@ CONTRACT_BACKENDS: tuple[str, ...] = ("duckdb", "postgres")
 # not proven against another.
 POSTGRES_DSN_ENV = "GHSCI_TEST_POSTGRES_DSN"
 
+# Where Postgres is provisioned, a skip means the provisioning broke: CI sets
+# this, and tests/conftest.py then stops the run before any test if the leg
+# cannot run, instead of letting every Postgres case skip under a green run.
+REQUIRE_POSTGRES_ENV = "GHSCI_REQUIRE_POSTGRES"
+
+
+def postgres_requirement_unmet() -> str | None:
+    """Why a run that must cover the Postgres edition cannot, or None."""
+    if os.environ.get(REQUIRE_POSTGRES_ENV) != "1":
+        return None
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    if not dsn:
+        return (
+            f"{REQUIRE_POSTGRES_ENV}=1 but {POSTGRES_DSN_ENV} is not set, so "
+            "every Postgres leg would skip"
+        )
+    try:
+        import psycopg
+
+        from ghsci_server.storage_postgres import PostgresBackend  # noqa: F401
+    except ImportError as exc:
+        return (
+            f"{REQUIRE_POSTGRES_ENV}=1 but the server edition is not importable: {exc}"
+        )
+    try:
+        with psycopg.connect(dsn, connect_timeout=5):
+            pass
+    except psycopg.Error as exc:
+        # psycopg's message names the host and port, never the password.
+        return f"{REQUIRE_POSTGRES_ENV}=1 but {POSTGRES_DSN_ENV} cannot connect: {exc}"
+    return None
+
 
 @contextmanager
 def open_backend(kind: str, tmp_path: Path | Any) -> Iterator[Any]:

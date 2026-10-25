@@ -29,13 +29,22 @@ UV ?= uv
 API_PORT ?= 8000
 PYTEST_ARGS ?=
 PYTEST_PARALLEL ?= -n auto --dist=worksteal -p no:benchmark
+# Per test, in the tiers CI gates on: a hung test fails by name after five
+# minutes instead of running its job into timeout-minutes, which reports only
+# "cancelled". The thread method, because a hang inside DuckDB or GEOS never
+# returns to the interpreter for a signal to interrupt it. Under xdist it ends
+# the worker, which xdist replaces, so the rest of the run goes on; serial runs
+# print every thread's stack and stop. Each gate job's whole run takes four to
+# eight minutes. Not on the deliberately long targets (scaling, perf, network),
+# which their workflows time instead.
+PYTEST_TIMEOUT ?= --timeout=300 --timeout-method=thread
 
 help:
 	@echo "GHSCI test targets (see docs/architecture/15_TESTING.md):"
 	@echo ""
-	@echo "  test-fast        Tier 1+2+3 (every commit; <10 min CI target)"
-	@echo "  test-pre-merge   + Tier 4 (~15 min; pre-merge cadence)"
-	@echo "  test-all         + Tier 5 (~30 min; nightly / release cadence)"
+	@echo "  test-fast        Tier 1+2+3"
+	@echo "  test-pre-merge   + Tier 4"
+	@echo "  test-all         + Tier 5 (CI runs all five on every push, across its jobs)"
 	@echo ""
 	@echo "  test-decorator   Tier 1 only — decorator/sync validation"
 	@echo "  test-unit        Tier 2 only — kernel-only unit tests"
@@ -74,7 +83,7 @@ network-deployment-gate: network-deployment-preflight network-recovery-drill
 # --- per-tier targets -------------------------------------------------------
 
 test-decorator:
-	$(PY) -m pytest -q -p no:benchmark -m decorator tests/decorator $(PYTEST_ARGS)
+	$(PY) -m pytest -q -p no:benchmark $(PYTEST_TIMEOUT) -m decorator tests/decorator $(PYTEST_ARGS)
 
 # xdist parallelizes across cores, amortizing the per-test ephemeral-DuckDB
 # setup. Work stealing matters because native geospatial tests have a much
@@ -85,10 +94,10 @@ test-decorator:
 # only by test-perf: loading it under xdist emits warnings and adds no coverage.
 # test-decorator stays serial because it is too small to beat worker startup.
 test-unit:
-	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m unit tests/unit $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m unit tests/unit $(PYTEST_ARGS)
 
 test-contract:
-	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m "contract and not scaling" tests/contract $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "contract and not scaling" tests/contract $(PYTEST_ARGS)
 
 # Write-path scaling contracts: minutes each, so not on every push — indicator-cert.yml
 # runs them on the PRs that touch the execution path.
@@ -96,7 +105,7 @@ test-scaling:
 	$(PY) -m pytest -q -m scaling tests/contract $(PYTEST_ARGS)
 
 test-integration:
-	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m "integration and not network" tests/integration $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "integration and not network" tests/integration $(PYTEST_ARGS)
 
 # Live upstream availability is not a deterministic code-correctness gate. Keep
 # it explicit and serial to avoid multiplying large downloads or load against
@@ -105,7 +114,7 @@ test-network:
 	GHSCI_NET_TESTS=1 $(PY) -m pytest -q -p no:benchmark -m network tests/integration $(PYTEST_ARGS)
 
 test-e2e:
-	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m e2e tests/e2e $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m e2e tests/e2e $(PYTEST_ARGS)
 
 test-perf:
 	@mkdir -p reports/benchmarks
@@ -366,7 +375,7 @@ test-validation:
 # and veraPDF ($$VERAPDF or `verapdf` on PATH): CI's `python` job installs it;
 # locally, `brew install verapdf`.
 test-reports:
-	$(PY) -m pytest -q -m reports tests/reports $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_TIMEOUT) -m reports tests/reports $(PYTEST_ARGS)
 
 # Record NEW migrations into every series' CHECKSUMS.txt. Append-only: the
 # recorder refuses to restamp an edited row or drop a recorded one — that

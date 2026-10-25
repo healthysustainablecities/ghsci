@@ -61,6 +61,75 @@ def test_the_python_jobs_run_the_whole_former_release_gate() -> None:
     for job in (python, contract):
         # Without the DSN the Postgres legs SKIP, and the server edition ships untested.
         assert "GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}" in job
+        # ...so a run without one fails instead (tests/_support/backends.py).
+        assert 'GHSCI_REQUIRE_POSTGRES: "1"' in job
+
+
+def test_tiers_4_and_5_gate_every_push() -> None:
+    """Loader integration and the apply smoke ran only nightly, so a change that
+    broke them deployed first and went red the next morning. They run in the
+    contract job, whose verdict promote waits for, against a Postgres cluster
+    of the job's own: they create databases and act as the app role, rights the
+    CI role must never hold on production's shared cluster."""
+    contract = _job("ci.yml", "contract")
+    assert "make test-integration test-e2e" in contract
+    assert '"$bin/initdb"' in contract
+    assert "GHSCI_TEST_POSTGRES_DSN: ${{ steps.pg.outputs.dsn }}" in contract
+    assert 'pg_ctl" --pgdata "$RUNNER_TEMP/pg" --mode fast stop' in contract
+    # The shared cluster's DSN stays the job's for Tier 3.
+    assert "GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}" in contract
+    nightly = _job("nightly.yml", "e2e")
+    assert 'GHSCI_REQUIRE_POSTGRES: "1"' in nightly
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "test-decorator",
+        "test-unit",
+        "test-contract",
+        "test-integration",
+        "test-e2e",
+        "test-reports",
+    ],
+)
+def test_every_gate_tier_has_a_per_test_timeout(target: str) -> None:
+    """A hung test otherwise runs its job into timeout-minutes, which reports
+    "cancelled" and names no test. The thread method, because a hang inside
+    DuckDB or GEOS never returns to the interpreter for a signal to interrupt."""
+    makefile = (_ROOT / "Makefile").read_text()
+    recipe = re.search(rf"^{target}:\n((?:\t.*\n)+)", makefile, re.M)
+    assert recipe, target
+    assert "$(PYTEST_TIMEOUT)" in recipe.group(1), target
+    setting = re.search(r"^PYTEST_TIMEOUT \?= (.+)$", makefile, re.M)
+    assert setting
+    assert "--timeout=" in setting.group(1)
+    assert "--timeout-method=thread" in setting.group(1)
+
+
+def test_no_workflow_runs_docker() -> None:
+    """ADR 0010: the runners share the production host, and the docker group is
+    root on it. The image is built rootless (container.yml), never by docker or
+    a service container."""
+    for workflow in _WORKFLOWS.glob("*.yml"):
+        body = workflow.read_text()
+        assert not re.search(r"^\s*(?:run:\s*)?docker\s", body, re.M), workflow.name
+        assert "\n    services:" not in body, workflow.name
+
+
+def test_the_image_is_built_and_run_rootless_when_the_host_allows_it() -> None:
+    """The optional image is not what production runs, so it does not gate
+    promote; it is built and smoke-run once the host has rootless podman, a
+    one-time root step (docs/DEPLOY.md) the variable records."""
+    body = (_WORKFLOWS / "container.yml").read_text()
+    job = _job("container.yml", "image")
+    assert "if: vars.GHSCI_CI_PODMAN == '1'" in job
+    assert "podman build" in job
+    assert "/api/v1/health" in job
+    assert "podman rmi" in job
+    assert "persist-credentials: false" in job
+    for path in ("Dockerfile", "uv.lock", "svelte/package-lock.json"):
+        assert f'"{path}"' in body, path
 
 
 @pytest.mark.parametrize("name", ["python", "contract"])

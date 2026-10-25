@@ -89,9 +89,9 @@ before merge.
 
 - `tests/integration/loaders/test_<provider>_<role>_e2e.py`.
 - Fixtures under `tests/integration/loaders/fixtures/` — content-addressed; small subsets of real data (≤ 10 MB each).
-- Marked `@pytest.mark.integration`; not run on every commit — runs nightly (`nightly.yml`).
+- Marked `@pytest.mark.integration`; runs on every push and PR (`ci.yml`, the contract job) and again nightly on main at rest (`nightly.yml`).
 
-**Cost:** higher. Run nightly, and locally (`make test-integration`) before merging a loader change; not on every commit.
+**Cost:** higher. Run locally (`make test-integration`) before pushing a loader change.
 
 ### Tier 5: Apply smoke tests
 
@@ -105,10 +105,10 @@ before merge.
 **Conventions:**
 
 - `tests/e2e/test_<slice>_apply.py`.
-- Marked `@pytest.mark.e2e`; runs in nightly CI.
+- Marked `@pytest.mark.e2e`; runs on every push and PR with Tier 4, and again nightly.
 - Uses real DuckDB project DB in a `tmpdir`; no external network (test fixtures are pre-fetched).
 
-**Cost:** highest. Run nightly or on release-candidate branches.
+**Cost:** highest. Tier 4 and 5 together take about three and a half minutes in CI, inside the contract job, which still ends before the frontend build.
 
 ### Tier 6: Data-quality / expectation tests
 
@@ -138,9 +138,10 @@ Every test must be deterministic given fixed inputs. Sources of non-determinism 
 - Parallel pytest suites use xdist work stealing. Native geospatial cases have a much
   longer tail than pure tests, so the default static batching can leave hosted-runner
   cores idle without increasing coverage.
-- Independent mandatory gates (Tiers 1–2, Tier 3, lint/type-check) start concurrently.
-  Labeled Tier 4 also starts concurrently; GitHub's aggregate required-check policy owns
-  the merge barrier.
+- Independent mandatory gates (lint, type-check and Tiers 1–2 in one job; Tiers 3–5 in
+  another) start concurrently, and `promote` waits for all of them. GitHub required checks
+  would own the merge barrier; the repository's plan does not offer them yet
+  (`docs/DEPLOY.md`).
 - Functional suites disable the pytest-benchmark plugin. Benchmarks run serially and only
   through `make test-perf`.
 - Live-provider tests carry the `network` marker and are excluded from deterministic
@@ -148,8 +149,12 @@ Every test must be deterministic given fixed inputs. Sources of non-determinism 
   upstream timeout reports provider health without masquerading as a code regression or
   delaying every pull request.
 - CI writes JUnit timing data and reports the slowest tests. The every-commit critical-path
-  target is under 10 minutes; a 10-minute job timeout is the deadlock guard, not a runtime
-  allowance to consume routinely.
+  target is under 10 minutes. The hang guard is per test: `PYTEST_TIMEOUT` (five minutes,
+  thread method) fails a hung test by name in every gate tier, and the job timeout is only
+  the backstop.
+- Every Python CI job sets `GHSCI_REQUIRE_POSTGRES=1`: if the Postgres legs cannot run (no
+  DSN, server edition not importable, server not answering), the run stops before its
+  first test instead of skipping them under a green check.
 
 ### Report standards (`make test-reports`)
 
@@ -204,11 +209,11 @@ The architecture tier model defines six discrete bug classes; the **mandatory fl
 - **Tier 1 (decorator)** — every shipped `@indicator`, `@source_loader`, `@report` lands with its decorator/sync test. Trivial to write; catches the largest class of registration bugs at zero CI cost.
 - **Tier 2 (kernel-only unit)** — every shipped kernel lands with at least one happy-path + one edge-case test against fabricated typed `Inputs`. ≤ 100 ms each; runs on every commit.
 - **Tier 3 (repository contract)** — every new repository-port method lands with a contract test that runs against the ephemeral DuckDB backend. It passes before merge.
+- **Tier 4 (loader integration)** — runs on every push and PR against content-pinned fixtures, and `promote` waits for it. A loader that fetches external data lands with one.
+- **Tier 5 (apply smoke / E2E)** — runs on every push and PR with Tier 4. Catches DAG and orchestration regressions before they deploy, not the morning after.
 
 **Recommended (run, but do not block individual PR merge):**
 
-- **Tier 4 (loader integration)** — strongly recommended for any loader fetching external data. Runs nightly against content-pinned fixtures, and locally before merging a loader change. Block release, not individual PRs.
-- **Tier 5 (apply smoke / E2E)** — strongly recommended on release-candidate branches. Catches DAG and orchestration regressions. Nightly cadence acceptable; not every PR.
 - **Tier 6 (data quality / `ExpectationSet`)** — runs at every project apply at runtime via the validation gate (already enforced by [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md)). Continuous-monitoring overlay is v2.
 
 **Hard gates beyond the floor:**
@@ -216,9 +221,9 @@ The architecture tier model defines six discrete bug classes; the **mandatory fl
 - **Tier 3 must pass on both DuckDB and PostgreSQL before any second-backend release.**
 - **Tier 5 (the marquee population apply test) must pass on every release-candidate** — the contract that the architecture's claims actually hold end-to-end.
 
-**Where each runs.** Every push and PR: `ci.yml` — `make lint type-check` and Tiers 1–3 (DuckDB and PostgreSQL; Tier 3 as a job of its own) plus the frontend and deploy-config checks. It is the only gate before production: deploy ships nothing CI did not pass, and runs no tests of its own (ADR 0010). PRs that touch the indicator execution path add the city-scale indicator certification and the write-path scaling contract (`indicator-cert.yml`). Nightly: Tiers 4 and 5, DuckDB and PostgreSQL. Indicator timing is measured deliberately (`docs/architecture/BENCHMARKS.md`).
+**Where each runs.** Every push and PR: `ci.yml` — `make lint type-check` and Tiers 1–2 in one job; Tiers 3–5, DuckDB and PostgreSQL, in another (Tier 4 + 5 on a Postgres cluster of the job's own); plus the frontend and deploy-config checks. It is the only gate before production: deploy ships nothing CI did not pass, and runs no tests of its own (ADR 0010). PRs that touch the indicator execution path add the city-scale indicator certification and the write-path scaling contract (`indicator-cert.yml`). Nightly: Tiers 4 and 5 again, on main at rest. Indicator timing is measured deliberately (`docs/architecture/BENCHMARKS.md`).
 
-The intent is honest: the project's engineering capacity is finite; mandating six tiers on every PR creates maintenance debt and slows real shipping. Mandating tiers 1–3 with strong-recommendation discipline on 4–5 captures ~95% of the regression-prevention value at sustainable cost.
+Tiers 4 and 5 were nightly-only while they were thought too slow for every push. Measured, together they take about three and a half minutes, inside the contract job, which still ends before the frontend build. So a run takes no longer than before, and a change that breaks them no longer deploys first and goes red the morning after. Tier 6 runs at apply time, by construction.
 
 ## What is not addressed
 
