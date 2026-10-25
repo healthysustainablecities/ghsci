@@ -61,6 +61,7 @@ from ghsci.api.middleware import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
+from ghsci.api.network_guard import LocalCallersOnlyMiddleware
 from ghsci.api.origin_guard import OriginGuardMiddleware
 from ghsci.api.routes.admin import router as admin_router
 from ghsci.api.routes.analysis import router as analysis_router
@@ -362,7 +363,8 @@ def create_app(
     #   RequestContextMiddleware  (request_id/traceparent — added LAST, further
     #                              down, so even the guards' own rejections
     #                              carry the ids and log with context)
-    #   OriginGuardMiddleware     (auth mode only; added in the auth block)
+    #   LocalCallersOnlyMiddleware (auth disabled, no opt-in: this machine only)
+    #   OriginGuardMiddleware     (every mode; added after the auth block)
     #   GZipMiddleware            (compresses large JSON/MVT responses)
     #   CORSMiddleware            (preflight + CORS headers)
     #   BodySizeLimitMiddleware   (rejects oversized bodies before handlers)
@@ -486,20 +488,52 @@ def create_app(
             oauth=oauth_service,
             invitations=build_invitation_delivery(mail or MailSettings()),
         )
-        app.add_middleware(
-            OriginGuardMiddleware,
-            public_base_url=(
-                str(auth.public_base_url) if auth.public_base_url else None
-            ),
-        )
         app.include_router(auth_router)
         app.include_router(admin_router)
 
+    # ---- Defence in depth for the auth-off workspace (plan SEC-1) -------
+    #
+    # `auth=None` is a bare app — tests and tools — and gets exactly what a
+    # deployment that says nothing gets: the defaults, which are closed.
+    exposure = auth if auth is not None else AuthSettings()
+    signed_in = exposure.mode != "disabled"
+    # The Origin / Sec-Fetch-Site check (§4.3) runs in EVERY mode. It used to
+    # be installed inside the auth block above, so the one mode whose admin
+    # gate passes every caller was also the one mode a hostile web page could
+    # drive through the local user's browser: a cross-site POST of the reset
+    # phrase to localhost was answered by the factory reset. With auth off the
+    # comparison is against the request's own Host — public_base_url is an auth
+    # setting, dormant and unvalidated in that mode, so it must not decide.
+    app.add_middleware(
+        OriginGuardMiddleware,
+        public_base_url=(
+            str(exposure.public_base_url)
+            if signed_in and exposure.public_base_url
+            else None
+        ),
+    )
+    # And with sign-in off, only this machine is answered unless the operator
+    # opted in (network_guard.py says why per request and not at startup). Once
+    # sign-in is on, every route has its own session gate, and this would only
+    # lock remote administrators out.
+    if not signed_in:
+        if exposure.allow_unauthenticated_network_access:
+            _log.warning(
+                "authentication is disabled and auth."
+                "allow_unauthenticated_network_access is set: anyone who can "
+                "reach this server can read, change and delete every project, "
+                "including a factory reset. Keep the port private (compose.yaml "
+                "publishes it on 127.0.0.1 only) or turn on accounts.",
+                extra={"event": "unauthenticated_network_access_allowed"},
+            )
+        else:
+            app.add_middleware(LocalCallersOnlyMiddleware)
+
     # Added last ⇒ true outermost (see the stack comment above): a BodySize 413
-    # or an OriginGuard 403 must carry X-Request-ID/traceparent like every
-    # other response — 17_API_DESIGN.md says "echoed on every response,
-    # including errors", and rejections produced by the guards themselves are
-    # the easy ones to lose.
+    # or a guard's 403 must carry X-Request-ID/traceparent like every other
+    # response — 17_API_DESIGN.md says "echoed on every response, including
+    # errors", and rejections produced by the guards themselves are the easy
+    # ones to lose.
     app.add_middleware(RequestContextMiddleware)
 
     # require_session FIRST, then the maintenance lease (§4.1 ordering): an

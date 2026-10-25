@@ -1,0 +1,75 @@
+# OPT-IN: restrict the administration API to listed addresses.
+#
+# NOT installed by switch.sh and NOT active by default. The beta's
+# administrators work remotely through this nginx, and an allowlist that
+# shipped on would lock them out of their own console. To enable it:
+#
+#     sudo install -d -m 0755 /etc/nginx/ghsci-app.d
+#     sudo cp deploy/nginx/ghsci-admin-allowlist.conf.example \
+#             /etc/nginx/ghsci-app.d/admin-allowlist.conf
+#     sudoedit /etc/nginx/ghsci-app.d/admin-allowlist.conf    # add YOUR addresses
+#     sudo nginx -t && sudo systemctl reload nginx
+#
+# To undo: delete that file and reload. Operator-owned, so a deploy never
+# overwrites your list (docs/DEPLOY.md, "Restricting the administration API").
+#
+# It is included from INSIDE ghsci-app.conf's `location /`, so these nested
+# locations inherit every proxy setting there. Two consequences:
+#
+#   * proxy_pass is the one thing a nested location does not inherit, so each
+#     block restates it. It must match ghsci-app.conf's.
+#   * Do NOT add a proxy_set_header here. One would stop EVERY proxy_set_header
+#     in `location /` being inherited (nginx's rule), and the API would lose
+#     X-Forwarded-For — which its rate limits and its local-callers check read.
+#
+# What it covers, and what it deliberately does not:
+#
+#   /api/v1/system/  storage overview, capacity, the cache / scratch / all-results
+#                    deletes, project space reclaim, the factory reset. Also the
+#                    deploy drain probe, which switch.sh reads on 127.0.0.1:8000
+#                    directly, never through nginx.
+#   /api/v1/admin/   accounts, invitations, access requests, account deletion,
+#                    project transfer.
+#
+#   Project deletes and resets are NOT here: an owner deleting their own
+#   project is not administration. tests/unit/test_nginx_admin_allowlist.py
+#   holds this list to the route-policy registry.
+#
+# This is a second lock, not the first. The API already requires a confirmed
+# TOTP administrator (and, for every system mutation, MFA within ten minutes)
+# once accounts are on. The SPA's admin pages still load from anywhere; only
+# their API calls are refused (403) from an unlisted address.
+#
+# The address nginx judges is $remote_addr, the TLS client. Behind a CDN or a
+# load balancer that is the balancer — configure the realip module first.
+
+location ^~ /api/v1/system/ {
+    allow 127.0.0.1;
+    allow ::1;
+    # allow 203.0.113.10;      # an administrator's fixed address
+    # allow 198.51.100.0/24;   # an institutional network
+    deny all;
+
+    # Basic auth instead of (or as well as) the list: create the file with
+    # `htpasswd -B -c /etc/nginx/ghsci-admin.htpasswd <name>` and uncomment.
+    # With `satisfy any`, a listed address OR the password lets a request in.
+    # satisfy any;
+    # auth_basic "GHSCI administration";
+    # auth_basic_user_file /etc/nginx/ghsci-admin.htpasswd;
+
+    proxy_pass http://127.0.0.1:8000;
+}
+
+location ^~ /api/v1/admin/ {
+    allow 127.0.0.1;
+    allow ::1;
+    # allow 203.0.113.10;
+    # allow 198.51.100.0/24;
+    deny all;
+
+    # satisfy any;
+    # auth_basic "GHSCI administration";
+    # auth_basic_user_file /etc/nginx/ghsci-admin.htpasswd;
+
+    proxy_pass http://127.0.0.1:8000;
+}

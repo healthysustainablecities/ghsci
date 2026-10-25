@@ -111,16 +111,27 @@ docker compose up --build
 ```
 
 Open **http://localhost:8000**. `docker compose down` stops it; the named volume
-survives, so your projects are still there next time.
+survives, so your projects are still there next time. Compose publishes the port
+on `127.0.0.1` only — this machine, not your network; see
+[Reaching it from another machine](#reaching-it-from-another-machine).
 
 Without compose:
 
 ```bash
 docker build -t ghsci .
-docker run --rm -p 8000:8000 -v ghsci-data:/data ghsci
+docker run --rm -p 127.0.0.1:8000:8000 \
+    -e GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS=true \
+    -v ghsci-data:/data ghsci
 ```
 
-These two are **not** interchangeable once you have data. Compose namespaces
+The `-p` and `-e` go together. With sign-in off the API answers only requests
+made on its own machine, and inside a container every request arrives from
+Docker's network, so the `-e` is what lets your browser in; `127.0.0.1:` is what
+keeps everyone else out. Drop the `-e` and you get a `403` saying so; drop the
+`127.0.0.1:` and the whole API — the factory reset included — is open to your
+network.
+
+Compose and plain `docker run` are **not** interchangeable once you have data. Compose namespaces
 everything by project (the directory name): its image is `ghsci-ghsci` and its volume
 is `ghsci_ghsci-data`, while the commands above use `ghsci` and `ghsci-data`. Switching
 between them looks like a wiped install — it is a different volume. Pick one and stay
@@ -172,7 +183,9 @@ mount keeps the *host* directory's ownership, and the container cannot write.
 If you need a host path anyway, match the uid:
 
 ```bash
-docker run --rm -p 8000:8000 -v "$PWD/ghsci-data:/data" --user "$(id -u):$(id -g)" ghsci
+docker run --rm -p 127.0.0.1:8000:8000 \
+    -e GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS=true \
+    -v "$PWD/ghsci-data:/data" --user "$(id -u):$(id -g)" ghsci
 ```
 
 ### Configuring the container
@@ -194,6 +207,49 @@ startup, but a bad *section* name is accepted and does nothing at all.
 No TLS, no nginx, no immutable releases, no rollback, no watchdog. For a real
 deployment use the source install plus [`docs/DEPLOY.md`](docs/DEPLOY.md), which
 covers systemd, nginx, HTTPS and atomic release switching.
+
+---
+
+## Reaching it from another machine
+
+Out of the box GHSCI answers only the machine it runs on: `make dev` and
+`make run` listen on `127.0.0.1`, and compose publishes its port there. That is
+deliberate. A local install has no accounts (`GHSCI_AUTH__MODE=disabled`), so
+whoever reaches it can change and delete every project, and the admin page's
+factory reset deletes everything. The API holds that line itself: with sign-in
+off it refuses requests from other machines with a `403` that says what to do,
+and it refuses a change that a browser sends on behalf of another website, so a
+page you happen to open cannot press those buttons for you.
+
+To use it from elsewhere, safest first:
+
+1. **An SSH tunnel.** Nothing changes on the server. On the other machine run
+   `ssh -N -L 8000:127.0.0.1:8000 you@the-server` and open
+   http://localhost:8000 there; the request reaches the server on its own
+   loopback, so it is answered.
+2. **Accounts.** For anything shared beyond a handful of people, or reachable
+   from the internet, deploy it: the source install plus
+   [`docs/DEPLOY.md`](docs/DEPLOY.md) — HTTPS, sign-in, administrators with
+   two-factor authentication.
+3. **An open shared workspace, knowingly.** On a network where everyone who can
+   reach the address may do everything above, factory reset included:
+   - *Docker compose:* `GHSCI_PUBLISH_ADDRESS=0.0.0.0 docker compose up`, or
+     one interface's address instead of `0.0.0.0`. The compose file already
+     sets `GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS=true`, because inside
+     the container the API cannot tell your browser from your network; the
+     publish address is the whole decision.
+   - *Source:* add `GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS=true` and
+     `GHSCI_SERVER__ENABLE_DOCS=false` to `.env`, then start the built app on
+     every interface instead of `make run`:
+
+     ```bash
+     set -a; . ./.env; set +a
+     GHSCI_SERVER__FRONTEND_DIR=svelte/build GHSCI_SERVER__SERVE_FRONTEND=true \
+       .venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory \
+       --host 0.0.0.0 --port 8000
+     ```
+
+   The API logs a warning at every start while that setting is on.
 
 ---
 
@@ -219,6 +275,7 @@ section and field), read into `DeploymentConfig`.
 | `GHSCI_GEOCODING__USER_AGENT` | Sent to Nominatim. Set a real contact for anything beyond occasional searching — placeholder addresses are blocked. |
 | `GHSCI_SERVER__ENABLE_DOCS` | `/docs` and `/redoc`. Turn **off** on any reachable host: Swagger's "Try it out" issues real mutating requests, and the default deployment has no authentication. |
 | `GHSCI_AUTH__MODE` | `disabled` (default), `bootstrap` or `enforced`. Multi-user authentication (`21_MULTI_USER.md`); a local install wants the default. Reaching `enforced` is a cutover, not a config change — see `docs/DEPLOY.md`. |
+| `GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS` | `false` (default): with sign-in off, answer only this machine. `true` serves other machines too, every one of them able to change and delete every project — see [Reaching it from another machine](#reaching-it-from-another-machine). Compose sets it, with a loopback-only port. |
 | `GHSCI_SERVER__FRONTEND_DIR` | Where the built SPA is. `make run` sets it. |
 
 Two ways to misspell one of these, and they fail differently:
@@ -318,6 +375,13 @@ rather than queueing them. Retry — nothing is lost.
 
 **Maps are slow.** tippecanoe is probably not installed, so tiles are generated
 dynamically instead of built once. See the prerequisites.
+
+**`403` — "Sign-in is off, so this server answers only its own machine".** The
+request came from another machine, and a local install answers only its own:
+see [Reaching it from another machine](#reaching-it-from-another-machine). Under
+Docker your own browser gets it too if the image was run without
+`-e GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS=true` — use the command in
+[Option B](#option-b--docker), port flag included.
 
 **Docker: the container exits immediately.** Check `docker compose logs`. The
 usual cause is a `/data` permission problem from a bind mount — see

@@ -125,6 +125,50 @@ which holds public web assets at `0755`/`0644`. Do **not** add `www-data` to the
 `ghsci` group: that group reads databases, uploads and configuration, none of
 which nginx has any business seeing.
 
+### Restricting the administration API (optional, off by default)
+
+A second lock on the system and admin APIs — `/api/v1/system/*` (storage,
+capacity, the cache, scratch and all-results deletes, space reclaim, the factory
+reset) and `/api/v1/admin/*` (accounts, invitations, account deletion, project
+transfer) — for when administrators work from known addresses. The API already
+demands a TOTP-confirmed administrator for all of it, and MFA within ten minutes
+for every system mutation; this adds "and from one of these addresses". Project
+deletes and resets are not covered: an owner deleting their own project is not
+administration.
+
+It ships **off**. Administrators on the beta work remotely through this nginx,
+and a list that shipped on would lock them out of their own console. To turn it
+on:
+
+```bash
+sudo install -d -m 0755 /etc/nginx/ghsci-app.d
+sudo cp deploy/nginx/ghsci-admin-allowlist.conf.example \
+        /etc/nginx/ghsci-app.d/admin-allowlist.conf
+sudoedit /etc/nginx/ghsci-app.d/admin-allowlist.conf   # add the admins' addresses FIRST
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+As shipped the list holds only loopback, so **add every administrator's address
+before reloading**. Basic auth is the alternative for administrators without a
+fixed address: the file carries the `auth_basic` lines, commented, and
+`satisfy any` accepts either. To undo, delete the file and reload.
+
+- `ghsci-app.conf` includes `ghsci-app.d/*.conf` from inside its `location /`,
+  so the allowlist's nested locations inherit every proxy setting there. A glob
+  that matches nothing is not an error, which is why the hook costs a host that
+  never enables it nothing.
+- The file is operator-owned: `switch.sh` installs `ghsci-app.conf` and never
+  touches `ghsci-app.d/`, so a deploy cannot overwrite the list.
+- Do not add a `proxy_set_header` to it. One would stop every header set in
+  `location /` being inherited, `X-Forwarded-For` included, and the API's rate
+  limits would then see every request as coming from nginx.
+- The deploy drain reads `/api/v1/system/admission` on `127.0.0.1:8000`
+  directly, never through nginx, so the list cannot blind it.
+
+CI runs `nginx -t` with and without the file in place;
+`tests/unit/test_nginx_admin_allowlist.py` holds its prefixes to the route-policy
+registry, so a new administrative route outside them fails the build.
+
 ## Notes
 
 - **Same origin ⇒ no CORS.** The browser only ever talks to one origin; client
@@ -132,6 +176,15 @@ which nginx has any business seeing.
   `CorsSettings.allow_origins` therefore ships **empty**. CORS governs what
   *another* origin's JavaScript may read from a response — it is not a CSRF
   control and should not be described as one.
+- **With sign-in off, the API answers only its own machine.** Under
+  `GHSCI_AUTH__MODE=disabled` any caller may change or delete every project, so
+  a request whose client address is not loopback gets a `403` naming the way
+  out, unless `GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS=true`. Behind
+  nginx the client is the browser, not nginx: the unit's `--proxy-headers
+  --forwarded-allow-ips=127.0.0.1` takes it from the `X-Forwarded-For` that
+  nginx overwrites. Nothing changes once accounts are on. In every mode a
+  state-changing request a browser sends for another site is refused
+  (`Origin` / `Sec-Fetch-Site`, `21_MULTI_USER.md` §4.3).
 - **Interactive docs are off in production** (`GHSCI_SERVER__ENABLE_DOCS=false`).
   Swagger UI's "Try it out" issues real mutating requests from the visitor's
   browser, so on a reachable host `/docs` is a control panel rather than a
@@ -1317,9 +1370,16 @@ release checklist (§5, "Alerts reach an accountable on-call contact").
 
 ## Multi-user cutover (`disabled` → `enforced`)
 
-`21_MULTI_USER.md`. Every release through this one deploys **dark**: the code
-is present, `GHSCI_AUTH__MODE=disabled`, behaviour unchanged. Enforcement is a
-separate, deliberate operation with a maintenance window — not a config flip.
+**Done on hpc4ai.** `ghsci.hpc4ai.unito.it` runs `GHSCI_AUTH__MODE=enforced`
+with the activation sentinel armed, so `switch.sh` refuses any release that does
+not declare `supports_auth_enforcement`, and the API refuses to start in
+`disabled` or `bootstrap` mode there. The sequence below is the record of that
+cutover and the procedure for a new deployment.
+
+`21_MULTI_USER.md`. Until the cutover a deployment runs **dark**: the code is
+present, `GHSCI_AUTH__MODE=disabled`, and the API answers only its own machine.
+Enforcement is a separate, deliberate operation with a maintenance window — not
+a config flip.
 
 **Why it cannot be a config flip.** Between "the auth code is deployed" and
 "auth is safe to enforce" sit conditions no environment variable can check: are
@@ -1333,7 +1393,11 @@ them, and is the **only** writer of the activation sentinel.
 Run in one maintenance window, on the box, in this order.
 
 ```bash
-# 1. Deploy the auth-capable release, still dark. Nothing changes for users.
+# 1. Deploy the auth-capable release, still dark. Nothing changes for users —
+#    except that with sign-in off it answers only its own machine: a box that
+#    serves users through nginx before its cutover needs
+#    GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS=true in /opt/ghsci/.env
+#    until step 12 (where it stops mattering; delete it then).
 deploy/deploy.sh
 
 # 2. Rehearse first. Every check below runs against real data and writes nothing.
@@ -1497,6 +1561,9 @@ starts by taking the box off the network:
 5. Switch to the older release, set `GHSCI_AUTH__MODE=disabled`, start the API.
 6. Restore nginx **only** once you have confirmed the host is not publicly
    reachable, or that unauthenticated access is acceptable for its audience.
+   This check is yours: a pre-auth release has no guard of its own. (A current
+   release in `disabled` mode refuses every browser coming through nginx until
+   `GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS=true` is set.)
 
 ## Operating envelope and tuning (multi-user)
 

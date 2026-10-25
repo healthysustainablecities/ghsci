@@ -338,6 +338,14 @@ jobs:
           }
           CONF
           "$NGINX_BIN" -t -p "$W" -c "$W/nginx.conf"
+          # Again with the opt-in admin allowlist enabled the way DEPLOY.md
+          # says to: copied into ghsci-app.d/, which ghsci-app.conf includes
+          # (relative to the config directory, so $W here and /etc/nginx on
+          # the box). The first run above is the default — no ghsci-app.d at
+          # all — and proves an include matching nothing is accepted.
+          mkdir "$W/ghsci-app.d"
+          cp deploy/nginx/ghsci-admin-allowlist.conf.example "$W/ghsci-app.d/admin-allowlist.conf"
+          "$NGINX_BIN" -t -p "$W" -c "$W/nginx.conf"
 
       # systemd-analyze ships with systemd itself, which every runner this can
       # land on already boots with — nothing to install. Runs against files, not

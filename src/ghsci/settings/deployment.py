@@ -768,6 +768,23 @@ class AuthSettings(BaseModel):
 
     mode: Literal["disabled", "bootstrap", "enforced"] = "disabled"
 
+    allow_unauthenticated_network_access: bool = False
+    """Explicit opt-in for serving OTHER machines while ``mode="disabled"``.
+
+    With sign-in off the API trusts its caller — any caller may read, change
+    and delete every project, factory reset included. So by default it answers
+    only requests from its own machine (a loopback client address, after the
+    trusted proxy's ``X-Forwarded-For``) and refuses the rest with 403
+    ``unauthenticated_network_access_refused`` (``api/network_guard.py``).
+
+    True restores the open shared workspace for a team that accepts exactly
+    that, and inside a container, where every connection arrives from Docker's
+    network: ``compose.yaml`` sets it AND publishes the port on 127.0.0.1 only,
+    and only the two together are safe. Ignored once sign-in is on, where every
+    route carries its own session gate. A deliberate act rather than a
+    side-effect of ``--host 0.0.0.0``, which is a one-word change somebody makes
+    to let a colleague look."""
+
     secret_key: TransportableSecret | None = None
     """≥32 bytes. HMACs ip/user-agent hashes, OAuth browser bindings and
     invite-flow cookies (§4.8). Rotating it never logs anyone out. A secret
