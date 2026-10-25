@@ -11,6 +11,8 @@ Mechanism (stdlib ``logging`` only, no dependency; existing
   ``await`` within a task and is copied into child tasks/threads);
 - the request middleware and the apply worker bind the fields they know;
 - :class:`CorrelationFilter` injects the current context onto every ``LogRecord``;
+- :class:`RedactingFilter` scrubs credentials from every record before any
+  handler formats it (``redaction.redact_secrets``);
 - :class:`JsonLogFormatter` serializes one JSON object per record.
 
 The composition root (API startup + the worker ``main``) calls
@@ -27,6 +29,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, TextIO
+
+from ghsci.redaction import redact_secrets
 
 # The correlation dimensions carried on every record (when bound). request/trace
 # come from the API middleware; run/project/task/worker_pid from the orchestrator
@@ -142,6 +146,48 @@ class CorrelationFilter(logging.Filter):
         return True
 
 
+class RedactingFilter(logging.Filter):
+    """Scrub credentials from a record: its message and arguments, its string
+    structured fields, and its traceback (plan SEC-7).
+
+    A handler filter, not a logger one: a logger's filters see only the records
+    logged on that logger itself, never those its children propagate. Arguments
+    are redacted one by one so a formatter that unpacks them (uvicorn's access
+    formatter) still gets the tuple it expects; a secret only the formatted
+    message shows (an object's ``str``) collapses message and arguments into
+    the redacted text. Never raises: a filter that fails drops the record."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            if isinstance(record.msg, str):
+                record.msg = redact_secrets(record.msg)
+            if isinstance(record.args, tuple):
+                record.args = tuple(
+                    redact_secrets(a) if isinstance(a, str) else a for a in record.args
+                )
+            elif isinstance(record.args, dict):
+                record.args = {
+                    k: redact_secrets(v) if isinstance(v, str) else v
+                    for k, v in record.args.items()
+                }
+            if record.args and not record.name.startswith("uvicorn.access"):
+                message = record.getMessage()
+                redacted = redact_secrets(message)
+                if redacted != message:
+                    record.msg, record.args = redacted, ()
+            for field in STRUCTURED_LOG_FIELDS:
+                value = record.__dict__.get(field)
+                if isinstance(value, str):
+                    record.__dict__[field] = redact_secrets(value)
+            if record.exc_info and not record.exc_text:
+                record.exc_text = redact_secrets(
+                    logging.Formatter().formatException(record.exc_info)
+                )
+        except Exception:  # noqa: BLE001 - redaction must not lose the record
+            pass
+        return True
+
+
 class JsonLogFormatter(logging.Formatter):
     """One JSON object per record: ts, level, logger, msg, bound correlation
     fields, allow-listed structured fields, and the exception (when present).
@@ -175,7 +221,10 @@ class JsonLogFormatter(logging.Formatter):
                 # ``feature_count=0``) and must not be dropped as falsy.
                 payload[field] = record.__dict__[field]
         if record.exc_info:
-            payload["exc_info"] = self.formatException(record.exc_info)
+            # RedactingFilter has set exc_text to the redacted traceback.
+            payload["exc_info"] = record.exc_text or self.formatException(
+                record.exc_info
+            )
         return json.dumps(payload, default=str)
 
 
@@ -212,6 +261,7 @@ def configure_logging(deployment: Any) -> None:
     root.handlers.clear()
     handler = _StderrHandler()
     handler.addFilter(CorrelationFilter())
+    handler.addFilter(RedactingFilter())
     if settings.format == "json":
         handler.setFormatter(JsonLogFormatter())
     else:
@@ -224,3 +274,10 @@ def configure_logging(deployment: Any) -> None:
     # may carry a key. Their warnings and errors still come through.
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(max(logging.WARNING, root.level))
+    # uvicorn configures its own handlers before the app starts, and its loggers
+    # do not propagate to root: the access log writes every request's path,
+    # query string included, through them.
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        for own in logging.getLogger(name).handlers:
+            if not any(isinstance(f, RedactingFilter) for f in own.filters):
+                own.addFilter(RedactingFilter())
