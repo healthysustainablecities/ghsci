@@ -234,6 +234,39 @@ def test_no_analysis_region_means_no_scope_file(
 
 
 @pytest.mark.integration
+def test_every_file_is_zstd_and_each_layer_is_geoparquet_2(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """Every file a snapshot publishes is zstd, the reporting scope included,
+    and each layer file is the one writer's GeoParquet: one `geo` key, the
+    native GEOMETRY type in OGC:CRS84, and GDAL opens it."""
+    import pyarrow.parquet as pq
+
+    from tests._support.geoparquet import assert_geoparquet, codecs
+
+    _seed(project_backend)
+    _seed_regions(project_backend)
+    root = tmp_path / "artifacts"
+    _build(project_backend, root, "geometry")
+    _build(project_backend, root, "results")
+
+    directory = snapshots_root(root) / _GENERATION
+    files = json.loads((directory / MANIFEST_NAME).read_text())["files"]
+    assert set(files) == {
+        "grid_cell.parquet",
+        OBSERVATIONS_NAME,
+        RESULTS_NAME,
+        SCOPE_NAME,
+    }
+    # No indicator ran here, so the results file has no row group and so no
+    # codec to read; the long-table contract test reads it with rows.
+    assert pq.ParquetFile(directory / RESULTS_NAME).metadata.num_rows == 0
+    for name in ("grid_cell.parquet", OBSERVATIONS_NAME, SCOPE_NAME):
+        assert codecs(directory / name) == {"ZSTD"}, name
+    assert_geoparquet(directory / "grid_cell.parquet", rows=3)
+
+
+@pytest.mark.integration
 def test_geometry_is_skipped_while_results_always_rebuild(
     project_backend: Any, tmp_path: Path
 ) -> None:

@@ -176,7 +176,10 @@ Two rules keep that lane from becoming a second source of truth:
 
 The export itself stays on the ports (`export_layer_geoparquet`,
 `export_current_observations_parquet`, `export_current_results_parquet`), so
-both adapters own their own SQL and the artifact is engine-independent.
+both adapters own their own SQL and the artifact is engine-independent. The
+layer files have one writer, `ghsci.storage.duckdb.geoparquet`, which the
+Postgres adapter feeds an Arrow stream: GeoParquet is a DuckDB `COPY` in both
+editions.
 
 ## Migration implication
 

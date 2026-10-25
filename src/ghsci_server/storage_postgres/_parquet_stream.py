@@ -3,9 +3,10 @@
 A snapshot's observation file is one row per current observation — millions at
 metro scale — so these exports never call ``fetchall``. A server-side cursor
 feeds ``ParquetWriter`` one row group at a time, which keeps peak memory at the
-batch rather than the table. The layer exports stream through the same
-primitive (GeoParquet) or through GDAL's Arrow write path in the same batch
-shape (FlatGeobuf) — see ``tile.py``.
+batch rather than the table. The files take the snapshot's codec and row-group
+size from ``ghsci.spatial.geoparquet``, as the DuckDB edition's do. The layer
+exports stream in the same batch shape, into the one GeoParquet writer or
+GDAL's Arrow write path (FlatGeobuf) — see ``tile.py``.
 """
 
 from __future__ import annotations
@@ -18,7 +19,11 @@ import psycopg
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE
+from ghsci.spatial.geoparquet import (
+    PARQUET_COMPRESSION,
+    PARQUET_COMPRESSION_LEVEL,
+    PARQUET_ROW_GROUP_SIZE,
+)
 
 #: Rows pulled from the server per round trip. Matches the parquet row-group
 #: size so one fetch fills exactly one row group.
@@ -43,7 +48,12 @@ def stream_query_to_parquet(
     with conn.cursor(name=cursor_name) as cur:
         cur.itersize = FETCH_BATCH
         cur.execute(sql, params)
-        with pq.ParquetWriter(output_path, schema, compression="zstd") as writer:
+        with pq.ParquetWriter(
+            output_path,
+            schema,
+            compression=PARQUET_COMPRESSION,
+            compression_level=PARQUET_COMPRESSION_LEVEL,
+        ) as writer:
             while batch := cur.fetchmany(FETCH_BATCH):
                 writer.write_table(
                     pa.Table.from_arrays(

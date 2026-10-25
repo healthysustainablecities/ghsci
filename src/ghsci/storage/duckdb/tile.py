@@ -25,8 +25,8 @@ from typing import Any, NamedTuple
 
 import duckdb
 
-from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE, geo_metadata_json
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
+from ghsci.storage.duckdb.geoparquet import write_geoparquet
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import FeatureId, ScenarioId
 from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild, TileIndicator
@@ -806,13 +806,10 @@ class DuckdbTileReader:
         include_indicators: tuple[str, ...] = (),
         indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
-        """Stream a layer to EPSG:4326 WKB GeoParquet. See the port docstring.
+        """Write a layer as EPSG:4326 GeoParquet. See the port docstring.
 
-        The `geo` metadata is written explicitly through COPY's `KV_METADATA`
-        rather than left to duckdb-spatial's own parquet writer, so the file
-        is valid GeoParquet by construction and stays valid across engine
-        upgrades. The geometry column lands as physical WKB binary either way;
-        the metadata is what makes a reader type it as geometry.
+        The query is the layer's; ``write_geoparquet`` owns the file: the
+        Hilbert order, the native GEOMETRY type and the one ``geo`` key.
         """
         output_path.parent.mkdir(parents=True, exist_ok=True)
         if output_path.exists():
@@ -827,34 +824,22 @@ class DuckdbTileReader:
         p = self._layer_projection(
             type_slug, include_observation, include_indicators, indicator_scope
         )
-        sql = (
-            "COPY ("
-            + p.ind_cte
-            + 'SELECT f.id::VARCHAR AS id, f.name AS "name"'
-            + p.obs_field
-            + p.ind_native
-            + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
-            "always_xy := true) AS geometry "
-            "FROM curated.feature f"
-            + p.obs_join
-            + p.ind_join
-            + " WHERE f.is_current = TRUE AND f.type_slug = ?"
-            " ORDER BY id"
-            ") TO ? WITH (FORMAT PARQUET, COMPRESSION zstd, "
-            f"ROW_GROUP_SIZE {PARQUET_ROW_GROUP_SIZE}, KV_METADATA {{geo: ?}})"
-        )
-        # Destination binds FIRST, before the SELECT body's own parameters —
-        # the same COPY quirk `network_flatgeobuf_from_parquet` documents.
-        self._con.execute(
-            sql,
-            [
-                str(output_path),
-                *p.ind_params,
-                p.src_crs,
-                *p.obs_params,
-                type_slug,
-                geo_metadata_json(),
-            ],
+        write_geoparquet(
+            self._con,
+            select_sql=(
+                p.ind_cte
+                + 'SELECT f.id::VARCHAR AS id, f.name AS "name"'
+                + p.obs_field
+                + p.ind_native
+                + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
+                "always_xy := true) AS geometry "
+                "FROM curated.feature f"
+                + p.obs_join
+                + p.ind_join
+                + " WHERE f.is_current = TRUE AND f.type_slug = ?"
+            ),
+            params=[*p.ind_params, p.src_crs, *p.obs_params, type_slug],
+            output_path=output_path,
         )
 
     def export_layer_flatgeobuf(

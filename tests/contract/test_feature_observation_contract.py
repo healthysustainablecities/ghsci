@@ -22,7 +22,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pyarrow.parquet as pq
 import pytest
@@ -1504,9 +1504,10 @@ def test_geoparquet_export_streams_current_layer(
 def test_geoparquet_export_is_ordered_and_byte_stable(
     project_backend: Any, tmp_path: Path
 ) -> None:
-    """`ORDER BY id` is the contract, not an accident of scan order: a second
+    """The order is the contract, not an accident of scan order: a second
     export of unchanged data must reproduce the first file exactly, which is
-    what lets a rebuilt snapshot be compared against its predecessor."""
+    what lets a rebuilt snapshot be compared against its predecessor. These
+    cells share one geometry, so the Hilbert index ties and the id decides."""
     ftype, src, run = _seed(project_backend)
     features = project_backend.feature.bulk_insert_features(
         [
@@ -1535,6 +1536,50 @@ def test_geoparquet_export_is_ordered_and_byte_stable(
         for r in con.execute("SELECT id FROM read_parquet(?)", [str(first)]).fetchall()
     ]
     assert ids == sorted(str(f.id) for f in features)
+
+
+@pytest.mark.contract
+def test_geoparquet_export_is_geoparquet_2_in_hilbert_order(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """Both editions write the layer through one writer: exactly one `geo`
+    key, the native GEOMETRY type in OGC:CRS84, zstd, rows in Hilbert order,
+    and GDAL opens the file. The ids are pinned row by row across a 4 x 4 grid,
+    so a file still written in id order fails the Hilbert walk."""
+    import shapely
+    from shapely.geometry import box
+
+    from tests._support.geoparquet import (
+        assert_geoparquet,
+        assert_hilbert_order,
+        grid_cell_order,
+    )
+
+    ftype, src, run = _seed(project_backend)
+    cells = [(i, j) for j in range(4) for i in range(4)]
+    project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(
+                ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{i}-{j}"
+            ).model_copy(
+                update={
+                    "id": FeatureId(UUID(f"00000000-0000-7000-8000-{n:012d}")),
+                    "geometry_wkb_hex": shapely.to_wkb(
+                        box(10 + i, 45 + j, 11 + i, 46 + j), hex=True
+                    ),
+                }
+            )
+            for n, (i, j) in enumerate(cells)
+        ]
+    )
+    output = tmp_path / "grid.parquet"
+
+    project_backend.feature.export_layer_geoparquet(
+        type_slug="grid_cell", output_path=output
+    )
+
+    assert_geoparquet(output, rows=len(cells))
+    assert_hilbert_order(grid_cell_order(output, side=4))
 
 
 @pytest.mark.contract
@@ -1663,8 +1708,10 @@ def test_long_table_exports_stream_current_rows(
     """The snapshot's long tables. Long rather than pivoted because attribute
     keys are open-ended: a wide file would change shape between generations.
     Ordering is part of the contract — a re-export of unchanged data is
-    byte-identical, and the files merge against an id-sorted layer export."""
+    byte-identical. They carry no geometry, so they keep their natural keys'
+    order rather than the layers' Hilbert order."""
     from ghsci.storage.duckdb.spatial_session import spatial_session
+    from tests._support.geoparquet import codecs
 
     ftype, src, run = _seed(project_backend)
     features = project_backend.feature.bulk_insert_features(
@@ -1711,6 +1758,7 @@ def test_long_table_exports_stream_current_rows(
     assert {r[1] for r in res} == {"walkability"}
     assert res == sorted(res, key=lambda r: (r[1], r[2], r[0]))
     assert [r[3] for r in res] == [pytest.approx(9.0)]
+    assert codecs(obs_out) == codecs(res_out) == {"ZSTD"}
 
 
 @pytest.mark.contract

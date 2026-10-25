@@ -54,6 +54,11 @@ from uuid import uuid4
 
 from ghsci._hashing import sha256_file
 from ghsci.spatial._publish import durable_replace
+from ghsci.spatial.geoparquet import (
+    PARQUET_COMPRESSION,
+    PARQUET_COMPRESSION_LEVEL,
+    PARQUET_ROW_GROUP_SIZE,
+)
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow
 
@@ -293,7 +298,15 @@ def materialize_generation_snapshots(
             import pyarrow.parquet as pq
 
             files[SCOPE_NAME] = _write(
-                generation_dir, SCOPE_NAME, lambda staged: pq.write_table(scope, staged)
+                generation_dir,
+                SCOPE_NAME,
+                lambda staged: pq.write_table(
+                    scope,
+                    staged,
+                    compression=PARQUET_COMPRESSION,
+                    compression_level=PARQUET_COMPRESSION_LEVEL,
+                    row_group_size=PARQUET_ROW_GROUP_SIZE,
+                ),
             )
 
     manifest = {

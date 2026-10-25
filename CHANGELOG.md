@@ -65,6 +65,7 @@ Add the line on the day the build ships, not later.
   DOI) and the result sets it computed, and an ingestion run that a later run reuses now names that later run instead of
   the first. No value moves. Every project's data preparation and indicators run once more after this deploy, since the
   loaders', the indicators' and the storage code changed.
+- Snapshot layer files (the GeoParquet each indicator run publishes for analysis and the report) now come from one writer in both editions. Each carries one `geo` key instead of two on the local edition, a `geometry` column of Parquet's native GEOMETRY type in OGC:CRS84 (GeoParquet 2.0's type, beside a 1.0 key that older readers such as DuckDB 1.3 need), and rows in Hilbert order then by id rather than by id alone. The reporting scope file is zstd instead of snappy, and every snapshot file uses 100,000-row groups at zstd level 3. On a 200,000-cell grid a snapshot is about 5 % larger and takes about as long to write. An empty layer's file has no `geo` key, only the native type. Files already published are not rewritten. No indicator value moves.
 - Every page loads about 2.4 KiB less: the toast messages' styles now arrive with the toasts instead of in every page's stylesheet. Nothing looks different.
 - Analysis: the workflow bar is one bar, the same size at rest, while a run goes and when it ends, so the map under
   it no longer jumps three times every run (it was 44 px at rest, about 90 px running and 66 px finished; now 87 px

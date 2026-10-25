@@ -8,19 +8,21 @@ interchangeable inputs to the same DuckDB analysis.
 
 What parity means here, precisely, and why it is not byte equality:
 
-* Row sequence, column names and column types must match exactly. Both writers
-  order by the id's text form, so this is a real assertion, not a sorted()
-  comparison hiding a difference.
+* Row sequence, column names and column types must match exactly. Both editions
+  write through the one GeoParquet writer, which orders by each geometry's
+  Hilbert index and then the id's text form, so this is a real assertion, not a
+  sorted() comparison hiding a difference. The cells sit apart, so the sequence
+  is the curve's rather than the ids'.
 * Values must match exactly — these are the same doubles out of the same
   arithmetic, so approximate comparison would only hide a bug.
 * Geometry must match as WKB bytes. Both engines store EPSG:4326 for this
   layer and neither reprojects it, so the transform is an identity and the
   bytes are comparable. (A layer stored in a metric CRS would go through two
   different PROJ builds and need a tolerance; `grid_cell` does not.)
-* File bytes are NOT compared. DuckDB's parquet writer and pyarrow's differ in
-  page layout, dictionary encoding and statistics, and demanding they agree
-  would be demanding one engine reimplement the other's writer. Same-engine
-  byte stability is asserted in the contract suite, which is where it belongs.
+* File bytes are NOT compared. The writer is shared, but what reaches it is
+  not: one edition hands it a query, the other an Arrow stream, and nothing
+  promises the two land in identical pages. Same-engine byte stability is
+  asserted in the contract suite, which is where it belongs.
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+import shapely
+from shapely.geometry import box
 
 from ghsci.storage.duckdb.spatial_session import spatial_session
 from ghsci.storage.ids import FeatureId
@@ -38,13 +42,11 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
 
-# A valid unit square, as used by the layer-transport suite.
-_POLY_WKB_HEX = (
-    "0103000000010000000500000000000000000000000000000000000000000000000000F03F"
-    "0000000000000000000000000000F03F000000000000F03F00000000000000000000000000"
-    "00F03F00000000000000000000000000000000"
-)
-_CELLS = 5
+# Unit squares in a 4 x 4 extent. Cells 0 and 2 share the lower-left quadrant
+# and cell 1 is in the upper-right one, so id order leaves a quadrant and comes
+# back to it, which no Hilbert curve does, whatever its orientation.
+_CORNERS = [(0, 0), (3, 3), (1, 0), (2, 2), (0, 3)]
+_CELLS = len(_CORNERS)
 
 # Ids are pinned rather than minted. Each backend allocates its own uuid7 on
 # insert, so identical inputs would otherwise produce files that differ in
@@ -84,11 +86,11 @@ def _seed_layer(backend: Any) -> list[str]:
                 type_slug="grid_cell",
                 source_id=source.id,
                 ingestion_run_id=run,
-                geometry_wkb_hex=_POLY_WKB_HEX,
+                geometry_wkb_hex=shapely.to_wkb(box(x, y, x + 1, y + 1), hex=True),
                 source_record_ref=f"cell-{index}",
                 valid_from=datetime.now(UTC),
             )
-            for index in range(_CELLS)
+            for index, (x, y) in enumerate(_CORNERS)
         ]
     )
     backend.observation.bulk_upsert_current_observations(
@@ -145,7 +147,7 @@ def test_both_engines_export_the_same_snapshot(tmp_path: Path) -> None:
 
     assert len(duck_rows) == _CELLS
     assert duck_shape == pg_shape
-    # Sequence included — both writers promise ORDER BY id, so this compares
+    # Sequence included — both editions write Hilbert order, so this compares
     # the files as written rather than as re-sorted.
     assert duck_rows == pg_rows
-    assert [r[0] for r in duck_rows] == sorted(r[0] for r in duck_rows)
+    assert [r[0] for r in duck_rows] != sorted(r[0] for r in duck_rows)

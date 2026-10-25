@@ -17,7 +17,6 @@ from typing import Any
 
 import duckdb
 
-from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
@@ -28,6 +27,7 @@ from ghsci.storage.duckdb._shared import (
     retire_current_by_ids,
     validate_feature_ids_current,
 )
+from ghsci.storage.duckdb.geoparquet import PARQUET_COPY_OPTIONS
 from ghsci.storage.duckdb.input_generation import (
     bump_generations,
     feature_term,
@@ -463,8 +463,7 @@ class DuckdbObservationRepository:
             " o.quality_flag FROM curated.observation o"
             " WHERE o.is_current = TRUE"
             " ORDER BY o.attribute_key, feature_id"
-            ") TO ? WITH (FORMAT PARQUET, COMPRESSION zstd, "
-            f"ROW_GROUP_SIZE {PARQUET_ROW_GROUP_SIZE})",
+            f") TO ? WITH ({PARQUET_COPY_OPTIONS})",
             [str(output_path)],
         )
 

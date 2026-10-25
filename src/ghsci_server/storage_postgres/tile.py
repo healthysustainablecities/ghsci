@@ -36,18 +36,12 @@ import pyarrow as pa
 from psycopg import sql
 from pyogrio.raw import write_arrow
 
-from ghsci.spatial.geoparquet import (
-    GEOMETRY_COLUMN,
-    geo_metadata_json,
-)
+from ghsci.spatial.geoparquet import GEOMETRY_COLUMN
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import FeatureId, ProjectId, ScenarioId
 from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild, TileIndicator
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres._parquet_stream import (
-    FETCH_BATCH,
-    stream_query_to_parquet,
-)
+from ghsci_server.storage_postgres._parquet_stream import FETCH_BATCH
 from ghsci_server.storage_postgres._partitions import analyze_project_partition
 
 _log = logging.getLogger(__name__)
@@ -91,6 +85,19 @@ def _srid(crs: str) -> int:
     if match is None:
         raise ValueError(f"unsupported CRS for tiling: {crs!r}")
     return int(match.group(1))
+
+
+def _record_batches(cur: Any, schema: pa.Schema) -> Iterator[pa.RecordBatch]:
+    """An executed server-side cursor's rows, one fetch per ``RecordBatch``,
+    so a layer export reads Postgres a batch at a time."""
+    while batch := cur.fetchmany(FETCH_BATCH):
+        yield pa.record_batch(
+            [
+                pa.array([row[index] for row in batch], type=field.type)
+                for index, field in enumerate(schema)
+            ],
+            schema=schema,
+        )
 
 
 class PostgresTileReader:
@@ -818,19 +825,8 @@ class PostgresTileReader:
         ):
             cur.itersize = FETCH_BATCH
             cur.execute(sql, params)
-
-            def batches() -> Iterator[pa.RecordBatch]:
-                while batch := cur.fetchmany(FETCH_BATCH):
-                    yield pa.record_batch(
-                        [
-                            pa.array([row[index] for row in batch], type=field.type)
-                            for index, field in enumerate(schema)
-                        ],
-                        schema=schema,
-                    )
-
             write_arrow(
-                pa.RecordBatchReader.from_batches(schema, batches()),
+                pa.RecordBatchReader.from_batches(schema, _record_batches(cur, schema)),
                 str(output_path),
                 driver="FlatGeobuf",
                 geometry_name=GEOMETRY_COLUMN,
@@ -847,16 +843,18 @@ class PostgresTileReader:
         include_indicators: tuple[str, ...] = (),
         indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
-        """Stream a layer to EPSG:4326 WKB GeoParquet. See the port docstring.
+        """Write a layer as EPSG:4326 GeoParquet. See the port docstring.
 
         The same split as the FlatGeobuf export — Postgres does all the
-        relational and spatial work and returns raw EPSG:4326 WKB — but the
-        writer is pyarrow rather than GDAL, because neither pyogrio's bundled
-        GDAL nor duckdb-spatial's has a Parquet driver. Handing pyarrow the
-        WKB as a `binary` column is also stricter about the port's contract
-        than the FlatGeobuf path manages: no geometry object is constructed
-        anywhere, in any library.
+        relational and spatial work and returns raw EPSG:4326 WKB — and the
+        file is the DuckDB edition's: ``write_arrow_geoparquet`` is the one
+        writer, so both editions emit the same GeoParquet in the same Hilbert
+        order. The rows leave Postgres in bounded batches with the WKB
+        untouched, and no Python geometry object is built; the in-memory
+        DuckDB holds the layer while it orders it.
         """
+        from ghsci.storage.duckdb.geoparquet import write_arrow_geoparquet
+
         output_path.parent.mkdir(parents=True, exist_ok=True)
         if output_path.exists():
             raise FileExistsError(output_path)
@@ -879,19 +877,18 @@ class PostgresTileReader:
             include_indicators=include_indicators,
             indicator_scope=indicator_scope,
         )
-        # The geometry column carries the name the `geo` metadata declares as
-        # primary, not the SQL alias; the writer maps columns positionally.
-        schema = self._export_schema(
-            columns, geometry_name=GEOMETRY_COLUMN
-        ).with_metadata({b"geo": geo_metadata_json().encode()})
-        with self._connections.connection() as conn:
-            stream_query_to_parquet(
-                conn,
-                sql=sql,
-                params=params,
-                schema=schema,
+        # The geometry column carries the name the writer expects, not the SQL
+        # alias; the batches map columns positionally.
+        schema = self._export_schema(columns, geometry_name=GEOMETRY_COLUMN)
+        with (
+            self._connections.connection() as conn,
+            conn.cursor(name=f"ghsci_export_layer_{uuid4().hex[:12]}") as cur,
+        ):
+            cur.itersize = FETCH_BATCH
+            cur.execute(sql, params)
+            write_arrow_geoparquet(
+                pa.RecordBatchReader.from_batches(schema, _record_batches(cur, schema)),
                 output_path=output_path,
-                cursor_name=f"ghsci_export_layer_{uuid4().hex[:12]}",
             )
 
     def _pop_weighted_slugs(self, slugs: tuple[str, ...]) -> frozenset[str]:
@@ -999,9 +996,9 @@ class PostgresTileReader:
             + obs_join
             + ind_join
             + " WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
-            # Ordered by the id's TEXT form, matching the DuckDB export's
-            # `f.id::VARCHAR` — the two engines must emit the same row
-            # sequence for the snapshot parity check to mean anything.
+            # Ordered by the id's TEXT form, the DuckDB export's `f.id::VARCHAR`.
+            # The GeoParquet writer re-orders by Hilbert index and breaks ties
+            # on this same text, so both editions emit one row sequence.
             + " ORDER BY id"
         )
         params.extend([self._project_id, type_slug])
