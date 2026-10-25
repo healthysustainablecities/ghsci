@@ -31,16 +31,20 @@
 # same-origin. Hence one image — no nginx, no Node, no reverse proxy inside it.
 # Node appears only as a build stage; nothing at runtime executes JavaScript.
 
-ARG PYTHON_VERSION=3.12
-ARG NODE_VERSION=lts
+# Base images by digest, not by tag: a tag moves under the same name, so two
+# builds of one commit could get different system libraries (and `lts` moved a
+# whole Node major). Dependabot's docker entry proposes each new digest in a PR.
+# Python 3.12 is CI's interpreter (.python-version); Node 24 is CI's `lts/*`.
 
 
 # --- stage 1: build the SPA --------------------------------------------------
 # Node and node_modules stay in this stage; only the static output is copied out.
-FROM node:${NODE_VERSION}-slim AS web
+FROM node:24-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS web
 
 WORKDIR /build
-COPY svelte/package.json svelte/package-lock.json ./
+# .npmrc first: it sets ignore-scripts, which only applies if it is there when
+# `npm ci` runs. Copied after, every dependency's install scripts ran.
+COPY svelte/package.json svelte/package-lock.json svelte/.npmrc ./
 RUN npm ci
 COPY svelte/ ./
 RUN npm run build
@@ -49,7 +53,7 @@ RUN npm run build
 # --- stage 2: install Python dependencies ------------------------------------
 # Separate stage so pip's build artifacts and caches never reach the final
 # image — only the finished venv is copied.
-FROM python:${PYTHON_VERSION}-slim AS pydeps
+FROM python:3.12-slim@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704 AS pydeps
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 PATH="/opt/venv/bin:$PATH"
 
@@ -99,7 +103,7 @@ RUN find /opt/venv -type d -name tests -prune -exec rm -rf {} + \
 
 
 # --- stage 3: runtime --------------------------------------------------------
-FROM python:${PYTHON_VERSION}-slim AS runtime
+FROM python:3.12-slim@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704 AS runtime
 
 LABEL org.opencontainers.image.title="GHSCI" \
       org.opencontainers.image.description="Global Healthy and Sustainable City Indicators" \

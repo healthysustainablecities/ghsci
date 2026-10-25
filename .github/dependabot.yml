@@ -80,6 +80,24 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
+  # Dockerfile base images. They are pinned by digest, so without this entry a
+  # base image's security fixes would never reach the image. Majors are ignored:
+  # Python moves with .python-version and CI, Node with CI's `lts/*`, each in a
+  # PR of its own.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      base-images:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
   # pre-commit hook revisions (.pre-commit-config.yaml). Without it the ruff hook
   # stayed a minor behind the ruff uv.lock pins, so the hook and `make lint`
   # disagreed on the same file.
