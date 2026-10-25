@@ -87,6 +87,8 @@ pull_deploy() {
   if ! git -C "$repo" merge-base --is-ancestor "$target" "origin/$main"; then
     echo "FAIL: $target is not on $main — only commits on $main are deployed" >&2
     return 1
+  elif [ "$target" != "$live" ] && ! verify_signature "$repo" "$target"; then
+    return 1
   elif [ "$target" = "$live" ]; then
     decision="live"
   elif [ -z "$manual" ] && [ -n "$live" ] && git -C "$repo" cat-file -e "$live^{commit}" 2>/dev/null \
@@ -220,6 +222,37 @@ collect_assets() {
   echo "==> Collecting unreferenced frontend assets (grace: ${ASSET_KEEP_DAYS}d)"
   runuser -u "$as_user" -- "$APP_DIR/releases/$id/venv/bin/python" -m ghsci.tools.frontend_assets gc \
     "$ASSET_STORE" --releases "$APP_DIR/releases" --keep-days "$ASSET_KEEP_DAYS" --apply
+}
+
+# Only a signed commit ships (plan SEC-2). Every commit on main is a pull request
+# merged on GitHub, which signs it with its web-flow key; a push straight to main
+# or production, or one made with CI's token, carries no such signature, so
+# neither can put code on this box by itself. Trusted keys live in root-only
+# $GHSCI_DEPLOY_TRUST_DIR: gnupg/ (GitHub's key, and any maintainer's) and
+# allowed_signers (maintainers' SSH keys). Until it holds either, deploys go on
+# and say so (docs/DEPLOY.md, "Signed deploys"). GHSCI_DEPLOY_ALLOW_UNSIGNED=1
+# ships one anyway, loudly: for the day GitHub rotates its key first.
+verify_signature() {
+  local repo="$1" target="$2" out
+  local trust="${GHSCI_DEPLOY_TRUST_DIR:-/etc/ghsci-deploy/trusted-signers}"
+  if [ ! -d "$trust/gnupg" ] && [ ! -f "$trust/allowed_signers" ]; then
+    echo "  !! commit signatures are NOT verified: no trusted keys in $trust (docs/DEPLOY.md, 'Signed deploys')" >&2
+    return 0
+  fi
+  if out="$(GNUPGHOME="$trust/gnupg" git -C "$repo" \
+    -c "gpg.ssh.allowedSignersFile=$trust/allowed_signers" verify-commit "$target" 2>&1)"; then
+    echo "==> $target is signed by a trusted key"
+    return 0
+  fi
+  if [ "${GHSCI_DEPLOY_ALLOW_UNSIGNED:-}" = 1 ]; then
+    local msg="$target is NOT signed by a trusted key; deploying anyway (GHSCI_DEPLOY_ALLOW_UNSIGNED=1)"
+    echo "  !! $msg" >&2
+    logger -t ghsci-deploy -p daemon.warning "$msg" 2>/dev/null || true
+    return 0
+  fi
+  echo "FAIL: $target is not signed by a trusted key, so it is not deployed. Commits merged on GitHub are; a push straight to main or production is not. git verify-commit said:" >&2
+  printf '%s\n' "$out" | sed 's/^/    /' >&2
+  return 1
 }
 
 pull_deploy "$@"

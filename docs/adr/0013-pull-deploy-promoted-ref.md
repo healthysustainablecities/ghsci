@@ -63,6 +63,10 @@ them does not apply here.
 - **Not solved:** anyone who can push `main` or `production` can deploy. Only
   required checks and a protected `production` ref close that, which needs the
   Team plan. CI still shares the host with production (no second VM).
+  *Amended 2026-10-25 (plan SEC-2): once its trust store is provisioned,
+  `deploy.sh` ships only commits a trusted key signed, GitHub's web-flow key for
+  every merged pull request, so a push alone no longer deploys (DEPLOY.md,
+  "Signed deploys"). A merge with a red check still needs the Team plan to stop.*
 
 ## Alternatives considered
 

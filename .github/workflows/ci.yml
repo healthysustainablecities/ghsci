@@ -590,6 +590,14 @@ jobs:
   # already past its commit and leaves it alone, so it can never roll production
   # back. Pushes made with GITHUB_TOKEN start no workflow runs, and ci.yml runs
   # on main only anyway.
+  #
+  # The token that can write is never left on disk. The runners are self-hosted
+  # and keep their workspace between jobs, so a persisted credential would sit in
+  # .git/config for the next job, from any branch, to read. Only the push step
+  # gets it, through git's environment config (GIT_CONFIG_*): never written to
+  # .git/config, and never on a command line, where any user of this shared box
+  # could read it in /proc. And the box deploys only signed commits
+  # (deploy.sh, verify_signature), so even this token cannot ship code on its own.
   promote:
     name: Promote to production
     needs: [python, contract, frontend-checks, frontend-build]
@@ -597,17 +605,24 @@ jobs:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     permissions:
-      contents: write
+      contents: write # to fast-forward the production branch; nothing else
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The ancestry check below needs history; the push needs the token.
+          # The ancestry check below needs history.
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Fast-forward production to this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          basic="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
           if git fetch --quiet origin production 2>/dev/null; then
             if ! git merge-base --is-ancestor FETCH_HEAD "$GITHUB_SHA"; then
               echo "production is at $(git rev-parse --short FETCH_HEAD), not behind $GITHUB_SHA: leaving it"

@@ -567,6 +567,37 @@ A commit that failed to build or switch is not retried every minute; the next
 promoted commit is deployed instead. `/var/lib/ghsci-deploy/state` holds the
 last `<sha> <phase>`. A killed deploy is retried once, and its admission marker
 and stopped watchdog are repaired on the next run.
+
+### Signed deploys
+
+`deploy.sh` ships only a commit that a trusted key signed (`verify_signature`).
+Every commit merged on GitHub carries GitHub's web-flow signature, so trusting
+that key covers the normal flow. A push straight to `main` or `production`, or
+one made with CI's token, carries none and is refused before anything is built.
+That closes most of what ADR 0013 left open: pushing is no longer deploying.
+
+Until the trust store exists, deploys go on and each one says `commit
+signatures are NOT verified`. **Turn it on**, as root, once:
+
+```bash
+install -d -m 0700 /etc/ghsci-deploy/trusted-signers/gnupg
+curl -fsSL https://github.com/web-flow.gpg -o /tmp/web-flow.gpg
+# Compare with GitHub's published fingerprint. The key signing main today has
+# the long ID B5690EEEBB952194 (read off a main commit's signature, 2026-10-25).
+gpg --homedir /etc/ghsci-deploy/trusted-signers/gnupg --show-keys /tmp/web-flow.gpg
+gpg --homedir /etc/ghsci-deploy/trusted-signers/gnupg --import /tmp/web-flow.gpg
+# "Good signature from GitHub" on what production points at:
+GNUPGHOME=/etc/ghsci-deploy/trusted-signers/gnupg \
+  git -C /var/lib/ghsci-deploy/source.git verify-commit origin/production
+```
+
+A maintainer who signs commits with an SSH key (a commit pushed by hand, such as a
+revert) adds a line for it, `<email> <key type> <public key>`, to
+`/etc/ghsci-deploy/trusted-signers/allowed_signers`.
+
+When GitHub rotates its key, import the new one the same way. If a commit signed
+with a key the box does not have yet must ship first, `GHSCI_DEPLOY_ALLOW_UNSIGNED=1
+deploy/deploy.sh <sha>` ships it, loudly, in the journal too.
 ## Red means an issue (`ops-status.yml`)
 
 `ops-status.yml` keeps one `[ops] <what> is red` issue, label `ops-alert`, for

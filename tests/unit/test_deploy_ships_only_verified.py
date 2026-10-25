@@ -213,6 +213,23 @@ def test_promote_moves_production_only_forward_after_every_gate() -> None:
     assert "contents: write" in job
 
 
+def test_promotes_token_never_touches_the_disk_or_a_command_line() -> None:
+    """The runners keep their workspace between jobs, and share their host: a
+    persisted credential lands in .git/config for the next job to read, and one
+    on a command line is in /proc for every user of the box (plan SEC-2)."""
+    jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text())["jobs"]
+    steps = jobs["promote"]["steps"]
+    checkout = next(
+        s for s in steps if s.get("uses", "").startswith("actions/checkout")
+    )
+    assert checkout["with"]["persist-credentials"] is False
+    holders = [s for s in steps if "github.token" in str(s.get("env", {}))]
+    assert len(holders) == 1
+    push = holders[0]["run"]
+    assert "GIT_CONFIG_KEY_0" in push and "git -c" not in push
+    assert "::add-mask::" in push
+
+
 def test_only_promote_can_write_to_the_repository() -> None:
     body = (_WORKFLOWS / "ci.yml").read_text()
     assert body.count("contents: write") == 1
