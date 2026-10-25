@@ -1367,6 +1367,26 @@ class SqliteIdentityRepository:
                 ),
             )
 
+    def reseal_totp_credential(
+        self, user_id: AuthUserId, *, secret_ciphertext: bytes, key_version: str
+    ) -> None:
+        with atomic(self._con):
+            execute(
+                self._con,
+                "UPDATE auth_totp_credential SET secret_ciphertext = ?, "
+                "key_version = ? WHERE user_id = ?",
+                (secret_ciphertext, key_version, to_uuid_text(user_id)),
+            )
+
+    def list_totp_credentials(self) -> list[TotpCredential]:
+        rows = fetch_all(
+            self._con,
+            "SELECT user_id, secret_ciphertext, key_version, confirmed_at, "
+            "last_used_time_step, created_at FROM auth_totp_credential "
+            "ORDER BY user_id",
+        )
+        return [_to_totp(row) for row in rows]
+
     def confirm_totp(self, user_id: AuthUserId, at: datetime) -> None:
         with atomic(self._con):
             self._guard_user_not_deleting(user_id)

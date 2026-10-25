@@ -219,10 +219,26 @@
 						</code>
 					</details>
 					{#if recoveryCodes.length}
-						<p class="text-xs font-medium">Recovery codes — save these now, shown once:</p>
-						<code class="bg-muted block rounded px-2 py-1 font-mono text-xs break-all">
-							{recoveryCodes.join('  ')}
-						</code>
+						<p id="recovery-codes" class="text-xs font-medium">
+							Recovery codes — save these now, shown once:
+						</p>
+						<!-- Each code on its own numbered line. A phone too narrow for
+							 its 39 characters wraps it between groups of four, under
+							 its own number, never inside a group: a code cut at any
+							 character is copied or written down wrong. -->
+						<ol
+							aria-labelledby="recovery-codes"
+							class="bg-muted list-decimal space-y-0.5 rounded py-1 pr-2 pl-7 font-mono text-xs"
+						>
+							{#each recoveryCodes as recovery (recovery)}
+								{@const groups = recovery.split('-')}
+								<li>
+									{#each groups as group, i (i)}<span class="inline-block"
+											>{group}{i < groups.length - 1 ? '-' : ''}</span
+										>{/each}
+								</li>
+							{/each}
+						</ol>
 					{/if}
 				</div>
 			{/if}
