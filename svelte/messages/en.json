@@ -254,6 +254,7 @@
 	"gtfs_licence": "Licence",
 	"gtfs_licence_not_stated": "Licence not stated",
 	"gtfs_link_check": "Check",
+	"gtfs_link_key_unkept": "This link has a key in it (the part after the ?), and this server cannot keep one safe. Use a link without one, or ask the administrator to set it up.",
 	"gtfs_link_label": "Link to a GTFS .zip",
 	"gtfs_link_placeholder": "https://…/gtfs.zip",
 	"gtfs_link_refused": "This link cannot be used: give an https link to a GTFS .zip on the public internet.",

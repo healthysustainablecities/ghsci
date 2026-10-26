@@ -23,6 +23,7 @@ from typing import Any
 from ghsci.code_version import code_version
 from ghsci.domain import SourceUpdateMode
 from ghsci.indicators import indicator_registry
+from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
 from ghsci.launch.run_launcher import LaunchContext, owner_id_or_none
 from ghsci.orchestration.lineage import LineageEmitter
 from ghsci.orchestration.orchestrator import Orchestrator
@@ -514,6 +515,7 @@ def data_preparation_thunks(
     plane_incidents: Any,
     on_phase_terminal: Any,
     isolation: Any = None,
+    link_keys: GtfsLinkKeys | None = None,
 ) -> Any:
     """Build the data-preparation phase's ``(build_job, build_orch)`` factory.
 
@@ -521,6 +523,12 @@ def data_preparation_thunks(
     to translate a pre-cutover path in a pinned snapshot to where the cutover
     copied it. ``None`` (partial test apps, pre-cutover deployments) simply
     means no translation, which is the pre-catalog behaviour.
+
+    ``link_keys`` holds the keys of the project's pasted timetable links. The
+    run freezes, hands to the worker and resolves its configuration without
+    them (a snapshot pinned before they were kept apart has its links' keys
+    taken out here too); the fetches get them on their own. ``None`` (partial
+    test apps) still takes a pinned link's key out, and keeps none.
 
     Subprocess by default: the apply's native stack (DuckDB-spatial, GDAL, GEOS,
     PROJ, PyOsmium, OSMnx, rasterio, Arrow) is crash-prone, and isolation means a crash
@@ -552,7 +560,9 @@ def data_preparation_thunks(
         # relaunch replans identically and needs no stored-row reconstruction —
         # but required work that already failed terminally must not re-run.
         _assert_resumable(workflows.list_tasks(phase.id))
-        config = _config_for(backend, workflow, project_id, isolation)
+        config, link_queries = (link_keys or GtfsLinkKeys(None, None)).for_run(
+            project_id, _config_for(backend, workflow, project_id, isolation)
+        )
         prepared = prepare_data_preparation_inputs(
             config=config,
             paths=paths,
@@ -594,6 +604,7 @@ def data_preparation_thunks(
                 canonical_osm_params=static.canonical_osm_params,
                 canonical_region_params=static.canonical_region_params,
                 canonical_gtfs_params=static.canonical_gtfs_params,
+                gtfs_link_queries=link_queries,
                 uploads_dir=(
                     str(paths.uploads_dir) if paths.uploads_dir is not None else None
                 ),
@@ -645,6 +656,12 @@ def data_preparation_thunks(
                     else True
                 ),
                 transitland_api_key=paths.transitland_api_key,
+                gtfs_link_queries=link_queries,
+                gtfs_link_deadline_s=(
+                    context.deployment.gtfs.link_download_deadline_s
+                    if context.deployment is not None
+                    else None
+                ),
                 network_builder_backend=network_backend,
             )
             progress = WorkflowProgressBackend(

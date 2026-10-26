@@ -321,8 +321,9 @@ def downloads(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Any]]:
     feed = Path(resolve_source_locator(bundled_data_locator(LAS_PALMAS_GTFS_ZIP)))
     fetched: list[Any] = []
 
-    def fetch(spec: Any, *_: Any, **__: Any) -> Path:
+    def fetch(spec: Any, *_: Any, **kwargs: Any) -> Path:
         fetched.append(spec)
+        downloads_outcome.kwargs.append(kwargs)
         if isinstance(getattr(downloads_outcome, "value", None), Exception):
             raise downloads_outcome.value
         return feed
@@ -331,12 +332,14 @@ def downloads(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Any]]:
     monkeypatch.setattr(routes, "_DOWNLOADS", {})
     monkeypatch.setattr(routes, "_DOWNLOAD_OWNERS", {})
     downloads_outcome.value = None
+    downloads_outcome.kwargs = []
     yield fetched
     routes.stop_downloads()
 
 
 class _Outcome:
     value: Any = None
+    kwargs: list[dict[str, Any]] = []
 
 
 downloads_outcome = _Outcome()
@@ -669,6 +672,8 @@ def test_new_days_check_the_added_file_again_without_counting_a_download(
 def test_a_link_download_has_a_deadline(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, downloads: list[Any]
 ) -> None:
+    """The settings page's download of a link stops at the deployment's link
+    deadline, the one a run's download of it has too."""
     seen: list[Any] = []
     real = _gtfs_fetch.fetch_feed
 
@@ -677,11 +682,19 @@ def test_a_link_download_has_a_deadline(
         return real(spec, *args, **kwargs)
 
     monkeypatch.setattr(_gtfs_fetch, "fetch_feed", fetch)
+    deployment = client.app.state.deployment
+    client.app.state.deployment = deployment.model_copy(
+        update={
+            "gtfs": deployment.gtfs.model_copy(
+                update={"link_download_deadline_s": 42.0}
+            )
+        }
+    )
     pid = _milan(client)
     link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
     download_id = client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=link)
     _poll(client, pid, download_id.json()["id"])
-    assert seen == [(routes._READ_TIMEOUT_S, routes._LINK_DEADLINE_S)]
+    assert seen == [(routes._READ_TIMEOUT_S, 42.0)]
 
 
 @pytest.mark.parametrize(
@@ -993,3 +1006,167 @@ def test_a_day_the_hours_do_not_measure_fails_the_check_by_name(
     ).json()["id"]
     done = _poll(client, pid, download_id)
     assert (done["state"], done["problem"]) == ("failed", "gtfs_service_day_invalid")
+
+
+# --- A link's key (plan GTFS-5) --------------------------------------------------
+
+_KEYED = "https://feeds.example/city/g.zip?api_key=s3cr3t&agency=RG"
+_KEPT = "https://feeds.example/city/g.zip"
+
+
+@pytest.fixture
+def link_keys(client: TestClient, tmp_path: Path) -> Iterator[Any]:
+    """The production wiring: the project's link keys sealed in the control plane
+    under a ring of the deployment's."""
+    import base64
+
+    from ghsci.auth.key_ring import KeyRing
+    from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+
+    plane = SqliteControlPlane(tmp_path / "plane" / "global.sqlite")
+    ring = "v1:" + base64.urlsafe_b64encode(b"k" * 32).decode()
+    keys = GtfsLinkKeys(
+        KeyRing(ring, name="GHSCI_GTFS__LINK_SECRET_KEYS"), plane.project_secret
+    )
+    client.app.state.gtfs_link_keys = keys
+    yield keys
+    plane.close()
+
+
+def _keyed_link(**more: Any) -> dict[str, Any]:
+    return {"provider": "url", "feed_id": "link-1", "url": _KEYED, **more}
+
+
+def test_a_link_key_is_saved_apart_and_put_back_by_the_download(
+    client: TestClient, downloads: list[Any], link_keys: Any
+) -> None:
+    pid = _milan_with(client, {"fetch": _keyed_link()})
+    draft = client.get(f"/api/v1/projects/{pid}/draft")
+    assert "s3cr3t" not in draft.text
+    assert draft.json()["sources"]["gtfs"][0]["params"]["fetch"]["url"] == _KEPT
+    # The card asks for the link as the page now reads it: the server puts the
+    # project's key back for the request, and only there.
+    link = {"provider": "url", "feed_id": "link-1", "url": _KEPT}
+    _poll(
+        client,
+        pid,
+        client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=link).json()["id"],
+    )
+    assert [s.url for s in downloads] == [_KEPT]
+    assert downloads_outcome.kwargs[0]["link_query"] == "api_key=s3cr3t&agency=RG"
+
+
+def test_a_link_pasted_with_its_key_is_downloaded_with_it(
+    client: TestClient, downloads: list[Any], link_keys: Any
+) -> None:
+    """Before its page reloads, the card still holds the link as pasted."""
+    pid = _milan(client)
+    resp = client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=_keyed_link())
+    _poll(client, pid, resp.json()["id"])
+    assert [s.url for s in downloads] == [_KEPT]
+    assert downloads_outcome.kwargs[0]["link_query"] == "api_key=s3cr3t&agency=RG"
+
+
+def test_without_a_ring_a_new_link_with_a_key_is_refused_when_saved(
+    client: TestClient,
+) -> None:
+    pid = str(uuid4())
+    body = {
+        "name": "Milan",
+        "codename": f"m{pid[:8]}",
+        "region": {"kind": "bounds", "bbox": MILAN},
+        "sources": {"gtfs": [_entry({"fetch": _keyed_link()})]},
+    }
+    resp = client.put(f"/api/v1/projects/{pid}/draft?create_if_absent=true", json=body)
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["code"] == "gtfs_link_key_unkept"
+    assert "s3cr3t" not in resp.text
+    candidates = client.get(f"/api/v1/projects/{_milan(client)}/gtfs/candidates")
+    assert candidates.json()["link_keys"] is False
+
+
+def test_with_a_ring_the_page_is_told_a_link_key_can_be_kept(
+    client: TestClient, link_keys: Any
+) -> None:
+    candidates = client.get(f"/api/v1/projects/{_milan(client)}/gtfs/candidates")
+    assert candidates.json()["link_keys"] is True
+
+
+def test_a_made_up_pin_does_not_lift_the_link_limit(
+    client: TestClient, downloads: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new link counts against the 10 an hour whatever ``sha256`` it claims: a
+    pin that is not the file's used to make every link count as a mere download
+    (30 an hour), and the fetch still went out."""
+    monkeypatch.setattr(
+        routes, "_LINKS_PER_OWNER", RequestRateLimiter(max_requests=1, window_s=3600)
+    )
+    pid = _milan(client)
+    url = f"/api/v1/projects/{pid}/gtfs/downloads"
+    for i, expected in ((1, 202), (2, 429)):
+        link = {
+            "provider": "url",
+            "feed_id": f"link-{i}",
+            "url": f"https://f.example/{i}.zip",
+            "sha256": f"{i}" * 64,
+        }
+        assert client.post(url, json=link).status_code == expected
+
+
+def test_a_pinned_link_already_downloaded_is_not_counted_again(
+    client: TestClient, downloads: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Checked again after a change of days, from the same file: not a new link."""
+    monkeypatch.setattr(
+        routes, "_LINKS_PER_OWNER", RequestRateLimiter(max_requests=1, window_s=3600)
+    )
+    link = {
+        "provider": "url",
+        "feed_id": "link-1",
+        "url": "https://f.example/g.zip",
+        "sha256": "a" * 64,
+    }
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    url = f"/api/v1/projects/{pid}/gtfs/downloads"
+    _poll(client, pid, client.post(url, json=link).json()["id"])
+    draft = client.get(f"/api/v1/projects/{pid}/draft").json()
+    draft["sources"] = {
+        "gtfs": [_entry({"fetch": link, "representative_date": "20230301"})]
+    }
+    assert client.put(f"/api/v1/projects/{pid}/draft", json=draft).status_code == 200
+    again = client.post(url, json=link)
+    assert again.status_code == 202, again.text
+
+
+def test_the_days_of_a_keyed_link_are_read_with_its_key(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    link_keys: Any,
+) -> None:
+    feed = _feed_zip(tmp_path / "g.zip", "20260914", "20261019")
+    read: list[str] = []
+
+    def remote(url: str, **_: Any) -> Any:
+        read.append(url)
+        return feed.open("rb")
+
+    monkeypatch.setattr(routes, "RangeFile", remote)
+    pid = _milan_with(client, {"fetch": _keyed_link()})
+    resp = client.get(f"/api/v1/projects/{pid}/gtfs/days")
+    assert resp.status_code == 200, resp.text
+    assert read == [_KEYED]
+    assert resp.json()["pick"]["shared"]["representative_date"] == "20260914"
+
+
+def test_the_configuration_downloaded_as_yaml_has_no_link_key(
+    client: TestClient, link_keys: Any
+) -> None:
+    """The page may still hold the link as pasted; what it downloads does not."""
+    body = {"name": "Milan", "sources": {"gtfs": [_entry({"fetch": _keyed_link()})]}}
+    resp = client.post("/api/v1/config/annotate", json=body)
+    assert resp.status_code == 200, resp.text
+    assert "s3cr3t" not in resp.text and _KEPT in resp.text

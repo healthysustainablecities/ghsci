@@ -232,6 +232,7 @@
 	"gtfs_licence": "Licencia",
 	"gtfs_licence_not_stated": "Licencia no indicada",
 	"gtfs_link_check": "Comprobar",
+	"gtfs_link_key_unkept": "Este enlace lleva una clave (lo que va tras el ?), y este servidor no puede guardarla a salvo. Usa un enlace sin ella, o pide a quien lo administra que lo configure.",
 	"gtfs_link_label": "Enlace a un .zip GTFS",
 	"gtfs_link_placeholder": "https://…/gtfs.zip",
 	"gtfs_link_refused": "Este enlace no se puede usar: indica un enlace https a un .zip GTFS en internet.",

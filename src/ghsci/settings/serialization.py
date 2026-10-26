@@ -61,8 +61,15 @@ def project_config_to_yaml(config: ProjectConfig) -> str:
 
 
 def project_config_json_to_yaml(config_json: str) -> str:
-    """Render a snapshot's already-canonical JSON as YAML for export."""
-    return _dump_yaml(json.loads(config_json))
+    """Render a snapshot's already-canonical JSON as YAML for export. A pasted
+    link is exported without its query string (its key): a snapshot frozen
+    before the server kept link keys apart still has one in its stored bytes."""
+    from ghsci.settings.gtfs_links import without_link_keys
+
+    payload: Any = json.loads(config_json)
+    if isinstance(payload, dict):
+        payload = without_link_keys(payload)[0]
+    return _dump_yaml(payload)
 
 
 # ---------------------------------------------------------------------------

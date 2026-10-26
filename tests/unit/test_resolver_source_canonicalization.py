@@ -661,3 +661,55 @@ def test_legacy_grid_reaches_the_loader_as_legacys_resampled_whole_people_grid(
         resolve_apply_args(by_hand, project_backend).params_by_role["raster_grid"]
         == params
     )
+
+
+def _link_source(feed_id: str = "link-1") -> SourceSelection:
+    return SourceSelection(
+        loader="gtfs_loader",
+        preset=None,
+        metadata=DatasetMetadata(
+            title="Bay", attribution="Bay", license="Unknown", citations=["Bay"]
+        ),
+        params={
+            "fetch": {
+                "provider": "url",
+                "feed_id": feed_id,
+                "url": "https://feeds.example/g.zip",
+                "sha256": "a" * 64,
+            },
+            "representative_date": "20240515",
+        },
+    )
+
+
+def test_a_link_key_and_the_link_deadline_reach_only_a_link_fetch(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """Plan GTFS-5: the key travels beside its link (a credential, out of the reuse
+    key and the stored run); a project without a link is resolved as before."""
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=_uploaded_pop(),
+        gtfs=[_link_source(), _fetch_gtfs_source()],
+    )
+    gtfs = resolve_apply_args(
+        cfg,
+        project_backend,
+        gtfs_cache_dir=tmp_path,
+        gtfs_link_queries={"link-1": "api_key=s3cr3t", "tfl": "x=y", "gone": "z"},
+        gtfs_link_deadline_s=42.0,
+    ).params_by_role["gtfs"]
+    assert gtfs["link_queries"] == {"link-1": "api_key=s3cr3t"}
+    assert gtfs["fetch_link_deadline_s"] == 42.0
+    assert "s3cr3t" not in str(gtfs["fetch_feeds"])
+    without_link = make_project_config(
+        osm=make_osm_source(), population=_uploaded_pop(), gtfs=[_fetch_gtfs_source()]
+    )
+    plain = resolve_apply_args(
+        without_link,
+        project_backend,
+        gtfs_cache_dir=tmp_path,
+        gtfs_link_queries={"tfl": "x=y"},
+        gtfs_link_deadline_s=42.0,
+    ).params_by_role["gtfs"]
+    assert "link_queries" not in plain and "fetch_link_deadline_s" not in plain

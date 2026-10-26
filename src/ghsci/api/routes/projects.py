@@ -23,8 +23,17 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.deletion_service import service_for_app
-from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep, require_project
-from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
+from ghsci.api.dependencies import (
+    DbGateDep,
+    GtfsLinkKeysDep,
+    ProjectConfigRepoDep,
+    require_project,
+)
+from ghsci.api.errors import (
+    DraftNotFoundError,
+    GtfsLinkKeyUnkept,
+    ProtectedProjectError,
+)
 from ghsci.api.maintenance_service import (
     CuratedIntegrityAudit,
     audit_curated_integrity,
@@ -41,6 +50,7 @@ from ghsci.api.routes.project_deletions import (
     ProjectDeletionOut,
     project_deletion_out,
 )
+from ghsci.launch.gtfs_link_keys import LinkKeysNotKept
 from ghsci.settings.examples import is_builtin_fixture
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
@@ -149,6 +159,7 @@ async def save_draft(
     request: Request,
     repo: ProjectConfigRepoDep,
     gate: DbGateDep,
+    link_keys: GtfsLinkKeysDep,
     create_if_absent: bool = False,
 ) -> ProjectSummary:
     """Persist the project's work-in-progress draft config.
@@ -173,7 +184,13 @@ async def save_draft(
     This is the one project route the ownership guard cannot ride (§5.1): the
     create path must NOT 404 an absent project. Ownership is enforced in-body
     instead — an existing project owned by someone else is 404 (fail-closed),
-    and a create stamps the authenticated owner on INSERT."""
+    and a create stamps the authenticated owner on INSERT.
+
+    Not quite verbatim: a pasted timetable link is stored without its query
+    string, which may hold its key. The query is sealed in the project's store
+    first (``GtfsLinkKeys.keep``), and the keys of links the draft no longer
+    has are dropped once it is saved. Without a ring to seal it with, a new
+    link with a query string is refused (``gtfs_link_key_unkept``)."""
 
     identity = request_identity(request)
     owner_id = None if identity is None else str(identity.user.id)
@@ -188,14 +205,22 @@ async def save_draft(
                 # Editing a project the caller does not own — 404, never 403
                 # (§5.1). An absent project falls through to the create path.
                 raise UnknownProjectError(str(project_id))
+        pid = ProjectId(project_id)
+        try:
+            config = link_keys.keep(
+                pid, draft.model_dump(), stored=lambda: repo.get_draft(pid)
+            )
+        except LinkKeysNotKept as exc:
+            raise GtfsLinkKeyUnkept() from exc
         record = repo.save_draft(
-            ProjectId(project_id),
+            pid,
             name=draft.name,
             codename=draft.codename,
-            config=draft.model_dump(),
+            config=config,
             create_if_absent=create_if_absent,
             owner_id=owner_id,
         )
+        link_keys.forget_removed(pid, config)
         return ProjectSummary.from_record(record)
 
     return await gate.run(_save, label="projects:save-draft")

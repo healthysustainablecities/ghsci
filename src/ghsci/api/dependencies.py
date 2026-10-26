@@ -19,6 +19,7 @@ from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
+from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
 from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import (
@@ -74,6 +75,19 @@ def get_db_gate(request: Request) -> DbExecutionGate:
 
 
 DbGateDep = Annotated[DbExecutionGate, Depends(get_db_gate)]
+
+
+_NO_LINK_KEYS = GtfsLinkKeys(None, None)
+
+
+def get_gtfs_link_keys(request: Request) -> GtfsLinkKeys:
+    """The keys of the projects' pasted timetable links, off ``app.state``. An app
+    built without a control plane (a test app) keeps none."""
+    keys = getattr(request.app.state, "gtfs_link_keys", None)
+    return keys if isinstance(keys, GtfsLinkKeys) else _NO_LINK_KEYS
+
+
+GtfsLinkKeysDep = Annotated[GtfsLinkKeys, Depends(get_gtfs_link_keys)]
 
 
 def get_event_bus(request: Request) -> Any:

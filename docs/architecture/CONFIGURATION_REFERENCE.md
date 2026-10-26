@@ -524,6 +524,8 @@ optimization and fails open: a fault degrades to the source. See `CACHING.md`.
 |---|---|---|---|
 | `transitland_api_key` | secret `str \| None` | `None` | Downloads the feeds of projects that already fetch from Transitland; the settings list offers Mobility Database only. Masked in every dump except the worker transport, sent to `api.transit.land` only, and never stored with a run or hashed into its reuse key. The Mobility Database provider is keyless and needs nothing here. |
 | `mobilitydatabase_refresh_token` | secret `str \| None` | `None` | Optional, free with a Mobility Database account. With it, the public transport settings offer a feed's earlier copy for a study of an earlier year (`GET /projects/{id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets`); without it nothing else changes. Used by the API process only: masked in every dump, the worker transport included, and exchanged at `api.mobilitydatabase.org/v1/tokens` for an access token reused 50 minutes. |
+| `link_secret_keys` | secret `str \| None` | `None` | Key ring for the key a pasted timetable link carries in its query string (`?api_key=…`): `v1:<b64-32>,v2:…`, the TOTP ring's format, the FIRST entry seals and the rest only open. The project keeps the link without its query; the query is sealed (AES-256-GCM, bound to the project, the link and the key version) in the control plane's `project_secret` table and put back only on the request that fetches the file. Without it, a link with a query string is refused when it is added (`gtfs_link_key_unkept`), and one saved with its key before this setting existed stays as it was until it is set (each start names those projects). A ring of its own, not `auth.totp_encryption_keys`, so rotating either leaves the other's secrets alone. To rotate, put a new key first and restart: the start re-seals every kept key, after which the old key can go. Used by the API process only: masked in every dump, the worker transport included. An unreadable ring stops the start. |
+| `link_download_deadline_s` | `float` (> 0) | `600` | How long a pasted link's download may take in all, in a run and on the settings page, however steadily its server sends; each read keeps its own timeout besides. Catalogue feeds are not affected. |
 
 ### 4.11 `SpatialServingSettings`
 
@@ -952,6 +954,8 @@ startup failure rather than a default.
 | `GHSCI_CACHE__LOADER_MAX_BYTES` | `cache.loader_max_bytes` (catalog-managed Tier-1 budget) |
 | `GHSCI_GTFS__TRANSITLAND_API_KEY` | `gtfs.transitland_api_key` |
 | `GHSCI_GTFS__MOBILITYDATABASE_REFRESH_TOKEN` | `gtfs.mobilitydatabase_refresh_token` |
+| `GHSCI_GTFS__LINK_SECRET_KEYS` | `gtfs.link_secret_keys` — the AEAD key ring of pasted links' keys, `v1:<b64-32>,v2:…`; the FIRST entry seals, the rest only open |
+| `GHSCI_GTFS__LINK_DOWNLOAD_DEADLINE_S` | `gtfs.link_download_deadline_s` |
 | `GHSCI_SPATIAL_SERVING__TIPPECANOE_PATH` | `spatial_serving.tippecanoe_path` |
 | `GHSCI_SPATIAL_SERVING__SNAPSHOTS_ENABLED` | `spatial_serving.snapshots_enabled` |
 | `GHSCI_SPATIAL_SERVING__SNAPSHOT_RETENTION` | `spatial_serving.snapshot_retention` |

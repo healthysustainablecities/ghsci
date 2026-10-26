@@ -415,3 +415,32 @@ def test_a_job_without_a_workflow_is_still_valid(tmp_path: Path) -> None:
     restored = WorkerJob.model_validate_json(_job(tmp_path).model_dump_json())
     assert restored.workflow_run_id is None
     assert restored.phase_run_id is None
+
+
+@pytest.mark.unit
+def test_worker_threads_the_link_keys_and_the_link_deadline_into_resolve(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A link's key reaches the worker in the job, over stdin like the revealed
+    deployment, and the resolver with it; the link deadline is the deployment's."""
+    job = _job(tmp_path).model_copy(
+        update={"gtfs_link_queries": {"link-1": "api_key=s3cr3t"}}
+    )
+    job = WorkerJob.model_validate_json(job.model_dump_json())
+    captured: dict[str, Any] = {}
+
+    def _fake_resolve(config: Any, project_backend: Any, **kwargs: Any) -> object:
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(
+        "ghsci.orchestration.resolver.resolve_apply_args", _fake_resolve
+    )
+    deployment = DeploymentConfig(
+        storage={"data_dir": str(tmp_path / "d")},
+        gtfs={"link_download_deadline_s": 42.0},
+    )
+    _resolve_worker_apply_args(deployment, object(), object(), job)
+    assert captured["gtfs_link_queries"] == {"link-1": "api_key=s3cr3t"}
+    assert captured["gtfs_link_deadline_s"] == 42.0
+    assert _job(tmp_path).gtfs_link_queries == {}
