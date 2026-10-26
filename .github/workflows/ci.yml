@@ -9,16 +9,25 @@ name: CI
 # - Every push and PR, in parallel:
 #     python           make lint type-check, Tier 1+2; the report PDFs against
 #                      veraPDF (PDF/UA-1, PDF/A-2a)
-#     contract         Tier 3 contracts, DuckDB AND Postgres; deploy config (shell
-#                      scripts, workflows, nginx config, systemd units)
+#     contract         Tier 3 contracts, DuckDB AND Postgres; Tier 4 + 5 (loader
+#                      integration, apply smoke) on a Postgres cluster of the
+#                      job's own; deploy config (shell scripts, workflows, nginx
+#                      config, systemd units)
 #     frontend-checks  svelte check, lint, vitest (browser mode)
 #     frontend-build   production build, deterministic journeys, build checks, bundle budgets
 # - PRs that touch the indicator execution path also run indicator-cert.yml
 #                      (city-scale correctness, both editions)
 # - main, then:        promote (fast-forwards `production`, which the box pulls and
 #                      deploys itself — ADR 0013), once all four pass
-# - Nightly:           Tier 4 + 5 — see nightly.yml. Indicator timing is measured
-#                      deliberately, not nightly: docs/architecture/BENCHMARKS.md.
+# - Nightly:           Tier 4 + 5 again, on main at rest — see nightly.yml.
+#                      Indicator timing is measured deliberately, not nightly:
+#                      docs/architecture/BENCHMARKS.md.
+# - Image inputs:      container.yml builds and smoke-runs the optional image,
+#                      rootless, once the host allows it. Not a promote gate:
+#                      production installs from source.
+#
+# Every Python job sets GHSCI_REQUIRE_POSTGRES: a Postgres leg that cannot run
+# then fails the run before any test, instead of skipping under a green check.
 #
 # Nothing that ships runs on a JVM. The one JVM here is veraPDF's, in `python`:
 # the reference PDF/UA and PDF/A validator, for which no Python one exists.
@@ -81,6 +90,7 @@ jobs:
       # secret: a loopback address with no password in it — the runner user's
       # ~/.pgpass holds the credential (docs/DEPLOY.md).
       GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}
+      GHSCI_REQUIRE_POSTGRES: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -158,12 +168,16 @@ jobs:
         run: make lint type-check test-decorator test-unit PYTEST_ARGS="--durations=30"
 
   contract:
-    name: Python — Tier 3 contracts (DuckDB + Postgres), deploy config
+    name: Python — Tier 3-5 (DuckDB + Postgres), deploy config
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    timeout-minutes: 15
+    # Tier 3 takes about three minutes, Tier 4 + 5 about three and a half: this
+    # job still ends before frontend-build (about eight), so a run takes no
+    # longer than before.
+    timeout-minutes: 25
     env:
-      # As in python: the Postgres leg skips without it.
+      # As in python: the Postgres leg fails the run without it.
       GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}
+      GHSCI_REQUIRE_POSTGRES: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -295,6 +309,41 @@ jobs:
       - name: Tier 3 contracts
         if: ${{ !cancelled() }}
         run: make test-contract PYTEST_ARGS="--durations=30"
+
+      # Tier 4 + 5 ran only nightly, so a change that broke them deployed first
+      # and went red the next morning. Their Postgres legs (RLS, statistics
+      # security, the migration ledger, the server-edition worker) create
+      # databases and act as the app role, which takes a superuser, and the
+      # shared CI database is on production's cluster, where the CI role must
+      # never hold those rights. So they get a cluster of the job's own, as in
+      # nightly.yml: no TCP, the socket in a directory only this user can enter.
+      - name: A Postgres cluster of the job's own
+        id: pg
+        if: ${{ !cancelled() }}
+        run: |
+          # The newest server installed, the one production runs (PG14 beside it
+          # serves another app).
+          bin=$(printf '%s\n' /usr/lib/postgresql/*/bin | sort -V | tail -1)
+          sock="$RUNNER_TEMP/pg-socket"
+          mkdir -m 700 "$sock"
+          "$bin/initdb" --pgdata "$RUNNER_TEMP/pg" --username postgres --encoding UTF8 \
+            --auth-local trust --auth-host reject >/dev/null
+          "$bin/pg_ctl" --pgdata "$RUNNER_TEMP/pg" --log "$RUNNER_TEMP/pg.log" --wait start \
+            -o "-c listen_addresses='' -c unix_socket_directories=$sock"
+          "$bin/psql" -h "$sock" -U postgres -qc "CREATE DATABASE ghsci_test"
+          "$bin/psql" -h "$sock" -U postgres -d ghsci_test -qc "CREATE EXTENSION postgis"
+          echo "PG_BIN=$bin" >> "$GITHUB_ENV"
+          echo "dsn=postgresql://postgres@/ghsci_test?host=$sock" >> "$GITHUB_OUTPUT"
+
+      - name: Tier 4 + 5 (loader integration, apply smoke / E2E)
+        if: ${{ !cancelled() }}
+        env:
+          GHSCI_TEST_POSTGRES_DSN: ${{ steps.pg.outputs.dsn }}
+        run: make test-integration test-e2e PYTEST_ARGS="--durations=30"
+
+      - name: Stop the job's Postgres
+        if: always() && env.PG_BIN != ''
+        run: '"$PG_BIN/pg_ctl" --pgdata "$RUNNER_TEMP/pg" --mode fast stop'
 
   # The frontend is two jobs that run side by side: the checks need no build, and
   # the build-and-journeys half needs no lint. Each browser suite takes a free port

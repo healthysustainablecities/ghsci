@@ -1,0 +1,134 @@
+name: Container image
+
+# The optional image (Dockerfile, INSTALL.md) is not what production runs: the
+# box installs from source (deploy/release.sh), so this is no promote gate. But
+# nothing built the image either, and one broken by a dependency or a base-image
+# update surfaced only on someone's `docker build`. This builds it and runs it:
+# the geospatial stack must import (the libexpat1 class of bug the Dockerfile
+# describes, which no health check sees), the API must report this commit and
+# be ready, and the SPA must be served.
+#
+# Rootless podman on the CI runners, never docker: they share the production
+# host, and the docker group is root on it (ADR 0010). Podman builds and runs as
+# the unprivileged runner user, inside its own user namespace. It needs a
+# one-time root step on the host (docs/DEPLOY.md); the repository variable
+# GHSCI_CI_PODMAN=1 records that it is done, and until then the job is skipped
+# rather than red on every PR that touches an input.
+#
+# On the inputs that can break the image while CI stays green, and weekly: its
+# apt packages are not pinned, so they move without a commit.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "svelte/package.json"
+      - "svelte/package-lock.json"
+      - "svelte/.npmrc"
+      - ".github/workflows/container.yml"
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "svelte/package.json"
+      - "svelte/package-lock.json"
+      - "svelte/.npmrc"
+      - ".github/workflows/container.yml"
+  schedule:
+    # 04:00 UTC Sundays, after the nightly run has left the box.
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: container-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read-only: nothing here writes to the repository or pushes an image.
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build and smoke-run the image (rootless podman)
+    if: vars.GHSCI_CI_PODMAN == '1'
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 30
+    env:
+      IMAGE: localhost/ghsci-ci:${{ github.run_id }}-${{ github.run_attempt }}
+      CONTAINER: ghsci-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use the host's podman, rootless
+        run: |
+          command -v podman >/dev/null || {
+            echo "::error::no podman on this runner's PATH; the one-time host step is in docs/DEPLOY.md"
+            exit 1
+          }
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true || {
+            echo "::error::podman is not rootless for this user; docs/DEPLOY.md"
+            exit 1
+          }
+          podman --version
+
+      # Docker format, not OCI: OCI images have no HEALTHCHECK, and podman drops
+      # the Dockerfile's with a warning. The commit is the image's code version,
+      # so the health check below can tell this build from a stale one.
+      - name: Build
+        env:
+          SHA: ${{ github.sha }}
+        run: podman build --format docker --pull=missing --build-arg GHSCI_CODE_VERSION="$SHA" -t "$IMAGE" .
+
+      - name: The geospatial stack imports
+        run: |
+          podman run --rm "$IMAGE" python -c '
+          import duckdb, exactextract, geopandas, gtfs_kit, numba, osmium, osmnx
+          import pyogrio, pyproj, pyrosm, quackosm, rasterio, rustworkx, scipy, shapely
+          import ghsci.api
+          print("geospatial stack ok")
+          '
+          podman run --rm "$IMAGE" osmium --version | head -1
+
+      - name: The API reports this commit, is ready, and serves the SPA
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+          podman run -d --name "$CONTAINER" -p "127.0.0.1:$port:8000" "$IMAGE"
+          base="http://127.0.0.1:$port"
+          for _ in $(seq 90); do
+            curl -sf "$base/api/v1/health" -o "$RUNNER_TEMP/health.json" && break
+            sleep 2
+          done
+          python3 - "$RUNNER_TEMP/health.json" "$SHA" <<'PY'
+          import json, sys
+          health = json.load(open(sys.argv[1]))
+          assert health == {"status": "ok", "code_version": sys.argv[2]}, health
+          PY
+          curl -sf "$base/api/v1/ready"
+          echo
+          curl -sf "$base/" | grep -qi '<!doctype html'
+          echo "SPA served"
+
+      - name: Container log
+        if: failure()
+        run: podman logs "$CONTAINER" 2>&1 | tail -200 || true
+
+      # The runner's disk is the production host's: nothing from this run stays.
+      - name: Remove the container and the image
+        if: always()
+        run: |
+          podman rm -f "$CONTAINER" >/dev/null 2>&1 || true
+          podman rmi -f "$IMAGE" >/dev/null 2>&1 || true
+          podman image prune -f >/dev/null

@@ -127,14 +127,21 @@ _adopt_local_postgres_if_present()
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_sessionstart(session: pytest.Session) -> None:
-    """Once per run, before any xdist worker exists: drop the test schemas that
-    killed runs left behind (``tests/_support/schema_sweep.py``). A worker would
-    sweep while its siblings' schemas are live."""
+    """Once per run, before any xdist worker exists: stop the run if it must
+    cover Postgres and cannot (``GHSCI_REQUIRE_POSTGRES``), then drop the test
+    schemas that killed runs left behind (``tests/_support/schema_sweep.py``).
+    A worker would sweep while its siblings' schemas are live."""
     import os
     import sys
 
     if hasattr(session.config, "workerinput"):
         return
+    if os.environ.get("GHSCI_REQUIRE_POSTGRES"):
+        from tests._support.backends import postgres_requirement_unmet
+
+        unmet = postgres_requirement_unmet()
+        if unmet:
+            pytest.exit(unmet, returncode=pytest.ExitCode.USAGE_ERROR)
     dsn = os.environ.get("GHSCI_TEST_POSTGRES_DSN")
     if not dsn:
         return

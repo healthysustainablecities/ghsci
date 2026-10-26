@@ -1,8 +1,9 @@
 name: Nightly
 
-# Tier 4 (loader integration) + Tier 5 (apply smoke / E2E) cadence per
-# docs/architecture/15_TESTING.md — the slow tiers, kept off the
-# merge-to-deploy path.
+# Tier 4 (loader integration) + Tier 5 (apply smoke / E2E) on main at rest. They
+# gate every push too (ci.yml, the contract job); this run catches what breaks
+# them without a commit, such as the box's own Postgres and PostGIS upgraded
+# under them. ops-status.yml alerts when it fails.
 # Tier 5 runs against a fresh DuckDB project DB in tmpdir; no external network
 # (test fixtures are pre-fetched and content-pinned).
 #
@@ -42,6 +43,10 @@ jobs:
     name: Tier 4 + 5 — loader integration, apply smoke / E2E
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 45
+    env:
+      # The cluster below is the job's own; without it the run fails rather
+      # than skipping the Postgres legs (tests/_support/backends.py).
+      GHSCI_REQUIRE_POSTGRES: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
