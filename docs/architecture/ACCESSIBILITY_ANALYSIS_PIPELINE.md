@@ -80,6 +80,13 @@ immutable structures. Each destination category is routed once per phase, on
 the graph's cached CSR, and that field is shared by both origin supports;
 nothing mutates the graph.
 
+A graph node's index is its row in the network's node table (OSM id order), and
+every snap, field and lookup outside the searches uses it. The searches run on a
+copy of the CSR renumbered by reverse Cuthill-McKee, so a neighbourhood's nodes
+sit together in memory, and map their sources in and their answers back at
+their boundary; no value depends on the numbering
+([24_INDICATOR_PERFORMANCE.md](24_INDICATOR_PERFORMANCE.md#node-order-of-the-routing-graph)).
+
 ## Result semantics
 
 - A reachable grid origin is scored from its finite network distance.

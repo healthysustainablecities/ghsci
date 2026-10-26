@@ -218,6 +218,16 @@ for routing, SciPy KDTree for nearest nodes, and Shapely STRtree for nearest
 edges. Node Point geometry is not materialized because canonical `x`/`y`
 columns contain the same coordinates.
 
+Both builders write the node table in `osmid` order and the edge table in
+`(u, v, key)` order, and that order is part of the artifact: its bytes are
+`artifact_sha256`, and a routing graph numbers its nodes by table row. The
+searches renumber a copy of the graph for memory locality and map back
+themselves; the artifact is never reordered for them
+([24_INDICATOR_PERFORMANCE.md](../../24_INDICATOR_PERFORMANCE.md#node-order-of-the-routing-graph)).
+`semantic_network_sha256` and `semantic_legacy_network_sha256` are defined row by
+row and computed a chunk of rows at a time over the same bytes
+([Network digests](../../24_INDICATOR_PERFORMANCE.md#network-digests)).
+
 The OSMnx/NetworkX read adapter remains available for explicit legacy and
 rollback tooling, but production consumers do not call it. The table-native
 and graph-adapter paths are certified with canonical hashes over OSM node
