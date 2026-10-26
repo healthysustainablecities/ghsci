@@ -48,6 +48,7 @@ is the consumer's.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -478,6 +479,13 @@ class GtfsNoStopsInArea(ValueError):
 class GtfsAgencyUnknown(GtfsNoStopsInArea):
     """``agency_ids`` is set, but a feed's routes do not say which operator runs
     them and its ``agency.txt`` lists other than one: the filter cannot be applied."""
+
+
+class GtfsFeedUnreadable(ValueError):
+    """gtfs-kit could not work out a feed's stop statistics. Coded as the settings
+    page codes a timetable it cannot read."""
+
+    error_code = "gtfs_feed_unreadable"
 
 
 class GtfsExpectations(ExpectationSet):
@@ -1268,14 +1276,14 @@ def _gtfs_kit_stats(
             params.representative_date,
         )
     try:
-        stats = feed.compute_stop_stats(
+        stats = _timed_trips_only(feed).compute_stop_stats(
             dates=dates,
             headway_start_time=time_start,
             headway_end_time=time_end,
             split_directions=split_directions,
         )
     except Exception as exc:
-        raise ValueError(
+        raise GtfsFeedUnreadable(
             f"GtfsLoader: gtfs-kit compute_stop_stats failed on "
             f"feed {feed_path!s} for {len(dates)} date(s) "
             f"({dates[0]}…{dates[-1]}): {type(exc).__name__}: {exc}"
@@ -1284,6 +1292,27 @@ def _gtfs_kit_stats(
     return reduce_stop_stats(stats, dates=dates, split_directions=split_directions), (
         split_directions
     )
+
+
+def _timed_trips_only(feed: Any) -> Any:
+    """``feed`` with only the trips that have stop times, for gtfs-kit's statistics.
+
+    The area cut keeps every trip but only the stop times of the trips that call in
+    the area. gtfs-kit joins each date's active trips to the stop times, so on a date
+    when only trips outside the area run the join is empty, and it raised ``At least
+    one trip direction ID value must be non-NaN`` (split by direction) or failed on the
+    empty result (pooled). Without those trips such a date has no active trip, and
+    gtfs-kit skips a date with none (no rows). A trip without stop times adds nothing
+    to any stop, so no headway moves. A shallow copy: the stop times are the feed's
+    own. What is decided for the whole feed (the direction split, the date span, the
+    ``interpolated`` flag) still reads ``feed``, every trip."""
+    trips = feed.trips
+    timed = trips["trip_id"].isin(feed.stop_times["trip_id"])
+    if bool(timed.all()):
+        return feed
+    cut = copy.copy(feed)
+    cut.trips = trips[timed]
+    return cut
 
 
 def _active_trips_on(feed: Any, date: str) -> Any:
