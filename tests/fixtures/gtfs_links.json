@@ -1,0 +1,161 @@
+{
+  "$comment": "Links pasted on the settings page: what is typed, what the browser reads it as (new URL(typed).href; null when it refuses it), and whether the server's rule for a link (GtfsFetchSpec) takes that reading, and the text as typed. The page stores the browser's reading when the server takes it. Checked on both sides: tests/unit/test_gtfs_fetch.py and svelte/src/lib/api/gtfs.test.ts.",
+  "links": [
+    {
+      "typed": "https://opendata.example/parma/gtfs.zip",
+      "browser": "https://opendata.example/parma/gtfs.zip",
+      "server": true,
+      "server_as_typed": true
+    },
+    {
+      "typed": "https:/opendata.example/parma/gtfs.zip",
+      "browser": "https://opendata.example/parma/gtfs.zip",
+      "server": true,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https:opendata.example/parma/gtfs.zip",
+      "browser": "https://opendata.example/parma/gtfs.zip",
+      "server": true,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https:\\\\opendata.example\\parma\\gtfs.zip",
+      "browser": "https://opendata.example/parma/gtfs.zip",
+      "server": true,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https://@opendata.example/parma/gtfs.zip",
+      "browser": "https://opendata.example/parma/gtfs.zip",
+      "server": true,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https://:@opendata.example/parma/gtfs.zip",
+      "browser": "https://opendata.example/parma/gtfs.zip",
+      "server": true,
+      "server_as_typed": false
+    },
+    {
+      "typed": "HTTPS://OpenData.Example/parma/gtfs.zip",
+      "browser": "https://opendata.example/parma/gtfs.zip",
+      "server": true,
+      "server_as_typed": true
+    },
+    {
+      "typed": "https://opendata.example:443/gtfs.zip",
+      "browser": "https://opendata.example/gtfs.zip",
+      "server": true,
+      "server_as_typed": true
+    },
+    {
+      "typed": "https://opendata.example:/gtfs.zip",
+      "browser": "https://opendata.example/gtfs.zip",
+      "server": true,
+      "server_as_typed": true
+    },
+    {
+      "typed": "https://opendata.example/gtfs\n.zip",
+      "browser": "https://opendata.example/gtfs.zip",
+      "server": true,
+      "server_as_typed": true
+    },
+    {
+      "typed": "https://opendata.example/gtfs.zip?api_key=s3cret",
+      "browser": "https://opendata.example/gtfs.zip?api_key=s3cret",
+      "server": true,
+      "server_as_typed": true
+    },
+    {
+      "typed": "https://opendata.example/gtfs.zip#top",
+      "browser": "https://opendata.example/gtfs.zip#top",
+      "server": true,
+      "server_as_typed": true
+    },
+    {
+      "typed": "https://opendata.example/a b/gtfs.zip",
+      "browser": "https://opendata.example/a%20b/gtfs.zip",
+      "server": true,
+      "server_as_typed": true
+    },
+    {
+      "typed": "https://bücher.example/gtfs.zip",
+      "browser": "https://xn--bcher-kva.example/gtfs.zip",
+      "server": true,
+      "server_as_typed": true
+    },
+    {
+      "typed": "https://[2001:db8::1]/gtfs.zip",
+      "browser": "https://[2001:db8::1]/gtfs.zip",
+      "server": true,
+      "server_as_typed": true
+    },
+    {
+      "typed": "http://opendata.example/gtfs.zip",
+      "browser": "http://opendata.example/gtfs.zip",
+      "server": false,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https://user:secret@opendata.example/gtfs.zip",
+      "browser": "https://user:secret@opendata.example/gtfs.zip",
+      "server": false,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https://user@opendata.example/gtfs.zip",
+      "browser": "https://user@opendata.example/gtfs.zip",
+      "server": false,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https://:secret@opendata.example/gtfs.zip",
+      "browser": "https://:secret@opendata.example/gtfs.zip",
+      "server": false,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https://opendata.example:8443/gtfs.zip",
+      "browser": "https://opendata.example:8443/gtfs.zip",
+      "server": false,
+      "server_as_typed": false
+    },
+    {
+      "typed": "file:///etc/passwd",
+      "browser": "file:///etc/passwd",
+      "server": false,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https://opendata.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/gtfs.zip",
+      "browser": "https://opendata.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/gtfs.zip",
+      "server": false,
+      "server_as_typed": false
+    },
+    {
+      "typed": "opendata.example/gtfs.zip",
+      "browser": null,
+      "server": false,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https://",
+      "browser": null,
+      "server": false,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https://opendata.example:99999/gtfs.zip",
+      "browser": null,
+      "server": false,
+      "server_as_typed": false
+    },
+    {
+      "typed": "https://opendata.example:abc/gtfs.zip",
+      "browser": null,
+      "server": false,
+      "server_as_typed": false
+    }
+  ]
+}

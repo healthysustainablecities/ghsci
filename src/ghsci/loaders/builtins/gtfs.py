@@ -464,7 +464,8 @@ _FETCH_IDENTITY = frozenset(
     {"provider", "feed_id", "dataset_id", "url", "sha256", "download_url"}
 )
 """The keys of a configured ``GtfsFetchSpec`` that say which feed and copy;
-the rest (force_refetch, timeout_s) are the server's to set."""
+the rest (force_refetch, timeout_s) are the server's to set, and ``pinned_for``
+(why the copy is pinned) is the settings page's: it reads no other file."""
 
 
 class GtfsNoStopsInArea(ValueError):

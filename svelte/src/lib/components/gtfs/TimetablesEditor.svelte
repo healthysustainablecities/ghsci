@@ -6,7 +6,13 @@
 	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { gtfsCheckOptions, gtfsDaysQuery } from '#lib/api/queries.js';
-	import { linkCitation, type Candidate, type Dataset, type QuickCheck } from '#lib/api/gtfs.js';
+	import {
+		linkCitation,
+		storedLink,
+		type Candidate,
+		type Dataset,
+		type QuickCheck
+	} from '#lib/api/gtfs.js';
 	import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
 	import { createQueries } from '@tanstack/svelte-query';
 	import DayAndHours from './DayAndHours.svelte';
@@ -56,23 +62,52 @@
 		enabled: !!projectId && projectStore.syncStatus === 'synced'
 	}));
 
-	// The catalogue's current copy of each added feed, for "Use the newer copy"
-	// (the same cached checks the list makes).
-	const latest = createQueries(() => ({
-		queries: feeds.map((f) =>
-			gtfsCheckOptions(
-				projectId,
-				region,
-				f.params.fetch?.feed_id ?? '',
-				projectStore.syncStatus === 'synced' &&
-					f.params.fetch?.provider === 'mobilitydatabase' &&
-					!!f.params.fetch?.dataset_id
+	// The catalogue's current copy of each pinned catalogue feed, for "Use the
+	// newer copy" (the same cached checks the list makes): asked once per feed,
+	// however often it is listed.
+	const newerFor = $derived([
+		...new Set(
+			feeds.flatMap(({ params: { fetch } }) =>
+				fetch?.provider === 'mobilitydatabase' && fetch.dataset_id ? [fetch.feed_id] : []
 			)
 		)
+	]);
+	const latest = createQueries(() => ({
+		queries: newerFor.map((feedId) =>
+			gtfsCheckOptions(projectId, region, feedId, projectStore.syncStatus === 'synced')
+		)
 	}));
+	const latestOf = (feed: GtfsSource) =>
+		latest[newerFor.indexOf(feed.params.fetch?.feed_id ?? '')]?.data ?? null;
 
-	function write(next: GtfsSource[]): void {
+	// Each card's key. A card holds its timetable's download and check, so its key
+	// stays with the timetable: every change this page makes (an edit, the pin, a
+	// newer copy, another timetable removed) carries the keys over. A list the
+	// page did not write (a draft loaded) is keyed by what names each feed and its
+	// place among the timetables of the same feed (two copies of one feed are two
+	// timetables), never by its index alone.
+	let carried = $state.raw<{ list: GtfsSource[]; keys: string[] } | null>(null);
+	let made = 0;
+	const keys = $derived(
+		carried?.list === feeds && carried.keys.length === feeds.length ? carried.keys : keyed(feeds)
+	);
+
+	function keyed(list: readonly GtfsSource[]): string[] {
+		// A plain record: a count kept while the keys are made, never rendered.
+		const seen: Record<string, number> = {};
+		return list.map(({ params: { fetch, source_path } }) => {
+			const name = fetch ? `${fetch.provider}:${fetch.feed_id}` : `file:${source_path ?? ''}`;
+			seen[name] = (seen[name] ?? -1) + 1;
+			return `${name}#${seen[name]}`;
+		});
+	}
+
+	function write(next: GtfsSource[], nextKeys: string[] = keys): void {
 		projectStore.config.sources = { ...projectStore.config.sources, gtfs: next };
+		carried = {
+			list: projectStore.config.sources.gtfs ?? [],
+			keys: nextKeys.length === next.length ? nextKeys : keyed(next)
+		};
 	}
 
 	function inherited(): GtfsSource['params'] {
@@ -94,7 +129,7 @@
 	}
 
 	async function append(entry: GtfsSource): Promise<void> {
-		write([...feeds, entry]);
+		write([...feeds, entry], [...keys, `added-${made++}`]);
 		finding = false;
 		await tick();
 		document.getElementById(`gtfs-card-${feeds.length - 1}`)?.focus();
@@ -110,7 +145,9 @@
 				fetch: {
 					provider: 'mobilitydatabase',
 					feed_id: candidate.feed_id,
-					...(dataset ? { dataset_id: dataset } : {})
+					...(dataset ? { dataset_id: dataset } : {}),
+					// The copy of the study year stays it: no newer copy is offered.
+					...(copy ? { pinned_for: 'study_year' as const } : {})
 				}
 			},
 			metadata: {
@@ -138,17 +175,19 @@
 		});
 	}
 
-	function addLink(url: string): boolean {
-		const citation = linkCitation(url);
-		if (!citation) return false;
+	function addLink(typed: string): boolean {
+		// Stored as the browser reads it, which the draft's save takes.
+		const url = storedLink(typed);
+		if (!url) return false;
 		// A link already listed is not added twice (one feed twice stops the run's
 		// writer): its card is shown instead.
-		const listed = feeds.findIndex((f) => f.params.fetch?.url === url);
+		const listed = feeds.findIndex((f) => storedLink(f.params.fetch?.url ?? '') === url);
 		if (listed >= 0) {
 			finding = false;
 			void tick().then(() => document.getElementById(`gtfs-card-${listed}`)?.focus());
 			return true;
 		}
+		const citation = linkCitation(url);
 		const parsed = new URL(citation);
 		let name = parsed.pathname.split('/').pop() || parsed.hostname;
 		try {
@@ -195,17 +234,21 @@
 			class="bg-card text-card-foreground space-y-3 rounded-xl border p-6 shadow-sm"
 		>
 			<h2 id="gtfs-yours" class="text-base font-semibold">{m.gtfs_yours()}</h2>
-			{#each feeds as feed, i (feed.params.fetch?.feed_id ?? feed.params.source_path ?? i)}
+			{#each feeds as feed, i (keys[i])}
 				<TimetableCard
 					id={`gtfs-card-${i}`}
 					{feed}
 					{projectId}
-					latest={latest[i]?.data ?? null}
+					latest={latestOf(feed)}
 					ownDays={days.data?.pick?.per_feed?.[i] ?? null}
 					analysed={days.data?.hours.days ?? []}
 					{checkedFor}
 					onchange={(next) => write(feeds.map((f, j) => (j === i ? next : f)))}
-					onremove={() => write(feeds.filter((_, j) => j !== i))}
+					onremove={() =>
+						write(
+							feeds.filter((_, j) => j !== i),
+							keys.filter((_, j) => j !== i)
+						)}
 					onusedays={() => useOwnDays(i)}
 				/>
 			{/each}
