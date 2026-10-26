@@ -200,7 +200,17 @@ type-check:
 	$(PY) -m mypy src/ghsci src/ghsci_server
 
 install-dev:
-	pip install -e .[test]
+	@# The pins CI installs (.github/actions/install-locked): uv from the
+	@# hash-checked build requirements, then uv.lock rendered with its hashes and
+	@# both extras. A plain `pip install -e .[test]` re-resolved the tree and left
+	@# out the server extra, so `make type-check` failed locally on psycopg.
+	$(PY) -m pip install --quiet --require-hashes -r build-requirements.lock.txt
+	@mkdir -p .tmp
+	$(PY) -m uv export --locked --quiet --format requirements.txt --no-emit-project \
+		--no-dev --extra server --extra test -o .tmp/requirements-dev.lock.txt
+	$(PY) -m uv pip install --python $(PY) --quiet --require-hashes \
+		-r .tmp/requirements-dev.lock.txt
+	$(PY) -m uv pip install --python $(PY) --quiet --no-deps --no-build-isolation -e .
 
 # Access the project venv's interpreter directly (DuckDB 1.5.2+, pandas 3.0+) —
 # avoids the framework `python`/`pip` your shell resolves to by default.

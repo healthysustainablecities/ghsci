@@ -84,3 +84,29 @@ jobs:
       - name: Stop the job's Postgres
         if: always() && env.PG_BIN != ''
         run: '"$PG_BIN/pg_ctl" --pgdata "$RUNNER_TEMP/pg" --mode fast stop'
+
+  python-next:
+    # Readiness, not a gate: the unit tier on the next CPython, so the day a
+    # dependency or a deprecation breaks it is a night's report, not an upgrade
+    # project. Allowed to fail; the release interpreter stays 3.12 (.python-version).
+    # Free-threading waits on duckdb, pyrosm and psycopg shipping cp314t wheels.
+    name: Unit tier on Python 3.14 (readiness)
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    needs: e2e
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14"
+
+      - name: Install the locked dependencies (fresh venv, empty HOME)
+        uses: ./.github/actions/install-locked
+
+      - name: Unit tier
+        run: make test-unit

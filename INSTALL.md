@@ -48,7 +48,7 @@ cd ghsci
 
 python3 -m venv .venv          # the Makefile expects it at .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
-make install-dev               # = pip install -e .[test]
+make install-dev               # the hash-locked pins CI installs, both extras
 
 npm --prefix svelte ci         # ci, not install
 ```

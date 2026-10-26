@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Installs are reproducible: `make install-dev` installs the hash-locked pins CI installs, server extra included, so `make type-check` passes on a fresh clone; the container's base images are pinned by digest and refreshed by Dependabot, and `npm ci` in the image runs with install scripts off. A nightly job runs the unit tier on Python 3.14 to show when the next interpreter is ready.
 - Every page loads about 2.4 KiB less: the toast messages' styles now arrive with the toasts instead of in every page's stylesheet. Nothing looks different.
 - Analysis: the workflow bar is one bar, the same size at rest, while a run goes and when it ends, so the map under
   it no longer jumps three times every run (it was 44 px at rest, about 90 px running and 66 px finished; now 87 px
