@@ -87,23 +87,23 @@ jobs:
       - name: Certify (both relational classes)
         run: |
           exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
-          make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
+          make test-perf-certify CERT_BACKEND="$GHSCI_BENCH_BACKEND" \
             CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=local_walkability \
-            CERT_OUTPUT=reports/certification/${{ matrix.backend }}-mean.json
-          make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
+            CERT_OUTPUT="reports/certification/$GHSCI_BENCH_BACKEND-mean.json"
+          make test-perf-certify CERT_BACKEND="$GHSCI_BENCH_BACKEND" \
             CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=pop_walkability \
-            CERT_OUTPUT=reports/certification/${{ matrix.backend }}-weighted.json
+            CERT_OUTPUT="reports/certification/$GHSCI_BENCH_BACKEND-weighted.json"
 
       - name: Whole indicator pipeline correctness and reuse smoke
         run: |
           exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
           python -m pytest -q tests/perf/test_indicator_pipeline.py \
-            --benchmark-json=reports/certification/pipeline-${{ matrix.backend }}.json
+            --benchmark-json="reports/certification/pipeline-$GHSCI_BENCH_BACKEND.json"
 
       # The curated write path must stay linear on a re-run (London's grid write
       # went quadratic twice). Each matrix cell takes its own backend.
       - name: Write-path scaling contract
-        run: make test-scaling PYTEST_ARGS="-k ${{ matrix.backend }}"
+        run: make test-scaling PYTEST_ARGS="-k $GHSCI_BENCH_BACKEND"
 
       - name: Upload certification reports
         if: always()
