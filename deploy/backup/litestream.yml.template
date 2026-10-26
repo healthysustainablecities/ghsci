@@ -1,0 +1,19 @@
+# GHSCI — Litestream configuration (pinned to v0.3.13; see docs/DEPLOY.md).
+# RENDERED by deploy/backup_config.py from /etc/ghsci-backup/backup.env: edit
+# that and re-run deploy/install-backups.sh, never this file.
+#
+# Streams the two identity databases (auth.sqlite, global.sqlite — the second
+# holds the legacy upload mapping catalog, which a restore of the first is not
+# safe without) to the same store as the Postgres backups. The hourly local
+# archive (ghsci-auth-backup.timer) keeps running beside it.
+#
+# The S3 key and secret arrive as LITESTREAM_ACCESS_KEY_ID and
+# LITESTREAM_SECRET_ACCESS_KEY from systemd credentials. Replicas are encrypted
+# with age to the recipient below; only a restore needs the private identity.
+#
+# Litestream expands environment variables (a dollar sign and a name) anywhere
+# in this file, comments included. The renderer refuses any value that contains
+# a dollar sign, so the only expansion is the age identity of a restore config.
+
+dbs:
+@DATABASES@

@@ -15,10 +15,15 @@
 # and it is only safe while every migration in the candidate is purely additive:
 # migrations apply forward on startup and MigrationRunner refuses on checksum
 # mismatch, but nothing reverses them. A migration that REBUILDS OR DROPS a table
-# makes symlink rollback unsafe and needs a database restore instead — three
-# existing global migrations do exactly that, so this is a rule, not a caveat.
+# makes symlink rollback unsafe and needs a database restore instead. That is
+# now checked rather than remembered: deploy/migration_lint.py flags destructive
+# migrations (CI fails an undeclared one; deploy.sh holds a release carrying one
+# until approved), and when the candidate applies ANY migration the serving
+# release has not, pre-switch-snapshot.sh takes the database's way back after
+# the drain and before anything stops.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
 MARKER="${GHSCI_ADMISSION_MARKER:-$APP_DIR/.apply-blocked}"
 API="${GHSCI_API_URL:-http://127.0.0.1:8000}"
@@ -416,6 +421,17 @@ $(describe_workers)
   sleep 3
 done
 say "drained"
+
+# The database's way back, taken now: quiesced, and still on the serving
+# release's schema. A candidate with new migrations gets an incremental backup
+# and a named restore point when off-host backups are configured, and a loud
+# warning when they are not. A snapshot that fails stops the switch HERE, while
+# the serving release is still up — a release that cannot be undone does not
+# ship without its way back. GHSCI_PRE_SWITCH_SNAPSHOT=skip overrides (loudly).
+if [ -x "$SCRIPT_DIR/pre-switch-snapshot.sh" ]; then
+  "$SCRIPT_DIR/pre-switch-snapshot.sh" "$TARGET" "$LIVE_DIR" \
+    || die "no pre-switch snapshot, so no switch. The serving release was never stopped."
+fi
 
 # The host .env intentionally survives immutable releases, so retired values
 # copied from an old production example otherwise override new application

@@ -423,6 +423,13 @@ ignore = [
 "tests/integration/test_owner_scoped_codename_migration.py" = ["TID251"]
 "tests/integration/test_project_lease_gate.py" = ["TID251"]
 "tests/integration/test_handoff_does_not_500_inflight_reads.py" = ["TID251"]
+# The restore drill proves a RESTORED identity database is intact with SQLite's
+# own integrity_check, opened read-only. It runs as root with the host's
+# python3 and imports nothing from ghsci (so no repository port to ask), and the
+# file it checks belongs to no running deployment.
+"deploy/restore_drill.py" = ["TID251"]
+# Fabricates the identity databases the drill restores and checks.
+"tests/unit/test_restore_drill.py" = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 # Architectural rule per docs/architecture/03_STORAGE_ABSTRACTION.md:

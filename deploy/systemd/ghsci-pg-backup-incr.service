@@ -1,0 +1,29 @@
+[Unit]
+# Incremental backup, on demand only — no timer. deploy/pre-switch-snapshot.sh
+# starts it (and waits for it) when a release candidate carries Postgres
+# migrations the serving release has not applied, so the state just before
+# they run is one short restore away. Off until provisioned, like
+# ghsci-pg-backup-full.service.
+Description=GHSCI Postgres incremental backup before a release with new migrations (pgBackRest)
+After=network-online.target postgresql.service
+Wants=network-online.target
+ConditionPathExists=/etc/ghsci-backup/backup.env
+ConditionPathExists=/etc/ghsci-backup/pgbackrest.conf
+ConditionPathExists=/usr/local/lib/ghsci/with-backup-credentials
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+LoadCredential=ghsci-backup-s3-key:/etc/credstore/ghsci-backup-s3-key
+LoadCredential=ghsci-backup-s3-secret:/etc/credstore/ghsci-backup-s3-secret
+LoadCredential=ghsci-backup-cipher-pass:/etc/credstore/ghsci-backup-cipher-pass
+StateDirectory=ghsci-backup/pg
+ExecStart=/usr/local/lib/ghsci/with-backup-credentials /usr/bin/pgbackrest --config=/etc/ghsci-backup/pgbackrest.conf --stanza=ghsci --type=incr backup
+ExecStartPost=/usr/bin/touch /var/lib/ghsci-backup/pg/backup-incr.ok
+# The deploy waits on this with admission blocked, so it is bounded tighter
+# than the nightly ones; an incremental copies only what changed.
+TimeoutStartSec=2h
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true

@@ -108,6 +108,13 @@ All statements below require linked evidence in the release checklist:
 - [ ] Authentication, ownership and cross-user browser-state suites pass against
       the production artifact.
 - [ ] Encrypted off-host backups are current and an end-to-end restore meets RPO/RTO.
+      *Mechanism shipped, not yet provisioned:* pgBackRest (Postgres, WAL
+      continuously) and Litestream (identity) to an encrypted off-host store, a
+      pre-switch snapshot for releases with migrations, and the restore drill
+      (`deploy/restore_drill.py`) — [DEPLOY.md, Off-host backups](../DEPLOY.md#off-host-backups).
+      Evidence: `/var/lib/ghsci-backup/drills/latest.json` with `"status": "pass"`,
+      whose `rpo` and `rto` blocks are the measured values; `make backup-status`
+      green.
 - [ ] Alerts reach an accountable on-call contact; incident and recovery runbooks
       were exercised.
 - [ ] Capacity testing supports the declared pilot envelope with at least 30%
@@ -156,12 +163,26 @@ These are conservative starting points and are tuned only from measurements:
 | Signal | Warning | Stop/admission action |
 |---|---:|---:|
 | Managed disk used | 70% | 85% blocks new uploads/workflows |
-| Backup age | 2 h | 4 h pages operator and blocks risky maintenance |
+| Recovery point age (newest WAL proven off host) | 1 h (the RPO) | 2 h pages operator; a release with migrations does not switch while its snapshot fails |
+| Base backup age (newest full/differential) | 26 h | 50 h pages operator |
+| Identity snapshot age (local, hourly) | 2 h | 4 h pages operator |
 | Audit export lag | 5 min | 30 min pages operator |
 | Oldest runnable workflow | 10 min | 30 min pages operator |
 | API memory | 70% host RAM | 85% drains new expensive work |
 | Failed admin MFA | 5/account/15 min | durable backoff + alert on distributed pattern |
-| Restore drill age | 30 days | 45 days blocks release promotion |
+| Restore drill age | 30 days | 45 days pages operator; a failed drill pages at once |
+
+**What is implemented.** The backup and drill rows are judged every 30 s by
+`ghsci-watchdog.sh` from the stamps the backup units write after a successful
+run (thresholds shared with `deploy/backup_config.py`, a test holds them equal).
+A warning is logged to journald (`ghsci-ops`, `daemon.warning`) at most hourly,
+a page (`daemon.err`) at most every five minutes. Backups that are not
+configured at all are a warning, not silence. "Blocks release promotion" for a
+stale drill is deliberately **not** automated: it would turn a monitoring gap
+into a deploy outage. A stale drill pages, and a person decides. The "blocks
+risky maintenance" action is the pre-switch snapshot: a release with new
+migrations does not switch while its backup fails, and one with destructive
+migrations waits for `deploy.sh --approve-destructive`.
 
 Threshold enforcement must fail safe without turning a monitoring outage into a
 global data-loss operation. Emergency overrides are explicit, time-bounded and

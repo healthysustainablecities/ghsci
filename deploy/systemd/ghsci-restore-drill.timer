@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the GHSCI restore drill monthly
+
+[Timer]
+# Inside the 30-day freshness the watchdog warns at, with a day to spare.
+# Enable only after a manual drill has passed (docs/DEPLOY.md).
+OnCalendar=*-*-01 03:17:00
+RandomizedDelaySec=1h
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

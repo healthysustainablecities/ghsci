@@ -1,0 +1,40 @@
+[Unit]
+# Streams the identity databases — auth.sqlite and global.sqlite — to the
+# off-host store continuously (Litestream v0.3.13, age-encrypted replicas).
+# The hourly local archive (ghsci-auth-backup.timer) keeps running: it is the
+# verified snapshot `ghsci.auth.restore` restores from, and it does not depend
+# on the network.
+#
+# NOT the litestream.service the Litestream package ships: that one reads
+# /etc/litestream.yml as root. Leave it disabled (docs/DEPLOY.md).
+#
+# OFF until provisioned: litestream.yml is rendered by deploy/install-backups.sh
+# only when GHSCI_BACKUP_IDENTITY_STREAM=litestream and the credentials exist.
+Description=GHSCI identity replication to the off-host store (Litestream)
+After=network-online.target
+Wants=network-online.target
+# The databases live on the vdb volume; see ghsci-api.service for why an
+# unmounted /mnt/work must stop a unit rather than let it start.
+RequiresMountsFor=/mnt/work
+ConditionPathExists=/etc/ghsci-backup/litestream.yml
+ConditionPathExists=/usr/local/lib/ghsci/with-backup-credentials
+
+[Service]
+Type=simple
+# The databases' owner: Litestream keeps its shadow WAL beside each database.
+User=ghsci
+Group=ghsci
+LoadCredential=ghsci-backup-s3-key:/etc/credstore/ghsci-backup-s3-key
+LoadCredential=ghsci-backup-s3-secret:/etc/credstore/ghsci-backup-s3-secret
+ExecStart=/usr/local/lib/ghsci/with-backup-credentials /usr/bin/litestream replicate -config /etc/ghsci-backup/litestream.yml
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# Hardcoded like RequiresMountsFor: GHSCI_STORAGE__DATA_DIR. Moves with it.
+ReadWritePaths=/mnt/work/ghsci/data
+
+[Install]
+WantedBy=multi-user.target

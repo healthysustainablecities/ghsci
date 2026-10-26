@@ -6,6 +6,16 @@
 #                                    rollback; pauses the timer until resumed
 #     deploy.sh --dry-run [<sha>]    print the decision, change nothing
 #     ... [--drain-timeout N]        give in-flight work longer than 900 s
+#     ... [--approve-destructive]    ship a release that is HELD because it
+#                                    brings a destructive migration
+#
+# A release whose new migrations are destructive (deploy/migration_lint.py: a
+# drop, rename or retype the serving release still depends on) is built and
+# then HELD, not switched to: rolling back past it needs a database restore,
+# so a person decides when it ships. The state file records `<sha> held`, the
+# timer leaves it alone, and `deploy.sh --approve-destructive` (or
+# `deploy.sh <sha> --approve-destructive`) ships it. docs/DEPLOY.md, "Writing
+# migrations that roll back".
 #
 # Runs as root from ghsci-deploy.service. `production` is moved only by ci.yml's
 # promote job, only after every check passed on that commit, and only forward.
@@ -37,11 +47,12 @@ pull_deploy() {
   local branch="${GHSCI_DEPLOY_BRANCH:-production}" main="${GHSCI_MAIN_BRANCH:-main}"
   local service_user="${GHSCI_SERVICE_USER:-ghsci}"
   local marker="${GHSCI_ADMISSION_MARKER:-$APP_DIR/.apply-blocked}"
-  local dry_run=0 manual="" drain="${GHSCI_DRAIN_TIMEOUT_S:-900}"
+  local dry_run=0 manual="" drain="${GHSCI_DRAIN_TIMEOUT_S:-900}" approve=0
 
   while [ $# -gt 0 ]; do
     case "$1" in
       --dry-run) dry_run=1 ;;
+      --approve-destructive) approve=1 ;;
       --drain-timeout) drain="${2:?--drain-timeout needs seconds}"; shift ;;
       -*) echo "unknown option $1" >&2; return 2 ;;
       *) manual="$1" ;;
@@ -102,6 +113,7 @@ pull_deploy() {
     case "$recorded_phase" in
       done | failed) decision="attempted" ;;
       retrying) decision="interrupted-twice" ;;
+      held) [ "$approve" = 1 ] || decision="held" ;;
     esac
   fi
   echo "==> live ${live:-none}, target $target ($( [ -n "$manual" ] && echo manual || echo "origin/$branch")): $decision"
@@ -120,6 +132,9 @@ pull_deploy() {
       echo "FAIL: live $live and $branch $target have diverged; deploy one by hand: deploy.sh <sha>" >&2
       return 1 ;;
     attempted) echo "==> $target was already $recorded_phase; waiting for a newer commit"; return 0 ;;
+    held)
+      echo "==> $target is HELD: it brings a destructive migration. Ship it with: deploy.sh --approve-destructive"
+      return 0 ;;
     interrupted-twice)
       printf '%s failed\n' "$target" > "$state"
       echo "FAIL: deploying $target was interrupted twice; deploy it by hand to retry" >&2
@@ -183,6 +198,37 @@ pull_deploy() {
     fi
   else
     echo "==> Reusing release $id, already built from $target"
+  fi
+
+  # The candidate's own linter, extracted by root with the rest of its deploy
+  # scripts, reads the manifest release.sh wrote and the serving release's. A
+  # commit that predates the linter cannot declare anything, so it is not held.
+  local lint="$work/builder/deploy/migration_lint.py" verdict="" lint_rc=0 live_dir
+  if [ "$approve" != 1 ] && [ -f "$lint" ]; then
+    live_dir="$(readlink -f "$APP_DIR/current" 2>/dev/null || true)"
+    verdict="$(python3 "$lint" compare --candidate "$APP_DIR/releases/$id" \
+      --live "$live_dir" --fail-on-destructive)" || lint_rc=$?
+    if [ "$lint_rc" -ne 0 ]; then
+      local why
+      if [ "$lint_rc" -eq 3 ]; then
+        # The host python3 (3.10 on hpc4ai): no 3.12-only f-string quoting.
+        why="$(printf '%s' "$verdict" | python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+items = sorted(v["new_destructive"].items())
+print("; ".join("%s (%s)" % (m, ", ".join(r)) for m, r in items) or v["reason"])')"
+      else
+        why="its migrations could not be checked (migration_lint.py exited $lint_rc)"
+      fi
+      printf '%s held\n' "$target" > "$state"
+      local msg="HOLD: $target ($id) is built but NOT deployed: $why. Rolling back past a destructive migration needs a database restore. Ship it with: deploy.sh --approve-destructive${manual:+ $manual} (docs/DEPLOY.md, 'Writing migrations that roll back')"
+      echo "==> $msg" >&2
+      logger -t ghsci-deploy -p daemon.warning "$msg" 2>/dev/null || true
+      # A hold is a decision, not a failure: the timer reports success. A person
+      # who asked for this commit by hand is told it did not ship.
+      [ -z "$manual" ] || return 1
+      return 0
+    fi
   fi
 
   echo "==> Switching to $id"

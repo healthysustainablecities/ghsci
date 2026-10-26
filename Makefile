@@ -8,6 +8,7 @@
 .PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline clean-test-schemas
 .PHONY: build dev run stop mail-dev migration-checksums dump-openapi generate-api test-web-e2e check-api-port
 .PHONY: network-deployment-preflight network-recovery-drill network-deployment-gate
+.PHONY: migration-lint restore-drill restore-drill-plan backup-status
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
 # `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
@@ -61,6 +62,10 @@ help:
 	@echo "  build-previews   regenerate the checked-in template previews"
 	@echo "  clean-test-schemas  drop the schemas killed test runs left in the Postgres test database"
 	@echo "  network-deployment-gate  host capacity preflight + parent-death drill"
+	@echo "  migration-lint   every destructive migration declared (rollback safety)"
+	@echo "  restore-drill-plan  dry run of the restore drill: every step, nothing touched"
+	@echo "  restore-drill    restore the latest off-host backup into scratch (root, on the box)"
+	@echo "  backup-status    age of the newest backup of each kind, against its thresholds"
 	@echo "  install-dev      pip install -e .[test]"
 	@echo ""
 	@echo "  py               run the project venv Python (REPL, or make py ARGS='-c ...')"
@@ -79,6 +84,28 @@ network-recovery-drill:
 	$(PY) -m ghsci.tools.network_deployment_gate recovery-drill
 
 network-deployment-gate: network-deployment-preflight network-recovery-drill
+
+# Rollback safety of both migration trees (docs/DEPLOY.md, "Writing migrations
+# that roll back"). Fails on any destructive statement that neither declares
+# itself in its migration's header nor is history listed in
+# deploy/migration-lint-baseline.txt. Standard library only.
+migration-lint:
+	$(PY) deploy/migration_lint.py check
+
+# The restore drill (deploy/restore_drill.py). The plan is a dry run that
+# needs nothing but a backup.env; the drill itself restores the newest
+# off-host backup into a scratch cluster and must run as root on the box:
+#   sudo make restore-drill PY=python3
+# DRILL_ARGS passes options through (e.g. --keep-scratch, --scratch-dir DIR).
+DRILL_ARGS ?=
+restore-drill-plan:
+	$(PY) deploy/restore_drill.py plan $(DRILL_ARGS)
+
+restore-drill:
+	$(PY) deploy/restore_drill.py run $(DRILL_ARGS)
+
+backup-status:
+	$(PY) deploy/backup_config.py status
 
 # --- per-tier targets -------------------------------------------------------
 

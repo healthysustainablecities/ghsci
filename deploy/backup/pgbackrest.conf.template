@@ -1,0 +1,64 @@
+# GHSCI — pgBackRest configuration. RENDERED by deploy/backup_config.py from
+# /etc/ghsci-backup/backup.env: edit that and re-run deploy/install-backups.sh,
+# never this file.
+#
+# Secrets are not here. repo1-s3-key, repo1-s3-key-secret and repo1-cipher-pass
+# reach pgBackRest as PGBACKREST_* environment variables, exported from systemd
+# credentials by /usr/local/lib/ghsci/with-backup-credentials — for the backup
+# units and for the archive_command Postgres runs alike.
+
+[global]
+repo1-type=s3
+repo1-s3-endpoint=@S3_ENDPOINT@
+repo1-s3-bucket=@S3_BUCKET@
+repo1-s3-region=@S3_REGION@
+repo1-s3-uri-style=@S3_URI_STYLE@
+repo1-path=/@S3_PREFIX@/pgbackrest
+
+# Encrypted at rest in the repository, client side: the store never holds a
+# readable page. Without the passphrase every backup is unrecoverable, so it is
+# kept OFF the box as well (docs/DEPLOY.md, "What to provision").
+repo1-cipher-type=aes-256-cbc
+
+# Retention: a full backup every Sunday, a differential every other day.
+# Eight fulls are kept (8 weekly restore points), and fourteen differentials
+# (14 daily ones). WAL is kept back to the 14th newest full-or-differential, so
+# any moment of the last two weeks can be restored; an older weekly full keeps
+# only the WAL that makes it consistent.
+repo1-retention-full-type=count
+repo1-retention-full=8
+repo1-retention-diff=14
+repo1-retention-archive-type=diff
+repo1-retention-archive=14
+
+compress-type=zst
+compress-level=3
+process-max=@PROCESS_MAX@
+# The backup asks for an immediate checkpoint instead of waiting for the next one.
+start-fast=y
+# How long backup and check wait for a WAL segment to reach the repository.
+archive-timeout=300
+
+# Asynchronous archiving: Postgres hands a segment over and moves on, and a
+# background process uploads in parallel. archive-push-queue-max is the disk
+# guard: past it, WAL is acknowledged and dropped (with a warning in the log)
+# instead of filling pg_wal and stopping the database.
+archive-async=y
+archive-push-queue-max=@PG_ARCHIVE_QUEUE_MAX@
+spool-path=/var/spool/pgbackrest
+
+log-path=/var/log/pgbackrest
+log-level-console=info
+log-level-file=detail
+
+[ghsci]
+pg1-path=@PG_DATA@
+pg1-port=@PG_PORT@
+pg1-socket-path=/var/run/postgresql
+# What a restored cluster fetches its WAL with. pgBackRest would generate a
+# restore_command that calls pgbackrest directly, which has no S3 key under the
+# postmaster; this one goes through the same wrapper as archive_command, so a
+# restore into the production cluster replays WAL with the cluster's own
+# credentials. (The restore drill's scratch postmaster has them in its
+# environment already; the wrapper leaves those alone.)
+recovery-option=restore_command=/usr/local/lib/ghsci/with-backup-credentials --credentials-dir /run/credentials/postgresql@@PG_VERSION@-@PG_CLUSTER@.service -- /usr/bin/pgbackrest --config=/etc/ghsci-backup/pgbackrest.conf --stanza=ghsci archive-get %f "%p"

@@ -1,0 +1,30 @@
+[Unit]
+# The end-to-end restore drill (deploy/restore_drill.py): the latest off-host
+# backup into a scratch Postgres cluster on its own port and socket, the
+# identity databases from Litestream beside it, a scratch API from the serving
+# release against both, then /api/v1/ready and a sample query. Evidence —
+# recovery point and recovery time against the 1 h / 4 h objectives — goes to
+# /var/lib/ghsci-backup/drills/, which the watchdog alerts on after 30 days.
+# Production is read (pg_current_wal_lsn, pgbackrest check), never written.
+#
+# Run it by hand first (docs/DEPLOY.md, "The first restore drill"); enable the
+# monthly timer only after one has passed and the scratch volume has room.
+Description=GHSCI restore drill (latest off-host backup into a scratch cluster)
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/mnt/work
+ConditionPathExists=/etc/ghsci-backup/backup.env
+ConditionPathExists=/etc/ghsci-backup/pgbackrest.conf
+
+[Service]
+Type=oneshot
+# Root, and only to drop privileges: the restore and the scratch postmaster run
+# as postgres, the scratch API as ghsci, each started with exactly its own user.
+LoadCredential=ghsci-backup-s3-key:/etc/credstore/ghsci-backup-s3-key
+LoadCredential=ghsci-backup-s3-secret:/etc/credstore/ghsci-backup-s3-secret
+LoadCredential=ghsci-backup-cipher-pass:/etc/credstore/ghsci-backup-cipher-pass
+LoadCredential=ghsci-backup-age-identity:/etc/credstore/ghsci-backup-age-identity
+ExecStart=/usr/bin/python3 /opt/ghsci/deploy/restore_drill.py run
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=idle

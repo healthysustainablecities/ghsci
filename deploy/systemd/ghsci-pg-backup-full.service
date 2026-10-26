@@ -1,0 +1,40 @@
+[Unit]
+# Weekly full backup of the Postgres cluster to the off-host repository
+# (pgBackRest; encrypted client side). The differential timer runs the other
+# six days; WAL is archived continuously in between (archive_command).
+#
+# OFF until provisioned: every Condition below is created by
+# deploy/install-backups.sh, so on a box without credentials this unit is
+# skipped, never failed — and the watchdog says, once an hour, that off-host
+# backups are not configured. See docs/DEPLOY.md, "Off-host backups".
+Description=GHSCI Postgres full backup to the off-host repository (pgBackRest)
+After=network-online.target postgresql.service
+Wants=network-online.target
+ConditionPathExists=/etc/ghsci-backup/backup.env
+ConditionPathExists=/etc/ghsci-backup/pgbackrest.conf
+ConditionPathExists=/usr/local/lib/ghsci/with-backup-credentials
+
+[Service]
+Type=oneshot
+# pgBackRest reads the data directory, so it runs as the cluster's owner.
+User=postgres
+Group=postgres
+# Root-only files under /etc/credstore, copied by systemd into a directory only
+# this unit's user can read; the wrapper exports them as PGBACKREST_* for this
+# one process. Never in argv, an EnvironmentFile or pgbackrest.conf.
+LoadCredential=ghsci-backup-s3-key:/etc/credstore/ghsci-backup-s3-key
+LoadCredential=ghsci-backup-s3-secret:/etc/credstore/ghsci-backup-s3-secret
+LoadCredential=ghsci-backup-cipher-pass:/etc/credstore/ghsci-backup-cipher-pass
+StateDirectory=ghsci-backup/pg
+ExecStart=/usr/local/lib/ghsci/with-backup-credentials /usr/bin/pgbackrest --config=/etc/ghsci-backup/pgbackrest.conf --stanza=ghsci --type=full backup
+# Only after a successful backup (ExecStartPost does not run otherwise). The
+# watchdog alerts on this file's age: the proof is "it finished", not "it ran".
+ExecStartPost=/usr/bin/touch /var/lib/ghsci-backup/pg/backup-full.ok
+TimeoutStartSec=12h
+# Production keeps the box: a backup yields CPU and disk to it.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true

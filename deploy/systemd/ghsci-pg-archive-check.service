@@ -1,0 +1,27 @@
+[Unit]
+# Proves WAL archiving works end to end: `pgbackrest check` switches Postgres
+# to a new WAL segment and waits until that segment is in the off-host
+# repository. Its success stamp is the watchdog's recovery-point signal — the
+# newest moment known to be recoverable. Off until provisioned, like
+# ghsci-pg-backup-full.service.
+Description=GHSCI check that Postgres WAL reaches the off-host repository (pgBackRest)
+After=network-online.target postgresql.service
+Wants=network-online.target
+ConditionPathExists=/etc/ghsci-backup/backup.env
+ConditionPathExists=/etc/ghsci-backup/pgbackrest.conf
+ConditionPathExists=/usr/local/lib/ghsci/with-backup-credentials
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+LoadCredential=ghsci-backup-s3-key:/etc/credstore/ghsci-backup-s3-key
+LoadCredential=ghsci-backup-s3-secret:/etc/credstore/ghsci-backup-s3-secret
+LoadCredential=ghsci-backup-cipher-pass:/etc/credstore/ghsci-backup-cipher-pass
+StateDirectory=ghsci-backup/pg
+ExecStart=/usr/local/lib/ghsci/with-backup-credentials /usr/bin/pgbackrest --config=/etc/ghsci-backup/pgbackrest.conf --stanza=ghsci check
+ExecStartPost=/usr/bin/touch /var/lib/ghsci-backup/pg/archive-check.ok
+TimeoutStartSec=10min
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true

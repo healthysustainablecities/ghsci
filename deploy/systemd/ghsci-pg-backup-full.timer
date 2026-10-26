@@ -1,0 +1,14 @@
+[Unit]
+Description=Take the weekly GHSCI Postgres full backup (Sunday night)
+
+[Timer]
+# Sunday 01:47 (box time), the quietest hour. Fulls are kept 8 weeks
+# (repo1-retention-full=8): the eight weekly restore points.
+OnCalendar=Sun *-*-* 01:47:00
+RandomizedDelaySec=10min
+# A box that was off on Sunday night takes it when it comes back.
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
