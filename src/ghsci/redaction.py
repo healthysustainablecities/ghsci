@@ -10,8 +10,10 @@ bundles and lands in logs, and none of those readers should ever see a secret
 that a loader happened to echo. Auth bounds WHO reads; redaction bounds WHAT
 was stored to be read.
 
-Full tracebacks are deliberately out of scope here: they stay in the durable
-worker log, which is filesystem-only and never served.
+Logs take the same definition: ``observability.RedactingFilter`` runs
+:func:`redact_secrets` over every record, tracebacks included, on the app's
+handler and on uvicorn's, so what reaches journald holds no credential either
+(plan SEC-7).
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-__all__ = ["Redactor"]
+__all__ = ["Redactor", "redact_secrets"]
 
 # Keys whose VALUE is a secret regardless of what the value looks like.
 #
@@ -36,19 +38,37 @@ _SENSITIVE_KEYS = frozenset(
         "authorization",
         "cookie",
         "key",
+        "passphrase",
         "password",
+        "proxy-authorization",
         "refresh_token",
         "secret",
         "set-cookie",
         "token",
+        "x-api-key",
+        "x-auth-token",
     }
 )
 
 # Secrets named after their service: ``transitland_api_key``,
 # ``mobilitydatabase_refresh_token`` and their environment spelling
-# ``GHSCI_GTFS__TRANSITLAND_API_KEY``. Matched by suffix; a bare ``_key`` is not
-# one (``cache_key``, ``artifact_key`` stay readable).
-_SENSITIVE_SUFFIXES = ("_api_key", "_apikey", "_token", "_secret", "_password")
+# ``GHSCI_GTFS__TRANSITLAND_API_KEY``. Matched by suffix.
+_SENSITIVE_SUFFIXES = (
+    "_api_key",
+    "_apikey",
+    "_token",
+    "_tokens",
+    "_secret",
+    "_secrets",
+    "_password",
+    "_passphrase",
+)
+
+# A bare ``_key`` is a secret only when what comes before it names one:
+# ``secret_key``, ``totp_encryption_keys``, ``private_key``. Most ``*_key`` names
+# here are identifiers (``cache_key``, ``artifact_key``, ``attribute_key``,
+# ``idempotency_key``), and an incident that hid them would be no use.
+_SECRET_KEY_NAME = r"\w*(?:secret|private|signing|encryption|access|session|master|client|hmac|auth)_keys?"  # noqa: S105 - key names, not a key
 
 _PLACEHOLDER = "[redacted]"
 
@@ -57,21 +77,69 @@ _PLACEHOLDER = "[redacted]"
 # matched whole: an exact sensitive name, or any name with a sensitive suffix.
 _INLINE_SECRET = re.compile(
     r"(?i)(?<![\w-])("
-    + "|".join(sorted(_SENSITIVE_KEYS))
+    + "|".join(re.escape(key) for key in sorted(_SENSITIVE_KEYS))
     + r"|\w*(?:"
     + "|".join(_SENSITIVE_SUFFIXES)
-    + r"))(?![\w-])(\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|\S+)"
+    + r")|"
+    + _SECRET_KEY_NAME
+    + r")(?![\w-])(\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|\S+)"
 )
 
 
 def _sensitive(key: str) -> bool:
     key = key.lower()
-    return key in _SENSITIVE_KEYS or key.endswith(_SENSITIVE_SUFFIXES)
+    return (
+        key in _SENSITIVE_KEYS
+        or key.endswith(_SENSITIVE_SUFFIXES)
+        or re.fullmatch(_SECRET_KEY_NAME, key) is not None
+    )
 
 
+# An Authorization header's whole credential, scheme and all: the inline pattern
+# above would stop at "Bearer" and leave the token after it.
+_AUTH_HEADER = re.compile(
+    r"(?i)(?<![\w-])((?:proxy-)?authorization\s*[=:]\s*)"
+    r"(?:(?:bearer|basic|digest|token)\s+)?(\"[^\"]*\"|'[^']*'|[^\s'\"]+)"
+)
+# A bearer token on its own ("retrying with bearer <token>"). Twelve characters
+# at least, so prose ("the bearer of this report") is left alone.
+_BEARER = re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9\-._~+/]{12,}=*")
+# Credentials in a URL's userinfo: a DSN's password, a token used as the user.
+_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^\s/@'\"<>]+@")
 # Query strings on http(s) URLs. The Transitland API key travels in one, so a
 # URL that reaches a log or an error message leaks it verbatim.
 _URL_QUERY = re.compile(r"(?i)\b(https?://[^\s\"'<>]+?)\?[^\s\"'<>]*")
+# A query parameter that carries a credential in a path without a scheme, as
+# uvicorn's access log writes it: an OAuth callback's code, a signed URL's
+# signature. ``code`` is matched here only, never as a field name.
+_QUERY_SECRET = re.compile(
+    r"(?i)([?&](?:code|sig|signature|x-amz-signature|x-amz-credential"
+    r"|x-amz-security-token|x-goog-signature|x-goog-credential)=)[^&#\s\"'<>]*"
+)
+# Formats that announce themselves: a JWT, GitHub's and this app's tokens, an
+# AWS access key id, a PEM private key.
+_TOKEN_SHAPES = re.compile(
+    r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+    r"|\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})"
+    r"|\bghsci_pat_[A-Za-z0-9_-]{16,}"
+    r"|\bAKIA[0-9A-Z]{16}\b"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+    re.DOTALL,
+)
+
+
+def redact_secrets(value: str) -> str:
+    """Every credential shape in ``value`` replaced by ``[redacted]``; paths
+    untouched. The one definition shared by what is stored (:class:`Redactor`)
+    and what is logged (``observability.RedactingFilter``). Stable: redacting
+    redacted text changes nothing more."""
+    redacted = _TOKEN_SHAPES.sub(_PLACEHOLDER, value)
+    redacted = _AUTH_HEADER.sub(rf"\1{_PLACEHOLDER}", redacted)
+    redacted = _BEARER.sub(rf"\1{_PLACEHOLDER}", redacted)
+    redacted = _USERINFO.sub(rf"\1{_PLACEHOLDER}@", redacted)
+    redacted = _INLINE_SECRET.sub(rf"\1\2{_PLACEHOLDER}", redacted)
+    redacted = _URL_QUERY.sub(r"\1?" + _PLACEHOLDER, redacted)
+    return _QUERY_SECRET.sub(rf"\1{_PLACEHOLDER}", redacted)
 
 
 class Redactor:
@@ -89,8 +157,7 @@ class Redactor:
     def text(self, value: str) -> str:
         """Redact one string. Never raises — callers are failure paths."""
         try:
-            redacted = _INLINE_SECRET.sub(rf"\1\2{_PLACEHOLDER}", value)
-            redacted = _URL_QUERY.sub(r"\1?" + _PLACEHOLDER, redacted)
+            redacted = redact_secrets(value)
             return redacted.replace(self._data_dir + "/", "").replace(
                 self._data_dir, "<data_dir>"
             )
