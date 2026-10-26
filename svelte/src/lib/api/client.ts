@@ -41,11 +41,14 @@ export function unauthorizedRedirectUrl(
 	return loginUrl(safeNext(currentPathname, currentSearch));
 }
 
-function applyAuthPolicy(response: Response, requestUrl: string | URL): Response {
-	if (typeof window === 'undefined') return response;
+/** Apply the 401 policy to a response's status. Exported for the requests this
+ *  client does not make: MapLibre's worker fetches a GeoJSON layer or a tile from
+ *  its URL, and a refused session must send the reader to sign in from there too. */
+export function applyAuthStatus(status: number, requestUrl: string | URL): void {
+	if (typeof window === 'undefined') return;
 	const requestPathname = new URL(String(requestUrl), window.location.origin).pathname;
 	const destination = unauthorizedRedirectUrl(
-		response.status,
+		status,
 		requestPathname,
 		window.location.pathname,
 		window.location.search,
@@ -55,6 +58,10 @@ function applyAuthPolicy(response: Response, requestUrl: string | URL): Response
 		redirecting = true;
 		window.location.assign(destination);
 	}
+}
+
+function applyAuthPolicy(response: Response, requestUrl: string | URL): Response {
+	applyAuthStatus(response.status, requestUrl);
 	return response;
 }
 

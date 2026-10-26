@@ -8,6 +8,10 @@ import { GTFS_CANDIDATES, GTFS_CHECKS, GTFS_DAYS, GTFS_DOWNLOAD_READY } from './
 
 export const FIXTURE_PROJECT_ID = '00000000-0000-4000-8000-000000000001';
 
+/** The most features a layer is drawn from GeoJSON with: one more and the
+ *  manifest serves it as tiles (`GEOJSON_MAX_FEATURES`, `layer_registry.py`). */
+export const GEOJSON_MAX_FEATURES = 15_000;
+
 /** The two metrics baked into the grid tiles, so a journey can switch between
  *  them: result set id → indicator slug. */
 export const BAKED_RESULT_SETS: Record<string, string> = {
@@ -52,6 +56,8 @@ export type ArtifactScenario = {
 	/** False: the archive carries no metric (built before the results were), so
 	 *  every grid metric paints from the dynamic route. */
 	tilesBake?: boolean;
+	/** An open-space input layer of this many polygons, drawn from GeoJSON. */
+	openSpaces?: number;
 	/** The workspace's rendered reports; none by default. */
 	reports?: { status: 'absent' | 'available' | 'updating' | 'stale' | 'failed'; items: unknown[] };
 	/** How the project card states the condition: the state block's title, or for
@@ -121,6 +127,15 @@ export const ARTIFACT_SCENARIOS = {
 		hasLayers: true,
 		hasRenderableResults: true,
 		grid: 'mvt'
+	}),
+	current_open_spaces: artifactScenario(/^up to date$/i, {
+		overall: 'current',
+		mapLayers: 'current',
+		indicators: 'current',
+		results: 'current',
+		hasLayers: true,
+		hasRenderableResults: true,
+		openSpaces: GEOJSON_MAX_FEATURES
 	}),
 	settings_stale: artifactScenario(/results are out of date/i, {
 		overall: 'stale',
@@ -321,6 +336,80 @@ function gridLayer(transport: 'geojson' | 'mvt', baked: boolean) {
 	} satisfies components['schemas']['LayerManifestEntry'];
 }
 
+/** The open-space layer's manifest entry: a GeoJSON layer, as the server lists one
+ *  at or under `GEOJSON_MAX_FEATURES`. */
+function openSpaceLayer(count: number) {
+	return {
+		type_slug: 'open_space',
+		name: 'Open spaces',
+		role: 'input',
+		transport: 'geojson',
+		count,
+		render_as: 'fill',
+		color: '#22c55e',
+		z_index: 30,
+		minzoom: 0,
+		maxzoom: null,
+		native_min_zoom: null,
+		cluster: false,
+		default_visible: true,
+		scenario_aware: true,
+		choropleth_attribute: null,
+		baked_result_sets: {},
+		geojson_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/open_space/geojson?v=fixture-generation-1`,
+		tile_url_template: null,
+		pmtiles_url: null
+	} satisfies components['schemas']['LayerManifestEntry'];
+}
+
+const preparedLayers = (scenario: ArtifactScenario) =>
+	scenario.hasLayers
+		? [
+				gridLayer(scenario.grid ?? 'geojson', bakes(scenario)),
+				...(scenario.openSpaces ? [openSpaceLayer(scenario.openSpaces)] : [])
+			]
+		: [];
+
+const openSpaceBodies = new Map<number, string>();
+
+/** `GET …/layers/open_space/geojson`, as `feature_collection` shapes it: `count`
+ *  parks laid out in rows across the study area, each one a small square. Built
+ *  once per size; 15,000 of them is about 4 MB of JSON. */
+function openSpaceCollection(count: number): string {
+	let body = openSpaceBodies.get(count);
+	if (body) return body;
+	const [west, south] = STUDY_AREA.coordinates[0][0];
+	const [east, north] = STUDY_AREA.coordinates[0][2];
+	const columns = Math.ceil(Math.sqrt(count));
+	const width = (east - west) / columns;
+	const height = (north - south) / Math.ceil(count / columns);
+	const features = Array.from({ length: count }, (_, index) => {
+		const x = west + (index % columns) * width;
+		const y = south + Math.floor(index / columns) * height;
+		const id = `00000000-0000-4000-9000-${String(index).padStart(12, '0')}`;
+		return {
+			type: 'Feature',
+			id,
+			geometry: {
+				type: 'Polygon',
+				coordinates: [
+					[
+						[x, y],
+						[x + width * 0.8, y],
+						[x + width * 0.8, y + height * 0.8],
+						[x, y + height * 0.8],
+						[x, y]
+					]
+				]
+			},
+			properties: { function: 'park', pub_access: 'yes', name: `Park ${index + 1}`, _id: id }
+		};
+	});
+	body = JSON.stringify({ type: 'FeatureCollection', features, count, truncated: false });
+	openSpaceBodies.set(count, body);
+	return body;
+}
+
 /** A `Range: bytes=a-b` read of the archive, answered the way a static server
  *  answers it: 206 with the slice and its Content-Range. */
 function rangeRead(route: Route): Promise<void> {
@@ -401,6 +490,12 @@ export async function installArtifactFixture(
 		requests?.push(`${route.request().method()} ${url.pathname}${url.search}`);
 		const path = url.pathname;
 		if (path === '/api/v1/auth/me') return json(route, { detail: 'Auth disabled' }, 404);
+		// The sign-in page's provider buttons: a deployment with password sign-in only.
+		if (path === '/api/v1/auth/providers') {
+			return json(route, {
+				providers: []
+			} satisfies components['schemas']['ProvidersResponse']);
+		}
 		if (path === '/api/v1/projects') {
 			return json(route, [
 				{
@@ -469,9 +564,7 @@ export async function installArtifactFixture(
 				completed_at: '2026-01-01T12:00:00Z',
 				network_mode: 'walking'
 			});
-			const layerItems = scenario.hasLayers
-				? [gridLayer(scenario.grid ?? 'geojson', bakes(scenario))]
-				: [];
+			const layerItems = preparedLayers(scenario);
 			return json(route, {
 				schema_version: 1,
 				project_id: FIXTURE_PROJECT_ID,
@@ -542,7 +635,7 @@ export async function installArtifactFixture(
 				compute_running: scenario.indicators === 'running',
 				data_state: scenario.mapLayers,
 				last_run: null,
-				layers: scenario.hasLayers ? [gridLayer(scenario.grid ?? 'geojson', bakes(scenario))] : []
+				layers: preparedLayers(scenario)
 			});
 		}
 		if (path.endsWith('/indicators')) {
@@ -714,6 +807,20 @@ export async function installArtifactFixture(
 			return json(route, {
 				type: 'FeatureCollection',
 				features: [{ type: 'Feature', properties: {}, geometry: STUDY_AREA }]
+			});
+		}
+		if (
+			scenario.openSpaces &&
+			path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/open_space/geojson`
+		) {
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				headers: {
+					'cache-control': 'private, max-age=31536000, immutable',
+					etag: `"open-space-${scenario.openSpaces}"`
+				},
+				body: openSpaceCollection(scenario.openSpaces)
 			});
 		}
 		// The Overview's city summary: the whole-city figure, when a scenario has one.

@@ -54,7 +54,8 @@
 				fallbackGeometry={regionFallbackGeometry}
 			/>
 		{:else if layer.transport === 'geojson'}
-			<GeoJsonLayer {projectId} {layer} {version} />
+			<!-- Its URL, `geojson_url`, already names the generation. -->
+			<GeoJsonLayer {projectId} {layer} />
 		{:else if layer.transport === 'mvt'}
 			<MvtLayer {layer} {version} />
 		{/if}

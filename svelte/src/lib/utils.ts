@@ -1,10 +1,36 @@
 import { type ClassValue, clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { tv as tvLite } from 'tailwind-variants/lite';
 import { getLocale } from '#lib/paraglide/runtime.js';
 
 export function cn(...inputs: ClassValue[]) {
 	return twMerge(clsx(inputs));
 }
+
+/** One render's classes merged as the full build of tailwind-variants merges them:
+ *  nothing to merge stays as it is. */
+function merged(classes: string | undefined): string | undefined {
+	return classes ? cn(classes) || undefined : classes;
+}
+
+/** tailwind-variants' `tv`, merged through `cn`. The full build bundles a merge of
+ *  its own, which put a second copy of tailwind-merge on every page; the lite build
+ *  does not merge at all, so its classes (each slot's, for a component with slots)
+ *  go through the app's one tailwind-merge here. `ui/variants.test.ts` holds every
+ *  component to the classes the full build gives it. */
+export const tv = ((...args: Parameters<typeof tvLite>) => {
+	const component = tvLite(...args);
+	const render = (...props: Parameters<typeof component>) => {
+		const result: unknown = component(...props);
+		if (typeof result !== 'object' || result === null) return merged(result as string | undefined);
+		return Object.fromEntries(
+			Object.entries(result as Record<string, (...slot: unknown[]) => string | undefined>).map(
+				([slot, classes]) => [slot, (...slotProps: unknown[]) => merged(classes(...slotProps))]
+			)
+		);
+	};
+	return Object.assign(render, component);
+}) as typeof tvLite;
 
 const numberFormats = new Map<string, Intl.NumberFormat>();
 const collators = new Map<string, Intl.Collator>();

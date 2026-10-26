@@ -1,12 +1,12 @@
 <script lang="ts" module>
 	import type { Component } from 'svelte';
 	import type { HTMLAttributes } from 'svelte/elements';
-	import { type VariantProps, tv } from 'tailwind-variants';
-	import { cn, type WithElementRef } from '#lib/utils.js';
+	import type { VariantProps } from 'tailwind-variants/lite';
+	import { cn, tv, type WithElementRef } from '#lib/utils.js';
 
 	type InlineMessageVariant = 'info' | 'warning' | 'error' | 'success';
 
-	const inlineMessageVariants = tv({
+	export const inlineMessageVariants = tv({
 		slots: {
 			root: 'grid grid-cols-[auto_1fr] items-start gap-x-3 gap-y-2 rounded-lg border px-4 py-3 text-sm',
 			icon: 'mt-0.5 size-4 shrink-0',

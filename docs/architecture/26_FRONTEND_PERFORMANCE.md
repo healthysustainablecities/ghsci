@@ -78,24 +78,51 @@ journeys run on the production build, served the way nginx serves it.
   - the commit and the fixture.
 - `accessibility.json` is the paired automated WCAG evidence.
 
-## Initial budgets
+## Budgets
 
-The first optimization programme uses both relative and absolute gates. Relative
-gates compare merge base and candidate on the same runner. Absolute budgets
-prevent a succession of individually small regressions.
+Every route has a budget, and every budget is enforced. Relative gates compare
+merge base and candidate on the same runner; absolute budgets prevent a
+succession of individually small regressions.
 
 The canonical budgets are
-[`svelte/scripts/bundle-budgets.json`](../../svelte/scripts/bundle-budgets.json);
-the table below records where they came from. On a pull request, CI's frontend
-job profiles both the change and its merge base (`HEAD^1`) on the same runner;
-a push to `main` — the PR it merged — is judged on the absolute budgets alone,
-which keeps the base build off the merge-to-deploy path.
-`scripts/bundle-budget.mjs` fails the job in two cases:
+[`svelte/scripts/bundle-budgets.json`](../../svelte/scripts/bundle-budgets.json).
+On a pull request, CI's frontend job profiles both the change and its merge base
+(`HEAD^1`) on the same runner; a push to `main` — the PR it merged — is judged on
+the absolute budgets alone, which keeps the base build off the merge-to-deploy
+path. `scripts/bundle-budget.mjs` fails the job when:
 
 - **Relative:** a route's initial graph grows by more than `maxGrowthPercent`
   (5%) Brotli. An `approvals` entry (`route`, `maxGrowthPercent`, `reason`,
   `pr`) records reviewed growth for one route.
-- **Absolute:** an `enforced` route exceeds its `brotliBytes`.
+- **Absolute:** a route exceeds its `brotliBytes`.
+- **Unbudgeted:** the build has a route with no budget (the failure names the
+  budget to add: its size plus 5%), or the file budgets a route the build no
+  longer has.
+- **Ratchet overdue**, on a pull request only: see below.
+
+### Per-route budgets and the quarterly ratchet
+
+Since 2026-10-26 each route's budget is its own initial graph plus 5%
+(`ratchet.headroomPercent`), measured on the build that set it. Once a quarter
+(`ratchet.everyMonths`, 3, after `ratchet.last`) the budgets come down to each
+route's size then, plus 5%; a ratchet never raises one. It is one command, on a
+fresh profile:
+
+```bash
+node scripts/profile-bundle.mjs --output bundle-head.json
+node scripts/bundle-budget.mjs --head bundle-head.json --ratchet
+```
+
+which rewrites the file: every budget lowered where its route has shrunk, a new
+route added at its size plus 5%, a removed one dropped, and `ratchet.last` set to
+today. The script checks the calendar: once a quarter has passed since
+`ratchet.last`, a pull request's bundle job fails until the ratchet is committed,
+while a push to `main` only warns, so a date can never block a deploy. Raising a
+budget is a reviewed edit of the file, with the reason recorded below, as the
+Analysis raises are.
+
+The first absolute budgets, set by the phase-0 programme, were targets rather
+than gates until a surface met them, and only Analysis ever did:
 
 | Surface | Phase-0 Brotli | First absolute budget |
 |---|---:|---:|
@@ -105,12 +132,6 @@ which keeps the base build off the merge-to-deploy path.
 | Analysis without a map-capable artifact | not yet separable | 180 KiB, raised to 184 KiB, then 192 KiB, then 200 KiB |
 | Data | 165.6 KiB | 140 KiB |
 | Advanced configuration | 285.1 KiB | 170 KiB before editor activation |
-
-Absolute budgets remain targets until a surface first meets them; once met, its
-budget becomes a red gate (`enforced: true`). Today only Analysis, whose initial
-graph no longer includes the map, has met its budget. The regression gate applies throughout: no route may
-grow by more than 5% Brotli without an explicit architecture approval and
-updated evidence.
 
 Analysis's budget was raised from 180 KiB to 184 KiB on 2026-10-07. Feature work
 had grown its initial graph to 184,410 B (180.1 KiB), 90 B over, which blocked
@@ -136,6 +157,32 @@ Brotli) loaded on every route although the toaster itself is a deferred unit.
 They are now injected when the toaster loads (`dynamicCompileOptions` in
 `vite.config.ts`), and every route's initial graph is 2.2-2.4 KiB smaller
 (Analysis 197.0 KiB). The region journey checks the toaster still positions.
+
+On 2026-10-26 the shell was profiled at 184.1 KiB on Home, and two things it did
+not need left it, before the per-route budgets were set:
+
+- MapLibre's stylesheet (83 KB, 8.0 KiB Brotli) was imported by `app.css`, so
+  every page loaded it, render-blocking, map or not. It now travels in the map
+  chunk as a string (`map/maplibreStyles.ts`) and is written into the document
+  when the first map module loads; the map's activation costs 8.5 KiB more. A
+  plain CSS import would not do: SvelteKit would list it among the preloads of
+  every route that can show a map. `map-load.spec.ts` checks the sign-in page has
+  no MapLibre rule and a map still has its own.
+- tailwind-variants' full build bundles a tailwind-merge of its own, beside the
+  app's: 10.9 KiB Brotli on every page for three components. The app's `tv`
+  (`#lib/utils.js`) is the lite build merged through `cn`, and
+  `ui/variants.test.ts` holds every component, in every variant, to the classes
+  the full build gives it. tailwind-variants is now 3.5 KiB in the shell.
+  The Indicators and Open space settings keep the full build: the schema-form
+  theme imports it.
+
+Every route lost 15.7-15.9 KiB (Home 184.1 → 168.3 KiB, Analysis 197.0 → 181.1,
+sign-in 168.8 → 153.1); Indicators and Open space settings lost 8.2. Left in the
+shell, measured: Svelte 19.8 KiB, bits-ui and floating-ui 23.5 (the top bar's
+menus), SvelteKit 12.5 and its devalue 4.0, TanStack Query 9.4, tailwind-merge 7.1,
+the CSS 15.3, icons 4.4, the messages 3.3. The choropleth classifier
+(simple-statistics, 1.5 KiB) rides in through the preferences store's defaults; it
+is the next small cut.
 
 ### Activation-boundary result
 
@@ -166,6 +213,11 @@ At the 75th percentile on the supported production device/network profile:
 - INP ≤ 200 ms;
 - CLS ≤ 0.1, which every deterministic journey is also held to;
 - no metric-switch main-thread task > 50 ms;
+- while an input layer of `GEOJSON_MAX_FEATURES` (15,000) loads, no script of the
+  app's own over 50 ms, and the page never fetches or parses the layer itself;
+  every deterministic run checks it (`map-load.spec.ts`). The main thread's
+  remaining cost is MapLibre's, measured in
+  [`18_FRONTEND_ARCHITECTURE.md`](18_FRONTEND_ARCHITECTURE.md#map-and-charts);
 - an obsolete values request begins cancellation within 100 ms of a new choice;
 - ten alternating metric switches do not produce monotonically retained heap;
 - no metric transfers a whole-city value column;

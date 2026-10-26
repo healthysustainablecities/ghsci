@@ -123,6 +123,8 @@
 	}
 </script>
 
+<svelte:head><title>{m.login_page_title()}</title></svelte:head>
+
 <!-- The ordinary auth-page shape: one centred column, one card. A logged-out
 	 visitor has exactly one thing to do — sign in, or ask to. -->
 <div class="mx-auto w-full max-w-md space-y-6">

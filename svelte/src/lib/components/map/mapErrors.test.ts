@@ -34,6 +34,19 @@ test.each([
 		{ kind: 'layer', sourceId: 'mvt-grid_cell' }
 	],
 	[
+		'a layer asked for without a session',
+		{
+			error: ajax(401, 'http://localhost/api/v1/projects/p/layers/poi/geojson?v=g'),
+			sourceId: 'poi'
+		},
+		{ kind: 'unauthorized', url: 'http://localhost/api/v1/projects/p/layers/poi/geojson?v=g' }
+	],
+	[
+		'a basemap that wants a key',
+		{ error: ajax(401, `${BASEMAP}/styles/positron`) },
+		{ kind: 'basemap' }
+	],
+	[
 		'a failed PMTiles read',
 		{ error: new Error('Bad response code: 400'), sourceId: 'mvt-grid_cell' },
 		{ kind: 'layer', sourceId: 'mvt-grid_cell' }

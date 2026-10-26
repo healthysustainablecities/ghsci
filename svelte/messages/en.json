@@ -458,6 +458,7 @@
 	"legend_share_under": "<{share}",
 	"legend_show": "Show indicator layer",
 	"legend_table_label": "{label} by class",
+	"login_page_title": "GHSCI — Sign in",
 	"maintenance_check": "Check",
 	"maintenance_coverage_gaps": "Coverage gaps (advisory)",
 	"maintenance_coverage_hint": "These require a rebuild (re-apply the project) — Repair does not fix them.",

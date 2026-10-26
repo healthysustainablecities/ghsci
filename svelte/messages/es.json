@@ -431,6 +431,7 @@
 	"legend_share_under": "<{share}",
 	"legend_show": "Mostrar la capa del indicador",
 	"legend_table_label": "{label} por clase",
+	"login_page_title": "GHSCI — Iniciar sesión",
 	"maintenance_check": "Comprobar",
 	"maintenance_coverage_gaps": "Huecos de cobertura (orientativo)",
 	"maintenance_coverage_hint": "Requieren una reconstrucción (vuelve a aplicar el proyecto): Reparar no los corrige.",

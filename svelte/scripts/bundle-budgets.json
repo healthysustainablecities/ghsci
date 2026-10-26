@@ -1,11 +1,92 @@
 {
 	"maxGrowthPercent": 5,
+	"ratchet": {
+		"headroomPercent": 5,
+		"everyMonths": 3,
+		"last": "2026-10-26"
+	},
 	"routes": {
-		"/": { "brotliBytes": 128000, "enforced": false },
-		"/projects/[project_id]": { "brotliBytes": 153600, "enforced": false },
-		"/projects/[project_id]/analysis": { "brotliBytes": 204800, "enforced": true },
-		"/projects/[project_id]/data": { "brotliBytes": 143360, "enforced": false },
-		"/projects/[project_id]/settings/config": { "brotliBytes": 174080, "enforced": false }
+		"/": {
+			"brotliBytes": 180987
+		},
+		"/(auth)/accessibility": {
+			"brotliBytes": 157793
+		},
+		"/admin": {
+			"brotliBytes": 176859
+		},
+		"/admin/access-requests": {
+			"brotliBytes": 166491
+		},
+		"/admin/invitations": {
+			"brotliBytes": 172480
+		},
+		"/admin/system": {
+			"brotliBytes": 166223
+		},
+		"/admin/users/[user_id]": {
+			"brotliBytes": 174846
+		},
+		"/compare": {
+			"brotliBytes": 160410
+		},
+		"/(auth)/invite": {
+			"brotliBytes": 158527
+		},
+		"/(auth)/login": {
+			"brotliBytes": 164569
+		},
+		"/preferences": {
+			"brotliBytes": 181083
+		},
+		"/preferences/[section]": {
+			"brotliBytes": 181384
+		},
+		"/projects/[project_id]": {
+			"brotliBytes": 187269
+		},
+		"/projects/[project_id]/analysis": {
+			"brotliBytes": 194741
+		},
+		"/projects/[project_id]/data": {
+			"brotliBytes": 162276
+		},
+		"/projects/[project_id]/settings/aggregation": {
+			"brotliBytes": 179211
+		},
+		"/projects/[project_id]/settings/config": {
+			"brotliBytes": 174276
+		},
+		"/projects/[project_id]/settings/general": {
+			"brotliBytes": 188210
+		},
+		"/projects/[project_id]/settings/gtfs": {
+			"brotliBytes": 212111
+		},
+		"/projects/[project_id]/settings/indicators": {
+			"brotliBytes": 271775
+		},
+		"/projects/[project_id]/settings/maintenance": {
+			"brotliBytes": 180505
+		},
+		"/projects/[project_id]/settings/network": {
+			"brotliBytes": 181318
+		},
+		"/projects/[project_id]/settings/open-space": {
+			"brotliBytes": 273054
+		},
+		"/projects/[project_id]/settings/osm": {
+			"brotliBytes": 174704
+		},
+		"/projects/[project_id]/settings/population": {
+			"brotliBytes": 180440
+		},
+		"/projects/[project_id]/settings/region": {
+			"brotliBytes": 199217
+		},
+		"/projects/[project_id]/settings/report": {
+			"brotliBytes": 183721
+		}
 	},
 	"approvals": []
 }
