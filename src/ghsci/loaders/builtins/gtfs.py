@@ -54,7 +54,7 @@ import json
 import logging
 import re
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -254,6 +254,21 @@ class GtfsLoaderParams(BaseModel):
     with ``split_directions`` false and counted in a warning. The resolver sets it from
     ``gtfs_headway_model`` of the methodology."""
 
+    coverage_model: Literal["stop", "reported_service"] = Field(
+        default="stop", exclude_if=lambda value: value == "stop"
+    )
+    """How a stop's ``service_coverage`` (the share of the analysed days with a departure
+    in the window) is measured. ``"stop"``: in either direction, over the dates inside the
+    calendar span of the routes the filters keep, and 1.0 on a single analysed day.
+    ``"reported_service"``: in the direction whose headway the stop reports (the lowest; of
+    two as low, the better covered), over the dates inside the whole timetable's calendar
+    span (a mode whose own calendar ends midweek is not running on the days after), and not
+    measured on a single analysed day (``None``, with ``coverage_unmeasured``: one day's
+    share says nothing of the others). It also stores ``coverage_basis_days``, the number of
+    days the share is taken over. Measured for the ``gtfs_kit`` headway model; the legacy
+    counters keep their own share. The resolver sets it from ``gtfs_coverage_model`` of the
+    methodology."""
+
     extended_route_types: Literal["as_is", "base_mode"] = Field(
         default="as_is", exclude_if=lambda value: value == "as_is"
     )
@@ -323,6 +338,16 @@ class GtfsLoaderParams(BaseModel):
                 f"representative_date must be 'YYYYMMDD' (8 digits); got {value!r}"
             )
         return value
+
+    @model_validator(mode="after")
+    def _coverage_model_has_its_headway_model(self) -> GtfsLoaderParams:
+        if self.coverage_model != "stop" and self.headway_model != "gtfs_kit":
+            raise ValueError(
+                f"coverage_model {self.coverage_model!r} is measured for headway_model "
+                f"'gtfs_kit' only, not {self.headway_model!r}: the legacy counters keep "
+                "their own coverage."
+            )
+        return self
 
     @model_validator(mode="after")
     def _service_days_not_empty(self) -> GtfsLoaderParams:
@@ -532,10 +557,20 @@ class _StopRecord(BaseModel):
     split_directions: bool | None = None
     service_coverage: float | None = None
     """Fraction of the requested analysis dates on which the stop has in-window
-    service (1.0 for a single-date reduction). ``headway_min`` alone averages
+    service (1.0 for a single-date reduction; see ``coverage_model`` for how
+    ``"reported_service"`` measures it). ``headway_min`` alone averages
     over SERVED dates only, so a stop served two days in ten looked exactly as
     frequent as one served daily; methodology v1 gates frequent-service
-    predicates on this too. ``None`` on records from a pre-coverage cache."""
+    predicates on this too. ``None`` on records from a pre-coverage cache, and when
+    ``coverage_unmeasured``."""
+    coverage_basis_days: int | None = None
+    """How many analysis dates ``service_coverage`` is a share of: the requested dates
+    inside the feed's calendar span. Stored under ``coverage_model="reported_service"``
+    only, so the other models' records are as they were."""
+    coverage_unmeasured: bool = False
+    """``coverage_model="reported_service"`` on a single analysis date: the share of one
+    day says nothing of the others, so ``service_coverage`` is ``None`` and a coverage
+    gate (v1's) counts the stop as no frequent service."""
     headway_p85: float | None = None
     """85th-percentile mean headway across the served analysis dates (equals
     ``headway_min`` for a single date) — the representative-service reading the
@@ -564,6 +599,8 @@ def _stop_record_to_json(rec: _StopRecord) -> dict[str, Any]:
         "interpolated": rec.interpolated,
         "split_directions": rec.split_directions,
         "service_coverage": rec.service_coverage,
+        "coverage_basis_days": rec.coverage_basis_days,
+        "coverage_unmeasured": rec.coverage_unmeasured,
         "headway_p85": rec.headway_p85,
         "dates_outside_feed_span": rec.dates_outside_feed_span,
         "representative_date": rec.representative_date,
@@ -584,6 +621,8 @@ def _stop_record_from_json(d: dict[str, Any]) -> _StopRecord:
         interpolated=d["interpolated"],
         split_directions=d.get("split_directions"),
         service_coverage=d.get("service_coverage"),
+        coverage_basis_days=d.get("coverage_basis_days"),
+        coverage_unmeasured=bool(d.get("coverage_unmeasured", False)),
         headway_p85=d.get("headway_p85"),
         dates_outside_feed_span=int(d.get("dates_outside_feed_span", 0)),
         representative_date=d.get("representative_date"),
@@ -850,6 +889,16 @@ class GtfsLoader:
                         "headway_min": rec.headway_min,
                         "headway_p85": rec.headway_p85,
                         "service_coverage": rec.service_coverage,
+                        # Only where the coverage model stores them, so the stops of
+                        # every other project are stored as they were.
+                        **(
+                            {
+                                "coverage_basis_days": rec.coverage_basis_days,
+                                "coverage_unmeasured": rec.coverage_unmeasured,
+                            }
+                            if rec.coverage_basis_days is not None
+                            else {}
+                        ),
                         "dates_outside_feed_span": rec.dates_outside_feed_span,
                         "num_trips": rec.num_trips,
                         "route_types": rec.route_types,
@@ -971,6 +1020,12 @@ class GtfsLoader:
         if feed.stop_times is None or feed.stop_times.empty:
             return  # no trip calls in the study area: the feed serves no stop here
 
+        # The coverage of the service the headway reports (``coverage_model``) is a share
+        # of the days the TIMETABLE describes, so its span is read before the filters: a
+        # mode whose own calendar ends midweek is not running on the days after.
+        reported = params.coverage_model == "reported_service"
+        timetable_span = _feed_span(feed) if reported else None
+
         # Apply route_type / agency_id filters (``RouteFilter``, which the day pick
         # counts with too). Legacy has a mode for each of the ten standard route types
         # and no other, so under its model "no filter" means those.
@@ -1085,7 +1140,7 @@ class GtfsLoader:
         dates = analysis_dates(params)
         # A date past the feed's calendar is absence of data, not of service: it is
         # left out, so the coverage share is taken over the dates the feed describes.
-        span = _feed_span(feed)
+        span = timetable_span if reported else _feed_span(feed)
         in_span = (
             dates if span is None else [d for d in dates if span[0] <= d <= span[1]]
         )
@@ -1103,6 +1158,15 @@ class GtfsLoader:
         if not in_span:
             return
         dates = in_span
+        unmeasured = reported and len(dates) == 1
+        if unmeasured:
+            _LOG.warning(
+                "GTFS feed %s: one analysis date (%s), so no stop's service coverage is "
+                "measured, and a methodology that gates on it (v1) counts no stop as "
+                "frequent service. Measure a week (a date_range) instead.",
+                feed_path,
+                dates[0],
+            )
         if params.headway_model != "gtfs_kit":
             # Legacy always splits by direction (a missing direction_id is a direction
             # of its own; ``legacy_corrected`` takes the next stop), unless the project
@@ -1130,7 +1194,7 @@ class GtfsLoader:
                         len(stats),
                     )
         else:
-            stats, split_directions = _gtfs_kit_stats(
+            per_date, split_directions = _gtfs_kit_stats(
                 feed, feed_path, params, dates, time_start, time_end
             )
 
@@ -1146,12 +1210,28 @@ class GtfsLoader:
         # the configured window. This becomes BOTH the served_stops
         # gate AND the emitted ``num_trips`` value (the indicator-
         # relevant count, not gtfs-kit's all-day reading).
-        in_window_counts, served_days = _in_window_counts_and_days(
+        by_direction = reported and split_directions
+        in_window_counts, served_days, served_by_direction = _in_window_counts_and_days(
             feed=expanded,
             dates=dates,
             time_start=time_start,
             time_end=time_end,
+            by_direction=by_direction,
         )
+        # gtfs-kit's rows, one per stop; under ``reported_service`` its coverage is taken
+        # from the in-window days of the direction whose headway is reported (of the
+        # stop, pooled).
+        if params.headway_model == "gtfs_kit":
+            stats = reduce_stop_stats(
+                per_date,
+                dates=dates,
+                split_directions=split_directions,
+                served_days=(
+                    (served_by_direction if by_direction else served_days)
+                    if reported
+                    else None
+                ),
+            )
 
         # Build the (stop_id → route_types, agency_ids) lookup once
         # so each per-stop record carries the metadata indicators
@@ -1215,11 +1295,14 @@ class GtfsLoader:
                     stop_split = split_directions and bool(
                         stop_stats["directions_labelled"]
                     )
-            if params.headway_model == "gtfs_kit":
+            if params.headway_model == "gtfs_kit" and not reported:
                 # The share of dates with a departure IN the window (TCQSM): gtfs-kit's
                 # rows count any departure that day, so a stop served midday every
-                # day and in the window one day in five read as covered.
+                # day and in the window one day in five read as covered. (Under
+                # ``reported_service`` the reduction took the same days per direction.)
                 service_coverage = served_days.get(stop_id, 0) / len(dates)
+            if unmeasured:
+                service_coverage = None
             # num_trips is the IN-WINDOW count we computed above —
             # NOT gtfs-kit's all-day reading. Indicator-relevant
             # semantics; matches the headway window.
@@ -1237,6 +1320,8 @@ class GtfsLoader:
                 interpolated=interpolated,
                 split_directions=stop_split,
                 service_coverage=service_coverage,
+                coverage_basis_days=len(dates) if reported else None,
+                coverage_unmeasured=unmeasured,
                 headway_p85=headway_p85,
                 dates_outside_feed_span=outside_span,
                 representative_date=params.representative_date,
@@ -1251,8 +1336,9 @@ def _gtfs_kit_stats(
     time_start: str,
     time_end: str,
 ) -> tuple[Any, bool]:
-    """gtfs-kit's per-stop statistics reduced to one row per stop, and whether they were
-    split by direction."""
+    """gtfs-kit's per-stop statistics (a row per stop, direction when split, and date),
+    and whether they were split by direction. ``reduce_stop_stats`` makes them one row
+    per stop, once the in-window days it may take the coverage from are counted."""
     # Probe EVERY analysis date, not just representative_date: gtfs-kit raises for any
     # single date whose active trips all have a blank direction_id, so a verdict taken
     # on one date and applied to a 43-date range crashes the entire ingest the first
@@ -1289,9 +1375,7 @@ def _gtfs_kit_stats(
             f"({dates[0]}…{dates[-1]}): {type(exc).__name__}: {exc}"
         ) from exc
 
-    return reduce_stop_stats(stats, dates=dates, split_directions=split_directions), (
-        split_directions
-    )
+    return stats, split_directions
 
 
 def _timed_trips_only(feed: Any) -> Any:
@@ -1449,24 +1533,60 @@ def _in_window_counts_and_days(
     dates: list[str],
     time_start: str,
     time_end: str,
-) -> tuple[dict[str, int], dict[str, int]]:
+    by_direction: bool = False,
+) -> tuple[dict[str, int], dict[str, int], dict[tuple[str, int], int]]:
     """:func:`_compute_in_window_trip_counts` (the busiest date's in-window trips
     per stop) and, from the same pass, the number of ``dates`` on which each stop
-    has an in-window departure: the days its service is measured on."""
+    has an in-window departure: the days its service is measured on. With
+    ``by_direction``, those days per ``(stop_id, direction_id)`` as well (a trip with
+    no ``direction_id`` is in none, as gtfs-kit's split leaves it out); else ``{}``."""
+    import pandas as pd
+
     folded: dict[str, int] = {}
     served: dict[str, int] = {}
+    served_by_direction: dict[tuple[str, int], int] = {}
+    directions: dict[str, int] = {}
+    if by_direction and "direction_id" in feed.trips.columns:
+        labels = pd.to_numeric(feed.trips["direction_id"], errors="coerce")
+        labelled = labels.notna()
+        directions = dict(
+            zip(
+                feed.trips.loc[labelled, "trip_id"].astype(str),
+                labels[labelled].astype(int),
+                strict=True,
+            )
+        )
     for date in dates:
-        for stop_id, count in _in_window_trip_counts_on_date(
+        in_window = _in_window_stop_times_on_date(
             feed=feed, date=date, time_start=time_start, time_end=time_end
-        ).items():
+        )
+        if in_window.empty:
+            continue
+        for sid, count in in_window.groupby("stop_id").size().items():
+            stop_id = str(sid)
             if count > folded.get(stop_id, 0):
-                folded[stop_id] = count
-            if count > 0:
-                served[stop_id] = served.get(stop_id, 0) + 1
-    return folded, served
+                folded[stop_id] = int(count)
+            served[stop_id] = served.get(stop_id, 0) + 1
+        if directions:
+            pairs = pd.DataFrame(
+                {
+                    "stop_id": in_window["stop_id"].astype(str),
+                    "direction_id": in_window["trip_id"].astype(str).map(directions),
+                }
+            ).dropna()
+            for key in pairs.drop_duplicates().itertuples(index=False, name=None):
+                pair = (str(key[0]), int(key[1]))
+                served_by_direction[pair] = served_by_direction.get(pair, 0) + 1
+    return folded, served, served_by_direction
 
 
-def reduce_stop_stats(stats: Any, *, dates: list[str], split_directions: bool) -> Any:
+def reduce_stop_stats(
+    stats: Any,
+    *,
+    dates: list[str],
+    split_directions: bool,
+    served_days: Mapping[Any, int] | None = None,
+) -> Any:
     """Collapse gtfs-kit's per-date stop stats to one row per stop with
     ``mean_headway``, ``headway_p85`` and ``service_coverage``.
 
@@ -1481,6 +1601,14 @@ def reduce_stop_stats(stats: Any, *, dates: list[str], split_directions: bool) -
     dates on which the stop has any in-window row, and ``headway_p85`` the
     85th percentile of the per-date mean headways (min across directions).
     A single-date reduction has coverage 1.0 and p85 == mean.
+
+    ``served_days`` (``coverage_model="reported_service"``) is the number of ``dates``
+    on which each ``(stop_id, direction_id)`` has a departure in the window (each
+    ``stop_id`` when the directions are pooled). ``service_coverage`` is then the share
+    of the direction whose headway is reported: the lowest; of two as low, the better
+    covered; for a stop with no headway, its best covered direction. A direction
+    frequent on Mondays only, at a stop served hourly the other way every day, has a
+    coverage of 0.2, not 1.0.
     """
     import pandas as pd
 
@@ -1507,6 +1635,27 @@ def reduce_stop_stats(stats: Any, *, dates: list[str], split_directions: bool) -
         )
         per_key = stats[keys + ["mean_headway"]].copy()
         per_key["headway_p85"] = per_key["mean_headway"]
+
+    if served_days is not None:
+        keyed = (
+            zip(
+                per_key["stop_id"].astype(str),
+                per_key["direction_id"].astype(int),
+                strict=True,
+            )
+            if len(keys) > 1
+            else per_key["stop_id"].astype(str)
+        )
+        per_key["service_coverage"] = [
+            served_days.get(key, 0) / len(dates) for key in keyed
+        ]
+        reported = per_key.sort_values(
+            ["stop_id", "mean_headway", "service_coverage"],
+            ascending=[True, True, False],
+            na_position="last",
+        ).drop_duplicates("stop_id")
+        coverage = reported.set_index("stop_id")["service_coverage"]
+        per_key = per_key.drop(columns="service_coverage")
 
     if len(keys) > 1:
         per_key = per_key.groupby("stop_id", as_index=False).agg(
@@ -1549,38 +1698,34 @@ def _feed_span(feed: Any) -> tuple[str, str] | None:
     return lo, hi
 
 
-def _in_window_trip_counts_on_date(
+def _in_window_stop_times_on_date(
     *,
     feed: Any,
     date: str,
     time_start: str,
     time_end: str,
-) -> dict[str, int]:
-    """Single-date in-window trip count per stop. See the caller."""
+) -> Any:
+    """Single-date in-window stop times (one row per trip and stop). See the caller."""
     try:
         active_services = feed.get_active_services(date)
     except Exception:
         # Fallback: union calendar + calendar_dates manually (shared primitive).
         active_services = _active_services_fallback(feed, date)
     if active_services is None or len(active_services) == 0:
-        return {}
+        return feed.stop_times.iloc[0:0]
     active = {str(s) for s in active_services}
     trips_today = feed.trips[feed.trips["service_id"].astype(str).isin(active)]
     if trips_today.empty:
-        return {}
+        return feed.stop_times.iloc[0:0]
     # The active-trips + effective-time window filter (with the spec's
     # arrival/departure fallback, compared as seconds-since-midnight so GTFS >24h
     # and non-zero-padded times work) is ``in_window_stop_times``.
-    in_window = in_window_stop_times(
+    return in_window_stop_times(
         feed.stop_times,
         set(trips_today["trip_id"].astype(str)),
         start_hhmmss=time_start,
         end_hhmmss=time_end,
     )
-    if in_window.empty:
-        return {}
-    counts = in_window.groupby("stop_id").size()
-    return {str(sid): int(count) for sid, count in counts.items()}
 
 
 def _active_services_fallback(feed: Any, date: str) -> list[str]:

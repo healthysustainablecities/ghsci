@@ -685,10 +685,11 @@ def _matches_predicate(feat: Any, dest: _DestSpec, policy: Any = None) -> bool:
     Under a methodology with ``gtfs_coverage_gate`` the frequent-service
     predicates also require the stop's ``service_coverage`` (share of requested
     analysis dates with in-window service) to reach the gate — a stop served two
-    days in ten used to pass on its served-days headway alone. A stop whose
-    record predates the coverage attribute (``None``) passes on headway only
-    and is left to the loader's re-derive to fill in; the gate never invents a
-    coverage it cannot read."""
+    days in ten used to pass on its served-days headway alone. A stop measured on a
+    single day (``coverage_unmeasured``: a share of one day says nothing of the others)
+    does not reach it. A stop whose record predates the coverage attribute (``None``,
+    no ``coverage_unmeasured``) passes on headway only and is left to the loader's
+    re-derive to fill in; the gate never invents a coverage it cannot read."""
     attrs = getattr(feat, "attributes_json", {}) or {}
     if dest.predicate_kind == "all":
         return True
@@ -712,6 +713,8 @@ def _matches_predicate(feat: Any, dest: _DestSpec, policy: Any = None) -> bool:
             return False
         gate = getattr(policy, "gtfs_coverage_gate", None)
         coverage = attrs.get("service_coverage")
+        if frequent and gate is not None and attrs.get("coverage_unmeasured") is True:
+            return False
         if frequent and gate is not None and coverage is not None:
             try:
                 return float(coverage) >= float(gate)

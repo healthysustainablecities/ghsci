@@ -72,7 +72,9 @@ class MethodologyPolicy:
     """Drop geometrically-coincident junction sample points."""
     gtfs_coverage_gate: float | None
     """Minimum served-days/requested-days fraction for a stop to satisfy
-    headway predicates. ``None`` = served-dates-only mean (v0)."""
+    headway predicates. ``None`` = served-dates-only mean (v0). Under a gate, a stop
+    whose coverage was not measured (``coverage_unmeasured``: one analysed day, see
+    ``gtfs_coverage_model``) does not satisfy them."""
     entrance_first: bool
     """Open-space access via entrance hierarchy (crossings → mapped entrances
     → flagged boundary fallback) instead of flat boundary sampling."""
@@ -339,6 +341,19 @@ class MethodologyPolicy:
     Read by the resolver, which fills the GTFS loader's ``time_window`` from it when the
     first feed declares none, and by the editor, which opens its window picker on it;
     ``legacy_v4_16`` sets it to ``("07:00:00", "19:00:00")``."""
+    gtfs_coverage_model: Literal["stop", "reported_service"]
+    """How a transit stop's ``service_coverage``, the share of the analysed days with a
+    departure in the window that ``gtfs_coverage_gate`` reads, is measured. ``"stop"``: in
+    either direction, over the dates inside the calendar span of the routes the project's
+    filters keep, and 1.0 on a single analysed day. ``"reported_service"``: in the direction
+    whose headway is reported (the lowest), over the dates inside the whole timetable's
+    calendar span, and not measured on a single analysed day (``coverage_unmeasured``); the
+    number of days it is a share of is stored (``coverage_basis_days``). In Las Palmas,
+    over the bundled example's 43 weekdays, no stop's coverage moves; on one day, the 448
+    stops within 20 minutes that ``v1`` counted frequent are none.
+
+    Read by the resolver, which hands it to the GTFS loader as ``coverage_model``; ``v1``
+    sets ``"reported_service"``."""
     absent_category_score: Literal["zero", "nan"]
     """What a sample-point access score is for a category no sample point reaches.
 
@@ -505,6 +520,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         gtfs_interpolate_stop_times=False,
         gtfs_extended_route_types="as_is",
         gtfs_default_time_window=None,
+        gtfs_coverage_model="stop",
         absent_category_score="zero",
         grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
@@ -560,6 +576,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         gtfs_interpolate_stop_times=True,
         gtfs_extended_route_types="base_mode",
         gtfs_default_time_window=None,
+        gtfs_coverage_model="reported_service",
         absent_category_score="zero",
         grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
@@ -610,6 +627,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         gtfs_interpolate_stop_times=False,
         gtfs_extended_route_types="as_is",
         gtfs_default_time_window=("07:00:00", "19:00:00"),
+        gtfs_coverage_model="stop",
         absent_category_score="nan",
         grid_access_from_sample_points=True,
         grid_cell_min_inside=0.1,

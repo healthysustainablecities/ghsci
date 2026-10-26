@@ -504,6 +504,7 @@
 	"map_tooltip_headway": "Headway",
 	"map_tooltip_headway_frequent": "Frequent (≤20 min)",
 	"map_tooltip_headway_infrequent": "Infrequent (>30 min)",
+	"map_tooltip_headway_one_day": "Not counted: measured on one day",
 	"map_tooltip_headway_some_days": "Only on some of the days measured",
 	"map_tooltip_headway_within_30": "≤30 min",
 	"map_tooltip_no_data": "No data",

@@ -76,6 +76,18 @@ describe('fmt', () => {
 		expect(fmt.headwayClass(8, { service_coverage: 0.5 })).toBe('Frequent (≤20 min)');
 		expect(fmt.headwayClass(45, { service_coverage: 0.1 }, 0.8)).toBe('Infrequent (>30 min)');
 	});
+
+	// One day measured: v1 stores no coverage (`coverage_unmeasured`), and its
+	// frequent-service indicators count the stop as not frequent.
+	it('under a coverage gate, a headway measured on one day is not called frequent', () => {
+		const oneDay = 'Not counted: measured on one day';
+		const unmeasured = { service_coverage: null, coverage_unmeasured: true };
+		expect(fmt.headwayClass(8, unmeasured, 0.8)).toBe(oneDay);
+		expect(fmt.headwayClass(25, unmeasured, 0.8)).toBe(oneDay);
+		expect(fmt.headwayClass(45, unmeasured, 0.8)).toBe('Infrequent (>30 min)');
+		// no gate (the legacy methodologies, which never store it): the headway alone
+		expect(fmt.headwayClass(8, unmeasured)).toBe('Frequent (≤20 min)');
+	});
 });
 
 describe('fieldRow / tooltipRows', () => {

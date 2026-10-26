@@ -26,6 +26,7 @@ def test_default_is_legacy_v0_and_reproduces_the_pre_review_pipeline() -> None:
     assert policy.edge_intersection_truncation is False
     assert policy.dedup_junctions is False
     assert policy.gtfs_coverage_gate is None
+    assert policy.gtfs_coverage_model == "stop"
     assert policy.entrance_first is False
     assert policy.all_origin_grid is False
 
@@ -40,6 +41,8 @@ def test_v1_switches_every_reviewed_correction_on() -> None:
     assert policy.edge_intersection_truncation is True
     assert policy.dedup_junctions is True
     assert policy.gtfs_coverage_gate == 0.8
+    # The coverage it gates on is that of the service the headway reports.
+    assert policy.gtfs_coverage_model == "reported_service"
     # Built, tested, and deliberately NOT shipped: v1 keeps the published
     # open-space model. See docs/architecture/METHODOLOGY_DECISIONS.md.
     assert policy.entrance_first is False
