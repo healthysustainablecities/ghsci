@@ -14,7 +14,12 @@ services:
         # reports "docker" and run/incident rows lose the revision.
         GHSCI_CODE_VERSION: ${GHSCI_CODE_VERSION:-docker}
     ports:
-      - "${GHSCI_PORT:-8000}:8000"
+      # THIS MACHINE ONLY. There are no accounts in this install: anyone who
+      # reaches the port can change and delete every project, factory reset
+      # included. A bare "8000:8000" publishes on every interface, which puts
+      # all of that on your LAN. To share it deliberately, read INSTALL.md
+      # ("Reaching it from another machine") first.
+      - "${GHSCI_PUBLISH_ADDRESS:-127.0.0.1}:${GHSCI_PORT:-8000}:8000"
     volumes:
       # Named, not a bind mount: Docker seeds a fresh named volume with the
       # image's ownership, so the non-root container user can write to it.
@@ -23,6 +28,12 @@ services:
       # Swagger's "Try it out" issues real mutating requests and v1 ships no
       # authentication, so the docs UI is off unless you are on a workstation.
       GHSCI_SERVER__ENABLE_DOCS: "false"
+      # With sign-in off the API answers only its own machine, and inside a
+      # container every connection arrives from Docker's network, never from
+      # 127.0.0.1 — so without this it would refuse your browser too. Safe ONLY
+      # because the port above is published on loopback: the container cannot
+      # see that line, so the two travel together.
+      GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS: "true"
       # Nominatim blocks placeholder contacts. Set a real one for anything
       # beyond occasional local searching.
       # GHSCI_GEOCODING__USER_AGENT: "ghsci/0.1 (you@your-real-domain.org)"

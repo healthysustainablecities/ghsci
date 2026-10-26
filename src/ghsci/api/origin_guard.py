@@ -21,6 +21,11 @@ data — byte-identical to a legitimate poll. Every request that changes
 *user* state uses a mutating method, which this guard covers. If you are
 adding a GET route that writes, ask the §4.3 question first.
 
+Installed in every auth mode, ``disabled`` included (``api/app.py``): with no
+session cookie to ride on, a cross-site request there needs nothing at all, so
+that is the mode where this check is the whole defence against a web page
+driving the API through the local user's browser.
+
 Registered as pure ASGI middleware (not ``BaseHTTPMiddleware``) so the
 rejection path allocates nothing per request on the happy path.
 """

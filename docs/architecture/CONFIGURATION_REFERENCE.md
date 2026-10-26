@@ -567,6 +567,7 @@ section (see the mode table below).
 | Field | Type | Default | Notes |
 |---|---|---|---|
 | `mode` | `"disabled" \| "bootstrap" \| "enforced"` | `"disabled"` | Tristate, not a boolean. `disabled` = pre-auth shared behaviour; `bootstrap` = auth routes mounted, project APIs `503`, used only during the cutover window; `enforced` = owner-scoped. |
+| `allow_unauthenticated_network_access` | `bool` | `False` | Explicit opt-in for `disabled` serving other machines. Off, a request whose client address is not loopback gets `403 unauthenticated_network_access_refused`. `compose.yaml` sets it together with a loopback-only port, because inside a container every request comes from Docker's network. Ignored once auth is on. |
 | `secret_key` | `str \| None` | `None` | ≥32 bytes; required when `mode != "disabled"`. Rotating it invalidates every session. |
 | `totp_encryption_keys` | `str \| None` | `None` | Key ring for the TOTP secret AEAD: `v1:<base64>,v2:<base64>`, first entry writes, the rest decrypt. Separate from `secret_key` so the two rotate independently. |
 | `sentinel_path` | `Path` | `/opt/ghsci/.auth-enforced` | The activation marker. **Outside `data_dir`**, so it survives a factory reset and a database restore — a restored pre-activation backup can never re-expose the deployment. |
@@ -963,6 +964,7 @@ chose. See `21_MULTI_USER.md` for the design these implement.
 | Env var | Sets |
 |---|---|
 | `GHSCI_AUTH__MODE` | `auth.mode` (`disabled` \| `bootstrap` \| `enforced`) — **not** settable by hand alone: startup compares it against the activation sentinel in both directions |
+| `GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS` | `auth.allow_unauthenticated_network_access` — with `disabled`, serve other machines too (default: this machine only). Everyone who reaches it can then change and delete every project |
 | `GHSCI_AUTH__SECRET_KEY` | `auth.secret_key` — required when mode ≠ `disabled`; ≥32 bytes. Signs short-lived flow bindings, not the opaque sessions |
 | `GHSCI_AUTH__TOTP_ENCRYPTION_KEYS` | `auth.totp_encryption_keys` — the AEAD key ring, `v1:<b64-32>,v2:…`; the FIRST entry encrypts, the rest only decrypt, which makes rotation a deploy rather than a migration |
 | `GHSCI_AUTH__SENTINEL_PATH` | `auth.sentinel_path` — the activation marker. Deliberately outside `data_dir`, so it survives a factory reset and a restore |

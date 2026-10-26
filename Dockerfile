@@ -5,7 +5,16 @@
 # 3.12 venv and Node toolchain themselves.
 #
 #   docker build -t ghsci .
-#   docker run --rm -p 8000:8000 -v ghsci-data:/data ghsci
+#   docker run --rm -p 127.0.0.1:8000:8000 \
+#       -e GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS=true \
+#       -v ghsci-data:/data ghsci
+#
+# The two flags travel together. With sign-in off the API answers only its own
+# machine, and in a container every connection comes from Docker's network, so
+# the -e is what lets your browser in; publishing on 127.0.0.1 is what keeps
+# everyone else out. The image deliberately does not set the -e itself: then a
+# habitual `-p 8000:8000` (every interface) gets a refusal that says what to
+# do, instead of a factory reset anyone on the LAN can press. INSTALL.md.
 #
 # Deliberately minimal. Left OUT of the image and fetched later only if actually
 # needed, rather than inflating every download:
@@ -178,6 +187,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
 
 # ONE uvicorn worker, deliberately: the API is the sole writer of the global
 # database, and the drain barrier's lease count lives in this process's memory.
+# 0.0.0.0 is the container's own interface, which Docker's port forwarding
+# needs; who can reach it is decided where the port is published (see the top).
 CMD ["uvicorn", "ghsci.api:create_app_from_deployment", "--factory", \
      "--host", "0.0.0.0", "--port", "8000"]
 
