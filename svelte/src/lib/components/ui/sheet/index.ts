@@ -5,5 +5,6 @@ const Root = DialogPrimitive.Root;
 const Trigger = DialogPrimitive.Trigger;
 const Close = DialogPrimitive.Close;
 const Title = DialogPrimitive.Title;
+const Description = DialogPrimitive.Description;
 
-export { Root, Trigger, Close, Content, Title };
+export { Root, Trigger, Close, Content, Title, Description };

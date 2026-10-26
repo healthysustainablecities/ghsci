@@ -3,7 +3,9 @@
 	// hover-interactive layers, keyed by MapLibre layer id, and it highlights the
 	// feature under the pointer and shows that layer's tooltip, if it has one. A
 	// click or tap pins the card (touch has no hover); its close button, Escape, or
-	// a click on nothing inspectable closes it, and a screen reader hears it.
+	// a click on nothing inspectable closes it, and a screen reader hears it. From
+	// the keyboard, Enter on the focused map pins the card of what is at its centre,
+	// which a crosshair marks while the map has keyboard focus.
 	//
 	//   <BaseMap …>
 	//     <GeoJSONSource id="stops" data={…} promoteId="id">
@@ -32,6 +34,15 @@
 	const mapContext = getMapContext();
 	const hover = createFeatureHover(() => mapContext.map ?? undefined, { layers: () => layers });
 
+	// The map's keys, told to a screen reader when it lands on the map.
+	const hintId = $props.id();
+	$effect(() => {
+		const canvas = mapContext.map?.getCanvas();
+		if (!canvas) return;
+		canvas.setAttribute('aria-describedby', hintId);
+		return () => canvas.removeAttribute('aria-describedby');
+	});
+
 	// A hit whose layer has a tooltip is a card.
 	const card = (f: HoveredFeature | null) =>
 		f?.layer.tooltip ? { ...f, tooltip: f.layer.tooltip } : null;
@@ -59,7 +70,7 @@
 	// or dialog already handled is theirs.
 	function onkeydown(event: KeyboardEvent) {
 		if (event.key !== 'Escape' || event.defaultPrevented) return;
-		if (hover.pinned || hover.current) hover.dismiss();
+		if (hover.pinned || hover.current || hover.missed) hover.dismiss();
 	}
 </script>
 
@@ -99,7 +110,13 @@
 		/>
 	</Popup>
 {/if}
-<div class="sr-only" aria-live="polite" data-testid="map-card-live">{pinnedText}</div>
+<!-- Keyed on the reads: Enter on the same card again is said again. The count on
+	 it lets a test wait for the read it asked for. -->
+<div class="sr-only" aria-live="polite" data-testid="map-card-live" data-reads={hover.reads}>
+	{#key hover.reads}{pinnedText || (hover.missed ? m.map_read_nothing() : '')}{/key}
+</div>
+<div class="sr-only" id={hintId}>{m.map_keys_hint()}</div>
+<div class="ghsci-map-reticle" data-testid="map-reticle" aria-hidden="true"></div>
 
 <style>
 	/* The hover tooltip must not eat pointer events, or moving onto it fires the
@@ -124,5 +141,26 @@
 
 	:global(.ghsci-tooltip-popup .maplibregl-popup-tip) {
 		display: none;
+	}
+
+	/* Where Enter reads: the centre, marked only while the map has keyboard focus.
+	   A dark ring on a light one, so it shows on any basemap or class colour. */
+	.ghsci-map-reticle {
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		z-index: 1;
+		display: none;
+		width: 1.25rem;
+		height: 1.25rem;
+		border: 2px solid #000;
+		border-radius: 9999px;
+		box-shadow: 0 0 0 2px #fff;
+		transform: translate(-50%, -50%);
+		pointer-events: none;
+	}
+
+	:global(.maplibregl-map:has(.maplibregl-canvas:focus-visible)) .ghsci-map-reticle {
+		display: block;
 	}
 </style>

@@ -65,6 +65,11 @@ test('the project picker offers the new-project form', async ({ page }) => {
 	);
 });
 
+/** A values read of a fixed size: the distribution that classes the map, or the
+ *  legend's count per class. Never the per-cell values, which ride the tiles. */
+const isBoundedValueRead = (request: string) =>
+	request.includes('format=summary') || request.includes('format=classes');
+
 test('a tile-baked result fetches its summary and no dynamic tiles', async ({ page }) => {
 	const requests: string[] = [];
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);
@@ -75,7 +80,7 @@ test('a tile-baked result fetches its summary and no dynamic tiles', async ({ pa
 
 	const valueRequests = requests.filter((request) => request.includes('/indicator-results/'));
 	expect(valueRequests.length).toBeGreaterThan(0);
-	expect(valueRequests.every((request) => request.includes('format=summary'))).toBe(true);
+	expect(valueRequests.every(isBoundedValueRead)).toBe(true);
 	expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
 });
 
@@ -264,9 +269,7 @@ for (const scenario of ['current', 'current_tiles'] as const) {
 		await expect(page.getByTestId('results-legend').getByText(UNBAKED_METRIC.name)).toBeVisible();
 		const unbaked = requests.filter((request) => request.includes(UNBAKED_METRIC.resultSetId));
 		expect(
-			unbaked
-				.filter((request) => request.includes('/indicator-results/'))
-				.every((request) => request.includes('format=summary'))
+			unbaked.filter((request) => request.includes('/indicator-results/')).every(isBoundedValueRead)
 		).toBe(true);
 		await expect(page.getByTestId('map-blocked')).toHaveCount(0);
 

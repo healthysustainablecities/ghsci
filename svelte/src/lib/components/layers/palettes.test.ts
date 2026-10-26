@@ -16,6 +16,14 @@ describe('choropleth palettes', () => {
 		expect(PALETTES.some((p) => p.id === DEFAULT_PREFS.palette)).toBe(true);
 	});
 
+	it('offers no palette a colour-blind reader cannot order: Turbo is gone', () => {
+		// A rainbow's lightness rises and then falls, so a colour-blind reader cannot
+		// order its classes; every palette left rises in lightness.
+		expect(PALETTES.map((p) => p.id)).not.toContain('turbo');
+		// A saved Turbo pick still paints: with the fallback ramp.
+		expect(paletteRamp('turbo', 7)).toEqual(CHOROPLETH_RAMP);
+	});
+
 	it('paletteRamp falls back to the built-in Blues ramp for unknown/missing ids', () => {
 		expect(paletteRamp('nonsense')).toEqual(CHOROPLETH_RAMP);
 		expect(paletteRamp(undefined)).toEqual(CHOROPLETH_RAMP);

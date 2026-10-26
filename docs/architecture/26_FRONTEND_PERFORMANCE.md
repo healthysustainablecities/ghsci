@@ -176,7 +176,8 @@ values ride the grid's tiles, as an attribute named by the slug: the baked archi
 when it carries the selected result set, the dynamic route's `?indicator=` otherwise
 ([ADR 0015](../adr/0015-grid-block-pyramid-and-indicator-tiles.md)). The browser
 fetches only `format=summary` (at most 101 float values, plus exact counts) to class
-them, and TanStack Query cancellation reaches it through `AbortSignal`.
+them, then `format=classes` (a count and a population per class) for the legend, and
+TanStack Query cancellation reaches both through `AbortSignal`.
 
 The map enforces the second with two tile sources, a double buffer: a switch to new
 tiles loads them into the idle source, drawn at opacity 0, and flips the two in the

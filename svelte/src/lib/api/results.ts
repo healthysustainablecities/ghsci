@@ -6,7 +6,12 @@
 import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { fetchValueSummary, type ValueSummary } from '#lib/api/valuesTransport.js';
+import {
+	fetchValueClasses,
+	fetchValueSummary,
+	type ClassCounts,
+	type ValueSummary
+} from '#lib/api/valuesTransport.js';
 
 /** One result_set's distribution. Gated on a non-null `resultSetId` so an
  *  unselected/uncomputed metric never fetches. */
@@ -27,5 +32,24 @@ export function resultSummaryQuery(
 		gcTime: 60 * 60_000,
 		queryFn: ({ signal }): Promise<ValueSummary> =>
 			fetchValueSummary(projectId(), resultSetId() as string, minimum(), signal)
+	}));
+}
+
+/** The legend's cells and people per class, for the breaks the map is classed
+ *  with. Gated on a result set: a degenerate scale still has its one class. */
+export function resultClassesQuery(
+	projectId: () => string,
+	resultSetId: () => string | null,
+	breaks: () => readonly number[],
+	minimum: () => number | null
+) {
+	return createQuery(() => ({
+		queryKey: queryKeys.resultClasses(projectId(), resultSetId(), breaks(), minimum()),
+		enabled: browser && !!projectId() && !!resultSetId(),
+		// The summary's freshness: the same rows through the same reporting region.
+		staleTime: 30_000,
+		gcTime: 60 * 60_000,
+		queryFn: ({ signal }): Promise<ClassCounts> =>
+			fetchValueClasses(projectId(), resultSetId() as string, breaks(), minimum(), signal)
 	}));
 }

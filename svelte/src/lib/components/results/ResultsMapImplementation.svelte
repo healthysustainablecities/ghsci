@@ -33,6 +33,7 @@
 	import { creditHtml, projectAttributionQuery } from '#lib/api/attribution.js';
 	import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 	import type { TooltipDescriptor } from '#lib/components/map/tooltip.js';
+	import { viewRows, type ViewSnapshot } from './viewRows';
 
 	let {
 		projectId,
@@ -53,7 +54,8 @@
 		visible = true,
 		manifestLayers = [],
 		manifestVersion = null,
-		coverageGate = null
+		coverageGate = null,
+		onViewReader
 
 		/** The manifest entry for the grain being painted — the zoom range and the
 		 *  native zoom. `null` before the manifest resolves. */
@@ -109,6 +111,9 @@
 		/** The built methodology's transit coverage gate: a stop's card states what the
 		 *  frequent-service indicators count. */
 		coverageGate?: number | null;
+		/** Handed, once the map is up, what reads the painted cells on screen (the
+		 *  legend's data table); handed null when it goes. */
+		onViewReader?: (read: (() => ViewSnapshot) | null) => void;
 	} = $props();
 
 	// The key the tooltip reads the hovered value from.
@@ -353,6 +358,26 @@
 		}
 		return new Map([...entries, ...manifestHoverLayers(manifestLayers, coverageGate)]);
 	});
+
+	// The data table's rows: the result cells painted on screen now, read off the
+	// map as a hover reads them. Below the native zoom they are overview areas.
+	function inView(): ViewSnapshot {
+		const painted = slots[active];
+		const areas = !!map && map.getZoom() < (grainLayer?.native_min_zoom ?? -Infinity);
+		if (!map || !visible || !frame || !painted || !map.getLayer(RESULT_FILL)) {
+			return { rows: [], areas };
+		}
+		const features = map.queryRenderedFeatures({ layers: [RESULT_FILL] });
+		return {
+			rows: viewRows(features, painted.attribute, { hideBelow: painted.hideBelow, people: !areas }),
+			areas
+		};
+	}
+	$effect(() => {
+		const handTo = onViewReader;
+		handTo?.(inView);
+		return () => handTo?.(null);
+	});
 </script>
 
 <BaseMap
@@ -365,6 +390,7 @@
 	loading={regionLoading}
 	showFitControl
 	showStyleControl
+	showNavigationControl
 >
 	<!-- Inputs first: lower in the draw order, so the indicator surface paints on
 		 top of the context it was computed from. -->

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
+from collections.abc import Mapping, Sequence
 
 PERCENTILE_SAMPLE_SIZE = 101
 
@@ -37,4 +39,28 @@ def percentile_sample(
     return out
 
 
-__all__ = ["PERCENTILE_SAMPLE_SIZE", "percentile_sample"]
+def class_totals[K](
+    values: Mapping[K, float],
+    breaks: Sequence[float],
+    weights: Mapping[K, float | None] | None = None,
+) -> tuple[list[int], list[float] | None]:
+    """Count the values in each class ``breaks`` divide them into, and sum their
+    ``weights``: ``len(breaks) + 1`` classes, low to high.
+
+    A value at a break is in the class above it, as a MapLibre ``step`` paints it,
+    so the counts are those of the colours on the map. A value with no weight adds
+    nothing to its class's sum; ``weights=None`` sums nothing.
+    """
+    cells = [0] * (len(breaks) + 1)
+    sums = None if weights is None else [0.0] * (len(breaks) + 1)
+    for key, value in values.items():
+        index = bisect_right(breaks, value)
+        cells[index] += 1
+        if sums is not None and weights is not None:
+            weight = weights.get(key)
+            if weight is not None and math.isfinite(weight):
+                sums[index] += weight
+    return cells, sums
+
+
+__all__ = ["PERCENTILE_SAMPLE_SIZE", "class_totals", "percentile_sample"]

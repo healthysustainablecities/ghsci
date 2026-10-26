@@ -28,5 +28,6 @@
 
 <output data-testid="hovered">{show(hover.current)}</output>
 <output data-testid="pinned">{show(hover.pinned)}</output>
+<output data-testid="missed">{hover.missed}</output>
 <output data-testid="updates">{updates}</output>
 <button data-testid="dismiss" onclick={hover.dismiss}>dismiss</button>

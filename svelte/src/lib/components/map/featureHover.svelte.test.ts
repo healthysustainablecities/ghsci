@@ -68,7 +68,17 @@ describe('pickTopmost', () => {
 
 describe('createFeatureHover', () => {
 	const handlers: Record<string, (e: unknown) => void> = {};
-	const canvas = { style: { cursor: '' }, clientWidth: 100, clientHeight: 100 };
+	// The canvas is the map's keyboard focus: its own listeners, apart from the map's.
+	const keys: Record<string, (e: unknown) => void> = {};
+	const canvas = {
+		style: { cursor: '' },
+		clientWidth: 100,
+		clientHeight: 100,
+		addEventListener: (ev: string, cb: (e: unknown) => void) => (keys[ev] = cb),
+		removeEventListener: () => {}
+	};
+	// Where the last hit-test looked.
+	let queried: unknown = null;
 	// What the map draws: a hit-test returns what is drawn on the layers it asks for.
 	let drawn: QueriedFeature[] = [];
 	let sources = new Set<string>();
@@ -78,8 +88,11 @@ describe('createFeatureHover', () => {
 		on: (ev: string, cb: (e: unknown) => void) => (handlers[ev] = cb),
 		off: () => {},
 		getLayer: (id: string) => ({ id }),
-		queryRenderedFeatures: (_point: unknown, { layers }: { layers: string[] }) =>
-			drawn.filter((f) => layers.includes(f.layer.id)),
+		queryRenderedFeatures: (point: unknown, { layers }: { layers: string[] }) => {
+			queried = point;
+			return drawn.filter((f) => layers.includes(f.layer.id));
+		},
+		getCenter: () => ({ lng: 5, lat: 6 }),
 		getCanvas: () => canvas,
 		getZoom: () => 14,
 		project: () => ({ x: 1, y: 1 }),
@@ -188,6 +201,34 @@ describe('createFeatureHover', () => {
 		drawn = [hit('grid_cell:fill', 'c1')];
 		click();
 		await expect.element(pinned).toHaveTextContent('none');
+	});
+
+	it('Enter on the focused map pins what is drawn at its centre, and says when nothing is', async () => {
+		const screen = await mount();
+		const pinned = screen.getByTestId('pinned');
+		const press = (key: string, extra: Partial<KeyboardEvent> = {}) =>
+			keys.keydown({ key, defaultPrevented: false, preventDefault: () => {}, ...extra });
+
+		press('Enter');
+		await expect.element(pinned).toMatchTextContent(/^region:line/);
+		expect(queried).toEqual([50, 50]);
+		await expect.element(screen.getByTestId('missed')).toHaveTextContent('false');
+
+		// Nothing to read there: the card closes, and the miss is said, not silent.
+		drawn = [hit('grid_cell:fill', 'c1')];
+		press('Enter');
+		await expect.element(pinned).toHaveTextContent('none');
+		await expect.element(screen.getByTestId('missed')).toHaveTextContent('true');
+
+		// Any other key, or one a control already handled, is not a read.
+		drawn = [hit('region:line', 'r')];
+		press('a');
+		press('Enter', { defaultPrevented: true });
+		await expect.element(pinned).toHaveTextContent('none');
+		// A click reads again, and the miss is forgotten.
+		click();
+		await expect.element(pinned).toMatchTextContent(/^region:line/);
+		await expect.element(screen.getByTestId('missed')).toHaveTextContent('false');
 	});
 
 	it('a pin no longer drawn where it was clicked closes when the map settles', async () => {

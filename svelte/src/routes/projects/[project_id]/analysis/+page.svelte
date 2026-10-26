@@ -27,6 +27,7 @@
 	import { projectPath } from '#lib/nav/paths.js';
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+	import type { ViewSnapshot } from '#lib/components/results/viewRows.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { catalogMetricsQuery } from '#lib/api/metrics.js';
 	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
@@ -80,6 +81,9 @@
 	// The map could not get the committed frame's tiles yet (the grid's block
 	// pyramid is still being built); it keeps asking.
 	let tilesUnavailable = $state(false);
+	// What reads the painted cells on screen, from the map once it is up: the
+	// legend's data table.
+	let readView = $state<(() => ViewSnapshot) | null>(null);
 	const scale = $derived(results.scale);
 	const switching = $derived(results.switching);
 	const paintedGrain = $derived(results.paintedGrain);
@@ -335,6 +339,7 @@
 						manifestLayers={layerState.activeLayers}
 						manifestVersion={prepared?.generation ?? null}
 						coverageGate={workflow.coverageGate}
+						onViewReader={(read) => (readView = read)}
 					/>
 					{#snippet failed(error, reset)}
 						<RenderFailure title={msg.boundary_map_failed()} {error} {reset} />
@@ -376,13 +381,18 @@
 						 comes back. -->
 				{#if frame}
 					{@const painted = results.paintedMetric}
+					<!-- Opaque, so its small text keeps its contrast over any map (WCAG 1.4.3). -->
 					<div
 						data-testid="results-legend"
-						class="bg-background/85 absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur transition-opacity"
+						class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md transition-opacity"
 						class:opacity-50={switching}
 					>
 						<GraduatedLegend
 							{scale}
+							classes={results.classes}
+							counting={results.classesPending}
+							{readView}
+							unit={paintedUnit}
 							label={paintedLabel}
 							about={painted && {
 								summary: painted.summary,

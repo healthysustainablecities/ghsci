@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest';
+import { legendClasses } from './legend';
+import type { ChoroplethScale } from './scale';
+
+const SCALE: ChoroplethScale = { breaks: [20, 40], colors: ['a', 'b', 'c'], min: 0, max: 100 };
+
+describe('legendClasses', () => {
+	it('is one row per class, low to high, each spanning its breaks', () => {
+		expect(legendClasses(SCALE, null)).toEqual([
+			{ color: 'a', low: 0, high: 20, cells: null, share: null },
+			{ color: 'b', low: 20, high: 40, cells: null, share: null },
+			{ color: 'c', low: 40, high: 100, cells: null, share: null }
+		]);
+	});
+
+	it('takes each class its cells and its share of the people', () => {
+		const rows = legendClasses(SCALE, {
+			breaks: [20, 40],
+			cells: [1, 0, 3],
+			population: [50, 0, 150]
+		});
+		expect(rows.map((row) => [row.cells, row.share])).toEqual([
+			[1, 0.25],
+			[0, 0],
+			[3, 0.75]
+		]);
+	});
+
+	it('has no shares without people to share', () => {
+		const counted = { breaks: [20, 40], cells: [1, 0, 3] };
+		expect(legendClasses(SCALE, { ...counted, population: null }).map((r) => r.share)).toEqual([
+			null,
+			null,
+			null
+		]);
+		expect(legendClasses(SCALE, { ...counted, population: [0, 0, 0] }).map((r) => r.share)).toEqual(
+			[null, null, null]
+		);
+		expect(legendClasses(SCALE, { ...counted, population: null })[2].cells).toBe(3);
+	});
+
+	it('ignores counts made for other breaks: they describe another classification', () => {
+		const stale = { breaks: [10, 40], cells: [1, 0, 3], population: [1, 1, 1] };
+		expect(legendClasses(SCALE, stale).every((row) => row.cells === null)).toBe(true);
+	});
+
+	it('a scale with one class is one row over its whole range', () => {
+		const single: ChoroplethScale = { breaks: [], colors: ['z'], min: 5, max: 5 };
+		expect(legendClasses(single, { breaks: [], cells: [9], population: [90] })).toEqual([
+			{ color: 'z', low: 5, high: 5, cells: 9, share: 1 }
+		]);
+	});
+});

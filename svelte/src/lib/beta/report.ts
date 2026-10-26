@@ -15,9 +15,10 @@ const REPO = 'https://github.com/healthysustainablecities/ghsci';
  *  is not an org member or outside collaborator — which is most of the beta
  *  cohort. Email needs no account, survives the app being down, and takes a
  *  screenshot as an attachment. It costs a manual re-file per report, which at
- *  this cohort size is cheaper than any form to stand up and keep.
+ *  this cohort size is cheaper than any form to stand up and keep. The
+ *  accessibility statement names it too, as its contact for a barrier.
  */
-const FEEDBACK_EMAIL = 'rossano.schifanella@unito.it';
+export const FEEDBACK_EMAIL = 'rossano.schifanella@unito.it';
 
 /** The email body asks for the same things as `beta-report.yml`, in the same
  *  order, so reports arriving by either channel are comparable and triageable

@@ -205,6 +205,29 @@ const summaryOf = (resultSetId: string, slug: string) => ({
 	percentiles: Array.from({ length: 101 }, (_, index) => index)
 });
 
+/** `?format=classes`: the cells and people in each class the legend draws, counted
+ *  from the grid's own cells the way the server counts them (a value at a break
+ *  is in the class above it, as the map's `step` paints it). */
+const classesOf = (resultSetId: string, slug: string, breaks: number[]) => {
+	const cells = breaks.map(() => 0).concat(0);
+	const population = breaks.map(() => 0).concat(0);
+	for (const cell of GRID_FIXTURE.cells) {
+		const value = cell.values[slug];
+		if (!Number.isFinite(value)) continue;
+		const index = breaks.filter((stop) => stop <= value).length;
+		cells[index] += 1;
+		population[index] += cell.population_total;
+	}
+	return {
+		result_set_id: resultSetId,
+		indicator_slug: slug,
+		grain: 'grid_cell',
+		breaks,
+		cells,
+		population
+	};
+};
+
 /** The grid archive, built by scripts/make_grid_pmtiles_fixture.py the way the
  *  server builds a baked grid, and its sidecar: the only source of the cells'
  *  ids, centres and values. The committed 2×2 grid, or one generated for the
@@ -220,6 +243,7 @@ export const GRID_FIXTURE = JSON.parse(readFileSync(join(GRID_DIR, 'grid_cell.js
 		row: number;
 		col: number;
 		center: [number, number];
+		population_total: number;
 		values: Record<string, number>;
 	}[];
 };
@@ -718,12 +742,17 @@ export async function installArtifactFixture(
 				]
 			} satisfies components['schemas']['AttributionResponse']);
 		}
-		// A grid metric's distribution. Its values ride the tiles: the archive's, or
-		// the dynamic route's below.
+		// A grid metric's distribution, and its legend's class counts. Its values ride
+		// the tiles: the archive's, or the dynamic route's below.
 		const resultSet = /\/indicator-results\/([^/]+)\/values$/.exec(path)?.[1];
 		if (resultSet && resultSet in GRID_RESULT_SETS) {
-			if (url.searchParams.get('format') !== 'summary')
-				return json(route, { detail: 'The map reads summaries only' }, 422);
+			const format = url.searchParams.get('format');
+			if (format === 'classes') {
+				const breaks = url.searchParams.getAll('breaks').map(Number);
+				return json(route, classesOf(resultSet, GRID_RESULT_SETS[resultSet], breaks));
+			}
+			if (format !== 'summary')
+				return json(route, { detail: 'The map reads summaries and class counts only' }, 422);
 			return json(route, summaryOf(resultSet, GRID_RESULT_SETS[resultSet]));
 		}
 		if (path.startsWith(`/api/v1/projects/${FIXTURE_PROJECT_ID}/tiles/grid_cell/`)) {

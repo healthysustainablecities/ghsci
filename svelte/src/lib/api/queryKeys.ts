@@ -54,6 +54,12 @@ export const queryKeys = {
 
 	resultSummary: (projectId: string, resultSetId: string | null, minimum: number | null) =>
 		['result-summary', projectId, resultSetId, minimum] as const,
+	resultClasses: (
+		projectId: string,
+		resultSetId: string | null,
+		breaks: readonly number[],
+		minimum: number | null
+	) => ['result-classes', projectId, resultSetId, [...breaks], minimum] as const,
 
 	projectIndicators: (projectId: string) => ['project-indicators', projectId] as const,
 	projectIndicatorsAll: () => ['project-indicators'] as const,

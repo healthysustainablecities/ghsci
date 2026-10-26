@@ -5127,7 +5127,7 @@
           "indicator-results"
         ],
         "summary": "Get Indicator Result Values",
-        "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.\n\n``format=summary`` returns a bounded 101-quantile distribution for a metric\nalready carried by vector tiles. ``minimum`` applies the same inclusive\ndisplay floor before summarising; it is rejected for the other formats.\n\n``format=json`` pages like every list (``limit``, ``page_token``, ``Link``),\nin feature-id order. The page is cut after the reporting-scope filter, so\nthe whole set is read for each page; what the cap bounds is the answer.\n``limit`` and ``page_token`` are rejected for ``format=summary``, which has\none bounded answer.",
+        "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.\n\n``format=summary`` returns a bounded 101-quantile distribution for a metric\nalready carried by vector tiles. ``format=classes`` counts the same values\ninto the classes ``breaks`` divide them into (repeat the parameter, low to\nhigh; none is one class), with each class's people: the map's legend, which\nthe browser classes from the summary. ``minimum`` applies the same inclusive\ndisplay floor to both; it is rejected for ``json``, and ``breaks`` for all\nbut ``classes``.\n\n``format=json`` pages like every list (``limit``, ``page_token``, ``Link``),\nin feature-id order. The page is cut after the reporting-scope filter, so\nthe whole set is read for each page; what the cap bounds is the answer.\n``limit`` and ``page_token`` are rejected for ``summary`` and ``classes``,\nwhich have one bounded answer each.",
         "operationId": "get_indicator_result_values",
         "security": [
           {
@@ -5177,7 +5177,8 @@
             "schema": {
               "enum": [
                 "json",
-                "summary"
+                "summary",
+                "classes"
               ],
               "type": "string",
               "default": "json",
@@ -5231,6 +5232,25 @@
               "title": "Page Token"
             },
             "description": "The `next_page_token` of the previous page. Leave it out for the first page."
+          },
+          {
+            "name": "breaks",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Breaks"
+            }
           }
         ],
         "responses": {
@@ -5245,6 +5265,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/IndicatorValueSummaryResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/IndicatorValueClassesResponse"
                     }
                   ],
                   "title": "Response Get Indicator Result Values"
@@ -9417,6 +9440,63 @@
           "network_mode"
         ],
         "title": "IndicatorListResponse"
+      },
+      "IndicatorValueClassesResponse": {
+        "properties": {
+          "result_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Result Set Id"
+          },
+          "indicator_slug": {
+            "type": "string",
+            "title": "Indicator Slug"
+          },
+          "grain": {
+            "type": "string",
+            "title": "Grain"
+          },
+          "breaks": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Breaks"
+          },
+          "cells": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Cells"
+          },
+          "population": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Population"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "result_set_id",
+          "indicator_slug",
+          "grain",
+          "breaks",
+          "cells",
+          "population"
+        ],
+        "title": "IndicatorValueClassesResponse",
+        "description": "The cells and people in each class of a classed map, for its legend."
       },
       "IndicatorValueSummaryResponse": {
         "properties": {

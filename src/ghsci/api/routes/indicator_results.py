@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.attribution import credit_links, published_credits
 from ghsci.api.dependencies import get_db_gate
-from ghsci.api.distributions import percentile_sample
+from ghsci.api.distributions import class_totals, percentile_sample
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.map_generation import resolve_current_map_generation
@@ -58,6 +58,13 @@ _CACHE_CONTROL = "private, max-age=0, must-revalidate"
 #: the drawing feed's feature cap rather than the record lists' 200: a result
 #: set that fitted the unpaged answer this route gave before still arrives whole.
 MAX_VALUES_PAGE = 50_000
+
+_MAX_BREAKS = 16
+"""More breaks than a legend draws: the web map classes into nine at most."""
+
+_POPULATION_ATTRIBUTE = "population_total"
+"""The people a class's share is of: each cell's whole population, as the map's
+tiles carry it, not the region-overlap weight a city figure uses."""
 
 
 def _reject_compute_intermediate(rs: Any) -> None:
@@ -215,10 +222,47 @@ class IndicatorValueSummaryResponse(BaseModel):
     percentiles: list[float]
 
 
+class IndicatorValueClassesResponse(BaseModel):
+    """The cells and people in each class of a classed map, for its legend."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    result_set_id: UUID
+    indicator_slug: str
+    grain: str
+    breaks: list[float]
+    """The breaks counted at, as asked: ``len(breaks) + 1`` classes, low to high."""
+    cells: list[int]
+    """Features in each class. A value at a break is in the class above it."""
+    population: list[float] | None
+    """``population_total`` summed over each class's features; ``None`` when the
+    grain has no population."""
+
+
+def _checked_breaks(breaks: list[float]) -> list[float]:
+    """The breaks of one classification, or 422: finite, strictly increasing and
+    few. Anything else divides no map into classes."""
+    if len(breaks) > _MAX_BREAKS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"at most {_MAX_BREAKS} breaks",
+        )
+    if not all(math.isfinite(b) for b in breaks) or any(
+        later <= earlier for earlier, later in zip(breaks, breaks[1:], strict=False)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="breaks must be finite and strictly increasing",
+        )
+    return breaks
+
+
 @router.get(
     "/{project_id}/indicator-results/{result_set_id}/values",
     status_code=status.HTTP_200_OK,
-    response_model=IndicatorValuesResponse | IndicatorValueSummaryResponse,
+    response_model=IndicatorValuesResponse
+    | IndicatorValueSummaryResponse
+    | IndicatorValueClassesResponse,
     responses=problem_responses(409, 422),
 )
 async def get_indicator_result_values(
@@ -226,7 +270,9 @@ async def get_indicator_result_values(
     result_set_id: UUID,
     request: Request,
     include_nulls: Annotated[bool, Query()] = False,
-    fmt: Annotated[Literal["json", "summary"], Query(alias="format")] = "json",
+    fmt: Annotated[
+        Literal["json", "summary", "classes"], Query(alias="format")
+    ] = "json",
     minimum: Annotated[float | None, Query()] = None,
     limit: Annotated[
         int,
@@ -237,6 +283,7 @@ async def get_indicator_result_values(
         ),
     ] = MAX_VALUES_PAGE,
     page_token: PageToken = None,
+    breaks: Annotated[list[float] | None, Query()] = None,
 ) -> Response:
     """The per-feature numeric values of one computed indicator result_set.
 
@@ -249,37 +296,52 @@ async def get_indicator_result_values(
     them so the distribution + scale see only real numbers.
 
     ``format=summary`` returns a bounded 101-quantile distribution for a metric
-    already carried by vector tiles. ``minimum`` applies the same inclusive
-    display floor before summarising; it is rejected for the other formats.
+    already carried by vector tiles. ``format=classes`` counts the same values
+    into the classes ``breaks`` divide them into (repeat the parameter, low to
+    high; none is one class), with each class's people: the map's legend, which
+    the browser classes from the summary. ``minimum`` applies the same inclusive
+    display floor to both; it is rejected for ``json``, and ``breaks`` for all
+    but ``classes``.
 
     ``format=json`` pages like every list (``limit``, ``page_token``, ``Link``),
     in feature-id order. The page is cut after the reporting-scope filter, so
     the whole set is read for each page; what the cap bounds is the answer.
-    ``limit`` and ``page_token`` are rejected for ``format=summary``, which has
-    one bounded answer.
+    ``limit`` and ``page_token`` are rejected for ``summary`` and ``classes``,
+    which have one bounded answer each.
     """
     if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
 
-    if fmt == "summary" and ("limit" in request.query_params or page_token is not None):
+    if fmt != "json" and ("limit" in request.query_params or page_token is not None):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="limit and page_token are supported only for format=json",
         )
     after = _values_cursor(page_token) if page_token is not None else None
 
-    if minimum is not None and fmt != "summary":
+    if minimum is not None and fmt == "json":
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="minimum is supported only for format=summary",
+            detail="minimum is supported only for format=summary and format=classes",
         )
     if minimum is not None and not math.isfinite(minimum):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="minimum must be finite",
         )
+    if breaks is not None and fmt != "classes":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="breaks is supported only for format=classes",
+        )
+    cuts = _checked_breaks(breaks or [])
 
-    def _read() -> tuple[IndicatorValuesResponse | IndicatorValueSummaryResponse, str]:
+    def _read() -> tuple[
+        IndicatorValuesResponse
+        | IndicatorValueSummaryResponse
+        | IndicatorValueClassesResponse,
+        str,
+    ]:
         project_backend = open_project_backend_or_404(request, project_id)
         rsid = IndicatorResultSetId(result_set_id)
         rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
@@ -289,7 +351,7 @@ async def get_indicator_result_values(
         )
         grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
 
-        if fmt == "summary":
+        if fmt != "json":
             reporting_scope = _reporting_scope_memoized(
                 request, project_id, project_backend, grain
             )
@@ -302,13 +364,30 @@ async def get_indicator_result_values(
                     if fid in reporting_scope
                 }
             )
-            finite = [
-                float(value)
-                for value in scoped.values()
+            shown = {
+                fid: float(value)
+                for fid, value in scoped.items()
                 if value is not None
                 and math.isfinite(value)
                 and (minimum is None or value >= minimum)
-            ]
+            }
+            if fmt == "classes":
+                people = project_backend.observation.list_current_values(
+                    attribute_key=_POPULATION_ATTRIBUTE, feature_type_slug=grain
+                )
+                cells, population = class_totals(shown, cuts, people or None)
+                return (
+                    IndicatorValueClassesResponse(
+                        result_set_id=result_set_id,
+                        indicator_slug=rs.indicator_slug,
+                        grain=grain,
+                        breaks=cuts,
+                        cells=cells,
+                        population=population,
+                    ),
+                    str(rs.status),
+                )
+            finite = list(shown.values())
             return (
                 IndicatorValueSummaryResponse(
                     result_set_id=result_set_id,

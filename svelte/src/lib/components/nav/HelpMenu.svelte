@@ -1,8 +1,9 @@
 <script lang="ts">
 	// Always-reachable help entry point in the top bar.
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Bug, CircleHelp, Compass, ExternalLink } from '@lucide/svelte';
+	import { Accessibility, Bug, CircleHelp, Compass, ExternalLink } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import * as m from '#lib/paraglide/messages.js';
 	import { onboardingStore } from '#lib/stores/onboarding.svelte.js';
@@ -83,6 +84,13 @@
 		>
 			<ExternalLink class="size-3.5" />
 			<span>{m.help_report_github()}</span>
+		</DropdownMenu.Item>
+		<DropdownMenu.Item
+			onSelect={() => void goto('/accessibility')}
+			class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+		>
+			<Accessibility class="size-3.5" />
+			<span>{m.a11y_title()}</span>
 		</DropdownMenu.Item>
 	</DropdownMenu.Content>
 </DropdownMenu.Root>

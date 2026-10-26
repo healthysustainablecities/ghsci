@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { ControlPosition, FitBoundsOptions, Map as MlMap } from 'maplibre-gl';
 	import { tick, type Snippet } from 'svelte';
-	import { AttributionControl, MapLibre } from 'svelte-maplibre-gl';
+	import { AttributionControl, MapLibre, NavigationControl } from 'svelte-maplibre-gl';
 	// MapLibre 6 runs its worker from a separate module; this points it at the
 	// bundled copy, so the CSP needs no blob: worker.
 	import 'svelte-maplibre-gl/vite';
@@ -38,6 +38,7 @@
 		credits = [],
 		showFitControl = false,
 		showStyleControl = false,
+		showNavigationControl = false,
 		class: className = 'h-full w-full',
 		children
 	}: {
@@ -70,6 +71,9 @@
 		credits?: string[];
 		showFitControl?: boolean;
 		showStyleControl?: boolean;
+		/** MapLibre's zoom and compass buttons, beside the credit. An interactive map
+		 *  only; its keyboard handler (arrows pan, + and − zoom) is on either way. */
+		showNavigationControl?: boolean;
 		class?: string;
 		children?: Snippet;
 	} = $props();
@@ -188,6 +192,10 @@
 		<!-- The basemap style credits the basemap; `credits` the project's data, from
 		     the server's attribution registry (the one the report prints). -->
 		<AttributionControl compact position={attributionPosition} customAttribution={credits} />
+		<!-- Added after the credit, so it stacks above it, and is tabbed to first. -->
+		{#if showNavigationControl && interactive}
+			<NavigationControl position={attributionPosition} />
+		{/if}
 		{@render children?.()}
 	</MapLibre>
 

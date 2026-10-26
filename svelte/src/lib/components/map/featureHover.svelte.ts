@@ -1,9 +1,11 @@
 // The one map-feature interaction controller. On pointer move it hit-tests the
 // interactive layers and takes the topmost hit its layer resolves (the hover); a
 // click or tap on a layer with a tooltip pins that feature until it is dismissed
-// (the pin: touch has no hover, and a pinned card can be read and left open). It
-// exposes both reactively for `MapHover`, writes their highlight (`feature-state`
-// `hover`, painted by `layers/paint.ts`), and is the only writer of the cursor.
+// (the pin: touch has no hover, and a pinned card can be read and left open).
+// Enter on the focused map is the keyboard's click, at the centre of the view:
+// the arrow keys move the map under it. It exposes all of this reactively for
+// `MapHover`, writes the highlight (`feature-state` `hover`, painted by
+// `layers/paint.ts`), and is the only writer of the cursor.
 import type { Map as MlMap, MapMouseEvent, PointLike } from 'maplibre-gl';
 
 import type { TooltipDescriptor } from './tooltip';
@@ -54,8 +56,12 @@ interface FeatureHoverOptions {
 export interface FeatureHover {
 	/** The feature under the pointer. */
 	readonly current: HoveredFeature | null;
-	/** The feature last clicked or tapped, while its card is open. */
+	/** The feature last clicked, tapped or read with Enter, while its card is open. */
 	readonly pinned: HoveredFeature | null;
+	/** Enter found nothing to read at the centre of the map, and nothing since. */
+	readonly missed: boolean;
+	/** How many times Enter has read the map: the same card read again is news. */
+	readonly reads: number;
 	/** Close the pinned card. */
 	unpin(): void;
 	/** Escape: close the pinned card and the hover card, until the pointer moves. */
@@ -99,6 +105,8 @@ export function createFeatureHover(
 	// registration it came from (a deep proxy would not).
 	let current = $state.raw<HoveredFeature | null>(null);
 	let pinned = $state.raw<HoveredFeature | null>(null);
+	let missed = $state(false);
+	let reads = $state(0);
 	// Where the pointer rests, for a hit-test with no move: none while it is off the
 	// map, the camera is moving under it, or the cards were dismissed.
 	let pointer: { point: PointLike; lngLat: [number, number] } | null = null;
@@ -162,6 +170,20 @@ export function createFeatureHover(
 		const onClick = (e: MapMouseEvent) => {
 			const picked = hitAt(e.point);
 			pinned = picked?.layer.tooltip ? { ...picked, lngLat: [e.lngLat.lng, e.lngLat.lat] } : null;
+			missed = false;
+		};
+
+		// The canvas is what holds the map's keyboard focus (MapLibre's keyboard
+		// handler pans and zooms it). A key a control already handled is theirs.
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key !== 'Enter' || e.defaultPrevented) return;
+			e.preventDefault();
+			const canvas = map.getCanvas();
+			const picked = hitAt([canvas.clientWidth / 2, canvas.clientHeight / 2]);
+			const centre = map.getCenter();
+			pinned = picked?.layer.tooltip ? { ...picked, lngLat: [centre.lng, centre.lat] } : null;
+			missed = !pinned;
+			reads += 1;
 		};
 
 		// What is drawn changed: another metric painted on the same tiles, a slot
@@ -174,6 +196,8 @@ export function createFeatureHover(
 
 		map.on('mousemove', onMove);
 		map.on('click', onClick);
+		const canvas = map.getCanvas();
+		canvas.addEventListener('keydown', onKey);
 		map.on('mouseout', clear);
 		// The camera moved under a still pointer: the feature beneath it changed, or a
 		// zoom crossed into aggregate blocks. The next move hit-tests afresh. The pin
@@ -184,6 +208,7 @@ export function createFeatureHover(
 			if (raf) cancelAnimationFrame(raf);
 			map.off('mousemove', onMove);
 			map.off('click', onClick);
+			canvas.removeEventListener('keydown', onKey);
 			map.off('mouseout', clear);
 			map.off('movestart', clear);
 			map.off('idle', onIdle);
@@ -218,11 +243,18 @@ export function createFeatureHover(
 		get pinned() {
 			return pinned;
 		},
+		get missed() {
+			return missed;
+		},
+		get reads() {
+			return reads;
+		},
 		unpin() {
 			pinned = null;
 		},
 		dismiss() {
 			pinned = null;
+			missed = false;
 			clear();
 		}
 	};

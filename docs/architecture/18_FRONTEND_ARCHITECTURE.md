@@ -276,12 +276,15 @@ Section editors come in two flavours:
 
 **Maps** (`MapLibre GL`):
 - Vector tiles come from one of two routes, and each layers-manifest entry names which (`tile_url_template` or `pmtiles_url`): the dynamic `/api/v1/projects/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt`, versioned by `?v=<generation>` and cached per generation, or a layer's baked **PMTiles** archive at `/api/v1/projects/{project_id}/tile-archives/{type_slug}.pmtiles`, which the browser range-reads through the [`pmtiles://`](https://docs.protomaps.com/pmtiles/maplibre) MapLibre protocol.
-- Indicator results paint the grid through one path: a tile attribute named by the slug, `["get", slug]`, classed by a scale the browser computes from the result set's `?format=summary` (`resultsController.svelte.ts`). The tiles are the grid's archive when its manifest entry lists exactly the selected result set under `baked_result_sets`, and otherwise the dynamic route with `?indicator=<result_set_id>`, which writes the attribute under the same name ([ADR 0015](../adr/0015-grid-block-pyramid-and-indicator-tiles.md)). The browser never downloads per-feature values.
+- Indicator results paint the grid through one path: a tile attribute named by the slug, `["get", slug]`, classed by a scale the browser computes from the result set's `?format=summary` (`resultsController.svelte.ts`). The tiles are the grid's archive when its manifest entry lists exactly the selected result set under `baked_result_sets`, and otherwise the dynamic route with `?indicator=<result_set_id>`, which writes the attribute under the same name ([ADR 0015](../adr/0015-grid-block-pyramid-and-indicator-tiles.md)). The browser never downloads per-feature values: the legend's counts come from `?format=classes` with the scale's own breaks, so the server counts and never classifies.
 - A metric switch to tiles not yet on screen never paints a blank frame: the results map keeps two tile sources, loads the new tiles into the idle one at opacity 0, and flips the two in the same tick as the legend once every tile in view is in, or after 2.5 s (`ResultsMapImplementation.svelte`, `sourceSwap.ts`). A switch between two baked metrics is a paint change. A `409 grid_pyramid_unavailable` tile shows "Not on the map yet" and is asked for again, backing off to a minute.
 - The indicator picker groups the catalog's per-grain slugs into **metric families** (via `GET /api/v1/catalog/metrics`); the map paints a family's grid member.
 - The results map's attribution control credits the project's data before the basemap style's own credits: `GET /api/v1/projects/{project_id}/attribution`, the server's one attribution registry, which the report and the downloads print too (`13_REPORTS.md`), keyed by the published generation. MapLibre writes attributions as HTML, so `creditHtml` (`lib/api/attribution.ts`) escapes every word, which come from a project's settings and a public feed catalogue, and links only https addresses.
-- Hovering a feature shows the typed result row + lineage popup.
-- Scenario overlay: when a scenario is active, the map renders the scenario's resolved view (using `scenario_id` query param on tile requests, which the tile service honors via the same overlay machinery as repository reads).
+- Hovering a feature shows its layer's card: for a result cell, the metric and its value, marked as an area's average below the grid's native zoom (`MapHover.svelte`, `featureHover.svelte.ts`). A click or tap pins the card until Escape, its close button or a click on nothing; a pinned card is read out through a polite live region. There is no lineage popup.
+- The map is a Tab stop. MapLibre's keyboard handler pans (arrows) and zooms (+ and −), its `NavigationControl` adds zoom and compass buttons beside the credit, and Enter reads the feature at the centre of the view, which a crosshair marks while the map has keyboard focus: the keyboard's click, through the same hit-test and the same live region.
+- The legend (`GraduatedLegendImplementation.svelte`) is a table of the scale's classes, low to high: each range, its cells and its share of the people (`legendClasses`, from `?format=classes`), on an opaque card. On a phone it starts folded into the colour strip; folded, the table stays in the accessibility tree. Its table button lists the painted cells on screen (`MapDataView.svelte`, read with `queryRenderedFeatures`, sortable by value or people; below the native zoom, overview areas without people).
+- Palettes rise in lightness from low to high, so colour-blind readers can order the classes; Turbo was dropped for that reason.
+- Scenarios are not on the map yet. The tile routes take a `scenario_id` and serve the scenario's resolved view through the repository overlay, but no page sends one.
 
 **Charts**:
 - v1: comparison bars (baseline vs scenario), spatial-distribution figures (per `13_REPORTS.md`). The per-indicator histogram shipped in June 2026 and was removed in September 2026: two-spike access scores and quantile-sample artefacts made it misleading — see `reports/map-values-tab-removal-study-2026-09-07.md`.
@@ -399,10 +402,15 @@ seeded from the report's validated catalogue.
   nested pages do not create competing main landmarks.
 - Forms have associated `<label>` elements and inline error messages announced via `aria-live`.
 - Run progress updates announced via `aria-live="polite"` for screen readers.
-- Map and chart components: keyboard/export alternatives. The distribution
-  chart exposes its bins as a screen-reader table and its map filter as an ARIA
-  slider supporting arrows, Home/End and Escape; spatial result rows remain
-  available through the keyboard-operated export control.
+- The results map reads without a pointer or sight: Enter on the focused map
+  reads the feature at its centre into a live region, the legend is a table of
+  each class's range, cells and share of the people, and its data table lists
+  the cells on screen, sortable from its headers (see Map and charts). Whole
+  result sets download from the keyboard-operated Download tool. The basemap's
+  own labels have no text alternative.
+- The accessibility statement (`/accessibility`, public like `/login`) follows
+  the EU model statement for EN 301 549. Update its non-compliances, method and
+  date with any change that adds or fixes a barrier.
 - Reduced-motion preference honored (no animations beyond fades).
 - Every deterministic product journey runs `@axe-core/playwright`; every
   automated WCAG 2 A/AA finding fails CI. Keyboard flow, focus order and visual
