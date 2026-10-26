@@ -34,6 +34,7 @@ Add the line on the day the build ships, not later.
   example keeps its inputs and numbers, but now says that its map is the latest OpenStreetMap extract, so its numbers
   move when the map is refreshed. That description change clears its prepared data once, so it needs one run after
   this deploy; the reference run arrives unprepared and needs one run too.
+- A run's staged copies of its uploaded sources are now deleted before the run is marked finished, not just after, so anything that sees the run end finds them already gone. Before, a look at the staging folder the moment a data preparation succeeded could still find one there, which is how the uploads test failed now and then in CI. No result moves.
 - Every page loads about 2.4 KiB less: the toast messages' styles now arrive with the toasts instead of in every page's stylesheet. Nothing looks different.
 - Analysis: the workflow bar is one bar, the same size at rest, while a run goes and when it ends, so the map under
   it no longer jumps three times every run (it was 44 px at rest, about 90 px running and 66 px finished; now 87 px

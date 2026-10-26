@@ -278,7 +278,7 @@ class Orchestrator:
         # copies were leaking on the OWNER path (successful applies)
         # because cleanup only fired on replay / 409 exits. Now the
         # orchestrator owns the file's lifetime: stage handed in
-        # here, unlinked when the run reaches terminal.
+        # here, unlinked just before the run is marked terminal.
         self._cleanup_paths_on_terminal: list[Path] = list(
             cleanup_paths_on_terminal or []
         )
@@ -419,8 +419,13 @@ class Orchestrator:
         failed → emit lineage → clear cancellation) to
         :func:`finalize_run` — the single source the worker supervisor and the API
         run-launcher also use, so the run-end sequence can't drift. The
-        orchestrator-specific tail (staged-path cleanup, returning the row) stays
-        here."""
+        orchestrator-specific extras (staged-path cleanup before it, returning the
+        row after) stay here."""
+        # BEFORE the run turns terminal: a client polling the run takes a terminal
+        # status as "done" and may look for the staged copies straight away. Every
+        # task has settled by now (the dispatch-crash exit included), so nothing
+        # reads them any more.
+        self._cleanup_terminal_paths()
         finalize_run(
             run_repo=self._global.run,
             bus=self._bus,
@@ -432,7 +437,6 @@ class Orchestrator:
                 event_type_for_status(final), run_id
             ),
         )
-        self._cleanup_terminal_paths()
         # AFTER the run is terminal and side-effects have run: evicting the
         # poisoned handle earlier could pull the connection out from under work
         # that is still settling.
@@ -1410,11 +1414,13 @@ class Orchestrator:
 
     def _cleanup_terminal_paths(self) -> None:
         """Unlink every path in ``cleanup_paths_on_terminal`` once
-        the run reaches a terminal status (succeeded, failed,
-        cancelled, partial_success). Best-effort: failures are
-        logged but don't propagate (the run row is already
-        durable). Codex M6 review #16 caught the staged-source
-        leak that this closes."""
+        dispatch has settled, just before the run is marked terminal
+        (succeeded, failed, cancelled, partial_success) — so anyone
+        who sees the terminal status also sees the copies gone.
+        Best-effort: failures are logged but don't propagate (a
+        leaked copy must never keep the run from turning terminal).
+        Codex M6 review #16 caught the staged-source leak that this
+        closes."""
         for path in self._cleanup_paths_on_terminal:
             try:
                 path.unlink(missing_ok=True)
