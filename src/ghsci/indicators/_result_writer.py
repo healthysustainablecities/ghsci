@@ -176,7 +176,7 @@ def batch_rows(batch: KernelResultBatch) -> list[IndicatorResultRow]:
     return rows
 
 
-def _is_out_of_bounds(value: float | None, spec: IndicatorSpec) -> bool:
+def is_out_of_bounds(value: float | None, spec: IndicatorSpec) -> bool:
     """Whether a numeric value falls outside the indicator's declared range.
 
     ``valid_min`` / ``valid_max`` are declared on every ``@indicator`` and
@@ -233,7 +233,7 @@ def iter_persisted_rows(
         # Only the numeric branch has bounds to check: text/categorical/json
         # values have no ordering, and a NULL row is already flagged 'null' by
         # the kernel-row validator.
-        flagged = _is_out_of_bounds(mapped["value_numeric"], spec)
+        flagged = is_out_of_bounds(mapped["value_numeric"], spec)
         if flagged:
             out_of_bounds += 1
         yield PersistedIndicatorResultRow(
@@ -271,7 +271,7 @@ def intermediate_values(
     for row in kernel_rows:
         validate_kernel_row_value(spec, row)
         value = map_value_to_columns(row.value, spec.value_type)["value_numeric"]
-        if _is_out_of_bounds(value, spec):
+        if is_out_of_bounds(value, spec):
             out_of_bounds += 1
         values[FeatureId(row.feature_id)] = value
     if out_of_bounds:
@@ -416,6 +416,7 @@ def map_value_to_columns(value: Any, value_type: ValueType) -> dict[str, Any]:
 __all__ = [
     "auto_columnar_batch",
     "intermediate_values",
+    "is_out_of_bounds",
     "iter_persisted_rows",
     "map_value_to_columns",
     "to_persisted_rows",

@@ -20,6 +20,7 @@ from ghsci.indicators._ephemeral import (
     EPHEMERAL_LINEAGE_KEY,
     RunScopedEphemeralResults,
 )
+from ghsci.indicators._values_digest import upstream_identity
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.execution_class import (
@@ -76,8 +77,8 @@ class _ResolvedInput:
     its old value. Kernel never sees these.
 
     ``upstream_result_set`` carries the upstream's result_set row (for
-    ``IndicatorResultInput`` only) so its ``id``/``input_fingerprint`` flow into
-    the downstream fingerprint.
+    ``IndicatorResultInput`` only) so the digest of its values
+    (``_values_digest.upstream_identity``) flows into the downstream fingerprint.
 
     ``strategy`` records HOW this alias was resolved — a SQL pushdown or a row
     materialisation. It is deliberately **required and keyword-only, with no
@@ -596,10 +597,10 @@ class InputResolver:
         self, upstream_rs: Any, child_type_slug: str, parent_type_slug: str
     ) -> dict[str, str]:
         """Identity of a grouped rollup without its high-cardinality rows: the
-        upstream set, and the current containment and parents as the
-        repository's maintained digests."""
+        upstream set's values digest, and the current containment and parents
+        as the repository's maintained digests."""
         return {
-            "upstream_result_set": f"{upstream_rs.id}|{upstream_rs.input_fingerprint}",
+            "upstream_result_set": upstream_identity(upstream_rs),
             "relationships": self._relationship_digest(child_type_slug),
             "parents": self._feature_digest(parent_type_slug),
         }

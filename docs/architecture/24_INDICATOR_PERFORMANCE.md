@@ -55,8 +55,9 @@ scoped generations instead of rescanning or materializing high-cardinality row
 lineage. A fingerprint is a version vector containing only the generations for
 the declared inputs: feature type, `(feature type, observation attribute)`,
 `(child feature type, relationship kind)`, and scenario. Grouped upstream
-results additionally include the upstream result-set id and its input
-fingerprint. Parent feature generations are included whenever a relationship
+results additionally include the digest of the values the upstream result set
+stored (`values_sha256`), so an upstream that recomputes to the same values
+moves nothing. Parent feature generations are included whenever a relationship
 query filters current parents.
 
 The generation table is metadata, not a cache:

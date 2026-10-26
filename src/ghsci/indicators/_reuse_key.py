@@ -14,9 +14,11 @@ Correctness stance — conservative by construction:
   state per feature/observation alias, projected observation values,
   feature-attribute VALUES, relationship lineage for grouped inputs (plus
   the parent type's row digest, covering the resolver's parent-validity
-  filter), upstream ``(result_set_id, input_fingerprint)`` pairs, weight
-  observation lineage and coverage-multiplier values for weighted means,
-  and the same slug/version/code_version/params/network_mode terms.
+  filter), each upstream result set's values digest (its
+  ``(result_set_id, input_fingerprint)`` when it recorded none; see
+  ``_values_digest``), weight observation lineage and coverage-multiplier
+  values for weighted means, and the same
+  slug/version/code_version/params/network_mode terms.
 - Anything this module cannot digest faithfully returns ``None`` — scenario
   runs (overlays rewrite rows Python-side), unknown input kinds, any
   resolution error — and the worker falls back to the full
@@ -36,6 +38,7 @@ from typing import Any
 from ghsci._hashing import canonical_digest
 from ghsci.indicators import _input_fingerprint
 from ghsci.indicators._input_resolver import consumed_weight_aliases
+from ghsci.indicators._values_digest import upstream_identity
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
@@ -261,7 +264,7 @@ def _compute(
 
     return canonical_digest(
         {
-            "reuse_key_schema": 1,
+            "reuse_key_schema": 2,
             "slug": spec.slug,
             "version": spec.version,
             "code_version": _input_fingerprint.indicator_code_version(spec),
@@ -306,9 +309,9 @@ def _indicator_result_terms(
             return {"upstream": "absent"}
         _count("reuse_key_bail_upstream_result_set_absent_required")
         return None
-    entry: dict[str, Any] = {
-        "upstream": (str(upstream_rs.id), upstream_rs.input_fingerprint)
-    }
+    # The values it stored, not its id and fingerprint: an upstream that
+    # recomputes to the same values leaves this key alone (early cutoff).
+    entry: dict[str, Any] = {"upstream": upstream_identity(upstream_rs)}
     if input_obj.grouped_by is not None:
         upstream_kernel = registry.get(input_obj.dependency_indicator_slug)
         child_type = upstream_kernel.__indicator_spec__.result_grain

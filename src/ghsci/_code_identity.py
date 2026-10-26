@@ -7,6 +7,11 @@ elsewhere can change results without changing the key. These helpers find what
 a package actually imports, transitively, and the library versions results can
 move with.
 
+What is hashed of a module is what it computes: its syntax tree without its
+docstrings (:func:`canonical_source`), not its bytes. A file's bytes also move
+with a reworded docstring, a comment or a reflowed line, and each such edit to
+any hashed module used to recompute every project.
+
 :func:`software_versions` is the readable record of the same versions plus the
 software the code identity does not hash, stored beside results rather than in
 any key.
@@ -116,14 +121,97 @@ def storage_code_files() -> set[Path]:
 
 
 def files_digest(files: Iterable[Path]) -> str:
-    """SHA-256 over the files' paths (relative to the source root) and bytes."""
+    """SHA-256 over the files' paths (relative to the source root) and their
+    :func:`source_digest`, so editing a docstring or a comment moves nothing."""
     digest = hashlib.sha256()
     for path in sorted(files):
         digest.update(path.relative_to(_SRC).as_posix().encode())
         digest.update(b"\0")
-        digest.update(path.read_bytes())
+        digest.update(source_digest(path.read_bytes()).encode())
         digest.update(b"\0")
     return digest.hexdigest()
+
+
+def source_digest(source: bytes) -> str:
+    """SHA-256 of one module's :func:`canonical_source`. Source that does not
+    parse hashes its bytes instead, under a ``bytes:`` prefix, so it can never
+    share a digest with source that does."""
+    try:
+        canonical = canonical_source(source)
+    except (SyntaxError, ValueError):
+        return "bytes:" + hashlib.sha256(source).hexdigest()
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+# The bodies whose first statement, when it is a string, is a docstring.
+_DOCUMENTED = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def canonical_source(source: str | bytes) -> str:
+    """A module as the code identity hashes it: its syntax tree, without its
+    docstrings.
+
+    Comments, blank lines, line breaks and positions are not in the tree, and a
+    docstring is the first statement of a module, class or function body when
+    that statement is a string. Nothing GHSCI computes reads one (a later string
+    in a class body is a pydantic field description, and stays).
+
+    The text is defined here, not borrowed from ``ast.dump``, whose output
+    differs between Python versions. A node is written as its class name and
+    its fields sorted by name, leaving out a field that is ``None`` or an empty
+    list, so a field a Python release adds to old syntax as ``None`` or ``[]``
+    changes nothing. A constant is written as its type and ``repr``. The form
+    is pinned by ``tests/unit/test_semantic_code_identity.py``: changing it
+    recomputes every project once."""
+    tree = ast.parse(source)
+    for node in [n for n in ast.walk(tree) if isinstance(n, _DOCUMENTED)]:
+        body = node.body
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            del body[0]
+    return _write_tree(tree)
+
+
+def _write_tree(tree: ast.AST) -> str:
+    # Iterative: a long chain of binary operators nests as deep as it is long,
+    # and the recursion limit is no reason for a cache key to fail.
+    out: list[str] = []
+    todo: list[tuple[bool, object]] = [(False, tree)]
+    while todo:
+        is_text, item = todo.pop()
+        if is_text:
+            out.append(item)  # type: ignore[arg-type]
+        elif isinstance(item, ast.AST):
+            parts: list[tuple[bool, object]] = [(True, f"{type(item).__name__}(")]
+            separator = ""
+            for name in sorted(item._fields):
+                value = getattr(item, name, None)
+                # ``Constant(value=None)`` is the literal ``None``, not an
+                # absent field.
+                absent = value is None and not (
+                    name == "value" and isinstance(item, ast.Constant)
+                )
+                if absent or (isinstance(value, list) and not value):
+                    continue
+                parts += [(True, f"{separator}{name}="), (False, value)]
+                separator = ","
+            parts.append((True, ")"))
+            todo.extend(reversed(parts))
+        elif isinstance(item, list):
+            parts = [(True, "[")]
+            for index, element in enumerate(item):
+                if index:
+                    parts.append((True, ","))
+                parts.append((False, element))
+            parts.append((True, "]"))
+            todo.extend(reversed(parts))
+        else:
+            out.append(f"{type(item).__name__}:{item!r}")
+    return "".join(out)
 
 
 @functools.cache
