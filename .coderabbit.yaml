@@ -1,0 +1,16 @@
+# CodeRabbit is not used on this repository. Until the app is removed from it
+# (organisation settings, GitHub Apps), this keeps it from reviewing, summarising
+# or posting status comments on pull requests.
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  auto_review:
+    enabled: false
+  review_status: false
+  high_level_summary: false
+  high_level_summary_in_walkthrough: false
+  changed_files_summary: false
+  sequence_diagrams: false
+  poem: false
+  request_changes_workflow: false
+chat:
+  auto_reply: false
