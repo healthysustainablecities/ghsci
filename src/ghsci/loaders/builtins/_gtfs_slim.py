@@ -5,12 +5,14 @@ The loader computes everything per stop: a stop's headway, in-window count and
 route metadata depend only on the trips that call at it. So every trip that
 calls at a stop inside the area is kept whole, and every other trip's
 ``stop_times`` rows are dropped, as are the optional ``stop_times`` columns
-nothing reads (``_STOP_TIMES_COLUMNS``). ``trips``, the calendars and every other member
-are copied unchanged (the direction-split decision and the feed's date span are
-feed-wide and read them), and ``shapes.txt``, which the loader never reads, is
-left out. The cut uses the area grown by ~10 cm, so a stop on the boundary is
-never lost to a last-digit difference between two float parsers; the loader's
-own exact test still decides which stops it emits.
+nothing reads (``_STOP_TIMES_COLUMNS``); the times kept are written with no
+leading zero beyond two hour digits (``_canonical_hours``). ``trips``, the
+calendars and every other member are copied unchanged (the direction-split
+decision and the feed's date span are feed-wide and read them), and
+``shapes.txt``, which the loader never reads, is left out. The cut uses the area
+grown by ~10 cm, so a stop on the boundary is never lost to a last-digit
+difference between two float parsers; the loader's own exact test still decides
+which stops it emits.
 """
 
 from __future__ import annotations
@@ -88,6 +90,12 @@ def area_slim_zip(
                     rows = batch.filter(
                         pc.is_in(batch.column("trip_id"), value_set=kept)
                     )
+                    for name in ("arrival_time", "departure_time"):
+                        if name in header:
+                            at = rows.schema.get_field_index(name)
+                            rows = rows.set_column(
+                                at, name, _canonical_hours(rows.column(name))
+                            )
                     if writer is None:
                         writer = pacsv.CSVWriter(raw, rows.schema)
                     writer.write_table(rows)
@@ -96,6 +104,16 @@ def area_slim_zip(
                 else:
                     writer.close()
     return dest, frozenset(blank_trips)
+
+
+def _canonical_hours(times: pa.ChunkedArray) -> pa.ChunkedArray:
+    """``times`` with no leading zero beyond two hour digits (``010:00:00`` →
+    ``10:00:00``, ``0025:30:00`` → ``25:30:00``), the form the window's bounds are
+    stored in (``TimeOfDayWindow``). gtfs-kit and pandas read both alike; legacy's
+    counter compares times as text and read ``010:00:00`` as before ``07:00:00``.
+    A one-digit hour (``7:15:00``, which GTFS allows) is left as written: legacy
+    GHSCI loses it, and ``legacy_corrected`` reads it."""
+    return pc.replace_substring_regex(times, pattern=r"^0+(\d{2,}:)", replacement=r"\1")
 
 
 def _header(src: zipfile.ZipFile, info: zipfile.ZipInfo) -> list[str]:

@@ -26,18 +26,21 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import lzma
 import re
 import shutil
 import tempfile
 import time
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
-from zipfile import ZipFile, ZipInfo
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
+import pyarrow as pa
 import shapely
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from shapely.geometry.base import BaseGeometry
@@ -580,7 +583,32 @@ def download_url_for(
 
 
 class GtfsFeedRefused(ValueError):
-    """A GTFS zip too large, or too compressible, to open safely."""
+    """A GTFS zip too large, or too compressible, to open safely. Coded as the
+    settings page codes a timetable it cannot read, so the run's failure says so."""
+
+    error_code = "gtfs_feed_unreadable"
+
+
+UNREADABLE: tuple[type[Exception], ...] = (
+    BadZipFile,
+    OSError,
+    ValueError,
+    KeyError,
+    OverflowError,
+    csv.Error,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    RuntimeError,
+    NotImplementedError,
+    pa.ArrowException,
+)
+"""What reading a GTFS file that is not one raises, from the zip to the CSV parser:
+a refusal (``GtfsFeedRefused``), a bad encoding, pandas' and pyarrow's ``ValueError``,
+a missing member or column; ``zipfile`` raises ``zlib.error``, ``lzma.LZMAError`` or
+``EOFError`` for a corrupt member, ``RuntimeError`` for an encrypted one and
+``NotImplementedError`` for an unknown compression; ``OverflowError`` for a date or a
+size past what Python holds; pyarrow its own ``ArrowException``."""
 
 
 def check_feed_zip(path: Path) -> None:

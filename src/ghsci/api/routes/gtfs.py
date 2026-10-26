@@ -6,15 +6,12 @@ draft; they never persist configuration.
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import json
 import logging
-import lzma
 import threading
 import time
 import zipfile
-import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -75,6 +72,7 @@ from ghsci.loaders.builtins._gtfs_days import (
     service_profile,
 )
 from ghsci.loaders.builtins._gtfs_fetch import (
+    UNREADABLE,
     Candidate,
     GtfsFetchSpec,
     check_feed_members,
@@ -140,24 +138,12 @@ def _gtfs_cache_dir(request: Request) -> Path:
 # each check is bounded (range reads, a deadline, four at a time).
 
 _CHECK_SLOTS = threading.BoundedSemaphore(4)
-# What a feed that cannot be read raises, from the fetch to the CSV parser
-# (GtfsFeedRefused, a bad encoding and pyarrow's ArrowInvalid are ValueErrors).
-# zipfile raises raw: zlib.error, lzma.LZMAError and EOFError for a corrupt
-# member, RuntimeError for an encrypted one, NotImplementedError for an unknown
-# compression.
-_UNREADABLE = (
+# What a feed that cannot be fetched or read raises: the fetch's errors and the
+# reader's (``_gtfs_fetch.UNREADABLE``, from the zip to the CSV parser).
+_UNREADABLE: tuple[type[Exception], ...] = (
     PublicFetchRefused,
-    zipfile.BadZipFile,
     httpx.HTTPError,
-    OSError,
-    ValueError,
-    KeyError,
-    csv.Error,
-    zlib.error,
-    lzma.LZMAError,
-    EOFError,
-    RuntimeError,
-    NotImplementedError,
+    *UNREADABLE,
 )
 # A timetable's days, read with range requests, take at most this long.
 _DAYS_DEADLINE_S = 10.0
