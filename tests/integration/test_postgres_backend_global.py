@@ -92,6 +92,24 @@ def _open_run(backend: Any, pid: ProjectId, sid: ConfigSnapshotId, **kw: Any) ->
     )
 
 
+def _wait_for_backend_exit(
+    backend: Any, server_pid: int, timeout_s: float = 10.0
+) -> None:
+    """Until the server process ``server_pid`` has left ``pg_stat_activity``."""
+    import time
+
+    deadline = time.monotonic() + timeout_s
+    while True:
+        with backend._connections.connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM pg_stat_activity WHERE pid = %s", (server_pid,)
+            ).fetchone()
+        if row is None:
+            return
+        assert time.monotonic() < deadline, f"backend {server_pid} never exited"
+        time.sleep(0.05)
+
+
 # ---- bootstrap ------------------------------------------------------
 
 
@@ -582,6 +600,7 @@ def test_reconcile_spares_another_replicas_live_runs(
     other_run = _open_run(backend, pid, sid)
 
     other_session = psycopg.connect(dsn, autocommit=True)
+    other_backend = other_session.info.backend_pid
     try:
         other_session.execute("SELECT pg_advisory_lock(%s)", (other_key,))
         with backend._connections.connection() as conn:
@@ -594,6 +613,10 @@ def test_reconcile_spares_another_replicas_live_runs(
         assert backend.run.get(other_run.id).status == "pending"
     finally:
         other_session.close()
+
+    # The locks go when the session's server process exits, which is after the
+    # client has closed; on a loaded host the sweep could look in between.
+    _wait_for_backend_exit(backend, other_backend)
 
     # The session is gone; the same sweep now has its evidence.
     assert backend.run.reconcile_orphaned() == 1

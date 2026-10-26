@@ -155,6 +155,10 @@ Every test must be deterministic given fixed inputs. Sources of non-determinism 
 - Every Python CI job sets `GHSCI_REQUIRE_POSTGRES=1`: if the Postgres legs cannot run (no
   DSN, server edition not importable, server not answering), the run stops before its
   first test instead of skipping them under a green check.
+- Under GitHub Actions a failed test is also written as an error annotation
+  (`tests/_support/github_annotations.py`): the run's checks name the first eight with the
+  tail of their report, and list every failure, so a red gate can be read without opening
+  the job log.
 
 ### Report standards (`make test-reports`)
 

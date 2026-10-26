@@ -45,6 +45,13 @@ from collections.abc import Iterator  # noqa: E402
 
 import pytest  # noqa: E402
 
+# Under GitHub Actions a failed test is also written as an annotation, so the
+# checks tab names it: see tests/_support/github_annotations.py.
+from tests._support.github_annotations import (  # noqa: E402, F401
+    pytest_runtest_logreport,
+    pytest_sessionfinish,
+)
+
 _TIER_BY_DIRECTORY = {
     "decorator": "decorator",
     "unit": "unit",
