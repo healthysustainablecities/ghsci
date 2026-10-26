@@ -898,6 +898,30 @@ def build_app(
                             "deletion reconciliation pass failed"
                         )
 
+        # Every TOTP secret bound to its user before the first request (plan
+        # SEC-8): ciphertexts sealed before binding are re-sealed, and from then
+        # on an unbound one is refused, so one copied from another user's row or
+        # an old backup cannot open. Fail-open: if the sweep fails, unbound ones
+        # stay accepted as before, rather than locking administrators out.
+        totp_runtime: AuthRuntime | None = getattr(_app.state, "auth_runtime", None)
+        if totp_runtime is not None and auth_store is not None:
+
+            def _bind_totp_secrets() -> int:
+                with auth_store.repository() as repo:
+                    return totp_runtime.totp.rewrap_unbound(repo)
+
+            try:
+                bound = await asyncio.to_thread(_bind_totp_secrets)
+                if bound:
+                    logging.getLogger("ghsci.auth").info(
+                        "bound %d TOTP secret(s) to their users", bound
+                    )
+            except Exception:  # noqa: BLE001 - must not stop the API starting
+                logging.getLogger("ghsci.auth").exception(
+                    "binding TOTP secrets to their users failed; unbound ones "
+                    "stay accepted until the next start"
+                )
+
         # Built-in example fixtures converge to their frozen definition on every
         # boot — the same "converge state to the desired shape at startup" job
         # the orphaned-run reconcile does, but here rather than beside it: the

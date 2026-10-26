@@ -743,6 +743,17 @@ class IdentityRepository(Protocol):
         before confirmation is a fresh QR, not an error."""
         ...
 
+    def reseal_totp_credential(
+        self, user_id: AuthUserId, *, secret_ciphertext: bytes, key_version: str
+    ) -> None:
+        """Replace the ciphertext and its key version only: confirmation and
+        the replay guard stay as they are (key rotation, binding)."""
+        ...
+
+    def list_totp_credentials(self) -> list[TotpCredential]:
+        """Every credential, for the startup re-seal (``rewrap_unbound``)."""
+        ...
+
     def confirm_totp(self, user_id: AuthUserId, at: datetime) -> None: ...
 
     def claim_totp_time_step(self, user_id: AuthUserId, step: int) -> bool:
