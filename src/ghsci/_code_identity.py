@@ -6,6 +6,10 @@ everything. Hashing one package under-invalidates: a helper it imports from
 elsewhere can change results without changing the key. These helpers find what
 a package actually imports, transitively, and the library versions results can
 move with.
+
+:func:`software_versions` is the readable record of the same versions plus the
+software the code identity does not hash, stored beside results rather than in
+any key.
 """
 
 from __future__ import annotations
@@ -14,6 +18,9 @@ import ast
 import functools
 import hashlib
 import importlib.util
+import re
+import shutil
+import subprocess
 from collections.abc import Callable, Iterable, Iterator
 from importlib import metadata
 from pathlib import Path
@@ -134,3 +141,60 @@ def library_versions() -> str:
     versions.append(f"geos={shapely.geos_version_string}")
     versions.append(f"proj={pyproj.proj_version_str}")
     return ";".join(versions)
+
+
+#: A version that is there but cannot be read, and a tool that is not there.
+UNKNOWN = "unknown"
+ABSENT = "absent"
+
+
+def software_versions(*, tippecanoe_path: str = "tippecanoe") -> dict[str, str]:
+    """What a result was computed with, by name, for the record.
+
+    Every entry of :func:`library_versions` as it is hashed, then what the code
+    identity leaves out: the EPSG registry in pyproj's PROJ database, typst (the
+    reports), tippecanoe at ``tippecanoe_path`` (the map tiles) and DuckDB's
+    spatial extension with the PROJ, GDAL, GEOS and EPSG built into it. Never
+    hashed into a cache key, so recording another tool here recomputes nothing.
+    A version that cannot be read is ``"unknown"``, never guessed. Read once per
+    process, as ``code_version`` is."""
+    return dict(_software_versions(tippecanoe_path))
+
+
+@functools.cache
+def _software_versions(tippecanoe_path: str) -> tuple[tuple[str, str], ...]:
+    from pyproj.database import get_database_metadata
+
+    # Deferred, so the code-identity helpers above import nothing of storage.
+    from ghsci.storage.duckdb.spatial_session import spatial_extension_versions
+
+    versions = dict(entry.split("=", 1) for entry in library_versions().split(";"))
+    versions["epsg"] = get_database_metadata("EPSG.VERSION") or UNKNOWN
+    try:
+        versions["typst"] = metadata.version("typst")
+    except metadata.PackageNotFoundError:
+        versions["typst"] = ABSENT
+    versions["tippecanoe"] = tippecanoe_version(tippecanoe_path)
+    versions.update(spatial_extension_versions())
+    return tuple(versions.items())
+
+
+def tippecanoe_version(tippecanoe_path: str) -> str:
+    """The version tippecanoe at ``tippecanoe_path`` prints (``tippecanoe
+    v2.79.0`` on stderr), ``"absent"`` when there is none."""
+    executable = shutil.which(tippecanoe_path)
+    if executable is None:
+        return ABSENT
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, resolved path
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return UNKNOWN
+    banner = f"{completed.stderr} {completed.stdout}"
+    match = re.search(r"v?(\d+\.\d+(?:\.\d+)?)", banner)
+    return match.group(1) if match else UNKNOWN

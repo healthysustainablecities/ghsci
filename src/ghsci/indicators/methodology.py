@@ -27,12 +27,21 @@ field listed here before its implementing PR lands simply has no reader yet.
 plan switches one rule here once it reproduces legacy's reference run; it is
 frozen when every legacy indicator does. Until then a field equal to
 ``legacy_v0``'s has not been aligned yet, which is not the same as checked.
+
+Because the rules under that one name move, the name does not identify them.
+Every result set also records :func:`methodology_identity`: the SHA-256 of the
+whole policy (``legacy_v0`` included) and, for ``legacy_v4_16``, a sub-version
+counting its aligned rules ("25 of 38 aligned"). It is stamped in the result
+set's ``lineage_json``, never in ``parameters_json``, so it identifies a result
+without moving any hash or fingerprint.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import asdict, dataclass, fields
+from typing import Any, Literal
+
+from ghsci._hashing import canonical_digest
 
 MethodologyVersion = Literal["legacy_v0", "v1", "legacy_v4_16"]
 
@@ -651,9 +660,56 @@ def resolve_methodology(version: str) -> MethodologyPolicy:
         ) from None
 
 
+#: A version built from another one rule at a time (module docstring), and its base.
+_BUILT_FROM: dict[str, str] = {"legacy_v4_16": "legacy_v0"}
+
+#: Every rule a policy sets: all its fields but ``version``.
+_RULES = tuple(f.name for f in fields(MethodologyPolicy) if f.name != "version")
+
+
+def policy_sha256(policy: MethodologyPolicy) -> str:
+    """SHA-256 of every rule of ``policy`` and its version, as canonical JSON
+    (sorted keys, so the order the fields are declared in does not count)."""
+    return canonical_digest(asdict(policy))
+
+
+def aligned_rules(policy: MethodologyPolicy) -> tuple[str, ...]:
+    """The rules ``policy`` has switched away from the version it is built from,
+    in declaration order: for ``legacy_v4_16``, the legacy rules aligned so far.
+    Empty for a version not built that way."""
+    base = _BUILT_FROM.get(policy.version)
+    if base is None:
+        return ()
+    start = _POLICIES[base]
+    return tuple(r for r in _RULES if getattr(policy, r) != getattr(start, r))
+
+
+def methodology_identity(policy: MethodologyPolicy) -> dict[str, Any]:
+    """What a result set records about the rules it was computed under.
+
+    ``version`` and ``label`` name them; ``policy_sha256`` identifies them, since
+    a version's rules can move under its name. A version built rule by rule also
+    gets ``sub_version``, its count of aligned rules, and ``aligned``, that count
+    out of every rule there is, which its ``label`` shows."""
+    identity: dict[str, Any] = {
+        "version": policy.version,
+        "label": policy.version,
+        "policy_sha256": policy_sha256(policy),
+    }
+    if policy.version in _BUILT_FROM:
+        aligned = len(aligned_rules(policy))
+        identity["sub_version"] = aligned
+        identity["aligned"] = f"{aligned} of {len(_RULES)} aligned"
+        identity["label"] = f"{policy.version} ({identity['aligned']})"
+    return identity
+
+
 __all__ = [
     "DEFAULT_METHODOLOGY",
     "MethodologyPolicy",
     "MethodologyVersion",
+    "aligned_rules",
+    "methodology_identity",
+    "policy_sha256",
     "resolve_methodology",
 ]

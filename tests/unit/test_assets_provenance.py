@@ -21,7 +21,10 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.api.routes.assets import _certification, _current_rows, _vintage
+from ghsci.api.routes.assets import _current_rows, _vintage
+from ghsci.loaders.builtins._population_dataset_registry import (
+    population_certification,
+)
 
 NOW = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
 
@@ -97,7 +100,7 @@ def test_sources_are_judged_independently_and_unattributed_rows_are_deduped() ->
 
 
 def test_the_citation_is_the_dataset_the_run_read_whatever_the_grid_method() -> None:
-    unadj = _certification(
+    unadj = population_certification(
         {
             "population_source": {
                 "dataset_id": "worldpop_unadj_2000_2020",
@@ -111,7 +114,7 @@ def test_the_citation_is_the_dataset_the_run_read_whatever_the_grid_method() -> 
     canonical = {
         "allocation_manifest": {"certification": {"title": "From the manifest"}}
     }
-    assert _certification(canonical) == {"title": "From the manifest"}
+    assert population_certification(canonical) == {"title": "From the manifest"}
 
 
 def test_a_dataset_the_file_was_not_proven_to_be_is_not_cited() -> None:
@@ -120,10 +123,13 @@ def test_a_dataset_the_file_was_not_proven_to_be_is_not_cited() -> None:
     unproven = {
         "population_source": {"dataset_id": "ghs_pop_2023a", "certified": False}
     }
-    assert _certification(unproven) == {}
-    assert _certification({"population_source": {"dataset_id": "ghs_pop_2023a"}}) == {}
+    assert population_certification(unproven) == {}
+    assert (
+        population_certification({"population_source": {"dataset_id": "ghs_pop_2023a"}})
+        == {}
+    )
     proven = {"population_source": {"dataset_id": "ghs_pop_2023a", "certified": True}}
-    assert "GHS-POP" in _certification(proven)["title"]
+    assert "GHS-POP" in population_certification(proven)["title"]
 
 
 @pytest.mark.parametrize(
@@ -137,7 +143,7 @@ def test_a_dataset_the_file_was_not_proven_to_be_is_not_cited() -> None:
 def test_a_run_that_names_no_known_dataset_has_no_certification(
     details: dict[str, Any],
 ) -> None:
-    assert _certification(details) == {}
+    assert population_certification(details) == {}
 
 
 def test_the_vintage_is_what_was_fetched_and_says_if_it_is_a_projection() -> None:

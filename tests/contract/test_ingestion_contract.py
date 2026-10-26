@@ -16,7 +16,11 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.storage.errors import DuplicateIngestionError, NotFoundError
+from ghsci.storage.errors import (
+    DuplicateIngestionError,
+    NotFoundError,
+    PreconditionFailedError,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -215,3 +219,64 @@ def test_list_by_ids_batches_and_tolerates_unknown_ids(project_backend: Any) -> 
 
     assert project_backend.ingestion_run.list_by_ids([]) == []
     assert project_backend.ingestion_run.list_by_ids([IngestionRunId(uuid4())]) == []
+
+
+@pytest.mark.contract
+def test_record_reuse_points_a_succeeded_run_at_the_phase_that_reused_it(
+    project_backend: Any,
+) -> None:
+    """A run is the latest state of one logical input, and a later phase that
+    reuses it is the phase that run now belongs to. Nothing else moves."""
+    sid = _seed_source(project_backend)
+    a = _start(project_backend, source_id=sid, idempotency_key="key-R1")
+    done = project_backend.ingestion_run.complete_ingestion_run(
+        a.id,
+        status="succeeded",
+        completed_at=datetime.now(UTC),
+        details_json={"rows": 3},
+    )
+    later = RunId(uuid4())
+
+    moved = project_backend.ingestion_run.record_reuse(a.id, phase_run_id=later)
+
+    assert moved.phase_run_id == later
+    assert project_backend.ingestion_run.get(a.id) == moved
+    assert moved.model_dump(exclude={"phase_run_id"}) == done.model_dump(
+        exclude={"phase_run_id"}
+    )
+
+
+@pytest.mark.contract
+def test_list_by_phase_run_returns_what_a_phase_made_and_reused(
+    project_backend: Any,
+) -> None:
+    sid = _seed_source(project_backend)
+    reused = _start(project_backend, source_id=sid, idempotency_key="key-P1")
+    first_phase = reused.phase_run_id
+    project_backend.ingestion_run.complete_ingestion_run(
+        reused.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    later = _start(project_backend, source_id=sid, idempotency_key="key-P2")
+    project_backend.ingestion_run.record_reuse(
+        reused.id, phase_run_id=later.phase_run_id
+    )
+
+    runs = project_backend.ingestion_run.list_by_phase_run(later.phase_run_id)
+
+    assert [r.id for r in runs] == [later.id, reused.id]  # newest first
+    assert project_backend.ingestion_run.list_by_phase_run(first_phase) == []
+
+
+@pytest.mark.contract
+def test_record_reuse_refuses_a_run_that_did_not_succeed(project_backend: Any) -> None:
+    sid = _seed_source(project_backend)
+    running = _start(project_backend, source_id=sid, idempotency_key="key-R2")
+    with pytest.raises(PreconditionFailedError):
+        project_backend.ingestion_run.record_reuse(
+            running.id, phase_run_id=RunId(uuid4())
+        )
+    assert project_backend.ingestion_run.get(running.id) == running
+    with pytest.raises(NotFoundError):
+        project_backend.ingestion_run.record_reuse(
+            IngestionRunId(uuid4()), phase_run_id=RunId(uuid4())
+        )

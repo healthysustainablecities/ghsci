@@ -18,11 +18,13 @@ grouping; cancellation + OpenLineage emission; materialization triggers.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from ghsci._abort import IndicatorAbortedError
+from ghsci._code_identity import software_versions
 from ghsci._hashing import canonical_digest
 from ghsci._params import validate_params
 from ghsci.indicators._analysed_cells import analysed_cell_ids, restrict_to_cells
@@ -48,6 +50,7 @@ from ghsci.indicators.idl import IndicatorContext, IndicatorResultBatch
 from ghsci.indicators.methodology import (
     DEFAULT_METHODOLOGY,
     MethodologyPolicy,
+    methodology_identity,
     resolve_methodology,
 )
 from ghsci.indicators.registry import IndicatorRegistry
@@ -136,6 +139,7 @@ class IndicatorWorker:
         input_cache: Any | None = None,
         artifact_cache: RunScopedArtifactCache | None = None,
         ephemeral_results: RunScopedEphemeralResults | None = None,
+        software: Mapping[str, str] | None = None,
     ) -> None:
         self._backend = project_backend
         self._project_id = project_id
@@ -143,6 +147,10 @@ class IndicatorWorker:
         self._registry = registry
         self._scratch_dir = scratch_dir
         self._code_version = code_version
+        # What every result set records it was computed with
+        # (``_code_identity.software_versions``). The orchestrator passes the
+        # deployment's (its tippecanoe path); a direct caller gets the defaults.
+        self._software = dict(software) if software is not None else None
         # ``input_cache`` (RunScopedInputCache) shares canonical reads across
         # the indicators of one dispatch — see _input_cache.py for the safety
         # model. None keeps per-call resolution (direct use, tests). The
@@ -188,6 +196,12 @@ class IndicatorWorker:
         sets, hashes and fingerprints stay byte-identical; the ABSENT key
         means ``legacy_v0`` by definition.
 
+        Every result set, ``legacy_v0``'s included, also records in its
+        ``lineage_json`` the rules and the software it was computed with:
+        ``methodology`` (``methodology_identity``: the version, the SHA-256 of
+        its policy and, for ``legacy_v4_16``, how many rules are aligned) and
+        ``software`` (``software_versions``). No key or fingerprint reads them.
+
         ``unavailable_upstreams``: slugs whose result_sets must not be consumed
         this run (project-disabled + failed earlier in the run) — enforced by
         ``InputResolver`` (see its docstring for the stale-epoch rationale).
@@ -209,6 +223,14 @@ class IndicatorWorker:
             policy = resolve_methodology(methodology)
             if policy.version != DEFAULT_METHODOLOGY:
                 params_json["methodology"] = policy.version
+            identity: dict[str, Any] = {
+                "methodology": methodology_identity(policy),
+                "software": (
+                    self._software
+                    if self._software is not None
+                    else software_versions()
+                ),
+            }
         # Cheap structural reuse key FIRST: the same change signals as the
         # detailed fingerprint, derived from per-alias SQL digests without
         # materialising any input rows. ``None`` (scenario runs, undigestable
@@ -298,7 +320,10 @@ class IndicatorWorker:
                 existing.id,
                 status="failed",
                 completed_at=datetime.now(UTC),
-                lineage_json={"reason": "stale_running_duplicate_recomputed"},
+                lineage_json={
+                    **(existing.lineage_json or {}),
+                    "reason": "stale_running_duplicate_recomputed",
+                },
             )
 
         # Reuse-key hit missed: a real compute is needed, so resolve now (the
@@ -326,6 +351,7 @@ class IndicatorWorker:
                 parameters_json=params_json,
                 input_fingerprint=fingerprint,
                 code_version=self._code_version,
+                lineage_json=identity,
             )
 
         phase = "build_context"
@@ -376,18 +402,18 @@ class IndicatorWorker:
             # input_fingerprint is the structural key, so record the detailed
             # row-level fingerprint alongside the results (compute-path only —
             # cache hits never pay it).
-            completion_lineage: dict[str, Any] | None = None
+            completion_lineage = dict(identity)
             if reuse_key_used:
                 with task_performance_phase("fingerprint_inputs"):
-                    completion_lineage = {
-                        "audit_row_fingerprint": compute_input_fingerprint(
+                    completion_lineage["audit_row_fingerprint"] = (
+                        compute_input_fingerprint(
                             spec,
                             params_json,
                             resolved_inputs,
                             scenario_id,
                             network_mode,
                         )
-                    }
+                    )
             with task_performance_phase("persist_results"):
                 if ephemeral:
                     return self._complete_ephemeral(
@@ -425,11 +451,12 @@ class IndicatorWorker:
                     status="cancelled",
                     completed_at=datetime.now(UTC),
                     lineage_json={
+                        **identity,
                         "cancelled": {
                             "indicator_slug": slug,
                             "task_id": str(effective_task_id),
                             "phase": phase,
-                        }
+                        },
                     },
                 )
             except Exception:
@@ -447,13 +474,14 @@ class IndicatorWorker:
                     status="failed",
                     completed_at=datetime.now(UTC),
                     lineage_json={
+                        **identity,
                         "error": {
                             "type": type(exc).__name__,
                             "message": str(exc),
                             "indicator_slug": slug,
                             "task_id": str(effective_task_id),
                             "phase": phase,
-                        }
+                        },
                     },
                 )
             except Exception:

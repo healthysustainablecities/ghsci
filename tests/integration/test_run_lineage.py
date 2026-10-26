@@ -1,0 +1,130 @@
+"""A run's lineage names its datasets, and a reused ingestion run its phase.
+
+Two applies of the real ``[RegionLoader, RasterGridLoader]`` chain plus
+``population_per_sqkm``: the second reuses every loader's ingestion run. The run's
+OpenLineage events name the files the loaders read (with their SHA-256) as input
+datasets and the result sets it published as output datasets, and the reused
+ingestion runs point at the phase that reused them, not the one that first made
+them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci._hashing import sha256_file
+from ghsci.indicators.methodology import policy_sha256, resolve_methodology
+from ghsci.orchestration import InMemoryLineageEmitter
+from ghsci.settings import RegionFromBounds
+from ghsci.storage.ids import ProjectId
+from ghsci.testing import make_project_config
+from tests._support.duckdb_backend import duckdb_backend
+from tests._support.real_chain import (
+    build_real_orchestrator,
+    seed_real_chain_backend,
+    write_population_raster,
+)
+
+_BBOX = (0.0, 0.0, 0.2, 0.2)
+
+
+@pytest.fixture
+def backends(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId]]:
+    project_id = ProjectId(uuid4())
+    with duckdb_backend(tmp_path) as global_backend:
+        yield (
+            global_backend,
+            global_backend.open_project_backend(project_id),
+            project_id,
+        )
+
+
+def _apply(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    scratch: str,
+    emitter: InMemoryLineageEmitter,
+) -> Any:
+    global_backend, project_backend, project_id = backends
+    config = make_project_config(
+        name="lineage", codename="lineage", region=RegionFromBounds(bbox=(0, 0, 1, 1))
+    )
+    global_backend.project_config.save_intent(project_id, config)
+    snapshot = global_backend.project_config.create_snapshot(
+        project_id, config, source="api", code_version="test"
+    )
+    raster = tmp_path / "pop.tif"
+    if not raster.exists():
+        write_population_raster(raster, shape=(20, 20), origin=(0.0, 1.0), pixel=0.05)
+    return build_real_orchestrator(
+        global_backend=global_backend,
+        project_backend=project_backend,
+        project_id=project_id,
+        config_snapshot_id=snapshot.id,
+        seeded=seed_real_chain_backend(project_backend),
+        raster_path=raster,
+        scratch_dir=tmp_path / scratch,
+        bbox=_BBOX,
+        lineage_emitter=emitter,
+    ).run()
+
+
+def _ingestion_runs(global_backend: Any, project_backend: Any, run: Any) -> list[Any]:
+    ids = [
+        task.ingestion_run_id
+        for task in global_backend.task.list_for_run(run.id)
+        if task.ingestion_run_id is not None
+    ]
+    assert ids, "the chain's loaders record their ingestion runs"
+    return list(project_backend.ingestion_run.list_by_ids(ids))
+
+
+@pytest.mark.integration
+def test_a_reused_ingestion_run_names_the_phase_that_reused_it(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    global_backend, project_backend, _ = backends
+    first = _apply(backends, tmp_path, "scratch-1", InMemoryLineageEmitter())
+    second = _apply(backends, tmp_path, "scratch-2", InMemoryLineageEmitter())
+    assert first.status == second.status == "succeeded"
+
+    first_runs = _ingestion_runs(global_backend, project_backend, first)
+    reused = _ingestion_runs(global_backend, project_backend, second)
+    assert {r.id for r in reused} == {r.id for r in first_runs}, "every loader reused"
+    assert {r.phase_run_id for r in reused} == {second.id}
+
+
+@pytest.mark.integration
+def test_a_run_names_its_input_and_output_datasets(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    global_backend, project_backend, _ = backends
+    emitter = InMemoryLineageEmitter()
+    run = _apply(backends, tmp_path, "scratch-1", emitter)
+    assert run.status == "succeeded"
+
+    complete = next(e for e in emitter.events if e.eventType.name == "COMPLETE")
+    raster = str(tmp_path / "pop.tif")
+    inputs = {d.name: d for d in complete.inputs}
+    assert raster in inputs, sorted(inputs)
+    assert inputs[raster].facets["version"]["datasetVersion"] == sha256_file(raster)
+    assert inputs[raster].facets["ghsci_input"]["sha256"] == sha256_file(raster)
+
+    (published,) = [
+        task.indicator_result_set_id
+        for task in global_backend.task.list_for_run(run.id)
+        if task.indicator_result_set_id is not None
+    ]
+    (output,) = complete.outputs
+    facet = output.facets["ghsci_result_set"]
+    assert facet["result_set_id"] == str(published)
+    assert facet["indicator_slug"] == "population_per_sqkm"
+    assert facet["methodology"]["policy_sha256"] == policy_sha256(
+        resolve_methodology("legacy_v0")
+    )
+    assert complete.run.facets["ghsci_software"]["versions"]["numpy"]

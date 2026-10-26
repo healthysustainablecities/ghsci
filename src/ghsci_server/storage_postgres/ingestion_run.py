@@ -9,7 +9,11 @@ from typing import Any, Literal
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
-from ghsci.storage.errors import DuplicateIngestionError, NotFoundError
+from ghsci.storage.errors import (
+    DuplicateIngestionError,
+    NotFoundError,
+    PreconditionFailedError,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -161,6 +165,34 @@ class PostgresIngestionRunRepository:
             "WHERE project_id = %s AND idempotency_key = %s "
             "AND status IN ('running', 'succeeded') LIMIT 1",
             (self._project_id, idempotency_key),
+        )
+
+    def record_reuse(
+        self, run_id: IngestionRunId, *, phase_run_id: RunId
+    ) -> IngestionRunRow:
+        # One guarded UPDATE where the baseline reads first: no row back means
+        # the run is unknown or has not succeeded, and the read says which.
+        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+            cur.execute(
+                "UPDATE ingestion_run SET phase_run_id = %s WHERE project_id = %s "
+                f"AND id = %s AND status = 'succeeded' RETURNING {_COLUMNS}",
+                (phase_run_id, self._project_id, run_id),
+            )
+            row = cur.fetchone()
+        if row is None:
+            existing = self.get(run_id)
+            raise PreconditionFailedError(
+                f"ingestion_run {run_id} is {existing.status!r}; only a "
+                "succeeded run can be reused",
+                context={"run_id": str(run_id), "status": existing.status},
+            )
+        return _row(row)
+
+    def list_by_phase_run(self, phase_run_id: RunId) -> list[IngestionRunRow]:
+        return self._all(
+            f"SELECT {_COLUMNS} FROM ingestion_run "
+            "WHERE project_id = %s AND phase_run_id = %s ORDER BY started_at DESC",
+            (self._project_id, phase_run_id),
         )
 
     def list_by_source(

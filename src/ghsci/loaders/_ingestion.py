@@ -244,19 +244,15 @@ class IngestionRunLifecycle:
         (``is_current=False``) tagged with the same ingestion_run
         therefore reflect that input's history over time.
 
-        **Known stale cross-link**: the reused row's
-        ``phase_run_id`` still points at the *first*
-        orchestrator run that created it. Tasks across subsequent
-        runs share the same ``ingestion_run_id`` (correct) but that
-        ingestion_run's back-reference to ``phase_run_id`` is
-        not updated (consistent with the latest-state-of-a-logical-
-        input model: the row pre-dates the new run). Consumers that
-        traverse ``ingestion_run.phase_run_id`` for lineage
-        should resolve via ``tasks.ingestion_run_id`` from a known
-        run instead. Issuing an ``UPDATE phase_run_id`` on
-        reuse would lose the original lineage; resolving this for
-        real needs a separate ``ingestion_run_attempt`` table, which
-        is a v1.x slice.
+        A reused row becomes this phase's once this phase has settled
+        it: :meth:`record_reuse` points its ``phase_run_id`` here when
+        the reuse holds (rehydrated, or re-derived and completed). It
+        used to keep pointing at the first run that created it for
+        good, so a phase's lineage left out every input it reused.
+        Until the reuse holds, and when this phase fails, the row keeps
+        the phase that last settled it. The phase that first made it is
+        the earliest task naming it (``tasks.ingestion_run_id``), and
+        its ``started_at`` is that phase's.
 
         Skipping the data path entirely (true architecture-aligned
         reuse) is a v1.x slice — needs per-loader DB read-back so
@@ -362,6 +358,12 @@ class IngestionRunLifecycle:
             completed_at=datetime.now(UTC),
             details_json=details_json,
             error=error,
+        )
+
+    def record_reuse(self, run_id: IngestionRunId) -> None:
+        """Make a reused run this phase's, now that this phase has settled it."""
+        self._backend.ingestion_run.record_reuse(
+            run_id, phase_run_id=self._phase_run_id
         )
 
 

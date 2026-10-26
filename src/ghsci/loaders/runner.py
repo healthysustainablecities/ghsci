@@ -462,6 +462,8 @@ class LoaderRunner:
                 status="succeeded",
                 details_json=run_details,
             )
+            if reused:
+                self._ingestion.record_reuse(ingestion_run.id)
             # Durable output manifest — the reuse no-op path's rehydration
             # source. Written after EVERY successful persist (idempotent
             # replace), including reused-identity full-path runs: a project
@@ -797,6 +799,7 @@ class LoaderRunner:
                     recorder.increment("reused_ingestion")
                     recorder.increment("rehydrated_noop")
                 self._pin_source(identity.resolved_source, spec)
+                self._ingestion.record_reuse(ingestion_run.id)
                 record_span("rehydrate_reuse")
                 return (
                     ingestion_run,

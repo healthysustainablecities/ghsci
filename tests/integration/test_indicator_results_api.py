@@ -487,12 +487,14 @@ def test_export_csv(backend: Any) -> None:
     assert resp.headers["content-type"].startswith("text/csv")
     assert "attachment" in resp.headers["content-disposition"]
     lines = resp.text.strip().splitlines()
-    assert lines[0] == "feature_id,value"
+    assert lines[0] == "feature_id,value,methodology,methodology_sha256"
     # All three features (export keeps NULLs); the null row has an empty value.
+    # The seeded set predates the methodology record: it names its version (no
+    # key in its parameters is legacy_v0) and no digest is guessed for it.
     assert len(lines) == 4
-    assert f"{fids[0]},10.0" in resp.text
-    assert f"{fids[1]},20.0" in resp.text
-    assert f"{fids[2]}," in resp.text  # NULL → trailing empty value
+    assert f"{fids[0]},10.0,legacy_v0," in resp.text
+    assert f"{fids[1]},20.0,legacy_v0," in resp.text
+    assert f"{fids[2]},,legacy_v0," in resp.text  # NULL → empty value
 
 
 @pytest.mark.integration
@@ -508,7 +510,10 @@ def test_export_csv_filters_buffer_only_results(backend: Any) -> None:
     )
     assert resp.status_code == 200, resp.text
     lines = resp.text.strip().splitlines()
-    assert lines == ["feature_id,value", f"{sample_ids[0]},1.0"]
+    assert lines == [
+        "feature_id,value,methodology,methodology_sha256",
+        f"{sample_ids[0]},1.0,legacy_v0,",
+    ]
     assert str(sample_ids[1]) not in resp.text
 
 

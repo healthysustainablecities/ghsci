@@ -1912,8 +1912,12 @@ export interface paths {
         };
         /**
          * Export Indicator Result
-         * @description Download one computed result_set as CSV (``feature_id,value``) or GeoJSON
-         *     (the values joined onto each feature's geometry).
+         * @description Download one computed result_set as CSV (``feature_id,value`` plus the
+         *     ``methodology`` it was computed under and the SHA-256 of that methodology's
+         *     rules) or GeoJSON (the values joined onto each feature's geometry, and a
+         *     top-level ``result_set`` member naming the methodology and the software).
+         *     Two results under one methodology label but different rules have different
+         *     ``methodology_sha256``, so the export alone tells them apart.
          *
          *     - 404 ``not_found`` when the project or the result_set doesn't exist.
          *     - 409 ``pipeline_running`` while a run holds the project DB.

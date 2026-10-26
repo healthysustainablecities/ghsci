@@ -22,12 +22,17 @@ Usage:
 
     with spatial_session() as con:
         rows = con.execute("SELECT ... FROM read_parquet(?)", [path]).fetchall()
+
+:func:`spatial_extension_versions` reads, the same way, the versions a result
+records of the extension (``_code_identity.software_versions``).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import functools
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from types import MappingProxyType
 from typing import Any
 
 import duckdb
@@ -62,4 +67,59 @@ def spatial_session() -> Iterator[Any]:
         con.close()
 
 
-__all__ = ["spatial_session"]
+#: What a result records of the spatial extension. DuckDB 1.5's extension reports
+#: its own build and the PROJ it runs (``DuckDB_Proj_Version``); it has no function
+#: that names the GDAL or GEOS it was built with, or the EPSG registry inside its
+#: PROJ database, so those three are always unknown rather than guessed from the
+#: extension's build manifest.
+_SPATIAL_VERSION_KEYS = (
+    "duckdb_spatial",
+    "duckdb_spatial_proj",
+    "duckdb_spatial_gdal",
+    "duckdb_spatial_geos",
+    "duckdb_spatial_epsg",
+)
+
+
+@functools.cache
+def spatial_extension_versions() -> Mapping[str, str]:
+    """The spatial extension's version and its PROJ's, as this process loads
+    them, under :data:`_SPATIAL_VERSION_KEYS`; ``"unknown"`` for each it cannot
+    read, including all of them when the extension cannot be loaded."""
+    versions = dict.fromkeys(_SPATIAL_VERSION_KEYS, "unknown")
+    try:
+        con = _load_spatial_probe()
+    except Exception:  # noqa: BLE001 - a record of versions, never a gate
+        return MappingProxyType(versions)
+    try:
+        build = con.execute(
+            "SELECT extension_version FROM duckdb_extensions() "
+            "WHERE extension_name = 'spatial' AND loaded"
+        ).fetchone()
+        if build is not None and build[0]:
+            versions["duckdb_spatial"] = str(build[0])
+        versions["duckdb_spatial_proj"] = str(
+            con.execute("SELECT DuckDB_Proj_Version()").fetchone()[0]
+        )
+    except Exception:  # noqa: BLE001 - an extension without the function keeps "unknown"
+        pass
+    finally:
+        con.close()
+    return MappingProxyType(versions)
+
+
+def _load_spatial_probe() -> Any:
+    """An in-memory connection with spatial LOADed, never INSTALLed: reading a
+    version must not download an extension (``preinstall_spatial`` does that)."""
+    from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
+
+    con = ThreadSafeConnection(duckdb.connect(":memory:"))
+    try:
+        con.execute("LOAD spatial")
+    except BaseException:
+        con.close()
+        raise
+    return con
+
+
+__all__ = ["spatial_extension_versions", "spatial_session"]

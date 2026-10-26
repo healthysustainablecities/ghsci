@@ -563,11 +563,18 @@ V1 emits **run-level** OpenLineage events by default; per-task events are an opt
 | Run FAIL | Run reaches `failed`. | `FAIL` |
 | Run ABORT | Run reaches `cancelled`. | `ABORT` |
 
-Each event:
+Each event (`orchestration/lineage.py`):
 
-- `run.runId` = `runs.id`.
-- `job.namespace` = project id; `job.name` = `apply.<run.kind>`.
-- Custom facets: `ghsci.configSnapshotId`, `ghsci.codeVersion`, `ghsci.scenarioId`, `ghsci.taskCounts` (succeeded / failed / skipped / cancelled).
+- `run.runId` = `runs.id`; `producer` = `ghsci/<code_version>`.
+- `job.namespace` = `ghsci`; `job.name` = `<run.kind>.<project_id>`.
+- Run facets: `ghsci_apply` (project, config snapshot and scenario ids), `parent` (the request's `traceparent`, when there is one) and `ghsci_software` (`versions`: what the run computes with, by name — every library the code identity hashes, the EPSG registry, typst, tippecanoe and DuckDB's spatial extension with its PROJ, GDAL and GEOS, `"unknown"` for a version it cannot read).
+
+Terminal events also name the run's datasets:
+
+- **inputs**, one per file the data the run read was loaded from: namespace `file`, the file's path, its SHA-256 as the `version` facet, and a `ghsci_input` facet with the SHA-256, size, format, where it was fetched from, the OpenStreetMap replication time (from the prepared extract) and the population dataset's DOI (from the dataset the run was certified as), each left out when unknown. The data is the run's own when it ran loaders, else that of the data-preparation phase it computed on; either way its ingestion runs are the ones that phase made or reused (`IngestionRunRepository.list_by_phase_run`, which a reused run joins once its reuse holds).
+- **outputs**, one per result set the run computed or reused: namespace `ghsci`, `<project_id>/indicator_result/<network_mode>/<slug>` (with `scenario/<id>/` after the project for a scenario), the result set id as its `version`, and a `ghsci_result_set` facet with the input fingerprint and the methodology identity the worker stamped on it.
+
+The datasets are read from the project database at the terminal event. A read that fails, or a database a fatal invalidated, leaves them out of the event rather than failing it; with no emitter configured they are not read.
 
 ### Per-task emission (opt-in)
 

@@ -4083,7 +4083,7 @@
           "indicator-results"
         ],
         "summary": "Export Indicator Result",
-        "description": "Download one computed result_set as CSV (``feature_id,value``) or GeoJSON\n(the values joined onto each feature's geometry).\n\n- 404 ``not_found`` when the project or the result_set doesn't exist.\n- 409 ``pipeline_running`` while a run holds the project DB.\n\nGeoJSON geometry comes from ``list_current_features_geojson`` for the\nindicator's result grain, which already reprojects ``sample_point`` from the\nnetwork metric CRS to EPSG:4326 \u2014 so the export is canonical lon/lat.",
+        "description": "Download one computed result_set as CSV (``feature_id,value`` plus the\n``methodology`` it was computed under and the SHA-256 of that methodology's\nrules) or GeoJSON (the values joined onto each feature's geometry, and a\ntop-level ``result_set`` member naming the methodology and the software).\nTwo results under one methodology label but different rules have different\n``methodology_sha256``, so the export alone tells them apart.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist.\n- 409 ``pipeline_running`` while a run holds the project DB.\n\nGeoJSON geometry comes from ``list_current_features_geojson`` for the\nindicator's result grain, which already reprojects ``sample_point`` from the\nnetwork metric CRS to EPSG:4326 \u2014 so the export is canonical lon/lat.",
         "operationId": "export_indicator_result_api_v1_projects__project_id__indicator_results__result_set_id__export_get",
         "security": [
           {
