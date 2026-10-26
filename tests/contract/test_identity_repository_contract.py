@@ -728,6 +728,9 @@ def test_revoking_an_access_token_has_one_winner_and_one_owner(
     assert repo.revoke_access_token(owner, token.id, at=_T0) is False
     # Gone from the list; still resolvable, so a refusal can say why.
     assert repo.list_access_tokens(owner) == []
+    # And still the account's data until the sweep: the export lists it.
+    (revoked,) = repo.list_access_tokens(owner, include_revoked=True)
+    assert revoked.id == token.id and revoked.revoked_at == _T0
     found = repo.resolve_access_token(token.public_id)
     assert found is not None and found[0].revoked_at == _T0
 
@@ -865,3 +868,93 @@ def test_the_sweep_drops_long_ended_access_tokens_only(
     assert repo.resolve_access_token(recent_expired.public_id) is not None
     assert repo.resolve_access_token(old_expired.public_id) is None
     assert repo.resolve_access_token(old_revoked.public_id) is None
+
+
+# --- what an account can download about itself (SEC-6) ---------------
+
+
+def _session(user_id: AuthUserId, id_hash: str, *, at: datetime) -> AuthSession:
+    return AuthSession(
+        id_hash=id_hash,
+        user_id=user_id,
+        state="active",
+        generation=1,
+        created_at=at,
+        last_used_at=at,
+        expires_at=at + timedelta(days=7),
+        absolute_expires_at=at + timedelta(days=30),
+        ip_hash="ip-hmac",
+        user_agent_hash="ua-hmac",
+    )
+
+
+def test_a_users_sessions_are_listed_newest_first_and_only_theirs(
+    repo: IdentityRepository,
+) -> None:
+    mine = _user(repo, "mine@x.it")
+    other = _user(repo, "other@x.it")
+    repo.issue_session(_session(mine, "A" * 64, at=_T0))
+    repo.issue_session(_session(mine, "B" * 64, at=_T0 + timedelta(hours=1)))
+    repo.issue_session(_session(other, "C" * 64, at=_T0))
+    repo.revoke_session("A" * 64, _T0 + timedelta(hours=2))
+
+    sessions = repo.list_sessions_for_user(mine)
+
+    # Revoked rows are listed too: until the sweep removes them they are data
+    # the store holds about this person.
+    assert [s.id_hash for s in sessions] == ["B" * 64, "A" * 64]
+    assert sessions[1].revoked_at == _T0 + timedelta(hours=2)
+
+
+def test_invites_are_listed_by_who_sent_them_and_by_who_received_them(
+    repo: IdentityRepository,
+) -> None:
+    admin = _user(repo, "admin@x.it", role="admin")
+    # An older invitation to the same address, from nobody, long expired — so
+    # the one below replaces it rather than colliding with it.
+    _invite(
+        repo,
+        "a@x.it",
+        "t-unrelated",
+        created_at=_T0 - timedelta(days=30),
+        expires_at=_T0 - timedelta(days=23),
+    )
+    for n, email in enumerate(("a@x.it", "b@x.it")):
+        repo.create_invite(
+            invite_id=AuthInviteId(uuid.uuid4()),
+            email_normalized=email,
+            token_hash=f"t-{email}",
+            role="member",
+            purpose="invite",
+            invited_by=admin,
+            created_at=_T0 + timedelta(minutes=n),
+            expires_at=_T0 + timedelta(days=7),
+        )
+    sent = repo.list_invites_issued_by(admin)
+    received = repo.list_invites_for_email("a@x.it")
+
+    assert [i.email_normalized for i in sent] == ["b@x.it", "a@x.it"]
+    assert [i.invited_by for i in received] == [admin, None]
+
+
+def test_access_requests_are_listed_for_one_address(
+    repo: IdentityRepository,
+) -> None:
+    repo.admit_access_request(_access_request("asker@x.it"), max_pending=10)
+    repo.admit_access_request(_access_request("someone@x.it"), max_pending=10)
+
+    rows = repo.list_access_requests_for_email("asker@x.it")
+
+    assert [r.email_normalized for r in rows] == ["asker@x.it"]
+
+
+def test_unused_recovery_codes_are_counted_never_returned(
+    repo: IdentityRepository,
+) -> None:
+    user = _user(repo, "codes@x.it")
+    assert repo.count_unused_recovery_codes(user) == 0
+    repo.replace_recovery_codes(
+        user, [("r1", "h1"), ("r2", "h2"), ("r3", "h3")], created_at=_T0
+    )
+    repo.redeem_recovery_code(user, "h2", _T0)
+    assert repo.count_unused_recovery_codes(user) == 2

@@ -57,7 +57,24 @@ export interface paths {
         get: operations["me"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete My Account
+         * @description Close the caller's own account and everything it owns. **202, and
+         *     uncancellable.**
+         *
+         *     The freeze happens before this returns — every session revoked (this one
+         *     included, so the cookie is cleared too), live invitations to the address
+         *     revoked, the account disabled — and the projects, their data and the
+         *     uploads are deleted after it on the durable ledger an administrator can
+         *     follow and resume. Backups are not touched: copies in them expire on the
+         *     backup schedule.
+         *
+         *     ``400`` when the typed address is not the account's; ``401`` for a wrong
+         *     password; ``403`` when the authenticator verification or the sign-in is
+         *     too old; ``409`` for the last active administrator and for a transfer in
+         *     flight.
+         */
+        delete: operations["delete_my_account"];
         options?: never;
         head?: never;
         patch?: never;
@@ -328,6 +345,50 @@ export interface paths {
          *     for an unknown id, one already revoked and another account's.
          */
         delete: operations["revoke_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/me/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export My Data
+         * @description A copy of what the app holds about the caller, as a JSON download.
+         *
+         *     Rate limited per account and in all (``data_export_max_*``): each export
+         *     walks the account's directories to size them. Audited, like the
+         *     administrator's export — a file of personal data is leaving the server.
+         */
+        get: operations["export_my_data"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/me/deletion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview My Deletion
+         * @description What ``DELETE /me`` would take, and what it will ask for.
+         */
+        get: operations["preview_my_deletion"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -989,6 +1050,23 @@ export interface paths {
          *     now own, and confirms again to run it.
          */
         post: operations["instantiate_template"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/privacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Privacy Notice */
+        get: operations["privacy_notice"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2491,6 +2569,36 @@ export interface components {
             status: "dismissed";
         };
         /**
+         * AccountDeleteBody
+         * @description Typed confirmation — the account's own address, because this has no
+         *     undo — and the current password, for an account that has one.
+         */
+        AccountDeleteBody: {
+            /** Confirm Email */
+            confirm_email: string;
+            /** Current Password */
+            current_password?: string | null;
+        };
+        /**
+         * AccountDeletionPreview
+         * @description What closing the account would take, so the confirmation can say it.
+         */
+        AccountDeletionPreview: {
+            /** Projects */
+            projects: number;
+            /**
+             * Reauthentication
+             * @enum {string}
+             */
+            reauthentication: "authenticator" | "password" | "sign_in";
+            /** Reauthenticated */
+            reauthenticated: boolean;
+            /** Last Admin */
+            last_admin: boolean;
+            /** Backup Retention Days */
+            backup_retention_days: number | null;
+        };
+        /**
          * AdmissionState
          * @description ``GET /system/admission`` — the deploy drain's view of this process.
          */
@@ -3056,6 +3164,44 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** DataExport */
+        DataExport: {
+            /**
+             * Format
+             * @default ghsci-account-export
+             * @constant
+             */
+            format: "ghsci-account-export";
+            /**
+             * Version
+             * @default 1
+             * @constant
+             */
+            version: 1;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            account: components["schemas"]["ExportAccount"];
+            /** Sessions */
+            sessions: components["schemas"]["ExportSession"][];
+            /** Oauth Links */
+            oauth_links: components["schemas"]["ExportOAuthLink"][];
+            /** Access Tokens */
+            access_tokens: components["schemas"]["ExportAccessToken"][];
+            /** Access Requests */
+            access_requests: components["schemas"]["ExportAccessRequest"][];
+            /** Invites Sent */
+            invites_sent: components["schemas"]["ExportInvite"][];
+            /** Invites Received */
+            invites_received: components["schemas"]["ExportInvite"][];
+            /** Projects */
+            projects: components["schemas"]["ExportProject"][];
+            /** Uploads */
+            uploads: components["schemas"]["ExportUpload"][] | null;
+            audit_log: components["schemas"]["ExportAuditLog"];
+        };
         /**
          * Dataset
          * @description One copy of a feed, as the Mobility Database downloaded it.
@@ -3091,6 +3237,212 @@ export interface components {
             codename: string;
         } & {
             [key: string]: unknown;
+        };
+        /** ExportAccessRequest */
+        ExportAccessRequest: {
+            /** Email */
+            email: string;
+            /** Note */
+            note: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Handled At */
+            handled_at: string | null;
+        };
+        /**
+         * ExportAccessToken
+         * @description A personal access token, by what its list shows: never its secret, its
+         *     keyed hash or the public id inside it.
+         */
+        ExportAccessToken: {
+            /** Name */
+            name: string;
+            /** Scopes */
+            scopes: string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
+        };
+        /** ExportAccount */
+        ExportAccount: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Email Verified */
+            email_verified: boolean;
+            /** Display Name */
+            display_name: string | null;
+            /** Role */
+            role: string;
+            /** Status */
+            status: string;
+            /** Ui Language */
+            ui_language: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Login At */
+            last_login_at: string | null;
+            /** Password Changed At */
+            password_changed_at: string | null;
+            /** Sign In Methods */
+            sign_in_methods: string[];
+            /** Totp Enrolled At */
+            totp_enrolled_at: string | null;
+            /** Totp Confirmed At */
+            totp_confirmed_at: string | null;
+            /** Recovery Codes Unused */
+            recovery_codes_unused: number;
+        };
+        /**
+         * ExportAuditLog
+         * @description Where the security events about the account are, since they are not here.
+         */
+        ExportAuditLog: {
+            /**
+             * Included
+             * @default false
+             * @constant
+             */
+            included: false;
+            /**
+             * Held In
+             * @default system_journal
+             * @constant
+             */
+            held_in: "system_journal";
+            /** Retention Days */
+            retention_days: number | null;
+            /**
+             * Note
+             * @default Sign-ins, invitations and changes to accounts are recorded in the server's system log, which this file does not include. Ask the operator of this deployment for them.
+             */
+            note: string;
+        };
+        /** ExportInvite */
+        ExportInvite: {
+            /** Email */
+            email: string;
+            /** Role */
+            role: string;
+            /** Purpose */
+            purpose: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Accepted At */
+            accepted_at: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
+            /** Delivery State */
+            delivery_state: string;
+        };
+        /** ExportOAuthLink */
+        ExportOAuthLink: {
+            /** Provider */
+            provider: string;
+            /** Provider Account Id */
+            provider_account_id: string;
+            /** Email At Link */
+            email_at_link: string;
+            /**
+             * Linked At
+             * Format: date-time
+             */
+            linked_at: string;
+        };
+        /** ExportProject */
+        ExportProject: {
+            /** Id */
+            id: string;
+            /** Codename */
+            codename: string;
+            /** Name */
+            name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Size On Disk Bytes */
+            size_on_disk_bytes: number | null;
+        };
+        /**
+         * ExportSession
+         * @description One sign-in. The session's id, and the keyed hashes of the address and
+         *     browser it came from, stay in the store: each is a credential or derived
+         *     from one, and none tells the reader anything.
+         */
+        ExportSession: {
+            /** State */
+            state: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Last Used At
+             * Format: date-time
+             */
+            last_used_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Absolute Expires At
+             * Format: date-time
+             */
+            absolute_expires_at: string;
+            /** Mfa Verified At */
+            mfa_verified_at: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
+            /** Current */
+            current: boolean;
+        };
+        /** ExportUpload */
+        ExportUpload: {
+            /** Name */
+            name: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Modified At
+             * Format: date-time
+             */
+            modified_at: string;
         };
         /**
          * FactoryResetRequest
@@ -3906,6 +4258,71 @@ export interface components {
         PreferencesRequest: {
             /** Ui Language */
             ui_language: string | null;
+        };
+        /** PrivacyNotice */
+        PrivacyNotice: {
+            operator: components["schemas"]["PrivacyOperator"];
+            /** Accounts */
+            accounts: boolean;
+            /** Access Requests */
+            access_requests: boolean;
+            /** Oauth Providers */
+            oauth_providers: string[];
+            /** Mail Delivery */
+            mail_delivery: ("manual" | "smtp") | null;
+            retention: components["schemas"]["PrivacyRetention"] | null;
+            /** Geocoder */
+            geocoder: string;
+        };
+        /**
+         * PrivacyOperator
+         * @description What the operator has stated. ``null`` means they have not.
+         */
+        PrivacyOperator: {
+            /** Controller Name */
+            controller_name: string | null;
+            /** Controller Contact */
+            controller_contact: string | null;
+            /** Dpo Contact */
+            dpo_contact: string | null;
+            /** Hosting Provider */
+            hosting_provider: string | null;
+            /** Supervisory Authority */
+            supervisory_authority: string | null;
+            /** Legal Basis */
+            legal_basis: string | null;
+            /** Third Country Transfers */
+            third_country_transfers: string | null;
+            /** Log Retention Days */
+            log_retention_days: number | null;
+            /** Access Log Addresses */
+            access_log_addresses: ("network" | "full") | null;
+            /** Backup Retention Days */
+            backup_retention_days: number | null;
+        };
+        /**
+         * PrivacyRetention
+         * @description The retention the code enforces on account data, from its settings.
+         */
+        PrivacyRetention: {
+            /** Session Idle Ttl S */
+            session_idle_ttl_s: number;
+            /** Session Absolute Ttl S */
+            session_absolute_ttl_s: number;
+            /** Admin Session Idle Ttl S */
+            admin_session_idle_ttl_s: number;
+            /** Admin Session Absolute Ttl S */
+            admin_session_absolute_ttl_s: number;
+            /** Expired Session Sweep S */
+            expired_session_sweep_s: number;
+            /** Invite Ttl S */
+            invite_ttl_s: number;
+            /** Invite Retention Days */
+            invite_retention_days: number;
+            /** Access Request Retention Days */
+            access_request_retention_days: number;
+            /** Rate Limit Window S */
+            rate_limit_window_s: number;
         };
         /** ProbeRequest */
         ProbeRequest: {
@@ -5620,6 +6037,37 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    delete_my_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountDeleteBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDeletionOut"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
     update_preferences: {
         parameters: {
             query?: never;
@@ -5982,6 +6430,53 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    export_my_data: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataExport"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    preview_my_deletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDeletionPreview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             default: components["responses"]["Problem"];
         };
     };
@@ -6827,6 +7322,27 @@ export interface operations {
             409: components["responses"]["Conflict"];
             422: components["responses"]["UnprocessableContent"];
             503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    privacy_notice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyNotice"];
+                };
+            };
             default: components["responses"]["Problem"];
         };
     };

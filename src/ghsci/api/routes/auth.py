@@ -165,14 +165,14 @@ class TotpVerifyRequest(BaseModel):
 _log = logging.getLogger("ghsci.auth")
 
 
-def _runtime_or_503(request: Request) -> AuthRuntime:
+def runtime_or_503(request: Request) -> AuthRuntime:
     runtime = get_auth_runtime(request)
     if runtime is None:
         raise AuthUnavailableProblem()
     return runtime
 
 
-def _apply_cookie(response: Response, spec: CookieSpec) -> None:
+def apply_cookie(response: Response, spec: CookieSpec) -> None:
     response.set_cookie(
         key=spec.key,
         value=spec.value,
@@ -188,7 +188,7 @@ def _no_store(response: Response) -> None:
     response.headers["Cache-Control"] = NO_STORE
 
 
-def _client_ip(request: Request) -> str:
+def client_ip(request: Request) -> str:
     return request.client.host if request.client is not None else "unknown"
 
 
@@ -202,7 +202,7 @@ def _count_public_auth_request(
     the whole deployment budget.
     """
 
-    source = _client_ip(request)
+    source = client_ip(request)
     report_quota(request, "public-auth", runtime.limiter_public_auth, source)
     report_quota(
         request,
@@ -219,7 +219,7 @@ def _report_sign_in_quota(runtime: AuthRuntime, request: Request) -> None:
     """The caller's own failed-attempt budget, by source address. Not the
     account's: its count includes other people's attempts on that account."""
 
-    report_quota(request, "sign-in", runtime.limiter_source, _client_ip(request))
+    report_quota(request, "sign-in", runtime.limiter_source, client_ip(request))
 
 
 def _session_state_for(user: AuthUser) -> SessionState:
@@ -276,11 +276,11 @@ def _establish_session(
         user,
         state=state,
         now=now,
-        client_ip=_client_ip(request),
+        client_ip=client_ip(request),
         user_agent=request.headers.get("user-agent"),
         mfa_verified_at=mfa_verified_at,
     )
-    _apply_cookie(
+    apply_cookie(
         response,
         session_cookie(
             runtime.settings, raw, max_age_s=_session_max_age(runtime, user)
@@ -302,10 +302,10 @@ def login(
     response: Response,
     identity: OptionalIdentityDep,
 ) -> UserOut:
-    runtime = _runtime_or_503(request)
+    runtime = runtime_or_503(request)
     now = utcnow()
     email = normalize_email(body.email)
-    source = _client_ip(request)
+    source = client_ip(request)
     _report_sign_in_quota(runtime, request)
     with translate_auth_errors():
         runtime.limiter_account.reserve(email, now)
@@ -376,7 +376,7 @@ def logout(
             runtime.sessions.revoke(repo, identity.raw_token, now=utcnow())
         audit("auth.logout", request=request, actor_id=str(identity.user.id))
     if runtime is not None:
-        _apply_cookie(response, clear_session_cookie(runtime.settings))
+        apply_cookie(response, clear_session_cookie(runtime.settings))
     _no_store(response)
     response.status_code = 204
     return response
@@ -406,7 +406,7 @@ def update_preferences(
     follow the user to another device: today, the app language. Only an
     offered language is accepted (preview ones only where this deployment
     lists them)."""
-    runtime = _runtime_or_503(request)
+    runtime = runtime_or_503(request)
     deployment = getattr(request.app.state, "deployment", None)
     previews = deployment.i18n.preview_languages if deployment is not None else []
     if body.ui_language is not None and body.ui_language not in {
@@ -441,7 +441,7 @@ def probe_invite(
     set the one-time invite-flow cookie that later carries the association
     into an OAuth start without a token in any URL."""
 
-    runtime = _runtime_or_503(request)
+    runtime = runtime_or_503(request)
     now = utcnow()
     with translate_auth_errors():
         _count_public_auth_request(runtime, request, now)
@@ -465,7 +465,7 @@ def probe_invite(
                     expires_at=now + timedelta(minutes=10),
                 )
             )
-    _apply_cookie(response, invite_flow_cookie(runtime.settings, raw_flow))
+    apply_cookie(response, invite_flow_cookie(runtime.settings, raw_flow))
     _no_store(response)
     return ProbeResponse(
         email=invite.email_normalized,
@@ -505,7 +505,7 @@ def accept_invite(
     (§4.5 recovery) — then establish a session. One transaction; the invite
     can be redeemed exactly once."""
 
-    runtime = _runtime_or_503(request)
+    runtime = runtime_or_503(request)
     now = utcnow()
     with translate_auth_errors():
         _count_public_auth_request(runtime, request, now)
@@ -580,7 +580,7 @@ def accept_invite(
         purpose=live.purpose,
         reason="recovery" if existing is not None else "created",
     )
-    _apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
+    apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
     _no_store(response)
     return _user_out(user, mfa_required=state == "pending_mfa")
 
@@ -597,7 +597,7 @@ def change_password(
     a hash exists — an OAuth-only user sets their first password without
     one."""
 
-    runtime = _runtime_or_503(request)
+    runtime = runtime_or_503(request)
     now = utcnow()
     with translate_auth_errors():
         user = identity_any.user
@@ -645,7 +645,7 @@ def totp_enroll(
     Re-enrolling before confirmation replaces the secret (fresh QR); after
     confirmation it is a 409 — recovery is an admin re-invite."""
 
-    runtime = _runtime_or_503(request)
+    runtime = runtime_or_503(request)
     with translate_auth_errors():
         with runtime.store.repository() as repo:
             if runtime.totp.is_confirmed(repo, identity.user.id):
@@ -675,9 +675,9 @@ def totp_verify(
     """Complete an admin login (``pending_mfa`` → rotated active session), or
     refresh the recent-MFA window on an already-active session (§4.9)."""
 
-    runtime = _runtime_or_503(request)
+    runtime = runtime_or_503(request)
     now = utcnow()
-    source = _client_ip(request)
+    source = client_ip(request)
     _report_sign_in_quota(runtime, request)
     with translate_auth_errors():
         runtime.limiter_source.reserve(source, now)
@@ -772,8 +772,8 @@ def _oauth_failure(runtime: AuthRuntime, slug: str) -> RedirectResponse:
     JSON problem document would strand it on a blank page (§9.4)."""
 
     response = RedirectResponse(f"/login?error={slug}", status_code=302)
-    _apply_cookie(response, clear_oauth_binding_cookie(runtime.settings))
-    _apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
+    apply_cookie(response, clear_oauth_binding_cookie(runtime.settings))
+    apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
     return response
 
 
@@ -802,7 +802,7 @@ def oauth_start(
     navigation is governed by no shipping CSP directive, while ``form-action``
     would block the redirect chain."""
 
-    runtime = _runtime_or_503(request)
+    runtime = runtime_or_503(request)
     if runtime.oauth is None:
         raise AuthUnavailableProblem()
 
@@ -838,10 +838,10 @@ def oauth_start(
             return _oauth_failure(runtime, exc.code)
 
     redirect = RedirectResponse(started.authorize_url, status_code=302)
-    _apply_cookie(
+    apply_cookie(
         redirect, oauth_binding_cookie(runtime.settings, started.binding_value)
     )
-    _apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
+    apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
     redirect.headers["Cache-Control"] = NO_STORE
     return redirect
 
@@ -861,7 +861,7 @@ def oauth_callback(
     """Complete a provider flow: consume the transaction, exchange the code,
     resolve a verified identity, then apply the §4.7 linking rules."""
 
-    runtime = _runtime_or_503(request)
+    runtime = runtime_or_503(request)
     if runtime.oauth is None:
         raise AuthUnavailableProblem()
     now = utcnow()
@@ -1025,8 +1025,8 @@ def oauth_callback(
         actor_id=str(user.id),
         reason=type(decision).__name__,
     )
-    _apply_cookie(redirect, clear_oauth_binding_cookie(runtime.settings))
-    _apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
+    apply_cookie(redirect, clear_oauth_binding_cookie(runtime.settings))
+    apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
     redirect.headers["Cache-Control"] = NO_STORE
     return redirect
 
@@ -1070,7 +1070,7 @@ def request_access(
     a failure.
     """
 
-    runtime = _runtime_or_503(request)
+    runtime = runtime_or_503(request)
     if not runtime.settings.access_requests_enabled:
         raise ApiRouteNotFoundError("access requests are not enabled")
 
@@ -1081,7 +1081,7 @@ def request_access(
     # Counted BEFORE any work, and counting every request — duplicates and
     # honeypot hits included. Excluding the cheap paths would let a flood pick
     # one and stay under the limit.
-    source = _client_ip(request)
+    source = client_ip(request)
     report_quota(request, "access-requests", runtime.limiter_access_requests, source)
     report_quota(
         request,

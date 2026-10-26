@@ -10,4 +10,11 @@ describe('auth routes', () => {
 		expect(isAuthPath('/admin')).toBe(false);
 		expect(isAuthPath('/')).toBe(false);
 	});
+
+	test('the privacy notice is readable signed out', () => {
+		// The request-access form links it for people with no account yet, so
+		// the session gate must not send them to /login first.
+		expect(isAuthPath('/privacy')).toBe(true);
+		expect(isAuthPath('/privacypolicy')).toBe(false);
+	});
 });

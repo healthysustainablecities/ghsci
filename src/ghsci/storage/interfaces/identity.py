@@ -761,9 +761,13 @@ class IdentityRepository(Protocol):
         the reason it is refused live in ``auth/tokens.py``."""
         ...
 
-    def list_access_tokens(self, user_id: AuthUserId) -> list[PersonalAccessToken]:
+    def list_access_tokens(
+        self, user_id: AuthUserId, *, include_revoked: bool = False
+    ) -> list[PersonalAccessToken]:
         """The account's tokens that are not revoked (expired ones included,
-        until the sweep), newest first."""
+        until the sweep), newest first. ``include_revoked`` adds the revoked
+        ones the sweep has not removed yet: the data export lists everything
+        the store holds about the account."""
         ...
 
     def touch_access_token(
@@ -873,6 +877,35 @@ class IdentityRepository(Protocol):
 
     def consume_invite_flow(self, flow_id: str, *, now: datetime) -> InviteFlow | None:
         """Atomically consume, same contract as the OAuth transaction."""
+        ...
+
+    # -- what an account can download about itself -----------------------
+    #
+    # Read-only and per person, for `GET /auth/me/export`. Every row a list
+    # returns is one this store still holds — revoked and spent ones included,
+    # until the sweep removes them — because that is what a copy of "what the
+    # app holds about me" has to show.
+
+    def list_sessions_for_user(self, user_id: AuthUserId) -> list[AuthSession]:
+        """Every session row for ``user_id``, newest first."""
+        ...
+
+    def list_invites_issued_by(self, user_id: AuthUserId) -> list[AuthInvite]:
+        """Invitations this account sent, newest first."""
+        ...
+
+    def list_invites_for_email(self, email_normalized: str) -> list[AuthInvite]:
+        """Invitations addressed to ``email_normalized``, newest first."""
+        ...
+
+    def list_access_requests_for_email(
+        self, email_normalized: str
+    ) -> list[AccessRequest]:
+        """Access requests made from ``email_normalized``, newest first."""
+        ...
+
+    def count_unused_recovery_codes(self, user_id: AuthUserId) -> int:
+        """How many recovery codes remain. A count: the hashes stay here."""
         ...
 
     # -- meta (§4.0, §12) -------------------------------------------------

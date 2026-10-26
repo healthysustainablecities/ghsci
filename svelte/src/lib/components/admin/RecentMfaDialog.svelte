@@ -6,8 +6,9 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 
 	// Mounted once per route surface that can start a challenge: by the admin
-	// layout for its panels, and by the project maintenance page for the global
-	// operations exposed there. Those surfaces never coexist in one route tree,
+	// layout for its panels, by the project maintenance page for the global
+	// operations exposed there, and by Preferences → Account for an administrator
+	// closing their own account. Those surfaces never coexist in one route tree,
 	// so there remains exactly one dialog for the session challenge.
 	//
 	// `AlertDialog`, the same primitive `ConfirmDialog` uses, rather than a

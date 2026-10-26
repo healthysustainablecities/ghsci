@@ -36,6 +36,9 @@
 		"/(auth)/login": {
 			"brotliBytes": 164569
 		},
+		"/(auth)/privacy": {
+			"brotliBytes": 162526
+		},
 		"/preferences": {
 			"brotliBytes": 181083
 		},

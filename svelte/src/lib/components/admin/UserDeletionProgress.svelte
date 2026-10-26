@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
 	import { api } from '#lib/api/client.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// Follows one account deletion. **There is no cancel affordance, and that is
 	// deliberate** — a half-deleted account cannot be un-deleted, so a Cancel
@@ -11,31 +13,48 @@
 	// `blocked` is shown as WAITING, not failing: a workflow is still running on
 	// one of the captured projects, and the operation resumes on its own when
 	// that clears. Only a terminal failure offers Retry.
-
-	let { operationId, onfinished }: { operationId: string; onfinished?: () => void } = $props();
+	//
+	// Two callers. The admin console follows the operation by polling the admin
+	// endpoint. An account that closed itself (Preferences → Account) cannot: its
+	// sessions were revoked by the same request, so it passes the 202's body as
+	// `initial` with `follow` off, and this shows where the deletion stood when
+	// the account was signed out.
 
 	type Deletion = {
 		operation_id: string;
 		status: string;
-		error_category: string | null;
-		detail: string | null;
+		error_category?: string | null;
+		detail?: string | null;
 		projects_total: number;
 		projects_deleted: number;
 		cancellable: boolean;
 	};
 
-	let deletion = $state<Deletion | null>(null);
+	let {
+		operationId,
+		initial = null,
+		follow = true,
+		onfinished
+	}: {
+		operationId: string;
+		initial?: Deletion | null;
+		follow?: boolean;
+		onfinished?: () => void;
+	} = $props();
+
+	// The starting value only: polling replaces it.
+	let deletion = $state<Deletion | null>(untrack(() => initial));
 	let error = $state<string | null>(null);
 	let retrying = $state(false);
 
 	const finished = $derived(deletion?.status === 'done' || deletion?.status === 'failed');
 	const label = $derived(
 		{
-			frozen: 'Deleting projects',
-			projects_deleted: 'Removing uploads',
-			uploads_removed: 'Removing the account',
-			done: 'Deleted',
-			failed: 'Stopped'
+			frozen: m.user_deletion_frozen(),
+			projects_deleted: m.user_deletion_projects_deleted(),
+			uploads_removed: m.user_deletion_uploads_removed(),
+			done: m.user_deletion_done(),
+			failed: m.user_deletion_failed()
 		}[deletion?.status ?? ''] ?? deletion?.status
 	);
 
@@ -44,7 +63,7 @@
 			params: { path: { operation_id: operationId } }
 		});
 		if (err) {
-			error = problemMessage(err, 'Could not read that deletion.');
+			error = problemMessage(err, m.user_deletion_read_failed());
 			return;
 		}
 		const previous = deletion?.status;
@@ -53,6 +72,7 @@
 	}
 
 	$effect(() => {
+		if (!follow) return;
 		void poll();
 		// Stops itself once terminal. A `blocked` operation keeps polling because
 		// it genuinely is still going — it is waiting, not stuck.
@@ -78,7 +98,7 @@
 		);
 		retrying = false;
 		if (err) {
-			error = problemMessage(err, 'Could not resume that deletion.');
+			error = problemMessage(err, m.user_deletion_resume_failed());
 			return;
 		}
 		await poll();
@@ -95,24 +115,28 @@
 		<div class="flex items-center justify-between gap-4">
 			<p class="font-medium">{label}</p>
 			<p class="text-muted-foreground text-xs">
-				{deletion.projects_deleted} of {deletion.projects_total} projects
+				{m.user_deletion_projects({
+					deleted: deletion.projects_deleted,
+					total: deletion.projects_total
+				})}
 			</p>
 		</div>
 
 		{#if deletion.error_category === 'blocked'}
 			<p class="text-muted-foreground text-xs">
-				Waiting for a workflow to finish. This resumes on its own — nothing is stuck.
+				{m.user_deletion_waiting()}
 				{#if deletion.detail}<br />{deletion.detail}{/if}
 			</p>
 		{:else if deletion.status === 'failed'}
-			<p class="text-destructive text-xs">{deletion.detail ?? 'The deletion stopped.'}</p>
-			<Button variant="outline" size="sm" disabled={retrying} onclick={retry}>
-				{retrying ? 'Resuming…' : 'Retry'}
-			</Button>
+			<p class="text-destructive text-xs">{deletion.detail ?? m.user_deletion_stopped()}</p>
+			<!-- Only where someone can act on it: resuming is an administrator's. -->
+			{#if follow}
+				<Button variant="outline" size="sm" disabled={retrying} onclick={retry}>
+					{retrying ? m.user_deletion_resuming() : m.user_deletion_retry()}
+				</Button>
+			{/if}
 		{:else if deletion.status !== 'done'}
-			<p class="text-muted-foreground text-xs">
-				This cannot be cancelled. The account is already signed out and disabled.
-			</p>
+			<p class="text-muted-foreground text-xs">{m.user_deletion_uncancellable()}</p>
 		{/if}
 
 		{#if error}
