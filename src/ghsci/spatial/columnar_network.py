@@ -11,7 +11,6 @@ import gc
 import hashlib
 import math
 import resource
-import struct
 import sys
 import time
 from dataclasses import asdict, dataclass
@@ -25,6 +24,16 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from ghsci.spatial.network_versions import COLUMNAR_NETWORK_BUILDER_VERSION
+from ghsci.spatial.table_digest import (
+    Field,
+    byte_lengths,
+    packed_bytes,
+    real_numbers,
+    text_bytes,
+    update_rows,
+    whole_numbers,
+    wkb_bytes,
+)
 from ghsci.storage.interfaces.osm_network import (
     OsmNetworkReadSpec,
     OsmNetworkReadStats,
@@ -369,28 +378,50 @@ def build_columnar_network(
 def semantic_network_tables_sha256(
     nodes: gpd.GeoDataFrame, edges: gpd.GeoDataFrame
 ) -> str:
-    """Hash scientific content independently of incidental parallel-edge keys."""
+    """Hash scientific content independently of incidental parallel-edge keys.
+
+    Per node in id order: ``str(osmid)``, NUL, ``struct.pack("!ddq", x, y,
+    street_count)``, the WKB's length (``"!Q"``) and the WKB; per edge in
+    canonical order: ``str(u)``, NUL, ``str(v)``, NUL, ``"!d"`` length, the WKB's
+    length and the WKB. Those bytes are the network's cache identity; they are
+    built a column at a time (``table_digest``), the same bytes the row loop fed
+    ``hashlib``."""
+
+    def node_fields(rows: Any) -> list[Field]:
+        geometry = wkb_bytes(rows["geometry"])
+        return [
+            text_bytes(rows["osmid"]),
+            b"\0",
+            packed_bytes(
+                len(rows),
+                (">f8", real_numbers(rows["x"])),
+                (">f8", real_numbers(rows["y"])),
+                (">i8", whole_numbers(rows["street_count"])),
+                (">u8", byte_lengths(geometry)),
+            ),
+            geometry,
+        ]
+
+    def edge_fields(rows: Any) -> list[Field]:
+        geometry = wkb_bytes(rows["geometry"])
+        return [
+            text_bytes(rows["u"]),
+            b"\0",
+            text_bytes(rows["v"]),
+            b"\0",
+            packed_bytes(
+                len(rows),
+                (">f8", real_numbers(rows["length"])),
+                (">u8", byte_lengths(geometry)),
+            ),
+            geometry,
+        ]
 
     digest = hashlib.sha256()
     digest.update(b"network-v1\0nodes\0")
-    for row in nodes.sort_values("osmid").itertuples(index=False):
-        digest.update(str(row.osmid).encode())
-        digest.update(b"\0")
-        digest.update(struct.pack("!ddq", float(row.x), float(row.y), row.street_count))
-        geometry = row.geometry.wkb
-        digest.update(struct.pack("!Q", len(geometry)))
-        digest.update(geometry)
+    update_rows(digest, nodes.sort_values("osmid"), node_fields)
     digest.update(b"\0edges\0")
-    canonical = _canonicalize_edges(edges)
-    for row in canonical.itertuples(index=False):
-        digest.update(str(row.u).encode())
-        digest.update(b"\0")
-        digest.update(str(row.v).encode())
-        digest.update(b"\0")
-        digest.update(struct.pack("!d", float(row.length)))
-        geometry = row.geometry.wkb
-        digest.update(struct.pack("!Q", len(geometry)))
-        digest.update(geometry)
+    update_rows(digest, _canonicalize_edges(edges), edge_fields)
     return digest.hexdigest()
 
 

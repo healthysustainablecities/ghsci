@@ -687,7 +687,11 @@ def distances_from_snaps(
 ) -> Any:
     """The nearest-destination field from destinations already snapped to the
     network (the search half of :func:`nearest_destination_distances`; also the seam
-    the legacy kernel harness feeds legacy's own snaps through)."""
+    the legacy kernel harness feeds legacy's own snaps through).
+
+    Seeds are folded in the graph's own numbering; the search runs on the routing
+    layout (``_reach_layout``) and the field is read back in the graph's numbering,
+    so nothing outside the search sees the layout."""
     import numpy as np
 
     node_count = rx_graph.num_nodes()
@@ -718,17 +722,18 @@ def distances_from_snaps(
     # origin → destination. Searching the TRANSPOSE from the same seeds answers
     # the right one, because a path on the transpose is its original reversed.
     # For the symmetric pedestrian graph the two coincide, so nothing changes.
-    csr = _reach_csr_arrays(rx_graph, reverse=is_directed_graph(rx_graph))
-    if csr is None:
-        indptr = np.zeros(node_count + 1, dtype=np.int32)
-        indices = np.empty(0, dtype=np.int32)
-        weights = np.empty(0, dtype=np.float64)
-    else:
-        indptr, indices, weights = csr
+    layout = _reach_layout(rx_graph, reverse=is_directed_graph(rx_graph))
     seed_nodes = np.fromiter(seed_offsets, dtype=np.int32, count=len(seed_offsets))
     seed_costs = np.fromiter(
         seed_offsets.values(), dtype=np.float64, count=len(seed_offsets)
     )
+    if layout is None:
+        indptr = np.zeros(node_count + 1, dtype=np.int32)
+        indices = np.empty(0, dtype=np.int32)
+        weights = np.empty(0, dtype=np.float64)
+    else:
+        indptr, indices, weights = layout.indptr, layout.indices, layout.weights
+        seed_nodes = layout.rank[seed_nodes]
     super_source = node_count
     graph = csr_matrix(
         (
@@ -741,6 +746,8 @@ def distances_from_snaps(
     distances = dijkstra(
         graph, directed=True, indices=super_source, limit=max_distance_m
     )[:node_count]
+    if layout is not None:
+        distances = distances[layout.rank]  # back to the graph's own numbering
     distances.setflags(write=False)
     return distances
 
@@ -779,20 +786,23 @@ def _leg_capped_distances(
 
     from ghsci.indicators.builtins._leg_cap_kernel import leg_capped_min_chunk
 
-    csr = _reach_csr_arrays(rx_graph, reverse=is_directed_graph(rx_graph))
+    layout = _reach_layout(rx_graph, reverse=is_directed_graph(rx_graph))
     seeds = np.fromiter(seed_offsets, dtype=np.int32, count=len(seed_offsets))
     offsets = np.rint(
         np.fromiter(seed_offsets.values(), dtype=np.float64, count=len(seed_offsets))
     )
-    if csr is None or not cap_m >= 0 or not bool(np.isfinite(offsets).all()):
+    if layout is None or not cap_m >= 0 or not bool(np.isfinite(offsets).all()):
         return _leg_capped_distances_scipy(rx_graph, seed_offsets, node_count, cap_m)
-    if bool(np.any(csr[2] < 0)):
+    csr = (layout.indptr, layout.indices, layout.weights)
+    if bool(np.any(layout.weights < 0)):
         # The kernel would loop or overrun its heap; scipy's search hangs or
         # aborts the process on one too.
         raise ValueError("a street of negative length cannot be searched")
     kernel: Any = leg_capped_min_chunk  # numba's stub hides the signature
-    # Seeds in node order, as the scipy search took them. The minimum does not
-    # depend on it; neighbouring seeds searched in turn reuse what is in cache.
+    # Seeds in the layout's order, as the scipy search takes them. The minimum
+    # does not depend on it; neighbouring seeds searched in turn reuse what is in
+    # cache.
+    seeds = layout.rank[seeds]
     order = np.argsort(seeds)
     seeds, offsets = seeds[order], offsets[order]
     cap = float(cap_m)
@@ -806,7 +816,7 @@ def _leg_capped_distances(
         for chunk in chunks:
             raise_if_aborted()
             kernel(*csr, seeds[chunk], offsets[chunk], cap, out)
-        return _read_only(np.rint(out))
+        return _read_only(np.rint(out[layout.rank]))
 
     def search(chunk: slice) -> Any:
         # Its own field per chunk: two threads never write one array.
@@ -824,7 +834,7 @@ def _leg_capped_distances(
             np.minimum(out, field, out=out)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
-    return _read_only(np.rint(out))
+    return _read_only(np.rint(out[layout.rank]))
 
 
 def _leg_capped_distances_scipy(
@@ -832,7 +842,8 @@ def _leg_capped_distances_scipy(
 ) -> Any:
     """``_leg_capped_distances`` with scipy's Dijkstra, a dense row over every node
     per seed: its oracle in the tests, and what it falls back to for a graph with
-    no edge or a cap or offset outside the kernel's domain."""
+    no edge or a cap or offset outside the kernel's domain. Like the kernel, it
+    searches the routing layout and maps the field back."""
     import numpy as np
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import dijkstra
@@ -842,13 +853,16 @@ def _leg_capped_distances_scipy(
     offsets = np.rint(
         np.fromiter(seed_offsets.values(), dtype=np.float64, count=len(seed_offsets))
     )
-    csr = _reach_csr_arrays(rx_graph, reverse=is_directed_graph(rx_graph))
-    if csr is None:
+    layout = _reach_layout(rx_graph, reverse=is_directed_graph(rx_graph))
+    if layout is None:
         # No edge: a seed reaches only itself, at distance 0.
         np.minimum.at(out, seeds, offsets)
         return _read_only(np.rint(out))
-    indptr, indices, weights = csr
-    graph = csr_matrix((weights, indices, indptr), shape=(node_count, node_count))
+    graph = csr_matrix(
+        (layout.weights, layout.indices, layout.indptr),
+        shape=(node_count, node_count),
+    )
+    seeds = layout.rank[seeds]
     order = np.argsort(seeds)
     seeds, offsets = seeds[order], offsets[order]
     # The same chunking as legacy, to bound the dense chunk x nodes matrix.
@@ -865,7 +879,7 @@ def _leg_capped_distances_scipy(
         block[block > cap_m] = np.inf
         block += offsets[start : start + chunk, None]
         np.minimum(out, block.min(axis=0), out=out)
-    return _read_only(np.rint(out))
+    return _read_only(np.rint(out[layout.rank]))
 
 
 def _read_only(array: Any) -> Any:
@@ -1048,6 +1062,114 @@ def _reach_csr_arrays(
     return built
 
 
+#: Where the routing layout is cached (see ``_reach_layout``), beside the CSR it
+#: renumbers and under the same signature.
+_REACH_LAYOUT_CACHE_KEY = "_ghsci_reach_layout"
+
+
+@dataclass(frozen=True)
+class _ReachLayout:
+    """The routing CSR with its nodes renumbered for the searches.
+
+    ``order[i]`` is the graph node at position ``i`` of the renumbered CSR and
+    ``rank[node]`` is that position, so ``rank[order] == arange(n)``. A search
+    maps its sources through ``rank``, runs on ``indptr`` / ``indices`` /
+    ``weights``, and reads its answer back through ``rank``; nothing outside a
+    search ever sees a renumbered index."""
+
+    order: Any
+    rank: Any
+    indptr: Any
+    indices: Any
+    weights: Any
+
+
+def _routing_order(indptr: Any, indices: Any, *, symmetric: bool) -> Any:
+    """The node order the searches run in: reverse Cuthill-McKee.
+
+    A graph's indices are its table's row order, which is OSM id order. That
+    keeps a street's nodes together but spreads a neighbourhood over the whole
+    index range, so a bounded search jumps across the distance array and the
+    CSR at every step. Reverse Cuthill-McKee numbers the graph breadth first,
+    front by front, which keeps every street within about one front: on a
+    608,400-node street grid numbered like OSM ids (streets in random order),
+    the density search took 5.6 s and 2.9 s renumbered. It reads the pattern
+    only, of the graph made symmetric when it is not ``symmetric``."""
+    import numpy as np
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import reverse_cuthill_mckee
+
+    n = indptr.size - 1
+    pattern = csr_matrix(
+        (np.ones(indices.size, dtype=np.int8), indices, indptr), shape=(n, n)
+    )
+    return reverse_cuthill_mckee(pattern, symmetric_mode=symmetric).astype(np.int32)
+
+
+def _renumbered_rows(ptr: Any, order: Any, *columns: Any) -> tuple[Any, list[Any]]:
+    """A CSR-shaped structure (``ptr`` and its per-entry ``columns``) with its
+    rows taken in ``order``: row ``i`` of the result is row ``order[i]``, its
+    entries in their own order."""
+    import numpy as np
+
+    counts = np.diff(ptr)[order]
+    new_ptr = np.zeros(order.size + 1, dtype=ptr.dtype)
+    np.cumsum(counts, out=new_ptr[1:])
+    take = np.repeat(ptr[order] - new_ptr[:-1], counts) + np.arange(
+        new_ptr[-1], dtype=np.int64
+    )
+    return new_ptr, [column[take] for column in columns]
+
+
+def _reach_layout(rx_graph: Any, *, reverse: bool = False) -> _ReachLayout | None:
+    """The routing CSR (``_reach_csr_arrays``) renumbered by ``_routing_order``,
+    or ``None`` for a graph with no edges. Built once per graph and orientation
+    and cached on its attrs, like the CSR.
+
+    Renumbering changes the order a search settles nodes that are equally far,
+    and nothing else: a distance is the smallest sum of lengths over the paths,
+    added in path order from the source, whichever equal node comes first; a
+    bound is inclusive either way; a mean is exactly rounded and a minimum is a
+    minimum. Every tie-break that reads a node index (nearest-node snapping, the
+    edge index, the first cell of a boundary node) runs outside the searches, in
+    the graph's own numbering."""
+    import numpy as np
+
+    directed = is_directed_graph(rx_graph)
+    signature = (rx_graph.num_nodes(), rx_graph.num_edges(), directed, reverse)
+    cache_key = (_REACH_LAYOUT_CACHE_KEY, reverse)
+    attrs = getattr(rx_graph, "attrs", None)
+    if isinstance(attrs, dict):
+        entry = attrs.get(cache_key)
+        if entry is not None and entry[0] == signature:
+            return entry[1]  # type: ignore[no-any-return]
+
+    csr = _reach_csr_arrays(rx_graph, reverse=reverse)
+    if csr is None:
+        return None
+    indptr, indices, weights = csr
+    order = _routing_order(indptr, indices, symmetric=not directed)
+    rank = np.empty_like(order)
+    rank[order] = np.arange(order.size, dtype=order.dtype)
+    new_indptr, (new_indices, new_weights) = _renumbered_rows(
+        indptr, order, indices, weights
+    )
+    layout = _ReachLayout(
+        order=order,
+        rank=rank,
+        indptr=new_indptr,
+        indices=rank[new_indices],
+        weights=new_weights,
+    )
+    attrs = getattr(rx_graph, "attrs", None)  # _reach_csr_arrays may have made it
+    if isinstance(attrs, dict):
+        # The layout replaces the CSR it renumbers: no search reads that one,
+        # and it is as large as the layout's own arrays.
+        attrs.pop((_REACH_CSR_CACHE_KEY, reverse), None)
+        attrs[cache_key] = (signature, layout)
+    return layout
+
+
 #: Sources per kernel call: the unit of work a thread takes, and the
 #: granularity at which a cancelled run stops (~0.3 s of London's search).
 _REACH_CHUNK_SOURCES = 4_096
@@ -1072,6 +1194,11 @@ def reached_cell_means(
 
     The mean is ``math.fsum(terms) / len(terms)``, bit for bit (see
     ``_reach_kernel.fsum_cells``), reduced inside the search, per source.
+
+    The search runs on the routing layout (``_reach_layout``): the node -> cell
+    map is renumbered with it and the sources are taken in its order, so
+    neighbouring searches touch neighbouring memory. Each row of the result is
+    its own source's whatever the order, and the rows come back in the caller's.
     """
     import numpy as np
 
@@ -1081,20 +1208,24 @@ def reached_cell_means(
     source_ids = np.asarray(sources, dtype=np.int32)
     values = np.ascontiguousarray(values, dtype=np.float64)
     out = np.zeros((source_ids.size, values.shape[1]), dtype=np.float64)
-    csr = _reach_csr_arrays(rx_graph)
-    if csr is None:
+    cell_ptr = np.asarray(cell_ptr, dtype=np.int64)
+    cell_idx = np.asarray(cell_idx, dtype=np.int32)
+    layout = _reach_layout(rx_graph)
+    by_rank = None
+    if layout is None:
         # No edges: each source reaches only itself (distance 0 <= cutoff).
-        csr = (
+        csr: tuple[Any, Any, Any] = (
             np.zeros(rx_graph.num_nodes() + 1, dtype=np.int32),
             np.empty(0, dtype=np.int32),
             np.empty(0, dtype=np.float64),
         )
-    arrays = (
-        *csr,
-        np.asarray(cell_ptr, dtype=np.int64),
-        np.asarray(cell_idx, dtype=np.int32),
-        values,
-    )
+    else:
+        csr = (layout.indptr, layout.indices, layout.weights)
+        cell_ptr, (cell_idx,) = _renumbered_rows(cell_ptr, layout.order, cell_idx)
+        ranked = layout.rank[source_ids]
+        by_rank = np.argsort(ranked, kind="stable")
+        source_ids = ranked[by_rank]
+    arrays = (*csr, cell_ptr, cell_idx, values)
     cutoff = float(max_distance_m)
 
     def search(chunk: slice) -> None:
@@ -1109,19 +1240,23 @@ def reached_cell_means(
         for chunk in chunks:
             raise_if_aborted()
             search(chunk)
-        return out
-    from concurrent.futures import ThreadPoolExecutor
+    else:
+        from concurrent.futures import ThreadPoolExecutor
 
-    pool = ThreadPoolExecutor(workers, thread_name_prefix="reach-search")
-    try:
-        # One cancellation check per finished chunk. On abort (or a failed
-        # chunk) the queued chunks are dropped; only those already running
-        # finish, which bounds the wait to one chunk per thread.
-        for _ in pool.map(search, chunks):
-            raise_if_aborted()
-    finally:
-        pool.shutdown(wait=True, cancel_futures=True)
-    return out
+        pool = ThreadPoolExecutor(workers, thread_name_prefix="reach-search")
+        try:
+            # One cancellation check per finished chunk. On abort (or a failed
+            # chunk) the queued chunks are dropped; only those already running
+            # finish, which bounds the wait to one chunk per thread.
+            for _ in pool.map(search, chunks):
+                raise_if_aborted()
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+    if by_rank is None:
+        return out
+    rows = np.empty_like(out)
+    rows[by_rank] = out  # back to the caller's order
+    return rows
 
 
 _CUTOFF_VISITOR_CLS: Any = None

@@ -161,6 +161,56 @@ reduction over sources is either exactly rounded (`fsum_cells`) or a minimum,
 which does not depend on order, so neither chunking nor threads change a value.
 Neither kernel can take a negative length; `_leg_capped_distances` refuses one.
 
+### Node order of the routing graph
+
+A routing graph's node indices are the network table's row order, which is OSM
+id order. A street's nodes are numbered together, but a neighbourhood's streets
+are spread over the whole range (on Las Palmas the two ends of a street are on
+average 16% of the range apart; numbered at random they would be 33%), so a
+bounded search jumps across its distance array and the CSR at every step. The searches therefore run on the
+routing CSR renumbered by reverse Cuthill-McKee (`_reach_layout`, built once per
+graph and cached beside the CSR). Sources go in through its `rank` and answers
+come back through it, and a batch of sources is searched in layout order, so
+consecutive searches touch the same memory. Nothing outside the three searches
+(`reached_cell_means`, `distances_from_snaps`, `_leg_capped_distances`) sees a
+renumbered index.
+
+The stored tables keep their order. Their bytes are the network's
+`artifact_sha256`, and the tie-breaks that read a position run on it: the
+nearest node in the KDTree and the nearest edge in the STRtree (between two
+equally near, the tree built in table order decides), the parallel-edge fold (a
+NaN length seen first sticks) and the first cell of a node on a cell boundary.
+
+Renumbering moves no value. A distance is the smallest sum of lengths over the
+paths, added one at a time from the source, so it does not depend on which of
+two equally far nodes is settled first; the bounds are inclusive; a mean is
+exactly rounded and a minimum is a minimum. `tests/unit/test_routing_layout.py`
+renumbers random graphs (ties, zero lengths, parallel and one-way streets) every
+way and requires the same bits. `tests/e2e/test_reference_project_layout_parity.py`
+computes every indicator of the Las Palmas reference project in the graph's own
+order and on the layout, under each methodology, and requires the same bits,
+flags and lineage.
+
+| Searches | Graph order | Layout |
+|---|---:|---:|
+| Density search, 20,000 sources at 1 km, on a 608,400-node street grid numbered like OSM ids (`tests/perf/test_routing_layout_bench.py`) | 5.6 s | 2.9 s |
+| Every search of a Las Palmas `legacy_v0` run (12k nodes), median of 11 | 0.53 s | 0.53 s |
+
+Las Palmas fits in cache in either order, so it gains nothing. The layout takes
+2 ms to build there and 0.2 s on the 608k-node grid, once per run.
+
+### Network digests
+
+`semantic_network_tables_sha256` and `legacy_network_sha256` name a network in
+its `meta.json` and its sentinel, so their bytes are part of every cache's
+identity. They are defined row by row (`str(id)`, `struct.pack` fields, WKB).
+`ghsci.spatial.table_digest` builds each field for 65,536 rows at a time and
+feeds SHA-256 the same bytes, so the hex is the row loop's: 26 s to 9 s on
+London-sized tables (1.69M edge rows), 0.45 s to 0.11 s on Las Palmas. Most of
+what remains is `_canonicalize_edges` (3.7 s at London scale), which the build
+also calls. `tests/unit/test_network_digests.py` keeps the row loop as its
+oracle and pins the hex of a fixture network.
+
 ## Automatic qualification
 
 Performance is evaluated at two levels:

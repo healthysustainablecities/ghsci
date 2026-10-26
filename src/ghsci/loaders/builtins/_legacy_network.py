@@ -11,10 +11,20 @@ hash of the result.
 from __future__ import annotations
 
 import hashlib
-import struct
 from typing import Any
 
 import networkx as nx
+
+from ghsci.spatial.table_digest import (
+    Field,
+    byte_lengths,
+    packed_bytes,
+    real_numbers,
+    text_bytes,
+    update_rows,
+    whole_numbers,
+    wkb_bytes,
+)
 
 
 def prune_short_dangles(graph: Any, threshold_m: float) -> tuple[int, int]:
@@ -82,23 +92,49 @@ def legacy_single_overpass_request(guarded_polygon: Any) -> bool:
 def legacy_network_sha256(nodes: Any, edges: Any) -> str:
     """Hash of the folded network's scientific content: every node and its street
     count, every edge with its key, the order of its ends, its length, its geometry
-    (so the direction it is stored in) and its way kind."""
+    (so the direction it is stored in) and its way kind.
+
+    Per node in id order: ``str(osmid)``, NUL, ``struct.pack("!ddq", x, y,
+    street_count)`` and the WKB; per edge in ``(u, v, key)`` order: ``u``, ``v`` and
+    ``key`` each followed by NUL, ``"!d"`` length, the WKB's length (``"!Q"``), the
+    WKB, the way kind and NUL. Built a column at a time (``table_digest``): the
+    bytes the row loop fed ``hashlib``, so the same hex."""
+
+    def node_fields(rows: Any) -> list[Field]:
+        return [
+            text_bytes(rows["osmid"]),
+            b"\0",
+            packed_bytes(
+                len(rows),
+                (">f8", real_numbers(rows["x"])),
+                (">f8", real_numbers(rows["y"])),
+                (">i8", whole_numbers(rows["street_count"])),
+            ),
+            wkb_bytes(rows["geometry"]),
+        ]
+
+    def edge_fields(rows: Any) -> list[Field]:
+        geometry = wkb_bytes(rows["geometry"])
+        return [
+            text_bytes(rows["u"]),
+            b"\0",
+            text_bytes(rows["v"]),
+            b"\0",
+            text_bytes(rows["key"]),
+            b"\0",
+            packed_bytes(
+                len(rows),
+                (">f8", real_numbers(rows["length"])),
+                (">u8", byte_lengths(geometry)),
+            ),
+            geometry,
+            text_bytes(rows["highway"]),
+            b"\0",
+        ]
+
     digest = hashlib.sha256()
     digest.update(b"legacy-fold-network-v1\0nodes\0")
-    for node in nodes.sort_values("osmid").itertuples(index=False):
-        digest.update(str(node.osmid).encode())
-        digest.update(b"\0")
-        digest.update(
-            struct.pack("!ddq", float(node.x), float(node.y), node.street_count)
-        )
-        digest.update(node.geometry.wkb)
+    update_rows(digest, nodes.sort_values("osmid"), node_fields)
     digest.update(b"\0edges\0")
-    for edge in edges.sort_values(["u", "v", "key"]).itertuples(index=False):
-        digest.update(f"{edge.u}\0{edge.v}\0{edge.key}\0".encode())
-        digest.update(struct.pack("!d", float(edge.length)))
-        geometry = edge.geometry.wkb
-        digest.update(struct.pack("!Q", len(geometry)))
-        digest.update(geometry)
-        digest.update(str(edge.highway).encode())
-        digest.update(b"\0")
+    update_rows(digest, edges.sort_values(["u", "v", "key"]), edge_fields)
     return digest.hexdigest()
