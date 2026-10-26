@@ -23,7 +23,11 @@ pytestmark = pytest.mark.unit
 _PAYLOAD = b"fake-pbf-bytes"
 
 
-def _resolved(url: str = "https://x/nord-ovest-latest.osm.pbf") -> ResolvedSource:
+def _resolved(
+    url: str = "https://x/nord-ovest-latest.osm.pbf",
+    *,
+    content_sha256: str | None = None,
+) -> ResolvedSource:
     return ResolvedSource(
         source_key="osm:test",
         provider="osm_extract",
@@ -31,6 +35,7 @@ def _resolved(url: str = "https://x/nord-ovest-latest.osm.pbf") -> ResolvedSourc
         identity_sha256="ident",
         validator_kind="md5",
         validator_value=hashlib.md5(_PAYLOAD).hexdigest(),  # noqa: S324
+        content_sha256=content_sha256,
         resolved_at=datetime.now(UTC),
         metadata={"extract_id": "geofabrik:nord-ovest"},
     )
@@ -166,3 +171,53 @@ def test_prefetch_source_lands_resolved_extract_under_cache_dir(
     assert landed[0]["resolved"] is resolved
     assert landed[0]["base_dir"] == tmp_path / "cache" / "osm"
     assert landed[0]["cache_catalog_path"] == tmp_path / "catalog.sqlite"
+
+
+def test_prefetch_leaves_a_pinned_extract_that_left_the_cache_to_the_loader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project pinned to an extract the cache has since evicted reruns from
+    its clipped copy, which only the loader can see. Downloading here would
+    fetch the provider's newer file and fail the run ahead of it."""
+    landed: list[str] = []
+    calls: list[str] = []
+    resolved = _resolved(content_sha256=hashlib.sha256(_PAYLOAD).hexdigest())
+    monkeypatch.setattr(
+        OsmLoader,
+        "resolve_source_with_context",
+        classmethod(lambda cls, params, **kwargs: resolved),
+    )
+    monkeypatch.setattr(
+        "httpx.stream", lambda method, url, **kwargs: _FakeStream(calls, url)
+    )
+    real_land = osm_module._land_osm_extract
+
+    def recording_land(res: ResolvedSource, **kwargs: Any) -> tuple[Any, str]:
+        landed.append(res.source_uri)
+        return real_land(res, **kwargs)
+
+    monkeypatch.setattr(osm_module, "_land_osm_extract", recording_land)
+    prefetch = {
+        "params": {"aoi_bbox": (7.0, 45.0, 8.0, 45.5)},
+        "upstreams": {},
+        "cache_dir": tmp_path / "cache",
+        "cache_catalog_path": tmp_path / "global.sqlite",
+        "cache_enabled": True,
+    }
+
+    OsmLoader.prefetch_source(**prefetch)  # type: ignore[arg-type]
+    assert landed == [] and calls == []
+
+    # While the pinned extract is still cached, prefetch lands it as before:
+    # a hit, so nothing is downloaded either.
+    _land_osm_extract(
+        _resolved(),
+        fetch_timeout_seconds=5.0,
+        base_dir=tmp_path / "cache" / "osm",
+        cache_enabled=True,
+        cache_catalog_path=tmp_path / "global.sqlite",
+    )
+    assert calls == [resolved.source_uri]
+    OsmLoader.prefetch_source(**prefetch)  # type: ignore[arg-type]
+    assert landed == [resolved.source_uri]
+    assert calls == [resolved.source_uri]

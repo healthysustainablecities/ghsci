@@ -194,23 +194,69 @@ def get_or_build_cached(
     Tier-2 writer cannot reintroduce the collision by forgetting it.
     """
 
-    effective_key = artifact_key
-    if ctx.artifact_dir is not None and Path(landing_dir).is_relative_to(
-        ctx.artifact_dir
-    ):
-        effective_key = fingerprint("project", str(ctx.project_id), artifact_key)
     return get_or_build_cached_at(
         cache_enabled=ctx.cache_enabled,
         cache_catalog_path=ctx.cache_catalog_path,
         landing_dir=landing_dir,
         members=members,
         build=build,
-        artifact_key=effective_key,
+        artifact_key=_catalog_key(ctx, landing_dir, artifact_key),
         artifact_kind=artifact_kind,
         producer=producer,
         producer_version=producer_version,
         input_manifest=input_manifest,
         force=force,
+    )
+
+
+def _catalog_key(ctx: LoaderContext, landing_dir: Path, artifact_key: str) -> str:
+    """``artifact_key`` as the catalog stores it: project-scoped for a Tier-2
+    landing (see ``get_or_build_cached``), unchanged for a Tier-1 one."""
+    if ctx.artifact_dir is not None and Path(landing_dir).is_relative_to(
+        ctx.artifact_dir
+    ):
+        return fingerprint("project", str(ctx.project_id), artifact_key)
+    return artifact_key
+
+
+def lookup_cached(
+    ctx: LoaderContext, landing_dir: Path, *, artifact_key: str
+) -> CacheBuildResult | None:
+    """The cataloged artifact ``get_or_build_cached`` would hit, or ``None``.
+
+    Never builds. ``None`` too when no catalog is bound or caching is off: an
+    uncatalogued landing records no member digests to prove what it holds.
+    """
+    return lookup_cached_at(
+        cache_enabled=ctx.cache_enabled,
+        cache_catalog_path=ctx.cache_catalog_path,
+        landing_dir=landing_dir,
+        artifact_key=_catalog_key(ctx, landing_dir, artifact_key),
+    )
+
+
+def lookup_cached_at(
+    *,
+    cache_enabled: bool,
+    cache_catalog_path: Path | None,
+    landing_dir: Path,
+    artifact_key: str,
+) -> CacheBuildResult | None:
+    """``lookup_cached`` without a ``LoaderContext``, as ``get_or_build_cached_at``.
+    A probe, so it counts no cache outcome: the fetch that follows counts its own."""
+    if not cache_enabled or cache_catalog_path is None:
+        return None
+    artifact = artifact_cache_for(str(cache_catalog_path.resolve())).lookup(
+        landing_dir, artifact_key=artifact_key
+    )
+    if artifact is None:
+        return None
+    return CacheBuildResult(
+        root_path=artifact.root_path,
+        outcome=artifact.outcome,
+        member_sha256={
+            member.member_name: member.content_sha256 for member in artifact.members
+        },
     )
 
 
@@ -282,4 +328,6 @@ __all__ = [
     "get_or_build",
     "get_or_build_cached",
     "get_or_build_cached_at",
+    "lookup_cached",
+    "lookup_cached_at",
 ]

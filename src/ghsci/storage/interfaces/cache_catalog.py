@@ -31,6 +31,10 @@ class ProjectSourcePin:
     source_key: str
     identity_sha256: str
     selected_at: datetime
+    content_sha256: str | None = None
+    """SHA-256 of the raw bytes the pinned identity resolved to, when known.
+    The identity names an upstream snapshot; this names its bytes, which is what
+    finds the snapshot's derived artifacts once the payload left the cache."""
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,12 @@ class CacheCatalogRepository(Protocol):
     ) -> ProjectSourcePin | None: ...
 
     def pin_project_source(self, pin: ProjectSourcePin) -> None: ...
+
+    def pinned_content_sha256(
+        self, provider: str, identity_sha256: str
+    ) -> str | None: ...
+
+    def list_retained_artifacts(self) -> list[CacheArtifactRecord]: ...
 
     def get_artifact(self, artifact_key: str) -> CacheArtifactRecord | None: ...
 

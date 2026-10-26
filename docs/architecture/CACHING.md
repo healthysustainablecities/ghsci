@@ -104,6 +104,46 @@ Clearing downloads through `DELETE /api/v1/system/cache` removes Tier-1 files
 and their source/catalog rows together. The global `cache.enabled=false` switch
 disables loader reuse as well as small server caches; builds fall back to scratch.
 
+### Pinned snapshots outlive their extract
+
+A project's source pin (`cache_project_sources`) records the snapshot identity
+(`identity_sha256`: OSM extract id and validator) and, since the run that wrote
+it, the raw SHA-256 of the bytes that identity resolved to (`content_sha256`).
+LRU retention evicts the extract like any other Tier-1 payload and keeps the
+pin. Geofabrik replaces a region's file under one URL every day, so a rerun of a
+pinned project then cannot download its extract again: the URL serves a newer
+one. It reruns from what it derived instead. The OSM loader resolves the pin's
+raw SHA-256, finds the clipped PBF cut from those bytes in the project's Tier-2
+tree, proves it by the recorded digests (catalog member digest, manifest, the
+raw SHA-256 the manifest names) rather than by path or name, and reads that clip
+and the GeoParquet parsed from it. The project reads exactly the bytes it read
+before, with no download. With nothing of the extract left (an extract too
+small to be clipped, a region that changed, or a clip past the project's own
+retention), the run fails as `osm_newer_extract_available` and asks for a source
+update check, which moves the project to the newer extract on purpose. A
+download for a pinned identity accepts only the pinned bytes, so the newer file
+never lands under the old key; an MD5 mismatch the sidecar does not explain is
+reported as damage in transit, which a rerun can fix. An unpinned
+source resolves and downloads exactly as before.
+
+**Retained payloads.** The view `cache_retained_artifacts` lists the cached
+artifacts holding bytes some pin names (`CacheCatalogRepository.list_retained_artifacts`).
+It is derived from the pins, so it follows a project to its newer extract and
+drops a deleted project's. Nothing archives payloads yet: a backup of
+`global.sqlite` carries the pins and the catalog, but no file under `cache.dir`.
+An archiver should:
+
+- copy each retained artifact's generation directory (its member files and
+  `.ghsci-cache-manifest.json`) while it is listed, keyed by member SHA-256, so
+  identical bytes held by two artifacts are stored once;
+- keep every archived payload whose SHA-256 a pin still names
+  (`SELECT DISTINCT content_sha256 FROM cache_project_sources`), whether or not
+  it is still cached: an evicted artifact has no catalog row, but its pin keeps
+  the digest;
+- restore by putting the generation directory back at its `landing_path`. The
+  next fetch adopts it after re-hashing every member against its manifest
+  (`ArtifactCache._adopt_orphan_generation`), with no download.
+
 ## Production properties (what keeps a cache from biting)
 
 - **Repair on read** — missing manifests, missing members, size drift, or failed
@@ -151,7 +191,8 @@ calls (then all workers read the shared file cache). For strict 1 req/s, run the
 
 - **Inspect:** Admin › System or the `cache_sources`,
   `cache_project_sources`, `cache_artifacts`, `cache_artifact_generations`,
-  `cache_artifact_members`, and `cache_leases` tables in `global.sqlite`.
+  `cache_artifact_members`, and `cache_leases` tables in `global.sqlite`; the
+  `cache_retained_artifacts` view lists the payloads a pin still needs.
 - **Bust downloaded sources:** use the maintenance endpoint/UI so files and
   catalog rows are removed coherently.
 - **Bust one logic change:** bump the namespace's `:vN:` key prefix in code.

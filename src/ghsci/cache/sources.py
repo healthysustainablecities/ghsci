@@ -85,6 +85,7 @@ class SourceCatalog:
         provider: str,
         source_key: str,
         identity_sha256: str,
+        content_sha256: str | None = None,
     ) -> None:
         self._repo.pin_project_source(
             ProjectSourcePin(
@@ -94,8 +95,19 @@ class SourceCatalog:
                 source_key=source_key,
                 identity_sha256=identity_sha256,
                 selected_at=datetime.now(UTC),
+                content_sha256=content_sha256,
             )
         )
+
+    def pinned_content_sha256(
+        self, *, provider: str, identity_sha256: str
+    ) -> str | None:
+        """The raw bytes a project pinned to this identity was prepared from.
+
+        ``None`` when no project has pinned it yet: the snapshot is then only
+        selected, and its bytes are whatever the first download brings.
+        """
+        return self._repo.pinned_content_sha256(provider, identity_sha256)
 
 
 _source_catalogs: dict[tuple[int, str], SourceCatalog] = {}

@@ -16,7 +16,9 @@ from ghsci.cache.maintenance import (
     collect_shared_cache_garbage,
     enforce_shared_cache_budget,
 )
+from ghsci.storage.sqlite._serde import to_timestamp_text
 from ghsci.storage.sqlite.backend import SqliteControlPlane
+from ghsci.storage.sqlite.transaction import atomic
 
 pytestmark = pytest.mark.unit
 
@@ -702,3 +704,149 @@ def test_touch_path_marks_rehydrated_artifact_live(tmp_path: Path) -> None:
 
     assert result.artifacts_removed == 0
     assert built.root_path.exists()
+
+
+def test_lookup_serves_a_verified_hit_and_never_builds(tmp_path: Path) -> None:
+    """``lookup`` is the hit half of ``get_or_build``: a caller with something
+    better to do on a miss (reuse what was derived from the artifact) can ask
+    without starting a download."""
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    landing = tmp_path / "shared" / ("a" * 64)
+
+    def build(staging: Path) -> None:
+        (staging / "data.bin").write_bytes(b"payload")
+
+    try:
+        assert cache.lookup(landing, artifact_key="a" * 64) is None
+        built = cache.get_or_build(
+            landing,
+            ["data.bin"],
+            build,
+            artifact_key="a" * 64,
+            artifact_kind="test",
+            producer="test",
+            producer_version="1",
+        )
+        found = cache.lookup(landing, artifact_key="a" * 64)
+        assert found is not None
+        assert (found.root_path, found.outcome) == (built.root_path, "hit")
+
+        (built.root_path / "data.bin").write_bytes(b"damaged, longer")
+        assert cache.lookup(landing, artifact_key="a" * 64) is None
+        # Nothing was rebuilt: the damaged generation is still the only one.
+        assert [p.name for p in landing.iterdir()] == [built.root_path.name]
+    finally:
+        cache.close()
+
+
+def _project(plane: SqliteControlPlane) -> str:
+    project_id = str(uuid4())
+    with atomic(plane._con):  # noqa: SLF001 - a bare control-plane project row
+        plane._con.execute(  # noqa: SLF001
+            "INSERT INTO projects (id, codename, name, created_at) VALUES (?,?,?,?)",
+            (project_id, project_id[:8], "P", to_timestamp_text(datetime.now(UTC))),
+        )
+    return project_id
+
+
+def test_a_pin_names_its_bytes_and_retains_the_payload_holding_them(
+    tmp_path: Path,
+) -> None:
+    """A project pinned to an extract keeps that extract's raw SHA-256, and the
+    catalog lists the cached payload holding those bytes as retained: what an
+    off-host archive must keep. The list follows the pins, so a project that
+    moves to a newer extract releases the old one."""
+    from ghsci.cache.sources import SourceCatalog
+    from ghsci.storage.interfaces.cache_catalog import CacheSourceRecord
+
+    catalog_path = tmp_path / "global.sqlite"
+    cache = ArtifactCache(catalog_path)
+    sources = SourceCatalog(catalog_path)
+    plane = SqliteControlPlane(catalog_path)
+
+    def build(staging: Path) -> None:
+        (staging / "monaco-latest.osm.pbf").write_bytes(b"pinned extract")
+
+    try:
+        extract = cache.get_or_build(
+            tmp_path / "cache" / "osm" / ("e" * 64),
+            ["monaco-latest.osm.pbf"],
+            build,
+            artifact_key="e" * 64,
+            artifact_kind="osm_source_pbf",
+            producer="test",
+            producer_version="1",
+        )
+        raw_sha256 = extract.members[0].content_sha256
+        now = datetime.now(UTC)
+        plane.cache_catalog.upsert_source(
+            CacheSourceRecord(
+                id=str(uuid4()),
+                provider="osm_extract",
+                source_key="selector",
+                source_uri="https://x/monaco-latest.osm.pbf",
+                selector_fingerprint="selector",
+                upstream_validator="0" * 32,
+                checked_at=now,
+                metadata={},
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        project, other = _project(plane), _project(plane)
+        assert plane.cache_catalog.list_retained_artifacts() == []
+
+        def pin(project_id: str, identity: str, content: str | None) -> None:
+            sources.pin_project_source(
+                project_id=project_id,
+                loader_role="osm",
+                provider="osm_extract",
+                source_key="selector",
+                identity_sha256=identity,
+                content_sha256=content,
+            )
+
+        pin(project, "monday", raw_sha256)
+        retained = plane.cache_catalog.list_retained_artifacts()
+        assert [a.artifact_key for a in retained] == ["e" * 64]
+        assert (
+            sources.pinned_content_sha256(
+                provider="osm_extract", identity_sha256="monday"
+            )
+            == raw_sha256
+        )
+        # A pin of another project to the same snapshot answers too: an
+        # identity names one set of bytes.
+        pin(other, "monday", None)
+        assert (
+            sources.pinned_content_sha256(
+                provider="osm_extract", identity_sha256="monday"
+            )
+            == raw_sha256
+        )
+
+        # Re-pinned to the same snapshot without its bytes: they are kept.
+        pin(project, "monday", None)
+        stored = plane.cache_catalog.get_project_source(project, "osm")
+        assert stored is not None and stored.content_sha256 == raw_sha256
+
+        # Moved to a newer snapshot: its bytes are not Monday's.
+        pin(project, "tuesday", None)
+        stored = plane.cache_catalog.get_project_source(project, "osm")
+        assert stored is not None and stored.content_sha256 is None
+        assert plane.cache_catalog.list_retained_artifacts() == []
+
+        # The pin outlives the payload: eviction drops the artifact, never
+        # the record of the bytes a project needs.
+        pin(project, "monday", raw_sha256)
+        enforce_shared_cache_budget(
+            tmp_path / "cache", plane.cache_catalog, max_bytes=0
+        )
+        assert plane.cache_catalog.get_artifact("e" * 64) is None
+        assert plane.cache_catalog.list_retained_artifacts() == []
+        stored = plane.cache_catalog.get_project_source(project, "osm")
+        assert stored is not None and stored.content_sha256 == raw_sha256
+    finally:
+        plane.close()
+        sources.close()
+        cache.close()

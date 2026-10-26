@@ -88,6 +88,25 @@ Three transformation steps, executed in order.
    206 `Content-Range`; an ignored Range response safely restarts the file.
    a mismatch raises inside the staging build, so a corrupt PBF never lands
    as a cache hit. Cache-disabled runs land in per-run scratch without reuse.
+   **Pinned snapshots.** A successful run pins the project to its extract: the
+   pin (`cache_project_sources`) records the extract identity and the raw
+   SHA-256 of the bytes it resolved to. Resolution reads that SHA-256 back for
+   the identity (`ResolvedSource.content_sha256`), and a download for a pinned
+   identity must reproduce those bytes: anything else the URL serves is refused
+   before it lands. Geofabrik replaces each region's file under the same URL
+   daily, so once the cache's LRU budget has evicted the pinned extract the URL
+   holds only a newer one. While the clipped PBF cut from the pinned bytes is
+   still kept, `fetch_raw` does not download: it returns a `RawAsset` with the
+   pinned SHA-256 at the extract's cache location, now empty
+   (`metadata_json["raw_evicted"] = true`), and `standardize` reads the clip and
+   the GeoParquet parsed from it. The clip is accepted by its recorded digests,
+   not its path or name: the catalog's member digest is the one its manifest
+   states, its manifest names the pinned raw SHA-256 it was cut from, and its
+   bytes are hashed once against that digest. The source prefetch skips a
+   pinned extract that has left the cache and leaves it to `fetch_raw`. An
+   extract below `_osm_clip.MIN_CLIP_BYTES` is never clipped (the raw is read in
+   place), so once evicted it has nothing to rerun from; neither has a project
+   whose region changed, since the clip is cut to the old one.
 2. **`standardize_to_geoparquet`** — run QuackOSM `convert_pbf_to_parquet`
    with optional AOI clipping (`geometry_filter` from `aoi_bbox`) and the
    `tags_filter` / `keep_all_tags` passthrough. The standardized
@@ -169,8 +188,18 @@ on top of the four inherited gates.
   the AOI bbox; the upstream exposes neither a `.md5` sidecar nor an
   ETag / Last-Modified header (cannot pin a fingerprint); the MD5
   sidecar host is unreachable; a downloaded PBF's MD5 does not match the
-  upstream (treated as transient corruption — the corrupt landing dir is
-  torn down and the operator reruns the apply).
+  upstream and the sidecar, read again, does not name the MD5 that arrived
+  (damaged in transit — the staging dir is torn down and the operator reruns
+  the apply).
+- `NewerOsmExtractAvailable` (a `ValueError`, `error_code`
+  `osm_newer_extract_available`, the run diagnosis's `error_subtype`) — the
+  extract the source is pinned to is no longer cached, nothing of it is left to
+  rerun from, and the URL now serves a newer one: the downloaded MD5 is the one
+  the sidecar names now, or the bytes are not the pinned SHA-256. Rerunning
+  cannot help; a source update check moves the project to the newer extract,
+  and its results change. The newer bytes never land under the pinned key.
+- `FileNotFoundError` — `standardize` was handed a pinned extract that has left
+  the cache and its clip went too in between.
 - `ExpectationSuiteFailed` — the standardized parquet's CRS disagrees
   with `expected_source_crs`; the record count is below
   `expected_min_records`; the expectation set fails to construct.

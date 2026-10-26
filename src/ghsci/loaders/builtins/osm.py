@@ -121,6 +121,20 @@ class _TransientOsmDownloadError(RuntimeError):
     """Retryable transport/server failure while streaming an OSM extract."""
 
 
+class NewerOsmExtractAvailable(ValueError):
+    """The provider now serves a newer extract than the one the source is pinned to.
+
+    Geofabrik publishes each region under one URL and replaces the file daily.
+    A pin names one of those files by its validator; once that file has left
+    the cache, the URL can only deliver its successor, which this refuses to
+    use in its place. The project reruns from the clipped PBF cut from the
+    pinned bytes while that is still kept, and otherwise needs a source update
+    check, which moves it to the newer extract on purpose.
+    """
+
+    error_code = "osm_newer_extract_available"
+
+
 def _md5_of_file(path: Path) -> str:
     """MD5 hex digest of a file. Used to verify auto-fetched
     PBFs against the upstream's ``.md5`` sidecar (Geofabrik's
@@ -141,6 +155,43 @@ def _optional_pbf_metadata(path: Path) -> PbfMetadata | None:
         return None
 
 
+def _extract_file_name(resolved: Any) -> str:
+    """The cached extract's file name: the upstream's own, so the Raw zone
+    reads the way the provider's index does."""
+    return str(resolved.source_uri).rsplit("/", 1)[-1]
+
+
+def _extract_cache_key(resolved: Any) -> str:
+    """The Tier-1 key of a resolved extract: its identity, known before download."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    return ac.fingerprint(
+        str(resolved.metadata["extract_id"]),
+        resolved.validator_kind,
+        resolved.validator_value,
+    )
+
+
+def _cached_osm_extract(
+    resolved: Any,
+    *,
+    base_dir: Path,
+    cache_enabled: bool,
+    cache_catalog_path: Path | None,
+) -> Any:
+    """The resolved extract's verified Tier-1 artifact, or ``None`` when it is
+    not cached. Never downloads."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    key = _extract_cache_key(resolved)
+    return ac.lookup_cached_at(
+        cache_enabled=cache_enabled,
+        cache_catalog_path=cache_catalog_path,
+        landing_dir=base_dir / key,
+        artifact_key=key,
+    )
+
+
 def _land_osm_extract(
     resolved: Any,
     *,
@@ -149,6 +200,7 @@ def _land_osm_extract(
     cache_enabled: bool,
     cache_catalog_path: Path | None,
     force: bool = False,
+    sidecar_timeout_seconds: float = 30.0,
 ) -> tuple[Any, str]:
     """Land the resolved OSM extract in the Tier-1 cache; return
     ``(CacheBuildResult, file_name)``.
@@ -159,6 +211,9 @@ def _land_osm_extract(
     When the SQLite artifact catalog is bound, its lease gives cross-caller
     single-flight: whichever arrives second waits for the first download
     instead of re-issuing it.
+
+    A source pinned to its bytes (``resolved.content_sha256``) accepts only
+    those bytes: whatever else the URL serves is refused before it lands.
     """
     import httpx
 
@@ -168,15 +223,14 @@ def _land_osm_extract(
     url = resolved.source_uri
     validator_value = resolved.validator_value
     validator_kind = resolved.validator_kind
+    pinned_sha256 = resolved.content_sha256
     if not validator_value or validator_kind not in {
         "md5",
         "etag",
         "last_modified",
     }:
         raise RuntimeError("resolved remote OSM source has no validator")
-    # Local file name preserves the upstream's filename so
-    # operator-eyeballing the cached Raw zone is intuitive.
-    file_name = url.rsplit("/", 1)[-1]
+    file_name = _extract_file_name(resolved)
     has_md5 = validator_kind == "md5"
 
     def _download(staging: Path) -> None:
@@ -254,14 +308,40 @@ def _land_osm_extract(
             sleep=time.sleep,
         )
         if has_md5:
-            actual_md5 = _md5_of_file(dest)
-            if actual_md5.lower() != validator_value.lower():
+            actual_md5 = _md5_of_file(dest).lower()
+            if actual_md5 != validator_value.lower():
+                # Two failures end here. The provider may have replaced the
+                # file since the source was pinned to its MD5, and the sidecar
+                # then names what arrived; or the bytes were damaged on the way.
+                current_md5 = _current_upstream_md5(
+                    url, timeout_seconds=sidecar_timeout_seconds
+                )
+                if current_md5 == actual_md5:
+                    raise NewerOsmExtractAvailable(
+                        f"OsmLoader: {url} now serves a newer extract (MD5 "
+                        f"{actual_md5}) than the one this source is pinned to "
+                        f"(MD5 {validator_value}, extract_id={extract_id!r}), and "
+                        "the pinned one is no longer cached. Check for source "
+                        "updates to prepare the project from the newer extract; "
+                        "its results will change."
+                    )
                 raise ValueError(
                     f"OsmLoader: downloaded PBF {dest!s} MD5 {actual_md5} "
                     f"does not match upstream {validator_value} "
-                    f"(extract_id={extract_id!r}). Treat as transient "
-                    "corruption — rerun the apply."
+                    f"(extract_id={extract_id!r}): the download was damaged "
+                    "in transit. Rerun the apply."
                 )
+        if pinned_sha256 is not None and sha256_file(dest) != pinned_sha256:
+            # The validator matched and the bytes did not: an ETag or
+            # Last-Modified that outlived its file. Refused before it lands,
+            # where it would stand in for the pinned bytes under their key.
+            raise NewerOsmExtractAvailable(
+                f"OsmLoader: {url} served other bytes than the extract this "
+                f"source is pinned to (SHA-256 {pinned_sha256}, "
+                f"extract_id={extract_id!r}), and the pinned one is no longer "
+                "cached. Check for source updates to prepare the project from "
+                "the newer extract; its results will change."
+            )
 
     def _timed_download(staging: Path) -> None:
         """Attribute transfer seconds/bytes to the bound task recorder;
@@ -278,7 +358,7 @@ def _land_osm_extract(
         if recorder is not None and (staging / file_name).exists():
             recorder.increment("bytes_downloaded", (staging / file_name).stat().st_size)
 
-    key = ac.fingerprint(extract_id, validator_kind, validator_value)
+    key = _extract_cache_key(resolved)
     cached = ac.get_or_build_cached_at(
         cache_enabled=cache_enabled,
         cache_catalog_path=cache_catalog_path,
@@ -300,6 +380,70 @@ def _land_osm_extract(
     return cached, file_name
 
 
+def _prepared_osm_key(
+    raw_content_sha256: str, aoi_bbox: tuple[float, float, float, float]
+) -> str:
+    """The clipped PBF's cache key: the raw bytes it is cut from, the cut, and
+    the contract it is cut to."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    return ac.fingerprint(
+        raw_content_sha256,
+        list(aoi_bbox),
+        PREPARED_OSM_EXTRACTOR_VERSION,
+        _osm_clip.BACKWARD_RELATION_DEPTH,
+        _osm_clip.MIN_CLIP_BYTES,
+    )
+
+
+def _cached_prepared_osm_asset(
+    ctx: LoaderContext,
+    *,
+    raw_content_sha256: str,
+    aoi_bbox: tuple[float, float, float, float] | None,
+    verify_content: bool = False,
+) -> PreparedOsmAsset | None:
+    """The clipped PBF already cut from ``raw_content_sha256``, found without
+    the raw bytes; ``None`` when there is none to trust.
+
+    What stands in for a pinned extract after it left the cache, so the proof
+    is the recorded digests rather than where the file lies or what it is
+    called: the catalog's member digest of the clip is the one its manifest
+    states, and that manifest names the raw SHA-256 it was cut from. A small
+    extract is never clipped (``source_passthrough`` reads the raw in place),
+    so it has none.
+    """
+    from ghsci.loaders import _artifact_cache as ac
+
+    if aoi_bbox is None:
+        return None
+    key = _prepared_osm_key(raw_content_sha256, aoi_bbox)
+    cached = ac.lookup_cached(
+        ctx, ac.durable_base(ctx, "prepared", tier=2) / key[:16], artifact_key=key
+    )
+    if cached is None:
+        return None
+    try:
+        manifest = PreparedOsmManifest.model_validate_json(
+            (cached.root_path / PREPARED_OSM_MANIFEST_NAME).read_text()
+        )
+        asset = PreparedOsmAsset(
+            path=cached.root_path / PREPARED_OSM_PBF_NAME, **manifest.model_dump()
+        )
+        if (cached.member_sha256 or {}).get(
+            PREPARED_OSM_PBF_NAME
+        ) != asset.content_sha256:
+            return None
+        validate_prepared_osm_asset(
+            asset,
+            raw_content_sha256=raw_content_sha256,
+            verify_content=verify_content,
+        )
+    except (OSError, ValueError):
+        return None
+    return asset
+
+
 def _prepare_osm_asset(
     ctx: LoaderContext,
     raw: RawAsset,
@@ -308,6 +452,20 @@ def _prepare_osm_asset(
 ) -> tuple[PreparedOsmAsset, bool]:
     """Resolve or build the durable PBF shared by all OSM consumers."""
     from ghsci.loaders import _artifact_cache as ac
+
+    if not raw.path.is_file():
+        # ``fetch_raw`` hands over a pinned extract that has left the cache
+        # only once it found the clip cut from those bytes (and verified it).
+        reused = _cached_prepared_osm_asset(
+            ctx, raw_content_sha256=raw.content_sha256, aoi_bbox=aoi_bbox
+        )
+        if reused is None:
+            raise FileNotFoundError(
+                f"OsmLoader: the extract {raw.path.name} is no longer cached "
+                "and no clipped PBF cut from its bytes (SHA-256 "
+                f"{raw.content_sha256}) remains."
+            )
+        return reused, True
 
     source_metadata = _optional_pbf_metadata(raw.path)
     raw_bytes = raw.path.stat().st_size
@@ -338,13 +496,7 @@ def _prepare_osm_asset(
     assert aoi_bbox is not None
 
     base = ac.durable_base(ctx, "prepared", tier=2)
-    key = ac.fingerprint(
-        raw.content_sha256,
-        list(aoi_bbox),
-        PREPARED_OSM_EXTRACTOR_VERSION,
-        _osm_clip.BACKWARD_RELATION_DEPTH,
-        _osm_clip.MIN_CLIP_BYTES,
-    )
+    key = _prepared_osm_key(raw.content_sha256, aoi_bbox)
     landing_dir = base / key[:16]
     members = [PREPARED_OSM_PBF_NAME, PREPARED_OSM_MANIFEST_NAME]
 
@@ -518,6 +670,34 @@ def _smallest_truly_covering_extract(geom: Any, extract_source: str) -> Any:
     )
 
 
+def _sidecar_md5(response: Any) -> str | None:
+    """The MD5 a ``.md5`` sidecar response names, lower-cased; ``None`` when the
+    response is not a 200 carrying one."""
+    text = response.text.strip()
+    candidate = text.split()[0] if text else ""
+    if (
+        response.status_code == 200
+        and len(candidate) == 32
+        and all(character in "0123456789abcdefABCDEF" for character in candidate)
+    ):
+        return candidate.lower()
+    return None
+
+
+def _current_upstream_md5(url: str, *, timeout_seconds: float) -> str | None:
+    """The MD5 the provider's sidecar names for ``url`` now, or ``None`` when it
+    cannot be read. Asked only after a download failed its pinned MD5."""
+    import httpx
+
+    try:
+        response = httpx.get(
+            url + ".md5", follow_redirects=True, timeout=timeout_seconds
+        )
+    except httpx.HTTPError:
+        return None
+    return _sidecar_md5(response)
+
+
 def _resolve_auto_extract(
     aoi_bbox: tuple[float, float, float, float] | list[float],
     extract_source: str = "any",
@@ -586,16 +766,12 @@ def _resolve_auto_extract(
     except httpx.HTTPError as exc:
         sidecar_error = f"{type(exc).__name__}: {exc}"
     else:
-        candidate = response.text.strip().split()[0] if response.text.strip() else ""
-        if (
-            response.status_code == 200
-            and len(candidate) == 32
-            and all(character in "0123456789abcdefABCDEF" for character in candidate)
-        ):
+        candidate = _sidecar_md5(response)
+        if candidate is not None:
             return OsmExtractResolution(
                 extract_id=extract.id,
                 url=url,
-                validator=OsmUpstreamValidator(kind="md5", value=candidate.lower()),
+                validator=OsmUpstreamValidator(kind="md5", value=candidate),
                 extract_bounds=_bounds4(extract.geometry),
             )
         sidecar_error = (
@@ -923,12 +1099,31 @@ class OsmLoader:
         if resolved.provider != "osm_extract":
             return
         validated = OsmLoaderParams.model_validate(merged)
+        if (
+            resolved.content_sha256 is not None
+            and _cached_osm_extract(
+                resolved,
+                base_dir=cache_dir / "osm",
+                cache_enabled=cache_enabled,
+                cache_catalog_path=cache_catalog_path,
+            )
+            is None
+        ):
+            # A pinned extract that has left the cache is the loader's to
+            # settle: it reruns from the project's clip of those bytes when
+            # one is kept, which a download here would only fail ahead of.
+            logging.getLogger("ghsci.loaders.osm").info(
+                "OSM prefetch skipped: pinned extract %s is no longer cached",
+                resolved.metadata.get("extract_id"),
+            )
+            return
         _land_osm_extract(
             resolved,
             fetch_timeout_seconds=validated.fetch_timeout_seconds,
             base_dir=cache_dir / "osm",
             cache_enabled=cache_enabled,
             cache_catalog_path=cache_catalog_path,
+            sidecar_timeout_seconds=validated.sidecar_timeout_seconds,
         )
 
     @classmethod
@@ -979,16 +1174,28 @@ class OsmLoader:
             [float(value) for value in aoi_bbox],
             extract_source,
         )
+        identity_sha256 = tagged_digest(
+            "osm_extract",
+            resolution.extract_id,
+            resolution.validator.kind,
+            resolution.validator.value,
+        )
+        # A snapshot a project was prepared from is known by its bytes as well
+        # as its validator: that is what finds the clip cut from it once the
+        # extract has left the cache, and what a re-download must reproduce.
+        pinned_sha256: str | None = None
+        if cache_enabled and cache_catalog_path is not None:
+            pinned_sha256 = source_catalog_for(
+                str(cache_catalog_path.resolve())
+            ).pinned_content_sha256(
+                provider="osm_extract", identity_sha256=identity_sha256
+            )
         return ResolvedSource(
             source_key=selector,
             provider="osm_extract",
             source_uri=resolution.url,
-            identity_sha256=tagged_digest(
-                "osm_extract",
-                resolution.extract_id,
-                resolution.validator.kind,
-                resolution.validator.value,
-            ),
+            identity_sha256=identity_sha256,
+            content_sha256=pinned_sha256,
             validator_kind=resolution.validator.kind,
             validator_value=resolution.validator.value,
             selector_fingerprint=selector,
@@ -1088,6 +1295,14 @@ class OsmLoader:
         a new Geofabrik publication changes the upstream md5 → a new key →
         a fresh download. ``ctx.force_refresh`` re-downloads regardless.
         Falls back to per-run scratch when no ``cache_dir`` is plumbed.
+
+        A pinned extract that has left the cache (``resolved.content_sha256``
+        known, no artifact under its key) is not downloaded again while the
+        clipped PBF cut from those bytes is still kept: the URL now serves a
+        newer extract, and the clip holds everything the pinned one gave the
+        project. The returned asset then names the evicted bytes, at the cache
+        location they would land in (``metadata_json["raw_evicted"]``), and
+        ``standardize`` reads the clip.
         """
         from ghsci.loaders import _artifact_cache as ac
 
@@ -1095,17 +1310,36 @@ class OsmLoader:
         resolved = ctx.resolved_source
         if resolved is None or resolved.provider != "osm_extract":
             raise RuntimeError("remote OSM source was not resolved before fetch")
-        cached, file_name = _land_osm_extract(
-            resolved,
-            fetch_timeout_seconds=params.fetch_timeout_seconds,
-            base_dir=ac.durable_base(ctx, "osm", tier=1),
-            cache_enabled=ctx.cache_enabled,
-            cache_catalog_path=ctx.cache_catalog_path,
-            force=ctx.force_refresh,
-        )
+        base_dir = ac.durable_base(ctx, "osm", tier=1)
         extract_id = str(resolved.metadata["extract_id"])
         url = resolved.source_uri
         has_md5 = resolved.validator_kind == "md5"
+        metadata_json: dict[str, Any] = {
+            "format": "osm.pbf",
+            "fetched_from": url,
+            "fetch_mode": "auto",
+            "extract_id": extract_id,
+            "extract_source": params.osm_extract_source,
+            "upstream_validator_kind": resolved.validator_kind,
+            "upstream_validator": resolved.validator_value,
+            "verified_md5": has_md5,
+            "aoi_bbox": list(params.aoi_bbox),
+        }
+        if resolved.content_sha256 is not None and not ctx.force_refresh:
+            evicted = self._evicted_pinned_extract(
+                ctx, params, resolved, base_dir=base_dir, metadata_json=metadata_json
+            )
+            if evicted is not None:
+                return evicted
+        cached, file_name = _land_osm_extract(
+            resolved,
+            fetch_timeout_seconds=params.fetch_timeout_seconds,
+            base_dir=base_dir,
+            cache_enabled=ctx.cache_enabled,
+            cache_catalog_path=ctx.cache_catalog_path,
+            force=ctx.force_refresh,
+            sidecar_timeout_seconds=params.sidecar_timeout_seconds,
+        )
         landing = cached.root_path
         landing_pbf = landing / file_name
         # content_sha256 (the actual bytes' hash, distinct from the extract-
@@ -1121,17 +1355,59 @@ class OsmLoader:
             source_id=ctx.source_id,
             ingestion_run_id=ctx.ingestion_run_id,
             original_name=file_name,
-            metadata_json={
-                "format": "osm.pbf",
-                "fetched_from": url,
-                "fetch_mode": "auto",
-                "extract_id": extract_id,
-                "extract_source": params.osm_extract_source,
-                "upstream_validator_kind": resolved.validator_kind,
-                "upstream_validator": resolved.validator_value,
-                "verified_md5": has_md5,
-                "aoi_bbox": list(params.aoi_bbox),
+            metadata_json=metadata_json,
+        )
+
+    def _evicted_pinned_extract(
+        self,
+        ctx: LoaderContext,
+        params: OsmLoaderParams,
+        resolved: ResolvedSource,
+        *,
+        base_dir: Path,
+        metadata_json: dict[str, Any],
+    ) -> RawAsset | None:
+        """The pinned extract's asset when it has left the cache and its clip
+        has not; ``None`` while the extract itself is still cached, or when no
+        verified clip of its bytes remains (then it is fetched as before)."""
+        pinned_sha256 = resolved.content_sha256
+        assert pinned_sha256 is not None  # noqa: S101 — checked by the caller
+        if (
+            _cached_osm_extract(
+                resolved,
+                base_dir=base_dir,
+                cache_enabled=ctx.cache_enabled,
+                cache_catalog_path=ctx.cache_catalog_path,
+            )
+            is not None
+        ):
+            return None
+        clip = _cached_prepared_osm_asset(
+            ctx,
+            raw_content_sha256=pinned_sha256,
+            aoi_bbox=params.aoi_bbox,
+            verify_content=True,
+        )
+        if clip is None:
+            return None
+        logging.getLogger("ghsci.loaders.osm").info(
+            "OSM extract %s left the cache; rerunning from its clipped PBF %s",
+            resolved.metadata["extract_id"],
+            clip.content_sha256,
+            extra={
+                "event": "osm_pinned_extract_evicted",
+                "component": "loaders",
+                "loader_role": "osm",
             },
+        )
+        file_name = _extract_file_name(resolved)
+        return RawAsset(
+            path=base_dir / _extract_cache_key(resolved) / file_name,
+            content_sha256=pinned_sha256,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+            original_name=file_name,
+            metadata_json={**metadata_json, "raw_evicted": True},
         )
 
     def standardize(self, ctx: LoaderContext, raw: RawAsset) -> StandardizedAsset:
@@ -1388,6 +1664,7 @@ class OsmLoader:
 
 
 __all__ = [
+    "NewerOsmExtractAvailable",
     "OsmExpectations",
     "OsmLoader",
     "OsmLoaderParams",

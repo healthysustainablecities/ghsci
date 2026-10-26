@@ -80,6 +80,7 @@ test.each([
 	['no_schedulable_indicators', 'unknown_error', 'Edit indicators', 'indicators'],
 	['directed_network_profile', 'unknown_error', 'Edit street network', 'network'],
 	['osm_source_coverage_insufficient', 'expectation_failure', 'Edit OSM data', 'osm'],
+	['osm_newer_extract_available', 'unknown_error', 'Edit OSM data', 'osm'],
 	['osm_network_graph_empty', 'expectation_failure', 'Edit study area', 'region'],
 	['region_source_invalid', 'unresolvable_config', 'Edit study area', 'region'],
 	['population_source_invalid', 'unresolvable_config', 'Edit population', 'population'],
@@ -95,6 +96,15 @@ test.each([
 		.toHaveAttribute('href', `/projects/p1/settings/${section}`);
 	// The same run fails the same way: running again would only repeat it.
 	await expect.element(page.getByText(/Use Run again/)).not.toBeInTheDocument();
+});
+
+test('a pinned extract the provider replaced asks for a source update check', async () => {
+	await show([step('osm_newer_extract_available', 'unknown_error')]);
+
+	await expect
+		.element(page.getByText("This project's OpenStreetMap extract is no longer here"))
+		.toBeVisible();
+	await expect.element(page.getByText(/choose Check for source updates/)).toBeVisible();
 });
 
 test('a run refused before any step ran is explained by its run incident', async () => {
