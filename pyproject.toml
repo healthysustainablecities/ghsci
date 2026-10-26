@@ -153,6 +153,11 @@ test = [
     "pypdf>=6.0",                      # report tests read the rendered PDFs' text
     "pytest-xdist>=3.6.0",             # parallel test execution (-n auto); amortizes
                                        # the per-test ephemeral-DuckDB setup cost
+    # Property-based tests: the routing kernels against their scipy oracle, the
+    # geometry guards over random polygons, GTFS feeds and calendars that must
+    # fail only with a coded error. A failing case shrinks to its smallest form,
+    # which a seeded random loop cannot do.
+    "hypothesis>=6.100",
     "ruff>=0.15.0",
     "mypy>=1.20,<2.5",                 # bounded pin: the CI type-check gate is
                                        # mandatory (ci.yml), so an unrelated mypy
