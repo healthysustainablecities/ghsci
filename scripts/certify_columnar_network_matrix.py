@@ -62,7 +62,7 @@ def _implementation_sha256() -> str:
 
 def _git_revision() -> str | None:
     completed = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
+        ["git", "rev-parse", "HEAD"],  # noqa: S607 - the checkout's git
         cwd=ROOT,
         check=False,
         capture_output=True,

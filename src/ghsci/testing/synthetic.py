@@ -107,7 +107,7 @@ def seed_synthetic_city(
     Returns a counts dict so callers can attach the dataset
     dimensions to benchmark metadata.
     """
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - seeded fixture data, not a secret
     n_cells = _SCALE_CELLS[scale]
     now = datetime.now(UTC)
 

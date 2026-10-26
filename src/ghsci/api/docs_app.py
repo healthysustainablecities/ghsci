@@ -31,7 +31,7 @@ from ghsci.storage.sqlite.auth_store import AuthStore
 
 #: Deterministic, clearly-non-production material. 32+ bytes to satisfy the
 #: constructors; never used to protect anything.
-_DOCS_SECRET = "documentation-app-secret-key-not-for-production-0000"
+_DOCS_SECRET = "documentation-app-secret-key-not-for-production-0000"  # noqa: S105
 _DOCS_TOTP_RING = "v1:ZG9jcy1vbmx5LXRvdHAta2V5LTMyLWJ5dGVzLSMjIyM="
 
 
