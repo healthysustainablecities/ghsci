@@ -650,6 +650,7 @@
 	"region_paste_placeholder": "POLYGON((…)) — or a GeoJSON Polygon",
 	"region_preview_failed": "Could not check the study area.",
 	"region_projection_hint": "Distances and legacy GHSCI's 100 m grid are measured in this projection. Empty uses your study area's UTM zone.",
+	"region_projection_hint_zone": "Distances and legacy GHSCI's 100 m grid are measured in this projection. Empty uses your study area's UTM zone, {zone}.",
 	"region_projection_invalid": "Enter an EPSG code such as EPSG:5635, or leave it empty.",
 	"region_projection_label": "Map projection",
 	"region_projection_placeholder": "Automatic",

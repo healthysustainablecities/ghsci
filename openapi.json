@@ -6564,6 +6564,17 @@
             ],
             "title": "Boundary Area Sqkm"
           },
+          "utm_crs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utm Crs"
+          },
           "provenance": {
             "additionalProperties": true,
             "type": "object",
@@ -8880,6 +8891,17 @@
             ],
             "title": "Boundary Area Sqkm"
           },
+          "utm_crs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utm Crs"
+          },
           "provenance": {
             "additionalProperties": true,
             "type": "object",
@@ -10028,6 +10050,17 @@
               }
             ],
             "title": "Boundary Area Sqkm"
+          },
+          "utm_crs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utm Crs"
           },
           "provenance": {
             "additionalProperties": true,

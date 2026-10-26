@@ -13,6 +13,8 @@ from typing import Any
 
 import geopandas as gpd
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from shapely.geometry import GeometryCollection, LineString, Point, box
 
 from ghsci.roi import (
@@ -81,15 +83,133 @@ def test_assert_crs_covers_passes_correct_utm_zone() -> None:
 
 
 @pytest.mark.unit
-def test_assert_crs_covers_allows_global_crs() -> None:
-    # EPSG:3857 has a worldwide area-of-use → always allowed (matches the resolver's
-    # existing "UTM or EPSG:3857" policy).
-    assert_crs_covers("EPSG:3857", _TURIN)  # no raise
+def test_assert_crs_covers_measures_a_global_crs() -> None:
+    # EPSG:3857's area of use is the whole world, so covering Turin proves nothing:
+    # at 45°N it measures every distance 1.41 times too long. It is refused there,
+    # naming the local zone (the resolver used to recommend it).
+    with pytest.raises(ValueError, match="EPSG:32632"):
+        assert_crs_covers("EPSG:3857", _TURIN)
 
 
 @pytest.mark.unit
 def test_assert_crs_covers_passes_las_palmas_in_28n() -> None:
     assert_crs_covers("EPSG:32628", _LAS_PALMAS)  # the correct zone for Las Palmas
+
+
+# ---- the metric CRS measures the region true to scale ------------
+
+_LONDON = box(-0.51, 51.28, 0.33, 51.69)
+_BERGEN = box(5.20, 60.30, 5.45, 60.45)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("region", "utm"),
+    [(_LONDON, "EPSG:32630"), (_BERGEN, "EPSG:32631")],
+    ids=["london", "bergen"],
+)
+def test_web_mercator_is_refused_where_it_stretches_distances(
+    region: Any, utm: str
+) -> None:
+    """Web Mercator is projected and in metres, so the unit check passed it, but it
+    measures London 1.61 and Bergen 2.02 times too long: the 1600 m buffer, the
+    sample-point spacing, the snapping gates and a 100 m grid all came out that much
+    smaller on the ground. The refusal names the zone to use instead, carries the code
+    the run-failure screen routes to Region on, and begins as every other refusal of
+    the map projection does."""
+    with pytest.raises(ValueError, match=f"Use the local UTM zone {utm}") as refused:
+        resolve_metric_crs(region, "EPSG:3857")
+
+    assert getattr(refused.value, "error_code", None) == "metric_crs_invalid"
+    assert getattr(refused.value, "suggested_crs", None) == utm
+    assert str(refused.value).startswith("metric_crs EPSG:3857 ")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("crs", ["EPSG:8857", "EPSG:6933", "ESRI:54009"])
+def test_a_world_equal_area_crs_is_refused_for_a_city(crs: str) -> None:
+    """Equal area is not equal distance. In London, Equal Earth measures 0.889 along
+    a meridian and 1.125 along a parallel, EASE-Grid 2.0 0.720 and 1.389, Mollweide
+    0.930 and 1.076: a buffer comes out an ellipse and a square grid cell a rectangle."""
+    with pytest.raises(ValueError, match="EPSG:32630"):
+        resolve_metric_crs(_LONDON, crs)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("region", "crs"),
+    [(_LONDON, "EPSG:32630"), (_BERGEN, "EPSG:32631")],
+    ids=["london", "bergen"],
+)
+def test_a_city_s_own_utm_zone_is_accepted(region: Any, crs: str) -> None:
+    # Greater London reaches 0.33°E, into zone 31's band, so its zone is measured at
+    # that corner (scale 1.0001) rather than taken on trust.
+    assert resolve_metric_crs(region, crs) == crs
+
+
+@pytest.mark.unit
+def test_bergen_s_norwegian_zone_measures_it_true_to_scale() -> None:
+    """Norway maps Bergen (5.3°E) in zone 32, UTM's 32V exception; the app picks zone
+    31, whose 6° band holds it. Zone 32 measures Bergen within 0.01 %, so the scale
+    check passes it. What refuses it is the older coverage check: EPSG gives
+    EPSG:32632 the area 6°E–12°E, and Bergen's centre is outside it."""
+    from ghsci.roi._geometry import scale_distortion
+
+    worst = scale_distortion("EPSG:32632", _BERGEN)
+    assert worst.within_tolerance
+    assert abs(worst.meridional_scale - 1.0) < 1e-3
+    with pytest.raises(ValueError, match="does not cover this region"):
+        resolve_metric_crs(_BERGEN, "EPSG:32632")
+
+
+@pytest.mark.unit
+def test_the_picked_zone_passes_at_and_across_its_edge_on_the_equator() -> None:
+    """UTM's scale is 0.9996 on its central meridian and about 1.001 three degrees
+    off it at the equator, the worst place for it; a region across a zone edge
+    sees a little more at its far corner (1.0015 at 3.5°)."""
+    at_edge = box(5.4, -0.3, 6.0, 0.3)  # zone 31, up to 3° east of its 3°E meridian
+    across = box(5.5, -0.5, 6.5, 0.5)  # centre on 6°E: zone 32, far corner 3.5° off
+    for region in (at_edge, across):
+        crs = _auto_utm_crs(region)
+        assert resolve_metric_crs(region, crs) == crs
+
+
+@pytest.mark.unit
+@given(
+    lon=st.floats(-180.0, 179.0),
+    lat=st.floats(-79.0, 78.0),
+    width=st.floats(0.005, 1.0),
+    height=st.floats(0.005, 1.0),
+)
+def test_the_zone_the_app_picks_is_never_refused_for_a_city_sized_region(
+    lon: float, lat: float, width: float, height: float
+) -> None:
+    """Whatever UTM zone the app picks when ``metric_crs`` is empty is also accepted
+    when a project names it, for any region up to a degree on a side."""
+    region = box(lon, lat, min(lon + width, 180.0), lat + height)
+    crs = _auto_utm_crs(region)
+    assert resolve_metric_crs(region, crs) == crs
+
+
+@pytest.mark.unit
+def test_the_bundled_example_keeps_legacy_ghsci_s_projection() -> None:
+    """EPSG:5635 (REGCAN95 / LAEA Europe) is the CRS legacy GHSCI names for Las
+    Palmas, and the bundled example reproduces that study in it. It is equal-area, not
+    conformal: in Las Palmas it measures 0.985 along a meridian and 1.017 along a
+    parallel. It is accepted because EPSG publishes it for the Canary Islands and the
+    whole acquisition footprint lies inside that area: a projection made for the
+    place is the operator's choice, as legacy GHSCI took it."""
+    from ghsci.bundled_data import LAS_PALMAS_REGION_GEOJSON, bundled_data_path
+    from ghsci.settings.examples import las_palmas_template
+
+    crs = las_palmas_template().metric_crs
+    assert crs is not None
+    region = resolve_roi(
+        FileSpec(path=str(bundled_data_path(LAS_PALMAS_REGION_GEOJSON)))
+    ).geometry
+    footprint = buffer_polygon(region, 1600.0, crs=crs.id)
+
+    assert resolve_metric_crs(footprint, crs.id) == crs.id
 
 
 @pytest.mark.unit

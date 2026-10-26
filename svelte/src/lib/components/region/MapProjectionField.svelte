@@ -8,6 +8,10 @@
 	// area's UTM zone. A code the backend would reject is never stored, so the
 	// draft stays runnable; the field says so instead, and goes back to the stored
 	// code on leaving. Controlled: the typed text lives only while editing.
+	// `utmCrs` is that zone (the region preview's `utm_crs`), named in the hint as
+	// the code to type: a projection that stretches distances in the study area,
+	// such as Web Mercator away from the equator, is refused when the run starts.
+	let { utmCrs = null }: { utmCrs?: string | null } = $props();
 	const uid = $props.id();
 	const stored = $derived(projectStore.config.metric_crs?.id ?? '');
 	let draft = $state<string | null>(null);
@@ -44,5 +48,7 @@
 	{#if crsError}
 		<p id="{uid}-crs-error" class="text-destructive text-xs">{m.region_projection_invalid()}</p>
 	{/if}
-	<p id="{uid}-crs-help" class="text-muted-foreground text-xs">{m.region_projection_hint()}</p>
+	<p id="{uid}-crs-help" class="text-muted-foreground text-xs">
+		{utmCrs ? m.region_projection_hint_zone({ zone: utmCrs }) : m.region_projection_hint()}
+	</p>
 </div>

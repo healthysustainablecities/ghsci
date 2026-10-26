@@ -2845,6 +2845,8 @@ export interface components {
             area_sqkm: number;
             /** Boundary Area Sqkm */
             boundary_area_sqkm?: number | null;
+            /** Utm Crs */
+            utm_crs?: string | null;
             /** Provenance */
             provenance: {
                 [key: string]: unknown;
@@ -3638,6 +3640,8 @@ export interface components {
             area_sqkm: number;
             /** Boundary Area Sqkm */
             boundary_area_sqkm?: number | null;
+            /** Utm Crs */
+            utm_crs?: string | null;
             /** Provenance */
             provenance: {
                 [key: string]: unknown;
@@ -4103,6 +4107,8 @@ export interface components {
             area_sqkm: number;
             /** Boundary Area Sqkm */
             boundary_area_sqkm?: number | null;
+            /** Utm Crs */
+            utm_crs?: string | null;
             /** Provenance */
             provenance: {
                 [key: string]: unknown;

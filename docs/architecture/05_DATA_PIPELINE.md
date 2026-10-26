@@ -201,7 +201,10 @@ Rules:
   equal-area CRS otherwise (e.g. EPSG:5070 for North America Albers; ESRI:54009
   Mollweide as a fallback for global rasters that arrive in it). Do not use Web
   Mercator for area-sensitive calculations. The static `crs` lookup is shipped
-  via `GET /api/v1/catalog/enums` (key `crs`).
+  via `GET /api/v1/catalog/enums` (key `crs`). These are for areas, never for
+  `metric_crs`: equal area is not equal distance, and a world CRS used there is
+  refused wherever it measures the region more than 0.5 % off true scale (see
+  `metric_crs` in [`CONFIGURATION_REFERENCE.md`](CONFIGURATION_REFERENCE.md)).
 
 ### Antimeridian (180° longitude) handling
 

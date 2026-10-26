@@ -208,8 +208,39 @@ def test_apply_rejects_geographic_metric_crs() -> None:
     from ghsci.settings import CRSReference
 
     config = make_project_config(metric_crs=CRSReference(id="EPSG:4326"))
-    with pytest.raises(UnresolvableConfigError, match="projected \\(metric\\) CRS"):
+    with pytest.raises(
+        UnresolvableConfigError, match="projected \\(metric\\) CRS"
+    ) as refused:
         validate_static_apply_config(config)
+
+    # The region (a bounds box at 0–0.5°E, 0–0.5°N) is in the config, so the refusal
+    # names its UTM zone. It no longer recommends Web Mercator, which stretches
+    # distances away from the equator and is refused at run time.
+    message = str(refused.value)
+    assert "EPSG:32631" in message
+    assert "3857" not in message
+    assert refused.value.context == {
+        "error_code": "metric_crs_invalid",
+        "suggested_crs": "EPSG:32631",
+    }
+
+
+@pytest.mark.unit
+def test_apply_rejects_geographic_metric_crs_for_a_region_read_at_run_time() -> None:
+    """A file or place region is read only at run time, so no zone is named here;
+    the refusal still says what to do."""
+    from ghsci.settings import CRSReference
+    from ghsci.settings.region import RegionFromPlace
+
+    config = make_project_config(
+        region=RegionFromPlace(query="Turin", osm_type="relation", osm_id=44880),
+        metric_crs=CRSReference(id="EPSG:4326"),
+    )
+    with pytest.raises(UnresolvableConfigError, match="UTM zone") as refused:
+        validate_static_apply_config(config)
+
+    assert "3857" not in str(refused.value)
+    assert refused.value.context == {"error_code": "metric_crs_invalid"}
 
 
 @pytest.mark.unit

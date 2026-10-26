@@ -45,6 +45,10 @@ from ghsci.storage.ids import (
     ProjectId,
 )
 
+# The UTM zone of the synthetic AOI (12.5°E, 45°N). Web Mercator, which these tests
+# used, measures that latitude 1.41 times too long and is refused as a metric CRS.
+_TARGET_CRS = "EPSG:32633"
+
 
 def _net_params(**kw: Any) -> NetworkLoaderParams:
     """``NetworkLoaderParams`` for tests, injecting the now-required
@@ -53,7 +57,7 @@ def _net_params(**kw: Any) -> NetworkLoaderParams:
 
     The synthetic minimal fixtures use raw topology; production defaults are
     asserted separately."""
-    kw.setdefault("target_crs", "EPSG:3857")
+    kw.setdefault("target_crs", _TARGET_CRS)
     kw.setdefault("apply_osmnx_simplify", False)
     kw.setdefault("builder_backend", "legacy_osmnx_xml")
     return NetworkLoaderParams(**kw)
@@ -534,7 +538,7 @@ def test_persisted_network_geoparquet_is_loadable_and_carries_expected_topology(
     assert len(tables.nodes) == 4
     assert len(tables.edges) == 4
     # After project_graph, the artifact is in the target metric CRS.
-    assert tables.target_crs == "EPSG:3857"
+    assert tables.target_crs == _TARGET_CRS
 
 
 @pytest.mark.unit
@@ -560,7 +564,7 @@ def test_sentinel_attributes_json_carries_full_provenance(
             profile="walking",
             retain_all=True,
             connection_threshold=2,
-            target_crs="EPSG:3857",
+            target_crs=_TARGET_CRS,
             apply_osmnx_simplify=False,
         ).model_dump(),
     )
@@ -570,7 +574,7 @@ def test_sentinel_attributes_json_carries_full_provenance(
     assert attrs["profile"] == "walking"
     assert attrs["retain_all"] is True
     assert attrs["connection_threshold"] == 2
-    assert attrs["target_crs"] == "EPSG:3857"
+    assert attrs["target_crs"] == _TARGET_CRS
     assert attrs["apply_osmnx_simplify"] is False
     assert attrs["artifact_format"] == "geoparquet"
     assert Path(attrs["nodes_path"]).is_file()
@@ -637,7 +641,7 @@ def test_empty_graph_fires_expectation_suite_failed(
     def _empty_build(self: NetworkLoader, **_: Any) -> tuple[Any, Any]:
         import networkx as nx
 
-        return nx.MultiDiGraph(crs="EPSG:3857"), None
+        return nx.MultiDiGraph(crs=_TARGET_CRS), None
 
     monkeypatch.setattr(NetworkLoader, "_build_graph", _empty_build)
     region_upstream, _ = _make_region_upstream()
@@ -720,13 +724,13 @@ def test_apply_osmnx_simplify_default_is_true() -> None:
     Constructs ``NetworkLoaderParams`` directly (not via ``_net_params``,
     which injects ``False`` for the synthetic fixtures) to assert the real
     production default."""
-    p = NetworkLoaderParams(feature_type_id=str(uuid4()), target_crs="EPSG:3857")
+    p = NetworkLoaderParams(feature_type_id=str(uuid4()), target_crs=_TARGET_CRS)
     assert p.apply_osmnx_simplify is True
 
 
 @pytest.mark.unit
 def test_network_builder_default_is_certified_columnar() -> None:
-    params = NetworkLoaderParams(feature_type_id=str(uuid4()), target_crs="EPSG:3857")
+    params = NetworkLoaderParams(feature_type_id=str(uuid4()), target_crs=_TARGET_CRS)
     assert params.builder_backend == "columnar_v1"
     assert params.fallback_to_legacy_on_compatibility_error is False
 
@@ -825,12 +829,12 @@ def _synthetic_columnar_result():
     from ghsci.storage.interfaces.osm_network import OsmNetworkReadStats
 
     nodes, edges = _synthetic_walking_network()
-    nodes = nodes.reset_index().to_crs("EPSG:3857")
+    nodes = nodes.reset_index().to_crs(_TARGET_CRS)
     nodes["x"] = nodes.geometry.x
     nodes["y"] = nodes.geometry.y
     nodes = nodes[["osmid", "x", "y", "street_count", "geometry"]]
     edges = edges.reset_index()[["u", "v", "key", "length", "geometry"]].to_crs(
-        "EPSG:3857"
+        _TARGET_CRS
     )
     counts = NetworkStageCount(nodes=len(nodes), edges=len(edges))
     return ColumnarNetworkResult(
@@ -905,7 +909,7 @@ def test_columnar_backend_writes_contract_and_telemetry(
     rebuilt = network_tables_from_sentinel_attrs(attrs)
     assert len(rebuilt.nodes) == 6
     assert len(rebuilt.edges) == 5
-    assert rebuilt.target_crs == "EPSG:3857"
+    assert rebuilt.target_crs == _TARGET_CRS
     metrics = recorder.snapshot()
     assert metrics.phases["network.pbf_read"] == pytest.approx(0.2)
     assert metrics.counters["network_nodes"] == 6
@@ -1085,7 +1089,7 @@ def test_fallback_flag_requires_columnar_backend() -> None:
     with pytest.raises(ValidationError, match="requires builder_backend='columnar_v1'"):
         NetworkLoaderParams(
             feature_type_id=str(uuid4()),
-            target_crs="EPSG:3857",
+            target_crs=_TARGET_CRS,
             builder_backend="legacy_osmnx_xml",
             fallback_to_legacy_on_compatibility_error=True,
         )

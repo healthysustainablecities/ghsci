@@ -75,7 +75,7 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 	metric_crs_invalid: {
 		title: 'The map projection does not fit this study area',
 		message:
-			"The map projection set under Region cannot measure this study area in metres: it is in degrees or feet, or made for another part of the world. Choose a projection made for your area, or leave it empty to use your area's UTM zone, then run the analysis again.",
+			"The map projection set under Region cannot measure this study area in metres: it is in degrees or feet, made for another part of the world, or stretches distances there, as Web Mercator does away from the equator. Choose a projection made for your area, or leave it empty to use your area's UTM zone, then run the analysis again.",
 		section: 'region',
 		label: 'Edit map projection'
 	},
