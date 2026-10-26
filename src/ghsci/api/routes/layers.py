@@ -19,6 +19,7 @@ import time
 from typing import Annotated, Any
 from uuid import UUID
 
+import anyio
 from fastapi import APIRouter, Query, Request, Response, status
 from fastapi import Path as PathParameter
 from pydantic import ValidationError
@@ -673,6 +674,7 @@ async def get_layer_tile(
     # so they intentionally bypass this cache. Baseline URLs emitted by the
     # manifest carry `v=<build-version>` and are immutable/cacheable.
     cache = request.app.state.map_tile_cache
+    limiter = request.app.state.map_tile_cache_limiter
     cache_key: str | None = None
     if requested is not None and scenario_id is None:
         cache_key = _tile_cache_key(
@@ -687,7 +689,9 @@ async def get_layer_tile(
         # A HIT is bytes generated earlier under a version that passed validation
         # then — its own version — so serving it needs no revalidation. Only the
         # MISS path pays for the currency lookup, keeping it off the hot path.
-        cached = cache.get(cache_key)
+        # Every cache call blocks on a file, so none runs on the event loop: a
+        # write that evicts would hold every request this process is serving.
+        cached = await anyio.to_thread.run_sync(cache.get, cache_key, limiter=limiter)
         if isinstance(cached, bytes):
             return _tile_response(
                 cached or None, versioned=True, timing=_CACHE_HIT_TIMING
@@ -763,14 +767,18 @@ async def get_layer_tile(
     async with stripe:
         # Another request for this tile may have populated the cache while this
         # request waited. Recheck before entering the DuckDB execution gate.
-        cached = cache.get(cache_key)
+        cached = await anyio.to_thread.run_sync(cache.get, cache_key, limiter=limiter)
         if isinstance(cached, bytes):
             return _tile_response(
                 cached or None, versioned=True, timing=_CACHE_HIT_TIMING
             )
-        # A timeout raises before the set below, so it is never cached.
+        # A timeout raises before the set below, so it is never cached. The set
+        # completes before the stripe is released, so a request waiting on it
+        # finds the tile rather than reading it again.
         tile, db_ms = await _read_gated()
-        cache.set(cache_key, tile if tile is not None else b"")
+        await anyio.to_thread.run_sync(
+            cache.set, cache_key, tile if tile is not None else b"", limiter=limiter
+        )
         return _tile_response(tile, versioned=True, timing=f"db;dur={db_ms:.1f}")
 
 

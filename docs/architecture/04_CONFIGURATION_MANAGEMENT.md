@@ -106,7 +106,8 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
     loader_max_bytes                 int                 = 21474836480 # 20 GiB loader source cache
     geocoding                        {backend,ttl_s,threshold} = {file, 7d, 2048}  # Nominatim policy
     region_preview                   {backend,ttl_s,threshold} = {file, 30d, 2048}
-    map_tiles                        {backend,ttl_s,threshold} = {file, 7d, 256}
+    map_tiles                        {backend,ttl_s,threshold,max_bytes} = {file, 7d, 1024, 512 MiB}
+                                                                  # file = one SQLite database (CACHING.md)
     gtfs_check                       {backend,ttl_s,threshold} = {file, 6h, 4096}
     default                          {backend,ttl_s,threshold} = {memory, 1h, 2048}
 

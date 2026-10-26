@@ -6,7 +6,7 @@ not be collapsed into one generic “cache”.
 | Layer | Library | Scope | Persistence |
 |---|---|---|---|
 | **Client** | [`@tanstack/svelte-query`](https://tanstack.com/query) v6 (runes-native) | dedups + caches API reads **in-session** | in-memory |
-| **Server** | [`cachelib`](https://pypi.org/project/cachelib/) (Pallets) | memoizes expensive/external work | **`FileSystemCache`** = plain pickled files in a directory (survives reload/restart) |
+| **Server** | [`cachelib`](https://pypi.org/project/cachelib/) (Pallets); map tiles in SQLite | memoizes expensive/external work | **`FileSystemCache`** = plain pickled files in a directory (survives reload/restart); map tiles in one SQLite file |
 | **Loader artifacts** | filesystem payloads + SQLite catalog | source objects and derived artifacts | durable, cross-process |
 
 The two layers answer different halves of "don't call the same thing twice": the client stops the
@@ -17,7 +17,8 @@ the work (re-hitting Nominatim, re-computing geometry) across requests, clients,
 
 `src/ghsci/caching.py` is the only custom code: `get_cache(namespace, deployment)` returns a
 fail-open, namespaced `cachelib` instance per `CacheSettings`. No port, no adapters — `cachelib`
-already provides the backends.
+already provides the backends. The one exception is `map_tiles`, whose `file` backend is a SQLite
+store of its own ([below](#map-tiles--the-sqlite-tile-store)), opened with `open_map_tile_cache`.
 
 **Namespaces (v1):**
 
@@ -26,14 +27,72 @@ already provides the backends.
 | `geocoding` | file | 7 d | Nominatim's policy **requires** caching; a reload/restart serves a resolved boundary (e.g. Turin) with **zero** upstream calls |
 | `region_preview` | file | 30 d | memoizes the resolved `RegionSummary` (geometry + area) by `preview_hash` |
 | `gtfs_check` | file | 6 h | one GTFS feed's facts for one study area, keyed by the feed URL and the area's geometry; a feed's trips per date (`days|{url}`), for the days route; and an added feed's full check (`full|{sha256}|{area}|{loader params}`) |
+| `map_tiles` | file (SQLite) | 7 d | baseline MVT tiles of the dynamic tile route, keyed by project, build generation, layer, tile and result set; at most 1024 tiles and 512 MiB |
 | *(default)* | memory | 1 h | any other namespace, ephemeral |
 
 **Config** (`GHSCI_CACHE__*`, see `04_CONFIGURATION_MANAGEMENT.md`): `enabled` (global kill-switch),
 `dir` (derived from `storage.data_dir` → `<data_dir>/cache`, overridable), and a per-namespace
-`{backend, ttl_s, threshold}`.
+`{backend, ttl_s, threshold}` (plus `max_bytes` for `map_tiles`).
 
 **No Redis in v1.** `file`/`memory` cover the single-machine, no-Docker posture. Redis is a future
 one-line config swap (a `cachelib` backend) *if* we go multi-machine — not a dependency now.
+
+### Map tiles — the SQLite tile store
+
+`map_tiles` was a `FileSystemCache` until its size made cachelib's pruning the problem.
+`FileSystemCache` prunes inside `set`: once it holds `threshold` entries, every write lists the
+directory and opens every entry in it, twice. At the 1024-tile cap that is 20–30 ms per write on a
+quiet machine and 45–120 ms at p50 on a busy one, and the tile route made the call on the event
+loop, so once the cache was full every new tile held every request the process was serving. A burst
+of 96 first reads against a full cache delayed the loop by 95–350 ms at p99.
+
+`src/ghsci/storage/sqlite/tile_cache.py` replaces it with one database,
+`cache.dir/map_tiles/tiles.sqlite` (it sits in the SQLite package because `import sqlite3` is
+confined there, ADR 0003; it shares nothing else with the control plane):
+
+- **Bytes in, bytes out.** One row per tile, keyed by the route's digest of project, generation,
+  layer, z/x/y and result set; the value is the tile as served (an empty tile as `b""`, served as
+  `204`). Nothing is pickled. Headers are the route's, unchanged.
+- **Two bounds, least recently used first.** `threshold` caps the tiles and `max_bytes` their
+  bytes; a write past either deletes the least recently used tiles in its own transaction, against
+  counters kept by triggers. A read counts as a use: it is queued in memory and applied by the next
+  write, so a read never writes. An expired tile reads as a miss and the recompute replaces it.
+- **Never on the event loop.** The route makes every cache call on a worker thread
+  (`anyio.to_thread.run_sync`) under a limiter of its own, `app.state.map_tile_cache_limiter`, so a
+  hit never queues behind the threadpool's other work.
+- **A read never waits.** WAL mode: a read sees the last committed state while a writer, in this
+  process or another, evicts. Writes take `BEGIN IMMEDIATE` and wait at most 250 ms; a read takes
+  no lock of the store's.
+- **Several API processes, one directory.** Writers serialize through SQLite's lock, and each
+  write's eviction is in its transaction, so the bounds and counters hold with two writers
+  (`test_two_processes_share_one_store`). LRU is approximate across processes: one process's reads
+  reach the order when it next writes.
+- **No fsync on the write path.** `synchronous = NORMAL` (a power cut can lose the last writes,
+  never corrupt the file); a thread of its own checkpoints the WAL every 64 writes.
+  `secure_delete = FAST`, because Debian and Ubuntu build SQLite with it on and zeroing every
+  evicted tile's pages nearly doubled a large write.
+- **Fail-open.** A locked, corrupt or missing database is a miss, logged at most once a minute.
+  When the file is deleted under it — Clear downloads empties `cache.dir` while the API runs — the
+  store closes its connections at the next tile and the next write starts a new file, so the space
+  is freed, and deleting a corrupt file repairs the cache, without a restart.
+
+**Opened apart from `get_cache`.** The API opens it with `open_map_tile_cache`, beside the store,
+and `get_cache("map_tiles")` refuses the `file` backend. The indicator code reaches
+`ghsci.caching` through the region loader, so every module that module imports is part of every
+indicator's code identity (`_input_fingerprint.py`): opened from there, an edit to the tile store
+would recompute every result, and it moves none.
+
+**The old directory.** The store's first open, at API startup, deletes the files cachelib left in
+`cache.dir/map_tiles/` — names that are a 64-hex SHA-256, or end in `.__wz_cache` — and logs how
+many. Nothing else in the directory is touched. There is nothing to migrate: the old entries are
+regenerated on first read.
+
+**Budgets.** A write at the cap: p95 under 1 ms; event-loop lag during a burst of first reads: p99
+under 20 ms (`26_FRONTEND_PERFORMANCE.md`, with measurements). `bench/bench_tile_cache.py` measures
+both against cachelib (exit status non-zero on a miss); it depends on the machine, so it runs by
+hand. In CI,
+`tests/unit/api/test_tile_cache_off_loop.py` holds the lag relative to cachelib measured in the same
+test, and checks that no cache call runs on the loop thread.
 
 ## Durable artifact cache — loader downloads + derived computations
 
@@ -162,7 +221,8 @@ An archiver should:
   recomputes to the same values (`12_ORCHESTRATION.md`, "Idempotency at task dispatch").
 - **Errors aren't cached** — only successful results; transient failures propagate so a retry can
   succeed.
-- **Disk hygiene** — small cachelib namespaces use TTL/LRU thresholds. Loader
+- **Disk hygiene** — small cachelib namespaces use TTL/LRU thresholds; the map tile store is
+  bounded by entries and bytes (1024 tiles, 512 MiB by default). Loader
   staging is bounded by orphan cleanup. Catalog-managed Tier-1 payloads are
   LRU-pruned at safe process startup to `cache.loader_max_bytes` (20 GiB by
   default), are visible in Admin › System, and can be safely cleared
@@ -189,6 +249,9 @@ calls (then all workers read the shared file cache). For strict 1 req/s, run the
 
 ## Operations
 
+- **Map tiles:** `sqlite3 <cache.dir>/map_tiles/tiles.sqlite 'SELECT * FROM tile_cache_usage'`
+  gives the tiles held and their bytes. To empty the cache, use Clear downloads or delete
+  `tiles.sqlite*`; a running API notices at its next tile.
 - **Inspect:** Admin › System or the `cache_sources`,
   `cache_project_sources`, `cache_artifacts`, `cache_artifact_generations`,
   `cache_artifact_members`, and `cache_leases` tables in `global.sqlite`; the

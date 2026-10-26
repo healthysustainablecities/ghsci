@@ -88,6 +88,7 @@ Add the line on the day the build ships, not later.
   pinned extract that brings other bytes is refused. The cache catalog lists the extracts a project is pinned to
   (`cache_retained_artifacts`), for an off-host archive to keep. No value moves. Every project prepares its data and
   computes its indicators once more after this deploy, since the loaders' code changed.
+- The server no longer freezes for a moment on every new map tile once its tile cache is full. The cache kept one file per tile, and past its 1024 tiles each new tile made it list and open every file to choose one to delete — 20–110 ms during which no other request was answered, and up to 0.3 s when a pan asked for many new tiles at once. Tiles now live in one SQLite file in the cache directory, `map_tiles/tiles.sqlite`, written off the request path in about a millisecond or less; the least recently viewed tiles go first, and the cache also stops at 512 MiB (`GHSCI_CACHE__MAP_TILES__MAX_BYTES`). The first start after this deploy deletes the old tile files; tiles are made again as they are viewed. Tiles and their headers are unchanged.
 - Every page loads about 2.4 KiB less: the toast messages' styles now arrive with the toasts instead of in every page's stylesheet. Nothing looks different.
 - Analysis: the workflow bar is one bar, the same size at rest, while a run goes and when it ends, so the map under
   it no longer jumps three times every run (it was 44 px at rest, about 90 px running and 66 px finished; now 87 px

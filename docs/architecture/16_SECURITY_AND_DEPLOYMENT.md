@@ -112,9 +112,10 @@ The frequency, target, and rotation policy are deployer concerns (cron, restic, 
 
 ### Cache directory
 
-Server-side caches (`cachelib` file backends — geocoding boundaries, region previews) live under
-`<data_dir>/cache/`, **separate from the DuckDB state**. It is **disposable** — safe to delete (the
-next request repopulates it) and **not** part of backup. It should sit on a persistent volume (not
+Server-side caches (`cachelib` file backends — geocoding boundaries, region previews — and the map
+tile cache's SQLite database, `map_tiles/tiles.sqlite`) live under `<data_dir>/cache/`, **separate
+from the DuckDB state**. It is **disposable** — safe to delete (the next request repopulates it) and
+**not** part of backup. It should sit on a persistent volume (not
 `/tmp`) so a reload/restart serves a resolved boundary without re-hitting Nominatim — caching is
 required by Nominatim's usage policy. Full design + compliance checklist: [`CACHING.md`](CACHING.md).
 

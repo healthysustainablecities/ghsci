@@ -19,6 +19,15 @@ Persistence: `FileSystemCache` writes one pickled file per key under
 `<cache.dir>/<namespace>/` — plain files on disk, **not** the project DuckDB.
 The directory is disposable (safe to delete); entries expire by TTL and are
 LRU-pruned at `threshold`.
+
+One exception: `map_tiles` persists to a single SQLite database instead,
+opened with `ghsci.storage.sqlite.tile_cache.open_map_tile_cache`.
+`FileSystemCache` prunes inside `set` by listing and opening every entry once
+it is full, which at the tile cache's size and write rate stalled the event
+loop; the store evicts within one short transaction, under a byte budget as
+well as the entry cap. It is opened there, not here: the indicator code reaches
+this module through the region loader, every module it reaches is part of
+every indicator's code identity, and the tile store moves no result.
 """
 
 from __future__ import annotations
@@ -70,6 +79,16 @@ class _FailOpen:
             _LOG.warning("cache set failed (%s)", self._namespace, exc_info=True)
             return False
 
+    def close(self) -> None:
+        """Release what the backend holds open, if anything: the tile store's
+        connections. cachelib's backends hold nothing."""
+        close = getattr(self._backend, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001
+                _LOG.warning("cache close failed (%s)", self._namespace, exc_info=True)
+
 
 @lru_cache(maxsize=32)
 def _file_backend(directory: str, threshold: int, ttl_s: int) -> Cache:
@@ -111,16 +130,31 @@ def get_cache(namespace: str, deployment: DeploymentConfig | None = None) -> Cac
       `NullCache` (every get is a miss; sets are no-ops), so caching never
       leaks into test runs or a debugging session that disabled it.
     - Otherwise the namespace's configured backend (`file` → persistent under
-      `cache.dir/<namespace>/`, `memory` → in-process).
+      `cache.dir/<namespace>/`, `memory` → in-process). `map_tiles`'s `file`
+      backend is the SQLite tile store, which `open_map_tile_cache` opens;
+      asking here for it is a `ValueError`.
     """
     if deployment is None:
         return _FailOpen(NullCache(), namespace)
     cache_cfg = deployment.cache
     if not cache_cfg.enabled:
         return _FailOpen(NullCache(), namespace)
-    policy = cache_cfg.policy_for(namespace)
     # dir_for is the single source for per-namespace file-cache paths.
-    return _FailOpen(_backend_for(policy, cache_cfg.dir_for(namespace)), namespace)
+    directory = cache_cfg.dir_for(namespace)
+    if namespace == "map_tiles" and cache_cfg.map_tiles.backend == "file":
+        raise ValueError(
+            "the map_tiles store is opened with "
+            "ghsci.storage.sqlite.tile_cache.open_map_tile_cache"
+        )
+    return _FailOpen(
+        _backend_for(cache_cfg.policy_for(namespace), directory), namespace
+    )
 
 
-__all__ = ["Cache", "get_cache"]
+def fail_open(backend: Cache, namespace: str) -> Cache:
+    """``backend`` behind the fail-open wrapper ``get_cache`` puts on every
+    namespace, for a store opened elsewhere (the map tiles')."""
+    return _FailOpen(backend, namespace)
+
+
+__all__ = ["Cache", "fail_open", "get_cache"]

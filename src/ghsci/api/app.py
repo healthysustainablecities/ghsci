@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 from uuid import UUID, uuid4
 
+import anyio
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -101,7 +102,6 @@ from ghsci.auth.passwords import PasswordService
 from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
 from ghsci.auth.sessions import SessionService
 from ghsci.auth.totp import TotpService
-from ghsci.caching import get_cache
 from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.editions import load_edition_overlay
 from ghsci.launch.run_launcher import (
@@ -135,6 +135,7 @@ from ghsci.storage.interfaces.project_config import (
 )
 from ghsci.storage.manager import StorageManager
 from ghsci.storage.sqlite.auth_store import AuthStore
+from ghsci.storage.sqlite.tile_cache import open_map_tile_cache
 
 # NEVER re-import `logging` inside a function in this module. A local `import
 # logging` — even one guarded by an `if` that is usually false — makes the name
@@ -322,9 +323,13 @@ def create_app(
     # in the manifest. Tests and explicitly-unbound apps get a NullCache;
     # create_app_from_deployment replaces it with the configured bounded cache.
     # Striped locks coalesce concurrent misses for the same tile without an
-    # unbounded per-key lock registry.
-    app.state.map_tile_cache = get_cache("map_tiles")
+    # unbounded per-key lock registry. Cache calls block (the SQLite tile store
+    # reads and writes a file), so the route makes them on worker threads under
+    # a limiter of their own: a hit never queues behind the threadpool's other
+    # work, and the store's connections are bounded by it.
+    app.state.map_tile_cache = open_map_tile_cache()
     app.state.map_tile_locks = tuple(asyncio.Lock() for _ in range(64))
+    app.state.map_tile_cache_limiter = anyio.CapacityLimiter(16)
     # (project_id, grain) -> (map generation version, publishable feature ids).
     # The reporting scope costs a full transitive containment closure to derive but
     # changes only when a build publishes, so it is memoized against the same
@@ -1012,6 +1017,9 @@ def build_app(
             from ghsci.cache import close_cache_services
 
             close_cache_services()
+            close_tile_cache = getattr(_app.state.map_tile_cache, "close", None)
+            if callable(close_tile_cache):
+                close_tile_cache()
             auth_runtime = getattr(_app.state, "auth_runtime", None)
             oauth = getattr(auth_runtime, "oauth", None)
             if oauth is not None:
@@ -1073,7 +1081,7 @@ def build_app(
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
-    app.state.map_tile_cache = get_cache("map_tiles", deployment)
+    app.state.map_tile_cache = open_map_tile_cache(deployment)
     # Production lineage emitter: strict — a transport the runtime can't honor
     # fails fast at startup (the apply worker, by contrast, builds it best-effort:
     # lineage must never stop an apply). Selection lives in
