@@ -32,8 +32,8 @@ report:
   read it. Treat everything on this instance as disposable and public — we will wipe
   it after the beta.
 - **Analysis is slow on purpose, not broken.** Preparing data for a city-sized region
-  takes about 15 minutes. There is a prepared Las Palmas project in the list so you do
-  not have to wait to see results.
+  takes about 15 minutes. There are two prepared Las Palmas projects in the list so you
+  do not have to wait to see results.
 
 ## What we would like you to do
 
@@ -42,8 +42,13 @@ script to follow and nothing to hand in.
 
 If you want somewhere to start:
 
-- Open the prepared **Las Palmas** project and find a number you would be willing to
-  cite in a paper.
+- Open the prepared **Las Palmas 2025 — reference run (legacy 4.16 inputs)** project and
+  find a number you would be willing to cite in a paper. It is legacy GHSCI 4.16's own
+  Las Palmas run: every input (map, population, timetable, region) ships with the app
+  and is pinned, so every instance on the same release gives the same figures. The
+  other one, **Las Palmas de Gran Canaria**, fetches the latest OpenStreetMap map, so
+  its numbers move when the map is refreshed; that is the choice for current data, not
+  for a citation.
 - Compare two indicators for that city — say food access against public transport
   access — and see whether the app lets you reach a conclusion.
 - Set up a project for a small city you know, as far as the app will take you.

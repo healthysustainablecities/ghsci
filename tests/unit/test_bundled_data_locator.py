@@ -63,3 +63,25 @@ def test_malformed_or_unlisted_locator_errors_instead_of_passthrough(
 def test_locator_factory_rejects_non_allowlisted_names() -> None:
     with pytest.raises(ValueError):
         bundled_data_locator("las_palmas_osm_20230221.pbf")
+
+
+@pytest.mark.unit
+def test_a_pinned_locator_resolves_only_to_the_bytes_it_names() -> None:
+    """``<name>@sha256:<digest>`` resolves like the bare locator when the
+    shipped file has that digest, and refuses it otherwise: an install whose
+    package data changed must not run a pinned example on other bytes."""
+    from ghsci._hashing import sha256_file
+    from ghsci.bundled_data import LAS_PALMAS_2025_OSM_PBF, pinned_bundled_data_locator
+
+    pinned = pinned_bundled_data_locator(LAS_PALMAS_2025_OSM_PBF)
+    bare = bundled_data_locator(LAS_PALMAS_2025_OSM_PBF)
+    digest = pinned.removeprefix(f"{bare}@sha256:")
+    assert digest != pinned
+    resolved = resolve_source_locator(pinned)
+    assert resolved == resolve_source_locator(bare)
+    assert sha256_file(str(resolved)) == digest
+
+    with pytest.raises(ValueError, match="sha256"):
+        resolve_source_locator(f"{bare}@sha256:{'0' * 64}")
+    with pytest.raises(ValueError, match="bundled-asset locator"):
+        resolve_source_locator(f"{bare}@sha256:not-a-digest")

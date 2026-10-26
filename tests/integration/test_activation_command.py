@@ -32,7 +32,7 @@ from ghsci.api.builtin_examples import (
 from ghsci.auth.activate import activate
 from ghsci.auth.bootstrap import _adopt_unowned
 from ghsci.settings import DeploymentConfig
-from ghsci.settings.examples import is_builtin_fixture
+from ghsci.settings.examples import BUILTIN_EXAMPLES, is_builtin_fixture
 from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import META_ACTIVATION
 from ghsci.storage.manager import StorageManager
@@ -214,7 +214,7 @@ def test_the_cutover_completes_beside_the_builtin_example(
     try:
         reconcile_builtin_examples(backend)  # every boot
         ensure_builtin_example(backend, owner)  # the admin's invite acceptance
-        (fixture,) = [
+        fixtures = [
             p for p in backend.project_config.list_projects() if is_builtin_fixture(p)
         ]
     finally:
@@ -229,7 +229,9 @@ def test_the_cutover_completes_beside_the_builtin_example(
     assert report.ok, report.render()
     doc = json.loads((tmp_path / "ownership.json").read_text())
     owners = {row["id"]: row["owner_id"] for row in doc["projects"]}
-    assert owners.pop(str(fixture.id)) is None  # unowned by design (§6.4)
+    assert len(fixtures) == len(BUILTIN_EXAMPLES)
+    for fixture in fixtures:
+        assert owners.pop(str(fixture.id)) is None  # unowned by design (§6.4)
     assert owners[legacy] == owner
     assert set(owners.values()) == {owner}  # the admin's own copy included
 

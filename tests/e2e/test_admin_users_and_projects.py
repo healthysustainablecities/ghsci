@@ -208,7 +208,9 @@ def test_a_user_with_no_projects_says_so(admin_client: TestClient) -> None:
     # Every account is created holding its own copy of the built-in example, so
     # the empty state is reached by deleting it — which the delete guard allows
     # precisely because it keys on ownership and this copy is owned.
-    assert [p["codename"] for p in owned.json()] == sorted(BUILTIN_EXAMPLE_CODENAMES)
+    assert sorted(p["codename"] for p in owned.json()) == sorted(
+        BUILTIN_EXAMPLE_CODENAMES
+    )
     for project in owned.json():
         deleted = admin_client.delete(f"/api/v1/projects/{project['id']}")
         assert deleted.status_code == 202, deleted.text

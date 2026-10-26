@@ -1084,7 +1084,8 @@ not look at gaps:
 Consequences against gtfs-kit: a stop with one departure has a headway (the whole window; gtfs-kit has none),
 the window excludes its end (gtfs-kit's includes it: 173 departures at exactly 19:00:00 in Las Palmas), a day's
 headway is rounded, and `frequencies.txt` is read at all. The dates (end exclusive, Monday to Friday) are project settings in both models, as legacy's region config set
-them (the parity project and the built-in example set 2025-04-05 to 2025-06-05); so is the window, whose default is the
+them (the parity project and the built-in reference run, on the 2025 feed, set 2025-04-05 to 2025-06-05; the other built-in
+Las Palmas example, on the 2023 feed, sets 2023-04-05 to 2023-06-05); so is the window, whose default is the
 methodology's (the last entry about GTFS below). The loader takes `headway_model` only under a methodology
 that sets it (`exclude_if`), so the parameters and fingerprints of other projects do not change.
 
@@ -1993,3 +1994,53 @@ operator might use for a bus (700-716, 200-209) to keep its buses, which no one 
 
 **What would change our mind.** An extended code whose base mode is wrong for accessibility (a 1700 service that is in
 fact a bus), which would argue for reading the route's own mode rather than its code.
+
+## The figures to cite come from legacy's own Las Palmas inputs, pinned
+
+**What we do.** A second built-in example, "Las Palmas 2025 — reference run (legacy 4.16 inputs)"
+(`las_palmas_2025_reference_template`, codename `las-palmas-2025-reference`), carries the inputs of legacy GHSCI 4.16's own
+worked example, `ES_Las_Palmas_2025.yml` at global-indicators 08f9614e, the run the Las Palmas 2025 evidence in this file
+was measured against:
+- target year 2025, EPSG:5635, the 1,600 m study buffer, `legacy_v4_16` on legacy's 100 m grid;
+- the map: legacy's OpenStreetMap.fr extract of 2026-07-28 (`las_palmas-260728.osm.pbf`, ODbL 1.0);
+- the population: legacy's clip of GHS-POP E2025 R2023A, tile R6_C17 (CC BY 4.0);
+- the timetable: legacy's 2025 Guaguas feed, weekdays 2025-04-05 to 2025-06-05 (end exclusive), 07:00-19:00. The feed
+  carries no licence statement; legacy describes it as published for public reuse, with credit to Guaguas;
+- the region: the municipality intersected with the GHS-UCDB R2024A urban centre, 37.2106 km². Legacy builds it at run
+  time and ships no copy, so ghsci derives it from legacy's two files as legacy's `_01_create_study_region.py` does
+  (`scripts/build_las_palmas_2025_region.py`).
+
+Every file is bundled in the package and named in the config with its SHA-256 (`package://ghsci.loaders.data/<name>@sha256:<digest>`);
+resolving the locator refuses a file with other bytes. Nothing is downloaded, so every instance runs the same inputs. The
+first Las Palmas example is unchanged: it fetches the latest map, so its figures move when the map is refreshed, and its
+description now says so.
+
+**Why.** A beta tester asked to cite a Las Palmas figure was citing the first example, whose number depended on the day
+its instance first fetched OpenStreetMap, mixed a 2026 map with 2023 timetables, and was not the run the parity checks
+were made on. The 2023 map bundled for tests cannot replace that example's download: the network loader refuses it for
+that region (its bounds stop about 47 m short of the area OSMnx's guard asks for, and 1,743 street nodes are missing,
+because legacy's 2023 clip did not keep whole streets). Legacy's 2026 clip is refused for that 62.99 km² region as well
+(671 missing nodes) but holds for legacy's own 37.21 km² region with every street whole, which is one reason the
+reference run is a separate example with legacy's region rather than new inputs for the first one.
+
+**The alternative.** Keep one example on live data and let a tester record the extract its instance used. The map would
+stay current, but no two instances would agree, and none would be the parity-checked run. Or bundle a whole extract, as
+the parity runs read (the Canary Islands extract legacy cut its clip from is 59 MB); the clip legacy distributes is 4 MB
+and is legacy's own input for destinations and open space.
+
+**Evidence.**
+- the SHA-256 of every file copied from legacy is legacy's at 08f9614e (`tests/unit/config/test_reference_example.py`);
+- the network loader's own extraction (coverage, every street whole, type-then-id order) passes on the region this
+  example asks for, with 25 to 50 m to spare on the tightest side, and is refused on the other example's region;
+- the region's planar area in EPSG:5635 is 37.2106 km². Legacy's density is its 379,235 people over this area, a whole
+  number, and its 10,192 people per km² put the area between 37.2072 and 37.2109 km².
+
+Two differences from legacy remain, and the nightly certification will say what they move: legacy built its street
+network from Overpass as of 2026-07-28T00:00Z, and this example builds it from the extract, replicated at 20:21Z that
+day; and the parity runs read a whole extract where this example reads legacy's clip, which differs only at the rim
+(five elements, "Areas of open space are made from OSM the way legacy's import presents it"). The headline figures
+(379,235 people; legacy's 837 stop headways, 817 of them inside the buffered region) need a full apply and are left to
+that certification.
+
+**What would change our mind.** A certification run whose figures differ from legacy's reference outputs because of the
+clip or the derived region; then the example should carry the whole extract or legacy's own region polygon.
