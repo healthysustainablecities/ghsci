@@ -142,7 +142,7 @@ class SqliteControlPlane:
                 "project_deletion_operation",
                 "cache_leases",
             ):
-                self._con.execute(f'DELETE FROM "{table}"')
+                self._con.execute(f'DELETE FROM "{table}"')  # noqa: S608 - table from the tuple above
 
             # The active-generation selector and generation parent form the
             # cache catalog's own deferred cycle.

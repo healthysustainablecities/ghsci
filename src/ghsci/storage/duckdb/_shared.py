@@ -78,6 +78,22 @@ def fetch_one_row(result: duckdb.DuckDBPyConnection) -> tuple[Any, ...]:
     return row
 
 
+def quote_identifier(name: str) -> str:
+    """``name`` as one DuckDB identifier: double-quoted, inner quotes doubled.
+
+    For the names DuckDB cannot bind (a table read back from the catalog). A
+    value never goes through here: values are bind parameters."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def quote_literal(value: str) -> str:
+    """``value`` as one DuckDB string literal: single-quoted, inner quotes
+    doubled. Only for the statements that take no parameter at all (``ATTACH``);
+    DuckDB reads no backslash escape in a plain literal, so doubling is the
+    whole rule."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 def placeholders(n: int) -> str:
     """``?`` placeholders for an ``IN (...)`` clause: ``placeholders(3) == "?,?,?"``.
 

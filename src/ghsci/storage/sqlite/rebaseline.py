@@ -175,9 +175,17 @@ def _reference(store: Store) -> sqlite3.Connection:
     return con
 
 
+def _quoted(name: str) -> str:
+    """A name read from ``sqlite_master`` as one SQLite identifier. A ``"`` in
+    it, quoted raw, was a syntax error, which ``_row_count`` reads as no rows."""
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _row_count(con: sqlite3.Connection, table: str) -> int:
     try:
-        return int(con.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0])
+        return int(
+            con.execute(f"SELECT count(*) FROM {_quoted(table)}").fetchone()[0]  # noqa: S608 - quoted
+        )
     except sqlite3.OperationalError:
         # The object does not exist here, or is not a table (an index, a view).
         # Either way there are no rows of its own to lose.
@@ -275,7 +283,8 @@ def apply(plan: Plan) -> None:
                     "SELECT type FROM sqlite_master WHERE name = ?", (name,)
                 ).fetchone()
                 if row is not None:
-                    live.execute(f'DROP {row["type"]} IF EXISTS "{name}"')
+                    # ``type`` is SQLite's own: table, index, view or trigger.
+                    live.execute(f"DROP {row['type']} IF EXISTS {_quoted(name)}")
             # Creation order, not alphabetical: a table has to exist before the
             # index on it does. Verbatim DDL, comments and all — this is the
             # statement the migration author wrote.

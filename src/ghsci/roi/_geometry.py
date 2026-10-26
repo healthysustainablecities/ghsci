@@ -481,7 +481,7 @@ _ALLOWED_WHERE_NODES: tuple[type[ast.AST], ...] = (
 )
 
 
-def validate_where_expression(where: str) -> None:
+def validate_where_expression(where: str, *, context: str = "ROI") -> None:
     """Raise ``ValueError`` unless ``where`` is a safe column-comparison filter.
 
     The grammar is comparisons of columns to literals (or other columns),
@@ -490,12 +490,15 @@ def validate_where_expression(where: str) -> None:
     attribute access (``.str.contains``), ``@``-locals, and backtick column
     names are rejected: they are unnecessary for selecting a region polygon and
     are the route to code execution through ``DataFrame.query``.
+
+    ``context`` names the setting in the message (the report's boundary layers
+    take the same filter).
     """
     try:
         tree = ast.parse(where, mode="eval")
     except SyntaxError as exc:
         raise ValueError(
-            f"ROI: where filter {where!r} is not a valid column-comparison "
+            f"{context}: where filter {where!r} is not a valid column-comparison "
             f"expression ({exc.msg}). Use comparisons of columns to literals "
             'combined with and/or — e.g. admin_level >= 8 and country == "ES". '
             "Column names must be plain identifiers (no spaces/backticks)."
@@ -503,7 +506,7 @@ def validate_where_expression(where: str) -> None:
     for node in ast.walk(tree):
         if not isinstance(node, _ALLOWED_WHERE_NODES):
             raise ValueError(
-                f"ROI: where filter {where!r} uses a disallowed construct "
+                f"{context}: where filter {where!r} uses a disallowed construct "
                 f"({type(node).__name__}). Only column/literal comparisons "
                 "combined with and/or/not are allowed — function calls, "
                 "attribute access, and @-variables are rejected for safety."

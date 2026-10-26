@@ -540,7 +540,7 @@ class SqliteWorkflowRepository:
         # Column names come from the two callers above, never from input.
         row = fetch_one(
             self._con,
-            f"UPDATE phase_runs SET {column} = {column} + 1 "  # noqa: S608
+            f"UPDATE phase_runs SET {column} = {column} + 1 "
             f"WHERE id = ? RETURNING {column}",
             (to_uuid_text(phase_run_id),),
         )

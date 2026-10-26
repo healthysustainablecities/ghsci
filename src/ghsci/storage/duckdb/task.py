@@ -86,7 +86,7 @@ class DuckdbTaskRepository:
     def list_for_run(self, run_id: RunId) -> list[TaskRow]:
         rows = fetch_all_dicts(
             self._con.execute(
-                f"SELECT {_COLUMNS} FROM tasks WHERE run_id = ? ORDER BY created_at",
+                f"SELECT {_COLUMNS} FROM tasks WHERE run_id = ? ORDER BY created_at",  # noqa: S608 - constant columns
                 [run_id],
             )
         )
@@ -94,7 +94,7 @@ class DuckdbTaskRepository:
 
     def get(self, task_id: TaskId) -> TaskRow:
         row = fetch_one_dict(
-            self._con.execute(f"SELECT {_COLUMNS} FROM tasks WHERE id = ?", [task_id])
+            self._con.execute(f"SELECT {_COLUMNS} FROM tasks WHERE id = ?", [task_id])  # noqa: S608 - constant columns
         )
         if row is None:
             raise NotFoundError(f"task {task_id} not found")

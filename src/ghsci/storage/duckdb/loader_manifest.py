@@ -48,7 +48,7 @@ class DuckdbLoaderManifestRepository:
 
     def commit_manifest(self, manifest: LoaderOutputManifest) -> None:
         self._con.execute(
-            "INSERT OR REPLACE INTO catalog.loader_output_manifest "
+            "INSERT OR REPLACE INTO catalog.loader_output_manifest "  # noqa: S608 - constant columns
             f"({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 manifest.ingestion_run_id,
@@ -75,7 +75,7 @@ class DuckdbLoaderManifestRepository:
     def get_manifest(self, ingestion_run_id: str) -> LoaderOutputManifest | None:
         row = fetch_one_dict(
             self._con.execute(
-                f"SELECT {_COLUMNS} FROM catalog.loader_output_manifest "
+                f"SELECT {_COLUMNS} FROM catalog.loader_output_manifest "  # noqa: S608 - constant columns
                 "WHERE ingestion_run_id = ?",
                 [ingestion_run_id],
             )

@@ -27,6 +27,7 @@ import duckdb
 
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage._incident_completion import IncidentCompletionMixin
+from ghsci.storage.duckdb._shared import quote_identifier, quote_literal
 from ghsci.storage.duckdb.connection import (
     open_connection,
     open_project_connection,
@@ -119,6 +120,76 @@ _PROJECT_PORT_NAMES: tuple[str, ...] = (
     "loader_manifest",
     "report_run",
 )
+
+
+def copy_project_tables(con: duckdb.DuckDBPyConnection, source: Path) -> None:
+    """Copy every table of the project database at ``source`` into ``con``,
+    parents before children — the data half of ``compact_project_storage``.
+
+    A table ``con`` already has (the migrations built it) takes the rows; one it
+    lacks is a bookkeeping table created at runtime and is recreated with them.
+
+    ``ATTACH`` takes no parameter and identifiers never do, so the path and the
+    catalog's names are quoted rather than interpolated raw: a quote in the data
+    directory ended the literal early.
+    """
+    con.execute(f"ATTACH {quote_literal(str(source))} AS src (READ_ONLY)")
+    tables = [
+        (schema, table)
+        for schema, table in con.execute(
+            "SELECT schema_name, table_name FROM duckdb_tables() "
+            "WHERE database_name = 'src' "
+            "ORDER BY schema_name, table_name"
+        ).fetchall()
+        # The fresh file's migration ledger is already correct.
+        if table != "_migration"
+    ]
+    parents: dict[tuple[str, str], set[str]] = {key: set() for key in tables}
+    for schema, table, referenced in con.execute(
+        "SELECT schema_name, table_name, referenced_table "
+        "FROM duckdb_constraints() "
+        "WHERE database_name = 'src' "
+        "AND constraint_type = 'FOREIGN KEY'"
+    ).fetchall():
+        if (schema, table) in parents and referenced != table:
+            parents[(schema, table)].add(referenced)
+    ordered: list[tuple[str, str]] = []
+    placed: set[str] = set()
+    remaining = dict(parents)
+    while remaining:
+        ready = sorted(key for key, needs in remaining.items() if needs <= placed)
+        if not ready:  # FK cycle — impossible in this schema
+            raise PreconditionFailedError(
+                "project schema has a foreign-key cycle; "
+                f"cannot order tables: {sorted(remaining)}"
+            )
+        for key in ready:
+            ordered.append(key)
+            placed.add(key[1])
+            del remaining[key]
+    fresh_tables = {
+        (schema, table)
+        for schema, table in con.execute(
+            "SELECT schema_name, table_name FROM duckdb_tables() "
+            "WHERE database_name = current_database()"
+        ).fetchall()
+    }
+    for schema, table in ordered:
+        name = f"{quote_identifier(schema)}.{quote_identifier(table)}"
+        if (schema, table) in fresh_tables:
+            con.execute(
+                f"INSERT INTO {name} SELECT * FROM src.{name}"  # noqa: S608 - quoted
+            )
+        else:
+            # Bookkeeping tables created at runtime with
+            # CREATE TABLE IF NOT EXISTS (outside the migration
+            # set). Recreate shape+data; their owner re-asserts
+            # constraints on next use, exactly as on first boot.
+            con.execute(f"CREATE SCHEMA IF NOT EXISTS {quote_identifier(schema)}")
+            con.execute(
+                f"CREATE TABLE {name} AS SELECT * FROM src.{name}"  # noqa: S608 - quoted
+            )
+    con.execute("DETACH src")
 
 
 def _refuse_two_current_cells_per_key(con: Any) -> None:
@@ -654,68 +725,7 @@ class DuckdbBackend(IncidentCompletionMixin):
             con = _duckdb.connect(str(fresh))
             try:
                 MigrationRunner(con).apply_directory(_PROJECT_MIGRATIONS)
-                con.execute(f"ATTACH '{path}' AS src (READ_ONLY)")
-                tables = [
-                    (schema, table)
-                    for schema, table in con.execute(
-                        "SELECT schema_name, table_name FROM duckdb_tables() "
-                        "WHERE database_name = 'src' "
-                        "ORDER BY schema_name, table_name"
-                    ).fetchall()
-                    # The fresh file's migration ledger is already correct.
-                    if table != "_migration"
-                ]
-                parents: dict[tuple[str, str], set[str]] = {
-                    key: set() for key in tables
-                }
-                for schema, table, referenced in con.execute(
-                    "SELECT schema_name, table_name, referenced_table "
-                    "FROM duckdb_constraints() "
-                    "WHERE database_name = 'src' "
-                    "AND constraint_type = 'FOREIGN KEY'"
-                ).fetchall():
-                    if (schema, table) in parents and referenced != table:
-                        parents[(schema, table)].add(referenced)
-                ordered: list[tuple[str, str]] = []
-                placed: set[str] = set()
-                remaining = dict(parents)
-                while remaining:
-                    ready = sorted(
-                        key for key, needs in remaining.items() if needs <= placed
-                    )
-                    if not ready:  # FK cycle — impossible in this schema
-                        raise PreconditionFailedError(
-                            "project schema has a foreign-key cycle; "
-                            f"cannot order tables: {sorted(remaining)}"
-                        )
-                    for key in ready:
-                        ordered.append(key)
-                        placed.add(key[1])
-                        del remaining[key]
-                fresh_tables = {
-                    (schema, table)
-                    for schema, table in con.execute(
-                        "SELECT schema_name, table_name FROM duckdb_tables() "
-                        "WHERE database_name = current_database()"
-                    ).fetchall()
-                }
-                for schema, table in ordered:
-                    if (schema, table) in fresh_tables:
-                        con.execute(
-                            f'INSERT INTO "{schema}"."{table}" '
-                            f'SELECT * FROM src."{schema}"."{table}"'
-                        )
-                    else:
-                        # Bookkeeping tables created at runtime with
-                        # CREATE TABLE IF NOT EXISTS (outside the migration
-                        # set). Recreate shape+data; their owner re-asserts
-                        # constraints on next use, exactly as on first boot.
-                        con.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
-                        con.execute(
-                            f'CREATE TABLE "{schema}"."{table}" AS '
-                            f'SELECT * FROM src."{schema}"."{table}"'
-                        )
-                con.execute("DETACH src")
+                copy_project_tables(con, path)
                 con.execute("CHECKPOINT")
             finally:
                 con.close()

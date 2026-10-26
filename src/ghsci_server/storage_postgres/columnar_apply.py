@@ -652,7 +652,7 @@ def _apply_relationships(
         stop = min(start + _WRITE_WINDOW, m)
         id_expr = "u.id" if materialize else "gen_random_uuid()"
         conn.execute(
-            "INSERT INTO feature_relationship (id, project_id, parent_feature_id, "
+            "INSERT INTO feature_relationship (id, project_id, parent_feature_id, "  # noqa: S608 - id_expr is one of two literals
             "child_feature_id, relationship_kind, relationship_metric, distance_m, "
             "derived_from_ingestion_run_id, scenario_id, is_removal, metadata_json, "
             "valid_from, valid_to, is_current, created_at) "

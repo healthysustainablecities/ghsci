@@ -42,7 +42,7 @@ class PostgresLoaderManifestRepository:
         # rather than erroring or duplicating.
         with self._connections.connection() as conn:
             conn.execute(
-                f"INSERT INTO loader_output_manifest (project_id, {_COLUMNS}) "
+                f"INSERT INTO loader_output_manifest (project_id, {_COLUMNS}) "  # noqa: S608 - constant columns
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (ingestion_run_id) DO UPDATE SET "
                 "integration_role = EXCLUDED.integration_role, "
@@ -80,7 +80,7 @@ class PostgresLoaderManifestRepository:
     def get_manifest(self, ingestion_run_id: str) -> LoaderOutputManifest | None:
         with self._connections.connection() as conn, dict_cursor(conn) as cur:
             cur.execute(
-                f"SELECT {_COLUMNS} FROM loader_output_manifest "
+                f"SELECT {_COLUMNS} FROM loader_output_manifest "  # noqa: S608 - constant columns
                 "WHERE project_id = %s AND ingestion_run_id = %s",
                 (self._project_id, UUID(ingestion_run_id)),
             )

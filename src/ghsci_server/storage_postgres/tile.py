@@ -79,8 +79,9 @@ def _scratch_duckdb() -> Any:
 
 
 # Same identifier guard as the baseline: observation attribute_keys are trusted
-# registry constants, but they are interpolated as column aliases.
-_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+# registry constants, but they are interpolated as column aliases. ``\Z``, not
+# ``$``: ``$`` also matches before a trailing newline.
+_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*\Z")
 
 
 def _srid(crs: str) -> int:
@@ -186,6 +187,10 @@ class PostgresTileReader:
                 raise ValueError(
                     "an indicator tile reads a grid layer's stored pyramid"
                 )
+            # The baseline's guard, here too: `sql.Identifier` quotes the slug
+            # for the server, but a `%` in it would still read as a placeholder.
+            if not _IDENT_RE.match(indicator.slug):
+                raise ValueError(f"invalid indicator slug: {indicator.slug!r}")
             src, params = self._indicator_tile_src(
                 indicator=indicator,
                 pyramid_key=pyramid_key,

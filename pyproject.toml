@@ -290,15 +290,64 @@ ignore = [
              # S605 (a shell) stay on.
     "S110",  # try-except-pass and -continue: the best-effort cleanups (closing
     "S112",  # a handle, removing a temp file). A code smell, not a vulnerability.
-    "S608",  # SQL built with f-strings: 308 sites, audited one by one before
-             # this rule is turned on (plan SEC-3b).
 ]
 
 [tool.ruff.lint.per-file-ignores]
 # Tests may use prints during debugging. The security rules they trip are
 # fixtures: test passwords and keys, seeded random data, /tmp paths in asserted
-# strings, a bare `git`, a server bound to every interface on purpose.
-"tests/**" = ["T20", "S104", "S105", "S106", "S107", "S108", "S311", "S607"]
+# strings, a bare `git`, a server bound to every interface on purpose, SQL built
+# from the test's own table names and literals against a throwaway database.
+"tests/**" = [
+    "T20", "S104", "S105", "S106", "S107", "S108", "S311", "S607", "S608",
+]
+# S608 (SQL built with an f-string) is on everywhere else. Its 308 sites were
+# audited one by one (plan SEC-3b); in the repository adapters below it fires on
+# nearly every statement, and every interpolation is code: a module-constant
+# column list or table name, a `?` / `%s` placeholder list sized to a bound list,
+# a clause chosen between code literals whose values are bound, or a registered
+# relation's name. Every value is a bind parameter. Named one by one, not by
+# directory, so a new module meets the rule. A module with only one or two such
+# statements carries an inline `# noqa: S608` with its reason instead, and the
+# rule stays on for the rest of it.
+"src/ghsci/storage/duckdb/_shared.py" = ["S608"]
+"src/ghsci/storage/duckdb/feature.py" = ["S608"]
+"src/ghsci/storage/duckdb/feature_relationship.py" = ["S608"]
+"src/ghsci/storage/duckdb/feature_type.py" = ["S608"]
+"src/ghsci/storage/duckdb/file_asset.py" = ["S608"]
+"src/ghsci/storage/duckdb/incident.py" = ["S608"]
+"src/ghsci/storage/duckdb/indicator_catalog.py" = ["S608"]
+"src/ghsci/storage/duckdb/indicator_result.py" = ["S608"]
+"src/ghsci/storage/duckdb/ingestion_run.py" = ["S608"]
+"src/ghsci/storage/duckdb/observation.py" = ["S608"]
+"src/ghsci/storage/duckdb/scenario.py" = ["S608"]
+"src/ghsci/storage/duckdb/source_catalog.py" = ["S608"]
+"src/ghsci/storage/sqlite/repositories/deletion.py" = ["S608"]
+"src/ghsci/storage/sqlite/repositories/identity.py" = ["S608"]
+"src/ghsci/storage/sqlite/repositories/incident.py" = ["S608"]
+"src/ghsci/storage/sqlite/repositories/isolation.py" = ["S608"]
+"src/ghsci/storage/sqlite/repositories/project_config.py" = ["S608"]
+"src/ghsci/storage/sqlite/repositories/workflow.py" = ["S608"]
+"src/ghsci_server/storage_postgres/feature.py" = ["S608"]
+"src/ghsci_server/storage_postgres/feature_relationship.py" = ["S608"]
+"src/ghsci_server/storage_postgres/feature_type.py" = ["S608"]
+"src/ghsci_server/storage_postgres/file_asset.py" = ["S608"]
+"src/ghsci_server/storage_postgres/incident.py" = ["S608"]
+"src/ghsci_server/storage_postgres/indicator_catalog.py" = ["S608"]
+"src/ghsci_server/storage_postgres/indicator_result.py" = ["S608"]
+"src/ghsci_server/storage_postgres/ingestion_run.py" = ["S608"]
+"src/ghsci_server/storage_postgres/project_config.py" = ["S608"]
+"src/ghsci_server/storage_postgres/run.py" = ["S608"]
+"src/ghsci_server/storage_postgres/scenario.py" = ["S608"]
+"src/ghsci_server/storage_postgres/source_catalog.py" = ["S608"]
+"src/ghsci_server/storage_postgres/task.py" = ["S608"]
+# The tile readers also name attributes after observation keys and indicator
+# slugs, because neither engine binds an identifier: each is checked against
+# `_IDENT_RE` first, and quoted by `sql.Identifier` on Postgres.
+"src/ghsci/storage/duckdb/tile.py" = ["S608"]
+"src/ghsci_server/storage_postgres/tile.py" = ["S608"]
+# The geometry probe interpolates its own two constants: a table name and an
+# envelope literal.
+"src/ghsci/tools/duckdb_geometry_probe.py" = ["S608"]
 # CLI scripts under scripts/ are stdout-driven by design.
 "scripts/**" = ["T20"]
 # Auth operator CLIs (bootstrap / activate / migrate_uploads / restore):

@@ -91,7 +91,7 @@ def iter_osm_rows(
                 AND ST_Intersects(geometry, ST_GeomFromHEXWKB(?))
         ) sub
         ORDER BY feature_id
-    """
+    """  # noqa: S608 - callers' fragments are code; values bound
     # Bind order follows ``?`` appearance in the SQL text: derived
     # columns (inner SELECT list) precede the parquet path (FROM),
     # then the extra-where binds, then the AOI intersect.

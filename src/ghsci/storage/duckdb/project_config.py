@@ -375,11 +375,12 @@ class DuckdbProjectConfigRepository:
         excepted = sorted(except_codenames)
         with atomic(self._con):
             row = self._con.execute(
-                f"SELECT COUNT(*) FROM projects WHERE {adoptable}", [excepted]
+                f"SELECT COUNT(*) FROM projects WHERE {adoptable}",  # noqa: S608 - constant predicate
+                [excepted],
             ).fetchone()
             before = 0 if row is None else int(row[0])
             self._con.execute(
-                f"UPDATE projects SET owner_id = ? WHERE {adoptable}",
+                f"UPDATE projects SET owner_id = ? WHERE {adoptable}",  # noqa: S608 - constant predicate
                 [owner_id, excepted],
             )
             return before

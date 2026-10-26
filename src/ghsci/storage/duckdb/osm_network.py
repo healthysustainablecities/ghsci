@@ -255,7 +255,7 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
                         tags
                     FROM raw_osm
                     WHERE kind = 'way' AND {predicate}
-                    """,
+                    """,  # noqa: S608 - tag keys pass _SAFE_TAG_KEY
                     predicate_params,
                 )
                 connection.execute(
@@ -373,7 +373,7 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
                     SELECT u, v, ux, uy, vx, vy{direction_columns}
                     FROM forward_edges
                     ORDER BY source_order, position
-                    """
+                    """  # noqa: S608 - constant column choice
                 ).df()
                 counts = connection.execute(
                     """
