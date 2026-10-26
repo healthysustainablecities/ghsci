@@ -28,13 +28,17 @@ from ghsci.storage.interfaces import identity
 from ghsci.storage.interfaces.identity import (
     AccessRequest,
     AuthSession,
+    DuplicateAccessTokenError,
     DuplicatePendingInviteError,
     DuplicateUserError,
     IdentityRepository,
     InviteNotLiveError,
     LastActiveAdminError,
+    PersonalAccessToken,
+    TooManyAccessTokensError,
     UnknownInviteError,
     UnknownUserError,
+    UserDeletingError,
     UserDeletionOperation,
     delivery_state_from_row,
 )
@@ -657,3 +661,207 @@ def test_the_app_language_is_saved_and_cleared(repo: IdentityRepository) -> None
     assert repo.set_ui_language(user_id, None).ui_language is None
     with pytest.raises(UnknownUserError):
         repo.set_ui_language(AuthUserId(uuid.uuid4()), "es")
+
+
+# --- personal access tokens (§4.10) -----------------------------------
+
+
+def _access_token(
+    user_id: AuthUserId,
+    public_id: str = "pub000000001",
+    *,
+    created_at: datetime = _T0,
+    expires_at: datetime | None = None,
+) -> PersonalAccessToken:
+    return PersonalAccessToken(
+        id=str(uuid.uuid4()),
+        public_id=public_id,
+        user_id=user_id,
+        name="notebook",
+        scopes=("projects:read",),
+        generation=1,
+        created_at=created_at,
+        expires_at=expires_at or (created_at + timedelta(days=90)),
+    )
+
+
+def test_an_access_token_resolves_by_its_public_id_alone(
+    repo: IdentityRepository,
+) -> None:
+    """One indexed read: the public id locates the row, its owner comes with
+    it, and the MAC is returned for the caller to compare in constant time."""
+
+    member = _user(repo, "pat@x.it")
+    token = _access_token(member)
+    repo.create_access_token(token, secret_hmac="m" * 64, max_live=50)
+
+    found = repo.resolve_access_token(token.public_id)
+    assert found is not None
+    resolved, secret_hmac, user = found
+    assert resolved == token
+    assert secret_hmac == "m" * 64
+    assert user.id == member
+    assert repo.resolve_access_token("pub000000002") is None
+    # The listing is metadata: the MAC never leaves the store through it.
+    listed = repo.list_access_tokens(member)
+    assert listed == [token]
+    assert "m" * 64 not in repr(listed)
+
+
+def test_a_public_id_names_one_token(repo: IdentityRepository) -> None:
+    member = _user(repo, "pat@x.it")
+    repo.create_access_token(_access_token(member), secret_hmac="a", max_live=50)
+    with pytest.raises(DuplicateAccessTokenError):
+        repo.create_access_token(_access_token(member), secret_hmac="b", max_live=50)
+
+
+def test_revoking_an_access_token_has_one_winner_and_one_owner(
+    repo: IdentityRepository,
+) -> None:
+    owner = _user(repo, "owner@x.it")
+    other = _user(repo, "other@x.it")
+    token = _access_token(owner)
+    repo.create_access_token(token, secret_hmac="m", max_live=50)
+
+    assert repo.revoke_access_token(other, token.id, at=_T0) is False
+    assert repo.revoke_access_token(owner, token.id, at=_T0) is True
+    assert repo.revoke_access_token(owner, token.id, at=_T0) is False
+    # Gone from the list; still resolvable, so a refusal can say why.
+    assert repo.list_access_tokens(owner) == []
+    found = repo.resolve_access_token(token.public_id)
+    assert found is not None and found[0].revoked_at == _T0
+
+
+def test_the_live_token_cap_counts_only_live_tokens(
+    repo: IdentityRepository,
+) -> None:
+    """Checked inside the inserting transaction, at the new token's creation
+    instant: an expired or revoked token holds no place."""
+
+    member = _user(repo, "cap@x.it")
+    repo.create_access_token(
+        _access_token(
+            member,
+            "pub000000001",
+            created_at=_T0 - timedelta(days=10),
+            expires_at=_T0 - timedelta(days=1),
+        ),
+        secret_hmac="1",
+        max_live=2,
+    )
+    second = _access_token(member, "pub000000002")
+    repo.create_access_token(second, secret_hmac="2", max_live=2)
+    repo.create_access_token(
+        _access_token(member, "pub000000003"), secret_hmac="3", max_live=2
+    )
+    with pytest.raises(TooManyAccessTokensError):
+        repo.create_access_token(
+            _access_token(member, "pub000000004"), secret_hmac="4", max_live=2
+        )
+    repo.revoke_access_token(member, second.id, at=_T0)
+    repo.create_access_token(
+        _access_token(member, "pub000000004"), secret_hmac="4", max_live=2
+    )
+
+
+def test_last_use_is_a_conditional_write(repo: IdentityRepository) -> None:
+    """A busy script must not write on every request: the stamp moves only
+    when the stored one is older than the caller's threshold."""
+
+    member = _user(repo, "busy@x.it")
+    token = _access_token(member)
+    repo.create_access_token(token, secret_hmac="m", max_live=50)
+    assert repo.touch_access_token(token.id, at=_T0, stale_before=_T0) is True
+    soon = _T0 + timedelta(minutes=1)
+    assert (
+        repo.touch_access_token(
+            token.id, at=soon, stale_before=soon - timedelta(minutes=15)
+        )
+        is False
+    )
+    found = repo.resolve_access_token(token.public_id)
+    assert found is not None and found[0].last_used_at == _T0
+
+
+def test_disabling_and_freezing_end_every_access_token(
+    repo: IdentityRepository,
+) -> None:
+    member = _user(repo, "end@x.it")
+    for public_id in ("pub000000001", "pub000000002"):
+        repo.create_access_token(
+            _access_token(member, public_id), secret_hmac=public_id, max_live=50
+        )
+    assert repo.revoke_access_tokens_for_user(member, at=_T0) == 2
+    assert repo.revoke_access_tokens_for_user(member, at=_T0) == 0
+
+    frozen = _user(repo, "frozen@x.it")
+    repo.create_access_token(
+        _access_token(frozen, "pub000000003"), secret_hmac="3", max_live=50
+    )
+    repo.freeze_user_for_deletion(
+        UserDeletionOperation(
+            id=str(uuid.uuid4()),
+            target_user_id=frozen,
+            target_email_hint="frozen@x.it",
+            created_at=_T0,
+            updated_at=_T0,
+        ),
+        [],
+        at=_T0,
+    )
+    found = repo.resolve_access_token("pub000000003")
+    assert found is not None and found[0].revoked_at == _T0
+    # And no new one is minted for an account being deleted.
+    with pytest.raises(UserDeletingError):
+        repo.create_access_token(
+            _access_token(frozen, "pub000000004"), secret_hmac="4", max_live=50
+        )
+
+
+def test_finalized_deletion_cascades_access_tokens(repo: IdentityRepository) -> None:
+    _user(repo, "root@x.it", role="admin")
+    member = _user(repo, "gone@x.it")
+    repo.create_access_token(_access_token(member), secret_hmac="m", max_live=50)
+    operation = repo.freeze_user_for_deletion(
+        UserDeletionOperation(
+            id=str(uuid.uuid4()),
+            target_user_id=member,
+            target_email_hint="gone@x.it",
+            created_at=_T0,
+            updated_at=_T0,
+        ),
+        [],
+        at=_T0,
+    )
+    assert repo.claim_user_deletion(token="t", boot_id="b", now=_T0) is not None
+    assert repo.finalize_user_deletion(operation.id, token="t", at=_T0) is True
+    assert repo.resolve_access_token("pub000000001") is None
+
+
+def test_the_sweep_drops_long_ended_access_tokens_only(
+    repo: IdentityRepository,
+) -> None:
+    member = _user(repo, "sweep@x.it")
+    live = _access_token(member, "pub000000001")
+    old_expired = _access_token(
+        member,
+        "pub000000002",
+        created_at=_T0 - timedelta(days=100),
+        expires_at=_T0 - timedelta(days=40),
+    )
+    recent_expired = _access_token(
+        member,
+        "pub000000003",
+        created_at=_T0 - timedelta(days=100),
+        expires_at=_T0 - timedelta(days=1),
+    )
+    old_revoked = _access_token(member, "pub000000004")
+    for token in (live, old_expired, recent_expired, old_revoked):
+        repo.create_access_token(token, secret_hmac=token.public_id, max_live=50)
+    repo.revoke_access_token(member, old_revoked.id, at=_T0 - timedelta(days=40))
+
+    assert repo.sweep_access_tokens(ended_before=_T0 - timedelta(days=30)) == 2
+    assert repo.resolve_access_token(live.public_id) is not None
+    assert repo.resolve_access_token(recent_expired.public_id) is not None
+    assert repo.resolve_access_token(old_expired.public_id) is None
+    assert repo.resolve_access_token(old_revoked.public_id) is None

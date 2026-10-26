@@ -867,6 +867,10 @@ def patch_user(
                     user = repo.set_status(uid, body.status)
                     if body.status == "disabled":
                         repo.revoke_sessions_for_user(uid, now)
+                        # Revoked, not just refused while disabled: enabling
+                        # the account again must not bring a script's token
+                        # back with it (§4.10).
+                        repo.revoke_access_tokens_for_user(uid, at=now)
             confirmed = _totp_confirmed(repo, uid)
     except UnknownUserError as exc:
         raise UserNotFoundProblem() from exc

@@ -54,7 +54,7 @@
 			aria-label={m.preferences_sections()}
 		>
 			<ul class="space-y-1">
-				{#each PREFERENCE_GROUPS as group (group.id)}
+				{#each PREFERENCE_GROUPS.filter((group) => !group.hidden) as group (group.id)}
 					{@const active = group === current}
 					<li>
 						<a

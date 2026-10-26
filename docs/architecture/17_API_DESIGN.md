@@ -32,7 +32,7 @@ GHSCI's frontend, generated TypeScript SDK, Python notebooks, external dashboard
 | Async long-running operations | **202 Accepted + `Location` header** pointing to a status resource; RFC 7240 `Prefer: respond-async` honored where ambiguous. Used by `POST /projects/{id}/workflow-runs`, and planned for report rendering. |
 | Real-time | **Server-Sent Events (SSE)** for run progress. WebSockets and WebTransport considered and rejected for v1 — SSE is HTTP/2-multiplexable, simpler, fits our one-way push pattern. |
 | CORS | **No origins by default.** The frontend is co-served by this process, so the browser is same-origin and needs no grant. Set explicitly for a split-origin deployment; v2 multi-tenant restricts per project. Not a CSRF control — see "CORS policy". |
-| Auth | None in v1 (single-tenant deployment per `16_SECURITY_AND_DEPLOYMENT.md`); OAuth2/OIDC reservation for v2. |
+| Auth | Per the deployment's auth mode (§ Authentication and authorization below): none in `disabled`; under enforcement a session cookie for the browser, or a personal access token (`Authorization: Bearer`) for scripts. |
 | Content negotiation | `application/json` default; `application/problem+json` (errors), `text/event-stream` (SSE), `application/octet-stream` (artifact downloads), `application/pdf` / `text/html` / `image/png` / `image/svg+xml` (rendered reports). Clients negotiate via `Accept`. |
 | Charset | **UTF-8 always.** All `Content-Type` responses include `; charset=utf-8` (e.g. `application/json; charset=utf-8`). |
 | Input validation | **Pydantic v2 strict mode** for request bodies — no implicit type coercion (`"42"` as `int` is rejected; `42` is accepted). Query/path params use Pydantic's lenient defaults because they're always strings on the wire. |
@@ -474,8 +474,8 @@ A consistent mapping per outcome class:
 | `204 No Content` | Successful operation with no body (e.g. cancellation acknowledgment). |
 | `304 Not Modified` | Conditional request matched the cached etag/Last-Modified. |
 | `400 Bad Request` | Malformed request (invalid JSON, unknown query param, etc.). Body: `application/problem+json` with `code=request_validation_failed`. |
-| `401 Unauthorized` | No active session, or invalid credentials (`invalid_credentials`). Only when authentication is enabled. |
-| `403 Forbidden` | An administrator gate (`not_permitted`, `recent_mfa_required`), or a mutation from another origin (`cross_origin_rejected`). A project the caller may not see is a 404, never a 403. |
+| `401 Unauthorized` | No valid session or access token (`invalid_credentials`; a token's carries `WWW-Authenticate: Bearer error="invalid_token"`). Only when authentication is enabled. |
+| `403 Forbidden` | Authenticated but not allowed: `not_permitted`, `recent_mfa_required`, and for an access token `token_not_accepted` or `insufficient_scope`; or a mutation from another origin (`cross_origin_rejected`). A project the caller may not see is a 404, never a 403. |
 | `404 Not Found` | Resource does not exist. |
 | `405 Method Not Allowed` | Method not supported on this URL; `Allow` header lists alternatives. |
 | `406 Not Acceptable` | Cannot produce a content type the client's `Accept` allows. |
@@ -553,7 +553,7 @@ Notes:
 - **CSP** is restrictive on JSON/problem+json responses (`default-src 'none'`). The `/docs` and `/redoc` HTML surfaces relax CSP minimally to allow the Swagger UI / ReDoc bundles to execute, with explicit `script-src` / `style-src` directives. Inline scripts are not permitted.
 - **`X-Frame-Options: DENY`** prevents the API or its docs from being framed (clickjacking defense).
 - **`Server` header is stripped** — we do not advertise that uvicorn / Starlette / FastAPI is in use. Defense in depth against version-specific CVE scanning. Configured via uvicorn's `--no-server-header` flag.
-- **No cookies are set** in v1 (no auth). Removes the entire CSRF surface area. v2 OAuth2 uses bearer tokens via `Authorization` header, not cookies.
+- **No cookies are set** in `disabled` mode (no auth). Under enforcement the session cookie is `SameSite=Lax` behind the origin check (§ CORS policy); a personal access token rides the `Authorization` header, which a page on another site cannot set, and a request carrying both is refused.
 
 ## Production hardening
 
@@ -763,8 +763,15 @@ Under enforcement:
 - **A project you may not see returns `404`, never `403`.** A 403 confirms the resource exists, which is a membership oracle over project ids.
 - **`created_by` is an authenticated user id** under enforcement, and remains free-text attribution in `disabled` mode. The `X-User` / `X-Created-By` headers are never security claims in any mode.
 - **Administrative routes additionally require confirmed TOTP**, and sensitive mutations require a *recent* verification.
+- **Scripts and notebooks use a personal access token** (`21_MULTI_USER.md` §4.10), created in Preferences after re-authenticating and sent as `Authorization: Bearer ghsci_pat_…`. It acts as its user, narrowed by its scopes — `projects:read` (every project read and the project list) and `workflows:run` (start and cancel a run) — on exactly the operations `src/ghsci/api/token_scopes.py` maps; anything else, including `/api/v1/auth/*` and administration, answers `403 token_not_accepted`, and a missing scope `403 insufficient_scope` with `context.required_scope`. A request with both a token and the session cookie is `400 ambiguous_credentials`. Tokens are rate-limited per token and per user (`429` + `Retry-After`); the session is not. `CORSMiddleware`'s allowed headers deliberately exclude `Authorization`: tokens are for clients CORS does not govern.
 
-The published OpenAPI schema is generated from the canonical `enforced` surface, so it documents the cookie security scheme and the `401` / `429` / `503` responses regardless of the mode the generating box happens to run.
+| Method | Path | |
+|---|---|---|
+| `GET` | `/api/v1/auth/tokens` | The caller's tokens (never the token itself) and what creating one asks for. |
+| `POST` | `/api/v1/auth/tokens` | Create one: `{name, scopes, expires_in_days?, current_password?}` → `201` with the token, shown this once. |
+| `DELETE` | `/api/v1/auth/tokens/{token_id}` | Revoke one; its next request is refused. |
+
+The published OpenAPI schema is generated from the canonical `enforced` surface, so it documents the cookie security scheme and the `401` / `429` / `503` responses regardless of the mode the generating box happens to run. It also declares an `http` `bearer` scheme, `PersonalAccessToken`, on exactly the operations a token scope reaches, naming the scope in each security requirement.
 
 ## v1 endpoint catalog
 
@@ -954,7 +961,7 @@ a readiness failure would kill a healthy API in the middle of an analysis.
 
 | Item | v1 | v2 |
 |---|---|---|
-| Authentication | None (header passthrough); `created_by` as free-text attribution. | OAuth2 / OIDC bearer + API keys; per-project ACL at the API layer; `WWW-Authenticate` challenges. |
+| Authentication | None in `disabled` (header passthrough; `created_by` as free-text attribution). Under enforcement: the session cookie, personal access tokens with RFC 6750 `WWW-Authenticate` challenges. | OAuth2 / OIDC bearer for third-party clients; per-project ACL at the API layer. |
 | Rate limiting / quotas | In-process quotas on sign-in, invites, access requests and timetable checks: `429` with `Retry-After`, and `RateLimit` / `RateLimit-Policy` on every answer of those routes. | Per-tenant token-bucket via middleware, shared across workers. |
 | Webhooks | None. | Outbound notifications on run state changes; HMAC-SHA256-signed delivery; replay-protection via timestamp + nonce; configurable subscriptions per project. |
 | GraphQL / gRPC | Considered and rejected — REST + OpenAPI generates better SDKs for our consumers (frontend TS, notebooks, scripts). | Re-evaluate only if the SDK pattern proves insufficient for a real third-party integration that needs ad-hoc field selection. |

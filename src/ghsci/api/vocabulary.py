@@ -150,7 +150,17 @@ def localized_schema(schema: dict[str, Any], locale: str) -> dict[str, Any]:
 @cache
 def english() -> dict[str, str]:
     """Every key a catalogue may translate, with its English text."""
-    from ghsci.api.auth_errors import AuthRequiredProblem, RateLimitedProblem
+    from ghsci.api.auth_errors import (
+        AmbiguousCredentialsProblem,
+        AuthRequiredProblem,
+        InsufficientScopeProblem,
+        InvalidAccessTokenProblem,
+        PasswordRequiredProblem,
+        RateLimitedProblem,
+        TokenLimitProblem,
+        TokenNotAcceptedProblem,
+        TokenNotFoundProblem,
+    )
     from ghsci.api.errors import (
         GeocoderUnavailableError,
         GtfsBusy,
@@ -193,7 +203,14 @@ def english() -> dict[str, str]:
     # The errors a reader is shown in their language; the rest stay English.
     for error in (
         AuthRequiredProblem,
+        InvalidAccessTokenProblem,
         RateLimitedProblem,
+        AmbiguousCredentialsProblem,
+        TokenNotAcceptedProblem,
+        InsufficientScopeProblem,
+        PasswordRequiredProblem,
+        TokenLimitProblem,
+        TokenNotFoundProblem,
         PayloadTooLargeError,
         GtfsNoStudyArea,
         GtfsCatalogueUnavailable,

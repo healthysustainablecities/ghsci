@@ -49,6 +49,20 @@ page does not list, or with a status this page does not give it.
 | <a id="bootstrap_maintenance"></a>`bootstrap_maintenance` | 503 | The deployment is completing its multi-user cutover; project APIs are offline until it finishes. |
 | <a id="cross_origin_rejected"></a>`cross_origin_rejected` | 403 | A change was requested from another site's page. Send it from the application itself. |
 
+## Personal access tokens
+
+A token that is unknown, expired or revoked is `invalid_credentials` (401), with
+`WWW-Authenticate: Bearer error="invalid_token"`.
+
+| Code | Status | Meaning and what to do |
+| --- | --- | --- |
+| <a id="ambiguous_credentials"></a>`ambiguous_credentials` | 400 | The request carried an access token and the session cookie. Send one: a script sends only the token. |
+| <a id="token_not_accepted"></a>`token_not_accepted` | 403 | No access token can perform this operation: token management, passwords, the authenticator, administration. Use a signed-in browser session. |
+| <a id="insufficient_scope"></a>`insufficient_scope` | 403 | The token's scopes do not include the one this operation needs. Create a token that has it. `context.required_scope`. |
+| <a id="password_required"></a>`password_required` | 403 | The account signs in with Google or GitHub only and has no password to confirm a new token with. Ask an administrator for a link to set one. |
+| <a id="token_limit_reached"></a>`token_limit_reached` | 409 | The account holds as many access tokens as it may. Revoke one first. |
+| <a id="token_not_found"></a>`token_not_found` | 404 | No access token of yours has this id: unknown, already revoked, or another account's. |
+
 ## Administration
 
 | Code | Status | Meaning and what to do |

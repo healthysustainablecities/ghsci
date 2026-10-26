@@ -94,10 +94,12 @@ from ghsci.api.routes.reports import router as reports_router
 from ghsci.api.routes.system import admission_router
 from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.templates import router as templates_router
+from ghsci.api.routes.tokens import router as tokens_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
 from ghsci.api.routes.workspace import router as workspace_router
+from ghsci.api.token_scopes import index_token_routes, install_token_security
 from ghsci.api.usage_sweep import SweepState, sweep_forever
 from ghsci.auth.activation import check_startup_invariants, check_store_marker
 from ghsci.auth.deployment_security import validate_auth_deployment
@@ -106,6 +108,7 @@ from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
 from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
 from ghsci.auth.sessions import SessionService
+from ghsci.auth.tokens import ENDED_TOKEN_RETENTION, AccessTokenService
 from ghsci.auth.totp import TotpService
 from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.editions import load_edition_overlay
@@ -283,9 +286,6 @@ def create_app(
         # Cross-cutting dependencies attach per-router at the include_router
         # calls below.
     )
-    # The schema documents the errors the handlers below send: a default
-    # problem, 400 for validation, and what each route's gates answer.
-    install_contract(app)
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
     # Shared/exclusive coordinator gating mutations against an in-flight factory reset
@@ -508,10 +508,29 @@ def create_app(
                 window_s=3600,
                 max_keys=1,
             ),
+            tokens=AccessTokenService(auth),
+            limiter_token=RequestRateLimiter(
+                max_requests=auth.access_token_rate_limit_per_minute, window_s=60
+            ),
+            limiter_token_user=RequestRateLimiter(
+                max_requests=auth.access_token_user_rate_limit_per_minute, window_s=60
+            ),
+            # Same thresholds as the login source bucket, a bucket of its own:
+            # a script stuck on a revoked token must not back off its whole
+            # network's sign-ins.
+            limiter_token_failures=LoginRateLimiter(
+                max_failures=auth.login_rate_limit_source_attempts,
+                window_s=auth.login_rate_limit_window_s,
+            ),
+            limiter_token_create=RequestRateLimiter(
+                max_requests=auth.access_token_create_max_per_hour, window_s=3600
+            ),
+            limiter_token_denial_audit=RequestRateLimiter(max_requests=1, window_s=60),
             oauth=oauth_service,
             invitations=build_invitation_delivery(mail or MailSettings()),
         )
         app.include_router(auth_router)
+        app.include_router(tokens_router)
         app.include_router(admin_router)
 
     # ---- Defence in depth for the auth-off workspace (plan SEC-1) -------
@@ -657,6 +676,18 @@ def create_app(
     )
     async def _api_path_not_found(rest: str = "") -> NoReturn:
         raise ApiRouteNotFoundError(f"no API route matches {rest!r}")
+
+    # Personal access tokens (§4.10): resolve the closed scope map onto the routes
+    # just included, and publish the bearer scheme on the operations it grants.
+    # After every router, or a route included later would be missing from both.
+    if auth is not None and auth.mode != "disabled":
+        index_token_routes(app)
+        install_token_security(app)
+
+    # The schema documents the errors the handlers send: a default problem, 400
+    # for validation, and what each route's gates answer. Installed after the
+    # bearer scheme, so the statuses it adds become shared problems too.
+    install_contract(app)
 
     # Low-priority by contract: FastAPI checks every path operation above first and
     # only falls back to the static build, so this cannot shadow the API. Mounted
@@ -804,6 +835,9 @@ def build_app(
                 expired_before=now
                 - timedelta(days=deployment.auth.invite_retention_days)
             )
+            # Revoked or expired a month ago: long enough for the token list to
+            # say "expired", and for a refusal to say why.
+            ended = repo.sweep_access_tokens(ended_before=now - ENDED_TOKEN_RETENTION)
         if retired:
             logging.getLogger("ghsci.auth").info(
                 "auth sweep retired %d handled access request(s)", retired
@@ -811,6 +845,10 @@ def build_app(
         if collected:
             logging.getLogger("ghsci.auth").info(
                 "auth sweep collected %d expired invite(s)", collected
+            )
+        if ended:
+            logging.getLogger("ghsci.auth").info(
+                "auth sweep removed %d ended access token(s)", ended
             )
         if removed:
             logging.getLogger("ghsci.auth").info(

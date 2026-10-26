@@ -18,28 +18,49 @@ The walk goes over the **canonical enforced app** (the §4.0 documentation
 factory) so the auth surface is present, and through the live routing table
 rather than ``openapi.json``, so ``include_in_schema=False`` routes cannot
 hide from it.
+
+Each check runs once per :class:`Credential`. For a personal access token
+(§4.10) the registry is the ceiling and ``ghsci.api.token_scopes`` the grant:
+the same four failure modes apply to the scope map, and a last test sends
+every operation each credential and asserts the gate let through exactly what
+the registry grants it — a route nobody classified is refused to every token.
 """
 
 from __future__ import annotations
 
+import re
+import uuid
 from collections import Counter
 from collections.abc import Iterable, Iterator
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 
 from ghsci.api.docs_app import build_documentation_app
+from ghsci.api.token_scopes import TOKEN_ROUTE_SCOPES
+from ghsci.auth.passwords import PasswordService
+from ghsci.storage.ids import AuthUserId
+from tests._support.auth_http import DEFAULT_PASSWORD, enroll_and_verify_totp
 from tests._support.route_policy import (
     _ALL_GATES,
+    COOKIE_ONLY_GATES,
+    COOKIE_ONLY_PROJECT_READS,
     EXCLUSIVE_MAINTENANCE_OPERATIONS,
     NO_MAINTENANCE_OPERATIONS,
     POLICY_DEPENDENCIES,
     ROUTE_POLICIES,
+    TOKEN_GATE,
+    TOKEN_SCOPE_POLICIES,
+    Credential,
     MaintenancePolicy,
     RoutePolicy,
     maintenance_policy_for,
 )
+from tests._support.workflow_plane import attach_workflow_plane
 
 pytestmark = pytest.mark.unit
 
@@ -131,8 +152,20 @@ def _include_dependency_names(context: object) -> frozenset[str]:
     return frozenset(names)
 
 
-def test_every_operation_has_exactly_one_policy(app: FastAPI) -> None:
+@pytest.mark.parametrize("credential", list(Credential), ids=lambda c: c.value)
+def test_every_operation_has_exactly_one_policy(
+    app: FastAPI, credential: Credential
+) -> None:
     live = {(m, p) for m, p, _, _ in _iter_operations(app)}
+    if credential is Credential.TOKEN:
+        # The scope map is a dict, so a duplicate cannot exist; a stale entry
+        # can, and so can one that names an operation the registry does not.
+        granted = set(TOKEN_ROUTE_SCOPES)
+        stale = sorted(granted - live)
+        assert not stale, f"token scopes for routes that no longer exist: {stale}"
+        unregistered = sorted(granted - {(m, p) for m, p, _ in ROUTE_POLICIES})
+        assert not unregistered, f"token scopes for unregistered routes: {unregistered}"
+        return
     registered = [(m, p) for m, p, _ in ROUTE_POLICIES]
 
     duplicates = [op for op, n in Counter(registered).items() if n > 1]
@@ -148,12 +181,33 @@ def test_every_operation_has_exactly_one_policy(app: FastAPI) -> None:
     assert not stale, f"policy entries for routes that no longer exist: {stale}"
 
 
-def test_policies_agree_with_attached_dependencies(app: FastAPI) -> None:
+@pytest.mark.parametrize("credential", list(Credential), ids=lambda c: c.value)
+def test_policies_agree_with_attached_dependencies(
+    app: FastAPI, credential: Credential
+) -> None:
     policy_by_op = {(m, p): pol for m, p, pol in ROUTE_POLICIES}
     conflicts: list[str] = []
     for method, path, _route, dep_names in _iter_operations(app):
         policy = policy_by_op[(method, path)]
         gates = dep_names & _ALL_GATES
+        if credential is Credential.TOKEN:
+            scope = TOKEN_ROUTE_SCOPES.get((method, path))
+            if scope is None:
+                continue
+            if policy not in TOKEN_SCOPE_POLICIES[scope]:
+                conflicts.append(f"{method} {path}: {scope} cannot hold {policy.value}")
+            if scope == "projects:read" and method != "GET":
+                conflicts.append(f"{method} {path}: projects:read is for reads")
+            if TOKEN_GATE not in dep_names:
+                conflicts.append(
+                    f"{method} {path}: granted to tokens without {TOKEN_GATE}"
+                )
+            if dep_names & COOKIE_ONLY_GATES:
+                conflicts.append(
+                    f"{method} {path}: granted to tokens but carries "
+                    f"{dep_names & COOKIE_ONLY_GATES}, which refuse one"
+                )
+            continue
         if policy in _UNAUTHENTICATED_POLICIES and gates:
             conflicts.append(
                 f"{method} {path}: declared {policy.value} but carries {gates}"
@@ -169,6 +223,182 @@ def test_policies_agree_with_attached_dependencies(app: FastAPI) -> None:
                 f"gates {set(acceptable)} is attached (found {gates or 'none'})"
             )
     assert not conflicts, "policy/dependency conflicts:\n" + "\n".join(conflicts)
+
+
+def test_the_token_surface_is_the_reviewed_closed_list(app: FastAPI) -> None:
+    """What a token may do, decided here rather than discovered.
+
+    ``workflows:run`` is pinned whole: it is the scope that changes things.
+    ``projects:read`` is every project read except the reviewed
+    ``COOKIE_ONLY_PROJECT_READS``, plus the owner's project list, so a new
+    project read fails here until somebody says which side it is on. Nothing
+    under ``/auth``, ``/admin`` or ``/system`` is ever granted.
+    """
+
+    by_scope: dict[str, set[tuple[str, str]]] = {}
+    for operation, scope in TOKEN_ROUTE_SCOPES.items():
+        by_scope.setdefault(scope, set()).add(operation)
+    assert set(by_scope) == set(TOKEN_SCOPE_POLICIES)
+    assert by_scope["workflows:run"] == {
+        ("POST", "/api/v1/projects/{project_id}/workflow-runs"),
+        ("POST", "/api/v1/workflow-runs/{workflow_run_id}/cancel"),
+    }
+
+    policy_by_op = {(m, p): pol for m, p, pol in ROUTE_POLICIES}
+    project_reads = {
+        (m, p)
+        for m, p, _, _ in _iter_operations(app)
+        if m == "GET"
+        and policy_by_op[(m, p)]
+        in (RoutePolicy.PROJECT_READ, RoutePolicy.INDIRECT_OWNER)
+    }
+    assert COOKIE_ONLY_PROJECT_READS <= project_reads
+    assert by_scope["projects:read"] == (project_reads - COOKIE_ONLY_PROJECT_READS) | {
+        ("GET", "/api/v1/projects")
+    }
+
+    for method, path in TOKEN_ROUTE_SCOPES:
+        assert not path.startswith(
+            ("/api/v1/auth/", "/api/v1/admin/", "/api/v1/system/")
+        ), (method, path)
+
+
+def test_the_contract_declares_the_bearer_scheme_where_a_scope_reaches(
+    app: FastAPI,
+) -> None:
+    """``openapi.json`` says which credential each operation takes: the cookie
+    everywhere a session is, and the bearer scheme, with the scope it needs,
+    on exactly the operations the scope map grants — no more."""
+
+    schema = app.openapi()
+    scheme = schema["components"]["securitySchemes"]["PersonalAccessToken"]
+    assert (scheme["type"], scheme["scheme"]) == ("http", "bearer")
+    for path, methods in schema["paths"].items():
+        for method, operation in methods.items():
+            security = operation.get("security", [])
+            bearer = [r for r in security if "PersonalAccessToken" in r]
+            scope = TOKEN_ROUTE_SCOPES.get((method.upper(), path))
+            if scope is None:
+                assert not bearer, (method, path)
+                continue
+            assert bearer == [{"PersonalAccessToken": [scope]}], (method, path)
+            assert {"APIKeyCookie": []} in security, (method, path)
+
+
+def _concrete(path: str, project_id: str) -> str:
+    """A request path for a template: the project id given, every other
+    parameter a throwaway value the route's own lookup refuses."""
+
+    filled = path.replace("{project_id}", project_id)
+    filled = re.sub(r"\{(z|x|y)\}", "0", filled)
+    filled = filled.replace("{provider}", "google")
+    return re.sub(r"\{[a-z_]+\}", str(uuid.uuid4()), filled)
+
+
+def _code(response: object) -> str | None:
+    try:
+        body = response.json()  # type: ignore[attr-defined]
+    except ValueError:
+        return None
+    return body.get("code") if isinstance(body, dict) else None
+
+
+@pytest.mark.parametrize("credential", list(Credential), ids=lambda c: c.value)
+def test_each_credential_reaches_exactly_what_the_registry_grants_it(
+    tmp_path: Path, credential: Credential
+) -> None:
+    """Sent, not inferred: every operation, once, with one credential and no
+    body. A project id nobody owns keeps every handler from running, so what
+    answers is the gate.
+
+    - cookie (a member's session): every session class lets it through, and
+      every administrator class refuses it with ``not_permitted``;
+    - token (an ADMINISTRATOR's, with every scope): exactly the scope map's
+      operations let it through; every other gated one answers
+      ``token_not_accepted``, administration included, and the public ones
+      and logout ignore the header.
+    """
+
+    app = attach_workflow_plane(build_documentation_app(tmp_path), tmp_path)
+    client = TestClient(app, raise_server_exceptions=False, follow_redirects=False)
+    runtime = app.state.auth_runtime
+    hasher = PasswordService(max_concurrency=1)
+    with runtime.store.repository() as repo:
+        for email, role in (("admin@x.it", "admin"), ("member@x.it", "member")):
+            repo.create_user(
+                user_id=AuthUserId(uuid.uuid4()),
+                email=email,
+                email_normalized=email,
+                email_verified=True,
+                display_name=None,
+                password_hash=hasher.hash(DEFAULT_PASSWORD),
+                role=role,  # type: ignore[arg-type]
+                created_at=datetime.now(UTC),
+            )
+
+    headers: dict[str, str] = {}
+    if credential is Credential.TOKEN:
+        signed_in = TestClient(app)
+        signed_in.post(
+            "/api/v1/auth/login",
+            json={"email": "admin@x.it", "password": DEFAULT_PASSWORD},
+        )
+        enroll_and_verify_totp(signed_in)
+        created = signed_in.post(
+            "/api/v1/auth/tokens",
+            json={"name": "sweep", "scopes": ["projects:read", "workflows:run"]},
+        )
+        assert created.status_code == 201, created.text
+        headers = {"Authorization": f"Bearer {created.json()['token']}"}
+    else:
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"email": "member@x.it", "password": DEFAULT_PASSWORD},
+        )
+        assert login.status_code == 200, login.text
+
+    policy_by_op = {(m, p): pol for m, p, pol in ROUTE_POLICIES}
+    admin_classes = {
+        RoutePolicy.ADMIN,
+        RoutePolicy.ADMIN_RECENT,
+        RoutePolicy.SYSTEM_ADMIN,
+        RoutePolicy.SYSTEM_ADMIN_RECENT,
+    }
+    nobodys_project = str(uuid.uuid4())
+    wrong: list[str] = []
+    for method, path, _route, _deps in sorted(_iter_operations(app)):
+        policy = policy_by_op[(method, path)]
+        if credential is Credential.COOKIE and policy is RoutePolicy.OPTIONAL_SESSION:
+            continue  # logout: it would end the session the sweep runs on
+        response = client.request(
+            method, _concrete(path, nobodys_project), headers=headers
+        )
+        code = _code(response)
+        if credential is Credential.TOKEN:
+            granted = (method, path) in TOKEN_ROUTE_SCOPES
+            if granted:
+                ok = response.status_code != 401 and code not in (
+                    "token_not_accepted",
+                    "insufficient_scope",
+                    "not_permitted",
+                )
+            elif policy in (RoutePolicy.PUBLIC, RoutePolicy.OPTIONAL_SESSION):
+                ok = code != "token_not_accepted"
+            else:
+                ok = response.status_code == 403 and code == "token_not_accepted"
+        elif policy in admin_classes:
+            ok = response.status_code == 403 and code == "not_permitted"
+        elif policy is RoutePolicy.PUBLIC:
+            ok = True
+        else:
+            ok = response.status_code != 401
+        if not ok:
+            wrong.append(
+                f"{method} {path} [{policy.value}]: {response.status_code} {code}"
+            )
+    assert not wrong, f"{credential.value} reached the wrong surface:\n" + "\n".join(
+        wrong
+    )
 
 
 def test_no_legacy_public_survives_phase_2() -> None:
