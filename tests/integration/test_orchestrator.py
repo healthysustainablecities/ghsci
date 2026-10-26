@@ -180,6 +180,71 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    "dispatch_crashes", [False, True], ids=["succeeded", "dispatch_crashed"]
+)
+def test_staged_copies_are_gone_before_the_run_turns_terminal(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    dispatch_crashes: bool,
+) -> None:
+    """A client polling the run reads a terminal status as "done" and may list
+    the staging directory straight away (the uploads sandbox e2e test does), so
+    the staged source copies must already be unlinked when the terminal status
+    is written, not just after it. The dispatch-crash exit included."""
+    global_backend, project_backend, project_id = backends
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    seeded = seed_real_chain_backend(project_backend)
+    # The staged copy IS the loader's input, as an uploaded source's is.
+    (tmp_path / "staging").mkdir()
+    staged = write_population_raster(
+        tmp_path / "staging" / "staged_pop.tif", **_RASTER_KWARGS
+    )
+
+    orch = build_real_orchestrator(
+        global_backend=global_backend,
+        project_backend=project_backend,
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        seeded=seeded,
+        raster_path=staged,
+        scratch_dir=tmp_path / "scratch",
+        bbox=_BBOX,
+        with_indicator=False,
+        cleanup_paths_on_terminal=[staged],
+    )
+    if dispatch_crashes:
+
+        def _crash(*_: Any) -> Any:
+            raise RuntimeError("repository write failed mid-dispatch")
+
+        monkeypatch.setattr(orch, "_dispatch", _crash)
+
+    staged_when_terminal: list[tuple[str, bool]] = []
+    complete_run = global_backend.run.complete_run
+
+    def _complete_run(run_id: Any, *, status: Any, **kwargs: Any) -> Any:
+        staged_when_terminal.append((status, staged.exists()))
+        return complete_run(run_id, status=status, **kwargs)
+
+    monkeypatch.setattr(global_backend.run, "complete_run", _complete_run)
+
+    final = orch.run()
+
+    expected = "failed" if dispatch_crashes else "succeeded"
+    assert final.status == expected
+    assert staged_when_terminal == [(expected, False)], (
+        "the run turned terminal with its staged copy still on disk: "
+        f"{staged_when_terminal}"
+    )
+
+
+@pytest.mark.integration
 def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:
