@@ -62,6 +62,8 @@ exit 7
         # own; tests/unit/test_watchdog_ops_conditions.py covers them.
         "GHSCI_WATCHDOG_OPS_CHECKS": "0",
         "GHSCI_WATCHDOG_STATE_DIR": str(tmp_path / "state"),
+        # No heartbeat URL, whatever this host's /etc/ghsci/ops.env says.
+        "GHSCI_OPS_ENV": str(tmp_path / "no-ops.env"),
     }
     proc = subprocess.run(
         ["bash", str(_SCRIPT)], env=env, capture_output=True, text=True, timeout=30

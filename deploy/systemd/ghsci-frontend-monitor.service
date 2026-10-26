@@ -10,4 +10,11 @@ After=network-online.target
 Type=oneshot
 User=ghsci
 EnvironmentFile=-/opt/ghsci/.env
+# The frontend heartbeat URL (GHSCI_FRONTEND_HEARTBEAT_URL). systemd reads this
+# root-only file before dropping to User=, so the URL reaches this one process.
+EnvironmentFile=-/etc/ghsci/ops.env
+# Where the heartbeat remembers what it last sent, across runs.
+RuntimeDirectory=ghsci-frontend-monitor
+RuntimeDirectoryPreserve=yes
+Environment=GHSCI_HEARTBEAT_STATE_DIR=/run/ghsci-frontend-monitor
 ExecStart=/opt/ghsci/deploy/systemd/ghsci-frontend-monitor.sh

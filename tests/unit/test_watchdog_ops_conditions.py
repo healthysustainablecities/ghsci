@@ -89,6 +89,13 @@ class Box:
                 "GHSCI_BACKUP_STATE_DIR": str(self.state),
                 "GHSCI_LITESTREAM_CONF": str(self.litestream_conf),
                 "GHSCI_BACKUP_DIR": str(self.archive),
+                # Backups only: this machine's own disks, memory and TLS, and
+                # any heartbeat, are tests/unit/test_watchdog_alerting.py's.
+                "GHSCI_WATCHDOG_DISKS": "",
+                "GHSCI_WATCHDOG_MEMINFO": str(self.tmp / "no-meminfo"),
+                "GHSCI_WATCHDOG_PSI_MEMORY": str(self.tmp / "no-psi"),
+                "GHSCI_WATCHDOG_TLS_HOST": "none",
+                "GHSCI_OPS_ENV": str(self.tmp / "no-ops.env"),
                 **env,
             },
         )

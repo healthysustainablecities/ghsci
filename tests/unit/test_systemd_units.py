@@ -104,6 +104,21 @@ def test_the_frontend_monitor_has_no_restart_authority() -> None:
     assert directives["Type"] == ["oneshot"]
 
 
+def test_alerting_settings_are_optional_for_the_watchdog_and_the_monitor() -> None:
+    """Heartbeat URLs live in a root-only file systemd reads for the unit. The
+    ``-`` keeps a box that has none exactly as it was: restarting, logging,
+    pinging nobody."""
+    for unit in ("ghsci-watchdog.service", "ghsci-frontend-monitor.service"):
+        assert "-/etc/ghsci/ops.env" in _directives(unit)["EnvironmentFile"], unit
+
+
+def test_the_probe_for_a_second_host_is_never_installed_on_this_one() -> None:
+    """switch.sh installs every unit in deploy/systemd/. The external probe
+    exists to notice this box being down, so it must live elsewhere."""
+    assert not list(_UNITS.glob("ghsci-external-probe*"))
+    assert (_UNITS.parent / "external-probe" / "ghsci-external-probe.timer").is_file()
+
+
 def test_the_api_watchdog_still_restarts_only_the_api() -> None:
     """Guards the split: adding the frontend monitor must not have widened what
     the watchdog is willing to restart."""

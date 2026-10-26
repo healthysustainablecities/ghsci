@@ -5,4 +5,7 @@ After=ghsci-api.service
 [Service]
 Type=oneshot
 # Runs as root (no User=) so it can `systemctl restart ghsci-api`.
+# Heartbeat URLs and alert thresholds (docs/DEPLOY.md, "Alerting"). Optional:
+# without it the watchdog restarts and logs exactly as before, and pings nobody.
+EnvironmentFile=-/etc/ghsci/ops.env
 ExecStart=/opt/ghsci/deploy/systemd/ghsci-watchdog.sh

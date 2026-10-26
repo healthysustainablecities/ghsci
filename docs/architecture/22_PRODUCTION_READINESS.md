@@ -117,6 +117,11 @@ All statements below require linked evidence in the release checklist:
       green.
 - [ ] Alerts reach an accountable on-call contact; incident and recovery runbooks
       were exercised.
+      *Mechanism shipped, not yet configured:* a dead man's switch (liveness, ops
+      and frontend heartbeats to a healthchecks.io-compatible service), a probe
+      from a second host, and GitHub-side routing of `ops-alert` issues —
+      [DEPLOY.md, Alerting](../DEPLOY.md#alerting). Evidence: the four-step
+      verification there, with the times the notifications arrived.
 - [ ] Capacity testing supports the declared pilot envelope with at least 30%
       memory and disk headroom at the tested peak.
 - [ ] Privacy notice, retention schedule and account/project deletion behavior have
@@ -162,7 +167,12 @@ These are conservative starting points and are tuned only from measurements:
 
 | Signal | Warning | Stop/admission action |
 |---|---:|---:|
-| Managed disk used | 70% | 85% blocks new uploads/workflows |
+| Host down, or the API wedged | — | the liveness heartbeat stops or fails: pages within 5 min |
+| Readiness (`/api/v1/ready`) failing | each failure logged | 15 min without a success pages operator |
+| Managed disk used | 70% | 85% pages operator (blocking new uploads/workflows is not yet implemented) |
+| Host memory in use | 85% | 95% pages operator |
+| Memory pressure (PSI `full avg60`) | 2% | 10% pages operator |
+| TLS certificate served | 21 days left | 7 days left pages operator |
 | Recovery point age (newest WAL proven off host) | 1 h (the RPO) | 2 h pages operator; a release with migrations does not switch while its snapshot fails |
 | Base backup age (newest full/differential) | 26 h | 50 h pages operator |
 | Identity snapshot age (local, hourly) | 2 h | 4 h pages operator |
@@ -172,12 +182,17 @@ These are conservative starting points and are tuned only from measurements:
 | Failed admin MFA | 5/account/15 min | durable backoff + alert on distributed pattern |
 | Restore drill age | 30 days | 45 days pages operator; a failed drill pages at once |
 
-**What is implemented.** The backup and drill rows are judged every 30 s by
-`ghsci-watchdog.sh` from the stamps the backup units write after a successful
-run (thresholds shared with `deploy/backup_config.py`, a test holds them equal).
-A warning is logged to journald (`ghsci-ops`, `daemon.warning`) at most hourly,
-a page (`daemon.err`) at most every five minutes. Backups that are not
-configured at all are a warning, not silence. "Blocks release promotion" for a
+**What is implemented.** The host, readiness, disk, memory, certificate, backup
+and drill rows are judged every 30 s by `ghsci-watchdog.sh`. Backup freshness is
+read from the stamps the backup units write after a successful run, with
+thresholds shared with `deploy/backup_config.py` (a test holds them equal). A
+warning is logged to journald (`ghsci-ops`, `daemon.warning`) at most hourly, a
+page (`daemon.err`) at most every five minutes. **"Pages operator" means the ops
+heartbeat fails** and the heartbeat service notifies its integrations. Host down
+means the liveness pings stop (period 1 min, grace 3 min). Both are configured
+outside the repository ([DEPLOY.md, Alerting](../DEPLOY.md#alerting)). Backups
+that are not configured at all are a warning, not silence. The audit,
+workflow-age, API-memory and MFA rows are not judged by the watchdog yet. "Blocks release promotion" for a
 stale drill is deliberately **not** automated: it would turn a monitoring gap
 into a deploy outage. A stale drill pages, and a person decides. The "blocks
 risky maintenance" action is the pre-switch snapshot: a release with new

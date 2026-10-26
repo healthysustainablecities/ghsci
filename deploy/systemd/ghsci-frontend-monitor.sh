@@ -20,14 +20,26 @@
 #
 # HTTP 200 alone proves nothing. An error page, a JSON body, or a stale shell from
 # a previous release all return 200, so each of those is checked explicitly.
+#
+# Alerting, not just logging: every result also goes to the `frontend`
+# heartbeat (GHSCI_FRONTEND_HEARTBEAT_URL in /etc/ghsci/ops.env), so a failure
+# reaches a person and a monitor that stops running is noticed too. Off while
+# the URL is unset (ghsci-heartbeat.sh).
 set -uo pipefail
 
 BASE="${GHSCI_MONITOR_BASE:-https://ghsci.hpc4ai.unito.it}"
 APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
 TIMEOUT="${GHSCI_MONITOR_TIMEOUT:-10}"
 TAG="ghsci-frontend"
+HEARTBEAT="${GHSCI_HEARTBEAT:-$(dirname "$0")/ghsci-heartbeat.sh}"
 
-fail() { logger -t "$TAG" -p daemon.err "FAIL: $*"; echo "FAIL: $*" >&2; exit 1; }
+heartbeat() { if [ -x "$HEARTBEAT" ]; then "$HEARTBEAT" "$@"; fi; }
+fail() {
+  logger -t "$TAG" -p daemon.err "FAIL: $*"
+  echo "FAIL: $*" >&2
+  heartbeat fail frontend "FAIL: $* ($BASE)"
+  exit 1
+}
 note() { logger -t "$TAG" -p daemon.info "$*"; }
 
 tmp="$(mktemp -d)"
@@ -88,3 +100,4 @@ if [ -r "$manifest" ]; then
 fi
 
 note "ok: shell, entry asset and API version all agree"
+heartbeat ok frontend "ok: shell, entry asset and API version all agree ($BASE)"

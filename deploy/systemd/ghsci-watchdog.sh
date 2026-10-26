@@ -20,10 +20,18 @@
 #      this only records the condition to journald (`logger -t ghsci-readiness`).
 #
 # Then the OPERATIONAL CONDITIONS (section 3), which never restart anything
-# either: are the backups as fresh as the recovery point objective says they
-# must be? Each condition is `warn` or `page`, logged to journald under
+# either: backups older than the recovery point objective, a filling disk,
+# memory pressure, a certificate about to expire, a database that has not been
+# ready for fifteen minutes. Each is `warn` or `page`, logged to journald under
 # `ghsci-ops` — a warning at most once an hour, a page at most every five
 # minutes — so a condition that persists stays visible without flooding.
+#
+# Finally the HEARTBEATS (section 4), a dead man's switch: each tick tells a
+# healthchecks.io-compatible endpoint the box is alive (GHSCI_HEARTBEAT_URL,
+# at most once a minute) and whether any condition pages
+# (GHSCI_OPS_HEARTBEAT_URL). When the pings stop — the box is down, this timer
+# is gone — the endpoint raises the alert nothing here could. Both are off
+# until /etc/ghsci/ops.env names the URLs (docs/DEPLOY.md, "Alerting").
 #
 # WARNING: the restart is a BACKSTOP, not a fix. Restarting mid-apply can drop in-flight
 # work (DuckDB is single-writer; applies run in child processes). The real fix keeps
@@ -56,6 +64,28 @@ BASE_BACKUP_AGE="93600 180000"      # newest full/diff/incr: a nightly missed, t
 IDENTITY_ARCHIVE_AGE="7200 14400"   # newest local identity snapshot (hourly)
 RESTORE_DRILL_AGE="2592000 3888000" # last restore drill: 30 and 45 days
 
+# Host conditions, all overridable from /etc/ghsci/ops.env (§8 thresholds).
+# Disks: <path>:<warn %>:<page %>, space-separated; a path that does not exist
+# is skipped, and an empty value checks none. /mnt/work is shared with other
+# tenants: if it runs fuller than this by design, raise its numbers here rather
+# than live with a page.
+DISKS="${GHSCI_WATCHDOG_DISKS-/:70:85 /mnt/work:70:85}"
+MEMINFO="${GHSCI_WATCHDOG_MEMINFO:-/proc/meminfo}"
+PSI_MEMORY="${GHSCI_WATCHDOG_PSI_MEMORY:-/proc/pressure/memory}"
+MEMORY_USED_PCT="${GHSCI_WATCHDOG_MEMORY_PCT:-85 95}" # host RAM in use: warn page
+# PSI "full avg60": the share of the last minute in which EVERY runnable task
+# was stalled on memory. 0 on a healthy box; this is thrashing, not "busy".
+MEMORY_PSI_FULL="${GHSCI_WATCHDOG_MEMORY_PSI:-2 10}"
+# The certificate the public URL actually serves, checked hourly. "none" disables.
+MONITOR_BASE="${GHSCI_MONITOR_BASE:-https://ghsci.hpc4ai.unito.it}"
+TLS_HOST="${GHSCI_WATCHDOG_TLS_HOST:-$(printf '%s' "$MONITOR_BASE" | sed -E 's#^[a-z]+://##; s#[:/].*$##')}"
+TLS_PORT="${GHSCI_WATCHDOG_TLS_PORT:-443}"
+TLS_DAYS="${GHSCI_WATCHDOG_TLS_DAYS:-21 7}" # certbot renews at 30 days left
+TLS_EVERY_S="${GHSCI_WATCHDOG_TLS_EVERY_S:-3600}"
+# /api/v1/ready failing this long pages (a long apply legitimately fails it briefly).
+READY_PAGE_AFTER_S="${GHSCI_WATCHDOG_READY_PAGE_AFTER_S:-900}"
+HEARTBEAT="${GHSCI_HEARTBEAT:-$(dirname "$0")/ghsci-heartbeat.sh}"
+
 # --- 1) Liveness: a wedged loop can't answer /health → restart. ---
 health_ok=""
 for i in $(seq 1 "$RETRIES"); do
@@ -85,8 +115,6 @@ else
 		logger -t ghsci-readiness "API not ready on ${READY_URL} (${RETRIES}x >${TIMEOUT}s) — DB not serving; NOT restarting (manual recovery, see docs/DEPLOY.md)"
 	fi
 fi
-
-[ "$OPS_CHECKS" = "0" ] && exit 0
 
 # --- 3) Operational conditions: log, never restart. ---
 mkdir -p "$STATE_DIR" 2>/dev/null || true
@@ -176,5 +204,130 @@ check_backups() {
 	fi
 }
 
-check_backups
+# at_least <value> <threshold>: integer or decimal comparison, value >= threshold.
+at_least() { awk -v v="$1" -v t="$2" 'BEGIN { exit !(v + 0 >= t + 0) }'; }
+
+check_disks() {
+	local spec path warn page key avail pct
+	for spec in $DISKS; do
+		IFS=: read -r path warn page <<<"$spec"
+		[ -d "$path" ] || continue
+		read -r avail pct < <(df -P -k "$path" 2>/dev/null | awk 'NR == 2 { print $4, $5 }') || continue
+		pct="${pct%\%}"
+		case "$pct$warn$page$avail" in '' | *[!0-9]*) continue ;; esac
+		key="disk$(printf '%s' "$path" | tr -c 'A-Za-z0-9\n' '-')"
+		local free="$((avail / 1048576)) GiB free"
+		if [ "$pct" -ge "$page" ]; then
+			ops page "$key" "$path is $pct% full ($free; pages at $page%)"
+		elif [ "$pct" -ge "$warn" ]; then
+			ops warn "$key" "$path is $pct% full ($free; warns at $warn%)"
+		fi
+	done
+}
+
+check_memory() {
+	local total avail used warn page full
+	if [ -r "$MEMINFO" ]; then
+		total="$(awk '/^MemTotal:/ { print $2 }' "$MEMINFO")"
+		avail="$(awk '/^MemAvailable:/ { print $2 }' "$MEMINFO")"
+		if [ -n "$total" ] && [ -n "$avail" ] && [ "$total" -gt 0 ]; then
+			used=$((100 - avail * 100 / total))
+			read -r warn page <<<"$MEMORY_USED_PCT"
+			if [ "$used" -ge "$page" ]; then
+				ops page memory "host memory is $used% in use ($((avail / 1048576)) GiB available; pages at $page%)"
+			elif [ "$used" -ge "$warn" ]; then
+				ops warn memory "host memory is $used% in use ($((avail / 1048576)) GiB available; warns at $warn%)"
+			fi
+		fi
+	fi
+	if [ -r "$PSI_MEMORY" ]; then
+		full="$(awk '/^full/ { for (i = 1; i <= NF; i++) if ($i ~ /^avg60=/) { sub(/avg60=/, "", $i); print $i } }' "$PSI_MEMORY")"
+		[ -n "$full" ] || return 0
+		read -r warn page <<<"$MEMORY_PSI_FULL"
+		if at_least "$full" "$page"; then
+			ops page memory-pressure "memory pressure: every task stalled on memory for ${full}% of the last minute (pages at ${page}%) — the box is thrashing"
+		elif at_least "$full" "$warn"; then
+			ops warn memory-pressure "memory pressure: every task stalled on memory for ${full}% of the last minute (warns at ${warn}%)"
+		fi
+	fi
+}
+
+# The certificate the public URL serves (not the file on disk: nginx serves
+# what it loaded, and a renewal it never reloaded expires all the same).
+check_certificate() {
+	local cache="$STATE_DIR/tls-not-after" not_after="" end days warn page
+	[ "$TLS_HOST" != none ] && [ -n "$TLS_HOST" ] || return 0
+	if [ -f "$cache" ] && [ $((NOW - $(stat -c %Y "$cache" 2>/dev/null || echo 0))) -lt "$TLS_EVERY_S" ]; then
+		not_after="$(cat "$cache")"
+	else
+		command -v openssl >/dev/null 2>&1 || return 0
+		not_after="$(timeout 15 openssl s_client -connect "$TLS_HOST:$TLS_PORT" -servername "$TLS_HOST" </dev/null 2>/dev/null \
+			| openssl x509 -noout -enddate 2>/dev/null | sed -n 's/^notAfter=//p')"
+		printf '%s\n' "$not_after" >"$cache" 2>/dev/null || true
+	fi
+	if [ -z "$not_after" ]; then
+		ops warn tls-unreadable "could not read the TLS certificate $TLS_HOST:$TLS_PORT serves (the frontend monitor reports TLS failures)"
+		return 0
+	fi
+	end="$(date -d "$not_after" +%s 2>/dev/null)" || return 0
+	days=$(((end - NOW) / 86400))
+	read -r warn page <<<"$TLS_DAYS"
+	if [ "$days" -lt "$page" ]; then
+		ops page tls-expiry "the TLS certificate for $TLS_HOST expires in $days day(s) ($not_after): is certbot renewing, and nginx reloading?"
+	elif [ "$days" -lt "$warn" ]; then
+		ops warn tls-expiry "the TLS certificate for $TLS_HOST expires in $days days ($not_after); certbot renews at 30"
+	fi
+}
+
+# Readiness is log-only per tick (section 2). Failing for long is a page.
+check_readiness() {
+	local since="$STATE_DIR/ready-failing-since" first
+	if [ -n "$ready_ok" ]; then
+		rm -f "$since"
+	elif [ -n "$health_ok" ]; then
+		[ -f "$since" ] || echo "$NOW" >"$since"
+		first="$(cat "$since" 2>/dev/null || echo "$NOW")"
+		case "$first" in '' | *[!0-9]*) first="$NOW" ;; esac
+		if [ $((NOW - first)) -ge "$READY_PAGE_AFTER_S" ]; then
+			ops page readiness "/api/v1/ready has failed for $(human $((NOW - first))): the database is not serving (docs/DEPLOY.md, DB-deadlock recovery)"
+		fi
+	fi
+}
+
+if [ "$OPS_CHECKS" != "0" ]; then
+	check_backups
+	check_disks
+	check_memory
+	check_certificate
+	check_readiness
+fi
+
+# --- 4) Heartbeats: off unless /etc/ghsci/ops.env names the URLs. ---
+# Liveness is "this box and this API answer". The operational conditions get a
+# check of their own when GHSCI_OPS_HEARTBEAT_URL is set, so a page that lasts
+# for days cannot hide a box that then goes down. Without it they fail the
+# liveness check instead: one check, louder than none.
+if [ -x "$HEARTBEAT" ]; then
+	summary=""
+	for line in "${OPS_PAGE[@]}"; do summary+="PAGE: $line"$'\n'; done
+	for line in "${OPS_WARN[@]}"; do summary+="WARN: $line"$'\n'; done
+	if [ -z "$health_ok" ]; then
+		live=fail
+		live_msg="liveness: ${HEALTH_URL} did not answer (${RETRIES}x >${TIMEOUT}s); ghsci-api restarted"
+	else
+		live=ok
+		live_msg="ok${ready_ok:+, ready}"
+	fi
+	if "$HEARTBEAT" configured ops; then
+		if [ "${#OPS_PAGE[@]}" -gt 0 ]; then
+			"$HEARTBEAT" fail ops "$summary"
+		else
+			"$HEARTBEAT" ok ops "${summary:-no operational condition}"
+		fi
+	elif [ "${#OPS_PAGE[@]}" -gt 0 ] && [ "$live" = ok ]; then
+		live=fail
+		live_msg="$summary"
+	fi
+	"$HEARTBEAT" "$live" liveness "$live_msg"
+fi
 exit 0

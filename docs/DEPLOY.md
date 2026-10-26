@@ -243,6 +243,10 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
   `ghsci-litestream.service`, `ghsci-restore-drill.{service,timer}` — **off-host
   backups and the restore drill**, off until provisioned
   ([below](#off-host-backups)).
+- `deploy/systemd/ghsci-heartbeat.sh`, `deploy/ops.env.example`,
+  `deploy/external-probe.sh` + `deploy/external-probe/` — **alerting**: a dead
+  man's switch, and a probe for a second host, off until configured
+  ([below](#alerting)).
 
 **Body-size — two layers, or uploads silently `413`:**
 `GHSCI_SERVER__BODY_SIZE_LIMIT_MB=1024` (API, default 10) and
@@ -625,7 +629,9 @@ for the deploy check (GitHub delays and drops scheduled runs under load, so the
 schedule alone fired a few times a day). It opens the issue when the thing goes
 red, comments when the evidence changes, and closes it when it is green again. It is the only workflow allowed to write
 issues. It runs on the CI runners on this box, so it cannot report the box
-itself being down.
+itself being down. The heartbeats and the probes from outside do that, and the
+issues reach people through GitHub's own Slack, Teams or email routing
+([Alerting](#alerting)).
 
 ## Immutable releases
 
@@ -841,7 +847,11 @@ ships a timer (`ghsci-watchdog.timer`, every 30 s) that runs `ghsci-watchdog.sh`
   ghsci-api`. It deliberately does **not** hit a DB route: the DB execution gate now returns `503` under
   contention, so a DB probe would restart a **healthy** API mid-analysis.
 - **Readiness → `GET /api/v1/ready`** (log-only, **never restarts**). One bounded DB probe through the gate.
-  Persistent failure is logged to journald under tag `ghsci-readiness` and nothing else.
+  Each failure is logged to journald under tag `ghsci-readiness`; fifteen minutes without a success pages.
+
+Each tick then judges the operational conditions (backups, disk, memory pressure,
+the TLS certificate) and sends the heartbeats, none of which restarts anything:
+see [Alerting](#alerting).
 
 **DB-deadlock recovery.** A readiness failure alone cannot be told apart from a legitimately
 busy DB (a long apply holds the process-wide DuckDB lock), so it is **not** an automatic restart signal. Check
@@ -1155,6 +1165,155 @@ in `deploy/migration-lint-baseline.txt`, and none of it can hold a deploy, becau
 every release on the box already ran it. The linter is lexical. It cannot see SQL
 built at run time (`EXECUTE format(…)`) and does not judge tightening constraints
 such as a new `UNIQUE` or `CHECK`, so review those by hand.
+
+## Alerting
+
+Nothing on this box can report the box being down. The watchdog and the frontend
+monitor write to journald, and `ops-status.yml` runs on CI runners on the same
+host (its 15-minute schedule fired only 5–8 times a day). Alerting therefore has
+two halves: a **dead man's switch** that the box pings, and **probes from
+outside**. Both are off until configured, and neither puts a secret in the
+repository.
+
+### Heartbeats
+
+Use three checks on a healthchecks.io-compatible service: healthchecks.io itself,
+or a self-hosted Healthchecks on another host.
+
+| Check | Setting in `/etc/ghsci/ops.env` | Sent by | Period / grace | Fails when |
+|---|---|---|---|---|
+| liveness | `GHSCI_HEARTBEAT_URL` | the watchdog, at most once a minute | 1 min / 3 min | `/api/v1/health` did not answer and the API was restarted, or the pings stopped: box, timer or network down |
+| ops | `GHSCI_OPS_HEARTBEAT_URL` | the watchdog, every 5 min | 5 min / 10 min | any [condition](#what-pages-and-what-only-warns) pages |
+| frontend | `GHSCI_FRONTEND_HEARTBEAT_URL` | the frontend monitor, every 5 min | 5 min / 10 min | the public shell, an asset or the API version check fails |
+
+`ghsci-heartbeat.sh` sends `<url>` for ok and `<url>/fail` for failing, with
+what happened in the body. A change of state goes out at once, and an unchanged
+one at most once per period. It never fails its caller, and it logs under
+`ghsci-heartbeat` only when it cannot reach the endpoint.
+
+1. Create the three checks with the periods above. Give each at least two
+   integrations that reach an accountable person (email to the on-call list, and
+   the team's chat channel).
+2. Install the URLs, root-only (whoever has one can silence its alert):
+
+   ```bash
+   sudo install -d -m 0755 /etc/ghsci
+   sudo install -m 0600 /opt/ghsci/deploy/ops.env.example /etc/ghsci/ops.env
+   sudoedit /etc/ghsci/ops.env          # the three URLs; thresholds if needed
+   ```
+3. Nothing needs restarting. The next watchdog tick (30 s) and monitor run (5 min)
+   read the file. The service should now show the last ping moving every minute.
+
+**During a deploy**, `switch.sh` stops the watchdog from the drain until it
+exits: 15 minutes by default, hours with `--drain-timeout`. For that time it keeps
+the liveness heartbeat going itself, with "deploy in progress" in the body, and
+stops when it exits (or within 20 s if it is killed). A long drain therefore
+never looks like the box going down.
+
+**Configure the ops check, not only liveness.** Without `GHSCI_OPS_HEARTBEAT_URL`,
+a paging condition fails the liveness check instead, which is louder than nothing.
+But then a page that lasts for days, such as a disk at 86%, keeps liveness "down",
+and a box that dies during it raises no new alert.
+
+### What pages, and what only warns
+
+Every condition is judged by the watchdog every 30 s and logged under `ghsci-ops`
+(`journalctl -t ghsci-ops`). A **warning** is logged at most hourly and rides in
+the body of the ops check's ok ping. A **page** is logged at most every five
+minutes and fails the ops check, so it reaches the integrations. Nothing here
+restarts anything. Thresholds are §8 of
+[22_PRODUCTION_READINESS.md](architecture/22_PRODUCTION_READINESS.md), and each
+can be overridden in `ops.env`.
+
+| Condition | Warn | Page | Setting |
+|---|---|---|---|
+| The API's event loop is wedged (`/health`) | — | at once: the API is restarted and liveness fails | — |
+| `/api/v1/ready` failing | each tick, journald | after 15 minutes without a success | `GHSCI_WATCHDOG_READY_PAGE_AFTER_S` |
+| Recovery point (newest WAL proven off the box) | 1 h | 2 h | [Off-host backups](#off-host-backups) |
+| Base backup / local identity snapshot | 26 h / 2 h | 50 h / 4 h | — |
+| Restore drill | 30 days, or never run | 45 days, or the last one failed | — |
+| Litestream stopped | — | at once | — |
+| Off-host backups not configured | hourly | — | — |
+| Disk used, `/` and `/mnt/work` | 70% | 85% | `GHSCI_WATCHDOG_DISKS` |
+| Host memory in use | 85% | 95% | `GHSCI_WATCHDOG_MEMORY_PCT` |
+| Memory pressure (PSI `full avg60`: every task stalled) | 2% | 10% | `GHSCI_WATCHDOG_MEMORY_PSI` |
+| TLS certificate the public URL serves (checked hourly) | < 21 days | < 7 days | `GHSCI_WATCHDOG_TLS_DAYS` |
+
+`/mnt/work` is shared with other tenants and has run near 90%. Check `df -h` before
+turning the ops check on. If that level is the norm, raise its numbers in
+`GHSCI_WATCHDOG_DISKS` rather than live with a standing page, and treat it as the
+reason to get a quota or a dedicated volume.
+
+### Probes from outside
+
+Heartbeats prove that the box can talk. They cannot see what a user sees from the
+internet, because the frontend monitor checks the public URL from the box itself.
+Probe from somewhere else as well, in one of two ways:
+
+- **A hosted HTTP monitor** (UptimeRobot, Better Stack, the university's
+  monitoring) with three keyword checks every minute, and its certificate alert
+  at 14 days:
+
+  | URL | Expect | Alert after |
+  |---|---|---|
+  | `https://ghsci.hpc4ai.unito.it/api/v1/health` | 200, body contains `code_version` | 2 failures |
+  | `https://ghsci.hpc4ai.unito.it/api/v1/ready` | 200, body contains `"ready"` | 5 failures (a heavy apply fails it briefly) |
+  | `https://ghsci.hpc4ai.unito.it/` | 200, body contains `/_app/immutable/` | 2 failures |
+
+- **A second host you run.** `deploy/external-probe.sh` makes the same three
+  checks plus the certificate, and pings its own heartbeat check (period 1 min,
+  grace 3 min), so the probe's host dying is noticed too. It needs only bash,
+  curl and openssl:
+
+  ```bash
+  # on the OTHER host
+  sudo install -m 0755 external-probe.sh /usr/local/bin/ghsci-external-probe
+  sudo install -m 0644 ghsci-external-probe.service ghsci-external-probe.timer /etc/systemd/system/
+  printf 'GHSCI_PROBE_BASE=https://ghsci.hpc4ai.unito.it\nGHSCI_PROBE_HEARTBEAT_URL=https://hc-ping.com/<uuid>\n' \
+    | sudo install -m 0600 /dev/stdin /etc/ghsci-external-probe.env
+  sudo systemctl enable --now ghsci-external-probe.timer
+  ```
+
+  The units are in `deploy/external-probe/`, not `deploy/systemd/`, so `switch.sh`
+  never installs them on the box they watch.
+
+### Routing `ops-alert` issues
+
+The issues `ops-status.yml` opens (`[ops] <what> is red`, label `ops-alert`) live
+on GitHub, so GitHub can route them while the box is down:
+
+- **Slack**: in the on-call channel, with the GitHub app installed,
+  `/github subscribe healthysustainablecities/ghsci issues +label:"ops-alert"`.
+  Only those issues are posted, with their comments and when they close.
+- **Microsoft Teams**: with the GitHub app,
+  `@GitHub subscribe healthysustainablecities/ghsci issues +label:"ops-alert"`.
+- **Email**: each person on call watches the repository (Watch → Custom →
+  Issues) and filters on `[ops]` in the subject.
+
+None of these needs a secret or a workflow. A workflow that posted to a webhook
+would run on this box's runners and go down with it, which is why it is not the
+route.
+
+### Verifying it: stopping the box raises an alert within 5 minutes
+
+Do this after setup and after any change to the checks. Record the times with the
+release checklist (§5, "Alerts reach an accountable on-call contact").
+
+1. **A silent box.** This is safe at any time. Run
+   `sudo systemctl stop ghsci-watchdog.timer; date -u`. The liveness check goes
+   "late" after a minute and "down" at most four minutes after its last ping, and
+   the notification must arrive within five minutes of the time printed. Then run
+   `sudo systemctl start ghsci-watchdog.timer` and wait for the "up" notice.
+   While the timer is stopped a wedged API is not restarted, so keep the test to
+   those few minutes.
+2. **A failing check**, which alerts at once:
+   `sudo /opt/ghsci/deploy/systemd/ghsci-heartbeat.sh fail liveness "alert drill, ignore"`.
+   The next watchdog tick sends ok again, also at once, because the state changed.
+3. **From outside**, in a maintenance window: `sudo systemctl stop nginx` for three
+   minutes. The external probe (or the hosted monitor) alerts. Then
+   `sudo systemctl start nginx`.
+4. **The whole box**: at the next planned reboot, note when it went down and when
+   the alert arrived.
 
 ## Multi-user cutover (`disabled` → `enforced`)
 

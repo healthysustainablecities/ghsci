@@ -1,0 +1,24 @@
+[Unit]
+# For a SECOND host, never the GHSCI box: it exists to notice the box being
+# down. Not in deploy/systemd/, so switch.sh never installs it on production.
+# Install: copy external-probe.sh to /usr/local/bin/ghsci-external-probe, this
+# unit and its timer to /etc/systemd/system/, the settings to
+# /etc/ghsci-external-probe.env (root, 0600: the URL can silence the alert),
+# then `systemctl enable --now ghsci-external-probe.timer`. docs/DEPLOY.md, "Alerting".
+Description=Probe GHSCI from outside its host (health, ready, SPA, TLS) and report a heartbeat
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=ghsci-external-probe
+# GHSCI_PROBE_BASE=https://ghsci.hpc4ai.unito.it
+# GHSCI_PROBE_HEARTBEAT_URL=https://hc-ping.com/<uuid>
+EnvironmentFile=/etc/ghsci-external-probe.env
+ExecStart=/usr/local/bin/ghsci-external-probe
+TimeoutStartSec=2min
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
