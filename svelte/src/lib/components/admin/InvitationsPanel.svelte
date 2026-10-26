@@ -48,7 +48,7 @@
 	// queue, so both screens agree about what was just issued and to whom.
 
 	let invites = $state<Invite[]>([]);
-	let cursor = $state<string | null>(null);
+	let pageToken = $state<string | null>(null);
 	// Off by default. One address can still accumulate rows — a revoked invite
 	// plus its replacement — and a list where the same person appears four times
 	// hides the one line that says what is true NOW.
@@ -66,14 +66,14 @@
 
 	async function load(append = false) {
 		const { data, error: err } = await api.GET('/api/v1/admin/invites', {
-			params: { query: append && cursor ? { cursor } : {} }
+			params: { query: append && pageToken ? { page_token: pageToken } : {} }
 		});
 		if (err) {
 			error = problemMessage(err, 'Could not load invitations.');
 			return;
 		}
 		invites = append ? [...invites, ...data.items] : data.items;
-		cursor = data.next_cursor ?? null;
+		pageToken = data.next_page_token ?? null;
 		// The list is the only thing that knows an invitation has since been
 		// accepted or revoked, so this is where a stale link leaves the panel.
 		issuedInvites.prune(invites);
@@ -347,7 +347,7 @@
 				</tbody>
 			</table>
 		</div>
-		{#if cursor}
+		{#if pageToken}
 			<Button variant="outline" size="sm" onclick={() => load(true)}>Load more</Button>
 		{/if}
 	{:else}

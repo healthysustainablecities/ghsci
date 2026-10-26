@@ -44,7 +44,8 @@ from ghsci.api.auth_errors import (
 )
 from ghsci.api.builtin_examples import ensure_builtin_example
 from ghsci.api.errors import ApiRouteNotFoundError
-from ghsci.api.openapi import problem_responses
+from ghsci.api.middleware.ratelimit import report_quota
+from ghsci.api.openapi import RATE_LIMIT_HEADERS, problem_responses, rate_limited
 from ghsci.auth.audit import audit
 from ghsci.auth.cookies import (
     INVITE_FLOW_COOKIE,
@@ -201,8 +202,24 @@ def _count_public_auth_request(
     the whole deployment budget.
     """
 
-    runtime.limiter_public_auth.record(_client_ip(request), now)
+    source = _client_ip(request)
+    report_quota(request, "public-auth", runtime.limiter_public_auth, source)
+    report_quota(
+        request,
+        "public-auth-all",
+        runtime.limiter_public_auth_global,
+        "*",
+        shared=True,
+    )
+    runtime.limiter_public_auth.record(source, now)
     runtime.limiter_public_auth_global.record("*", now)
+
+
+def _report_sign_in_quota(runtime: AuthRuntime, request: Request) -> None:
+    """The caller's own failed-attempt budget, by source address. Not the
+    account's: its count includes other people's attempts on that account."""
+
+    report_quota(request, "sign-in", runtime.limiter_source, _client_ip(request))
 
 
 def _session_state_for(user: AuthUser) -> SessionState:
@@ -275,7 +292,9 @@ def _establish_session(
 
 
 @router.post(
-    "/login", response_model=UserOut, responses=problem_responses(401, 429, 503)
+    "/login",
+    response_model=UserOut,
+    responses={**problem_responses(401, 503), **rate_limited()},
 )
 def login(
     body: LoginRequest,
@@ -287,6 +306,7 @@ def login(
     now = utcnow()
     email = normalize_email(body.email)
     source = _client_ip(request)
+    _report_sign_in_quota(runtime, request)
     with translate_auth_errors():
         runtime.limiter_account.reserve(email, now)
         runtime.limiter_source.reserve(source, now)
@@ -412,7 +432,7 @@ def update_preferences(
 @router.post(
     "/invites/probe",
     response_model=ProbeResponse,
-    responses=problem_responses(404, 429, 503),
+    responses={**problem_responses(404, 503), **rate_limited()},
 )
 def probe_invite(
     body: ProbeRequest, request: Request, response: Response
@@ -471,7 +491,9 @@ def _seed_example_for_new_account(request: Request, user_id: str) -> None:
 
 
 @router.post(
-    "/invites/accept", response_model=UserOut, responses=problem_responses(429, 503)
+    "/invites/accept",
+    response_model=UserOut,
+    responses={**problem_responses(503), **rate_limited()},
 )
 def accept_invite(
     body: AcceptRequest,
@@ -632,7 +654,9 @@ def totp_enroll(
 
 
 @router.post(
-    "/totp/verify", response_model=UserOut, responses=problem_responses(429, 503)
+    "/totp/verify",
+    response_model=UserOut,
+    responses={**problem_responses(503), **rate_limited()},
 )
 def totp_verify(
     body: TotpVerifyRequest,
@@ -646,6 +670,7 @@ def totp_verify(
     runtime = _runtime_or_503(request)
     now = utcnow()
     source = _client_ip(request)
+    _report_sign_in_quota(runtime, request)
     with translate_auth_errors():
         runtime.limiter_source.reserve(source, now)
         runtime.limiter_account.reserve(identity.user.email_normalized, now)
@@ -728,7 +753,7 @@ _OAUTH_RESPONSES: dict[int | str, dict[str, Any]] = {
     302: {
         "description": "A redirect to the provider or the app, or back to "
         "/login?error=<reason>",
-        "headers": {"Location": {"schema": {"type": "string"}}},
+        "headers": {"Location": {"schema": {"type": "string"}}, **RATE_LIMIT_HEADERS},
     },
     **problem_responses(429, 503),
 }
@@ -1019,7 +1044,7 @@ class AccessRequestBody(BaseModel):
 @router.post(
     "/access-requests",
     status_code=202,
-    responses=problem_responses(404, 429, 503),
+    responses={**problem_responses(404, 503), **rate_limited(202)},
 )
 def request_access(
     body: AccessRequestBody, request: Request, response: Response
@@ -1048,8 +1073,17 @@ def request_access(
     # Counted BEFORE any work, and counting every request — duplicates and
     # honeypot hits included. Excluding the cheap paths would let a flood pick
     # one and stay under the limit.
+    source = _client_ip(request)
+    report_quota(request, "access-requests", runtime.limiter_access_requests, source)
+    report_quota(
+        request,
+        "access-requests-all",
+        runtime.limiter_access_requests_global,
+        "*",
+        shared=True,
+    )
     with translate_auth_errors():
-        runtime.limiter_access_requests.record(_client_ip(request), now)
+        runtime.limiter_access_requests.record(source, now)
         runtime.limiter_access_requests_global.record("*", now)
 
     if body.company:

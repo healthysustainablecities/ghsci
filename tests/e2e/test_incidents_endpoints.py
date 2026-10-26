@@ -24,6 +24,7 @@ from ghsci.storage.interfaces.incident import FailureEnvelope, IncidentWrite
 from ghsci.storage.interfaces.task import TaskWrite
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.paging import walk_pages
 
 pytestmark = pytest.mark.e2e
 
@@ -408,3 +409,30 @@ def test_no_route_serves_the_raw_worker_log(tmp_path: Path) -> None:
         app = create_app(backend)
         paths = {getattr(r, "path", "") for r in app.routes}
         assert not any("log" in p for p in paths)
+
+
+def test_a_runs_incidents_page_like_a_projects(tmp_path: Path) -> None:
+    """The run list answered every incident in one envelope whose
+    ``next_page_token`` was always null; it now pages on the same keyset."""
+    with duckdb_backend(tmp_path) as backend:
+        pid, run_id, _tid = _seed_failed_run(backend)
+        base = datetime(2026, 7, 30, 12, 0, 0, tzinfo=UTC)
+        for n in range(4):
+            backend.incident.record(
+                IncidentWrite.from_envelope(
+                    _envelope(occurred_at=base + timedelta(seconds=n)),
+                    project_id=str(pid),
+                    run_id=str(run_id),
+                    code_version="test-sha",
+                )
+            )
+        expected = [r.id for r in backend.incident.list_for_run(str(run_id))]
+        assert len(expected) == 5
+        client = TestClient(create_app(backend))
+
+        pages = walk_pages(client, f"/api/v1/runs/{run_id}/incidents", {"limit": 2})
+
+        assert [len(page) for page in pages] == [2, 2, 1]
+        assert [i["id"] for page in pages for i in page] == expected
+        too_many = client.get(f"/api/v1/runs/{run_id}/incidents", params={"limit": 201})
+        assert too_many.status_code == 400

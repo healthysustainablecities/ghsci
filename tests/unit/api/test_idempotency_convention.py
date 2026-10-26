@@ -78,3 +78,20 @@ def test_every_idempotent_surface_takes_the_header_not_a_body_field() -> None:
         assert "idempotency_key" not in properties, (
             f"{path} reintroduced a body-field idempotency dialect"
         )
+
+
+def test_reusing_a_key_for_a_different_request_is_a_422() -> None:
+    """draft-ietf-httpapi-idempotency-key-header §2.7: the request is
+    well-formed but cannot be processed, so 422, not 409 (which the draft keeps
+    for a request still in flight). Every surface documents it."""
+    from ghsci.api.docs_app import build_documentation_app
+    from ghsci.api.errors import IdempotencyKeyConflictError
+
+    assert IdempotencyKeyConflictError.http_status == 422
+    spec = build_documentation_app().openapi()
+    for path, method in (
+        ("/api/v1/projects/{project_id}/workflow-runs", "post"),
+        ("/api/v1/templates/{template_id}/instantiate", "post"),
+        ("/api/v1/admin/projects/{project_id}/transfer", "post"),
+    ):
+        assert "422" in spec["paths"][path][method]["responses"], path

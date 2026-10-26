@@ -45,7 +45,8 @@ from ghsci.api.errors import (
     GtfsLinkRefused,
     GtfsNoStudyArea,
 )
-from ghsci.api.openapi import problem_responses
+from ghsci.api.middleware.ratelimit import report_quota
+from ghsci.api.openapi import problem_responses, rate_limited
 from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.auth.errors import RateLimitedError
 from ghsci.auth.ratelimit import RequestRateLimiter
@@ -238,7 +239,7 @@ async def gtfs_candidates(
 @project_router.get(
     "/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}",
     response_model=QuickCheck,
-    responses=problem_responses(409, 422, 429),
+    responses={**problem_responses(409, 422), **rate_limited()},
 )
 async def gtfs_feed_check(
     project_id: UUID,
@@ -295,7 +296,7 @@ class GtfsDatasets(BaseModel):
 @project_router.get(
     "/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets",
     response_model=GtfsDatasets,
-    responses=problem_responses(429),
+    responses=rate_limited(),
 )
 async def gtfs_feed_datasets(
     project_id: UUID,
@@ -325,6 +326,8 @@ async def gtfs_feed_datasets(
 def _count_check(request: Request) -> None:
     owner = request_owner_id(request) or "-"
     now = datetime.now(UTC)
+    report_quota(request, "gtfs-checks", _CHECKS_PER_OWNER, owner)
+    report_quota(request, "gtfs-checks-all", _CHECKS_GLOBAL, "all", shared=True)
     try:
         _CHECKS_PER_OWNER.record(owner, now)
         _CHECKS_GLOBAL.record("all", now)
@@ -457,7 +460,7 @@ def _without_link_key(entry: dict[str, Any]) -> dict[str, Any]:
 @project_router.get(
     "/{project_id}/gtfs/days",
     response_model=GtfsDays,
-    responses=problem_responses(409, 422, 429),
+    responses={**problem_responses(409, 422), **rate_limited()},
 )
 async def gtfs_days(
     project_id: UUID,
@@ -568,7 +571,7 @@ class GtfsDownload(BaseModel):
     "/{project_id}/gtfs/downloads",
     status_code=202,
     response_model=GtfsDownloadStarted,
-    responses=problem_responses(409, 422, 429),
+    responses={**problem_responses(409, 422), **rate_limited(202)},
 )
 async def start_gtfs_download(
     project_id: UUID,
@@ -617,6 +620,12 @@ async def start_gtfs_download(
     download_id = hashlib.sha256(
         f"{file_id}|{_check_inputs(project)}".encode()
     ).hexdigest()[:32]
+    # Reported whether or not this request is charged: starting a feed that is
+    # already downloading costs nothing, and says what is left all the same.
+    report_quota(request, "gtfs-downloads", _DOWNLOADS_PER_OWNER, owner)
+    report_quota(request, "gtfs-downloads-all", _DOWNLOADS_GLOBAL, "all", shared=True)
+    if body.provider == "url":
+        report_quota(request, "gtfs-links", _LINKS_PER_OWNER, owner)
     current = _DOWNLOADS.get(download_id)
     if current is not None and current.state != "failed":
         return {"id": download_id}

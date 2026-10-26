@@ -159,10 +159,15 @@ def test_checks_are_rate_limited_per_user(
     )
     pid = _milan(client)
     base = f"/api/v1/projects/{pid}/gtfs/feeds/mobilitydatabase"
-    assert client.get(f"{base}/mdb-855").status_code == 200
+    first = client.get(f"{base}/mdb-855")
+    assert first.status_code == 200
+    # The fields say so before the refusal does (draft-ietf-httpapi-ratelimit-headers).
+    assert first.headers["ratelimit-policy"] == '"gtfs-checks";q=1;w=600'
+    assert first.headers["ratelimit"].startswith('"gtfs-checks";r=0;t=')
     resp = client.get(f"{base}/mdb-2666")
     assert resp.status_code == 429
     assert int(resp.headers["retry-after"]) > 0
+    assert resp.headers["ratelimit"].startswith('"gtfs-checks";r=0;t=')
 
 
 def test_a_feed_id_cannot_carry_a_path(client: TestClient) -> None:

@@ -20,10 +20,17 @@ the spec.
 
 ``reserve()`` is called **before** the Argon2 verify: the attacker pays the
 bucket before the server pays the hash.
+
+--- state() ---
+
+Both limiters say where a key stands, as a :class:`QuotaState`, for the
+``RateLimit`` and ``RateLimit-Policy`` response fields the API sends. Reading is
+not counting: it stores nothing, so a key that was only read cannot fill the map.
 """
 
 from __future__ import annotations
 
+import math
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -33,6 +40,22 @@ from ghsci.auth.errors import RateLimitedError
 
 _MAX_KEYS = 10_000
 _MAX_BACKOFF_S = 900
+
+
+@dataclass(frozen=True)
+class QuotaState:
+    """One key against one quota: ``quota`` per ``window_s`` seconds, of which
+    ``remaining`` is left for the next ``reset_s`` seconds."""
+
+    quota: int
+    window_s: int
+    remaining: int
+    reset_s: int
+
+
+def _seconds(delta: timedelta) -> int:
+    """Whole seconds, rounded up, so a reset is never reported early."""
+    return max(0, math.ceil(delta.total_seconds()))
 
 
 @dataclass
@@ -105,6 +128,36 @@ class LoginRateLimiter:
         with self._lock:
             self._buckets.pop(key, None)
 
+    def state(self, key: str, now: datetime) -> QuotaState:
+        """Failures left before backoff, and for how long that count holds.
+
+        In backoff, nothing is left until it lifts; a stale bucket, or none,
+        is the whole quota for a whole window.
+        """
+
+        window_s = _seconds(self._window)
+        whole = QuotaState(self._max_failures, window_s, self._max_failures, window_s)
+        with self._lock:
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                return whole
+            if bucket.backoff_until is not None and now < bucket.backoff_until:
+                return QuotaState(
+                    self._max_failures,
+                    window_s,
+                    0,
+                    _seconds(bucket.backoff_until - now),
+                )
+            elapsed = now - bucket.window_start
+            if elapsed > self._window:
+                return whole
+            return QuotaState(
+                self._max_failures,
+                window_s,
+                max(0, self._max_failures - bucket.failures),
+                _seconds(self._window - elapsed),
+            )
+
 
 @dataclass
 class _Counter:
@@ -175,3 +228,20 @@ class RequestRateLimiter:
                 raise RateLimitedError(
                     retry_after_s=max(1, int(remaining.total_seconds()) + 1)
                 )
+
+    def state(self, key: str, now: datetime) -> QuotaState:
+        """Requests left in the key's window, and the seconds until it ends."""
+
+        window_s = _seconds(self._window)
+        with self._lock:
+            counter = self._counters.get(key)
+            if counter is None or now - counter.window_start >= self._window:
+                return QuotaState(
+                    self._max_requests, window_s, self._max_requests, window_s
+                )
+            return QuotaState(
+                self._max_requests,
+                window_s,
+                max(0, self._max_requests - counter.count),
+                _seconds(self._window - (now - counter.window_start)),
+            )

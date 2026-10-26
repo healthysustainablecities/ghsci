@@ -53,7 +53,7 @@ beforeEach(() => {
 	mocks.items = [{ ...PENDING }];
 	mocks.get
 		.mockReset()
-		.mockImplementation(() => Promise.resolve(ok({ items: mocks.items, next_cursor: null })));
+		.mockImplementation(() => Promise.resolve(ok({ items: mocks.items, next_page_token: null })));
 	mocks.post.mockReset().mockResolvedValue(
 		ok({
 			request_id: 'r-1',
@@ -180,4 +180,24 @@ test('Dismiss and revoke kills the invitation, not just the row', async () => {
 	expect(mocks.del.mock.calls[0][0]).toBe('/api/v1/admin/invites/{invite_id}');
 	expect(mocks.del.mock.calls[0][1].params.path).toEqual({ invite_id: 'i-9' });
 	expect(issuedInvites.list).toEqual([]);
+});
+
+test('Load more asks for the next page by its page_token', async () => {
+	mocks.get
+		.mockReset()
+		.mockResolvedValueOnce(ok({ items: [{ ...PENDING }], next_page_token: 'v1.next' }))
+		.mockResolvedValueOnce(
+			ok({ items: [{ ...PENDING, id: 'r-2', email: 'grace@example.org' }], next_page_token: null })
+		);
+	const screen = await render(AccessRequestsPanel);
+	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
+
+	await screen.getByRole('button', { name: 'Load more' }).click();
+
+	await expect.element(screen.getByText('grace@example.org')).toBeInTheDocument();
+	expect(mocks.get.mock.calls[1][1].params.query).toEqual({
+		status: 'pending',
+		page_token: 'v1.next'
+	});
+	await expect.element(screen.getByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
 });

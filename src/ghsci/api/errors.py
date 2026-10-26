@@ -209,10 +209,15 @@ class IdempotencyKeyConflictError(ProblemError):
     Returning the first operation's result for the second would hide a client
     bug behind a success, so the mismatch is reported rather than absorbed.
     The single conflict class/code for the whole API: clients branch on one
-    409 ``idempotency_key_conflict``, not per-surface dialects.
+    ``idempotency_key_conflict``, not per-surface dialects.
+
+    422, as draft-ietf-httpapi-idempotency-key-header-08 §2.7 asks for a key
+    reused with a different payload: the request is well-formed and no retry
+    of it can succeed. It was a 409, the status the draft keeps for a retry
+    that arrives while the first request is still being processed.
     """
 
-    http_status = 409
+    http_status = 422
     problem_code = "idempotency_key_conflict"
     problem_title = "Idempotency key was used for a different request"
 

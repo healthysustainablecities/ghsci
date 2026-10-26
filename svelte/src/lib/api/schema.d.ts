@@ -1315,8 +1315,13 @@ export interface paths {
         };
         /**
          * List Run Incidents
-         * @description Newest first. Does **not** touch the ``runs`` table — see the module
-         *     docstring; a reset removes the run and keeps the incidents.
+         * @description Newest first, paged on the same keyset as a project's incidents. Does
+         *     **not** touch the ``runs`` table — see the module docstring; a reset removes
+         *     the run and keeps the incidents.
+         *
+         *     The page is cut here, over the run's whole list: a run records at most an
+         *     incident per step, so the repository keeps the one read this route shares
+         *     with ``/diagnostics``.
          */
         get: operations["list_run_incidents"];
         put?: never;
@@ -1893,6 +1898,12 @@ export interface paths {
          *     ``format=summary`` returns a bounded 101-quantile distribution for a metric
          *     already carried by vector tiles. ``minimum`` applies the same inclusive
          *     display floor before summarising; it is rejected for the other formats.
+         *
+         *     ``format=json`` pages like every list (``limit``, ``page_token``, ``Link``),
+         *     in feature-id order. The page is cut after the reporting-scope filter, so
+         *     the whole set is read for each page; what the cap bounds is the answer.
+         *     ``limit`` and ``page_token`` are rejected for ``format=summary``, which has
+         *     one bounded answer.
          */
         get: operations["get_indicator_result_values"];
         put?: never;
@@ -2025,7 +2036,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Layer Geojson */
+        /**
+         * Get Layer Geojson
+         * @description One layer's current features, for drawing: at most ``limit``, and only
+         *     those that intersect ``bbox`` when one is given. A feed, not a paged list:
+         *     past ``limit`` it says ``truncated``, and a smaller box or the ``/export``
+         *     download is the way to the rest.
+         */
         get: operations["get_layer_geojson"];
         put?: never;
         post?: never;
@@ -2404,7 +2421,12 @@ export interface components {
         AccessRequestPage: {
             /** Items */
             items: components["schemas"]["AccessRequestOut"][];
-            /** Next Cursor */
+            /** Next Page Token */
+            next_page_token?: string | null;
+            /**
+             * Next Cursor
+             * @deprecated
+             */
             next_cursor?: string | null;
         };
         /**
@@ -3368,6 +3390,8 @@ export interface components {
             values: {
                 [key: string]: number | null;
             };
+            /** Next Page Token */
+            next_page_token?: string | null;
         };
         /** InstantiateBody */
         InstantiateBody: {
@@ -3468,7 +3492,12 @@ export interface components {
         InvitePage: {
             /** Items */
             items: components["schemas"]["InviteOut"][];
-            /** Next Cursor */
+            /** Next Page Token */
+            next_page_token?: string | null;
+            /**
+             * Next Cursor
+             * @deprecated
+             */
             next_cursor?: string | null;
         };
         /** LastRun */
@@ -5287,6 +5316,8 @@ export interface components {
             headers: {
                 /** @description Seconds to wait before retrying. */
                 "Retry-After"?: number;
+                "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                RateLimit: components["headers"]["RateLimit"];
                 [name: string]: unknown;
             };
             content: {
@@ -5349,7 +5380,14 @@ export interface components {
     };
     parameters: never;
     requestBodies: never;
-    headers: never;
+    headers: {
+        /** @description The quotas this response is subject to, each as `"<policy>";q=<requests>;w=<seconds>`. */
+        RateLimitPolicy: string;
+        /** @description What is left of each quota, as `"<policy>";r=<requests>;t=<seconds>`: `r` requests for the next `t` seconds. */
+        RateLimit: string;
+        /** @description RFC 8288: `<…>; rel="next"` names the next page, this request with its `page_token`. Absent on the last page. */
+        Link: string;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
@@ -5370,6 +5408,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -5471,6 +5511,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -5501,6 +5543,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -5583,6 +5627,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -5635,6 +5681,8 @@ export interface operations {
             302: {
                 headers: {
                     Location?: string;
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -5663,6 +5711,8 @@ export interface operations {
             302: {
                 headers: {
                     Location?: string;
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -5689,6 +5739,8 @@ export interface operations {
             /** @description Successful Response */
             202: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -5708,8 +5760,15 @@ export interface operations {
     list_invites: {
         parameters: {
             query?: {
-                cursor?: string | null;
+                /** @description The `next_page_token` of the previous page. Leave it out for the first page. */
+                page_token?: string | null;
+                /** @description The most entries this page holds. */
                 limit?: number;
+                /**
+                 * @deprecated
+                 * @description Deprecated: the old name of `page_token`, accepted for one release.
+                 */
+                cursor?: string | null;
             };
             header?: never;
             path?: never;
@@ -5720,6 +5779,7 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    Link: components["headers"]["Link"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -5748,6 +5808,8 @@ export interface operations {
             /** @description Successful Response */
             201: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -5776,6 +5838,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -6106,6 +6170,9 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };
@@ -6114,8 +6181,15 @@ export interface operations {
         parameters: {
             query?: {
                 status?: ("pending" | "invited" | "dismissed") | null;
-                cursor?: string | null;
+                /** @description The `next_page_token` of the previous page. Leave it out for the first page. */
+                page_token?: string | null;
+                /** @description The most entries this page holds. */
                 limit?: number;
+                /**
+                 * @deprecated
+                 * @description Deprecated: the old name of `page_token`, accepted for one release.
+                 */
+                cursor?: string | null;
             };
             header?: never;
             path?: never;
@@ -6126,6 +6200,7 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    Link: components["headers"]["Link"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -6152,6 +6227,8 @@ export interface operations {
             /** @description Successful Response */
             201: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -6254,6 +6331,8 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };
@@ -6469,6 +6548,13 @@ export interface operations {
                     "image/svg+xml": string;
                 };
             };
+            /** @description Preview unchanged since the client's ETag */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
             default: components["responses"]["Problem"];
@@ -6505,6 +6591,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };
@@ -6706,7 +6793,9 @@ export interface operations {
     list_snapshots: {
         parameters: {
             query?: {
+                /** @description The most entries this page holds. */
                 limit?: number;
+                /** @description The `next_page_token` of the previous page. Leave it out for the first page. */
                 page_token?: string | null;
             };
             header?: never;
@@ -6720,6 +6809,7 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    Link: components["headers"]["Link"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -6937,7 +7027,12 @@ export interface operations {
     };
     list_run_incidents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The most entries this page holds. */
+                limit?: number;
+                /** @description The `next_page_token` of the previous page. Leave it out for the first page. */
+                page_token?: string | null;
+            };
             header?: never;
             path: {
                 run_id: string;
@@ -6949,6 +7044,7 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    Link: components["headers"]["Link"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -6992,7 +7088,9 @@ export interface operations {
     list_project_incidents: {
         parameters: {
             query?: {
+                /** @description The most entries this page holds. */
                 limit?: number;
+                /** @description The `next_page_token` of the previous page. Leave it out for the first page. */
                 page_token?: string | null;
             };
             header?: never;
@@ -7006,6 +7104,7 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    Link: components["headers"]["Link"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -7331,6 +7430,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -7362,6 +7463,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -7390,6 +7493,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -7424,6 +7529,8 @@ export interface operations {
             /** @description Successful Response */
             202: {
                 headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -7648,6 +7755,10 @@ export interface operations {
                 include_nulls?: boolean;
                 format?: "json" | "summary";
                 minimum?: number | null;
+                /** @description The most values this page holds (`format=json` only). */
+                limit?: number;
+                /** @description The `next_page_token` of the previous page. Leave it out for the first page. */
+                page_token?: string | null;
             };
             header?: never;
             path: {
@@ -7661,6 +7772,7 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    Link: components["headers"]["Link"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -7828,8 +7940,11 @@ export interface operations {
         parameters: {
             query?: {
                 scenario_id?: string | null;
-                limit?: number | null;
+                /** @description The most features drawn; past it the collection says `truncated`. */
+                limit?: number;
                 v?: string | null;
+                /** @description Only features that intersect this box: `minx,miny,maxx,maxy` in CRS84 (longitude, latitude), as OGC API — Features writes it. A box that crosses the antimeridian is refused. */
+                bbox?: string | null;
             };
             header?: never;
             path: {
@@ -7919,6 +8034,13 @@ export interface operations {
                 content: {
                     "application/vnd.pmtiles": string;
                 };
+            };
+            /** @description Unchanged since the client's ETag */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
@@ -8031,6 +8153,13 @@ export interface operations {
                 content: {
                     "application/pdf": string;
                 };
+            };
+            /** @description Unchanged since the client's ETag */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];

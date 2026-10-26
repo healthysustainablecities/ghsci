@@ -2,7 +2,7 @@
 
 One transport for every surface that accepts a key: the ``Idempotency-Key``
 request header (draft-ietf-httpapi-idempotency-key-header), never a body
-field. One conflict error (``errors.IdempotencyKeyConflictError``, 409
+field. One conflict error (``errors.IdempotencyKeyConflictError``, 422
 ``idempotency_key_conflict``). Enforcement — the replay lookup and the
 fingerprint comparison — deliberately stays in each surface's storage layer,
 where the transaction is.

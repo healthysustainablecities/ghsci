@@ -25,6 +25,7 @@ from ghsci.api.errors import (
     ApiRouteNotFoundError,
     InstantiationRequiresIdentityError,
 )
+from ghsci.api.etag import etag_matches
 from ghsci.api.idempotency import require_idempotency_key
 from ghsci.api.openapi import content, problem_responses
 from ghsci.api.template_instantiation import TemplateInstantiationService
@@ -231,21 +232,11 @@ def _detail(template_id: str) -> TemplateDetail:
 
 
 def _unchanged(request: Request, etag: str) -> bool:
-    """Whether ``If-None-Match`` covers this ETag (RFC 9110 §8.8.3.2).
+    """Whether ``If-None-Match`` covers this ETag: a list, ``*``, compared
+    weakly, so a client that echoed back a bare ``"…"`` for our ``W/"…"``
+    still matches (``etag.etag_matches``)."""
 
-    The header is a LIST and ``*`` matches anything; comparison is WEAK, so a
-    client that echoed back a bare ``"…"`` for our ``W/"…"`` still matches.
-    """
-
-    header = request.headers.get("if-none-match")
-    if not header:
-        return False
-
-    def unweak(tag: str) -> str:
-        return tag[2:] if tag.startswith("W/") else tag
-
-    candidates = {unweak(tag.strip()) for tag in header.split(",")}
-    return "*" in candidates or unweak(etag) in candidates
+    return etag_matches(request.headers.get("if-none-match"), etag)
 
 
 def _cacheable(response: Response, etag: str) -> None:
@@ -316,9 +307,13 @@ async def get_template_detail(
     "/{template_id}/preview.svg",
     status_code=status.HTTP_200_OK,
     response_class=Response,
-    responses={200: content("image/svg+xml"), **problem_responses(404)},
+    responses={
+        200: content("image/svg+xml"),
+        304: {"description": "Preview unchanged since the client's ETag"},
+        **problem_responses(404),
+    },
 )
-async def get_template_preview(template_id: str) -> Response:
+async def get_template_preview(template_id: str, request: Request) -> Response:
     """PUBLIC. The checked-in preview image.
 
     Generated at build time and served verbatim — nothing is rendered on
@@ -343,12 +338,18 @@ async def get_template_preview(template_id: str) -> Response:
         f'"{manifest.template_id}-{manifest.template_config_hash[:16]}'
         f'-r{manifest.renderer_version}-{manifest.bytes}"'
     )
+    cache_control = "public, max-age=86400, immutable"
+    if _unchanged(request, etag):
+        return Response(
+            status_code=status.HTTP_304_NOT_MODIFIED,
+            headers={"ETag": etag, "Cache-Control": cache_control},
+        )
     return Response(
         content=svg,
         media_type="image/svg+xml",
         headers={
             "ETag": etag,
-            "Cache-Control": "public, max-age=86400, immutable",
+            "Cache-Control": cache_control,
             "X-Content-Type-Options": "nosniff",
             # The image is inert (no script, no external refs), but it is served
             # from the API origin, so say so rather than relying on that.
@@ -367,7 +368,8 @@ async def get_template_preview(template_id: str) -> Response:
         Depends(require_session),
         Depends(require_shared_maintenance_lease),
     ],
-    responses=problem_responses(404, 409),
+    # 422: the Idempotency-Key was used before for a different instantiation.
+    responses=problem_responses(404, 409, 422),
 )
 async def instantiate_template(
     template_id: str,

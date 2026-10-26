@@ -37,6 +37,7 @@ from ghsci.api.errors import (
     WorkflowUnavailableError,
 )
 from ghsci.api.idempotency import validate_uuid_idempotency_key
+from ghsci.api.openapi import problem_responses
 from ghsci.api.workflow_service import (
     WorkflowCommand,
     WorkflowCommandService,
@@ -400,6 +401,9 @@ async def get_project_workflow_state(
     "/{project_id}/workflow-runs",
     response_model=CreateWorkflowResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    # 409: another workflow is active, or a prerequisite phase is not current.
+    # 422: the request is invalid, or its Idempotency-Key named another request.
+    responses=problem_responses(409, 422),
 )
 def create_workflow_run(
     project_id: str,

@@ -26,7 +26,7 @@ page does not list, or with a status this page does not give it.
 | <a id="invalid_cursor"></a>`invalid_cursor` | 400 | The `page_token` could not be decoded. Ask for the first page again, without it. |
 | <a id="cursor_version_unsupported"></a>`cursor_version_unsupported` | 400 | The `page_token` came from an older release. Ask for the first page again, without it. `context.version`. |
 | <a id="invalid_idempotency_key"></a>`invalid_idempotency_key` | 400 | The `Idempotency-Key` header is present but unusable: empty, the wrong grammar for this operation, or out of range. Send a fresh key. |
-| <a id="idempotency_key_conflict"></a>`idempotency_key_conflict` | 409 | This `Idempotency-Key` was used before for a different request. Use a new key for a new request. |
+| <a id="idempotency_key_conflict"></a>`idempotency_key_conflict` | 422 | This `Idempotency-Key` was used before for a different request. Use a new key for a new request; retrying this one cannot succeed. |
 | <a id="not_found"></a>`not_found` | 404 | The resource does not exist, or belongs to someone else (a project you may not see is a 404, never a 403). Also the answer for a path no route serves. `context` names the id that was not found. |
 | <a id="method_not_allowed"></a>`method_not_allowed` | 405 | The path exists but does not take this method. The `Allow` header lists the methods it takes. |
 | <a id="unprocessable_content"></a>`unprocessable_content` | 422 | The request is well-formed but this operation cannot act on it; `detail` says why, for example a `minimum` sent without `format=summary`. |

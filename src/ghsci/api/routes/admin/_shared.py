@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
-from fastapi import Request, Response
+from fastapi import Query, Request, Response
 
 from ghsci.api.auth_dependencies import AuthRuntime, get_auth_runtime
 from ghsci.api.auth_errors import (
@@ -21,6 +21,7 @@ from ghsci.api.auth_errors import (
     translate_auth_errors,
 )
 from ghsci.api.errors import ProblemError
+from ghsci.api.middleware.ratelimit import report_quota
 from ghsci.api.pagination import InvalidCursorError
 from ghsci.api.pagination import decode_cursor as _decode_versioned_cursor
 from ghsci.api.pagination import encode_cursor as _encode_versioned_cursor
@@ -36,10 +37,20 @@ from ghsci.storage.interfaces.identity import (
 
 _log = logging.getLogger("ghsci.auth")
 
-#: Page size ceiling for every admin list. A cursor endpoint with no cap is a
-#: way to ask the server to serialize the whole table in one response.
-MAX_ADMIN_PAGE = 200
-DEFAULT_ADMIN_PAGE = 50
+#: The admin lists' old name for ``page_token``, accepted for one release so a
+#: console loaded before the upgrade keeps paging. The contract marks it
+#: deprecated; ``page_token`` wins when both are sent.
+LegacyCursor = Annotated[
+    str | None,
+    Query(
+        deprecated=True,
+        description="Deprecated: the old name of `page_token`, accepted for one "
+        "release.",
+    ),
+]
+
+#: Its answering half, on the page models: the same token as ``next_page_token``.
+LEGACY_NEXT_CURSOR = "Use next_page_token; next_cursor goes in the next release."
 
 
 # --- problems --------------------------------------------------------
@@ -195,7 +206,9 @@ def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
         raise InvalidCursorError("that cursor is not readable") from exc
 
 
-def charge_invite_mint(runtime: AuthRuntime, email_normalized: str) -> None:
+def charge_invite_mint(
+    runtime: AuthRuntime, request: Request, email_normalized: str
+) -> None:
     """Charged by all three minting routes, keyed on the ADDRESS.
 
     Keyed on the address rather than the actor so a revoke/create/resend loop
@@ -216,6 +229,14 @@ def charge_invite_mint(runtime: AuthRuntime, email_normalized: str) -> None:
     """
 
     now = utcnow()
+    report_quota(request, "invite-mint", runtime.limiter_invite_mint, email_normalized)
+    report_quota(
+        request,
+        "invite-mint-all",
+        runtime.limiter_invite_mint_global,
+        "*",
+        shared=True,
+    )
     with translate_auth_errors():
         runtime.limiter_invite_mint.record(email_normalized, now)
         runtime.limiter_invite_mint_global.record("*", now)

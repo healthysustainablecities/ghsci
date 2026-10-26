@@ -50,7 +50,7 @@ beforeEach(() => {
 		Promise.resolve(
 			ok({
 				items: path.includes('access-requests') ? mocks.requests : mocks.invites,
-				next_cursor: null
+				next_page_token: null
 			})
 		)
 	);

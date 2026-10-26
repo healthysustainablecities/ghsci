@@ -24,46 +24,11 @@ from typing import Any
 import pytest
 import schemathesis
 from hypothesis import HealthCheck, settings
-from schemathesis.checks import CheckContext
-from schemathesis.specs.openapi.checks import (
-    content_type_conformance,
-    response_headers_conformance,
-    response_schema_conformance,
-    skips_on_unexpected_http_status,
-)
 
 from ghsci.api.docs_app import build_documentation_app
+from tests._support.conformance import CHECKS
 
 pytestmark = pytest.mark.unit
-
-
-class UndocumentedStatus(AssertionError):
-    """The app answered a status its operation does not list."""
-
-
-@skips_on_unexpected_http_status
-def status_is_listed(
-    ctx: CheckContext, response: schemathesis.Response, case: schemathesis.Case
-) -> bool | None:
-    """Schemathesis's own status check passes anything once ``default`` exists;
-    this one asks for the status by name. Skipped, as the built-in checks are,
-    for the probes that send a method or shape no operation declares: their
-    405 belongs to the path, not to the operation."""
-    listed = {code for code in case.operation.responses.status_codes if code.isdigit()}
-    if response.status_code == 500 or str(response.status_code) in listed:
-        return None
-    raise UndocumentedStatus(
-        f"{case.operation.label} answered {response.status_code}; "
-        f"it documents {sorted(listed)}"
-    )
-
-
-_CHECKS: list[Any] = [
-    status_is_listed,
-    content_type_conformance,
-    response_headers_conformance,
-    response_schema_conformance,
-]
 
 
 @pytest.fixture(scope="module")
@@ -81,4 +46,4 @@ schema = schemathesis.pytest.from_fixture("contract")
     suppress_health_check=[HealthCheck.too_slow, HealthCheck.filter_too_much],
 )
 def test_every_answer_is_one_the_contract_documents(case: schemathesis.Case) -> None:
-    case.call_and_validate(checks=_CHECKS)
+    case.call_and_validate(checks=CHECKS)

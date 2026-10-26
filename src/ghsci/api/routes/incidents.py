@@ -25,19 +25,23 @@ entirely and stays on disk, reachable only through the support bundle.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.dependencies import get_db_gate
 from ghsci.api.pagination import (
+    DEFAULT_PAGE_SIZE,
     InvalidCursorError,
     PageEnvelope,
+    PageSize,
+    PageToken,
     decode_cursor,
     encode_cursor,
+    link_next,
 )
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, RunId
@@ -202,19 +206,35 @@ async def get_incident(incident_id: UUID, request: Request) -> IncidentResponse:
 
 @run_incidents_router.get("/{run_id}/incidents", status_code=status.HTTP_200_OK)
 async def list_run_incidents(
-    run_id: UUID, request: Request
+    run_id: UUID,
+    request: Request,
+    response: Response,
+    limit: PageSize = DEFAULT_PAGE_SIZE,
+    page_token: PageToken = None,
 ) -> PageEnvelope[IncidentResponse]:
-    """Newest first. Does **not** touch the ``runs`` table — see the module
-    docstring; a reset removes the run and keeps the incidents."""
+    """Newest first, paged on the same keyset as a project's incidents. Does
+    **not** touch the ``runs`` table — see the module docstring; a reset removes
+    the run and keeps the incidents.
+
+    The page is cut here, over the run's whole list: a run records at most an
+    incident per step, so the repository keeps the one read this route shares
+    with ``/diagnostics``.
+    """
+    before = _cursor_to_keyset(page_token) if page_token is not None else None
 
     def _list() -> PageEnvelope[IncidentResponse]:
         records = _backend(request).incident.list_for_run(str(run_id))
+        if before is not None:
+            records = [r for r in records if _keyset(r) < before]
+        page = records[:limit]
         return PageEnvelope[IncidentResponse](
-            items=[IncidentResponse.from_record(r) for r in records],
-            next_page_token=None,
+            items=[IncidentResponse.from_record(r) for r in page],
+            next_page_token=_page_token(page[-1]) if len(records) > limit else None,
         )
 
-    return await get_db_gate(request).run(_list, label="incidents:run")
+    envelope = await get_db_gate(request).run(_list, label="incidents:run")
+    link_next(request, response, envelope.next_page_token)
+    return envelope
 
 
 @run_incidents_router.get("/{run_id}/diagnostics", status_code=status.HTTP_200_OK)
@@ -284,6 +304,27 @@ async def get_run_diagnostics(run_id: UUID, request: Request) -> RunDiagnosticsR
     return await get_db_gate(request).run(_get, label="incidents:diagnostics")
 
 
+def _utc(moment: datetime) -> datetime:
+    """Aware, so a cursor and a row always compare: a naive time is UTC here."""
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _keyset(record: IncidentRecord) -> tuple[datetime, datetime, str]:
+    """A record's place in newest-first order, as ``ORDER BY`` compares it."""
+    return (_utc(record.occurred_at), _utc(record.created_at), str(record.id))
+
+
+def _page_token(last: IncidentRecord) -> str:
+    """The token for the page after the one that ends with ``last``."""
+    return encode_cursor(
+        {
+            "occurred_at": last.occurred_at.isoformat(),
+            "created_at": last.created_at.isoformat(),
+            "id": last.id,
+        }
+    )
+
+
 def _cursor_to_keyset(token: str) -> tuple[datetime, datetime, str]:
     """Decode a page token into the three-field keyset tuple.
 
@@ -295,8 +336,8 @@ def _cursor_to_keyset(token: str) -> tuple[datetime, datetime, str]:
     cursor = decode_cursor(token)
     try:
         return (
-            datetime.fromisoformat(str(cursor["occurred_at"])),
-            datetime.fromisoformat(str(cursor["created_at"])),
+            _utc(datetime.fromisoformat(str(cursor["occurred_at"]))),
+            _utc(datetime.fromisoformat(str(cursor["created_at"]))),
             str(cursor["id"]),
         )
     except (KeyError, ValueError) as exc:
@@ -307,8 +348,9 @@ def _cursor_to_keyset(token: str) -> tuple[datetime, datetime, str]:
 async def list_project_incidents(
     project_id: UUID,
     request: Request,
-    limit: int = Query(default=50, ge=1, le=200),
-    page_token: str | None = Query(default=None),
+    response: Response,
+    limit: PageSize = DEFAULT_PAGE_SIZE,
+    page_token: PageToken = None,
 ) -> PageEnvelope[IncidentResponse]:
     """Newest first, keyset-paged.
 
@@ -338,22 +380,15 @@ async def list_project_incidents(
         )
         has_more = len(records) > limit
         page = records[:limit]
-        next_token: str | None = None
-        if has_more and page:
-            last = page[-1]
-            next_token = encode_cursor(
-                {
-                    "occurred_at": last.occurred_at.isoformat(),
-                    "created_at": last.created_at.isoformat(),
-                    "id": last.id,
-                }
-            )
+        next_token = _page_token(page[-1]) if has_more and page else None
         return PageEnvelope[IncidentResponse](
             items=[IncidentResponse.from_record(r) for r in page],
             next_page_token=next_token,
         )
 
-    return await get_db_gate(request).run(_list, label="incidents:project")
+    envelope = await get_db_gate(request).run(_list, label="incidents:project")
+    link_next(request, response, envelope.next_page_token)
+    return envelope
 
 
 __all__ = [

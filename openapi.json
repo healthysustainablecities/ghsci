@@ -25,6 +25,14 @@
         "responses": {
           "200": {
             "description": "Successful Response",
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -191,6 +199,14 @@
         "responses": {
           "200": {
             "description": "Successful Response",
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -241,6 +257,14 @@
         "responses": {
           "200": {
             "description": "Successful Response",
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -383,6 +407,14 @@
         "responses": {
           "200": {
             "description": "Successful Response",
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -485,6 +517,12 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
               }
             }
           },
@@ -562,6 +600,12 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
               }
             }
           },
@@ -601,6 +645,14 @@
         "responses": {
           "202": {
             "description": "Successful Response",
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -665,6 +717,14 @@
                   "$ref": "#/components/schemas/InviteIssued"
                 }
               }
+            },
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
             }
           },
           "400": {
@@ -701,6 +761,38 @@
         ],
         "parameters": [
           {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_page_token` of the previous page. Leave it out for the first page.",
+              "title": "Page Token"
+            },
+            "description": "The `next_page_token` of the previous page. Leave it out for the first page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "The most entries this page holds.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "The most entries this page holds."
+          },
+          {
             "name": "cursor",
             "in": "query",
             "required": false,
@@ -713,20 +805,12 @@
                   "type": "null"
                 }
               ],
+              "description": "Deprecated: the old name of `page_token`, accepted for one release.",
+              "deprecated": true,
               "title": "Cursor"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 200,
-              "minimum": 1,
-              "default": 50,
-              "title": "Limit"
-            }
+            },
+            "description": "Deprecated: the old name of `page_token`, accepted for one release.",
+            "deprecated": true
           }
         ],
         "responses": {
@@ -736,6 +820,21 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/InvitePage"
+                }
+              }
+            },
+            "headers": {
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            },
+            "links": {
+              "next": {
+                "operationId": "list_invites",
+                "description": "The next page: this request again, from `next_page_token`.",
+                "parameters": {
+                  "limit": "$request.query.limit",
+                  "page_token": "$response.body#/next_page_token"
                 }
               }
             }
@@ -788,6 +887,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/InviteIssued"
                 }
+              }
+            },
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
               }
             }
           },
@@ -1411,6 +1518,15 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
           },
@@ -1456,6 +1572,38 @@
             }
           },
           {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_page_token` of the previous page. Leave it out for the first page.",
+              "title": "Page Token"
+            },
+            "description": "The `next_page_token` of the previous page. Leave it out for the first page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "The most entries this page holds.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "The most entries this page holds."
+          },
+          {
             "name": "cursor",
             "in": "query",
             "required": false,
@@ -1468,20 +1616,12 @@
                   "type": "null"
                 }
               ],
+              "description": "Deprecated: the old name of `page_token`, accepted for one release.",
+              "deprecated": true,
               "title": "Cursor"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 200,
-              "minimum": 1,
-              "default": 50,
-              "title": "Limit"
-            }
+            },
+            "description": "Deprecated: the old name of `page_token`, accepted for one release.",
+            "deprecated": true
           }
         ],
         "responses": {
@@ -1491,6 +1631,22 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AccessRequestPage"
+                }
+              }
+            },
+            "headers": {
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            },
+            "links": {
+              "next": {
+                "operationId": "list_access_requests",
+                "description": "The next page: this request again, from `next_page_token`.",
+                "parameters": {
+                  "status": "$request.query.status",
+                  "limit": "$request.query.limit",
+                  "page_token": "$response.body#/next_page_token"
                 }
               }
             }
@@ -1542,6 +1698,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/AccessRequestInvited"
                 }
+              }
+            },
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
               }
             }
           },
@@ -1764,6 +1928,12 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -2081,6 +2251,9 @@
               }
             }
           },
+          "304": {
+            "description": "Preview unchanged since the client's ETag"
+          },
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
@@ -2168,6 +2341,9 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -2595,9 +2771,11 @@
               "type": "integer",
               "maximum": 200,
               "minimum": 1,
+              "description": "The most entries this page holds.",
               "default": 50,
               "title": "Limit"
-            }
+            },
+            "description": "The most entries this page holds."
           },
           {
             "name": "page_token",
@@ -2612,8 +2790,10 @@
                   "type": "null"
                 }
               ],
+              "description": "The `next_page_token` of the previous page. Leave it out for the first page.",
               "title": "Page Token"
-            }
+            },
+            "description": "The `next_page_token` of the previous page. Leave it out for the first page."
           }
         ],
         "responses": {
@@ -2623,6 +2803,22 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageEnvelope_SnapshotSummary_"
+                }
+              }
+            },
+            "headers": {
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            },
+            "links": {
+              "next": {
+                "operationId": "list_snapshots",
+                "description": "The next page: this request again, from `next_page_token`.",
+                "parameters": {
+                  "project_id": "$request.path.project_id",
+                  "limit": "$request.query.limit",
+                  "page_token": "$response.body#/next_page_token"
                 }
               }
             }
@@ -3062,7 +3258,7 @@
           "incidents"
         ],
         "summary": "List Run Incidents",
-        "description": "Newest first. Does **not** touch the ``runs`` table \u2014 see the module\ndocstring; a reset removes the run and keeps the incidents.",
+        "description": "Newest first, paged on the same keyset as a project's incidents. Does\n**not** touch the ``runs`` table \u2014 see the module docstring; a reset removes\nthe run and keeps the incidents.\n\nThe page is cut here, over the run's whole list: a run records at most an\nincident per step, so the repository keeps the one read this route shares\nwith ``/diagnostics``.",
         "operationId": "list_run_incidents",
         "security": [
           {
@@ -3076,8 +3272,41 @@
             "required": true,
             "schema": {
               "type": "string",
+              "format": "uuid",
               "title": "Run Id"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "The most entries this page holds.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "The most entries this page holds."
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_page_token` of the previous page. Leave it out for the first page.",
+              "title": "Page Token"
+            },
+            "description": "The `next_page_token` of the previous page. Leave it out for the first page."
           }
         ],
         "responses": {
@@ -3087,6 +3316,22 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageEnvelope_IncidentResponse_"
+                }
+              }
+            },
+            "headers": {
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            },
+            "links": {
+              "next": {
+                "operationId": "list_run_incidents",
+                "description": "The next page: this request again, from `next_page_token`.",
+                "parameters": {
+                  "run_id": "$request.path.run_id",
+                  "limit": "$request.query.limit",
+                  "page_token": "$response.body#/next_page_token"
                 }
               }
             }
@@ -3129,6 +3374,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "format": "uuid",
               "title": "Run Id"
             }
           }
@@ -3194,9 +3440,11 @@
               "type": "integer",
               "maximum": 200,
               "minimum": 1,
+              "description": "The most entries this page holds.",
               "default": 50,
               "title": "Limit"
-            }
+            },
+            "description": "The most entries this page holds."
           },
           {
             "name": "page_token",
@@ -3211,8 +3459,10 @@
                   "type": "null"
                 }
               ],
+              "description": "The `next_page_token` of the previous page. Leave it out for the first page.",
               "title": "Page Token"
-            }
+            },
+            "description": "The `next_page_token` of the previous page. Leave it out for the first page."
           }
         ],
         "responses": {
@@ -3222,6 +3472,22 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageEnvelope_IncidentResponse_"
+                }
+              }
+            },
+            "headers": {
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            },
+            "links": {
+              "next": {
+                "operationId": "list_project_incidents",
+                "description": "The next page: this request again, from `next_page_token`.",
+                "parameters": {
+                  "project_id": "$request.path.project_id",
+                  "limit": "$request.query.limit",
+                  "page_token": "$response.body#/next_page_token"
                 }
               }
             }
@@ -3861,6 +4127,14 @@
                   "$ref": "#/components/schemas/QuickCheck"
                 }
               }
+            },
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
             }
           },
           "400": {
@@ -3934,6 +4208,14 @@
                   "$ref": "#/components/schemas/GtfsDatasets"
                 }
               }
+            },
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
             }
           },
           "400": {
@@ -3990,6 +4272,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/GtfsDays"
                 }
+              }
+            },
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
               }
             }
           },
@@ -4063,6 +4353,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/GtfsDownloadStarted"
                 }
+              }
+            },
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
               }
             }
           },
@@ -4523,7 +4821,7 @@
           "indicator-results"
         ],
         "summary": "Get Indicator Result Values",
-        "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.\n\n``format=summary`` returns a bounded 101-quantile distribution for a metric\nalready carried by vector tiles. ``minimum`` applies the same inclusive\ndisplay floor before summarising; it is rejected for the other formats.",
+        "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.\n\n``format=summary`` returns a bounded 101-quantile distribution for a metric\nalready carried by vector tiles. ``minimum`` applies the same inclusive\ndisplay floor before summarising; it is rejected for the other formats.\n\n``format=json`` pages like every list (``limit``, ``page_token``, ``Link``),\nin feature-id order. The page is cut after the reporting-scope filter, so\nthe whole set is read for each page; what the cap bounds is the answer.\n``limit`` and ``page_token`` are rejected for ``format=summary``, which has\none bounded answer.",
         "operationId": "get_indicator_result_values",
         "security": [
           {
@@ -4590,6 +4888,38 @@
               ],
               "title": "Minimum"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50000,
+              "minimum": 1,
+              "description": "The most values this page holds (`format=json` only).",
+              "default": 50000,
+              "title": "Limit"
+            },
+            "description": "The most values this page holds (`format=json` only)."
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_page_token` of the previous page. Leave it out for the first page.",
+              "title": "Page Token"
+            },
+            "description": "The `next_page_token` of the previous page. Leave it out for the first page."
           }
         ],
         "responses": {
@@ -4607,6 +4937,26 @@
                     }
                   ],
                   "title": "Response Get Indicator Result Values"
+                }
+              }
+            },
+            "headers": {
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            },
+            "links": {
+              "next": {
+                "operationId": "get_indicator_result_values",
+                "description": "The next page: this request again, from `next_page_token`.",
+                "parameters": {
+                  "project_id": "$request.path.project_id",
+                  "result_set_id": "$request.path.result_set_id",
+                  "include_nulls": "$request.query.include_nulls",
+                  "format": "$request.query.format",
+                  "minimum": "$request.query.minimum",
+                  "limit": "$request.query.limit",
+                  "page_token": "$response.body#/next_page_token"
                 }
               }
             }
@@ -5005,6 +5355,7 @@
           "layers"
         ],
         "summary": "Get Layer Geojson",
+        "description": "One layer's current features, for drawing: at most ``limit``, and only\nthose that intersect ``bbox`` when one is given. A feed, not a paged list:\npast ``limit`` it says ``truncated``, and a smaller box or the ``/export``\ndownload is the way to the rest.",
         "operationId": "get_layer_geojson",
         "security": [
           {
@@ -5053,17 +5404,14 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ],
+              "type": "integer",
+              "maximum": 50000,
+              "minimum": 1,
+              "description": "The most features drawn; past it the collection says `truncated`.",
+              "default": 50000,
               "title": "Limit"
-            }
+            },
+            "description": "The most features drawn; past it the collection says `truncated`."
           },
           {
             "name": "v",
@@ -5081,6 +5429,28 @@
               ],
               "title": "V"
             }
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?,[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?,[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?,[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only features that intersect this box: `minx,miny,maxx,maxy` in CRS84 (longitude, latitude), as OGC API \u2014 Features writes it. A box that crosses the antimeridian is refused.",
+              "examples": [
+                "-15.47,28.05,-15.37,28.17"
+              ],
+              "title": "Bbox"
+            },
+            "description": "Only features that intersect this box: `minx,miny,maxx,maxy` in CRS84 (longitude, latitude), as OGC API \u2014 Features writes it. A box that crosses the antimeridian is refused."
           }
         ],
         "responses": {
@@ -5265,6 +5635,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "Unchanged since the client's ETag"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -5564,6 +5937,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "Unchanged since the client's ETag"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -6048,6 +6424,17 @@
             "type": "array",
             "title": "Items"
           },
+          "next_page_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Page Token"
+          },
           "next_cursor": {
             "anyOf": [
               {
@@ -6057,7 +6444,8 @@
                 "type": "null"
               }
             ],
-            "title": "Next Cursor"
+            "title": "Next Cursor",
+            "deprecated": true
           }
         },
         "additionalProperties": false,
@@ -8688,6 +9076,17 @@
             },
             "type": "object",
             "title": "Values"
+          },
+          "next_page_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Page Token"
           }
         },
         "additionalProperties": false,
@@ -8948,6 +9347,17 @@
             "type": "array",
             "title": "Items"
           },
+          "next_page_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Page Token"
+          },
           "next_cursor": {
             "anyOf": [
               {
@@ -8957,7 +9367,8 @@
                 "type": "null"
               }
             ],
-            "title": "Next Cursor"
+            "title": "Next Cursor",
+            "deprecated": true
           }
         },
         "additionalProperties": false,
@@ -13129,6 +13540,26 @@
         "name": "ghsci_session"
       }
     },
+    "headers": {
+      "RateLimitPolicy": {
+        "description": "The quotas this response is subject to, each as `\"<policy>\";q=<requests>;w=<seconds>`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "RateLimit": {
+        "description": "What is left of each quota, as `\"<policy>\";r=<requests>;t=<seconds>`: `r` requests for the next `t` seconds.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Link": {
+        "description": "RFC 8288: `<\u2026>; rel=\"next\"` names the next page, this request with its `page_token`. Absent on the last page.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
     "responses": {
       "Problem": {
         "description": "Any other error, as an RFC 9457 problem; the code says which.",
@@ -13342,6 +13773,12 @@
             "schema": {
               "type": "integer"
             }
+          },
+          "RateLimit-Policy": {
+            "$ref": "#/components/headers/RateLimitPolicy"
+          },
+          "RateLimit": {
+            "$ref": "#/components/headers/RateLimit"
           }
         }
       },

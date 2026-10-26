@@ -906,3 +906,37 @@ def test_a_layer_downloads_whole_as_geojson(tmp_path: Path) -> None:
         assert (
             client.get(f"/api/v1/projects/{pid}/layers/nope/export").status_code == 404
         )
+
+
+@pytest.mark.integration
+def test_the_layer_feed_takes_an_ogc_bbox(tmp_path: Path) -> None:
+    """``bbox`` in OGC API Features syntax: ``minx,miny,maxx,maxy`` in CRS84
+    (longitude, latitude), keeping the features that intersect the box."""
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(create_app(backend), tmp_path)
+        pid = ProjectId(uuid4())
+        backend.project_config.save_intent(pid, _config())
+        _seed_features(backend, pid)
+        client = TestClient(app)
+        url = f"/api/v1/projects/{pid}/layers/grid_cell/geojson"
+
+        inside = client.get(url, params={"bbox": "0.2,0.2,0.4,0.4"})
+        outside = client.get(url, params={"bbox": "5,5,6.5,6.5"})
+
+        assert inside.status_code == 200, inside.text
+        assert inside.json()["count"] == 2
+        assert outside.json()["count"] == 0
+        assert inside.headers["etag"] != outside.headers["etag"]
+        for bad in (
+            "1,2,3",
+            "1,0,0,1",
+            "0,1,1,0",
+            "0,0,1,91",
+            "a,b,c,d",
+            "0,0,1,1,2,2",
+        ):
+            refused = client.get(url, params={"bbox": bad})
+            assert refused.status_code == 400, bad
+            assert refused.json()["code"] == "request_validation_failed", bad
+        too_many = client.get(url, params={"limit": 50_001})
+        assert too_many.status_code == 400

@@ -15,6 +15,7 @@ from ghsci.settings import ProjectConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.paging import walk_pages
 
 
 def _payload(year: int = 2024, codename: str = "test") -> dict:
@@ -173,3 +174,25 @@ def test_get_snapshot_cross_project_isolation(client: TestClient, backend: Any) 
     response = client.get(f"/api/v1/projects/{pid_b}/snapshots/{snapshot_a}")
     assert response.status_code == 404
     assert response.json()["code"] == "not_found"
+
+
+@pytest.mark.e2e
+def test_the_link_header_walks_the_same_pages(client: TestClient, backend: Any) -> None:
+    pid = str(uuid4())
+    seeded = _seed(backend, pid, *range(2018, 2023))  # 5 snapshots
+
+    pages = walk_pages(client, f"/api/v1/projects/{pid}/snapshots", {"limit": 2})
+
+    assert [len(page) for page in pages] == [2, 2, 1]
+    assert [item["id"] for page in pages for item in page] == list(reversed(seeded))
+
+
+@pytest.mark.e2e
+def test_a_page_larger_than_the_ceiling_is_refused(
+    client: TestClient, backend: Any
+) -> None:
+    pid = str(uuid4())
+    _seed(backend, pid, 2024)
+    response = client.get(f"/api/v1/projects/{pid}/snapshots", params={"limit": 201})
+    assert response.status_code == 400
+    assert response.json()["code"] == "request_validation_failed"

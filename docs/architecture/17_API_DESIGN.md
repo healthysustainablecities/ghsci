@@ -22,12 +22,12 @@ GHSCI's frontend, generated TypeScript SDK, Python notebooks, external dashboard
 | Identifiers | **UUIDv7** for newly-issued primary keys (time-sortable, B-tree friendly). UUIDv4 still accepted for backward compatibility with externally-issued IDs. UUIDs serialised as strings (the canonical 36-char hex form). |
 | Date / time | **RFC 3339** (the IETF profile of ISO 8601). UTC always (`2026-05-02T14:30:00Z`). No timezone offsets, no naive datetimes. There is no project timezone; the browser renders in the viewer's. |
 | Error contract | **RFC 9457 Problem Details for HTTP APIs** (`application/problem+json`). |
-| Pagination | Cursor-based, opaque tokens. RFC 8288 Link headers also emitted as a courtesy. |
+| Pagination | Cursor-based, opaque tokens: `limit` (capped) and `page_token` in, `next_page_token` and an RFC 8288 `Link: <…>; rel="next"` out, on every paged list. |
 | Filtering / sorting | Closed set per endpoint; flat-equals + range filters; `order=` supports compound ordering. |
-| Idempotency for client writes | **`Idempotency-Key` request header** per IETF `draft-ietf-httpapi-idempotency-key-header` (Stripe-style). 24-hour cache window. |
-| HTTP caching | **`ETag` + `Last-Modified` + conditional requests** (`If-None-Match`, `If-Modified-Since`) on every cacheable GET. `Cache-Control` per endpoint class. |
+| Idempotency for client writes | **`Idempotency-Key` request header** per IETF `draft-ietf-httpapi-idempotency-key-header` (Stripe-style). A key reused for a different request is a 422. |
+| HTTP caching | **`ETag` + conditional requests** (`If-None-Match` as RFC 9110 defines it: `*` or a list of tags, compared weakly) on every cacheable GET. `Cache-Control` per endpoint class. HEAD on every GET route. |
 | Compression | `gzip` minimum; `br` (Brotli) supported. Negotiated via `Accept-Encoding`. |
-| Rate-limit headers | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` per IETF `draft-ietf-httpapi-ratelimit-headers`, **emitted in v1 with non-binding values** so clients learn the format; enforcement ships in v2. |
+| Rate-limit headers | `RateLimit` and `RateLimit-Policy` per IETF `draft-ietf-httpapi-ratelimit-headers-11`, on the routes that charge a quota (sign-in, invites, access requests, timetable checks and downloads). |
 | Tracing | **W3C Trace Context** (`traceparent`, `tracestate` request headers; emitted on every response). `X-Request-ID` for human-friendly correlation. |
 | Async long-running operations | **202 Accepted + `Location` header** pointing to a status resource; RFC 7240 `Prefer: respond-async` honored where ambiguous. Used by `POST /projects/{id}/workflow-runs`, and planned for report rendering. |
 | Real-time | **Server-Sent Events (SSE)** for run progress. WebSockets and WebTransport considered and rejected for v1 — SSE is HTTP/2-multiplexable, simpler, fits our one-way push pattern. |
@@ -272,14 +272,15 @@ The `code` vocabulary is closed; new codes are documented additions.
 
 ## Pagination
 
-- **Cursor-based**, opaque tokens. Never offset-based.
-- Request:
+Every paged list pages one way (`ghsci.api.pagination`):
+
+- **Request**: `limit` and `page_token`; the first page is the request without a token.
 
   ```text
-  GET /api/v1/runs?limit=50&since=2026-04-01T00:00:00Z&page_token=<opaque>
+  GET /api/v1/projects/{project_id}/incidents?limit=50&page_token=<opaque>
   ```
 
-- Response:
+- **Response**: the page, and the next page's token, `null` on the last page:
 
   ```json
   {
@@ -289,18 +290,40 @@ The `code` vocabulary is closed; new codes are documented additions.
   }
   ```
 
-- `limit` cap is per-endpoint (`/runs` defaults to 50, max 200; `/indicators` may differ).
+- **`Link`** (RFC 8288) names the next page whenever `next_page_token` does: this request again, path-absolute, with its `page_token` replaced, so `limit` and the filters carry over. It is absent on the last page, and there is no `rel="first"`: the first page is the request without a token.
+
+  ```text
+  Link: </api/v1/projects/…/incidents?limit=50&page_token=v1.eyJ…>; rel="next"
+  ```
+
+- **`limit` has a ceiling on every paged list.** A list of records takes 1 to 200 and defaults to 50 (`MAX_PAGE_SIZE`, `DEFAULT_PAGE_SIZE`). A `limit` above the ceiling is a 400 `request_validation_failed`, never quietly clamped.
 - Cursors encode the keyset position (e.g. `created_at + id`); the encoding is opaque to clients.
 - **Cursor encoding includes a version byte** (e.g. `v1.<base64-payload>`); if we rotate the encoding scheme, cursors from old versions return `400` with `code=cursor_version_unsupported` and a fresh first-page request is the recovery. Without a version byte, rotation breaks every active cursor silently — so we pay the byte up front.
 - **Malformed cursors** return `400` with `code=invalid_cursor`; clients re-issue without a `page_token`.
-- **`Link` headers** (RFC 8288) are also emitted as a courtesy:
-
-  ```text
-  Link: <https://api/v1/runs?page_token=abc&limit=50>; rel="next",
-        <https://api/v1/runs?limit=50>; rel="first"
-  ```
 
 Clients may consume either the body fields or the headers; both are authoritative.
+
+| Paged list | Order | `limit` default / maximum |
+|---|---|---|
+| `GET /api/v1/projects/{id}/snapshots` | newest first | 50 / 200 |
+| `GET /api/v1/projects/{id}/incidents` | newest first, keyset `(occurred_at, created_at, id)` | 50 / 200 |
+| `GET /api/v1/runs/{run_id}/incidents` | the same keyset | 50 / 200 |
+| `GET /api/v1/admin/invites` | newest first, keyset `(created_at, id)` | 50 / 200 |
+| `GET /api/v1/admin/access-requests` | oldest first, keyset `(created_at, id)` | 50 / 200 |
+| `GET /api/v1/projects/{id}/indicator-results/{result_set_id}/values` (`format=json`) | feature id | 50 000 / 50 000 |
+
+The values page is the layer feed's feature cap rather than 200: its entries are numbers (`values` maps `feature_id` to the value), and a result set that fitted the unpaged answer this route gave before still arrives whole. The page is cut after the reporting-scope filter, so each page reads the whole set; what the cap bounds is the answer. `format=summary` is one bounded answer and refuses `limit` and `page_token` with a 422, as it refuses `minimum` outside it.
+
+Not paged, deliberately: `GET /api/v1/admin/users`, whose console searches, sorts and exports the whole set in the browser (the route's docstring says why), and `GET /api/v1/projects`, one user's projects. The catalogues are bounded.
+
+**The contract says so structurally.** Every operation that takes `page_token` documents the `Link` header and an OpenAPI `next` link that feeds `next_page_token` into `page_token`, carrying the path and the query (`ghsci.api.openapi.document_paging`). `tests/unit/api/test_paging_contract.py` fails on a paged operation without them and on any `limit` without a `maximum`. `tests/unit/api/test_paging_conformance.py` runs Schemathesis's state machine over each paged list, with a session and more rows than a page holds: it follows the `next` links and checks every answer against the contract, that `Link` and `next_page_token` name the same page, that no page holds more than its `limit`, and that a page reached through `next` repeats nothing from the page before.
+
+**What changed on the wire, and what still works.**
+
+- The administration lists took `cursor` and answered `next_cursor`. They take `page_token` and answer `next_page_token`. For one release `cursor` is still read (`page_token` wins when both are sent) and `next_cursor` still sent, carrying the same token; the contract marks both `deprecated`, and the next release removes them.
+- `GET /api/v1/runs/{run_id}/incidents` answered every incident in one envelope whose `next_page_token` was always `null`. It pages now, 50 to a page by default.
+- `/values` (`format=json`) answered every value at once. It pages now, at the 50 000 the layer feed draws; below that a request sees no difference.
+- None of the paged lists sent `Link`.
 
 ## Filtering and sorting
 
@@ -313,6 +336,7 @@ GET /api/v1/runs?status=running&status=succeeded&order=created_at:desc,id:asc&si
 - **Filter operators in v1**: flat-equals (`status=running`, repeated for OR), range (`since=`, `until=`, `min_<field>=`, `max_<field>=`). More expressive operator syntax (`filter[status][in]=…`) is v2.
 - **`order`** is `<field>:asc|desc`, **comma-separated for compound** ordering. The first field is primary; subsequent fields break ties. All fields must be in the endpoint's orderable set.
 - **Filterable / orderable fields** are a closed set per endpoint; unknown fields return `400` with `code=unknown_filter_field`.
+- **`bbox`** where a route lists geometry, which today is `GET /api/v1/projects/{id}/layers/{type_slug}/geojson` (`ghsci.api.bbox`). OGC API — Features syntax: `bbox=minx,miny,maxx,maxy` in CRS84, longitude then latitude, keeping the features that intersect the box. A 400 refuses anything else: three or six numbers (no layer has heights), coordinates out of range, `miny > maxy`, and a box across the antimeridian (`minx > maxx`), which no study area needs and the storage envelope cannot wrap. The layer feed is for drawing, not a paged list: past its `limit` (default and maximum 50 000; it took any value before, and above the cap is a 400 now) it says `truncated: true`, and a smaller box or the `/export` download is the way to the rest.
 
 ## HTTP caching and conditional requests
 
@@ -328,6 +352,10 @@ If-None-Match: "abc123…"
   ETag: "abc123…"
   Cache-Control: …
 ```
+
+`If-None-Match` is read as RFC 9110 §13.1.2 defines it (`ghsci.api.etag.etag_matches`): `*`, or a comma-separated list of entity tags, compared **weakly**, so `W/"x"` and `"x"` match each other. A value that is not a list of entity tags matches nothing, and the full answer follows. It used to be compared with the ETag as one exact string, so a browser revalidating with a tag a proxy had weakened, or a cache sending several, got the whole body again. Every route that sends an ETag reads it this way: the JSON reads, the template catalog and its previews, the PMTiles archives and the report PDFs (the last three used to ignore it). A 304 repeats the validators of the 200 it stands for (`ETag`, `Cache-Control`, `Vary`, …).
+
+**HEAD** is answered wherever GET is (`ghsci.api.middleware.head`): the request runs as the GET, and the answer comes back with the GET's status and header fields and no content, `Content-Length` included. FastAPI's routes take only the methods they declare, so a HEAD used to find nothing but the `/api` catch-all and answer 404. Any `Allow` that lists GET lists HEAD beside it. The contract lists no HEAD operations; this paragraph is the promise, and `tests/unit/api/test_http_semantics.py` holds every GET route of the documentation app to it.
 
 Cache-Control directives per endpoint class:
 
@@ -350,15 +378,17 @@ Repository-port reads should expose an `etag` / `last_modified` property so the 
 
 ## Idempotency for client writes
 
-Per IETF `draft-ietf-httpapi-idempotency-key-header` (the Stripe pattern, now in IETF standards-track):
+Per IETF `draft-ietf-httpapi-idempotency-key-header-08` (the Stripe pattern, now in IETF standards-track):
 
 Clients retrying a non-idempotent write (`POST /workflow-runs`, `POST /cancel`, `POST /scenarios`) **must** include an `Idempotency-Key` header (UUIDv4 or v7). The server stores the header value keyed to the resulting resource for **24 hours** and returns the same response on retry, even if the original request is still in flight.
 
-**Conflict semantics:**
+**Conflict semantics** (the draft's §2.7, "Error Handling"):
 
-- Same key + same request body → server returns the cached response (idempotent retry, the happy path).
-- Same key + different request body → `409 Conflict` with `code=idempotency_key_conflict`. Clients must not reuse keys across logically distinct requests.
-- Same key, original request still in flight → server returns `409 Conflict` with `code=idempotency_key_in_flight` and `Retry-After: <seconds>` header. Client polls or waits.
+- Same key + same request body → the operation that key started, not a second one (idempotent retry, the happy path). A retry that arrives while the first request is still running receives that same operation, so no surface answers the draft's `409` for a request in flight.
+- Same key + different request body → **`422 Unprocessable Content`** with `code=idempotency_key_conflict`: the request is well-formed, and no retry of it can succeed. It was a `409` until this release, which the draft keeps for the in-flight case; a client that branched on the status rather than the `code` reads 422 now. Clients must not reuse keys across logically distinct requests.
+- A missing or malformed key where one is required → `400` with `code=invalid_idempotency_key`.
+
+The cache-expiry and response-header rules below are the target design: no surface sends `Idempotent-Replayed` or `Idempotency-Status` yet.
 
 **Generation rules:**
 
@@ -373,7 +403,6 @@ Clients retrying a non-idempotent write (`POST /workflow-runs`, `POST /cancel`, 
 **Response headers:**
 
 - **`Idempotent-Replayed: true`** is set on every cache-hit response (the body is byte-identical to the original; only the per-request headers like `X-Request-ID` and `traceparent` reflect the *new* request). Clients can use this to surface "this is a retry replay" telemetry.
-- **`Retry-After: <seconds>`** is set when the server returns `409 idempotency_key_in_flight`.
 
 This complements the *server-side* duplicate-run guard (`indicator_result_set` partial uniqueness on `(slug, fingerprint, scenario_id)`), which protects against same-snapshot replays. The two layers serve different audiences: idempotency-key protects against transport retries; the duplicate-run guard protects against logical replays.
 
@@ -389,17 +418,29 @@ Error responses (`application/problem+json`) include `trace_id` and `request_id`
 
 Server-side request logs include both IDs as structured fields. The log format aligns with the structured logging conventions in `10_INDICATOR_EXECUTION.md`.
 
-## Rate-limit headers (reserved in v1)
+## Rate-limit headers
 
-Rate limiting is **not enforced in v1** (single-tenant deployment), but the headers are emitted from day one so clients learn the format and any future enforcement is non-breaking. Per IETF `draft-ietf-httpapi-ratelimit-headers`:
+The routes that charge a quota send `RateLimit-Policy` and `RateLimit` on every answer, the 429 included, per IETF `draft-ietf-httpapi-ratelimit-headers-11` (May 2026; the field syntax has held since -08). A route names the quotas a request is subject to where it charges them, and `ghsci.api.middleware.ratelimit` writes each one's state as the response starts, so the fields count the request itself, a failed sign-in included:
 
-- **`RateLimit-Limit`** — quota size for the relevant window.
-- **`RateLimit-Remaining`** — quota remaining in the current window.
-- **`RateLimit-Reset`** — seconds until the window resets.
+```text
+RateLimit-Policy: "access-requests";q=5;w=3600
+RateLimit: "access-requests";r=4;t=3598
+```
 
-In v1 these are emitted with permissive sentinel values (`Limit: 1000000`, `Remaining: 1000000`, `Reset: 60`). Clients ignoring the headers see no behavioral difference. v2 multi-tenant deployments plug in real per-tenant token-bucket logic without an API surface change.
+`q` requests per `w` seconds; `r` of them left for the next `t` seconds, rounded up so a reset is never reported early.
 
-`429 Too Many Requests` responses (v2) include `Retry-After` per RFC 7231.
+| Policy | Routes | Counted per | Quota (default) |
+|---|---|---|---|
+| `sign-in` | `POST /api/v1/auth/login`, `POST /api/v1/auth/totp/verify` | client address | failed attempts: `login_rate_limit_source_attempts` per `login_rate_limit_window_s` (50 per 15 min), then backoff |
+| `public-auth` | invite probe and accept, both OAuth legs | client address | `public_auth_max_per_ip_per_hour` (120 an hour) |
+| `access-requests` | `POST /api/v1/auth/access-requests` | client address | `access_request_max_per_ip_per_hour` (5 an hour) |
+| `invite-mint` | create an invite, issue a new link, invite from an access request | invited address | `invite_mint_max_per_address_per_hour` (5 an hour) |
+| `gtfs-checks` | a feed's check, its earlier copies, the timetable days | user | 600 per 10 min |
+| `gtfs-downloads`, `gtfs-links` | `POST …/gtfs/downloads` (`gtfs-links` for a pasted link) | user | 30 an hour, of which 10 links |
+
+Only the caller's own share is reported. The deployment-wide quota behind each policy, `<policy>-all`, appears only once it is spent (`r=0`): until then its count is other people's traffic, which a caller cannot act on and should not see. For the same reason `sign-in` reports the client address's quota and not the account's, whose count includes other people's attempts on that account. A 429 carries `Retry-After` as well, never earlier than the `t` of the quota that refused it, and clients honour it first. The 429 of `POST /api/v1/auth/password` comes from the password-hashing concurrency gate, not from a quota, and carries only `Retry-After`.
+
+The quotas are in-process (`ghsci.auth.ratelimit`): per worker, reset by a restart, with nginx's `limit_req` as the outer layer. The contract documents both fields on each of these routes' success and on the shared 429 (`ghsci.api.openapi.rate_limited`). They replace the `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` this section used to reserve with sentinel values, which the API never sent.
 
 ## Async long-running operations
 
@@ -438,15 +479,15 @@ A consistent mapping per outcome class:
 | `404 Not Found` | Resource does not exist. |
 | `405 Method Not Allowed` | Method not supported on this URL; `Allow` header lists alternatives. |
 | `406 Not Acceptable` | Cannot produce a content type the client's `Accept` allows. |
-| `409 Conflict` | Duplicate (idempotency-key collision; duplicate-run-guard hit; concurrent-modification mismatch). |
+| `409 Conflict` | Duplicate (duplicate-run-guard hit; concurrent-modification mismatch). |
 | `410 Gone` | Resource intentionally removed (e.g. deprecated/removed indicator). |
 | `415 Unsupported Media Type` | Request body content type not supported. |
-| `422 Unprocessable Entity` | Request shape valid but semantically invalid (cycle, missing dependency, expectation suite failed). |
+| `422 Unprocessable Entity` | Request shape valid but semantically invalid (cycle, missing dependency, expectation suite failed, an `Idempotency-Key` reused for a different request). |
 | `429 Too Many Requests` | Rate limited (`rate_limited`), on sign-in, invite, access-request and timetable routes; `Retry-After` header. |
 | `500 Internal Server Error` | Unexpected server bug. Body: problem+json with `code=internal_error`; trace_id always present. |
 | `502 / 503 / 504` | Upstream failures (e.g. external source unreachable, repository connection failed). |
 
-`HEAD` is supported on every `GET` endpoint (returns headers without body; useful for cache revalidation and preflight).
+`HEAD` is supported on every `GET` endpoint: the GET's status and header fields, without the content (see "HTTP caching and conditional requests").
 
 ## CORS policy
 
@@ -464,11 +505,13 @@ surface is:
 
 ```text
 Access-Control-Allow-Origin: <the configured origin>
-Access-Control-Allow-Methods: GET, HEAD, POST, PUT, DELETE, OPTIONS
-Access-Control-Allow-Headers: Content-Type, Idempotency-Key, traceparent, tracestate, X-Request-ID, If-None-Match, If-Modified-Since, Prefer
-Access-Control-Expose-Headers: ETag, Last-Modified, Location, Link, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Deprecation, Sunset, Retry-After, Preference-Applied, X-Request-ID
+Access-Control-Allow-Methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS
+Access-Control-Allow-Headers: Content-Type, Idempotency-Key, traceparent, tracestate, X-Request-ID, If-None-Match, If-Modified-Since
+Access-Control-Expose-Headers: ETag, Last-Modified, Location, Link, RateLimit, RateLimit-Policy, Deprecation, Sunset, Retry-After, Preference-Applied, X-Request-ID, Idempotent-Replayed
 Access-Control-Max-Age: 86400
 ```
+
+`PATCH` joined the methods in this release: preferences, users and access requests are edited with it, and a split-origin console was refused all three at the preflight.
 
 The default was `*` until the frontend moved into this process. That shipped in
 every deployment which never set the variable, and let any web origin's
@@ -543,6 +586,8 @@ Endpoints that return rows from long-format canonical tables (`indicator_result`
 The lint rule: any FastAPI route function returning `list[IndicatorResultRow]`, `list[ObservationRow]`, etc. must declare `limit` and `page_token` query params; no other return shape over these tables is allowed.
 
 Catalog-style endpoints (`/indicators`, `/feature-types`, `/loaders`) do not require pagination because their cardinality is bounded (~tens to ~hundreds of rows).
+
+As shipped, `/indicator-results/{result_set_id}/values` pages (see "Pagination"). Two reads of these tables are not paged, and say so: the layer feed (`/layers/{type_slug}/geojson`) stops at its `limit` and answers `truncated: true`, and the `/export` downloads are the whole set by design, a file to take away rather than a list to read.
 
 ### SSE proxy compatibility
 
@@ -798,7 +843,7 @@ The ingest/indicator-split trigger and the per-feature result surface are routed
 | `GET` | `/api/v1/projects/{id}/city-summary` | `18_FRONTEND_ARCHITECTURE.md` (the Overview's city summary: every published region result at the analysis region, with the 25-city reference `13_REPORTS.md` draws it against) |
 | `GET` | `/api/v1/projects/{id}/city-card` | `13_REPORTS.md` (the city summary's headline figures and the study area's outline as a one-page card; `?format=png\|pdf`; 404 before any whole-city result) |
 | `DELETE` | `/api/v1/projects/{id}/indicator-results` | `10_INDICATOR_EXECUTION.md` (drop every result set for the project). **`DELETE` only — there is no `GET` on this path.** To enumerate result sets, read `GET /api/v1/projects/{id}/indicators`: each entry carries the slug's `result_set_id`. |
-| `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/values` | `10_INDICATOR_EXECUTION.md` (per-feature numeric values as JSON; `?format=summary` is the bounded 101-quantile distribution that classes the results map and draws its legend — the map's values ride its tiles) |
+| `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/values` | `10_INDICATOR_EXECUTION.md` (per-feature numeric values as JSON, paged in feature-id order, 50 000 to a page; `?format=summary` is the bounded 101-quantile distribution that classes the results map and draws its legend — the map's values ride its tiles) |
 | `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/export` | `10_INDICATOR_EXECUTION.md` (download a result_set as CSV or GeoJSON; `?format=csv\|geojson`. CSV columns `feature_id,value,methodology,methodology_sha256`; GeoJSON carries a top-level `result_set` member with the methodology identity and the software versions, so two results under one methodology label but different rules differ in the export. Both carry the data's credits: GeoJSON in a top-level `attribution` member, CSV in a `Link` header, each licence as `rel="license"` and `/attribution` as its `rel="describedby"`) |
 
 ### Map layers + tiles (**live**)
@@ -808,7 +853,7 @@ Project-scoped layer manifest, GeoJSON, and MVT tiles (`routes/layers.py`).
 | Method | Path | Owner doc |
 |---|---|---|
 | `GET` | `/api/v1/projects/{id}/layers` | `18_FRONTEND_ARCHITECTURE.md` (layer manifest + data-state/freshness) |
-| `GET` | `/api/v1/projects/{id}/layers/{type_slug}/geojson` | `18_FRONTEND_ARCHITECTURE.md` (one layer as GeoJSON; optional choropleth attribute) |
+| `GET` | `/api/v1/projects/{id}/layers/{type_slug}/geojson` | `18_FRONTEND_ARCHITECTURE.md` (one layer as GeoJSON; optional choropleth attribute; `?bbox=` and `?limit=`, at most 50 000, see "Filtering and sorting") |
 | `GET` | `/api/v1/projects/{id}/layers/{type_slug}/export` | `18_FRONTEND_ARCHITECTURE.md` (one input layer whole, as a GeoJSON attachment with the data's credits in a top-level `attribution` member; the Analysis Download tool) |
 | `GET` | `/api/v1/projects/{id}/tiles/{type_slug}/{z}/{x}/{y}.mvt` | `18_FRONTEND_ARCHITECTURE.md` (Mapbox Vector Tiles for the layer, made on request; contract below) |
 
@@ -910,7 +955,7 @@ a readiness failure would kill a healthy API in the middle of an analysis.
 | Item | v1 | v2 |
 |---|---|---|
 | Authentication | None (header passthrough); `created_by` as free-text attribution. | OAuth2 / OIDC bearer + API keys; per-project ACL at the API layer; `WWW-Authenticate` challenges. |
-| Rate limiting / quotas | Headers emitted with permissive sentinels; **no enforcement**. | Per-tenant token-bucket via middleware; `429 Too Many Requests` with `Retry-After`. |
+| Rate limiting / quotas | In-process quotas on sign-in, invites, access requests and timetable checks: `429` with `Retry-After`, and `RateLimit` / `RateLimit-Policy` on every answer of those routes. | Per-tenant token-bucket via middleware, shared across workers. |
 | Webhooks | None. | Outbound notifications on run state changes; HMAC-SHA256-signed delivery; replay-protection via timestamp + nonce; configurable subscriptions per project. |
 | GraphQL / gRPC | Considered and rejected — REST + OpenAPI generates better SDKs for our consumers (frontend TS, notebooks, scripts). | Re-evaluate only if the SDK pattern proves insufficient for a real third-party integration that needs ad-hoc field selection. |
 | Multi-language i18n in error `title` / `detail` | In the request's language where `src/ghsci/i18n/app/<tag>.json` translates the code (`invalid_credentials`, `rate_limited`, `payload_too_large` so far), with `Content-Language`; English otherwise. `code` and `context` are the contract; logs stay English. | Every code a reader sees translated. |
@@ -941,11 +986,12 @@ a readiness failure would kill a healthy API in the middle of an analysis.
 - **RFC 8288** — Web Linking (`Link` header for pagination).
 - **RFC 7240** — Prefer Header for HTTP (async semantics).
 - **RFC 3339** — Date and Time on the Internet (timestamp format).
-- **RFC 7234 / 9111** — HTTP Caching (`ETag`, `Cache-Control`).
-- **RFC 7232** — HTTP Conditional Requests (`If-None-Match`, `If-Modified-Since`).
+- **RFC 9110** — HTTP Semantics (HEAD §9.3.2, `If-None-Match` §13.1.2, `Allow` §10.2.1).
+- **RFC 9111** — HTTP Caching (`ETag`, `Cache-Control`).
+- **OGC API — Features — Part 1: Core** (OGC 17-069r4) — the `bbox` parameter.
 - **W3C Trace Context** — distributed tracing headers.
 - **OpenAPI 3.1.0** — schema source (uses JSON Schema 2020-12).
 - **JSON Schema 2020-12** — schema dialect.
-- **`draft-ietf-httpapi-idempotency-key-header`** — IETF idempotency-key spec.
-- **`draft-ietf-httpapi-ratelimit-headers`** — IETF rate-limit-headers spec.
+- **`draft-ietf-httpapi-idempotency-key-header-08`** — IETF idempotency-key spec.
+- **`draft-ietf-httpapi-ratelimit-headers-11`** — IETF rate-limit-headers spec.
 - **`draft-ietf-httpapi-deprecation-header`** — IETF deprecation-header spec (sibling to RFC 8594's Sunset).

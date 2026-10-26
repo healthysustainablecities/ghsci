@@ -54,7 +54,7 @@ beforeEach(() => {
 	mocks.items = [{ ...LIVE }];
 	mocks.get
 		.mockReset()
-		.mockImplementation(() => Promise.resolve(ok({ items: mocks.items, next_cursor: null })));
+		.mockImplementation(() => Promise.resolve(ok({ items: mocks.items, next_page_token: null })));
 	mocks.post.mockReset().mockResolvedValue(
 		ok({
 			id: 'i-1',
@@ -297,4 +297,21 @@ test('the current row is the newest attempt when none is live', async () => {
 	expect(rows).toHaveLength(1);
 	// The newest attempt expires 2026-08-06; the long-lived old one, 2027.
 	expect(rows[0].textContent).not.toContain('2027');
+});
+
+test('Load more asks for the next page by its page_token', async () => {
+	mocks.get
+		.mockReset()
+		.mockResolvedValueOnce(ok({ items: [{ ...LIVE }], next_page_token: 'v1.next' }))
+		.mockResolvedValueOnce(
+			ok({ items: [{ ...LIVE, id: 'i-2', email: 'grace@example.org' }], next_page_token: null })
+		);
+	const screen = await render(InvitationsPanel);
+	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
+
+	await screen.getByRole('button', { name: 'Load more' }).click();
+
+	await expect.element(screen.getByText('grace@example.org')).toBeInTheDocument();
+	expect(mocks.get.mock.calls[1][1].params.query).toEqual({ page_token: 'v1.next' });
+	await expect.element(screen.getByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
 });

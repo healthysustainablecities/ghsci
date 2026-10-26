@@ -20,6 +20,16 @@ A status only the handler knows about is declared on its route with
 ``components/responses``, with its description and an example, so the
 operations reference it rather than repeat it. Operation IDs are the handlers'
 names (:func:`operation_id`).
+
+Two HTTP conventions are documented here too, their header fields once under
+``components/headers``:
+
+- a route that charges a quota declares :func:`rate_limited`, which documents
+  its 429 and the ``RateLimit`` fields on its success and on the 429;
+- an operation that takes ``page_token`` is a paged list, found by that alone
+  (:func:`document_paging`): its 200 documents the ``Link`` header and an
+  OpenAPI ``next`` link that feeds ``next_page_token`` back into ``page_token``,
+  carrying the path and the query.
 """
 
 from __future__ import annotations
@@ -110,12 +120,46 @@ class Problem(BaseModel):
     )
 
 
+#: The response header fields documented once, under ``components/headers``:
+#: those of ``draft-ietf-httpapi-ratelimit-headers-11`` a rate-limited response
+#: carries (``ghsci.api.middleware.ratelimit``), and a paged list's ``Link``.
+_HEADERS: Final = {
+    "RateLimitPolicy": {
+        "description": "The quotas this response is subject to, each as "
+        '`"<policy>";q=<requests>;w=<seconds>`.',
+        "schema": {"type": "string"},
+    },
+    "RateLimit": {
+        "description": "What is left of each quota, as "
+        '`"<policy>";r=<requests>;t=<seconds>`: `r` requests for the next `t` '
+        "seconds.",
+        "schema": {"type": "string"},
+    },
+    "Link": {
+        "description": 'RFC 8288: `<…>; rel="next"` names the next page, this '
+        "request with its `page_token`. Absent on the last page.",
+        "schema": {"type": "string"},
+    },
+}
+
+
+def _header(name: str) -> dict[str, str]:
+    return {"$ref": f"#/components/headers/{name}"}
+
+
+RATE_LIMIT_HEADERS: Final = {
+    "RateLimit-Policy": _header("RateLimitPolicy"),
+    "RateLimit": _header("RateLimit"),
+}
+
+
 @dataclass(frozen=True)
 class _Status:
     name: str
     description: str
     example: dict[str, Any]
     retry_after: bool = False
+    rate_limit: bool = False
 
 
 #: The shared response of each error status, with a body this API sends for it.
@@ -226,6 +270,7 @@ _STATUSES: Final[dict[int, _Status]] = {
             "Retry after the indicated delay.",
         ),
         retry_after=True,
+        rate_limit=True,
     ),
     503: _Status(
         "ServiceUnavailable",
@@ -260,13 +305,16 @@ def _shared_response(status: _Status) -> dict[str, Any]:
             PROBLEM_MEDIA_TYPE: {"schema": _PROBLEM_SCHEMA, "example": status.example}
         },
     }
+    headers: dict[str, Any] = {}
     if status.retry_after:
-        response["headers"] = {
-            "Retry-After": {
-                "description": "Seconds to wait before retrying.",
-                "schema": {"type": "integer"},
-            }
+        headers["Retry-After"] = {
+            "description": "Seconds to wait before retrying.",
+            "schema": {"type": "integer"},
         }
+    if status.rate_limit:
+        headers |= RATE_LIMIT_HEADERS
+    if headers:
+        response["headers"] = headers
     return response
 
 
@@ -280,6 +328,13 @@ def problem_responses(*statuses: int) -> dict[int | str, dict[str, Any]]:
     return {
         status: {"description": _STATUSES[status].description} for status in statuses
     }
+
+
+def rate_limited(success: int = 200) -> dict[int | str, dict[str, Any]]:
+    """``responses=`` for a route that charges a quota: its 429, and the
+    ``RateLimit`` fields on its ``success`` response (the 429 carries them in
+    its shared response)."""
+    return {**problem_responses(429), success: {"headers": dict(RATE_LIMIT_HEADERS)}}
 
 
 def content(
@@ -410,6 +465,7 @@ def document_problems(schema: dict[str, Any], app: FastAPI) -> dict[str, Any]:
     for member in problem["properties"].values():
         member.pop("default", None)
     components["schemas"] = dict(sorted({**schemas, "Problem": problem}.items()))
+    components["headers"] = dict(_HEADERS)
     components["responses"] = {
         _DEFAULT_RESPONSE: {
             "description": "Any other error, as an RFC 9457 problem; the code "
@@ -427,13 +483,50 @@ def _referenced(schema: dict[str, Any], name: str) -> bool:
     return ref in json.dumps(schema["paths"]) or ref in json.dumps(others)
 
 
+def document_paging(schema: dict[str, Any]) -> dict[str, Any]:
+    """Document every paged list's ``Link`` header and ``next`` link.
+
+    A paged list is an operation that takes ``page_token``. Its ``next`` link
+    repeats the request, path and query (the deprecated ``cursor`` aside), with
+    ``page_token`` from the body: what a client, or Schemathesis's state
+    machine, follows to the next page.
+    """
+    for methods in schema["paths"].values():
+        for operation in methods.values():
+            parameters = operation.get("parameters", [])
+            if not any(
+                p["in"] == "query" and p["name"] == "page_token" for p in parameters
+            ):
+                continue
+            carried = {
+                p["name"]: f"$request.{p['in']}.{p['name']}"
+                for p in parameters
+                if p["in"] in ("path", "query")
+                and p["name"] != "page_token"
+                and not p.get("deprecated", False)
+            }
+            success = operation["responses"]["200"]
+            success.setdefault("headers", {})["Link"] = _header("Link")
+            success.setdefault("links", {})["next"] = {
+                "operationId": operation["operationId"],
+                "description": "The next page: this request again, from "
+                "`next_page_token`.",
+                "parameters": {
+                    **carried,
+                    "page_token": "$response.body#/next_page_token",
+                },
+            }
+    return schema
+
+
 def install_contract(app: FastAPI) -> None:
-    """Serve :func:`document_problems`' schema as the app's ``/openapi.json``."""
+    """Serve :func:`document_problems`' and :func:`document_paging`'s schema as
+    the app's ``/openapi.json``."""
     generate = app.openapi
 
     def openapi() -> dict[str, Any]:
         if not app.openapi_schema:
-            app.openapi_schema = document_problems(generate(), app)
+            app.openapi_schema = document_paging(document_problems(generate(), app))
         return app.openapi_schema
 
     app.openapi = openapi  # type: ignore[method-assign]
@@ -442,11 +535,14 @@ def install_contract(app: FastAPI) -> None:
 __all__ = [
     "MUTATING_METHODS",
     "PROBLEM_MEDIA_TYPE",
+    "RATE_LIMIT_HEADERS",
     "Problem",
     "answers",
     "content",
+    "document_paging",
     "document_problems",
     "install_contract",
     "operation_id",
     "problem_responses",
+    "rate_limited",
 ]

@@ -13,6 +13,7 @@ DuckDB reads run through the app-owned DB execution gate (off the loop, bounded)
 
 from __future__ import annotations
 
+import bisect
 import csv
 import io
 import json
@@ -31,6 +32,13 @@ from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.api.openapi import content, problem_responses
+from ghsci.api.pagination import (
+    InvalidCursorError,
+    PageToken,
+    decode_cursor,
+    encode_cursor,
+    link_next,
+)
 from ghsci.api.project_db import (
     assert_not_busy,
     open_project_backend_or_404,
@@ -44,6 +52,12 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 router = APIRouter(prefix="/api/v1/projects", tags=["indicator-results"])
 
 _CACHE_CONTROL = "private, max-age=0, must-revalidate"
+
+#: The most values one page of ``/values`` holds, and the page it answers when
+#: the request names none. The values are numbers, not records, so the page is
+#: the drawing feed's feature cap rather than the record lists' 200: a result
+#: set that fitted the unpaged answer this route gave before still arrives whole.
+MAX_VALUES_PAGE = 50_000
 
 
 def _reject_compute_intermediate(rs: Any) -> None:
@@ -178,9 +192,12 @@ class IndicatorValuesResponse(BaseModel):
     result_set_id: UUID
     indicator_slug: str
     count: int
-    """Number of features in ``values`` (after the ``include_nulls`` filter)."""
+    """Number of features in this page's ``values`` (after the ``include_nulls``
+    filter)."""
     values: dict[str, float | None]
-    """``feature_id`` (UUID string) → ``value_numeric``."""
+    """``feature_id`` (UUID string) → ``value_numeric``, in feature-id order."""
+    next_page_token: str | None = None
+    """The next page's token; null on the last page."""
 
 
 class IndicatorValueSummaryResponse(BaseModel):
@@ -211,6 +228,15 @@ async def get_indicator_result_values(
     include_nulls: Annotated[bool, Query()] = False,
     fmt: Annotated[Literal["json", "summary"], Query(alias="format")] = "json",
     minimum: Annotated[float | None, Query()] = None,
+    limit: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=MAX_VALUES_PAGE,
+            description="The most values this page holds (`format=json` only).",
+        ),
+    ] = MAX_VALUES_PAGE,
+    page_token: PageToken = None,
 ) -> Response:
     """The per-feature numeric values of one computed indicator result_set.
 
@@ -225,9 +251,22 @@ async def get_indicator_result_values(
     ``format=summary`` returns a bounded 101-quantile distribution for a metric
     already carried by vector tiles. ``minimum`` applies the same inclusive
     display floor before summarising; it is rejected for the other formats.
+
+    ``format=json`` pages like every list (``limit``, ``page_token``, ``Link``),
+    in feature-id order. The page is cut after the reporting-scope filter, so
+    the whole set is read for each page; what the cap bounds is the answer.
+    ``limit`` and ``page_token`` are rejected for ``format=summary``, which has
+    one bounded answer.
     """
     if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
+
+    if fmt == "summary" and ("limit" in request.query_params or page_token is not None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="limit and page_token are supported only for format=json",
+        )
+    after = _values_cursor(page_token) if page_token is not None else None
 
     if minimum is not None and fmt != "summary":
         raise HTTPException(
@@ -299,12 +338,21 @@ async def get_indicator_result_values(
             project_backend=project_backend,
             grain=grain,
         )
+        ordered = sorted(((str(fid), v) for fid, v in values.items()), key=_by_id)
+        if after is not None:
+            ordered = ordered[bisect.bisect_right(ordered, after, key=_by_id) :]
+        page = dict(ordered[:limit])
         return (
             IndicatorValuesResponse(
                 result_set_id=result_set_id,
                 indicator_slug=rs.indicator_slug,
-                count=len(values),
-                values={str(fid): v for fid, v in values.items()},
+                count=len(page),
+                values=page,
+                next_page_token=(
+                    encode_cursor({"after": ordered[limit - 1][0]})
+                    if len(ordered) > limit
+                    else None
+                ),
             ),
             str(rs.status),
         )
@@ -312,7 +360,7 @@ async def get_indicator_result_values(
     payload, _rs_status = await get_db_gate(request).run(
         _read, label="indicator-results:values"
     )
-    return etagged_json(
+    response = etagged_json(
         payload.model_dump(mode="json"),
         request,
         # The stored result rows are immutable, but this representation also
@@ -320,6 +368,21 @@ async def get_indicator_result_values(
         # that generation is part of the URL identity, the body must revalidate.
         cache_control=_CACHE_CONTROL,
     )
+    if isinstance(payload, IndicatorValuesResponse):
+        link_next(request, response, payload.next_page_token)
+    return response
+
+
+def _by_id(entry: tuple[str, float | None]) -> str:
+    return entry[0]
+
+
+def _values_cursor(token: str) -> str:
+    """The feature id a ``/values`` page token resumes after."""
+    after = decode_cursor(token).get("after")
+    if not isinstance(after, str):
+        raise InvalidCursorError("cursor is not a values position")
+    return after
 
 
 @router.get(
