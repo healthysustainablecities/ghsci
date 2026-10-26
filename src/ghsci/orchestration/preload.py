@@ -100,9 +100,11 @@ PRELOAD: dict[Phase, tuple[str, ...]] = {
 FOUND_RUNNING: dict[Phase, tuple[str, ...]] = {
     "data_preparation": (),
     "indicators": (
-        # First-party, imported inside functions by the reach search and the
-        # tile and snapshot builders; numba and llvmlite come with the first.
+        # First-party, imported inside functions by the reach and leg-capped
+        # searches and the tile and snapshot builders; numba and llvmlite come
+        # with the first two.
         "ghsci.indicators.builtins._reach_kernel",
+        "ghsci.indicators.builtins._leg_cap_kernel",
         "ghsci.indicators.reporting_scope",
         # _code_identity.storage_code_files: find_spec imports the parent package.
         "ghsci_server",

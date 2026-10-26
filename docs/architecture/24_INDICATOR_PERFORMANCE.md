@@ -139,6 +139,28 @@ silently return.
 - Keep geometry as WKB/Arrow until geometry operations are required, and project only required columns.
 - Preserve exact boundary predicates and prove parity when replacing a spatial algorithm.
 
+### Bounded network searches
+
+A search with a radius pays for what lies within it, not for the graph. scipy's
+`dijkstra` returns a dense row over every node per source, so a 500 m search in a
+600k-node city costs the city each time. The searches that run per source are
+therefore compiled numba kernels (`cache=True, nogil=True`) that write only what
+they settle, run on threads over 4,096-source chunks, and check for
+cancellation between chunks:
+
+| Search | Kernel | Measured against the scipy search it replaced |
+|---|---|---|
+| Neighbourhood density (`reached_cell_means`) | `_reach_kernel.reached_cell_means_chunk` | London, 33,018 sources at 1,600 m: one thread 7.9x faster than scipy on six processes |
+| `legacy_v4_16` nearest destination (`_leg_capped_distances`) | `_leg_cap_kernel.leg_capped_min_chunk` | synthetic 608,400-node graph, 4,000 seeds at 500 m: 33.7 s to 0.12 s (`tests/perf/test_leg_capped_distances_bench.py`) |
+
+Each is bit for bit the scipy search it replaced, which stays in the tests as the
+oracle. That holds because the kernel adds a path's lengths one at a time from
+the source, in float64, as scipy does, and Dijkstra's answer is then the smallest
+such sum whatever order equal nodes settle in. Both bounds are inclusive. A
+reduction over sources is either exactly rounded (`fsum_cells`) or a minimum,
+which does not depend on order, so neither chunking nor threads change a value.
+Neither kernel can take a negative length; `_leg_capped_distances` refuses one.
+
 ## Automatic qualification
 
 Performance is evaluated at two levels:
