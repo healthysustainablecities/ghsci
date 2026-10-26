@@ -116,6 +116,8 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "project_deletion_stage",
             # 0009 — live byte count of a task's download
             "task_run_downloads",
+            # 0010 — a project's sealed secrets (a timetable link's key)
+            "project_secret",
         }
         # runs/tasks are superseded by phase_runs/task_runs (ADR D4), never
         # recreated for compatibility.

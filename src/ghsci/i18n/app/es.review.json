@@ -126,6 +126,8 @@
 	"error.gtfs_busy.detail": "draft",
 	"error.gtfs_link_refused.title": "draft",
 	"error.gtfs_link_refused.detail": "draft",
+	"error.gtfs_link_key_unkept.title": "draft",
+	"error.gtfs_link_key_unkept.detail": "draft",
 	"error.gtfs_checked_on_add.title": "draft",
 	"error.gtfs_checked_on_add.detail": "draft",
 	"error.gtfs_service_day_invalid.title": "draft",

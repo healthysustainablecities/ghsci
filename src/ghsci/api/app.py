@@ -736,6 +736,18 @@ def build_app(
                 '.decode())"'
             )
 
+    # The pasted links' key ring is read before anything opens: one that cannot
+    # be read stops the start, as the TOTP ring does, rather than failing the
+    # first save of a link with a key.
+    from ghsci.auth.key_ring import KeyRing
+
+    link_ring_value = deployment.gtfs.link_secret_key_ring()
+    link_ring = (
+        KeyRing(link_ring_value, name="GHSCI_GTFS__LINK_SECRET_KEYS")
+        if link_ring_value
+        else None
+    )
+
     manager = StorageManager(deployment=deployment)
     backend = manager.open_global_backend()
     auth_store = manager.open_auth_store() if auth_settings.mode != "disabled" else None
@@ -943,6 +955,29 @@ def build_app(
             getattr(_app.state, "control_plane", None),
         )
 
+        # A link saved with its key before keys were kept apart (plan GTFS-5)
+        # loses it here, before any request: sealed in the project's store, and
+        # the project and the control plane's copy saved without it. Idempotent;
+        # fail-open, as a save and a run keep the key out of anything new anyway.
+        control = getattr(_app.state, "control_plane", None)
+        if control is not None:
+            try:
+                moved = await asyncio.to_thread(
+                    _app.state.gtfs_link_keys.move_out,
+                    backend.project_config,
+                    control.project_config,
+                )
+                if moved:
+                    logging.getLogger("ghsci.gtfs.link_keys").info(
+                        "moved the timetable link keys of %d project draft(s) "
+                        "out of their configuration",
+                        moved,
+                    )
+            except Exception:  # noqa: BLE001 - never block startup on the sweep
+                logging.getLogger("ghsci.gtfs.link_keys").exception(
+                    "moving timetable link keys out of the projects failed"
+                )
+
         try:
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(
@@ -1075,6 +1110,9 @@ def build_app(
 
     control_plane = SqliteControlPlane.for_deployment(deployment)
     app.state.control_plane = control_plane
+    from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
+
+    app.state.gtfs_link_keys = GtfsLinkKeys(link_ring, control_plane.project_secret)
     if deployment.cache.enabled:
         from ghsci.cache.maintenance import enforce_shared_cache_budget
 
@@ -1316,6 +1354,7 @@ def build_app(
                         plane_incidents=control_plane.incident,
                         on_phase_terminal=_advance,
                         isolation=control_plane.isolation,
+                        link_keys=app.state.gtfs_link_keys,
                     ),
                     "indicator_computation": indicator_thunks(
                         workflows=control_plane.workflow,

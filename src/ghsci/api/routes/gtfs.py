@@ -30,7 +30,12 @@ from shapely.geometry.base import BaseGeometry
 from ghsci._abort import bind_abort_check
 from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.auth_errors import RateLimitedProblem
-from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep
+from ghsci.api.dependencies import (
+    DbGateDep,
+    GtfsLinkKeysDep,
+    ProjectConfigRepoDep,
+    get_gtfs_link_keys,
+)
 from ghsci.api.errors import (
     GtfsBusy,
     GtfsCatalogueUnavailable,
@@ -88,6 +93,8 @@ from ghsci.loaders.taxonomies.gtfs_vocab import (
     time_window_to_hhmm,
 )
 from ghsci.settings import SourceSelection
+from ghsci.settings.deployment import GtfsSettings
+from ghsci.settings.gtfs_links import split_link, with_query
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId
@@ -162,6 +169,10 @@ class GtfsCandidates(BaseModel):
     wide: list[Candidate]
     """National and international feeds (a box far larger than the area) and
     feeds with a broken box: checked only on demand."""
+    link_keys: bool = False
+    """This server can keep the key a pasted link carries in its query string,
+    sealed apart from the project (``gtfs.link_secret_keys`` is set). Without it,
+    the page refuses a link with a query string before adding it."""
 
 
 async def _study_area(
@@ -202,6 +213,7 @@ async def gtfs_candidates(
     request: Request,
     repo: ProjectConfigRepoDep,
     gate: DbGateDep,
+    link_keys: GtfsLinkKeysDep,
     q: str | None = Query(default=None, max_length=100),
 ) -> Any:
     """Catalogue feeds for the study area, ranked; no feed is downloaded."""
@@ -213,9 +225,9 @@ async def gtfs_candidates(
     except (RuntimeError, httpx.HTTPError) as exc:
         raise GtfsCatalogueUnavailable() from exc
     feeds, wide = _gtfs_fetch.rank_candidates(rows, area, q)
-    return GtfsCandidates(area_bbox=area.bounds, feeds=feeds, wide=wide).model_dump(
-        mode="json"
-    )
+    return GtfsCandidates(
+        area_bbox=area.bounds, feeds=feeds, wide=wide, link_keys=link_keys.kept
+    ).model_dump(mode="json")
 
 
 @project_router.get(
@@ -351,6 +363,9 @@ class _Project(NamedTuple):
     """The routes the run measures, which the day pick counts too."""
     around: date
     """The anchor of the day pick (``_gtfs_days.anchor``)."""
+    link_queries: dict[str, str]
+    """The key of each pasted link that has one, by ``feed_id``: put back on its
+    URL to read it, never in ``entries`` (whose links have none)."""
 
 
 async def _project(
@@ -362,6 +377,14 @@ async def _project(
     draft: dict[str, Any] = dict(stored or {})
     area = await _area_of(draft, request)
     entries = [_entry_params(e) for e in (draft.get("sources") or {}).get("gtfs") or []]
+    link_queries = await run_in_threadpool(
+        get_gtfs_link_keys(request).queries,
+        ProjectId(project_id),
+        [e.get("fetch") or {} for e in entries],
+    )
+    # A link saved with its key before keys were kept apart (a server without a
+    # ring) is read without it here, like every other.
+    entries = [_without_link_key(e) for e in entries]
     first = entries[0] if entries else {}
     policy = resolve_methodology(
         draft.get("methodology") or ProjectConfig.model_fields["methodology"].default
@@ -412,7 +435,16 @@ async def _project(
             extended_route_types=policy.gtfs_extended_route_types,
         ),
         around=anchor(year, (area.bounds[1] + area.bounds[3]) / 2),
+        link_queries=link_queries,
     )
+
+
+def _without_link_key(entry: dict[str, Any]) -> dict[str, Any]:
+    fetch = entry.get("fetch")
+    if not isinstance(fetch, dict) or not isinstance(fetch.get("url"), str):
+        return entry
+    url, query = split_link(fetch["url"])
+    return entry if query is None else {**entry, "fetch": {**fetch, "url": url}}
 
 
 @project_router.get("/{project_id}/gtfs/days", response_model=GtfsDays)
@@ -436,7 +468,12 @@ async def gtfs_days(
         raise GtfsBusy()
     try:
         profiles = await run_in_threadpool(
-            _profiles, project.entries, request, project.around, project.routes
+            _profiles,
+            project.entries,
+            request,
+            project.around,
+            project.routes,
+            project.link_queries,
         )
     except _UNREADABLE as exc:
         raise GtfsFeedUnreadable() from exc
@@ -463,9 +500,9 @@ async def gtfs_days(
 # from the caches.
 
 _DOWNLOADS: dict[str, GtfsDownload] = {}
-_DOWNLOAD_OWNERS: dict[str, tuple[str, UUID, str]] = {}
-"""Each download's owner, project and file (the download id less the check's
-inputs)."""
+_DOWNLOAD_OWNERS: dict[str, tuple[str, UUID, str, str | None]] = {}
+"""Each download's owner, project, file (the download id less the check's
+inputs) and, for a link, the link (a digest of what it is fetched from)."""
 _DOWNLOAD_POOL: ThreadPoolExecutor | None = None
 _STOPPING = threading.Event()
 # The full check runs the loader on the feed's area cut: one at a time.
@@ -475,9 +512,9 @@ _DOWNLOADS_GLOBAL = RequestRateLimiter(max_requests=300, window_s=3600)
 _LINKS_PER_OWNER = RequestRateLimiter(max_requests=10, window_s=3600)
 # A download's whole time, and each of its reads: a server that trickles cannot
 # hold one of the two download threads for long. A national catalogue feed is up
-# to 2 GiB; a pasted link is a city's.
+# to 2 GiB; a pasted link is a city's, and has the deployment's link deadline
+# (``gtfs.link_download_deadline_s``), the one a run's download of it has too.
 _CATALOGUE_DEADLINE_S = 1800.0
-_LINK_DEADLINE_S = 600.0
 _READ_TIMEOUT_S = 60.0
 # Finished downloads kept for polling; older ones are forgotten (404, start again).
 _KEPT_DOWNLOADS = 256
@@ -491,7 +528,8 @@ class GtfsDownloadBody(BaseModel):
     dataset_id: str | None = None
     """The copy the row's check confirmed; ``None`` downloads the latest."""
     url: str | None = None
-    """A pasted link (``provider="url"``)."""
+    """A pasted link (``provider="url"``): as the project keeps it, and the
+    project's kept key is put back; or as pasted, with its key in it."""
     sha256: str | None = None
     """The copy that was added. Without it a link is always downloaded afresh, so
     nobody learns from the cache what someone else fetched; with it the cached
@@ -530,12 +568,15 @@ async def start_gtfs_download(
     """Download a catalogue feed, or a pasted link, and check it in the background;
     poll the id. Starting the same feed again returns the same id."""
     owner = request_owner_id(request) or "-"
+    # The link as the project keeps it, and its key: the one pasted with it, or
+    # the one the project keeps for it.
+    url, link_query = split_link(body.url) if body.url is not None else (None, None)
     try:
         spec = GtfsFetchSpec(
             provider=body.provider,
             feed_id=body.feed_id,
             dataset_id=body.dataset_id,
-            url=body.url,
+            url=url,
             sha256=body.sha256,
             force_refetch=body.provider == "url" and body.sha256 is None,
             timeout_s=_READ_TIMEOUT_S,
@@ -544,9 +585,19 @@ async def start_gtfs_download(
         raise (
             GtfsLinkRefused() if body.provider == "url" else GtfsFeedUnreadable()
         ) from exc
+    link: str | None = None
+    if spec.provider == "url" and spec.url is not None:
+        if link_query is None:
+            link_query = await run_in_threadpool(
+                get_gtfs_link_keys(request).query,
+                ProjectId(project_id),
+                spec.feed_id,
+                spec.url,
+            )
+        link = hashlib.sha256(with_query(spec.url, link_query).encode()).hexdigest()
     file_id = hashlib.sha256(
         f"{owner}|{project_id}|{spec.provider}|{spec.feed_id}|{spec.dataset_id}|"
-        f"{spec.url}|{spec.sha256}".encode()
+        f"{link or spec.url}|{spec.sha256}".encode()
     ).hexdigest()[:32]
     project = await _project(project_id, request, repo, gate)
     # The check depends on the project's days, hours and filters too: once they
@@ -557,22 +608,31 @@ async def start_gtfs_download(
     current = _DOWNLOADS.get(download_id)
     if current is not None and current.state != "failed":
         return {"id": download_id}
-    # A new link is downloaded every time (force_refetch), so it always counts.
-    if spec.force_refetch or not any(
-        owned[2] == file_id and _DOWNLOADS[key].state != "failed"
+    # This owner's downloads that went through: one of the same file is not
+    # counted again (a check after the days change reads it from the cache).
+    had = [
+        owned
         for key, owned in _DOWNLOAD_OWNERS.items()
-    ):
+        if owned[0] == owner and _DOWNLOADS[key].state != "failed"
+    ]
+    # A link not pinned is downloaded every time (force_refetch), so it always
+    # counts; a pinned one counts once per link, whatever pin it claims (a pin
+    # that is not the file's is refused only once the file is downloaded).
+    new_link = link is not None and (
+        spec.force_refetch or not any(owned[3] == link for owned in had)
+    )
+    if new_link or not any(owned[2] == file_id for owned in had):
         try:
             _DOWNLOADS_PER_OWNER.record(owner, datetime.now(UTC))
             _DOWNLOADS_GLOBAL.record("all", datetime.now(UTC))
-            if spec.force_refetch:
+            if new_link:
                 _LINKS_PER_OWNER.record(owner, datetime.now(UTC))
         except RateLimitedError as exc:
             raise RateLimitedProblem(exc.retry_after_s) from exc
     _forget_finished()
     _DOWNLOADS[download_id] = GtfsDownload(state="queued")
-    _DOWNLOAD_OWNERS[download_id] = (owner, project_id, file_id)
-    _download_pool().submit(_download, download_id, spec, project, request)
+    _DOWNLOAD_OWNERS[download_id] = (owner, project_id, file_id, link)
+    _download_pool().submit(_download, download_id, spec, project, request, link_query)
     return {"id": download_id}
 
 
@@ -649,8 +709,14 @@ def stop_downloads() -> None:
 
 
 def _download(
-    download_id: str, spec: GtfsFetchSpec, project: _Project, request: Request
+    download_id: str,
+    spec: GtfsFetchSpec,
+    project: _Project,
+    request: Request,
+    link_query: str | None = None,
 ) -> None:
+    """The download and its check, on a download thread. ``link_query`` is a
+    link's key, put back on its URL by the fetch alone: nothing here logs it."""
     current = _DOWNLOADS[download_id]
 
     def progress(done: int, total: int | None) -> None:
@@ -661,16 +727,18 @@ def _download(
         )
 
     deployment = getattr(request.app.state, "deployment", None)
+    gtfs = deployment.gtfs if deployment is not None else GtfsSettings()
     try:
         with bind_download_progress(progress), bind_abort_check(_STOPPING.is_set):
             path = _gtfs_fetch.fetch_feed(
                 spec,
                 _gtfs_cache_dir(request),
+                link_query=link_query,
                 cache_catalog_path=default_control_db_path(deployment)
                 if deployment is not None
                 else None,
                 cache_enabled=deployment.cache.enabled if deployment else True,
-                deadline_s=_LINK_DEADLINE_S
+                deadline_s=gtfs.link_download_deadline_s
                 if spec.provider == "url"
                 else _CATALOGUE_DEADLINE_S,
             )
@@ -723,7 +791,9 @@ def _checked(
         auto = [e for e in project.entries if not e.get("representative_date")]
         others = [
             p
-            for p in _profiles(auto, request, project.around, project.routes)
+            for p in _profiles(
+                auto, request, project.around, project.routes, project.link_queries
+            )
             if p is not None
         ]
         pick = pick_days([*others, mine], project.days, project.around)
@@ -805,12 +875,17 @@ def _entry_params(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def _profiles(
-    entries: list[dict[str, Any]], request: Request, around: date, routes: RouteFilter
+    entries: list[dict[str, Any]],
+    request: Request,
+    around: date,
+    routes: RouteFilter,
+    link_queries: dict[str, str],
 ) -> list[dict[date, int] | None]:
     """Each timetable's trips per date, four read at once (a catalogue feed or a
     link, with range requests, or a pinned one's added copy); ``None`` for one that
     cannot be read here: without a key (Transitland), not in time, not at all, or
-    with calendars too large to read with range requests. Each fails on its own."""
+    with calendars too large to read with range requests. Each fails on its own.
+    A link is read with its key (``link_queries``) put back."""
     # One deadline for the request, whatever the number of timetables.
     deadline = time.monotonic() + _DAYS_DEADLINE_S
     cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
@@ -833,7 +908,13 @@ def _profiles(
         if spec.provider == "transitland":
             return None
         url = _gtfs_fetch.download_url_for(
-            spec, api_key=None, cache_dir=_gtfs_cache_dir(request), transport=None
+            spec,
+            api_key=None,
+            cache_dir=_gtfs_cache_dir(request),
+            transport=None,
+            link_query=link_queries.get(spec.feed_id)
+            if spec.provider == "url"
+            else None,
         )
         key = hashlib.sha256(f"days|{url}|{around}|{routes.key()}".encode()).hexdigest()
         cached = cache.get(key)

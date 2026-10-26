@@ -145,6 +145,8 @@ def _resolve_worker_apply_args(
         ),
         cache_enabled=deployment.cache.enabled,
         transitland_api_key=deployment.gtfs.transitland_key(),
+        gtfs_link_queries=job.gtfs_link_queries,
+        gtfs_link_deadline_s=deployment.gtfs.link_download_deadline_s,
         network_builder_backend=backend,
     )
 

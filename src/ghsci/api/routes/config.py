@@ -17,8 +17,10 @@ from fastapi import APIRouter, Request, status
 from fastapi.responses import Response
 
 from ghsci.api.body import JsonParseError, parse_project_config
+from ghsci.api.dependencies import get_gtfs_link_keys
 from ghsci.api.etag import etagged_json
 from ghsci.api.vocabulary import LocaleDep, localized_schema
+from ghsci.settings.gtfs_links import without_link_keys
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.serialization import (
     project_config_to_annotated_yaml,
@@ -106,7 +108,12 @@ async def annotate_config(request: Request) -> Response:
     """Render a (possibly partial) config to readable, commented YAML — the
     "edit / download config as YAML" surface. Stateless and permissive (no
     completeness validation; the draft is partial). Comments come from the single
-    ``CONFIG_YAML_COMMENTS`` catalog, with a blank line before each section."""
+    ``CONFIG_YAML_COMMENTS`` catalog, with a blank line before each section.
+
+    A pasted link is rendered without its query string (its key) when the server
+    keeps link keys apart: the page may still hold the link as pasted, and its
+    key is the project's, kept by the save. Without a ring, a link saved with its
+    key before is the one copy of it, so the YAML edited here keeps it."""
 
     body = await request.body()
     try:
@@ -115,6 +122,8 @@ async def annotate_config(request: Request) -> Response:
         raise JsonParseError(str(exc)) from exc
     if not isinstance(data, dict):
         raise JsonParseError("config body must be a JSON object")
+    if get_gtfs_link_keys(request).kept:
+        data = without_link_keys(data)[0]
     return Response(
         content=project_config_to_annotated_yaml(data),
         media_type="application/yaml",

@@ -126,6 +126,8 @@
 	"error.gtfs_busy.detail": "Vuelve a intentarlo en un momento.",
 	"error.gtfs_link_refused.title": "No se puede usar este enlace",
 	"error.gtfs_link_refused.detail": "Da un enlace https a un .zip GTFS en internet público, sin nombre ni contraseña.",
+	"error.gtfs_link_key_unkept.title": "Este servidor no puede guardar la clave de este enlace",
+	"error.gtfs_link_key_unkept.detail": "Lo que va tras el ? puede ser una clave, y este servidor no tiene cómo guardarla a salvo. Usa un enlace sin ella, o pide a quien lo administra que defina GHSCI_GTFS__LINK_SECRET_KEYS.",
 	"error.gtfs_checked_on_add.title": "Este horario se comprueba al añadirlo",
 	"error.gtfs_checked_on_add.detail": "Su servidor envía el archivo entero, así que se comprueba una vez descargado.",
 	"error.gtfs_service_day_invalid.title": "No se pueden usar estos días u horas",

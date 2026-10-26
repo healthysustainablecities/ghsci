@@ -1017,6 +1017,12 @@ export interface paths {
          *     create path must NOT 404 an absent project. Ownership is enforced in-body
          *     instead — an existing project owned by someone else is 404 (fail-closed),
          *     and a create stamps the authenticated owner on INSERT.
+         *
+         *     Not quite verbatim: a pasted timetable link is stored without its query
+         *     string, which may hold its key. The query is sealed in the project's store
+         *     first (``GtfsLinkKeys.keep``), and the keys of links the draft no longer
+         *     has are dropped once it is saved. Without a ring to seal it with, a new
+         *     link with a query string is refused (``gtfs_link_key_unkept``).
          */
         put: operations["save_draft_api_v1_projects__project_id__draft_put"];
         post?: never;
@@ -1563,6 +1569,11 @@ export interface paths {
          *     "edit / download config as YAML" surface. Stateless and permissive (no
          *     completeness validation; the draft is partial). Comments come from the single
          *     ``CONFIG_YAML_COMMENTS`` catalog, with a blank line before each section.
+         *
+         *     A pasted link is rendered without its query string (its key) when the server
+         *     keeps link keys apart: the page may still hold the link as pasted, and its
+         *     key is the project's, kept by the save. Without a ring, a link saved with its
+         *     key before is the one copy of it, so the YAML edited here keeps it.
          */
         post: operations["annotate_config_api_v1_config_annotate_post"];
         delete?: never;
@@ -3025,6 +3036,11 @@ export interface components {
             feeds: components["schemas"]["Candidate"][];
             /** Wide */
             wide: components["schemas"]["Candidate"][];
+            /**
+             * Link Keys
+             * @default false
+             */
+            link_keys: boolean;
         };
         /** GtfsDatasets */
         GtfsDatasets: {

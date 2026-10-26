@@ -64,7 +64,9 @@
 	} = $props();
 
 	let link = $state('');
-	let linkRefused = $state(false);
+	/** Why the link in the box was not added: one the server never fetches, or
+	 *  one with a key (a query string) this server cannot keep. */
+	let linkProblem = $state<'refused' | 'key' | null>(null);
 
 	let search = $state('');
 	let q = $state('');
@@ -165,6 +167,17 @@
 	const points = $derived(
 		(shown ? checkOf.get(shown)?.data?.stops : null) as GeoJSON.FeatureCollection | null | undefined
 	);
+
+	// The server keeps a link's key sealed apart from the project; one without a
+	// ring to seal it refuses a link that has one, so the page says so first.
+	function keyUnkept(url: string): boolean {
+		if (list.data?.link_keys !== false) return false;
+		try {
+			return new URL(url).search.length > 1;
+		} catch {
+			return false;
+		}
+	}
 
 	const preview = regionPreviewQuery(() =>
 		regionPreviewable(region) ? (region as RegionInput) : null
@@ -354,9 +367,10 @@
 					class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5"
 					onsubmit={(event) => {
 						event.preventDefault();
-						if (!link.trim()) return;
-						linkRefused = !onlink(link.trim());
-						if (!linkRefused) link = '';
+						const pasted = link.trim();
+						if (!pasted) return;
+						linkProblem = keyUnkept(pasted) ? 'key' : onlink(pasted) ? null : 'refused';
+						if (!linkProblem) link = '';
 					}}
 				>
 					<label for="gtfs-link" class="text-muted-foreground text-xs">{m.gtfs_link_label()}</label>
@@ -366,16 +380,16 @@
 							type="url"
 							inputmode="url"
 							placeholder={m.gtfs_link_placeholder()}
-							aria-invalid={linkRefused || undefined}
-							aria-describedby={linkRefused ? 'gtfs-link-refused' : undefined}
+							aria-invalid={linkProblem ? true : undefined}
+							aria-describedby={linkProblem ? 'gtfs-link-refused' : undefined}
 							bind:value={link}
-							oninput={() => (linkRefused = false)}
+							oninput={() => (linkProblem = null)}
 						/>
 						<Button type="submit" size="sm" disabled={!link.trim()}>{m.gtfs_link_check()}</Button>
 					</div>
-					{#if linkRefused}
+					{#if linkProblem}
 						<p id="gtfs-link-refused" class="text-destructive text-xs" role="alert">
-							{m.gtfs_link_refused()}
+							{linkProblem === 'key' ? m.gtfs_link_key_unkept() : m.gtfs_link_refused()}
 						</p>
 					{/if}
 				</form>

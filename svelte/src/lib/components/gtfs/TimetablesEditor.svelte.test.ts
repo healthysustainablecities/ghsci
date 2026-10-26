@@ -116,6 +116,7 @@ type Answer = { data?: unknown; error?: unknown; response?: { status: number } }
 let checks: Record<string, () => Promise<Answer>>;
 let download: () => Promise<Answer>;
 let datasets: { available: boolean; datasets: unknown[] };
+let candidates: Record<string, unknown>;
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] });
@@ -127,11 +128,12 @@ beforeEach(() => {
 	checks = {};
 	download = async () => ({ data: ready('mdb-2666') });
 	datasets = { available: false, datasets: [] };
+	candidates = CANDIDATES;
 	get.mockImplementation(
 		async (path: string, options: { params: { path: Record<string, string> } }) => {
 			if (path.endsWith('/uploads/profiles'))
 				return { data: { gtfs_zip: { accept: '.zip', max_size_bytes: 2 ** 30 } } };
-			if (path.endsWith('/gtfs/candidates')) return { data: CANDIDATES };
+			if (path.endsWith('/gtfs/candidates')) return { data: candidates };
 			if (path.endsWith('/gtfs/days')) return { data: DAYS };
 			if (path.endsWith('/feeds/mobilitydatabase/{feed_id}')) {
 				const id = options.params.path.feed_id;
@@ -476,6 +478,33 @@ test("a link's query string stays out of its citation", async () => {
 	await screen.getByRole('button', { name: 'Check' }).click();
 	expect(gtfs()[0].params.fetch?.url).toBe('https://opendata.example/gtfs.zip?api_key=s3cret');
 	expect(gtfs()[0].metadata.citations).toEqual(['https://opendata.example/gtfs.zip']);
+});
+
+test('a link with a key is refused up front when the server cannot keep it', async () => {
+	candidates = { ...CANDIDATES, link_keys: false };
+	const screen = await mount();
+	const field = screen.getByLabelText('Link to a GTFS .zip');
+	await field.fill('https://opendata.example/gtfs.zip?api_key=s3cret');
+	await screen.getByRole('button', { name: 'Check' }).click();
+	await expect
+		.element(screen.getByText(/This link has a key in it .* this server cannot keep one safe/))
+		.toBeVisible();
+	await expect.element(field).toHaveAttribute('aria-invalid', 'true');
+	expect(gtfs()).toHaveLength(0);
+	// A link without one is added as before.
+	await field.fill('https://opendata.example/gtfs.zip');
+	await screen.getByRole('button', { name: 'Check' }).click();
+	expect(gtfs()).toHaveLength(1);
+});
+
+test('a link with a key is added when the server keeps it apart', async () => {
+	candidates = { ...CANDIDATES, link_keys: true };
+	const screen = await mount();
+	await screen
+		.getByLabelText('Link to a GTFS .zip')
+		.fill('https://opendata.example/gtfs.zip?api_key=s3cret');
+	await screen.getByRole('button', { name: 'Check' }).click();
+	expect(gtfs()).toHaveLength(1);
 });
 
 test('a link the server refuses says why on its card', async () => {

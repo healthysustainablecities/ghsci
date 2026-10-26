@@ -15,6 +15,7 @@ slugs. Indicator computation is a separate ``indicator_computation`` run resolve
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
@@ -116,6 +117,8 @@ def resolve_apply_args(
     cache_catalog_path: Any | None = None,
     cache_enabled: bool = True,
     transitland_api_key: str | None = None,
+    gtfs_link_queries: Mapping[str, str] | None = None,
+    gtfs_link_deadline_s: float | None = None,
     network_builder_backend: str | None = None,
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
@@ -135,6 +138,11 @@ def resolve_apply_args(
     are only consulted when ``static_config`` is ``None`` (the internal
     validation path); when a ``static_config`` is supplied its staged paths are
     used as-is.
+
+    ``gtfs_link_queries`` are the kept keys of the project's pasted links, by
+    ``feed_id`` (``GtfsLinkKeys.for_run``), and ``gtfs_link_deadline_s`` the
+    deployment's deadline of a link's download; both reach the GTFS loader only
+    when a feed is a link.
     """
     if static_config is None:
         static_config = validate_static_apply_config(
@@ -156,6 +164,8 @@ def resolve_apply_args(
         cache_catalog_path=cache_catalog_path,
         cache_enabled=cache_enabled,
         transitland_api_key=transitland_api_key,
+        gtfs_link_queries=gtfs_link_queries,
+        gtfs_link_deadline_s=gtfs_link_deadline_s,
         network_builder_backend=network_builder_backend,
     )
 
@@ -170,6 +180,8 @@ def _shape_apply_args(
     cache_catalog_path: Any | None = None,
     cache_enabled: bool = True,
     transitland_api_key: str | None,
+    gtfs_link_queries: Mapping[str, str] | None = None,
+    gtfs_link_deadline_s: float | None = None,
     network_builder_backend: str | None,
 ) -> ResolvedApplyArgs:
     """Pure: ``(config, provisioned ids, canonical params) → ResolvedApplyArgs``."""
@@ -368,6 +380,8 @@ def _shape_apply_args(
         cache_catalog_path=cache_catalog_path,
         cache_enabled=cache_enabled,
         transitland_api_key=transitland_api_key,
+        gtfs_link_queries=gtfs_link_queries,
+        gtfs_link_deadline_s=gtfs_link_deadline_s,
         network_builder_backend=network_builder_backend,
     )
 
@@ -424,6 +438,8 @@ def _shape_osm_chain(
     cache_catalog_path: Any | None = None,
     cache_enabled: bool = True,
     transitland_api_key: str | None = None,
+    gtfs_link_queries: Mapping[str, str] | None = None,
+    gtfs_link_deadline_s: float | None = None,
     network_builder_backend: str | None = None,
 ) -> None:
     """Extend ``loader_classes`` + ``params_by_role`` with the OSM-dependent
@@ -654,6 +670,20 @@ def _shape_osm_chain(
             f.get("provider") == "transitland" for f in fetch_feeds
         ):
             gtfs_params["transitland_api_key"] = transitland_api_key
+        # A link's key and the deadline of a link's download, for links alone:
+        # a project without one resolves to the params it always had.
+        links = [
+            str(f.get("feed_id")) for f in fetch_feeds if f.get("provider") == "url"
+        ]
+        if links and gtfs_link_deadline_s is not None:
+            gtfs_params["fetch_link_deadline_s"] = gtfs_link_deadline_s
+        link_queries = {
+            feed_id: query
+            for feed_id in links
+            if (query := (gtfs_link_queries or {}).get(feed_id))
+        }
+        if link_queries:
+            gtfs_params["link_queries"] = link_queries
     # Apply-window knobs from the FIRST entry; entries 2..N must agree.
     for optional_key in _GTFS_APPLY_WINDOW_KNOBS:
         first_value = first.get(optional_key)

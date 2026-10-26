@@ -567,6 +567,20 @@ class GtfsLinkRefused(ProblemError):
     )
 
 
+class GtfsLinkKeyUnkept(ProblemError):
+    """A pasted link with a query string (its key), and no ring on this server
+    to keep it sealed apart from the project (``gtfs.link_secret_keys``)."""
+
+    http_status = 422
+    problem_code = "gtfs_link_key_unkept"
+    problem_title = "This server cannot keep the key in this link"
+    problem_detail = (
+        "The part after the ? may hold a key, and this server has no way to keep "
+        "one safe. Use a link without one, or ask the administrator to set "
+        "GHSCI_GTFS__LINK_SECRET_KEYS."
+    )
+
+
 class GtfsBusy(ProblemError):
     """Every check slot is taken; the caller retries shortly."""
 

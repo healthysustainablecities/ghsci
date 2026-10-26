@@ -134,6 +134,22 @@ class GtfsLoaderParams(BaseModel):
     ``DeploymentConfig.gtfs.transitland_api_key`` (the single config source).
     Required only to fetch Transitland feeds (Mobility Database needs none)."""
 
+    link_queries: dict[str, str] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """The kept query string (its key) of each pasted link that has one, by
+    ``feed_id`` — injected by the resolver from the project's sealed store
+    (``ghsci.launch.gtfs_link_keys``), never from the config, whose links have
+    none. A credential like ``transitland_api_key``: out of the reuse key and the
+    stored run (``_SECRET_PARAMS``)."""
+
+    fetch_link_deadline_s: float | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """How long a pasted link's download may take in all — injected by the
+    resolver from ``DeploymentConfig.gtfs.link_download_deadline_s`` when a feed
+    is a link. How the file is read, not which (``_EXECUTION_ONLY_PARAMS``)."""
+
     fetch_cache_dir: str | None = None
     """Cross-project cache root for fetched feeds — injected by the
     resolver from ``DeploymentConfig.cache.dir_for("gtfs")``. Required
@@ -777,6 +793,10 @@ class GtfsLoader:
         # Injected by the resolver from DeploymentConfig.gtfs.transitland_api_key
         # (the single config source — no os.environ reach-in here).
         api_key = params.get("transitland_api_key")
+        # A link's kept key and the deadline of a link's download: injected by the
+        # resolver for links only, so a catalogue feed is fetched as before.
+        link_queries = params.get("link_queries") or {}
+        link_deadline_s = params.get("fetch_link_deadline_s")
         catalog_path = params.get("fetch_cache_catalog_path")
         downloaded: list[str] = []
         feed_dates = dict(params.get("feed_dates") or {})
@@ -795,16 +815,19 @@ class GtfsLoader:
                 )
             if force_refresh:
                 spec = spec.model_copy(update={"force_refetch": True})
+            linked = spec.provider == "url"
             downloaded.append(
                 str(
                     fetch_feed(
                         spec,
                         Path(cache_dir),
                         api_key=api_key,
+                        link_query=link_queries.get(spec.feed_id) if linked else None,
                         cache_catalog_path=(
                             Path(catalog_path) if catalog_path else None
                         ),
                         cache_enabled=bool(params.get("fetch_cache_enabled", True)),
+                        deadline_s=link_deadline_s if linked else None,
                     )
                 )
             )

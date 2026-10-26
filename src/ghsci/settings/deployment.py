@@ -750,6 +750,20 @@ class GtfsSettings(BaseModel):
     offers a feed's earlier copies, for a study of an earlier year; without it
     everything else works the same. Used by the API process only: masked in every
     dump, the worker transport included."""
+    link_secret_keys: SecretStr | None = None
+    """The key ring that seals the key a pasted timetable link carries in its
+    query string (``GHSCI_GTFS__LINK_SECRET_KEYS``): ``version:urlsafe-b64,...``
+    of 32-byte keys, the first one sealing, in the TOTP ring's format. The
+    project keeps the link without its query; the query is sealed in the
+    project's store, bound to the project and the link. Without a ring, a link
+    with a query string is refused when it is added. A ring of its own, not the
+    TOTP one, so rotating either leaves the other's secrets alone. Used by the
+    API process only: masked in every dump, the worker transport included."""
+    link_download_deadline_s: float = Field(default=600.0, gt=0)
+    """How long a pasted link's download may take in all, in a run and on the
+    settings page, however steadily its server sends
+    (``GHSCI_GTFS__LINK_DOWNLOAD_DEADLINE_S``); each read has a timeout of its
+    own besides. A pasted link is a city's feed, not a national catalogue one."""
 
     def transitland_key(self) -> str | None:
         """The key's value, for the one request that sends it."""
@@ -760,6 +774,11 @@ class GtfsSettings(BaseModel):
         """The refresh token's value, for the API client that exchanges it."""
         token = self.mobilitydatabase_refresh_token
         return token.get_secret_value() if token is not None else None
+
+    def link_secret_key_ring(self) -> str | None:
+        """The link key ring's value, for the API process's ``KeyRing``."""
+        ring = self.link_secret_keys
+        return ring.get_secret_value() if ring is not None else None
 
 
 class AuthSettings(BaseModel):

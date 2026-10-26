@@ -72,13 +72,16 @@ _EXECUTION_ONLY_PARAMS = frozenset(
         "fetch_cache_catalog_path",
         "fetch_cache_enabled",
         "fetch_country_alpha2",
+        "fetch_link_deadline_s",
     }
 )
 
 
 # Credentials a loader needs at run time and nobody may read back: never hashed
-# into the reuse key and never stored in ``ingestion_run.parameters_json``.
-_SECRET_PARAMS = frozenset({"transitland_api_key"})
+# into the reuse key and never stored in ``ingestion_run.parameters_json``. A
+# pasted link's key is one (``link_queries``): its link, kept without it, is in
+# the key as before.
+_SECRET_PARAMS = frozenset({"transitland_api_key", "link_queries"})
 
 
 def ingestion_idempotency_key(

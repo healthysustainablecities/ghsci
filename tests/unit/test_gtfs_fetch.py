@@ -588,3 +588,86 @@ def test_a_project_config_cannot_steer_the_shared_download(tmp_path: Path) -> No
         (False, GtfsFetchSpec.model_fields["timeout_s"].default),
         (True, GtfsFetchSpec.model_fields["timeout_s"].default),
     ]
+
+
+# --- A link's key (plan GTFS-5) ---------------------------------------------------
+
+
+def test_a_link_key_is_put_back_only_on_the_request_that_fetches_the_file(
+    tmp_path: Path,
+) -> None:
+    """The project keeps the link without its query; the fetch puts it back. The
+    cache's own records name the link without it."""
+    seen: list[httpx.Request] = []
+    spec = GtfsFetchSpec(
+        provider="url", feed_id="link-1", url="https://feeds.example/city/gtfs.zip"
+    )
+    path = fetch_feed(
+        spec,
+        tmp_path / "cache",
+        link_query="api_key=s3cr3t",
+        transport=_feed_transport(seen),
+        cache_catalog_path=tmp_path / "catalog.sqlite",
+    )
+    assert path.read_bytes() == _BODY
+    assert [_url(r) for r in seen] == [
+        "https://feeds.example/city/gtfs.zip?api_key=s3cr3t"
+    ]
+    assert spec.url == "https://feeds.example/city/gtfs.zip"
+    # Every file the fetch left, the catalog and its write-ahead log included.
+    written = b""
+    for stored in tmp_path.rglob("*"):
+        assert "s3cr3t" not in str(stored)
+        if stored.is_file():
+            written += stored.read_bytes()
+    assert b"s3cr3t" not in written
+    assert b"https://feeds.example/city/gtfs.zip" in written  # the manifest's
+
+
+def test_a_link_without_a_key_is_fetched_exactly_as_before(tmp_path: Path) -> None:
+    spec = GtfsFetchSpec(
+        provider="url", feed_id="link-1", url="https://f.example/g.zip"
+    )
+    assert (
+        _gtfs_fetch.download_url_for(spec, api_key=None, cache_dir=None, transport=None)
+        == _gtfs_fetch.download_url_for(
+            spec, api_key=None, cache_dir=None, transport=None, link_query=None
+        )
+        == "https://f.example/g.zip"
+    )
+
+
+def test_a_run_puts_each_link_key_back_and_holds_links_to_a_deadline(
+    tmp_path: Path,
+) -> None:
+    """The run's link downloads stop at the deployment's deadline in all, not only
+    after a read goes quiet; a catalogue feed's download is as it was."""
+    from ghsci.loaders.builtins import _gtfs_fetch as fetch_module
+    from ghsci.loaders.builtins.gtfs import GtfsLoader
+
+    seen: list[tuple[str, object, object]] = []
+
+    def fetch(spec: GtfsFetchSpec, *_: object, **kwargs: object) -> Path:
+        seen.append((spec.feed_id, kwargs.get("link_query"), kwargs.get("deadline_s")))
+        return tmp_path / f"{spec.feed_id}.zip"
+
+    params = {
+        "feature_type_id": "ft",
+        "fetch_feeds": [
+            {
+                "provider": "url",
+                "feed_id": "link-1",
+                "url": "https://feeds.example/g.zip",
+                "sha256": "a" * 64,
+            },
+            {"provider": "mobilitydatabase", "feed_id": "mdb-1"},
+        ],
+        "link_queries": {"link-1": "api_key=s3cr3t", "mdb-1": "never=sent"},
+        "fetch_link_deadline_s": 42.0,
+        "fetch_cache_dir": str(tmp_path),
+        "representative_date": "20240515",
+    }
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(fetch_module, "fetch_feed", fetch)
+        GtfsLoader._download_fetched(params, force_refresh=False)
+    assert seen == [("link-1", "api_key=s3cr3t", 42.0), ("mdb-1", None, None)]

@@ -17,6 +17,9 @@ Contents:
   subprocess-worker launcher, and the pre-dispatch failure path.
 - :mod:`ghsci.launch.data_preparation` — resolve a project's config snapshot
   into the loader-chain inputs an apply run needs.
+- :mod:`ghsci.launch.gtfs_link_keys` — the keys of a project's pasted timetable
+  links, sealed apart from its configuration when the draft is saved and put
+  back only to fetch (the settings page's checks, a run).
 - :mod:`ghsci.launch.fingerprints` — ``AnalysisFingerprints``, the freshness
   fingerprint pair shared by ``api.analysis_state`` (producer) and
   ``workflow.freshness`` (consumer); its former home in ``api`` was the last

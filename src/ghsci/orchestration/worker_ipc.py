@@ -78,6 +78,11 @@ class WorkerJob(BaseModel):
     canonical_osm_params: dict[str, Any] | None = None
     canonical_region_params: dict[str, Any] | None = None
     canonical_gtfs_params: list[dict[str, Any]] | None = None
+    gtfs_link_queries: dict[str, str] = {}
+    """The kept keys of the project's pasted links, by ``feed_id``
+    (``GtfsLinkKeys.for_run``): a credential, so it travels like the revealed
+    secrets of ``deployment_json``, over stdin only, and never in ``config_json``
+    or the canonical params, whose links have none."""
     indicator_slugs: list[str] | None = None
     indicator_params_by_slug: dict[str, dict[str, Any]] | None = None
     disabled_indicator_slugs: list[str] | None = None

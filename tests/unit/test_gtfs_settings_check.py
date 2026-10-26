@@ -66,6 +66,7 @@ def _project(
             extended_route_types="as_is",
         ),
         around=date(2025, 5, 5),
+        link_queries={},
     )
 
 

@@ -196,6 +196,7 @@
 	"gtfs_licence": "draft",
 	"gtfs_licence_not_stated": "draft",
 	"gtfs_link_check": "draft",
+	"gtfs_link_key_unkept": "draft",
 	"gtfs_link_label": "draft",
 	"gtfs_link_placeholder": "draft",
 	"gtfs_link_refused": "draft",

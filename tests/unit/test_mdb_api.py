@@ -135,3 +135,101 @@ def test_every_request_has_a_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     _mdb_api.datasets("mdb-1901", "refresh-1", transport=_api([]))
     assert len(deadlines) == 2
     assert all(0 < d - time.monotonic() <= 20 for d in deadlines)
+
+
+# --- Plan GTFS-5: the wait outside the lock, the replies validated -----------------
+
+
+def test_a_request_waits_its_turn_without_holding_the_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each request still starts a second after the one before, but the wait is
+    spent outside the lock: a caller waiting its turn holds nobody else up."""
+    import time
+
+    t0 = time.monotonic()
+    clock = [t0]
+    started: list[float] = []
+    held_while_waiting: list[bool] = []
+
+    class _Clock:
+        @staticmethod
+        def monotonic() -> float:
+            return clock[0]
+
+        @staticmethod
+        def sleep(seconds: float) -> None:
+            held_while_waiting.append(_mdb_api._lock.locked())
+            clock[0] += seconds
+
+    monkeypatch.setattr(_mdb_api, "time", _Clock)
+    monkeypatch.setattr(_mdb_api, "_MIN_GAP_S", 1.0)
+    monkeypatch.setattr(_mdb_api, "_last_request", 0.0)
+    real = _mdb_api.open_public
+
+    def spy(url: str, **kwargs: Any) -> Any:
+        started.append(clock[0])
+        return real(url, **kwargs)
+
+    monkeypatch.setattr(_mdb_api, "open_public", spy)
+    # Three requests asked for at the same instant (a token, then two lists).
+    _mdb_api.datasets("mdb-1901", "refresh-1", transport=_api([]))
+    _mdb_api.datasets("mdb-1901", "refresh-1", transport=_api([]))
+    assert started == [t0, t0 + 1.0, t0 + 2.0]
+    assert held_while_waiting == [False, False]
+
+
+@pytest.mark.parametrize(
+    "token_reply",
+    [[], {"token": "x"}, {"access_token": 5}, {"access_token": ""}, "access"],
+)
+def test_a_token_reply_that_is_not_one_is_refused(token_reply: Any) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=token_reply)
+
+    with pytest.raises(ValueError, match="Mobility Database"):
+        _mdb_api.datasets(
+            "mdb-1901", "refresh-1", transport=httpx.MockTransport(handler)
+        )
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        {"detail": "not a list"},
+        ["mdb-1901-202409010102"],
+        [{"feed_id": "mdb-1901"}],
+        [{"id": "mdb-1901-1", "zipped_folder_size_mb": "large"}],
+        [{"id": "mdb-1901-1", "hash": 7}],
+        [{"id": None}],
+    ],
+)
+def test_a_datasets_reply_that_is_not_one_is_refused(rows: Any) -> None:
+    """Every reply is read through a model: a shape the API never sends is an
+    error the route answers as the catalogue being unavailable, never a 500."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/tokens":
+            return httpx.Response(200, json={"access_token": "a"})
+        return httpx.Response(200, json=rows)
+
+    with pytest.raises(ValueError, match="Mobility Database"):
+        _mdb_api.datasets(
+            "mdb-1901", "refresh-1", transport=httpx.MockTransport(handler)
+        )
+
+
+def test_fields_the_client_does_not_read_are_ignored() -> None:
+    """The API may add fields; only the ones read are checked."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/tokens":
+            return httpx.Response(200, json={"access_token": "a", "expires_in": 3600})
+        return httpx.Response(
+            200, json=[{"id": "mdb-1901-1", "validation_report": {"x": 1}}]
+        )
+
+    [found] = _mdb_api.datasets(
+        "mdb-1901", "refresh-1", transport=httpx.MockTransport(handler)
+    )
+    assert found.id == "mdb-1901-1" and found.sha256 is None

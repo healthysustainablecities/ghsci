@@ -52,6 +52,7 @@ from ghsci.loaders._download import (
     single_flight,
     without_query,
 )
+from ghsci.settings.gtfs_links import with_query
 
 GtfsProvider = Literal["mobilitydatabase", "transitland", "url"]
 
@@ -90,7 +91,9 @@ class GtfsFetchSpec(BaseModel):
     url: str | None = Field(default=None, max_length=2048)
     """A link to a GTFS zip (``provider="url"`` only): https, no credentials, and
     fetched from the public internet only. Applying needs ``sha256``: a linked
-    file is always pinned to the copy that was added."""
+    file is always pinned to the copy that was added. The project keeps it without
+    its query string, which may hold its key: that is kept apart
+    (``ghsci.launch.gtfs_link_keys``) and given back as ``link_query`` to fetch."""
     dataset_id: str | None = None
     """One Mobility Database copy of the feed (``{feed_id}-{YYYYMMDDHHMM}``). It
     never changes, so a re-run reads the same file. ``None``: the latest copy."""
@@ -447,6 +450,7 @@ def fetch_feed(
     cache_dir: Path,
     *,
     api_key: str | None = None,
+    link_query: str | None = None,
     transport: Any = None,
     cache_catalog_path: Path | None = None,
     cache_enabled: bool = True,
@@ -459,11 +463,19 @@ def fetch_feed(
     as a leased, budgeted Tier-1 artifact with the download URL recorded in its
     input manifest; without one, the plain filesystem primitive keeps tests
     working.
+
+    ``link_query`` is a link's kept query string (its key), put back on the URL
+    for this request only: the cache key is a digest of the URL, and the
+    manifest records it without its query.
     """
     from ghsci.loaders import _artifact_cache as ac
 
     url = download_url_for(
-        spec, api_key=api_key, cache_dir=cache_dir, transport=transport
+        spec,
+        api_key=api_key,
+        cache_dir=cache_dir,
+        transport=transport,
+        link_query=link_query,
     )
     feed_name = (
         f"{_safe_name(spec.feed_id)}_"
@@ -556,7 +568,10 @@ def download_url_for(
     api_key: str | None,
     cache_dir: Path | None,
     transport: Any,
+    link_query: str | None = None,
 ) -> str:
+    """The URL the feed is fetched from; for a link, with its kept query
+    (``link_query``) put back. Never logged: it may hold a key."""
     if spec.provider == "mobilitydatabase" and spec.dataset_id is not None:
         return _MOBILITYDB_DATASET.format(feed=spec.feed_id, dataset=spec.dataset_id)
     if spec.provider == "mobilitydatabase":
@@ -571,7 +586,7 @@ def download_url_for(
             )
         return url
     if spec.provider == "url" and spec.url is not None:
-        return spec.url
+        return with_query(spec.url, link_query)
     if spec.provider == "transitland":
         if not api_key:
             raise GtfsApiKeyMissing(

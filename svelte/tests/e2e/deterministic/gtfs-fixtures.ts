@@ -31,7 +31,8 @@ export const GTFS_CANDIDATES = {
 		candidate('mdb-1319', 'Trenitalia'),
 		candidate('tld-2236', 'STAV Vigevano', 'expired')
 	],
-	wide: [candidate('mdb-1077', 'OVapi (Netherlands)'), candidate('mdb-1139', 'Germany (DELFI)')]
+	wide: [candidate('mdb-1077', 'OVapi (Netherlands)'), candidate('mdb-1139', 'Germany (DELFI)')],
+	link_keys: true
 } satisfies Schemas['GtfsCandidates'];
 
 const stops = (count: number): Schemas['QuickCheck']['stops'] => ({
