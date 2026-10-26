@@ -1134,6 +1134,12 @@ showing that the count misranks real services in the cities this method is used 
 bunched into one hour counted as frequent) would argue for the gap in a reviewed method (`v1`), never in
 `legacy_v4_16`.
 
+*Revisited 2026-10-26.* A `frequencies.txt` entry whose start or end time is not a time (blank, `7h`; GTFS requires
+both) is no entry: it weighs nothing in the average, as gtfs-kit's expansion, which the in-window count reads under
+every model, skips it. Legacy's `weight_hours` reads the times with `int()` and would stop there; the counter here
+failed the run with no error code (found by `tests/unit/test_gtfs_input_hardening.py`). A feed whose frequencies are
+written as GTFS asks gives the same result as before; Las Palmas has none.
+
 ## A transit stop's legacy headway, with the places that depend on how the feed is written put right
 
 **What we do.** The methodology field `gtfs_headway_model` has a third value, `"legacy_corrected"`, and the GTFS
@@ -2000,6 +2006,17 @@ operator might use for a bus (700-716, 200-209) to keep its buses, which no one 
 **What would change our mind.** An extended code whose base mode is wrong for accessibility (a 1700 service that is in
 fact a bus), which would argue for reading the route's own mode rather than its code.
 
+*Revisited 2026-10-26.* The table missed three hundreds of Google's list and read one code wrong: suburban railway (300),
+metro (500) and underground (600) had no base mode, so a `v1` filter left their routes out whatever it named, and the
+monorail (405), among the urban railway services (400s), read as metro. Now 300 is rail, 500 and 600 are metro, and 405
+is the monorail (12), as OpenTripPlanner maps them (it reads 300 as rail, 500-699 as subway and 405 as monorail; it also
+reads 400, 403 and 404 as rail, where this table keeps every other 400s code as metro, unchanged). Results move only under
+`v1`, with a `route_types` filter, on a feed with routes of those types: a filter naming rail (2) now keeps the 300 routes;
+one naming metro (1) keeps the 500 and 600 routes and no longer the 405 ones, which a filter naming the monorail (12)
+keeps. `legacy_v0` and `legacy_v4_16` read the codes as they are and never consult the table, nor does a project with no
+filter. The bundled Las Palmas feed has no extended route type, so none of its results moves. The Settings page names the
+modes by the same table (300 rail, 500 and 600 metro, 405 as the monorail, which it shows as rail).
+
 ## The figures to cite come from legacy's own Las Palmas inputs, pinned
 
 **What we do.** A second built-in example, "Las Palmas 2025 — reference run (legacy 4.16 inputs)"
@@ -2113,3 +2130,42 @@ predicate:
 **What would change our mind.** A reviewed method that gates each direction on its own headway and coverage, which would
 replace the rule. Or projects that can only be measured on one day (a timetable published for a single day), where a single
 day's service would have to stand for the week.
+
+## A time's hours are read in one form, with no leading zero beyond two digits
+
+**What we do.** The GTFS loader keeps a time's hours with two digits at least and no leading zero beyond them, in the
+project's window (`TimeOfDayWindow`: `7:00:00` as `07:00:00`, as before, and now `010:00:00` as `10:00:00`) and in the stop
+times the area cut keeps (`010:00:00` as `10:00:00`, `0025:30:00` as `25:30:00`). `25:30:00` and `100:00:00` are kept as
+written, and so is a one-digit hour in a stop time (`7:15:00`). This holds under every methodology.
+
+**Why.** GTFS writes a time `HH:MM:SS` (`H:MM:SS` accepted), with hours past 24 for a trip after midnight. gtfs-kit reads
+the hours with `int()` and pandas with `to_timedelta`, so `010:00:00` is 10:00 to both, and the in-window gate, the
+`gtfs_kit` headways and `legacy_corrected` read it so. Legacy's counter (`headway_model = "legacy"`, `legacy_v4_16`)
+compares times as text, as legacy GHSCI does, and `010:00:00` sorts before `07:00:00`: a window of `010:00:00`-`019:00:00`,
+which the window's validator accepted as written, counted no departure and gave every stop a null headway, and a feed's
+`007:10:00` departures were never counted (both reproduced in `tests/unit/test_gtfs_input_hardening.py`). A zero before a
+two-digit hour is no form GTFS writes, so there is no legacy GHSCI result on a real feed to keep; the text comparison was
+never meant to see it. A one-digit hour is a form GTFS allows and legacy GHSCI loses (every 07:00-09:59 departure written
+`7:15:00`): `legacy_v4_16` keeps that loss for parity, and `legacy_corrected` reads it.
+
+**The alternative.**
+- Pad one-digit hours in the stop times as well. It would move `legacy_v4_16` away from legacy GHSCI on every feed that
+  writes `7:15:00`, which is valid GTFS; that correction is `legacy_corrected`'s.
+- Refuse a window or a feed with such times. The times are readable, and every other reader already read them.
+
+**Evidence.**
+- Synthetic feeds (`tests/unit/test_gtfs_input_hardening.py`): under `legacy`, the window `010:00:00`-`019:00:00` gave a
+  null headway at every stop and now gives the 45 minutes `10:00:00`-`19:00:00` gives; a feed whose departures are written
+  `007:10:00` gives under each headway model the records the same feed written `07:10:00` gives (under `legacy`, null
+  headways before). A Hypothesis property writes zeros before random hours of a feed and of its window, and no record
+  moves under any headway model.
+- What moves: under `legacy_v4_16`, the headways of a project whose window, or whose feed's stop times, write an hour of
+  three or more digits with a leading zero (null before). Under `legacy_v0` and `v1` (the `gtfs_kit` model) no headway or
+  count moves; a window written `010:00:00` is stored, and named on each stop (`time_window_start`), as `10:00:00`, so such
+  a project's parameters and ingestion key change once.
+- Las Palmas, the bundled 2023 feed: each of its 152,558 stop times writes both its times with a two-digit hour, so the cut
+  writes them as before. The loader's records under each headway model (66 configurations) and every methodology's stops and
+  frequent-service predicates (36 configurations) are identical before and after.
+
+**What would change our mind.** A feed whose extra zeros mean something other than the hour (none is known), or legacy
+GHSCI reading times another way than as text.

@@ -131,6 +131,14 @@ describe('modes', () => {
 		expect(modeList([3, 0, 1])).toBe('Metro, tram, bus');
 		expect(modeList([2, 3])).toBe('Rail, bus');
 	});
+
+	it('reads suburban railway as rail, metro and underground as metro, the monorail as 12', () => {
+		expect(modesOf([300])).toEqual(['rail']);
+		expect(modesOf([500, 600])).toEqual(['metro']);
+		expect(modesOf([405])).toEqual(modesOf([12]));
+		expect(modesOf([401, 405])).toEqual(['metro', 'rail']);
+		expect(modesOf([1100, 1600])).toEqual(['other']);
+	});
 });
 
 describe('dates', () => {

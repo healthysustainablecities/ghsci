@@ -54,7 +54,8 @@ import json
 import logging
 import re
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -73,6 +74,7 @@ from ghsci.loaders.builtins._gtfs_calendar import (
     analysis_dates_in_range,
     direction_ids_complete,
     engine_unparseable_times,
+    feed_time_seconds,
     fill_arrival_departure,
     in_window_stop_times,
     weekday_column,
@@ -468,7 +470,10 @@ def _pick_days(params: dict[str, Any], upstreams: dict[str, Any]) -> dict[str, A
         headway_model=loader_params.headway_model,
         extended_route_types=loader_params.extended_route_types,
     )
-    profiles = [feed_profile(Path(path), around, routes) for path in auto]
+    profiles = []
+    for path in auto:
+        with _read_as_gtfs(Path(path)):
+            profiles.append(feed_profile(Path(path), around, routes))
     days = effective_service_days(loader_params)
     pick = pick_days(profiles, days, around)
     if pick.shared is not None:
@@ -480,8 +485,8 @@ def _pick_days(params: dict[str, Any], upstreams: dict[str, Any]) -> dict[str, A
 
 
 class GtfsSameFeedTwice(ValueError):
-    """One timetable file listed twice with different days: which days to use
-    is the project's to say."""
+    """One timetable file listed twice with different days (a file of its own, or
+    a feed inside a zip of feeds): which days to use is the project's to say."""
 
     error_code = "gtfs_service_day_invalid"
 
@@ -507,10 +512,58 @@ class GtfsAgencyUnknown(GtfsNoStopsInArea):
 
 
 class GtfsFeedUnreadable(ValueError):
-    """gtfs-kit could not work out a feed's stop statistics. Coded as the settings
-    page codes a timetable it cannot read."""
+    """A feed's files cannot be read as GTFS (``_read_as_gtfs``), or gtfs-kit could
+    not work out its stop statistics. Coded as the settings page codes a timetable
+    it cannot read."""
 
     error_code = "gtfs_feed_unreadable"
+
+
+@contextmanager
+def _read_as_gtfs(feed_path: Path) -> Iterator[None]:
+    """What a feed's files raise when they cannot be read as GTFS (a zip or CSV that
+    does not parse, a date past what Python holds, a field gtfs-kit cannot type:
+    ``_gtfs_fetch.UNREADABLE``) is ``GtfsFeedUnreadable``; a refusal that names
+    itself (``error_code``) keeps its own code."""
+    from ghsci.loaders.builtins._gtfs_fetch import UNREADABLE
+
+    try:
+        yield
+    except UNREADABLE as exc:
+        if isinstance(getattr(exc, "error_code", None), str):
+            raise
+        raise GtfsFeedUnreadable(
+            f"GtfsLoader: the timetable {feed_path!s} cannot be read as GTFS: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+
+def _read_before(
+    path: Path,
+    params: GtfsLoaderParams | None,
+    read: dict[str, tuple[str | None, tuple[str, str] | None]],
+) -> bool:
+    """Whether a feed with the bytes of ``path`` is in ``read`` (the SHA-256 of each
+    feed read so far, with its days); if not, it is now. Read before on the same
+    days, it is read once (said in a warning); on other days (``params`` None: on
+    none), the run is refused, as the stop ids would be the same."""
+    with path.open("rb") as fh:
+        digest = hashlib.file_digest(fh, "sha256").hexdigest()
+    days = (
+        (None, None)
+        if params is None
+        else (params.representative_date, params.date_range)
+    )
+    if digest not in read:
+        read[digest] = days
+        return False
+    if read[digest] != days:
+        raise GtfsSameFeedTwice(
+            "The same timetable file is added twice, with different days. Remove "
+            "one of them in the public transport settings."
+        )
+    _LOG.warning("GTFS feed %s is the same file as an earlier feed; read once", path)
+    return True
 
 
 class GtfsExpectations(ExpectationSet):
@@ -652,6 +705,11 @@ class GtfsLoader:
     untimed_stops_in_area: int = 0
     """Stops inside the study area with no departure time on any trip, so left out
     (counted over every feed this loader computed; see ``_untimed_stops_in``)."""
+
+    _feeds_read: dict[str, tuple[str | None, tuple[str, str] | None]] | None = None
+    """The feeds ``_load_and_compute`` has read, by the SHA-256 of their bytes, with
+    the days each was read on: a feed is read once, whether it is a file of its own
+    or one of a zip of feeds (``_read_before``)."""
 
     @classmethod
     def prefetch_source(
@@ -937,29 +995,19 @@ class GtfsLoader:
         stop_times, restrict to AOI, compute per-stop headway
         within the configured window, namespace stop_ids, yield
         ``_StopRecord`` instances. A feed whose file is the same as an earlier
-        one's (an upload also added from the catalogue) is read once."""
-        seen: dict[str, Any] = {}
+        one's (an upload also added from the catalogue, or a feed inside a zip of
+        feeds also added on its own) is read once."""
+        self._feeds_read = {}
         for feed_path in params.feed_paths:
             own = (params.feed_dates or {}).get(feed_path)
-            with Path(feed_path).open("rb") as fh:
-                digest = hashlib.file_digest(fh, "sha256").hexdigest()
-            if digest in seen:
-                if seen[digest] != own:
-                    raise GtfsSameFeedTwice(
-                        "The same timetable file is added twice, with different "
-                        "days. Remove one of them in the public transport settings."
-                    )
-                _LOG.warning(
-                    "GTFS feed %s is the same file as an earlier feed; read once",
-                    feed_path,
-                )
-                continue
-            seen[digest] = own
+            feed_params: GtfsLoaderParams | None = None
             if own is not None:
                 feed_params = params.model_copy(update=own.model_dump())
             elif params.representative_date is not None:
                 feed_params = params
-            else:
+            if _read_before(Path(feed_path), feed_params, self._feeds_read):
+                continue
+            if feed_params is None:
                 _LOG.warning(
                     "GTFS feed %s runs on none of the analysed days; left out",
                     feed_path,
@@ -979,13 +1027,19 @@ class GtfsLoader:
         region_polygon: BaseGeometry,
     ) -> Iterable[_StopRecord]:
         """One feed's stops; a zip of feeds (one per mode, Melbourne's PTV) is
-        each of its feeds in turn (``gtfs_parts``). Held in its own method as a
+        each of its feeds in turn (``gtfs_parts``), one read before (a feed listed
+        on its own too, or twice inside) left out. Held in its own method as a
         test seam: unit tests monkeypatch this to inject pre-built
         ``_StopRecord`` lists without exercising gtfs-kit."""
         from ghsci.loaders.builtins._gtfs_fetch import gtfs_parts
 
-        with gtfs_parts(feed_path) as parts:
+        read = {} if self._feeds_read is None else self._feeds_read
+        with ExitStack() as stack:
+            with _read_as_gtfs(feed_path):
+                parts = stack.enter_context(gtfs_parts(feed_path))
             for part in parts:
+                if part != feed_path and _read_before(part, params, read):
+                    continue
                 yield from self._compute_part(
                     feed_path=part, params=params, region_polygon=region_polygon
                 )
@@ -1004,19 +1058,20 @@ class GtfsLoader:
         from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip
         from ghsci.loaders.builtins._gtfs_slim import area_slim_zip
 
-        check_feed_zip(feed_path)
-        # The content, not the file name: an upload is staged under a new random
-        # name on every apply, which gave every stop a new feature id each time.
-        with feed_path.open("rb") as fh:
-            feed_id = hashlib.file_digest(fh, "sha256").hexdigest()[:16]
-        # Only the trips that call in the study area are read (see _gtfs_slim):
-        # every per-stop value is unchanged, and a national feed's stop_times
-        # never sits in memory whole.
-        with tempfile.TemporaryDirectory(prefix="ghsci-gtfs-") as tmp:
-            slim, blank_trips = area_slim_zip(
-                feed_path, region_polygon, Path(tmp) / "feed.zip"
-            )
-            feed = gk.read_feed(slim, dist_units="km")
+        with _read_as_gtfs(feed_path):
+            check_feed_zip(feed_path)
+            # The content, not the file name: an upload is staged under a new random
+            # name on every apply, which gave every stop a new feature id each time.
+            with feed_path.open("rb") as fh:
+                feed_id = hashlib.file_digest(fh, "sha256").hexdigest()[:16]
+            # Only the trips that call in the study area are read (see _gtfs_slim):
+            # every per-stop value is unchanged, and a national feed's stop_times
+            # never sits in memory whole.
+            with tempfile.TemporaryDirectory(prefix="ghsci-gtfs-") as tmp:
+                slim, blank_trips = area_slim_zip(
+                    feed_path, region_polygon, Path(tmp) / "feed.zip"
+                )
+                feed = gk.read_feed(slim, dist_units="km")
         if feed.stop_times is None or feed.stop_times.empty:
             return  # no trip calls in the study area: the feed serves no stop here
 
@@ -1680,19 +1735,23 @@ def dates_outside_feed_span(feed: Any, dates: list[str]) -> int:
 
 
 def _feed_span(feed: Any) -> tuple[str, str] | None:
-    """The feed's first and last declared service dates (``YYYYMMDD``), or None."""
+    """The feed's first and last declared service dates (``YYYYMMDD``), or None. A
+    date left blank (missing, as gtfs-kit reads it) declares none: compared with the
+    others, it failed the run uncoded."""
     lo: str | None = None
     hi: str | None = None
     calendar = getattr(feed, "calendar", None)
     if calendar is not None and len(calendar) > 0:
-        starts = calendar["start_date"].astype(str)
-        ends = calendar["end_date"].astype(str)
-        lo, hi = starts.min(), ends.max()
+        starts = calendar["start_date"].dropna().astype(str)
+        ends = calendar["end_date"].dropna().astype(str)
+        if len(starts) and len(ends):
+            lo, hi = starts.min(), ends.max()
     calendar_dates = getattr(feed, "calendar_dates", None)
     if calendar_dates is not None and len(calendar_dates) > 0:
-        cd = calendar_dates["date"].astype(str)
-        lo = cd.min() if lo is None else min(lo, cd.min())
-        hi = cd.max() if hi is None else max(hi, cd.max())
+        cd = calendar_dates["date"].dropna().astype(str)
+        if len(cd):
+            lo = cd.min() if lo is None else min(lo, cd.min())
+            hi = cd.max() if hi is None else max(hi, cd.max())
     if lo is None or hi is None:
         return None
     return lo, hi
@@ -1771,10 +1830,6 @@ def _interpolate_stop_times(feed: Any) -> tuple[Any, bool]:
     if not (has_arrival_null or has_departure_null):
         return feed, False
 
-    # Convert HH:MM:SS strings (possibly >24h) to timedelta seconds.
-    def _to_seconds(s: pd.Series) -> pd.Series:
-        return pd.to_timedelta(s, errors="coerce").dt.total_seconds()
-
     def _from_seconds(secs: pd.Series) -> pd.Series:
         # Format back to HH:MM:SS allowing >24h per GTFS spec.
         return secs.apply(
@@ -1785,8 +1840,9 @@ def _interpolate_stop_times(feed: Any) -> tuple[Any, bool]:
             )
         )
 
-    a = _to_seconds(st["arrival_time"])
-    d = _to_seconds(st["departure_time"])
+    # HH:MM:SS strings (possibly >24h) as seconds.
+    a = feed_time_seconds(st["arrival_time"])
+    d = feed_time_seconds(st["departure_time"])
     # GTFS spec: arrival_time and departure_time are equivalent
     # fallbacks for each other when one is missing.
     a = a.fillna(d)

@@ -334,19 +334,22 @@ def _service_span(
 ) -> ServiceSpan | None:
     """First and last date with service: ``calendar`` ranges plus the dates
     ``calendar_dates`` adds. Streams both; national ``calendar_dates`` run to
-    millions of rows."""
+    millions of rows. A field a row leaves out (``csv`` gives None) is no date."""
+
+    def ymd(text: str) -> bool:
+        return len(text) == 8 and text.isascii() and text.isdigit()
+
     first, last = "99999999", "00000000"
     for row in calendar or ():
-        for d in (row.get("start_date", "").strip(), row.get("end_date", "").strip()):
-            if len(d) == 8 and d.isdigit():
+        for d in (
+            (row.get("start_date") or "").strip(),
+            (row.get("end_date") or "").strip(),
+        ):
+            if ymd(d):
                 first, last = min(first, d), max(last, d)
     for row in dates or ():
-        d = row.get("date", "").strip()
-        if (
-            (row.get("exception_type") or "").strip() == "1"
-            and len(d) == 8
-            and d.isdigit()
-        ):
+        d = (row.get("date") or "").strip()
+        if (row.get("exception_type") or "").strip() == "1" and ymd(d):
             first, last = min(first, d), max(last, d)
     return ServiceSpan(start=first, end=last) if first <= last else None
 

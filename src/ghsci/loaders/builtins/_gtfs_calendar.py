@@ -226,7 +226,25 @@ def _effective_seconds(stop_times: pd.DataFrame) -> pd.Series:
         dep = pd.Series(index=stop_times.index, dtype=object)
     if "arrival_time" in stop_times.columns:
         dep = dep.fillna(stop_times["arrival_time"])
-    return pd.to_timedelta(dep, errors="coerce").dt.total_seconds()
+    return feed_time_seconds(dep)
+
+
+def feed_time_seconds(times: pd.Series) -> pd.Series:
+    """Feed times as seconds after midnight with ``pd.to_timedelta``, ``NaN`` where
+    blank or not a time. An hour too large for pandas (twenty digits overflow its C
+    long, and ``errors="coerce"`` raised ``OverflowError`` all the same, failing the
+    run uncoded) is not a time: the values are then read one at a time."""
+    try:
+        return pd.to_timedelta(times, errors="coerce").dt.total_seconds()
+    except OverflowError:
+        return times.map(_seconds_or_nan).astype("float64")
+
+
+def _seconds_or_nan(value: str | float) -> float:
+    try:
+        return float(pd.to_timedelta(value, errors="coerce").total_seconds())
+    except OverflowError:
+        return float("nan")
 
 
 def in_window_stop_times(
@@ -285,6 +303,7 @@ __all__ = [
     "analysis_dates_in_range",
     "direction_ids_complete",
     "engine_unparseable_times",
+    "feed_time_seconds",
     "fill_arrival_departure",
     "in_window_stop_times",
     "weekday_column",

@@ -40,6 +40,10 @@ MAX_EXCEPTION_STEPS = 5_000_000
 """The most extra (calendar row, exception) comparisons a profile makes for
 services with more than one calendar row (GTFS allows one): a crafted feed is
 refused, not walked."""
+EARLIEST, LATEST = date(1900, 1, 1), date(2199, 12, 31)
+"""The dates a calendar is read within (a study year is 1900-2100). A row is cut to
+them, so one from year 1 to 9999 runs on each of them, and a date outside them has
+no service: a calendar in year 1 overflowed the day pick's date arithmetic."""
 
 
 class FeedDates(BaseModel):
@@ -181,8 +185,8 @@ def service_profile(
 ) -> dict[date, int]:
     """Trips running on each date, from ``calendar.txt``, ``calendar_dates.txt``
     and the number of trips of each ``service_id`` in ``trips.txt``. Only dates
-    with service are present. Works on a range-read zip: the three members are
-    streamed, ``stop_times`` is never opened.
+    with service are present, all within ``EARLIEST``-``LATEST``. Works on a
+    range-read zip: the three members are streamed, ``stop_times`` is never opened.
 
     With ``around`` (the anchor of the day pick), only the dates within
     ``HORIZON_DAYS`` of it, clamped into the feed's own dates, are counted: a
@@ -227,6 +231,7 @@ def service_profile(
                 start, end = _date(row["start_date"]), _date(row["end_date"])
                 if start is None or end is None:
                     continue
+                start, end = max(start, EARLIEST), min(end, LATEST)
                 flags = [row[day].strip() == "1" for day in DAYS_OF_WEEK]
                 weekly[row["service_id"]].append((start, end, flags))
                 if start <= end and trips[row["service_id"]]:
@@ -249,7 +254,11 @@ def service_profile(
                 *(batch.column(c).to_pylist() for c in columns), strict=True
             ):
                 when = _date(text)
-                if when is None or (sid, text) in seen:
+                if (
+                    when is None
+                    or not EARLIEST <= when <= LATEST
+                    or (sid, text) in seen
+                ):
                     continue
                 if horizon is not None and not horizon[0] <= when <= horizon[1]:
                     continue
@@ -368,7 +377,8 @@ def _horizon(
     around: date,
 ) -> tuple[date, date]:
     """``HORIZON_DAYS`` either side of ``around`` clamped into the feed's dates
-    (its calendar rows; for a feed of calendar_dates only, their first and last)."""
+    (its calendar rows; for a feed of calendar_dates only, their first and last),
+    and into ``EARLIEST``-``LATEST``."""
     import pyarrow.compute as pc
 
     from ghsci.loaders.builtins._gtfs_slim import _batches
@@ -389,6 +399,7 @@ def _horizon(
             return around, around
         first, last = min(found), max(found)
     centre = min(max(around, first), last)
+    centre = min(max(centre, EARLIEST), LATEST)
     span = timedelta(days=HORIZON_DAYS)
     return centre - span, centre + span
 
@@ -440,7 +451,8 @@ def days_of_entries(entries: list[dict[str, Any]], target_year: int) -> dict[str
     them, as before; entries with different days keep their own (``feed_dates``,
     keyed by the feed's path, or ``fetch:{provider}:{feed_id}`` until it is
     downloaded); entries that state none get days picked from their timetables
-    around the target year (``auto_days_year``)."""
+    around the target year (``auto_days_year``). One feed listed twice with
+    different days (or days and none) is refused."""
     from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec, fetch_key
     from ghsci.storage.errors import UnresolvableConfigError
 
@@ -465,6 +477,18 @@ def days_of_entries(entries: list[dict[str, Any]], target_year: int) -> dict[str
         return fetch_key(GtfsFetchSpec.model_validate(entry["fetch"]))
 
     stated = [days(entry) for entry in entries]
+    # One feed (one upload, one catalogue feed and copy) listed twice is read once:
+    # on which days is the project's to say.
+    first: dict[str, FeedDates | None] = {}
+    for entry, d in zip(entries, stated, strict=True):
+        if (entry.get("source_path") or entry.get("fetch")) and first.setdefault(
+            key(entry), d
+        ) != d:
+            raise UnresolvableConfigError(
+                "The same timetable is added twice, with different days. Remove "
+                "one of them in the public transport settings.",
+                context={"error_code": "gtfs_service_day_invalid"},
+            )
     if stated and stated[0] is not None and all(d == stated[0] for d in stated):
         return {
             name: value

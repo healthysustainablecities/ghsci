@@ -89,8 +89,7 @@ so ``time_window_to_days`` reads it back out (``saturday_daytime`` → Saturday)
 Anything TCQSM does not name is a ``TimeOfDayWindow``."""
 
 
-_GTFS_TIME = re.compile(r"\d{2,}:[0-5]\d:[0-5]\d", re.ASCII)
-_ONE_DIGIT_HOUR = re.compile(r"\d:[0-5]\d:[0-5]\d", re.ASCII)
+_GTFS_TIME = re.compile(r"(\d+)(:[0-5]\d:[0-5]\d)", re.ASCII)
 
 
 class TimeOfDayWindow(BaseModel):
@@ -122,18 +121,19 @@ class TimeOfDayWindow(BaseModel):
     @classmethod
     def _gtfs_time(cls, raw: Any) -> Any:
         """GTFS ``Time``: HH:MM:SS, H:MM:SS also accepted, hours past 24 allowed.
-        A one-digit hour is padded: the legacy counter compares times as text, so
-        "7:00:00" would sort after every "07:xx" departure. Nothing else passes:
-        gtfs-kit's int() parser would also take a sign, spaces, full-width digits
-        or a minute of 75."""
-        if isinstance(raw, str) and _ONE_DIGIT_HOUR.fullmatch(raw):
-            raw = "0" + raw
-        if not isinstance(raw, str) or not _GTFS_TIME.fullmatch(raw):
+        The hours are stored with two digits at least and no leading zero beyond
+        them (``7:00:00`` → ``07:00:00``, ``010:00:00`` → ``10:00:00``; ``25:30:00``
+        stays): the legacy counter compares times as text, where "7:00:00" sorts
+        after every "07:xx" departure and "010:00:00" before them, so every reader
+        gets one form. Nothing else passes: gtfs-kit's int() parser would also take
+        a sign, spaces, full-width digits or a minute of 75."""
+        found = _GTFS_TIME.fullmatch(raw) if isinstance(raw, str) else None
+        if found is None:
             raise ValueError(
                 f"{raw!r} is not a GTFS time: write HH:MM:SS, with minutes and "
                 "seconds 00-59 (hours may pass 24, as in '25:30:00')."
             )
-        return raw
+        return f"{int(found[1]):02d}{found[2]}"
 
     @model_validator(mode="after")
     def _parseable_by_the_headway_engine_and_forward(self) -> TimeOfDayWindow:
@@ -298,15 +298,36 @@ extended types (100-1700, Google's HVT table; Swiss and German feeds do): legacy
 has no mode for them, and under ``v1`` each counts as its base mode
 (:func:`base_route_type`)."""
 
-#: The base ``route_type`` of each hundred of the extended table, as the Settings
-#: page reads them (``modesOf`` in ``svelte/src/lib/api/gtfs.ts``). Air (1100),
-#: taxi (1500) and miscellaneous (1700) have none.
-_EXTENDED_BASE = {1: 2, 2: 3, 4: 1, 7: 3, 8: 11, 9: 0, 10: 4, 12: 4, 13: 6, 14: 7}
+#: The base ``route_type`` of each hundred of Google's extended route types, as the
+#: Settings page reads them (``modesOf`` in ``svelte/src/lib/api/gtfs.ts``): railway
+#: (100), coach (200), suburban railway (300), urban railway (400), metro (500),
+#: underground (600), bus (700), trolleybus (800), tram (900), water transport (1000),
+#: ferry (1200), aerial lift (1300), funicular (1400). Air (1100), taxi (1500), self
+#: drive (1600) and miscellaneous (1700) have none.
+_EXTENDED_BASE = {
+    1: 2,
+    2: 3,
+    3: 2,
+    4: 1,
+    5: 1,
+    6: 1,
+    7: 3,
+    8: 11,
+    9: 0,
+    10: 4,
+    12: 4,
+    13: 6,
+    14: 7,
+}
+#: The extended types whose base is not their hundred's: the urban railway's monorail.
+_EXTENDED_OWN = {405: 12}
 
 
 def base_route_type(route_type: int) -> int | None:
     """``route_type`` itself below 100; an extended one's base type, or None."""
-    return route_type if route_type < 100 else _EXTENDED_BASE.get(route_type // 100)
+    if route_type < 100:
+        return route_type
+    return _EXTENDED_OWN.get(route_type, _EXTENDED_BASE.get(route_type // 100))
 
 
 __all__ = [

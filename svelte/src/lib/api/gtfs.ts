@@ -255,7 +255,10 @@ const BASIC: Record<number, Mode> = {
 const EXTENDED: Record<number, Mode> = {
 	1: 'rail',
 	2: 'bus',
+	3: 'rail',
 	4: 'metro',
+	5: 'metro',
+	6: 'metro',
 	7: 'bus',
 	8: 'trolleybus',
 	9: 'tram',
@@ -264,6 +267,8 @@ const EXTENDED: Record<number, Mode> = {
 	13: 'cable',
 	14: 'funicular'
 };
+/** The extended codes whose mode is not their hundred's: 405, the monorail, as 12. */
+const EXTENDED_OWN: Record<number, Mode> = { 405: BASIC[12] };
 const ORDER: Mode[] = [
 	'metro',
 	'tram',
@@ -279,7 +284,9 @@ const ORDER: Mode[] = [
 /** The modes of a feed's `route_type`s, once each, metro first. */
 export function modesOf(routeTypes: readonly number[]): Mode[] {
 	const modes = new Set(
-		routeTypes.map((t) => (t < 100 ? BASIC[t] : EXTENDED[Math.floor(t / 100)]) ?? 'other')
+		routeTypes.map(
+			(t) => (t < 100 ? BASIC[t] : (EXTENDED_OWN[t] ?? EXTENDED[Math.floor(t / 100)])) ?? 'other'
+		)
 	);
 	return ORDER.filter((mode) => modes.has(mode));
 }

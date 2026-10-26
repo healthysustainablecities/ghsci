@@ -50,7 +50,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ghsci.loaders.builtins._gtfs_calendar import active_service_ids
+from ghsci.loaders.builtins._gtfs_calendar import active_service_ids, feed_time_seconds
 
 #: One mode per route type: legacy's ``GTFS_DEFAULTS['default_modes']`` (Tram, Metro, Rail,
 #: Bus, Ferry, Cable tram, Aerial lift, Funicular, Trolleybus, Monorail). A route of any
@@ -301,7 +301,7 @@ def _departure_seconds(departure: pd.Series) -> np.ndarray:
     codes, unique = pd.factorize(departure)
     if len(unique) == 0:
         return np.full(len(departure), np.nan)
-    parsed = np.asarray(pd.to_timedelta(unique, errors="coerce").total_seconds())
+    parsed = feed_time_seconds(pd.Series(unique)).to_numpy(dtype="float64")
     return np.where(codes >= 0, parsed[np.maximum(codes, 0)], np.nan)
 
 
@@ -311,15 +311,20 @@ def _seconds(hhmmss: str) -> int:
 
 
 def _hours(hhmmss: str) -> float:
-    h, m, s = (int(x) for x in str(hhmmss).split(":"))
-    return h + m / 60.0 + s / 3600.0
+    """NaN for a time that is not ``H:MM:SS`` (blank, a typo), which then weighs nothing:
+    gtfs-kit's frequency expansion skips such a row too. It failed the run uncoded."""
+    try:
+        h, m, s = (int(x) for x in str(hhmmss).split(":"))
+        return h + m / 60.0 + s / 3600.0
+    except (ValueError, OverflowError):
+        return float("nan")
 
 
 def _weight_hours(
     start_time: str, end_time: str, start_hour: str, end_hour: str
 ) -> float:
     """Hours of ``[start_time, end_time]`` inside ``[start_hour, end_hour]``, rounded to
-    one decimal (legacy ``weight_hours``)."""
+    one decimal (legacy ``weight_hours``); NaN, so no weight, when a time is not one."""
     a, b, lo, hi = (
         _hours(start_time),
         _hours(end_time),
