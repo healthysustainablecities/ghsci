@@ -9,7 +9,9 @@
 //   lang, region, dir, fonts, title, author, keywords, keep_words,
 //   texts {element name: string}, images {"page:name" or name: {src, alt}},
 //   figures {name: {size, layers, texts, legend}} (see figure-element),
-//   hidden [element names], shifts {"page:name" or "name": {dx, dy} in mm}.
+//   hidden [element names], shifts {"page:name" or "name": {dx, dy} in mm},
+//   about {lang, dir, title, items [{label, body}], credits_title, credits [string]}
+//   or none.
 // Strings are inserted as text, never evaluated as markup.
 
 #let view = json(bytes(sys.inputs.view))
@@ -217,4 +219,27 @@
   for e in layout.filter(e => e.page == p).sorted(key: e => (e.priority, e.row)) {
     element(e)
   }
+}
+
+// ghsci's own "About these figures" page, after legacy's twelve: how the figures
+// were made and from what, then the data credits. Its text flows within margins
+// (onto another page if the credits need one) rather than into absolute boxes.
+#let about = view.at("about", default: none)
+#if about != none {
+  page(margin: (x: 14mm, top: 20mm, bottom: 20mm), {
+    // a report whose language has not the page's phrases has it in English
+    set text(lang: about.lang, region: none, dir: if about.dir == "rtl" { rtl } else { ltr })
+    set par(leading: 0.55em, spacing: 0.55em)
+    block(below: 6mm, text(size: 14pt, weight: "bold", about.title))
+    for item in about.items {
+      block(below: 3.5mm, {
+        par(text(size: 10pt, weight: "bold", item.label))
+        par(text(size: 10pt, item.body))
+      })
+    }
+    block(above: 4mm, below: 3.5mm, text(size: 12pt, weight: "bold", about.credits_title))
+    for credit in about.credits {
+      block(below: 2.5mm, par(text(size: 9pt, credit)))
+    }
+  })
 }

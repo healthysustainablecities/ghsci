@@ -24,6 +24,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.api.attribution import credit_links, published_credits
 from ghsci.api.dependencies import get_db_gate
 from ghsci.api.distributions import percentile_sample
 from ghsci.api.errors import PipelineRunningError
@@ -34,7 +35,7 @@ from ghsci.api.project_db import (
     open_project_backend_or_404,
     project_db_locked,
 )
-from ghsci.indicators.methodology import DEFAULT_METHODOLOGY
+from ghsci.indicators.methodology import recorded_methodology
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
@@ -336,6 +337,11 @@ async def export_indicator_result(
     Two results under one methodology label but different rules have different
     ``methodology_sha256``, so the export alone tells them apart.
 
+    Each carries the data's credits (``catalog.attribution``) the way its format
+    allows: GeoJSON in a top-level ``attribution`` member, CSV, which has no
+    place for them, in a ``Link`` header naming each licence and the project's
+    credits as its ``describedby``.
+
     - 404 ``not_found`` when the project or the result_set doesn't exist.
     - 409 ``pipeline_running`` while a run holds the project DB.
 
@@ -367,6 +373,7 @@ async def export_indicator_result(
         stem = f"{rs.indicator_slug}_{result_set_id}"
         identity = _result_set_identity(rs)
         methodology = identity["methodology"]
+        credits = published_credits(request, project_id, project_backend)
 
         if fmt == "csv":
             buf = io.StringIO()
@@ -381,7 +388,10 @@ async def export_indicator_result(
             return Response(
                 content=buf.getvalue(),
                 media_type="text/csv",
-                headers={"Content-Disposition": f'attachment; filename="{stem}.csv"'},
+                headers={
+                    "Content-Disposition": f'attachment; filename="{stem}.csv"',
+                    "Link": credit_links(credits, project_id),
+                },
             )
 
         # GeoJSON: join the values onto the result grain's feature geometry.
@@ -402,10 +412,11 @@ async def export_indicator_result(
             for row in rows
             if str(row.id) in values_by_str
         ]
-        # A foreign member (RFC 7946 §6.1): readers that do not know it skip it.
+        # Foreign members (RFC 7946 §6.1): readers that do not know them skip them.
         collection = {
             "type": "FeatureCollection",
             "result_set": identity,
+            "attribution": [c.model_dump(mode="json") for c in credits],
             "features": features,
         }
         return Response(
@@ -419,22 +430,14 @@ async def export_indicator_result(
 
 def _result_set_identity(rs: Any) -> dict[str, Any]:
     """What a result set records about the rules and the software it was computed
-    with (``IndicatorWorker.run_indicator``).
-
-    A set computed before that record names its version only (from its
-    parameters, where an absent key means ``legacy_v0``) and has no digest: none
-    is guessed from the policy as it is today, which may not be the one it ran
-    under."""
+    with (``IndicatorWorker.run_indicator``; ``recorded_methodology`` for a set
+    computed before that record)."""
     lineage = rs.lineage_json or {}
-    methodology = lineage.get("methodology")
-    if not isinstance(methodology, dict):
-        version = (rs.parameters_json or {}).get("methodology", DEFAULT_METHODOLOGY)
-        methodology = {"version": version, "label": version, "policy_sha256": None}
     return {
         "id": str(rs.id),
         "indicator_slug": rs.indicator_slug,
         "code_version": rs.code_version,
-        "methodology": methodology,
+        "methodology": recorded_methodology(lineage, rs.parameters_json),
         "software": lineage.get("software"),
     }
 

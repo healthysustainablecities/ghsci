@@ -91,6 +91,193 @@
       "title": "BoundaryLayer",
       "type": "object"
     },
+    "Credit": {
+      "additionalProperties": false,
+      "description": "One source the figures were computed from, credited as its licence asks.",
+      "properties": {
+        "attribution": {
+          "description": "The credit line, as the source asks for it (\"\u00a9 OpenStreetMap contributors\").",
+          "title": "Attribution",
+          "type": "string"
+        },
+        "doi": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The dataset's DOI, as its citation names it.",
+          "title": "Doi"
+        },
+        "licence": {
+          "description": "An SPDX identifier, the licence's address, the source's own words, or\n:data:`LICENCE_NOT_STATED`.",
+          "title": "Licence",
+          "type": "string"
+        },
+        "licence_stated": {
+          "description": "False when the source states no licence (``licence`` is then\n:data:`LICENCE_NOT_STATED`).",
+          "title": "Licence Stated",
+          "type": "boolean"
+        },
+        "licence_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the licence is published.",
+          "title": "Licence Url"
+        },
+        "name": {
+          "description": "The source as its publisher names it.",
+          "title": "Name",
+          "type": "string"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A notice the licence asks every produced work to carry (the ODbL's).",
+          "title": "Notice"
+        },
+        "role": {
+          "description": "What the source is to the project: its street and destination data, its\npopulation grid, a timetable, or a reference benchmark.",
+          "enum": [
+            "osm",
+            "population",
+            "gtfs",
+            "reference_benchmark"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the source, or its terms, can be read.",
+          "title": "Url"
+        }
+      },
+      "required": [
+        "role",
+        "name",
+        "attribution",
+        "licence",
+        "licence_stated"
+      ],
+      "title": "Credit",
+      "type": "object"
+    },
+    "ReportAbout": {
+      "additionalProperties": false,
+      "description": "What the \"About these figures\" page states: how the figures were made,\nfrom what, at what grain, and who to credit for the data.",
+      "properties": {
+        "coverage_gate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage Gate"
+        },
+        "credits": {
+          "items": {
+            "$ref": "#/$defs/Credit"
+          },
+          "title": "Credits",
+          "type": "array"
+        },
+        "grain_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grain M"
+        },
+        "methods": {
+          "items": {
+            "$ref": "#/$defs/ReportMethod"
+          },
+          "title": "Methods",
+          "type": "array"
+        },
+        "osm_replication": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Osm Replication"
+        },
+        "population": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Population"
+        },
+        "software": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Software",
+          "type": "array"
+        },
+        "timetables": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportTimetables"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ReportAbout",
+      "type": "object"
+    },
     "ReportBasemap": {
       "additionalProperties": false,
       "description": "A map's imagery, frozen (``ghsci.reports.basemap.freeze``): a JPEG of\nexactly the map's window, and its credit.",
@@ -331,6 +518,33 @@
       "title": "ReportMap",
       "type": "object"
     },
+    "ReportMethod": {
+      "additionalProperties": false,
+      "description": "A methodology the report's results were computed under, as their result\nsets record it (``methodology_identity``).",
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "policy_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Policy Sha256"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "ReportMethod",
+      "type": "object"
+    },
     "ReportPicture": {
       "additionalProperties": false,
       "description": "A photograph (JPEG or PNG), carried in the context itself.",
@@ -506,6 +720,34 @@
       "title": "ReportStudyRegion",
       "type": "object"
     },
+    "ReportTimetables": {
+      "additionalProperties": false,
+      "description": "The hours and days the timetables were measured in (the GTFS run's).",
+      "properties": {
+        "days": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Days",
+          "type": "array"
+        },
+        "end": {
+          "title": "End",
+          "type": "string"
+        },
+        "start": {
+          "title": "Start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "days"
+      ],
+      "title": "ReportTimetables",
+      "type": "object"
+    },
     "ReportingConfig": {
       "additionalProperties": false,
       "description": "The project's reports, rendered after every analysis update.",
@@ -619,6 +861,17 @@
   "additionalProperties": false,
   "description": "Everything the spatial report prints, except its phrases.",
   "properties": {
+    "about": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReportAbout"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "access_profile": {
       "items": {
         "$ref": "#/$defs/AccessBar"
@@ -717,7 +970,7 @@
       "$ref": "#/$defs/ReportingConfig"
     },
     "schema_version": {
-      "default": 5,
+      "default": 6,
       "title": "Schema Version",
       "type": "integer"
     },

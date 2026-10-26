@@ -458,6 +458,7 @@ class FeatureRepository(Protocol):
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
         indicator_scope: Collection[FeatureId] | None = None,
+        file_metadata: Mapping[str, str] | None = None,
     ) -> None:
         """Write a current baseline layer as EPSG:4326 GeoParquet.
 
@@ -480,6 +481,9 @@ class FeatureRepository(Protocol):
         the file one ``geo`` key (format 1.0.0) naming it as the primary WKB
         column, so DuckDB, GDAL and GeoPandas all read it as geometry without
         help. An empty layer has no ``geo`` key, only the native type.
+        ``file_metadata`` adds key-value pairs beside it (the snapshot's
+        ``attribution``); a key is a lowercase name, and ``geo`` is the
+        writer's own.
         """
 
 

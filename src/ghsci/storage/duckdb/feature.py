@@ -16,7 +16,7 @@ on insert and ``ST_AsHEXWKB`` on read so the Pydantic surface
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -976,6 +976,7 @@ class DuckdbFeatureRepository:
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
         indicator_scope: Collection[FeatureId] | None = None,
+        file_metadata: Mapping[str, str] | None = None,
     ) -> None:
         """Database-native, streaming analytics-lane export."""
         self._tiles.export_layer_geoparquet(
@@ -984,6 +985,7 @@ class DuckdbFeatureRepository:
             include_observation=include_observation,
             include_indicators=include_indicators,
             indicator_scope=indicator_scope,
+            file_metadata=file_metadata,
         )
 
 

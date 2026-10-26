@@ -481,6 +481,8 @@
 	"maintenance_this_project": "this project",
 	"map_behavior_description": "Controls that affect how map geometry responds while you pan and zoom.",
 	"map_behavior_title": "Map behavior",
+	"map_credit_licence": "licence",
+	"map_credit_licence_not_stated": "licence not stated",
 	"map_layer_network": "Street network",
 	"map_layer_open_space": "Open spaces",
 	"map_layer_poi": "Points of interest",

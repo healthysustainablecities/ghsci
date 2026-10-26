@@ -454,6 +454,8 @@
 	"maintenance_this_project": "este proyecto",
 	"map_behavior_description": "Controles de cómo responde la geometría del mapa cuando lo desplazas o haces zoom.",
 	"map_behavior_title": "Comportamiento del mapa",
+	"map_credit_licence": "licencia",
+	"map_credit_licence_not_stated": "licencia no indicada",
 	"map_layer_network": "Red viaria",
 	"map_layer_open_space": "Espacios abiertos",
 	"map_layer_poi": "Puntos de interés",

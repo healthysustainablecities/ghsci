@@ -33,6 +33,9 @@ snapshot materializer can share them without importing DuckDB.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
+
 #: DuckDB's ``GEOPARQUET_VERSION`` COPY option (see the module docstring).
 GEOPARQUET_VERSION = "BOTH"
 
@@ -50,6 +53,20 @@ PARQUET_COMPRESSION_LEVEL = 3
 PARQUET_ROW_GROUP_SIZE = 100_000
 
 
+_KEY = re.compile(r"[a-z][a-z0-9_]*")
+
+
+def layer_file_metadata(extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The key-value pairs a layer export writes beside ``geo`` (the snapshot's
+    ``attribution``). A key is a lowercase name, since DuckDB's writer takes the
+    pairs as a struct literal, and ``geo`` stays DuckDB's own (see above)."""
+    pairs = dict(extra or {})
+    for key in pairs:
+        if key == "geo" or not _KEY.fullmatch(key):
+            raise ValueError(f"invalid GeoParquet metadata key: {key!r}")
+    return pairs
+
+
 __all__ = [
     "EXPORT_CRS",
     "GEOMETRY_COLUMN",
@@ -57,4 +74,5 @@ __all__ = [
     "PARQUET_COMPRESSION",
     "PARQUET_COMPRESSION_LEVEL",
     "PARQUET_ROW_GROUP_SIZE",
+    "layer_file_metadata",
 ]

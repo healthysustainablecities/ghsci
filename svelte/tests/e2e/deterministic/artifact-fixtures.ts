@@ -700,6 +700,24 @@ export async function installArtifactFixture(
 				figures: city ? [{ slug: 'city_access_to_fresh_food', value: 72.5, reference: null }] : []
 			});
 		}
+		// The data credits the results map shows before the basemap's.
+		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/attribution`) {
+			return json(route, {
+				credits: [
+					{
+						role: 'osm',
+						name: 'OpenStreetMap',
+						attribution: '© OpenStreetMap contributors',
+						licence: 'ODbL-1.0',
+						licence_stated: true,
+						licence_url: 'https://opendatacommons.org/licenses/odbl/1-0/',
+						notice: null,
+						doi: null,
+						url: 'https://www.openstreetmap.org/copyright'
+					}
+				]
+			} satisfies components['schemas']['AttributionResponse']);
+		}
 		// A grid metric's distribution. Its values ride the tiles: the archive's, or
 		// the dynamic route's below.
 		const resultSet = /\/indicator-results\/([^/]+)\/values$/.exec(path)?.[1];

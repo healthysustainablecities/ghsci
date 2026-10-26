@@ -576,6 +576,47 @@ def test_export_geojson(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
+def test_downloads_carry_the_credits_the_map_reads(backend: Any) -> None:
+    """One registry: the attribution the map reads is the one each download
+    carries, the way its format allows (GeoJSON in a member, CSV in a header)."""
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, _ = _seed_result_set(backend, pid)
+    backend.open_project_backend(pid).source_catalog.register_or_get_source(
+        slot_name="osm",
+        provider="OpenStreetMap",
+        storage_type="vector",
+        integration_role="osm",
+        loader="osm_loader",
+        upstream_version="v1",
+        citation={"title": "OSM", "attribution": "OSM", "license": "ODbL"},
+    )
+    client = TestClient(app)
+    export = f"/api/v1/projects/{pid}/indicator-results/{rsid}/export"
+
+    attribution = client.get(f"/api/v1/projects/{pid}/attribution")
+    assert attribution.status_code == 200, attribution.text
+    credits = attribution.json()["credits"]
+    # the population run never succeeded, so only OpenStreetMap can be named
+    assert [c["role"] for c in credits] == ["osm"]
+    assert credits[0]["attribution"] == "© OpenStreetMap contributors"
+    assert credits[0]["licence_url"] == "https://opendatacommons.org/licenses/odbl/1-0/"
+
+    link = client.get(export, params={"format": "csv"}).headers["link"]
+    assert link == (
+        '<https://opendatacommons.org/licenses/odbl/1-0/>; rel="license"; '
+        "title*=UTF-8''%C2%A9%20OpenStreetMap%20contributors%20%28ODbL-1.0%29, "
+        f'</api/v1/projects/{pid}/attribution>; rel="describedby"; '
+        'type="application/json"'
+    )
+    geojson = client.get(export, params={"format": "geojson"}).json()
+    assert geojson["attribution"] == credits
+    layer = client.get(f"/api/v1/projects/{pid}/layers/grid_cell/export")
+    assert layer.status_code == 200, layer.text
+    assert layer.json()["attribution"] == credits
+
+
+@pytest.mark.integration
 def test_city_summary_before_any_run_is_empty(backend: Any) -> None:
     # Nothing ingested, nothing computed: the Overview shows no city summary.
     pid = ProjectId(uuid4())

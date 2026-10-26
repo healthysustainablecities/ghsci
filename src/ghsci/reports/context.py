@@ -16,9 +16,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci.catalog.attribution import Credit
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -148,6 +149,57 @@ class ReportStudyRegion(BaseModel):
     """Colour imagery under the layers; none draws them on white."""
 
 
+class ReportMethod(BaseModel):
+    """A methodology the report's results were computed under, as their result
+    sets record it (``methodology_identity``)."""
+
+    model_config = _CONFIG
+
+    label: str
+    """Its name, and for ``legacy_v4_16`` how many rules are aligned."""
+    policy_sha256: str | None = None
+    """The SHA-256 of its rules; None for results computed before it was
+    recorded."""
+
+
+class ReportTimetables(BaseModel):
+    """The hours and days the timetables were measured in (the GTFS run's)."""
+
+    model_config = _CONFIG
+
+    start: str
+    """``HH:MM``; past midnight in GTFS's notation (``25:30``)."""
+    end: str
+    days: list[int]
+    """Days of the week, 0 for Monday."""
+
+
+class ReportAbout(BaseModel):
+    """What the "About these figures" page states: how the figures were made,
+    from what, at what grain, and who to credit for the data."""
+
+    model_config = _CONFIG
+
+    methods: list[ReportMethod] = Field(default_factory=list)
+    software: list[str] = Field(default_factory=list)
+    """The software versions the results were computed with (``code_version``)."""
+    osm_replication: datetime | None = None
+    """The OpenStreetMap replication time of the extract; None when it was not
+    recorded."""
+    timetables: ReportTimetables | None = None
+    """None for a project without timetables."""
+    population: str | None = None
+    """The population product and release the grid was built from, and its
+    year (``GHS-POP R2023A, 2025``); None when the raster is no product."""
+    grain_m: float | None = None
+    """The grid cell size in metres; None for the population raster's own pixels."""
+    coverage_gate: float | None = None
+    """The share of the analysed days a stop needs service on to count as
+    frequent (the methodology's ``gtfs_coverage_gate``); None when it has none."""
+    credits: list[Credit] = Field(default_factory=list)
+    """The data the figures were computed from (``catalog.attribution``)."""
+
+
 class ReportContext(BaseModel):
     """Everything the spatial report prints, except its phrases."""
 
@@ -180,6 +232,9 @@ class ReportContext(BaseModel):
     """The six bars of the access profile, in legacy's order (food market,
     convenience store, any and large public open space, any and frequent
     public transport); empty draws no profile."""
+    about: ReportAbout | None = None
+    """The "About these figures" page, after legacy's twelve; None prints no
+    such page (the parity harness's legacy results have nothing to state)."""
 
 
 __all__ = [
@@ -187,11 +242,14 @@ __all__ = [
     "AccessBar",
     "AccessDestination",
     "MapName",
+    "ReportAbout",
     "ReportBasemap",
     "ReportMap",
+    "ReportMethod",
     "ReportStudyRegion",
     "ReportCitations",
     "ReportContext",
     "ReportPicture",
     "ReportStats",
+    "ReportTimetables",
 ]

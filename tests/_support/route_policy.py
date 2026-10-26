@@ -185,6 +185,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ),
     ("GET", "/api/v1/projects/{project_id}/analysis/state", RoutePolicy.PROJECT_READ),
     ("GET", "/api/v1/projects/{project_id}/assets", RoutePolicy.PROJECT_READ),
+    ("GET", "/api/v1/projects/{project_id}/attribution", RoutePolicy.PROJECT_READ),
     (
         "GET",
         "/api/v1/projects/{project_id}/curated-integrity",

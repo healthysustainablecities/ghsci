@@ -1919,6 +1919,11 @@ export interface paths {
          *     Two results under one methodology label but different rules have different
          *     ``methodology_sha256``, so the export alone tells them apart.
          *
+         *     Each carries the data's credits (``catalog.attribution``) the way its format
+         *     allows: GeoJSON in a top-level ``attribution`` member, CSV, which has no
+         *     place for them, in a ``Link`` header naming each licence and the project's
+         *     credits as its ``describedby``.
+         *
          *     - 404 ``not_found`` when the project or the result_set doesn't exist.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
          *
@@ -1949,6 +1954,28 @@ export interface paths {
          *     project DB.
          */
         get: operations["list_assets_api_v1_projects__project_id__assets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/attribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Attribution
+         * @description The credits of the data the project's published figures were computed
+         *     from, as each source's licence asks. 409 ``pipeline_running`` while a run
+         *     holds the project DB.
+         */
+        get: operations["get_attribution_api_v1_projects__project_id__attribution_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2019,7 +2046,9 @@ export interface paths {
          * Export Layer
          * @description Download one input layer whole, as GeoJSON: every current feature, with the
          *     attribute the map colours it by (population on the grid). The ``/geojson``
-         *     feed above is capped for drawing; this is the file a user takes away.
+         *     feed above is capped for drawing; this is the file a user takes away, so it
+         *     carries the data's credits (``catalog.attribution``) in a top-level
+         *     ``attribution`` member.
          *
          *     - 404 ``not_found`` for an unknown layer or project.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
@@ -2646,6 +2675,15 @@ export interface components {
              */
             warnings: string[];
         };
+        /** AttributionResponse */
+        AttributionResponse: {
+            /**
+             * Credits
+             * @description OpenStreetMap first, then the population dataset, each timetable in the
+             *     settings' order, and the reference benchmarks.
+             */
+            credits: components["schemas"]["Credit"][];
+        };
         /**
          * CRSReference
          * @description Reference into the app catalog's CRS lookup.
@@ -2822,6 +2860,61 @@ export interface components {
             target_phase: string;
             /** Phases */
             phases?: components["schemas"]["PhaseSummary"][];
+        };
+        /**
+         * Credit
+         * @description One source the figures were computed from, credited as its licence asks.
+         */
+        Credit: {
+            /**
+             * Role
+             * @description What the source is to the project: its street and destination data, its
+             *     population grid, a timetable, or a reference benchmark.
+             * @enum {string}
+             */
+            role: "osm" | "population" | "gtfs" | "reference_benchmark";
+            /**
+             * Name
+             * @description The source as its publisher names it.
+             */
+            name: string;
+            /**
+             * Attribution
+             * @description The credit line, as the source asks for it ("© OpenStreetMap contributors").
+             */
+            attribution: string;
+            /**
+             * Licence
+             * @description An SPDX identifier, the licence's address, the source's own words, or
+             *     :data:`LICENCE_NOT_STATED`.
+             */
+            licence: string;
+            /**
+             * Licence Stated
+             * @description False when the source states no licence (``licence`` is then
+             *     :data:`LICENCE_NOT_STATED`).
+             */
+            licence_stated: boolean;
+            /**
+             * Licence Url
+             * @description Where the licence is published.
+             */
+            licence_url?: string | null;
+            /**
+             * Notice
+             * @description A notice the licence asks every produced work to carry (the ODbL's).
+             */
+            notice?: string | null;
+            /**
+             * Doi
+             * @description The dataset's DOI, as its citation names it.
+             */
+            doi?: string | null;
+            /**
+             * Url
+             * @description Where the source, or its terms, can be read.
+             */
+            url?: string | null;
         };
         /**
          * CuratedIntegrityAudit
@@ -7521,6 +7614,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssetListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_attribution_api_v1_projects__project_id__attribution_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttributionResponse"];
                 };
             };
             /** @description Validation Error */

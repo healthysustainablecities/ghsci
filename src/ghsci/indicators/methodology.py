@@ -704,6 +704,22 @@ def methodology_identity(policy: MethodologyPolicy) -> dict[str, Any]:
     return identity
 
 
+def recorded_methodology(
+    lineage_json: dict[str, Any] | None, parameters_json: dict[str, Any] | None
+) -> dict[str, Any]:
+    """The methodology a result set records it was computed under.
+
+    A set computed before :func:`methodology_identity` was stamped names its
+    version only (from its parameters, where an absent key means ``legacy_v0``)
+    and has no digest: none is guessed from the policy as it is today, which may
+    not be the one it ran under."""
+    methodology = (lineage_json or {}).get("methodology")
+    if isinstance(methodology, dict):
+        return methodology
+    version = (parameters_json or {}).get("methodology", DEFAULT_METHODOLOGY)
+    return {"version": version, "label": version, "policy_sha256": None}
+
+
 __all__ = [
     "DEFAULT_METHODOLOGY",
     "MethodologyPolicy",
@@ -711,5 +727,6 @@ __all__ = [
     "aligned_rules",
     "methodology_identity",
     "policy_sha256",
+    "recorded_methodology",
     "resolve_methodology",
 ]

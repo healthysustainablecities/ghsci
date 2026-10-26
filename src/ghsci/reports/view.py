@@ -19,6 +19,10 @@ it (``ghsci.py`` ``get_phrases`` :2980-3148, ``get_citations`` :3732-3782;
 - R-18: map colours meet without seams (``figures.map_svg``);
 - R-20: a destination the project has no value for is labelled "not
   evaluated" in the access profile without a "0.0%" beside it.
+
+The "About these figures" page after legacy's twelve is ghsci's own
+(``_about``): how the figures were made, from what and at what grain, and the
+data credits of ``catalog.attribution``.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from __future__ import annotations
 import math
 import textwrap
 from collections.abc import Callable, Sequence
+from datetime import UTC
 from functools import cache
 from importlib import resources
 from pathlib import Path
@@ -33,9 +38,10 @@ from typing import Any
 
 import yaml
 
-from ghsci.i18n import Catalogue
+from ghsci.catalog.attribution import Credit
+from ghsci.i18n import BASE_LOCALE, Catalogue
 from ghsci.reports import figures as F
-from ghsci.reports.context import ReportContext, ReportMap, ReportPicture
+from ghsci.reports.context import ReportAbout, ReportContext, ReportMap, ReportPicture
 
 TEMPLATE = "spatial"
 
@@ -249,6 +255,7 @@ def build_view(
         "hidden": hidden,
         "shifts": shifts,
         "timestamp": int(context.created_at.timestamp()),
+        "about": _about(cat, context.about) if context.about is not None else None,
     }
 
 
@@ -764,6 +771,119 @@ def _static_images(cat: Catalogue, context: ReportContext) -> dict[str, dict[str
             "alt": None,
         }
     return images
+
+
+# What the grain's sentence cites: Monaco on the fishnet, one methodology, only
+# the cell size changed (METHODOLOGY_DECISIONS.md, "The analysis grain moves the
+# answer more than the methodology does": pop_walkability 0.4353 at 100 m,
+# 0.1951 at 250 m).
+_GRAIN_CHANGE = (55, 100, 250)
+
+
+def _about(report: Catalogue, about: ReportAbout) -> dict[str, Any]:
+    """The "About these figures" page: a heading, one labelled line per fact,
+    then the data credits, each as its source asks to be credited.
+
+    In the report's language when it has the page's phrases, else wholly in
+    English, numbers and day names too, and tagged as English: English phrases
+    around another language's numerals and units read in neither."""
+    cat = report if report.translates("about_figures") else Catalogue(BASE_LOCALE)
+    not_recorded = cat.t("not_recorded")
+    methods = [
+        cat.t("about_method_digest", label=m.label, digest=m.policy_sha256)
+        if m.policy_sha256
+        else cat.t("about_method_not_recorded", label=m.label)
+        for m in about.methods
+    ]
+    software = [cat.t("about_software_version", version=v) for v in about.software]
+    replication = (
+        about.osm_replication.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+        if about.osm_replication is not None
+        else not_recorded
+    )
+    feeds = [c.name for c in about.credits if c.role == "gtfs"]
+    if not feeds:
+        timetables = cat.t("about_timetables_none")
+    elif about.timetables is None:
+        timetables = "; ".join(feeds)
+    else:
+        hours = about.timetables
+        timetables = cat.t(
+            "about_timetables_hours",
+            feeds="; ".join(feeds),
+            start=hours.start,
+            end=hours.end,
+            days=_days(cat, hours.days),
+        )
+    percent, fine, coarse = _GRAIN_CHANGE
+    grain = (
+        cat.t("about_grain_cells", size=cat.unit(about.grain_m, "length-meter"))
+        if about.grain_m is not None
+        else cat.t("about_grain_pixels")
+    )
+    sensitivity = cat.t(
+        "about_grain_sensitivity",
+        percent=cat.percent(percent, 0),
+        fine=cat.unit(fine, "length-meter"),
+        coarse=cat.unit(coarse, "length-meter"),
+    )
+    gate = (
+        cat.t("about_coverage_gate_on", share=cat.percent(100 * about.coverage_gate, 0))
+        if about.coverage_gate is not None
+        else cat.t("about_coverage_gate_off")
+    )
+    items = [
+        ("about_method", "\n".join(methods) or not_recorded),
+        ("about_software", "\n".join(software) or not_recorded),
+        ("about_osm", replication),
+        ("about_timetables", timetables),
+        ("about_population", about.population or not_recorded),
+        ("about_grain", f"{grain}. {sensitivity}"),
+        ("about_coverage_gate", gate),
+    ]
+    return {
+        "lang": cat.locale.language,
+        "dir": cat.direction,
+        "title": cat.t("about_figures"),
+        "items": [{"label": cat.t(key), "body": body} for key, body in items],
+        "credits_title": cat.t("about_credits"),
+        "credits": [_credit(cat, credit) for credit in about.credits],
+    }
+
+
+def _days(cat: Catalogue, days: Sequence[int]) -> str:
+    """Days of the week in the report's language: a run of three or more as its
+    first and last ("Monday–Friday"), otherwise each one."""
+    names = [cat.locale.days["format"]["wide"][day] for day in days]
+    if len(days) >= 3 and list(days) == list(range(days[0], days[-1] + 1)):
+        return f"{names[0]}–{names[-1]}"
+    return ", ".join(names)
+
+
+def _credit(cat: Catalogue, credit: Credit) -> str:
+    """One credit: the source, its credit line and licence, the notice its
+    licence asks for, and where to read it. References, so never translated;
+    only the licence's label is."""
+    licence = (
+        cat.t("about_licence", licence=credit.licence)
+        if credit.licence_stated
+        else cat.t("licence_not_stated")
+    )
+    if credit.licence_url and credit.licence_url != credit.licence:
+        licence += f" ({credit.licence_url})"
+    source = (
+        credit.name
+        if credit.attribution == credit.name
+        else f"{credit.name}: {credit.attribution}"
+    )
+    parts = [source.rstrip("."), licence]
+    if credit.notice:
+        parts.append(credit.notice.rstrip("."))
+    if credit.doi:
+        parts.append(f"https://doi.org/{credit.doi}")
+    elif credit.url:
+        parts.append(credit.url)
+    return ". ".join(parts)
 
 
 __all__ = ["FONT_STACKS", "TEMPLATE", "build_view"]

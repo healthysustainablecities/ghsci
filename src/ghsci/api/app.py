@@ -66,6 +66,7 @@ from ghsci.api.origin_guard import OriginGuardMiddleware
 from ghsci.api.routes.admin import router as admin_router
 from ghsci.api.routes.analysis import router as analysis_router
 from ghsci.api.routes.assets import router as assets_router
+from ghsci.api.routes.attribution import router as attribution_router
 from ghsci.api.routes.auth import router as auth_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
@@ -597,6 +598,7 @@ def create_app(
     app.include_router(indicators_router, dependencies=project_scoped)
     app.include_router(indicator_results_router, dependencies=project_scoped)
     app.include_router(assets_router, dependencies=project_scoped)
+    app.include_router(attribution_router, dependencies=project_scoped)
     app.include_router(analysis_router, dependencies=project_scoped)
     app.include_router(layers_router, dependencies=project_scoped)
     app.include_router(workspace_router, dependencies=project_scoped)

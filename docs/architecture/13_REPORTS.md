@@ -17,7 +17,8 @@ them (`phase.py`; see "Triggering reports"), the workspace lists them and
 language and, when the report is out of date, missing or failed, makes it again
 (the report step alone). Settings › Report edits `reporting` (on or off, the
 languages, the city's own text in each, the photographs, the publication
-details, the study-area map's layers) and the authors. Not built: the `@report` decorator, the report
+details, the study-area map's layers) and the authors. After legacy's twelve pages the report has
+one of its own, "About these figures" (see "About these figures" below). Not built: the `@report` decorator, the report
 registry and report catalog-sync described below. Treat the code references below as the intended
 layout, not current files.
 
@@ -247,6 +248,12 @@ The reference codebase produces reports in multiple languages. The architecture 
 - A message missing in the requested tag falls back along CLDR's parent chain to English (`es-MX` → `es-419` → `es` → `en`).
 - Numbers, percentages and units are formatted by Babel (CLDR), pinned to the version legacy GHSCI uses, so the en/es/ca strings are legacy's byte for byte.
 - Translators work in a spreadsheet: `python -m ghsci.i18n export|import` round-trips a CSV.
+- Phrases that are ghsci's own, not legacy's (the "About these figures" page), ship in English and Spanish; the
+  Spanish are drafts until a native speaker approves them, marked as the app's are, in `messages/es.review.json`
+  (`draft` or `approved`). A report in a language without them prints that page wholly in English, numbers and
+  day names too, and tags it as English: English phrases around Persian numerals would read in neither. The
+  translators' sheet (`python -m ghsci.i18n`) exports such a phrase with an empty cell, and an empty cell imports
+  as no translation, never as an empty one.
 - Catalogues are **code assets**, versioned with the release, not per-project `file_asset` rows. The decision changed from the earlier design of gettext/YAML catalogues registered as `role='translation_catalog'`: a catalogue's hash entering a report's artefact key gives the same reproducibility without per-project registration. Project-specific narrative text is user data and belongs in the project config.
 - Spatial-distribution figure labels, axis labels, and tick labels are localized via the same catalogue; figure config (range, palette, decay function) is locale-independent.
 
@@ -354,7 +361,53 @@ Comparison reports (city-vs-city benchmarking) are a v2 concern but the surface 
 
 This is a **v2 surface reservation** — the column / typed-input is documented now so v1 reports do not paint into a corner; cross-project behavior itself ships when multi-project deployments demand it. (Distinct from scenarios, whose *data model* is implemented in v1 though the authoring API is parked — see `14_SCENARIO_ARCHITECTURE.md` "Status".)
 
-## Citing data: reports read structured `data_source` metadata
+## About these figures
+
+**Built.** The spatial report's last page (`reports/about.py` builds its `ReportAbout`, `view._about` its
+text, `report.typ` draws it after legacy's twelve) states how the figures were made, from what records
+the results and the data already keep, nothing computed again:
+
+| Line | From |
+|---|---|
+| Method | each published result set's `lineage_json.methodology` (`methodology_identity`): its label, and the SHA-256 of its rules, or "the SHA-256 of its rules was not recorded" for a set computed before that record |
+| Software | the result sets' `code_version` (`<git sha>/<package version>`). No DOI: the software has no citable release yet, and none is invented |
+| OpenStreetMap replication time | the OSM run's prepared extract (`prepared_osm.source_replication_timestamp`, the PBF header's `osmosis_replication_timestamp`); "not recorded" when the extract's header has none |
+| Public transport timetables | each feed's name, then the hours and days the GTFS run measured (`time_window`, `service_days`) |
+| Population data | the dataset the population run was certified as, with the year of the epoch a fetch read |
+| Analysis grain | the grid's cell size (`aggregation`), with its stated sensitivity: walkability fell 55% in Monaco from 100 m to 250 m cells (METHODOLOGY_DECISIONS.md, decision 2), so cities compare only at one cell size |
+| Public transport coverage gate | on, with its share of the analysed days, or off (the methodology's `gtfs_coverage_gate`) |
+| Data credits and licences | the attribution registry (below) |
+
+Each source's run is the one the report's data-preparation phase made or reused, else the newest that
+succeeded. A context without the page (the parity harness's, from legacy's results) prints legacy's twelve
+pages alone.
+
+## Citing data: one attribution registry over `data_source`
+
+**Built.** `ghsci.catalog.attribution` is the one registry every place a project's figures leave the
+application reads: the report's "About these figures" page, the result and layer downloads
+(`17_API_DESIGN.md`), the generation snapshot's GeoParquet files (`25_ANALYTICS_SNAPSHOTS.md`) and the
+results map's attribution control, through `GET /api/v1/projects/{id}/attribution`. It credits the
+project's `catalog.data_source` rows by role:
+
+- **OpenStreetMap**: "© OpenStreetMap contributors", ODbL-1.0 with its address, the ODbL's notice
+  ("Contains information from OpenStreetMap, which is made available here under the Open Database
+  License (ODbL).") and the copyright page.
+- **Population**: the slot row is deliberately generic, so the credit is the dataset the run was
+  certified as (`population_certification`): GHS-POP and WorldPop with their DOIs. A custom raster is
+  credited as its settings state it; a raster proven to be no product, under a preset, is not credited
+  as that product.
+- **Timetables**: one credit per feed, its licence as the feed's settings or the Mobility Database
+  (`urls.license`) state it, or "licence not stated"; never a guess. `data_source` holds a single GTFS
+  row for all the feeds, frozen with the first feed the project registered, so the feeds come from the settings
+  the generation was computed with; where those are not at hand (the snapshot's files, which hold no
+  timetable data) no timetable is credited.
+- **Reference benchmarks** (the 25-city walkability reference): as registered.
+
+The region and the derived chain links (network, sample points, POIs, open space) are the project's own
+inputs: nothing upstream to credit.
+
+The rest of this section is the original design.
 
 Reports must cite, attribute, date, and license the data they render. The architecture supports this with **typed columns** on `catalog.data_source` (per [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md), "`catalog.data_source`") rather than free-form JSON blobs. Report kernels read these columns directly:
 

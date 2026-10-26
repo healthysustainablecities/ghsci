@@ -116,6 +116,17 @@ orders it. The format itself is named in `ghsci.spatial.geoparquet`:
   be compared row for row. Every reader in the codebase joins or keys by id:
   the report builder looks cells up by id and takes the region `ORDER BY id`.
 
+Beside the `geo` key, the writer adds `attribution` (`KV_METADATA`): the
+generation's data credits (`ghsci.catalog.attribution`, the registry the report,
+the downloads and the map read) as a JSON list, so a layer file passed on
+credits OpenStreetMap with the ODbL notice and the population dataset with its
+DOI. The run's publisher and the report phase read them from the project
+database alone, which names no timetable (no layer file holds timetable data),
+and pass them in as `layer_metadata`: the snapshot writer is part of every
+indicator's code identity, and the registry stays out of it. Keys beside `geo`
+are lowercase names (`spatial.geoparquet.layer_file_metadata`), and `geo` stays
+DuckDB's.
+
 The long tables carry no geometry and keep their natural keys' order:
 observations by `(attribute_key, feature_id)`, results by
 `(indicator_slug, network_mode, feature_id)`. On Postgres they stream through a

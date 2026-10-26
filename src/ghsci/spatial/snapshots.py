@@ -34,6 +34,12 @@ Shape, and the reasons for it:
   reports, like the report phase, needs the scope without the database. It is
   written with the results, since that pass always rewrites, and absent for a
   project without an explicit analysis region.
+* **Each layer file credits its data.** Beside ``geo``, its file metadata holds
+  what the caller passes as ``layer_metadata``: the generation's credits
+  (``catalog.attribution.credits_metadata``), so a layer file passed on carries
+  the OpenStreetMap notice and the population dataset's DOI. The callers read
+  them, not this module: the code that writes the snapshot is part of every
+  indicator's code identity, and the registry is not.
 * **The manifest is authoritative, and written last.** Its presence is the
   signal that a snapshot is complete: any failure aborts the pass without
   writing one, so a partial directory can never be mistaken for a snapshot.
@@ -47,6 +53,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -230,11 +237,13 @@ def materialize_generation_snapshots(
     phase: SnapshotPhase,
     layers: tuple[SnapshotLayerSpec, ...] = DEFAULT_SNAPSHOT_LAYERS,
     retention: int = 2,
+    layer_metadata: Mapping[str, str] | None = None,
 ) -> list[FileAssetRow]:
     """Write one phase of a generation's snapshot; publish the manifest.
 
-    ``phase="geometry"`` writes the per-layer files and skips any already
-    present (a generation's geometry does not change once published).
+    ``phase="geometry"`` writes the per-layer files, each with
+    ``layer_metadata`` beside its ``geo`` key, and skips any already present
+    (a generation's geometry does not change once published).
     ``phase="results"`` rewrites the long tables unconditionally, because the
     same generation can be recomputed with different values.
 
@@ -271,6 +280,7 @@ def materialize_generation_snapshots(
                         type_slug=spec.type_slug,
                         output_path=staged,
                         include_observation=spec.include_observation,
+                        file_metadata=layer_metadata,
                     )
                 ),
             )

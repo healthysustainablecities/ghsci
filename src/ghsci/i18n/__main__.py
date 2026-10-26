@@ -6,7 +6,9 @@
 The CSV opens in any spreadsheet program. Import replaces the language's
 translations with the CSV's ``translation`` column, verbatim: an empty cell stays
 empty (legacy's meaning, e.g. no translator names), and a key left out of the CSV
-is dropped, so the report falls back to the parent language. An unchanged CSV
+is dropped, so the report falls back to the parent language. A phrase the
+language has no translation of yet is exported with an empty cell, and an empty
+cell imports as no translation for it, never as an empty one. An unchanged CSV
 round-trips byte for byte. The result is reviewed and merged like any other
 change.
 """
@@ -41,14 +43,16 @@ def export(tag: str, out: object = sys.stdout) -> None:
 
 
 def import_(tag: str, source: Path) -> int:
-    english = _load("en")
+    english, current = _load("en"), _load(tag)
     with source.open(encoding="utf-8", newline="") as f:
         rows = {r["key"]: r["translation"] for r in csv.DictReader(f)}
     unknown = sorted(set(rows) - set(english))
     if unknown:
         sys.stderr.write(f"unknown keys, not imported: {unknown}\n")
         return 1
-    messages = {"$schema": SCHEMA} | {k: rows[k] for k in english if k in rows}
+    messages = {"$schema": SCHEMA} | {
+        k: rows[k] for k in english if k in rows and (rows[k] or k in current)
+    }
     (MESSAGES / f"{tag}.json").write_text(
         json.dumps(messages, ensure_ascii=False, indent="\t") + "\n", encoding="utf-8"
     )

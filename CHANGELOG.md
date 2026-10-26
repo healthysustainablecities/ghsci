@@ -55,6 +55,17 @@ Add the line on the day the build ships, not later.
   (`values_sha256`) for this, and an indicator task that reuses a result set counts `reused_result_set`. No value
   moves. Every project prepares its data and computes its indicators once more after this deploy, since every key is
   now computed differently; after that, only what changed recomputes.
+- Every report ends with an "About these figures" page: the method and the SHA-256 of its rules, the software version,
+  the OpenStreetMap replication time ("not recorded" when the extract does not say), the timetables with the hours and
+  days they were measured in, the population release, the grid's cell size with how far the figures move with it, and
+  whether the public transport coverage gate is on; then the data credits. The credits come from one registry, which
+  the downloads and the results map read too: "© OpenStreetMap contributors" with the ODbL notice, GHS-POP and WorldPop
+  with their DOIs, and each timetable's licence as its settings or the Mobility Database state it, or "licence not
+  stated". A GeoJSON download carries them in an `attribution` member, a CSV download in a `Link` header, the
+  snapshot's GeoParquet layer files in their metadata, and the results map's credit line shows them. The page is in
+  English and Spanish (the Spanish awaits review); the other report languages print it in English. No value moves.
+  Every report is rendered again once, and every project's data preparation and indicators run once more after this
+  deploy, since the storage and snapshot code they are keyed by changed.
 - Every computed result names the rules and the software it was computed with. A result set records the SHA-256 of its
   methodology's rules (`legacy_v0` included) and, under `legacy_v4_16`, whose rules change under one name at each parity
   step, how many legacy rules are aligned ("25 of 38 aligned"). It also records, by name, the libraries it ran on, the

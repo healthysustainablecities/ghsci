@@ -152,6 +152,8 @@ destination model.
 **Consequence.** Figures are comparable across cities only at a common cell
 size. Any cross-city comparison must state its grain, and the 25-city reference
 distribution is only meaningful against runs at the grain it was computed for.
+Every report states its grain with this sensitivity, on its "About these
+figures" page (`13_REPORTS.md`).
 
 **Resolved (2026-10-07): the drift in `region_population`.** It was not the
 allocation, which conserves mass exactly. A boundary cell used to bring its

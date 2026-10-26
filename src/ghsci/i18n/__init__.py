@@ -90,6 +90,11 @@ class Catalogue:
         self.direction: str = self.locale.text_direction  # "ltr" | "rtl"
         self._numbering: str = self.locale.default_numbering_system
 
+    def translates(self, key: str) -> bool:
+        """Whether ``key`` is in this language (or a parent of it short of
+        English), rather than read in English."""
+        return any(key in _messages(t) for t in fallback_chain(self.tag)[:-1])
+
     def t(self, key: str, **args: Any) -> str:
         """Message ``key`` with its ``{placeholders}`` filled.
 

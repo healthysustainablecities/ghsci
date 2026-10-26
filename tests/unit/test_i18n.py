@@ -114,3 +114,21 @@ def test_csv_round_trip_is_byte_identical(
     assert cli.import_("fa", tmp_path / "fa.csv") == 0
     assert (tmp_path / "fa.json").read_bytes() == original
     assert json.loads(original)["$schema"].startswith("https://inlang.com/")
+
+
+def test_a_phrase_not_yet_translated_stays_untranslated_through_the_sheet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its empty cell imports as no translation, so the report reads it in
+    English, never as an empty phrase; legacy's empty translations stay empty."""
+    for tag in ("en", "ca"):
+        shutil.copy(cli.MESSAGES / f"{tag}.json", tmp_path / f"{tag}.json")
+    monkeypatch.setattr(cli, "MESSAGES", tmp_path)
+    out = io.StringIO()
+    cli.export("ca", out)
+    (tmp_path / "ca.csv").write_text(out.getvalue(), encoding="utf-8")
+    assert ",About these figures,\r\n" in out.getvalue()
+    assert cli.import_("ca", tmp_path / "ca.csv") == 0
+    imported = json.loads((tmp_path / "ca.json").read_text(encoding="utf-8"))
+    assert "about_figures" not in imported
+    assert "translation_names" in imported
