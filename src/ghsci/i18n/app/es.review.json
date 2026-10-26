@@ -134,6 +134,10 @@
 	"error.geocoder_unavailable.title": "draft",
 	"error.upload_rejected.title": "draft",
 	"error.upload_rejected.content": "draft",
+	"error.upload_quota_exceeded.title": "draft",
+	"error.upload_quota_exceeded.detail": "draft",
+	"error.upload_storage_full.title": "draft",
+	"error.upload_storage_full.detail": "draft",
 	"region.grid_cell_warning": "draft",
 	"schema.OpenSpaceConfig.threshold.title": "draft",
 	"schema.OpenSpaceConfig.threshold.description": "draft"

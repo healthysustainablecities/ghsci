@@ -2631,11 +2631,6 @@ export interface components {
              */
             warnings: string[];
         };
-        /** Body_upload_api_v1_uploads_post */
-        Body_upload_api_v1_uploads_post: {
-            /** File */
-            file: string;
-        };
         /**
          * CRSReference
          * @description Reference into the app catalog's CRS lookup.
@@ -7258,7 +7253,10 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "multipart/form-data": components["schemas"]["Body_upload_api_v1_uploads_post"];
+                "multipart/form-data": {
+                    /** File */
+                    file: string;
+                };
             };
         };
         responses: {

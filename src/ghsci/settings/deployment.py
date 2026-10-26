@@ -266,6 +266,21 @@ class StorageSettings(BaseModel):
     is set. Files larger than this are rejected by the resolver
     before any read happens."""
 
+    uploads_quota_bytes: int | None = Field(default=20 * 2**30, ge=0)
+    """The most one account's uploads may hold together (20 GiB); ``None`` for
+    no limit. In ``disabled`` auth mode there is one account, the deployment.
+    Nothing deletes an upload yet, so an account at its quota stays there until
+    an administrator raises this or removes files (plan SEC-5)."""
+
+    uploads_reserve_bytes: int = Field(default=5 * 2**30, ge=0)
+    """Free space an upload must leave on the uploads volume (5 GiB): the
+    volume the projects, caches and identity database usually share. An upload
+    that would take it is refused as it arrives (507)."""
+
+    uploads_per_hour: int = Field(default=60, ge=1)
+    """Uploads one account may start per hour (per address in ``disabled``
+    mode); the next is refused with 429 and ``Retry-After``."""
+
     allow_unrestricted_uploads: bool = False
     """Explicit operator opt-in to "no source-path sandbox" for
     ``create_app_from_deployment``. Default False — the runtime

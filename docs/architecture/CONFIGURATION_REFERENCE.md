@@ -419,6 +419,9 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `project_db_dir` | `Path` | `Path("data/projects")` | Directory holding per-project DuckDB files. Derived as `data_dir/projects` unless set explicitly. |
 | `uploads_dir` | `Path \| None` | `None` | **Sandbox root** for client-supplied file paths (population, OSM, and file-based regions). When set, the resolver rejects paths outside this root, symlinks leaving the root, and files exceeding `uploads_max_size_bytes`. File-based regions additionally accept only single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`) in uploads mode. When `None`, no restriction — full filesystem access. **Production deployments MUST set this** unless `allow_unrestricted_uploads=True`. |
 | `uploads_max_size_bytes` | `int` | `1_073_741_824` (1 GiB) | Per-file size cap when `uploads_dir` is set. |
+| `uploads_quota_bytes` | `int \| None` | `21_474_836_480` (20 GiB) | The most one account's uploads may hold together; `None` for no limit. In `disabled` auth mode the deployment is the one account. An upload that would pass it is refused as it arrives (`413 upload_quota_exceeded`). Nothing deletes an upload yet, so an account at its quota stays there until this is raised or files are removed by hand. |
+| `uploads_reserve_bytes` | `int` | `5_368_709_120` (5 GiB) | Free space an upload must leave on the uploads volume, which the projects, caches and identity database usually share. An upload that would take it is refused as it arrives (`507 upload_storage_full`). |
+| `uploads_per_hour` | `int >= 1` | `60` | Uploads one account (one address in `disabled` mode) may start per hour; the next gets `429` with `Retry-After`. Process-local. |
 | `allow_unrestricted_uploads` | `bool` | `False` | Explicit operator opt-in to "no source-path sandbox". The factory `create_app_from_deployment` refuses to start unless either `uploads_dir` is set or this is `True`. Dev-only. |
 | `geometry_shredding_min_rows` | `int` | `-1` | DuckDB's `geometry_minimum_shredding_size` — the row-group size at which GEOMETRY shredding starts. `-1` disables it (DuckDB's documented "off"), `30000` is DuckDB's own default, `0` always shreds. Off because shredding is the suspected trigger for the 1.5.3 fatal that invalidates a project DB mid-apply. Belt-and-braces today: shredding is only written when `storage_compatibility_version` is ≥ v1.5.0 and GHSCI never raises it from the v0.10.2 default. |
 
@@ -444,7 +447,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `body_size_limit_mb` | `int` | `10` | Request body size cap. Uploads need this raised **and** nginx's `client_max_body_size`, or they silently `413`. |
+| `body_size_limit_mb` | `int` | `10` | Request body size cap for every route but file uploads, which stream to disk under their profile's limit (`POST /api/v1/uploads` is exempt). Keep it at 10: raising it lets any JSON route buffer that much in memory. nginx's `client_max_body_size` matches it at server scope. |
 | `db_max_pending_requests` | `int` | `16` | Max DB requests admitted and queued at the execution gate; excess gets `503` immediately rather than queueing. |
 | `db_admission_timeout_s` | `float` | `2.0` | Bounded wait for an execution slot; exceeded before starting ⇒ `503`. |
 | `db_max_concurrent_execution` | `int` | `8` | Worker threads the gate runs DB callables in. A resource cap, not the DuckDB serializer (that is a per-statement global lock). `>1` so one slow handler cannot hold the only slot and starve concurrent requests into `503`s. Must be ≤ `db_max_pending_requests`. |
@@ -910,6 +913,9 @@ startup failure rather than a default.
 | `GHSCI_STORAGE__DATA_DIR` | `storage.data_dir` — the one knob that relocates the whole tree |
 | `GHSCI_STORAGE__GLOBAL_DB_PATH` | `storage.global_db_path` (derived from `data_dir` if unset) |
 | `GHSCI_STORAGE__UPLOADS_DIR` | `storage.uploads_dir` |
+| `GHSCI_STORAGE__UPLOADS_QUOTA_BYTES` | `storage.uploads_quota_bytes` |
+| `GHSCI_STORAGE__UPLOADS_RESERVE_BYTES` | `storage.uploads_reserve_bytes` |
+| `GHSCI_STORAGE__UPLOADS_PER_HOUR` | `storage.uploads_per_hour` |
 | `GHSCI_STORAGE__ALLOW_UNRESTRICTED_UPLOADS` | `storage.allow_unrestricted_uploads` |
 | `GHSCI_EXECUTOR__CPU_WORKERS` | `executor.cpu_workers` |
 | `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `executor.indicator_workers` |

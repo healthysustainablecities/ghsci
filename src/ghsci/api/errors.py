@@ -598,6 +598,45 @@ class UploadContentRejectedError(UploadRejectedError):
         return {"kind": self.kind, "ext": self.ext}
 
 
+class UploadQuotaExceededError(ProblemError):
+    """An upload would take its account's uploads past
+    ``storage.uploads_quota_bytes``. Maps to RFC 9457 413."""
+
+    http_status = 413
+    problem_code = "upload_quota_exceeded"
+    problem_title = "Upload quota reached"
+    problem_detail: ClassVar[str] = (
+        "your uploads hold {used_bytes} of the {quota_bytes} bytes allowed; "
+        "an administrator can raise the quota"
+    )
+
+    def __init__(self, *, used_bytes: int, quota_bytes: int) -> None:
+        self.used_bytes = used_bytes
+        self.quota_bytes = quota_bytes
+        super().__init__(
+            self.problem_detail.format(used_bytes=used_bytes, quota_bytes=quota_bytes)
+        )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"quota_bytes": self.quota_bytes, "used_bytes": self.used_bytes}
+
+
+class UploadStorageFullError(ProblemError):
+    """An upload would leave the uploads volume less free space than
+    ``storage.uploads_reserve_bytes``. Maps to 507 Insufficient Storage
+    (RFC 4918): the request is fine, the server has no room for it."""
+
+    http_status = 507
+    problem_code = "upload_storage_full"
+    problem_title = "Not enough space for this upload"
+    problem_detail: ClassVar[str] = (
+        "the server is short of disk space; an administrator has to free some"
+    )
+
+    def __init__(self) -> None:
+        super().__init__(self.problem_detail)
+
+
 class PayloadTooLargeError(ProblemError):
     """An upload exceeded its profile's ``max_size_bytes`` (enforced mid-stream,
     not from a spoofable ``Content-Length``). Maps to RFC 9457 413."""

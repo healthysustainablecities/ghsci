@@ -3725,16 +3725,6 @@
             "description": "Upload profile (e.g. region_boundary)"
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_upload_api_v1_uploads_post"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3753,6 +3743,27 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "contentMediaType": "application/octet-stream",
+                    "title": "File"
+                  }
+                },
+                "title": "Body_upload_api_v1_uploads_post"
               }
             }
           }
@@ -6053,20 +6064,6 @@
         ],
         "title": "AssetVintage",
         "description": "Which vintage of a fetched product the run actually read.\n\nThe project asks for a year; the product has the vintages it has (GHSL's 5-year\nepochs, WorldPop's per-variant year range), so the two can differ, and the\nsource's ``coverage_temporal_*`` only says what the product spans. The year asked\nfor is not recorded here (a run is reused when the same product recurs, so it would\ngo stale): the page compares ``year`` with the project's own target year.\n\n``projection`` is ``None`` when the publisher does not say."
-      },
-      "Body_upload_api_v1_uploads_post": {
-        "properties": {
-          "file": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
-            "title": "File"
-          }
-        },
-        "type": "object",
-        "required": [
-          "file"
-        ],
-        "title": "Body_upload_api_v1_uploads_post"
       },
       "CRSReference": {
         "properties": {
