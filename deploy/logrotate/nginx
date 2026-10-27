@@ -1,0 +1,39 @@
+# GHSCI — nginx's log rotation, bounded by age. An EXAMPLE the operator
+# installs IN PLACE OF the distro's /etc/logrotate.d/nginx (two logrotate
+# files naming the same logs is an error, not an override; docs/DEPLOY.md,
+# "Logs and retention"):
+#
+#     sudo cp /etc/logrotate.d/nginx /etc/logrotate.d/nginx.distro
+#     sudo install -m 0644 deploy/logrotate/nginx /etc/logrotate.d/nginx
+#     sudo logrotate --debug /etc/logrotate.d/nginx   # parses, rotates nothing
+#
+# The file current Debian and Ubuntu nginx packages ship, with one line added
+# — compare it with yours first, and keep your postrotate if it differs.
+# `rotate 14` with `daily` is fourteen days only while every day rotates, and
+# `notifempty` skips a day with no requests, so fourteen files can span more;
+# `maxage 14` deletes the older ones at the next rotation. Fourteen, the same
+# as the journal (deploy/journald/ghsci-retention.conf): change both together,
+# and state the value in GHSCI_PRIVACY__LOG_RETENTION_DAYS.
+#
+# Covers the error log too, which keeps whole client addresses: it has no
+# format to change, so its retention is the only control on it.
+
+/var/log/nginx/*.log {
+	daily
+	missingok
+	rotate 14
+	maxage 14
+	compress
+	delaycompress
+	notifempty
+	create 0640 www-data adm
+	sharedscripts
+	prerotate
+		if [ -d /etc/logrotate.d/httpd-prerotate ]; then \
+			run-parts /etc/logrotate.d/httpd-prerotate; \
+		fi \
+	endscript
+	postrotate
+		invoke-rc.d nginx rotate >/dev/null 2>&1
+	endscript
+}

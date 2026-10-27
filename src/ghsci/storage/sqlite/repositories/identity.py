@@ -1327,11 +1327,14 @@ class SqliteIdentityRepository:
             _to_user(row, prefix="u_"),
         )
 
-    def list_access_tokens(self, user_id: AuthUserId) -> list[PersonalAccessToken]:
+    def list_access_tokens(
+        self, user_id: AuthUserId, *, include_revoked: bool = False
+    ) -> list[PersonalAccessToken]:
+        live = "" if include_revoked else " AND revoked_at IS NULL"
         rows = fetch_all(
             self._con,
             f"SELECT {_ACCESS_TOKEN_COLUMNS} FROM auth_personal_access_token "
-            "WHERE user_id = ? AND revoked_at IS NULL "
+            f"WHERE user_id = ?{live} "
             "ORDER BY created_at DESC, id DESC",
             (to_uuid_text(user_id),),
         )
@@ -1618,6 +1621,55 @@ class SqliteIdentityRepository:
                 (flow_id,),
             )
         return None if row is None else _to_invite_flow(row)
+
+    # --- what an account can download about itself ---------------------
+
+    def list_sessions_for_user(self, user_id: AuthUserId) -> list[AuthSession]:
+        rows = fetch_all(
+            self._con,
+            f"SELECT {_SESSION_COLUMNS} FROM auth_session WHERE user_id = ? "
+            "ORDER BY created_at DESC, id DESC",
+            (to_uuid_text(user_id),),
+        )
+        return [_to_session(row) for row in rows]
+
+    def list_invites_issued_by(self, user_id: AuthUserId) -> list[AuthInvite]:
+        rows = fetch_all(
+            self._con,
+            f"SELECT {_INVITE_COLUMNS} FROM auth_invite WHERE invited_by = ? "
+            "ORDER BY created_at DESC, id DESC",
+            (to_uuid_text(user_id),),
+        )
+        return [_to_invite(row) for row in rows]
+
+    def list_invites_for_email(self, email_normalized: str) -> list[AuthInvite]:
+        rows = fetch_all(
+            self._con,
+            f"SELECT {_INVITE_COLUMNS} FROM auth_invite WHERE email_normalized = ? "
+            "ORDER BY created_at DESC, id DESC",
+            (email_normalized,),
+        )
+        return [_to_invite(row) for row in rows]
+
+    def list_access_requests_for_email(
+        self, email_normalized: str
+    ) -> list[AccessRequest]:
+        rows = fetch_all(
+            self._con,
+            f"SELECT {_ACCESS_REQUEST_COLUMNS} FROM auth_access_request "
+            "WHERE email_normalized = ? ORDER BY created_at DESC, id DESC",
+            (email_normalized,),
+        )
+        return [_to_access_request(row) for row in rows]
+
+    def count_unused_recovery_codes(self, user_id: AuthUserId) -> int:
+        row = fetch_one(
+            self._con,
+            "SELECT COUNT(*) AS n FROM auth_recovery_code "
+            "WHERE user_id = ? AND used_at IS NULL",
+            (to_uuid_text(user_id),),
+        )
+        return int(row["n"]) if row is not None else 0
 
     # --- meta (§4.0, §12) ----------------------------------------------
 

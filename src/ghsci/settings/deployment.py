@@ -1001,6 +1001,17 @@ class AuthSettings(BaseModel):
     """Tokens one account may create an hour, charged before the password is
     checked, so creating cannot be used to make the server run Argon2 at will."""
 
+    data_export_max_per_account_per_hour: int = Field(default=5, ge=1)
+    data_export_max_per_hour: int = Field(default=100, ge=1)
+    """How often an account may download its own data (``GET /auth/me/export``),
+    and how many downloads the deployment serves an hour in all.
+
+    Counted per REQUEST, like invitation minting: an export succeeds, so a
+    failure-count limiter would never fire. Bounded at all because each one
+    walks the account's upload and project directories to report their sizes,
+    and a loop of them is disk I/O the box pays for.
+    """
+
     @model_validator(mode="after")
     def _token_default_within_ceiling(self) -> "AuthSettings":
         if self.access_token_default_ttl_days > self.access_token_max_ttl_days:
@@ -1094,6 +1105,70 @@ class I18nSettings(BaseModel):
                 f"{unknown} are not preview languages; preview languages: {sorted(previews)}"
             )
         return value
+
+
+class PrivacySettings(BaseModel):
+    """What the privacy notice says about whoever runs this deployment.
+
+    The notice (``GET /api/v1/privacy``, the app's ``/privacy`` page) states
+    what the APPLICATION does from the code and the settings that drive it.
+    What only the operator knows — who they are, how to reach them, on what
+    legal basis they process, where it is hosted, who supervises them, how
+    long the host keeps logs and backups — differs per deployment, because
+    GHSCI is open source and self-hosters run it too. So it is configured
+    here, and every field left ``None`` is rendered as "the operator of this
+    deployment has not stated …", never filled with a guess.
+
+    Free text, shown as text (never as markup or a link): the operator writes
+    it in the words they want readers to see.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    controller_name: str | None = None
+    """Who decides why and how personal data is processed here (GDPR Art.
+    13(1)(a)) — usually the institution running the deployment."""
+
+    controller_contact: str | None = None
+    """How to reach the controller, and where requests to see, correct or
+    delete data go: an address, an email, or both."""
+
+    dpo_contact: str | None = None
+    """The data protection officer's contact (Art. 13(1)(b)), where the
+    controller has one."""
+
+    legal_basis: str | None = None
+    """The legal basis for processing (Art. 13(1)(c)). The operator's to
+    state: the application cannot know whether it runs under a contract, a
+    public task or a legitimate interest."""
+
+    hosting_provider: str | None = None
+    """Who hosts the server, a recipient of everything on it (Art. 13(1)(e))."""
+
+    third_country_transfers: str | None = None
+    """Whether data leaves the EEA and on what safeguards (Art. 13(1)(f)) — for
+    example through the hosting provider or an enabled Google/GitHub sign-in."""
+
+    supervisory_authority: str | None = None
+    """The data protection authority a person may complain to (Art.
+    13(2)(d))."""
+
+    log_retention_days: int | None = Field(default=None, ge=1)
+    """How long the host keeps the system journal and the web server's logs.
+    Host configuration, not the application's: set it to what the installed
+    journald and logrotate settings enforce (``deploy/journald``,
+    ``deploy/logrotate``; docs/DEPLOY.md)."""
+
+    access_log_addresses: Literal["network", "full"] | None = None
+    """What the web server's access log keeps of a visitor's IP address:
+    ``network`` once ``deploy/nginx/ghsci-privacy-http.conf`` is installed and
+    the vhost logs with it (the /24 or /48), ``full`` with the distro's
+    default format. Host configuration again, so the operator states it."""
+
+    backup_retention_days: int | None = Field(default=None, ge=1)
+    """The longest any backup keeps a copy of the data. An erased account
+    stays in older backups until they age out, and the deletion page says so
+    with this number."""
 
 
 class SpatialServingSettings(BaseModel):
@@ -1331,6 +1406,7 @@ class DeploymentConfig(BaseSettings):
     )
     reporting: ReportingSettings = Field(default_factory=ReportingSettings)
     i18n: I18nSettings = Field(default_factory=I18nSettings)
+    privacy: PrivacySettings = Field(default_factory=PrivacySettings)
 
     @model_validator(mode="after")
     def _derive_cache_dir_from_data_dir(self) -> "DeploymentConfig":

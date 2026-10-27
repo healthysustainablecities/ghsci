@@ -5,6 +5,8 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { around } from '#lib/i18n/around.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// "May I have an account?" — the one form here that anybody may submit.
 	//
@@ -20,6 +22,10 @@
 	let busy = $state(false);
 	let submitted = $state(false);
 	let error = $state<string | null>(null);
+
+	// Article 13: what happens to the address is said where it is asked for,
+	// to someone who has no account and so no other way to have read it.
+	const [noticeBefore, noticeAfter] = around((notice) => m.request_access_privacy({ notice }));
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -82,6 +88,12 @@
 			<label for="request-company">Company</label>
 			<input id="request-company" bind:value={company} tabindex="-1" autocomplete="off" />
 		</div>
+
+		<p class="text-muted-foreground text-xs">
+			{noticeBefore}<a href="/privacy" class="text-foreground underline underline-offset-4"
+				>{m.privacy_notice_link()}</a
+			>{noticeAfter}
+		</p>
 
 		{#if error}
 			<InlineMessage variant="error" title={error} />

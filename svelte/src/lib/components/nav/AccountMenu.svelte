@@ -5,7 +5,16 @@
 	// nothing, so the legacy shared UI is unchanged.
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { goto } from '$app/navigation';
-	import { Check, CircleUser, LogOut, Monitor, Moon, ShieldCheck, Sun } from '@lucide/svelte';
+	import {
+		Check,
+		CircleUser,
+		LogOut,
+		Monitor,
+		Moon,
+		ScrollText,
+		ShieldCheck,
+		Sun
+	} from '@lucide/svelte';
 	import { api } from '#lib/api/client.js';
 	import { issuedInvites } from '#lib/admin/issuedInvites.svelte.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
@@ -78,6 +87,15 @@
 					<span>{m.account_administration()}</span>
 				</DropdownMenu.Item>
 			{/if}
+			<!-- What the app keeps about the person holding this menu, and why. The
+				 same page the request-access form links for people with no account. -->
+			<DropdownMenu.Item
+				onSelect={() => goto('/privacy')}
+				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+			>
+				<ScrollText class="size-3.5" />
+				<span>{m.account_privacy()}</span>
+			</DropdownMenu.Item>
 			<DropdownMenu.Separator />
 			<DropdownMenu.RadioGroup
 				value={themeStore.mode}

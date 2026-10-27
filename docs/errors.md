@@ -44,6 +44,7 @@ page does not list, or with a status this page does not give it.
 | <a id="invalid_token"></a>`invalid_token` | 400 | The invite token in an acceptance is unknown, expired, revoked or already used. Ask for a new invite. |
 | <a id="not_permitted"></a>`not_permitted` | 403 | The action needs an administrator with a confirmed authenticator. |
 | <a id="recent_mfa_required"></a>`recent_mfa_required` | 403 | The administrator's authentication is too old for this action. Verify the authenticator again and retry. |
+| <a id="recent_sign_in_required"></a>`recent_sign_in_required` | 403 | The account signs in only with Google or GitHub, and its sign-in is too old to close it. Sign out, sign in again with the provider, and retry. |
 | <a id="totp_already_enrolled"></a>`totp_already_enrolled` | 409 | This account already has a confirmed authenticator. Recovery is a new invite from an administrator. |
 | <a id="auth_unavailable"></a>`auth_unavailable` | 503 | The identity store cannot be reached, or the deployment has no usable sign-in provider. Retry after `Retry-After`. |
 | <a id="bootstrap_maintenance"></a>`bootstrap_maintenance` | 503 | The deployment is completing its multi-user cutover; project APIs are offline until it finishes. |

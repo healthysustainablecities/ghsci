@@ -112,6 +112,10 @@ class AuthRuntime:
     limiter_token_failures: LoginRateLimiter
     limiter_token_create: RequestRateLimiter
     limiter_token_denial_audit: RequestRateLimiter
+    #: Charged by ``GET /auth/me/export``, keyed on the account. Requests, not
+    #: failures, for the same reason as minting: the export succeeds.
+    limiter_data_export: RequestRateLimiter
+    limiter_data_export_global: RequestRateLimiter
     #: ``None`` when no provider is fully configured — the OAuth routes then
     #: answer 503 and /auth/providers reports an empty list (§4.6a).
     oauth: OAuthService | None = None

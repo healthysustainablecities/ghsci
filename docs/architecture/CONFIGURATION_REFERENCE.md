@@ -408,6 +408,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `gtfs` | `GtfsSettings` | `GtfsSettings()` | Public-transport (GTFS) service-fetch keys. §4.10 |
 | `spatial_serving` | `SpatialServingSettings` | `SpatialServingSettings()` | Build-once PMTiles materialization and analytics snapshots. §4.11 |
 | `reporting` | `ReportingSettings` | `ReportingSettings()` | The PDF reports' map imagery. §4.12 |
+| `privacy` | `PrivacySettings` | `PrivacySettings()` | What the privacy notice says about whoever runs this deployment. §4.12b |
 
 ### 4.2 `StorageSettings`
 
@@ -570,6 +571,29 @@ this setting lists it.
 |---|---|---|---|
 | `preview_languages` | `list[str]` | `[]` | Preview languages this deployment offers anyway, for development and review. Only tags marked `preview` are accepted. Empty in production. Env: `GHSCI_I18N__PREVIEW_LANGUAGES='["es"]'`. |
 
+### 4.12b `privacy` — the privacy notice (`PrivacySettings`)
+
+What the privacy notice (`/privacy`, `GET /api/v1/privacy`) says about whoever
+runs this deployment. What the application does is stated from the code and the
+settings it enforces; these are the facts only the operator knows, and they
+differ per deployment because GHSCI is open source. Every field left `None` is
+rendered as "the operator of this deployment has not stated …" — the notice
+never guesses. Free text, shown as text. docs/DEPLOY.md, "Privacy", is the
+owner's checklist.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `controller_name` | `str \| None` | `None` | Who decides why and how personal data is processed here (GDPR Art. 13(1)(a)). |
+| `controller_contact` | `str \| None` | `None` | How to reach the controller; where requests about personal data go. |
+| `dpo_contact` | `str \| None` | `None` | The data protection officer, where there is one (Art. 13(1)(b)). |
+| `legal_basis` | `str \| None` | `None` | The legal basis for the processing (Art. 13(1)(c)) — the operator's to state, not the application's. |
+| `hosting_provider` | `str \| None` | `None` | Who hosts the server. |
+| `third_country_transfers` | `str \| None` | `None` | Whether data leaves the EEA, and on what safeguards (Art. 13(1)(f)). |
+| `supervisory_authority` | `str \| None` | `None` | The authority a person may complain to (Art. 13(2)(d)). |
+| `log_retention_days` | `int \| None` | `None` | How long the host keeps the system journal and nginx's logs. Host configuration: set it to what `deploy/journald/ghsci-retention.conf` and `deploy/logrotate/nginx` enforce once installed (14). |
+| `access_log_addresses` | `"network" \| "full" \| None` | `None` | What nginx's access log keeps of a visitor's address: `network` once `deploy/nginx/ghsci-privacy-http.conf` is installed and the vhost logs with `ghsci_privacy`, `full` with the distro's format. |
+| `backup_retention_days` | `int \| None` | `None` | The longest any backup keeps account or project data. An erased account stays in older backups until they age out; the account-deletion confirmation states this number. |
+
 ### 4.13 `auth` — multi-user authentication (`AuthSettings`)
 
 `21_MULTI_USER.md`. Ships **disabled** by default; a deployment reaches
@@ -603,6 +627,7 @@ section (see the mode table below).
 | `access_token_rate_limit_per_minute` | `int` | `600` | Requests a minute for each token. |
 | `access_token_user_rate_limit_per_minute` | `int` | `1200` | Requests a minute for all of one account's tokens together, so another token buys no other budget. Browser sessions are not counted. |
 | `access_token_create_max_per_hour` | `int` | `20` | Tokens one account may create an hour, charged before the password check. |
+| `data_export_max_per_account_per_hour` / `data_export_max_per_hour` | `int` | `5` / `100` | How often one account may download its own data (`GET /api/v1/auth/me/export`), and how many downloads the deployment serves an hour. Counts requests, not failures. |
 
 The mode and the sentinel are checked **against each other** at startup, in both
 directions:
@@ -920,7 +945,7 @@ Other API knobs (Idempotency TTL, body size, rate limits) live in
 `DeploymentConfig` uses `pydantic-settings` with prefix `GHSCI_` and nested
 delimiter `__`. A selection per section — except `auth` and `mail`, which are
 listed in full below because a half-configured identity or mail server is a
-startup failure rather than a default.
+startup failure rather than a default, and `privacy`, listed in full in §8.2.
 
 | Env var | Sets |
 |---|---|
@@ -1028,6 +1053,26 @@ chose. See `21_MULTI_USER.md` for the design these implement.
 | `GHSCI_AUTH__ACCESS_REQUEST_MAX_PER_IP_PER_HOUR` | `auth.access_request_max_per_ip_per_hour` |
 | `GHSCI_AUTH__ACCESS_REQUEST_MAX_PER_HOUR` | `auth.access_request_max_per_hour` — the global counter, which is the one that matters under a botnet: per-IP alone is defeated by using more IPs |
 | `GHSCI_AUTH__ACCESS_REQUEST_RETENTION_DAYS` | `auth.access_request_retention_days` — handled rows only; pending ones are the queue, not litter |
+| `GHSCI_AUTH__DATA_EXPORT_MAX_PER_ACCOUNT_PER_HOUR` | `auth.data_export_max_per_account_per_hour` — how often one account may download its own data |
+| `GHSCI_AUTH__DATA_EXPORT_MAX_PER_HOUR` | `auth.data_export_max_per_hour` — the global counter for the same |
+
+### 8.2 Privacy notice (`GHSCI_PRIVACY__*`)
+
+Every `PrivacySettings` field (§4.12b). Unset is a statement too: the notice
+says the operator has not stated it.
+
+| Env var | Sets |
+|---|---|
+| `GHSCI_PRIVACY__CONTROLLER_NAME` | `privacy.controller_name` |
+| `GHSCI_PRIVACY__CONTROLLER_CONTACT` | `privacy.controller_contact` |
+| `GHSCI_PRIVACY__DPO_CONTACT` | `privacy.dpo_contact` |
+| `GHSCI_PRIVACY__LEGAL_BASIS` | `privacy.legal_basis` |
+| `GHSCI_PRIVACY__HOSTING_PROVIDER` | `privacy.hosting_provider` |
+| `GHSCI_PRIVACY__THIRD_COUNTRY_TRANSFERS` | `privacy.third_country_transfers` |
+| `GHSCI_PRIVACY__SUPERVISORY_AUTHORITY` | `privacy.supervisory_authority` |
+| `GHSCI_PRIVACY__LOG_RETENTION_DAYS` | `privacy.log_retention_days` — what the installed host log settings keep |
+| `GHSCI_PRIVACY__ACCESS_LOG_ADDRESSES` | `privacy.access_log_addresses` (`network` \| `full`) |
+| `GHSCI_PRIVACY__BACKUP_RETENTION_DAYS` | `privacy.backup_retention_days` — the longest a backup keeps a copy |
 
 Two failure modes, and they differ:
 

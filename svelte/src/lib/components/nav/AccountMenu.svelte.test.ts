@@ -75,3 +75,11 @@ test('the theme choices are a group named by their heading', async () => {
 	await expect.element(themes).toBeInTheDocument();
 	await expect.element(themes.getByRole('menuitemradio', { name: 'Dark' })).toBeInTheDocument();
 });
+
+test('the privacy notice is one choice away', async () => {
+	const screen = await render(AccountMenu);
+	await screen.getByRole('button', { name: 'Account' }).click();
+	await screen.getByRole('menuitem', { name: 'Privacy notice' }).click();
+
+	expect(mocks.goto).toHaveBeenCalledWith('/privacy');
+});

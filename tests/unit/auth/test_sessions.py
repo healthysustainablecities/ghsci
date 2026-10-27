@@ -212,3 +212,21 @@ def test_recent_mfa_window(store: AuthStore) -> None:
         assert not service.has_recent_mfa(
             resolved[0], now=_T0 + timedelta(minutes=11), max_age_s=600
         )
+
+
+def test_recent_sign_in_window(store: AuthStore) -> None:
+    """The re-authentication an account with neither a password nor an
+    authenticator can give: a sign-in this recent. Sessions rotate at every
+    sign-in, so ``created_at`` is when it happened."""
+
+    service = SessionService(_settings(recent_mfa_window_s=900))
+    with store.repository() as repo:
+        user = _make_user(repo)
+        raw = service.issue(
+            repo, user, state="active", now=_T0, client_ip=None, user_agent=None
+        )
+        resolved = service.resolve(repo, raw, now=_T0)
+        assert resolved is not None
+        session = resolved[0]
+        assert service.has_recent_sign_in(session, now=_T0 + timedelta(minutes=14))
+        assert not service.has_recent_sign_in(session, now=_T0 + timedelta(minutes=16))

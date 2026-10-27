@@ -24,6 +24,12 @@ from ghsci.storage.interfaces.identity import (
 #: this much has elapsed, so auth writes stay at login frequency.
 TOUCH_INTERVAL = timedelta(minutes=15)
 
+#: How often the API deletes expired and revoked sessions, spent OAuth
+#: transactions and invite flows (``build_app``'s periodic loop). Named here
+#: because the privacy notice states it: a row past its expiry is gone within
+#: this long while the API runs.
+SESSION_SWEEP_INTERVAL_S = 900
+
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
@@ -189,3 +195,15 @@ class SessionService:
             session.mfa_verified_at is not None
             and now - session.mfa_verified_at <= window
         )
+
+    def has_recent_sign_in(self, session: AuthSession, *, now: datetime) -> bool:
+        """Whether this session began inside the recent-authentication window.
+
+        The re-authentication available to an account with neither a password
+        nor an authenticator — one that signs in only with Google or GitHub:
+        a fresh provider sign-in. Sessions rotate at every sign-in (§4.8), so
+        ``created_at`` is when the person last proved who they are. Same
+        window as :meth:`has_recent_mfa`, so "recent" means one thing.
+        """
+
+        return now - session.created_at <= self._recent_mfa

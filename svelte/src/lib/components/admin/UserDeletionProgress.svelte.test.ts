@@ -11,12 +11,16 @@ const mocks = vi.hoisted(() => ({
 		projects_deleted: 1,
 		cancellable: false
 	},
-	post: vi.fn()
+	post: vi.fn(),
+	gets: [] as unknown[][]
 }));
 
 vi.mock('#lib/api/client.js', () => ({
 	api: {
-		GET: () => Promise.resolve({ data: mocks.deletion, error: undefined }),
+		GET: (...args: unknown[]) => {
+			mocks.gets.push(args);
+			return Promise.resolve({ data: mocks.deletion, error: undefined });
+		},
 		POST: mocks.post
 	}
 }));
@@ -24,6 +28,7 @@ vi.mock('#lib/api/client.js', () => ({
 import UserDeletionProgress from './UserDeletionProgress.svelte';
 
 beforeEach(() => {
+	mocks.gets = [];
 	mocks.post.mockReset().mockResolvedValue({ data: {}, error: undefined });
 	mocks.deletion = {
 		operation_id: 'op-1',
@@ -88,4 +93,19 @@ test('a completed deletion still renders — the record outlives the account', a
 
 	await expect.element(screen.getByText('Deleted')).toBeInTheDocument();
 	await expect.element(screen.getByText('3 of 3 projects')).toBeInTheDocument();
+});
+
+test('an account that closed itself sees where it stood, without polling', async () => {
+	// Its sessions were revoked by the request that started the deletion, so
+	// the admin endpoint is no use to it: it shows the 202 it was given.
+	const screen = await render(UserDeletionProgress, {
+		operationId: 'op-1',
+		initial: { ...mocks.deletion, projects_deleted: 0 },
+		follow: false
+	});
+
+	await expect.element(screen.getByText('Deleting projects')).toBeInTheDocument();
+	await expect.element(screen.getByText('0 of 3 projects')).toBeInTheDocument();
+	await expect.element(screen.getByText(/cannot be cancelled/)).toBeInTheDocument();
+	expect(mocks.gets).toEqual([]);
 });

@@ -69,6 +69,7 @@ from ghsci.api.middleware import (
 from ghsci.api.network_guard import LocalCallersOnlyMiddleware
 from ghsci.api.openapi import install_contract, operation_id
 from ghsci.api.origin_guard import OriginGuardMiddleware
+from ghsci.api.routes.account import router as account_router
 from ghsci.api.routes.admin import router as admin_router
 from ghsci.api.routes.analysis import router as analysis_router
 from ghsci.api.routes.assets import router as assets_router
@@ -86,6 +87,7 @@ from ghsci.api.routes.incidents import (
 from ghsci.api.routes.indicator_results import router as indicator_results_router
 from ghsci.api.routes.indicators import router as indicators_router
 from ghsci.api.routes.layers import router as layers_router
+from ghsci.api.routes.privacy import router as privacy_router
 from ghsci.api.routes.project_deletions import router as project_deletions_router
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
@@ -107,7 +109,7 @@ from ghsci.auth.mail import build_invitation_delivery
 from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
 from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
-from ghsci.auth.sessions import SessionService
+from ghsci.auth.sessions import SESSION_SWEEP_INTERVAL_S, SessionService
 from ghsci.auth.tokens import ENDED_TOKEN_RETENTION, AccessTokenService
 from ghsci.auth.totp import TotpService
 from ghsci.diagnostics import FailureEnvelopeFactory
@@ -236,6 +238,103 @@ _EXPOSE_HEADERS = [
 
 
 _DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024  # matches ServerSettings default (10 MB)
+
+
+def build_auth_runtime(
+    auth: AuthSettings, auth_store: AuthStore, mail: MailSettings | None = None
+) -> AuthRuntime:
+    """Every service the auth surface resolves off ``app.state.auth_runtime``.
+
+    Its own function so a test can stand up the auth routers over a bare app
+    without the rest of ``create_app`` — the DuckDB tier included — and still
+    get the limiters, TTLs and delivery the real app wires.
+    """
+
+    if auth.totp_encryption_keys is None:
+        raise ValueError("build_auth_runtime requires totp_encryption_keys")
+    # A provider needs BOTH credentials and public_base_url to be usable:
+    # redirect_uri comes from config and must match the registered value
+    # byte-for-byte (§4.4). A half-configured provider is treated as
+    # absent rather than offered and then failing at the callback.
+    oauth_service = OAuthService(auth) if auth.public_base_url else None
+    if oauth_service is not None and not oauth_service.configured_providers():
+        # Construction owns an httpx pool. A canonical base URL without a
+        # complete provider is valid configuration, but discarding the
+        # unusable service must not discard its open sockets with it.
+        oauth_service.close()
+        oauth_service = None
+    return AuthRuntime(
+        settings=auth,
+        store=auth_store,
+        sessions=SessionService(auth),
+        totp=TotpService(auth.totp_encryption_keys),
+        passwords=PasswordService(max_concurrency=auth.argon2_max_concurrency),
+        limiter_account=LoginRateLimiter(
+            max_failures=auth.login_rate_limit_account_attempts,
+            window_s=auth.login_rate_limit_window_s,
+        ),
+        limiter_source=LoginRateLimiter(
+            max_failures=auth.login_rate_limit_source_attempts,
+            window_s=auth.login_rate_limit_window_s,
+        ),
+        limiter_public_auth=RequestRateLimiter(
+            max_requests=auth.public_auth_max_per_ip_per_hour,
+            window_s=3600,
+        ),
+        limiter_public_auth_global=RequestRateLimiter(
+            max_requests=auth.public_auth_max_per_hour,
+            window_s=3600,
+            max_keys=1,
+        ),
+        limiter_access_requests=RequestRateLimiter(
+            max_requests=auth.access_request_max_per_ip_per_hour,
+            window_s=3600,
+        ),
+        limiter_access_requests_global=RequestRateLimiter(
+            max_requests=auth.access_request_max_per_hour,
+            window_s=3600,
+            # One global counter, so a small map is the whole map.
+            max_keys=1,
+        ),
+        limiter_invite_mint=RequestRateLimiter(
+            max_requests=auth.invite_mint_max_per_address_per_hour,
+            window_s=3600,
+        ),
+        limiter_invite_mint_global=RequestRateLimiter(
+            max_requests=auth.invite_mint_max_per_hour,
+            window_s=3600,
+            max_keys=1,
+        ),
+        limiter_data_export=RequestRateLimiter(
+            max_requests=auth.data_export_max_per_account_per_hour,
+            window_s=3600,
+        ),
+        limiter_data_export_global=RequestRateLimiter(
+            max_requests=auth.data_export_max_per_hour,
+            window_s=3600,
+            max_keys=1,
+        ),
+        tokens=AccessTokenService(auth),
+        limiter_token=RequestRateLimiter(
+            max_requests=auth.access_token_rate_limit_per_minute, window_s=60
+        ),
+        limiter_token_user=RequestRateLimiter(
+            max_requests=auth.access_token_user_rate_limit_per_minute, window_s=60
+        ),
+        # Same thresholds as the login source bucket, a bucket of its own:
+        # a script stuck on a revoked token must not back off its whole
+        # network's sign-ins.
+        limiter_token_failures=LoginRateLimiter(
+            max_failures=auth.login_rate_limit_source_attempts,
+            window_s=auth.login_rate_limit_window_s,
+        ),
+        limiter_token_create=RequestRateLimiter(
+            max_requests=auth.access_token_create_max_per_hour, window_s=3600
+        ),
+        limiter_token_denial_audit=RequestRateLimiter(max_requests=1, window_s=60),
+        oauth=oauth_service,
+        invitations=build_invitation_delivery(mail or MailSettings()),
+    )
 
 
 def create_app(
@@ -455,82 +554,12 @@ def create_app(
                 "create_app: auth.mode != 'disabled' requires secret_key and "
                 "totp_encryption_keys"
             )
-        # A provider needs BOTH credentials and public_base_url to be usable:
-        # redirect_uri comes from config and must match the registered value
-        # byte-for-byte (§4.4). A half-configured provider is treated as
-        # absent rather than offered and then failing at the callback.
-        oauth_service = OAuthService(auth) if auth.public_base_url else None
-        if oauth_service is not None and not oauth_service.configured_providers():
-            # Construction owns an httpx pool. A canonical base URL without a
-            # complete provider is valid configuration, but discarding the
-            # unusable service must not discard its open sockets with it.
-            oauth_service.close()
-            oauth_service = None
-        app.state.auth_runtime = AuthRuntime(
-            settings=auth,
-            store=auth_store,
-            sessions=SessionService(auth),
-            totp=TotpService(auth.totp_encryption_keys),
-            passwords=PasswordService(max_concurrency=auth.argon2_max_concurrency),
-            limiter_account=LoginRateLimiter(
-                max_failures=auth.login_rate_limit_account_attempts,
-                window_s=auth.login_rate_limit_window_s,
-            ),
-            limiter_source=LoginRateLimiter(
-                max_failures=auth.login_rate_limit_source_attempts,
-                window_s=auth.login_rate_limit_window_s,
-            ),
-            limiter_public_auth=RequestRateLimiter(
-                max_requests=auth.public_auth_max_per_ip_per_hour,
-                window_s=3600,
-            ),
-            limiter_public_auth_global=RequestRateLimiter(
-                max_requests=auth.public_auth_max_per_hour,
-                window_s=3600,
-                max_keys=1,
-            ),
-            limiter_access_requests=RequestRateLimiter(
-                max_requests=auth.access_request_max_per_ip_per_hour,
-                window_s=3600,
-            ),
-            limiter_access_requests_global=RequestRateLimiter(
-                max_requests=auth.access_request_max_per_hour,
-                window_s=3600,
-                # One global counter, so a small map is the whole map.
-                max_keys=1,
-            ),
-            limiter_invite_mint=RequestRateLimiter(
-                max_requests=auth.invite_mint_max_per_address_per_hour,
-                window_s=3600,
-            ),
-            limiter_invite_mint_global=RequestRateLimiter(
-                max_requests=auth.invite_mint_max_per_hour,
-                window_s=3600,
-                max_keys=1,
-            ),
-            tokens=AccessTokenService(auth),
-            limiter_token=RequestRateLimiter(
-                max_requests=auth.access_token_rate_limit_per_minute, window_s=60
-            ),
-            limiter_token_user=RequestRateLimiter(
-                max_requests=auth.access_token_user_rate_limit_per_minute, window_s=60
-            ),
-            # Same thresholds as the login source bucket, a bucket of its own:
-            # a script stuck on a revoked token must not back off its whole
-            # network's sign-ins.
-            limiter_token_failures=LoginRateLimiter(
-                max_failures=auth.login_rate_limit_source_attempts,
-                window_s=auth.login_rate_limit_window_s,
-            ),
-            limiter_token_create=RequestRateLimiter(
-                max_requests=auth.access_token_create_max_per_hour, window_s=3600
-            ),
-            limiter_token_denial_audit=RequestRateLimiter(max_requests=1, window_s=60),
-            oauth=oauth_service,
-            invitations=build_invitation_delivery(mail or MailSettings()),
-        )
+        app.state.auth_runtime = build_auth_runtime(auth, auth_store, mail)
         app.include_router(auth_router)
         app.include_router(tokens_router)
+        # What the signed-in user can do about their own data: download it,
+        # or close the account. Beside the auth router, under the same prefix.
+        app.include_router(account_router)
         app.include_router(admin_router)
 
     # ---- Defence in depth for the auth-off workspace (plan SEC-1) -------
@@ -626,6 +655,10 @@ def create_app(
     # to reach. The instantiate route carries its own `require_session` in the
     # decorator rather than inheriting one from the mount.
     app.include_router(templates_router)
+    # Bare and mounted in every mode: the privacy notice is for people the app
+    # holds data about, signed in or not — the access-request form links it to
+    # visitors with no account, and a `disabled` deployment still logs.
+    app.include_router(privacy_router)
     app.include_router(projects_router, dependencies=protected)
     # NOT project_scoped: the operation outlives the project, so there is no
     # owner row left to resolve. `requested_by` on the ledger is the check.
@@ -863,7 +896,9 @@ def build_app(
             """Periodic safety sweep; callbacks remain the fast path."""
 
             next_cache_maintenance = asyncio.get_running_loop().time() + 900.0
-            next_session_sweep = asyncio.get_running_loop().time() + 900.0
+            next_session_sweep = (
+                asyncio.get_running_loop().time() + SESSION_SWEEP_INTERVAL_S
+            )
             while not stop_reconciliation.is_set():
                 try:
                     await asyncio.wait_for(stop_reconciliation.wait(), timeout=2.0)
@@ -921,7 +956,8 @@ def build_app(
                             )
                         finally:
                             next_session_sweep = (
-                                asyncio.get_running_loop().time() + 900.0
+                                asyncio.get_running_loop().time()
+                                + SESSION_SWEEP_INTERVAL_S
                             )
 
         async def _reconcile_deletions() -> None:

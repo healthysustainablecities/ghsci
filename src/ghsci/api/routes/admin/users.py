@@ -54,6 +54,7 @@ from ghsci.storage.interfaces.identity import (
     LastActiveAdminError,
     UnknownUserError,
     UserDeletingError,
+    UserDeletionOperation,
     UserRole,
     UserStatus,
 )
@@ -65,8 +66,10 @@ router = APIRouter()
 
 
 class SelfDeletionProblem(ProblemError):
-    """An administrator deleting their own account would revoke their own
-    session mid-operation and leave nobody able to resume it."""
+    """Not through the console. An account closes itself with
+    ``DELETE /auth/me``, which asks for that account's own re-authentication
+    and refuses the last active administrator — the one case where nobody
+    would be left able to resume a stuck deletion."""
 
     http_status = 409
     problem_code = "self_deletion"
@@ -419,7 +422,7 @@ def _account_deletion_service(request: Request) -> Any:
     return getattr(request.app.state, "account_deletion_service", None)
 
 
-def _deletion_out(runtime: Any, operation: Any) -> UserDeletionOut:
+def deletion_out(runtime: Any, operation: Any) -> UserDeletionOut:
     with runtime.store.repository() as repo:
         captured = repo.captured_projects(operation.id)
     return UserDeletionOut(
@@ -430,6 +433,44 @@ def _deletion_out(runtime: Any, operation: Any) -> UserDeletionOut:
         projects_total=len(captured),
         projects_deleted=sum(1 for entry in captured if entry.state == "deleted"),
     )
+
+
+async def freeze_account(
+    request: Request, target: Any, *, actor_id: AuthUserId
+) -> UserDeletionOperation:
+    """Close an account: the ONE path, whoever asks.
+
+    ``DELETE /admin/users/{id}`` and the account's own ``DELETE /auth/me`` both
+    end here, so the refusals (a transfer in flight, the last active
+    administrator) and the freeze itself cannot differ between them. What each
+    caller checks first — typed confirmation, recent MFA, the account's own
+    re-authentication — is the caller's.
+
+    Async so it can hold the EXCLUSIVE lease across the enumeration and the
+    write. It drains project mutations already admitted, so no new project can
+    be created for this owner between reading the authoritative set and
+    capturing it. It does NOT make the two databases atomic, and nothing here
+    pretends it does: the auth.sqlite write is its own transaction, and the
+    credential paths are covered separately by `is_user_deleting`. Every
+    synchronous store call goes through the threadpool — a sync SQLite read on
+    the event loop blocks every other request (`test_no_sync_db_on_loop`).
+    """
+
+    await run_in_threadpool(_assert_no_inflight_transfer, request, str(target.id))
+    service = _account_deletion_service(request)
+    if service is None:
+        raise AuthUnavailableProblem()
+    try:
+        async with request.app.state.maintenance.exclusive():
+            operation: UserDeletionOperation = await run_in_threadpool(
+                service.freeze,
+                target.id,
+                email_hint=target.email_normalized,
+                actor_id=actor_id,
+            )
+    except LastActiveAdminError as exc:
+        raise LastAdminProblem() from exc
+    return operation
 
 
 # --- routes ----------------------------------------------------------
@@ -931,27 +972,7 @@ async def delete_user(
         raise UserNotFoundProblem() from exc
     if normalize_email(body.confirm_email) != target.email_normalized:
         raise ConfirmationMismatchProblem()
-    await run_in_threadpool(_assert_no_inflight_transfer, request, str(uid))
-
-    service = _account_deletion_service(request)
-    if service is None:
-        raise AuthUnavailableProblem()
-    # The EXCLUSIVE lease, held across the enumeration and the write. It drains
-    # project mutations already admitted, so no new project can be created for
-    # this owner between reading the authoritative set and capturing it. It
-    # does NOT make the two databases atomic, and nothing here pretends it
-    # does: the auth.sqlite write is its own transaction, and the credential
-    # paths are covered separately by `is_user_deleting`.
-    try:
-        async with request.app.state.maintenance.exclusive():
-            operation = await run_in_threadpool(
-                service.freeze,
-                uid,
-                email_hint=target.email_normalized,
-                actor_id=admin.user.id,
-            )
-    except LastActiveAdminError as exc:
-        raise LastAdminProblem() from exc
+    operation = await freeze_account(request, target, actor_id=admin.user.id)
     audit(
         "admin.user.delete",
         request=request,
@@ -960,7 +981,7 @@ async def delete_user(
         operation_id=operation.id,
     )
     no_store(response)
-    return await run_in_threadpool(_deletion_out, runtime, operation)
+    return await run_in_threadpool(deletion_out, runtime, operation)
 
 
 @router.get("/user-deletions/{operation_id}", response_model=UserDeletionOut)
@@ -976,7 +997,7 @@ def get_user_deletion(
     if operation is None:
         raise NotFoundError(f"no deletion operation {operation_id}")
     no_store(response)
-    return _deletion_out(runtime, operation)
+    return deletion_out(runtime, operation)
 
 
 @router.post("/user-deletions/{operation_id}/resume", response_model=UserDeletionOut)
@@ -1009,4 +1030,4 @@ def resume_user_deletion(
         operation_id=operation_id,
     )
     no_store(response)
-    return _deletion_out(runtime, operation)
+    return deletion_out(runtime, operation)

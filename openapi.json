@@ -124,6 +124,62 @@
             "APIKeyCookie": []
           }
         ]
+      },
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Delete My Account",
+        "description": "Close the caller's own account and everything it owns. **202, and\nuncancellable.**\n\nThe freeze happens before this returns \u2014 every session revoked (this one\nincluded, so the cookie is cleared too), live invitations to the address\nrevoked, the account disabled \u2014 and the projects, their data and the\nuploads are deleted after it on the durable ledger an administrator can\nfollow and resume. Backups are not touched: copies in them expire on the\nbackup schedule.\n\n``400`` when the typed address is not the account's; ``401`` for a wrong\npassword; ``403`` when the authenticator verification or the sign-in is\ntoo old; ``409`` for the last active administrator and for a transfer in\nflight.",
+        "operationId": "delete_my_account",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountDeleteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeletionOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/auth/me/preferences": {
@@ -806,6 +862,83 @@
             "$ref": "#/components/responses/Problem"
           }
         }
+      }
+    },
+    "/api/v1/auth/me/export": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Export My Data",
+        "description": "A copy of what the app holds about the caller, as a JSON download.\n\nRate limited per account and in all (``data_export_max_*``): each export\nwalks the account's directories to size them. Audited, like the\nadministrator's export \u2014 a file of personal data is leaving the server.",
+        "operationId": "export_my_data",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataExport"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/me/deletion": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Preview My Deletion",
+        "description": "What ``DELETE /me`` would take, and what it will ask for.",
+        "operationId": "preview_my_deletion",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeletionPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/admin/invites": {
@@ -2507,6 +2640,30 @@
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/privacy": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Privacy Notice",
+        "operationId": "privacy_notice",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyNotice"
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -6932,6 +7089,79 @@
         "title": "AccessRequestPatch",
         "description": "PATCH, not DELETE. Dismissing is a decision worth keeping: it is what\nstops the same address cycling back through the queue unexplained, and it\nis what an administrator looks at when the person emails to ask."
       },
+      "AccountDeleteBody": {
+        "properties": {
+          "confirm_email": {
+            "type": "string",
+            "title": "Confirm Email"
+          },
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirm_email"
+        ],
+        "title": "AccountDeleteBody",
+        "description": "Typed confirmation \u2014 the account's own address, because this has no\nundo \u2014 and the current password, for an account that has one."
+      },
+      "AccountDeletionPreview": {
+        "properties": {
+          "projects": {
+            "type": "integer",
+            "title": "Projects"
+          },
+          "reauthentication": {
+            "type": "string",
+            "enum": [
+              "authenticator",
+              "password",
+              "sign_in"
+            ],
+            "title": "Reauthentication"
+          },
+          "reauthenticated": {
+            "type": "boolean",
+            "title": "Reauthenticated"
+          },
+          "last_admin": {
+            "type": "boolean",
+            "title": "Last Admin"
+          },
+          "backup_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Retention Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "projects",
+          "reauthentication",
+          "reauthenticated",
+          "last_admin",
+          "backup_retention_days"
+        ],
+        "title": "AccountDeletionPreview",
+        "description": "What closing the account would take, so the confirmation can say it."
+      },
       "AdmissionState": {
         "properties": {
           "blocked": {
@@ -8443,6 +8673,112 @@
         ],
         "title": "CurrentRegionResponse"
       },
+      "DataExport": {
+        "properties": {
+          "format": {
+            "type": "string",
+            "const": "ghsci-account-export",
+            "title": "Format",
+            "default": "ghsci-account-export"
+          },
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "account": {
+            "$ref": "#/components/schemas/ExportAccount"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/ExportSession"
+            },
+            "type": "array",
+            "title": "Sessions"
+          },
+          "oauth_links": {
+            "items": {
+              "$ref": "#/components/schemas/ExportOAuthLink"
+            },
+            "type": "array",
+            "title": "Oauth Links"
+          },
+          "access_tokens": {
+            "items": {
+              "$ref": "#/components/schemas/ExportAccessToken"
+            },
+            "type": "array",
+            "title": "Access Tokens"
+          },
+          "access_requests": {
+            "items": {
+              "$ref": "#/components/schemas/ExportAccessRequest"
+            },
+            "type": "array",
+            "title": "Access Requests"
+          },
+          "invites_sent": {
+            "items": {
+              "$ref": "#/components/schemas/ExportInvite"
+            },
+            "type": "array",
+            "title": "Invites Sent"
+          },
+          "invites_received": {
+            "items": {
+              "$ref": "#/components/schemas/ExportInvite"
+            },
+            "type": "array",
+            "title": "Invites Received"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ExportProject"
+            },
+            "type": "array",
+            "title": "Projects"
+          },
+          "uploads": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ExportUpload"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploads"
+          },
+          "audit_log": {
+            "$ref": "#/components/schemas/ExportAuditLog"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generated_at",
+          "account",
+          "sessions",
+          "oauth_links",
+          "access_tokens",
+          "access_requests",
+          "invites_sent",
+          "invites_received",
+          "projects",
+          "uploads",
+          "audit_log"
+        ],
+        "title": "DataExport"
+      },
       "Dataset": {
         "properties": {
           "id": {
@@ -8539,6 +8875,520 @@
         ],
         "title": "DraftBody",
         "description": "Permissive validation for ``PUT \u2026/draft``. The draft is a\nwork-in-progress, possibly-incomplete config (see\n``04_CONFIGURATION_MANAGEMENT.md`` \"Draft vs snapshot\"), so the\nonly hard requirement is the identity needed for the ``projects``\nrow; every other section is optional and passes through via\n``extra=\"allow\"``. Full ``ProjectConfig`` validation is deferred\nto apply."
+      },
+      "ExportAccessRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "handled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handled At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "note",
+          "status",
+          "created_at",
+          "handled_at"
+        ],
+        "title": "ExportAccessRequest"
+      },
+      "ExportAccessToken": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Scopes"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "scopes",
+          "created_at",
+          "expires_at",
+          "last_used_at",
+          "revoked_at"
+        ],
+        "title": "ExportAccessToken",
+        "description": "A personal access token, by what its list shows: never its secret, its\nkeyed hash or the public id inside it."
+      },
+      "ExportAccount": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "email_verified": {
+            "type": "boolean",
+            "title": "Email Verified"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "ui_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ui Language"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At"
+          },
+          "password_changed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Changed At"
+          },
+          "sign_in_methods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sign In Methods"
+          },
+          "totp_enrolled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Enrolled At"
+          },
+          "totp_confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Confirmed At"
+          },
+          "recovery_codes_unused": {
+            "type": "integer",
+            "title": "Recovery Codes Unused"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "email_verified",
+          "display_name",
+          "role",
+          "status",
+          "ui_language",
+          "created_at",
+          "last_login_at",
+          "password_changed_at",
+          "sign_in_methods",
+          "totp_enrolled_at",
+          "totp_confirmed_at",
+          "recovery_codes_unused"
+        ],
+        "title": "ExportAccount"
+      },
+      "ExportAuditLog": {
+        "properties": {
+          "included": {
+            "type": "boolean",
+            "const": false,
+            "title": "Included",
+            "default": false
+          },
+          "held_in": {
+            "type": "string",
+            "const": "system_journal",
+            "title": "Held In",
+            "default": "system_journal"
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": "Sign-ins, invitations and changes to accounts are recorded in the server's system log, which this file does not include. Ask the operator of this deployment for them."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "retention_days"
+        ],
+        "title": "ExportAuditLog",
+        "description": "Where the security events about the account are, since they are not here."
+      },
+      "ExportInvite": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "purpose": {
+            "type": "string",
+            "title": "Purpose"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "accepted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "delivery_state": {
+            "type": "string",
+            "title": "Delivery State"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "role",
+          "purpose",
+          "created_at",
+          "expires_at",
+          "accepted_at",
+          "revoked_at",
+          "delivery_state"
+        ],
+        "title": "ExportInvite"
+      },
+      "ExportOAuthLink": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "provider_account_id": {
+            "type": "string",
+            "title": "Provider Account Id"
+          },
+          "email_at_link": {
+            "type": "string",
+            "title": "Email At Link"
+          },
+          "linked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Linked At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "provider",
+          "provider_account_id",
+          "email_at_link",
+          "linked_at"
+        ],
+        "title": "ExportOAuthLink"
+      },
+      "ExportProject": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "codename": {
+            "type": "string",
+            "title": "Codename"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "size_on_disk_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size On Disk Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "codename",
+          "name",
+          "created_at",
+          "size_on_disk_bytes"
+        ],
+        "title": "ExportProject"
+      },
+      "ExportSession": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_used_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Used At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "absolute_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Absolute Expires At"
+          },
+          "mfa_verified_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfa Verified At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "current": {
+            "type": "boolean",
+            "title": "Current"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state",
+          "created_at",
+          "last_used_at",
+          "expires_at",
+          "absolute_expires_at",
+          "mfa_verified_at",
+          "revoked_at",
+          "current"
+        ],
+        "title": "ExportSession",
+        "description": "One sign-in. The session's id, and the keyed hashes of the address and\nbrowser it came from, stay in the store: each is a credential or derived\nfrom one, and none tells the reader anything."
+      },
+      "ExportUpload": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "modified_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Modified At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "size_bytes",
+          "modified_at"
+        ],
+        "title": "ExportUpload"
       },
       "FactoryResetRequest": {
         "properties": {
@@ -10916,6 +11766,258 @@
           "ui_language"
         ],
         "title": "PreferencesRequest"
+      },
+      "PrivacyNotice": {
+        "properties": {
+          "operator": {
+            "$ref": "#/components/schemas/PrivacyOperator"
+          },
+          "accounts": {
+            "type": "boolean",
+            "title": "Accounts"
+          },
+          "access_requests": {
+            "type": "boolean",
+            "title": "Access Requests"
+          },
+          "oauth_providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Oauth Providers"
+          },
+          "mail_delivery": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "manual",
+                  "smtp"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mail Delivery"
+          },
+          "retention": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrivacyRetention"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "geocoder": {
+            "type": "string",
+            "title": "Geocoder"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operator",
+          "accounts",
+          "access_requests",
+          "oauth_providers",
+          "mail_delivery",
+          "retention",
+          "geocoder"
+        ],
+        "title": "PrivacyNotice"
+      },
+      "PrivacyOperator": {
+        "properties": {
+          "controller_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controller Name"
+          },
+          "controller_contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controller Contact"
+          },
+          "dpo_contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dpo Contact"
+          },
+          "hosting_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosting Provider"
+          },
+          "supervisory_authority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supervisory Authority"
+          },
+          "legal_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legal Basis"
+          },
+          "third_country_transfers": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Third Country Transfers"
+          },
+          "log_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Retention Days"
+          },
+          "access_log_addresses": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "network",
+                  "full"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Log Addresses"
+          },
+          "backup_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Retention Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "controller_name",
+          "controller_contact",
+          "dpo_contact",
+          "hosting_provider",
+          "supervisory_authority",
+          "legal_basis",
+          "third_country_transfers",
+          "log_retention_days",
+          "access_log_addresses",
+          "backup_retention_days"
+        ],
+        "title": "PrivacyOperator",
+        "description": "What the operator has stated. ``null`` means they have not."
+      },
+      "PrivacyRetention": {
+        "properties": {
+          "session_idle_ttl_s": {
+            "type": "integer",
+            "title": "Session Idle Ttl S"
+          },
+          "session_absolute_ttl_s": {
+            "type": "integer",
+            "title": "Session Absolute Ttl S"
+          },
+          "admin_session_idle_ttl_s": {
+            "type": "integer",
+            "title": "Admin Session Idle Ttl S"
+          },
+          "admin_session_absolute_ttl_s": {
+            "type": "integer",
+            "title": "Admin Session Absolute Ttl S"
+          },
+          "expired_session_sweep_s": {
+            "type": "integer",
+            "title": "Expired Session Sweep S"
+          },
+          "invite_ttl_s": {
+            "type": "integer",
+            "title": "Invite Ttl S"
+          },
+          "invite_retention_days": {
+            "type": "integer",
+            "title": "Invite Retention Days"
+          },
+          "access_request_retention_days": {
+            "type": "integer",
+            "title": "Access Request Retention Days"
+          },
+          "rate_limit_window_s": {
+            "type": "integer",
+            "title": "Rate Limit Window S"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "session_idle_ttl_s",
+          "session_absolute_ttl_s",
+          "admin_session_idle_ttl_s",
+          "admin_session_absolute_ttl_s",
+          "expired_session_sweep_s",
+          "invite_ttl_s",
+          "invite_retention_days",
+          "access_request_retention_days",
+          "rate_limit_window_s"
+        ],
+        "title": "PrivacyRetention",
+        "description": "The retention the code enforces on account data, from its settings."
       },
       "ProbeRequest": {
         "properties": {
