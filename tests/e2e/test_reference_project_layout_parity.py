@@ -11,6 +11,11 @@ included, must have the same bits, the same flag and the same lineage.
 
 The network built for the project names itself by a digest that is part of every
 cache's identity; it must also be the one the row-by-row digest gives.
+
+Each methodology runs the whole project twice: minutes and about 2 GB apiece.
+Every push runs the default methodology's; the other two are ``slow``, so they
+run nightly, not three at once beside every other job's tests on the shared CI
+host.
 """
 
 from __future__ import annotations
@@ -42,7 +47,12 @@ from tests.unit.test_network_digests import (
     _row_by_row_semantic,
 )
 
-pytestmark = [pytest.mark.e2e, pytest.mark.slow]
+pytestmark = [
+    pytest.mark.e2e,
+    # The global five minutes is for hangs; this waits up to 30 for each run
+    # (_run), and on a loaded host one run alone can pass five.
+    pytest.mark.timeout(1800),
+]
 
 
 @contextmanager
@@ -126,7 +136,14 @@ def _results(data: Path) -> tuple[dict[tuple[Any, ...], tuple[Any, ...]], Any]:
     return values, json.loads(network[0])
 
 
-@pytest.mark.parametrize("methodology", ["legacy_v0", "legacy_v4_16", "v1"])
+@pytest.mark.parametrize(
+    "methodology",
+    [
+        pytest.param("legacy_v0", marks=pytest.mark.slow),
+        "legacy_v4_16",  # the default
+        pytest.param("v1", marks=pytest.mark.slow),
+    ],
+)
 def test_every_value_is_the_same_on_the_routing_layout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, methodology: str
 ) -> None:

@@ -395,7 +395,8 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GHSCI_TEST_POSTGRES_DSN: ${{ steps.pg.outputs.dsn }}
-        run: make test-integration test-e2e PYTEST_ARGS="--durations=30"
+        # The `slow` tests are nightly's (nightly.yml runs every one).
+        run: make test-integration test-e2e SKIP_SLOW=1 PYTEST_ARGS="--durations=30"
 
       - name: Stop the job's Postgres
         if: always() && env.PG_BIN != ''

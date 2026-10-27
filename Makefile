@@ -39,6 +39,9 @@ PYTEST_PARALLEL ?= -n auto --dist=worksteal -p no:benchmark
 # eight minutes. Not on the deliberately long targets (scaling, perf, network),
 # which their workflows time instead.
 PYTEST_TIMEOUT ?= --timeout=300 --timeout-method=thread
+# SKIP_SLOW=1 leaves out the tests marked `slow` (pyproject.toml), which only the
+# nightly run takes. The every-push gate sets it; a bare `make test-e2e` runs all.
+SLOW_FILTER = $(if $(SKIP_SLOW), and not slow,)
 
 help:
 	@echo "GHSCI test targets (see docs/architecture/15_TESTING.md):"
@@ -132,7 +135,7 @@ test-scaling:
 	$(PY) -m pytest -q -m scaling tests/contract $(PYTEST_ARGS)
 
 test-integration:
-	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "integration and not network" tests/integration $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "integration and not network$(SLOW_FILTER)" tests/integration $(PYTEST_ARGS)
 
 # Live upstream availability is not a deterministic code-correctness gate. Keep
 # it explicit and serial to avoid multiplying large downloads or load against
@@ -141,7 +144,7 @@ test-network:
 	GHSCI_NET_TESTS=1 $(PY) -m pytest -q -p no:benchmark -m network tests/integration $(PYTEST_ARGS)
 
 test-e2e:
-	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m e2e tests/e2e $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "e2e$(SLOW_FILTER)" tests/e2e $(PYTEST_ARGS)
 
 test-perf:
 	@mkdir -p reports/benchmarks
