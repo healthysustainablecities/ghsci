@@ -64,7 +64,8 @@ dependencies = [
     "openlineage-python>=1.50.0",      # M6 orchestration: official OpenLineage RunEvent model + Serde (lineage.py)
 
     # --- Multi-user auth (21_MULTI_USER.md §0) — exactly these four ----------
-    "authlib>=1.7.2",                  # OAuth2/OIDC protocol work; 1.7.2 is the tested security floor
+    "authlib>=1.9.1",                  # OAuth2/OIDC protocol work; 1.9.1 is the security floor
+                                       # (CVE-2026-96760 and five more, 2026-10-27)
     "argon2-cffi>=25.1.0",             # Argon2id at the OWASP web-app profile (§4.8)
     "pyotp>=2.9.0",                    # admin TOTP (§4.9)
     "cryptography>=43.0.0",            # AEAD for TOTP secrets at rest — direct import, not

@@ -30,19 +30,23 @@ async def _disconnected_receive() -> Message:
     return {"type": "http.disconnect"}
 
 
-def _replay_receive(body: bytes) -> Receive:
-    """Return a ``receive`` that yields the buffered body once, then reports
-    the stream as ended on any further read."""
+def _replay_receive(body: bytes, receive: Receive) -> Receive:
+    """Return a ``receive`` that yields the buffered body once, then hands every
+    further read to the server's own ``receive``, which waits for the client to
+    go. Answering ``http.disconnect`` at once instead tells a response that
+    watches for one (Starlette's FileResponse and StreamingResponse on an ASGI
+    spec below 2.4, which uvicorn reports) that the client left, and it stops
+    sending the body."""
     sent = False
 
-    async def receive() -> Message:
+    async def replay() -> Message:
         nonlocal sent
         if not sent:
             sent = True
             return {"type": "http.request", "body": body, "more_body": False}
-        return {"type": "http.disconnect"}
+        return await receive()
 
-    return receive
+    return replay
 
 
 def _declared_content_length(scope: Scope) -> int | None:
@@ -112,7 +116,7 @@ class BodySizeLimitMiddleware:
             chunks.append(chunk)
             more_body = bool(message.get("more_body", False))
 
-        await self.app(scope, _replay_receive(b"".join(chunks)), send)
+        await self.app(scope, _replay_receive(b"".join(chunks), receive), send)
 
     async def _reject(self, scope: Scope, send: Send, *, observed: int) -> None:
         response = _problem(
