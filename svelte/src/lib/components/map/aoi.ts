@@ -10,10 +10,10 @@ import {
 	type PaintTheme,
 	type ResolvedLayerStyle
 } from '#lib/components/layers/paint.js';
+import { AOI_COLOR } from './aoiColor';
 import { featureCollectionBounds, type LngLatBBox } from './bounds';
 
-/** Canonical AOI hue (sky-500) — the region colour across the whole app. */
-export const AOI_COLOR = '#0ea5e9';
+export { AOI_COLOR };
 
 const REGION_WIDTH = 2; // px at the reference zoom (the prominent boundary)
 const BUFFER_DASH: [number, number] = [2, 2];

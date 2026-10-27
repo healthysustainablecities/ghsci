@@ -6,6 +6,7 @@
 	import RegionMethods from './RegionMethods.svelte';
 	import type { RegionInput } from '#lib/api/queries.js';
 	import { DEFAULT_REGION_BUFFER_M } from '#lib/stores/project/defaults.js';
+	import { placeRegion } from '#lib/region/place.js';
 	import { regionPreviewable } from '#lib/region/previewable.js';
 	import { formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -107,18 +108,7 @@
 	}
 
 	function onCandidate(candidate: PlaceCandidate): void {
-		// Assembled field by field, never spread from the previous region: the draft
-		// region is a flat optional bag, so spreading a `file` region under a place
-		// pick would carry `path` into a `kind:"place"` object, which the draft
-		// stores happily and the next preview rejects.
-		onregion({
-			kind: 'place',
-			query: candidate.display_name,
-			...(candidate.country_code ? { country_code: candidate.country_code } : {}),
-			osm_type: (candidate.osm_type ?? undefined) as 'node' | 'way' | 'relation' | undefined,
-			osm_id: candidate.osm_id ?? undefined,
-			buffer_m: bufferM
-		});
+		onregion(placeRegion(candidate, bufferM));
 	}
 </script>
 

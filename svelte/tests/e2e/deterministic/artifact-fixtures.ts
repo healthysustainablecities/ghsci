@@ -507,6 +507,23 @@ export async function installArtifactFixture(
 				}
 			]);
 		}
+		if (path === '/api/v1/projects/cards') {
+			return json(route, [
+				{
+					project_id: FIXTURE_PROJECT_ID,
+					codename: 'deterministic-city',
+					name: 'Deterministic City',
+					created_at: '2026-01-01T00:00:00Z',
+					origin_template_id: null,
+					country_code: 'GB',
+					target_year: 2026,
+					status: 'current',
+					last_run_at: '2026-01-02T00:00:00Z',
+					area_km2: 42.5,
+					outline_path: 'M10 10L150 10L150 90L10 90Z'
+				}
+			] satisfies components['schemas']['ProjectCard'][]);
+		}
 		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/draft`) {
 			return json(route, {
 				name: 'Deterministic City',

@@ -207,6 +207,23 @@ export function projectsQuery() {
 	}));
 }
 
+/** The caller's projects as the home page shows them: each with its status, last
+ *  run, country, year and study-area outline, most recent activity first. Always
+ *  refetched on mount (a run may have ended since), and every 10 s while one of
+ *  them is running; TanStack pauses that while the tab is hidden. */
+export function projectCardsQuery() {
+	return createQuery(() => ({
+		queryKey: queryKeys.projectCards(),
+		enabled: browser,
+		retry: false,
+		staleTime: 0,
+		refetchInterval: (query: { state: { data?: { status: string }[] } }) =>
+			query.state.data?.some((card) => card.status === 'running') ? 10_000 : false,
+		queryFn: async ({ signal }: { signal: AbortSignal }) =>
+			unwrap(await api.GET('/api/v1/projects/cards', { signal: projectListSignal(signal) }))
+	}));
+}
+
 /** The project-template catalog — PUBLIC, so it loads for a logged-out visitor.
  *
  *  Computed from packaged code rather than read from a database, which is why a
