@@ -215,6 +215,17 @@ class RecentMfaRequiredProblem(ProblemError):
     )
 
 
+class RecentSignInRequiredProblem(ProblemError):
+    """An account with no password and no authenticator, whose sign-in is too
+    old for the action. A fresh sign-in with its provider is the only
+    re-authentication it can give."""
+
+    http_status = 403
+    problem_code = "recent_sign_in_required"
+    problem_title = "Recent sign-in required"
+    problem_detail = "Sign out, sign in again, and retry."
+
+
 class TotpAlreadyEnrolledProblem(ProblemError):
     http_status = 409
     problem_code = "totp_already_enrolled"

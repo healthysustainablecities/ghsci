@@ -557,11 +557,11 @@ Every `/api/v1/*` route is classified in `tests/_support/route_policy.py`, keyed
 
 | Class | Accepts | Members |
 |---|---|---|
-| `public` | anyone | login, invite probe/accept, OAuth start/callback, provider capabilities, health/ready |
+| `public` | anyone | login, invite probe/accept, OAuth start/callback, provider capabilities, health/ready, the privacy notice |
 | `optional_session` | with or without a session | logout (idempotent 204) |
 | `session_any` | active **or** `pending_mfa` | `/me` |
 | `mfa_challenge` | appropriately scoped `pending_mfa` only | TOTP enroll/verify, recovery-code redemption |
-| `authenticated` | active session | password change, TOTP management |
+| `authenticated` | active session | password change, TOTP management, the account's own data export and deletion (`/me/export`, `/me/deletion`, `DELETE /me`) |
 | `admin` | active + TOTP-confirmed admin | `/admin/*` |
 | `project_read` / `project_write` | owner via `AuthorizedProjectDep` | everything under `/projects/{id}` |
 | `system_admin` | admin | `/system/*` |
@@ -917,6 +917,10 @@ Errors are RFC 9457 problem+json everywhere (domain errors from `auth/`, transla
 | `POST /api/v1/auth/logout` | session | — | `204`, session deleted, cookie cleared; idempotent — no valid session still returns `204` + cleared cookie | — |
 | `GET /api/v1/auth/me` | session | — | `200` user | `401`, never a redirect |
 | `PATCH /api/v1/auth/me/preferences` | session | `{ui_language}` — an offered app language (`/catalog/languages`) or `null` to follow the browser | `200` user | `400` not offered · `401` |
+| `GET /api/v1/auth/me/export` | session, rate-limited per account and in all (`data_export_max_*`) | — | `200` JSON attachment, `no-store`: the account record, sessions (times and state — never the id or the keyed address/browser hashes), OAuth links, personal access tokens (name, scopes and dates, revoked ones until the sweep — never the token, its keyed hash or its public id), access requests from the address, invitations sent and received, projects (names, dates, bytes on disk) and uploads (names, sizes, dates). No password hash, TOTP secret, recovery-code hash or token: the export DTOs have no field for one. Security events are journal lines this process does not read, and the file says so (`audit_log.included: false`) | `401` · `429` |
+| `GET /api/v1/auth/me/deletion` | session | — | `200 {projects, reauthentication, reauthenticated, last_admin, backup_retention_days}` — what `DELETE /me` would take and what it will ask for, so the confirmation can say it | `401` |
+| `DELETE /api/v1/auth/me` | session + re-authentication | `{confirm_email, current_password?}` | `202` `UserDeletionOut` and a cleared cookie. The **same** freeze `DELETE /admin/users/{id}` performs (`freeze_account`): sessions and personal access tokens revoked, live invites revoked, the account disabled, its projects captured — then the projects, their data and its uploads are deleted on the durable ledger, which the console shows and can resume. Re-authentication: an administrator needs recent MFA (§4.9, the console's prompt); an account with a password types it, behind the login buckets; an account with neither must have signed in within `recent_mfa_window_s` | `400 confirmation_mismatch` · `401` wrong password · `403 recent_mfa_required` · `403 recent_sign_in_required` · `409 last_active_admin` · `409 transfer_in_flight` · `429` |
+| `GET /api/v1/privacy` | public, every mode | — | `200` the privacy notice's facts: the operator's `GHSCI_PRIVACY__*` statements (`null` = not stated) and the retention the code enforces (§4.2 TTLs, the 900 s sweep, the access-request and invite sweeps) | — |
 | `POST /api/v1/auth/invites/probe` | public, rate-limited | `{token}` (from the URL fragment — §4.5) | `200 {email, role, expires_at, existing_account}` + the one-shot invite-flow cookie; `existing_account` drives the accept page's create-vs-reset heading | `404`, one shape for unknown / expired / revoked / redeemed · `429` |
 | `POST /api/v1/auth/invites/accept` | public, rate-limited | `{token, password?}` | `200` user + `Set-Cookie` — creates the account, or resets the existing one's password (§4.5); an admin account proceeds to the TOTP step | `400` invalid-token, one shape · `400` password bounds/blocklist · `429` |
 | `POST /api/v1/auth/password` | session | `{current_password?, new_password}` — `current_password` required iff a hash exists (an OAuth-only user sets their first) | `204`; session rotated (new cookie), all others revoked | `401` wrong current · `400` bounds |
@@ -932,7 +936,7 @@ Errors are RFC 9457 problem+json everywhere (domain errors from `auth/`, transla
 | `DELETE /api/v1/admin/invites/{id}` | admin | — | `204`, pending only | `404` |
 | `GET /api/v1/admin/users` | admin | — | `200` list `{id, email, display_name, role, status, created_at, last_login_at}` | — |
 | `PATCH /api/v1/admin/users/{id}` | admin, recent-MFA | `{role?, status?}` | `200`; `status='disabled'` revokes all sessions (a running workflow finishes — §5.1); promotion to admin revokes sessions and forces TOTP enrollment | `409` would demote or disable the **last active admin** (checked inside the transaction) |
-| `DELETE /api/v1/admin/users/{id}` | admin, recent-MFA | — | `204` | `409` still owns projects (§5.1) · `409` last active admin |
+| `DELETE /api/v1/admin/users/{id}` | admin, recent-MFA | `{confirm_email}` | `202` `UserDeletionOut` — the account and everything it owns, on the durable ledger (§11a) | `400` confirmation mismatch · `409` self-deletion (an account closes itself with `DELETE /auth/me`) · `409` last active admin · `409` transfer in flight |
 | `POST /api/v1/admin/projects/{id}/owner` | admin, recent-MFA | `{user_id}` | `202` — starts/resumes the §6.5 durable transfer (phase 5); response carries the operation id | `404` project · `400` target not an active user · `409` non-terminal workflow |
 
 The **last-active-admin guard** is a rule, not a nicety: without it one `PATCH` permanently locks every admin surface — and bootstrap refuses to help, because an admin row still exists (§4.5). Named test in §11.
@@ -1010,11 +1014,22 @@ affordance would be a lie.
 | `created_by` on projects and workflows | Retained as opaque historical ids; the UI renders "Deleted user" |
 | Pre-cutover files in the FLAT uploads root | **Not deleted.** Another user's immutable snapshot may reference the same file through `legacy_upload_mapping`, and transfer copies rather than moves |
 | Shared cache payloads | Retained under normal cache policy once ownership references are gone |
-| Backups | Per backup retention. **The UI must not promise immediate removal from historical backups.** |
+| Backups | Per backup retention, which the operator states as `GHSCI_PRIVACY__BACKUP_RETENTION_DAYS` and the deletion confirmation quotes. **The UI must not promise immediate removal from historical backups.** A restore of an identity backup taken before the deletion brings the account back; the operator deletes it again (docs/DEPLOY.md, "Requests made by email"). |
 
 The deletion operation itself outlives its target: `auth_user_deletion_operation`
 holds no foreign key to `auth_user`, so the status resource stays readable after
 the account and its projects are gone.
+
+**Who can start it.** An administrator, for another account
+(`DELETE /admin/users/{id}`), or the account itself (`DELETE /auth/me`, from
+Preferences → Account). Both call one `freeze_account`, so there is one
+deletion, one ledger and one set of refusals; the self-service path adds the
+account's own re-authentication (§9.4) and records the account as its own
+actor. An administrator may close their own account the same way unless they
+are the last active one — the freeze's last-admin guard refuses that, which is
+the case where nobody would be left to resume a stuck deletion. The signed-out
+account cannot follow the ledger, so the page shows the 202's state through the
+same `UserDeletionProgress` the console uses, without polling.
 
 ## 12. Operations
 
@@ -1033,7 +1048,7 @@ the account and its projects are gone.
 - **Rollback after cutover is constrained, permanently.** The pre-auth releases still on disk would serve every project to anyone. Once the sentinel exists, `deploy/switch.sh` refuses any release whose manifest lacks `supports_auth_enforcement`. Emergency rollback = roll to another auth-capable release, or put nginx in maintenance/deny-all first. **Never "temporarily disable auth"** — the sentinel makes that refuse to start, on purpose.
 - **Permissions.** `chmod 600`, owned by the service user. It holds Argon2 hashes and session tokens; nothing else in `data/` has that property.
 - **Never delete it.** `auth.sqlite` is absent from `api/maintenance_service.py`'s reset targets and must stay absent; `deploy/reset-db.sh` must not touch it (§5.2). `test_reset_preserves_identity.py` enforces both.
-- **GDPR:** an `owner_id`-scoped project delete + upload-prefix purge covers erasure; the account row is a single `DELETE` with `ON DELETE CASCADE` clearing sessions and OAuth links. `ip_hash`/`user_agent_hash` are hashes by design, not addresses.
+- **GDPR:** the privacy notice (`/privacy`, `GET /api/v1/privacy`) states what the app keeps from these settings and what the operator has configured in `GHSCI_PRIVACY__*`; anything unset is shown as not stated. Access and portability are `GET /auth/me/export`; erasure is the §11a deletion, started by the account itself or by an administrator. `ip_hash`/`user_agent_hash` are keyed hashes by design, not addresses, and leave the store with the session. Log retention and address truncation are host files the operator installs (`deploy/journald`, `deploy/nginx/ghsci-privacy-http.conf`, `deploy/logrotate`); requests by email follow docs/DEPLOY.md, "Privacy".
 
 ---
 

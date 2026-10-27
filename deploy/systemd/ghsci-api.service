@@ -37,7 +37,12 @@ EnvironmentFile=-/opt/ghsci/current/release.env
 # 127.0.0.1 for every request, which would key the per-source login bucket
 # globally (one attacker's spray backs off everyone) and make every ip_hash
 # identical. nginx OVERWRITES the header with $remote_addr (ghsci-app.conf).
-ExecStart=/opt/ghsci/current/venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1
+# --no-access-log: the trusted header is exactly what made uvicorn's own
+# access line carry each visitor's WHOLE address into the journal, beside
+# nginx's log of the same request. nginx's log is the request log; with the
+# operator's http-level snippet installed (deploy/nginx/ghsci-privacy-http.conf)
+# it keeps only the network.
+ExecStart=/opt/ghsci/current/venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-access-log
 Restart=on-failure
 RestartSec=3
 # Long applies run in child processes; give the service room to reap them on stop.

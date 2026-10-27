@@ -422,6 +422,10 @@ def test_public_set_is_the_reviewed_closed_list(app: FastAPI) -> None:
         ("GET", "/api/v1/auth/oauth/{provider}/start"),
         ("GET", "/api/v1/auth/providers"),
         ("GET", "/api/v1/health"),
+        # The privacy notice: the access-request form links it for people with
+        # no account, and it carries settings and retention periods, no user or
+        # project data.
+        ("GET", "/api/v1/privacy"),
         ("GET", "/api/v1/ready"),
         # The deploy drain probe, and public for the same reason health is:
         # switch.sh polls it from the box with no session. Behind the admin gate

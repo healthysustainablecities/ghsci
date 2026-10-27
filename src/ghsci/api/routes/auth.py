@@ -169,7 +169,7 @@ class TotpVerifyRequest(BaseModel):
 _log = logging.getLogger("ghsci.auth")
 
 
-def _apply_cookie(response: Response, spec: CookieSpec) -> None:
+def apply_cookie(response: Response, spec: CookieSpec) -> None:
     response.set_cookie(
         key=spec.key,
         value=spec.value,
@@ -270,7 +270,7 @@ def _establish_session(
         user_agent=request.headers.get("user-agent"),
         mfa_verified_at=mfa_verified_at,
     )
-    _apply_cookie(
+    apply_cookie(
         response,
         session_cookie(
             runtime.settings, raw, max_age_s=_session_max_age(runtime, user)
@@ -364,7 +364,7 @@ def logout(
             runtime.sessions.revoke(repo, identity.raw_token, now=utcnow())
         audit("auth.logout", request=request, actor_id=str(identity.user.id))
     if runtime is not None:
-        _apply_cookie(response, clear_session_cookie(runtime.settings))
+        apply_cookie(response, clear_session_cookie(runtime.settings))
     no_store(response)
     response.status_code = 204
     return response
@@ -453,7 +453,7 @@ def probe_invite(
                     expires_at=now + timedelta(minutes=10),
                 )
             )
-    _apply_cookie(response, invite_flow_cookie(runtime.settings, raw_flow))
+    apply_cookie(response, invite_flow_cookie(runtime.settings, raw_flow))
     no_store(response)
     return ProbeResponse(
         email=invite.email_normalized,
@@ -564,7 +564,7 @@ def accept_invite(
         purpose=live.purpose,
         reason="recovery" if existing is not None else "created",
     )
-    _apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
+    apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
     no_store(response)
     return _user_out(user, mfa_required=state == "pending_mfa")
 
@@ -755,8 +755,8 @@ def _oauth_failure(runtime: AuthRuntime, slug: str) -> RedirectResponse:
     JSON problem document would strand it on a blank page (§9.4)."""
 
     response = RedirectResponse(f"/login?error={slug}", status_code=302)
-    _apply_cookie(response, clear_oauth_binding_cookie(runtime.settings))
-    _apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
+    apply_cookie(response, clear_oauth_binding_cookie(runtime.settings))
+    apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
     return response
 
 
@@ -821,10 +821,10 @@ def oauth_start(
             return _oauth_failure(runtime, exc.code)
 
     redirect = RedirectResponse(started.authorize_url, status_code=302)
-    _apply_cookie(
+    apply_cookie(
         redirect, oauth_binding_cookie(runtime.settings, started.binding_value)
     )
-    _apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
+    apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
     redirect.headers["Cache-Control"] = NO_STORE
     return redirect
 
@@ -1003,8 +1003,8 @@ def oauth_callback(
         actor_id=str(user.id),
         reason=type(decision).__name__,
     )
-    _apply_cookie(redirect, clear_oauth_binding_cookie(runtime.settings))
-    _apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
+    apply_cookie(redirect, clear_oauth_binding_cookie(runtime.settings))
+    apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
     redirect.headers["Cache-Control"] = NO_STORE
     return redirect
 

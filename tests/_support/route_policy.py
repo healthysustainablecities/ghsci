@@ -31,7 +31,7 @@ class RoutePolicy(Enum):
     """Who may call a route (21_MULTI_USER.md §5.1a)."""
 
     #: Anyone, forever: health/ready, login, invite probe/accept, OAuth
-    #: start/callback, provider capabilities.
+    #: start/callback, provider capabilities, the privacy notice.
     PUBLIC = "public"
     #: Valid with or without a session (idempotent logout).
     OPTIONAL_SESSION = "optional_session"
@@ -178,6 +178,13 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("POST", "/api/v1/auth/logout", RoutePolicy.OPTIONAL_SESSION),
     ("GET", "/api/v1/auth/me", RoutePolicy.SESSION_ANY),
     ("PATCH", "/api/v1/auth/me/preferences", RoutePolicy.AUTHENTICATED),
+    # The account's own data: a copy, and closing it. AUTHENTICATED, with the
+    # re-authentication `DELETE /me` needs checked in the handler — it depends on
+    # what the account has (a password, an authenticator, or neither), which no
+    # single dependency can know before the body is read.
+    ("GET", "/api/v1/auth/me/export", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/auth/me/deletion", RoutePolicy.AUTHENTICATED),
+    ("DELETE", "/api/v1/auth/me", RoutePolicy.AUTHENTICATED),
     ("POST", "/api/v1/auth/invites/probe", RoutePolicy.PUBLIC),
     ("POST", "/api/v1/auth/invites/accept", RoutePolicy.PUBLIC),
     ("POST", "/api/v1/auth/password", RoutePolicy.AUTHENTICATED),
@@ -202,6 +209,10 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("GET", "/api/v1/templates", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/templates/{template_id}", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/templates/{template_id}/preview.svg", RoutePolicy.PUBLIC),
+    # The privacy notice's facts. Public by necessity, like the access-request
+    # form that links to it: the people it informs include ones with no account.
+    # Settings and retention periods, no user or project data.
+    ("GET", "/api/v1/privacy", RoutePolicy.PUBLIC),
     (
         "POST",
         "/api/v1/templates/{template_id}/instantiate",
@@ -415,6 +426,8 @@ NO_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
 EXCLUSIVE_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
     {
         ("DELETE", "/api/v1/admin/users/{user_id}"),
+        # The same freeze, started by the account itself.
+        ("DELETE", "/api/v1/auth/me"),
         ("DELETE", "/api/v1/system/cache"),
         ("DELETE", "/api/v1/system/indicator-results"),
         ("POST", "/api/v1/system/projects/{project_id}/reclaim"),

@@ -24,11 +24,6 @@
       "count": 22
     }
   },
-  "src/lib/components/admin/UserDeletionProgress.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 4
-    }
-  },
   "src/lib/components/admin/UserDetail.svelte": {
     "ghsci/no-raw-text": {
       "count": 21

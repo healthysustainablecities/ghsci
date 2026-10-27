@@ -28,7 +28,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
 from ghsci.api.auth_dependencies import (
-    AuthRuntime,
+    build_auth_runtime,
     require_admin_gate,
     require_session,
 )
@@ -64,6 +64,7 @@ from ghsci.api.middleware import (
 from ghsci.api.network_guard import LocalCallersOnlyMiddleware
 from ghsci.api.openapi import install_contract, operation_id
 from ghsci.api.origin_guard import OriginGuardMiddleware
+from ghsci.api.routes.account import router as account_router
 from ghsci.api.routes.admin import router as admin_router
 from ghsci.api.routes.analysis import router as analysis_router
 from ghsci.api.routes.assets import router as assets_router
@@ -81,6 +82,7 @@ from ghsci.api.routes.incidents import (
 from ghsci.api.routes.indicator_results import router as indicator_results_router
 from ghsci.api.routes.indicators import router as indicators_router
 from ghsci.api.routes.layers import router as layers_router
+from ghsci.api.routes.privacy import router as privacy_router
 from ghsci.api.routes.project_deletions import router as project_deletions_router
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
@@ -379,9 +381,17 @@ def create_app(
     if auth is not None and auth.mode != "disabled":
         if auth_store is None:
             raise ValueError("create_app: auth.mode != 'disabled' requires auth_store")
-        app.state.auth_runtime = AuthRuntime.for_settings(auth, auth_store, mail)
+        if auth.secret_key is None or auth.totp_encryption_keys is None:
+            raise ValueError(
+                "create_app: auth.mode != 'disabled' requires secret_key and "
+                "totp_encryption_keys"
+            )
+        app.state.auth_runtime = build_auth_runtime(auth, auth_store, mail)
         app.include_router(auth_router)
         app.include_router(tokens_router)
+        # What the signed-in user can do about their own data: download it,
+        # or close the account. Beside the auth router, under the same prefix.
+        app.include_router(account_router)
         app.include_router(admin_router)
 
     # ---- Defence in depth for the auth-off workspace (plan SEC-1) -------
@@ -477,6 +487,10 @@ def create_app(
     # to reach. The instantiate route carries its own `require_session` in the
     # decorator rather than inheriting one from the mount.
     app.include_router(templates_router)
+    # Bare and mounted in every mode: the privacy notice is for people the app
+    # holds data about, signed in or not — the access-request form links it to
+    # visitors with no account, and a `disabled` deployment still logs.
+    app.include_router(privacy_router)
     app.include_router(projects_router, dependencies=protected)
     # NOT project_scoped: the operation outlives the project, so there is no
     # owner row left to resolve. `requested_by` on the ledger is the check.

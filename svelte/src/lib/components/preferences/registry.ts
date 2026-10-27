@@ -48,5 +48,17 @@ export const PREFERENCE_GROUPS: PreferenceGroup[] = [
 		get hidden() {
 			return authStore.user === null;
 		}
+	},
+	{
+		// Downloading your data and closing your account. Only with an account to
+		// act on: a `disabled` deployment has none.
+		id: 'account',
+		get label() {
+			return m.preferences_account();
+		},
+		load: () => import('./AccountPreferences.svelte'),
+		get hidden() {
+			return authStore.user === null;
+		}
 	}
 ];

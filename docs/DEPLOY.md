@@ -1571,6 +1571,151 @@ starts by taking the box off the network:
    release in `disabled` mode refuses every browser coming through nginx until
    `GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS=true` is set.)
 
+## Privacy: the notice, logs and requests about personal data
+
+The app publishes a privacy notice at `/privacy`, readable signed out and linked
+from the request-access form and the account menu. It is rendered from
+`GET /api/v1/privacy`, which states what the **application** does from the
+settings it enforces (session lifetimes, when handled access requests and
+expired invitations are swept, which sign-in providers and mail relay can
+receive data). What only the **operator** knows comes from the
+`GHSCI_PRIVACY__*` settings, and every one left unset is shown as "the operator
+of this deployment has not stated …" — the app never fills one in.
+
+Signed-in people download what the app holds about them and close their own
+account under Preferences → Account (`GET /api/v1/auth/me/export`,
+`DELETE /api/v1/auth/me`; [21_MULTI_USER.md](architecture/21_MULTI_USER.md)
+§9.4).
+
+### Owner actions
+
+None of these is needed for a release to run, and none has to happen at a
+deploy: with all of them left for later, the app runs as before, the notice
+says "not stated" for each operator statement, and the host keeps its logs as
+it does now, less uvicorn's second access line per request, which the release's
+own unit drops. `deploy/.env.production.example` carries every setting below,
+commented out, for when they are done.
+
+**1. State who you are.** In `/opt/ghsci/.env`, then restart `ghsci-api`. These
+are statements about the institution running the box, so nothing here suggests
+values — write what is true for this deployment, and leave out what does not
+apply (a deployment with no data protection officer says so by leaving it unset):
+
+```bash
+GHSCI_PRIVACY__CONTROLLER_NAME="…"          # who decides why and how data is processed
+GHSCI_PRIVACY__CONTROLLER_CONTACT="…"       # where requests about personal data go
+GHSCI_PRIVACY__DPO_CONTACT="…"              # the data protection officer, if there is one
+GHSCI_PRIVACY__LEGAL_BASIS="…"              # e.g. the GDPR Art. 6(1) basis you rely on
+GHSCI_PRIVACY__HOSTING_PROVIDER="…"         # who runs the machine
+GHSCI_PRIVACY__THIRD_COUNTRY_TRANSFERS="…"  # does data leave the EEA, and on what safeguards
+GHSCI_PRIVACY__SUPERVISORY_AUTHORITY="…"    # the authority people may complain to
+```
+
+**2. Bound the logs, and keep only the network of a visitor's address.** Three
+files under `deploy/`, installed by hand because they configure the host, not
+the release. Each one's header says what it does and why:
+
+```bash
+# The system journal: 14 days, host-wide (journald retains per namespace, not per unit).
+sudo install -D -m 0644 deploy/journald/ghsci-retention.conf \
+    /etc/systemd/journald.conf.d/ghsci-retention.conf
+sudo systemctl restart systemd-journald
+systemd-analyze cat-config systemd/journald.conf | grep -E 'MaxRetentionSec|MaxFileSec'
+
+# nginx: a log format with the client address cut to its /24 (IPv4) or /48 (IPv6).
+# HTTP-level, so it cannot live in ghsci-app.conf (included inside `server`).
+sudo install -m 0644 deploy/nginx/ghsci-privacy-http.conf /etc/nginx/conf.d/ghsci-privacy.conf
+# then, in the vhost's server block, after `include /etc/nginx/ghsci-app.conf;`:
+#     access_log /var/log/nginx/access.log ghsci_privacy;
+sudo nginx -t && sudo systemctl reload nginx
+sudo tail -n 3 /var/log/nginx/access.log      # addresses now end in .0 or ::
+
+# nginx's rotation: 14 days, by count and by age. Replaces the distro's file.
+diff /etc/logrotate.d/nginx deploy/logrotate/nginx   # expect the header and `maxage 14`
+sudo cp /etc/logrotate.d/nginx /etc/logrotate.d/nginx.distro
+sudo install -m 0644 deploy/logrotate/nginx /etc/logrotate.d/nginx
+sudo logrotate --debug /etc/logrotate.d/nginx
+```
+
+Then tell the notice what is now true, and restart the API:
+
+```bash
+GHSCI_PRIVACY__LOG_RETENTION_DAYS=14
+GHSCI_PRIVACY__ACCESS_LOG_ADDRESSES=network
+```
+
+`ghsci-app.conf` deliberately does not name the `ghsci_privacy` format: a box
+without the snippet would then fail `nginx -t`, and every deploy with it. The
+deploy installs `ghsci-api.service`, which now runs uvicorn with
+`--no-access-log` — with `--proxy-headers` its own access line wrote each
+visitor's whole address into the journal next to nginx's line for the same
+request. Entries written before these changes keep full addresses until they
+age out (at most 14 days after installing). nginx's **error** log has no format
+to change and still names whole addresses (`client: …`); the rotation above is
+its only bound. If you change the 14 days, change the journald drop-in, the
+logrotate file and `GHSCI_PRIVACY__LOG_RETENTION_DAYS` together —
+`tests/unit/test_privacy_host_files.py` holds the shipped files to one value.
+
+**3. State how long backups keep copies.** An erased account stays in backups
+taken before the erasure until they age out; nothing deletes it from them. Set
+`GHSCI_PRIVACY__BACKUP_RETENTION_DAYS` to the **longest** any backup that holds
+account or project data is kept, and the notice and the account-deletion
+confirmation both state it:
+
+| Backups installed | Longest copy | Set |
+|---|---|---|
+| Only `ghsci-auth-backup.timer` (this release: hourly, 14 generations of `auth.sqlite` and `global.sqlite`) | 14 hours | `1` |
+| Plus the off-host Litestream replicas of the same two files, once the off-host backups (ENG-1) are provisioned: 14 days of snapshots and WAL | 14 days | `14` |
+| Plus their pgBackRest backups of a Postgres project store: 8 weekly fulls, so a full is kept up to 8 weeks | 56 days | `56` |
+
+Whatever else copies the data — a VM snapshot, the institution's own backup of
+the volume — counts too, and only you can see it.
+
+### Requests made by email
+
+An emailed request is answered with the console and the routes below; none
+needs a shell on the box. GDPR asks for an answer within a month. Before acting,
+check the request comes from the address on the account (a reply from that
+address will do).
+
+- **A copy of their data.** If they can sign in, Preferences → Account →
+  *Download my data* is the complete answer, and it is the person's own file. If
+  they cannot (a disabled account, a lost password), re-invite the address with
+  purpose `account_recovery` (21_MULTI_USER.md §4.5) and they download it
+  themselves; an
+  administrator otherwise sees the account's record and projects in the
+  console (`GET /api/v1/admin/users/{user_id}`,
+  `GET /api/v1/admin/users/{user_id}/projects`). Someone with no account has at
+  most an access request: the console's Access requests page shows it.
+- **Security events.** The audit records are lines in the API's journal
+  (`journalctl -u ghsci-api`), kept for the journal's retention. In this
+  release's log formats they carry the event name and its outcome but not the
+  account id — the JSON formatter keeps only allow-listed fields and `audit` is
+  not one — so they cannot be picked out per person. Say so in the reply.
+- **Correcting the address.** An account's address cannot be edited: invite the
+  new address, transfer the projects to it
+  (`POST /api/v1/admin/projects/{project_id}/transfer`), then delete the old
+  account.
+- **Deleting the account.** If they can sign in, Preferences → Account → *Delete
+  my account*. Otherwise the console's *Delete account*
+  (`DELETE /api/v1/admin/users/{user_id}`, recent MFA). Both are the same
+  durable deletion: the account is frozen and signed out at once, then its
+  projects, their data and its uploads are deleted, then the identity; the
+  console shows it until it finishes, and *Retry* resumes one that stopped.
+  Invitations it sent stay valid for their recipients, access requests from its
+  address are kept without the address, and the deletion record keeps only ids
+  and dates ([21_MULTI_USER.md](architecture/21_MULTI_USER.md) §11a).
+- **Someone with only an access request.** Dismiss it in the console
+  (`PATCH /api/v1/admin/access-requests/{request_id}`); the sweep deletes it
+  `GHSCI_AUTH__ACCESS_REQUEST_RETENTION_DAYS` (90 by default) after it was
+  handled. No route deletes it sooner.
+- **Logs and backups** are not edited for one person: they expire on the
+  schedules above, and the reply should say when. **After restoring an identity
+  backup**, any account erased since that backup was taken is back — delete it
+  again before reopening the box. Keep the list of erasures you have carried out
+  (date, account id, request) for exactly that, and for the accountability GDPR
+  asks of you.
+
 ## Operating envelope and tuning (multi-user)
 
 `21_MULTI_USER.md` §8.4. The API runs **one** uvicorn worker and one

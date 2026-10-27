@@ -20,7 +20,7 @@ from fastapi import FastAPI
 from ghsci.api.auth_dependencies import AuthRuntime
 from ghsci.api.errors import MaintenanceInProgressError
 from ghsci.api.usage_sweep import sweep_forever
-from ghsci.auth.sessions import utcnow
+from ghsci.auth.sessions import SESSION_SWEEP_INTERVAL_S, utcnow
 from ghsci.auth.tokens import ENDED_TOKEN_RETENTION
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.interfaces.backend import GlobalBackend
@@ -35,10 +35,11 @@ _deletion_log = logging.getLogger("ghsci.deletion")
 _link_keys_log = logging.getLogger("ghsci.gtfs.link_keys")
 _recovery_log = logging.getLogger("ghsci.workflow.recovery")
 
-#: How often each loop wakes to check for a stop, and the period of the slower
-#: upkeep it carries (cache retention, the auth store sweep).
+#: How often each loop wakes to check for a stop, and the period of cache
+#: retention. The auth store sweep runs every ``SESSION_SWEEP_INTERVAL_S``, which
+#: the privacy notice states.
 _TICK_S = 2.0
-_UPKEEP_INTERVAL_S = 900.0
+_CACHE_UPKEEP_INTERVAL_S = 900.0
 
 
 async def _fail_open[T](
@@ -123,8 +124,8 @@ def build_lifespan(
         async def _reconcile_workflows() -> None:
             """Periodic safety sweep; callbacks remain the fast path."""
 
-            cache_upkeep = _Every(_UPKEEP_INTERVAL_S)
-            session_sweep = _Every(_UPKEEP_INTERVAL_S)
+            cache_upkeep = _Every(_CACHE_UPKEEP_INTERVAL_S)
+            session_sweep = _Every(SESSION_SWEEP_INTERVAL_S)
             while not await _stopped(stop):
                 reconciler = getattr(app.state, "workflow_reconciler", None)
                 if reconciler is not None:

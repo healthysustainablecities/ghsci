@@ -41,6 +41,7 @@ _RATE_LIMITED = {
     "gtfs_feed_datasets",
     "gtfs_days",
     "start_gtfs_download",
+    "export_my_data",
 }
 
 _ITEM = r'"(?P<name>[a-z-]+)"'
