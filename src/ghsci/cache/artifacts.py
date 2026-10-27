@@ -261,6 +261,32 @@ class ArtifactCache:
         finally:
             self._repo.release_lease(artifact_key, owner)
 
+    def lookup(
+        self, landing_dir: Path, *, artifact_key: str
+    ) -> VerifiedArtifact | None:
+        """The ready artifact for ``artifact_key`` if it verifies, else ``None``.
+
+        The hit half of :meth:`get_or_build` without the miss: no lease, no
+        build, no orphan adoption. For a caller that has something better to
+        do on a miss than build, such as reusing what was derived from the
+        artifact. A failed check marks nothing: repair stays with the next
+        ``get_or_build``.
+        """
+
+        landing_dir = Path(landing_dir).resolve()
+        now = datetime.now(UTC)
+        record = self._repo.get_artifact(artifact_key)
+        if record is None or record.state != "ready":
+            return None
+        valid, fully_verified = self._validate(record, landing_dir, now=now)
+        if not valid:
+            return None
+        if fully_verified:
+            self._repo.mark_artifact_verified(artifact_key, now=now)
+        else:
+            self._repo.touch_artifact(artifact_key, now=now)
+        return self._verified(record, "hit")
+
     def member_sha256(self, artifact_key: str, member_name: str) -> str | None:
         record = self._repo.get_artifact(artifact_key)
         if record is None or record.state != "ready":

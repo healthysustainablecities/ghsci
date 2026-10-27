@@ -205,6 +205,55 @@ def test_upgrading_drops_the_workflow_event_log_and_keeps_the_workflows(
         plane.close()
 
 
+def test_upgrading_keeps_source_pins_and_learns_their_bytes_later(
+    tmp_path: Path,
+) -> None:
+    """0011 on a database that already holds a project's OSM pin.
+
+    The pin stays, with no bytes recorded until the project's next successful
+    run, and the retained-payload view answers from the start.
+    """
+    before = tmp_path / "before_0011"
+    before.mkdir()
+    for sql in sorted(CONTROL_MIGRATIONS.glob("*.sql")):
+        if sql.name < "0011":
+            shutil.copy(sql, before / sql.name)
+    now = to_timestamp_text(datetime(2026, 10, 1, 12, 0, tzinfo=UTC))
+    project = str(uuid4())
+    con = open_connection(tmp_path / "global.sqlite")
+    MigrationRunner(con).apply_directory(before)
+    with atomic(con):
+        con.execute(
+            "INSERT INTO projects (id, codename, name, created_at) "
+            "VALUES (?, 'lp', 'LP', ?)",
+            (project, now),
+        )
+        con.execute(
+            "INSERT INTO cache_sources (id, provider, source_key, source_uri, "
+            "selector_fingerprint, upstream_validator, created_at, updated_at) "
+            "VALUES (?, 'osm_extract', 'selector', 'https://x/a.osm.pbf', "
+            "'selector', ?, ?, ?)",
+            (str(uuid4()), "0" * 32, now, now),
+        )
+        con.execute(
+            "INSERT INTO cache_project_sources (project_id, loader_role, provider, "
+            "source_key, identity_sha256, selected_at) "
+            "VALUES (?, 'osm', 'osm_extract', 'selector', 'identity', ?)",
+            (project, now),
+        )
+    close_connection(con)
+
+    plane = SqliteControlPlane(tmp_path / "global.sqlite")
+    try:
+        pin = plane.cache_catalog.get_project_source(project, "osm")
+        assert pin is not None
+        assert (pin.identity_sha256, pin.content_sha256) == ("identity", None)
+        assert plane.cache_catalog.list_retained_artifacts() == []
+        assert plane.integrity_check() == []
+    finally:
+        plane.close()
+
+
 def test_close_leaves_no_wal_sidecar(tmp_path: Path) -> None:
     """The cutover archives the database file; a live -wal would be left behind."""
     path = tmp_path / "global.sqlite"

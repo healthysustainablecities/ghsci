@@ -12,6 +12,7 @@ import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
+import * as m from '#lib/paraglide/messages.js';
 
 export type Incident = components['schemas']['IncidentResponse'];
 export type FailedStep = components['schemas']['FailedStep'];
@@ -101,6 +102,19 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 	osm_source_unsorted: OSM_EXTRACT,
 	osm_pbf_unsorted: OSM_EXTRACT,
 	osm_incomplete_way_references: OSM_EXTRACT,
+	// Messages, read when shown: the entries above predate the catalogue.
+	osm_newer_extract_available: {
+		get title() {
+			return m.run_failure_osm_newer_extract_title();
+		},
+		get message() {
+			return m.run_failure_osm_newer_extract_message();
+		},
+		section: 'osm',
+		get label() {
+			return m.run_failure_edit_osm();
+		}
+	},
 	directed_network_profile: {
 		title: 'Indicators need a walking street network',
 		message:

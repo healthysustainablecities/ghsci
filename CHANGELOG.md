@@ -77,6 +77,17 @@ Add the line on the day the build ships, not later.
   the first. No value moves. Every project's data preparation and indicators run once more after this deploy, since the
   loaders', the indicators' and the storage code changed.
 - Snapshot layer files (the GeoParquet each indicator run publishes for analysis and the report) now come from one writer in both editions. Each carries one `geo` key instead of two on the local edition, a `geometry` column of Parquet's native GEOMETRY type in OGC:CRS84 (GeoParquet 2.0's type, beside a 1.0 key that older readers such as DuckDB 1.3 need), and rows in Hilbert order then by id rather than by id alone. The reporting scope file is zstd instead of snappy, and every snapshot file uses 100,000-row groups at zstd level 3. On a 200,000-cell grid a snapshot is about 5 % larger and takes about as long to write. An empty layer's file has no `geo` key, only the native type. Files already published are not rewritten. No indicator value moves.
+- A project whose OpenStreetMap extract has left the server's download cache runs again, from the part of the map it
+  clipped from that extract, instead of failing every time with "Treat as transient corruption — rerun the apply".
+  Geofabrik replaces each region's file under the same link every day, so once the cache let the extract go it could
+  not be downloaded again. A project's pin now records the extract's SHA-256; a rerun finds the clipped map and the
+  OpenStreetMap data parsed from it by their recorded checksums and reads exactly what it read before, with no
+  download. With nothing of the extract left (an extract too small to clip, or a study area that changed) the run says
+  a newer extract is available (`osm_newer_extract_available`) and to check for source updates, which moves the project
+  to the newer map and changes its results; a download damaged in transit still says to rerun, and a download for a
+  pinned extract that brings other bytes is refused. The cache catalog lists the extracts a project is pinned to
+  (`cache_retained_artifacts`), for an off-host archive to keep. No value moves. Every project prepares its data and
+  computes its indicators once more after this deploy, since the loaders' code changed.
 - Every page loads about 2.4 KiB less: the toast messages' styles now arrive with the toasts instead of in every page's stylesheet. Nothing looks different.
 - Analysis: the workflow bar is one bar, the same size at rest, while a run goes and when it ends, so the map under
   it no longer jumps three times every run (it was 44 px at rest, about 90 px running and 66 px finished; now 87 px

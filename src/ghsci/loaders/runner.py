@@ -520,7 +520,7 @@ class LoaderRunner:
         # A source becomes the project's durable pin only after its complete
         # loader transaction succeeded. A failed download or validation must
         # leave the last usable source selected.
-        self._pin_source(resolved_source, spec)
+        self._pin_source(resolved_source, spec, raw_asset)
 
         # Post-persist bookkeeping (asset inventory, ingestion completion,
         # source pin) — attributed so top-level phases sum to task wall time.
@@ -546,9 +546,15 @@ class LoaderRunner:
 
     # ---- internals --------------------------------------------------
 
-    def _pin_source(self, resolved_source: Any, spec: LoaderSpec) -> None:
+    def _pin_source(
+        self, resolved_source: Any, spec: LoaderSpec, raw_asset: Any | None
+    ) -> None:
         """Record the project's durable source pin after a successful (or
-        successfully reused) loader pass. Idempotent upsert."""
+        successfully reused) loader pass. Idempotent upsert.
+
+        The pin also records the raw SHA-256 the identity resolved to: once
+        the extract has left the cache, those bytes are how a rerun finds the
+        clipped PBF that was cut from them (``OsmLoader.fetch_raw``)."""
         if (
             resolved_source is not None
             and resolved_source.provider == "osm_extract"
@@ -563,6 +569,11 @@ class LoaderRunner:
                 provider=resolved_source.provider,
                 source_key=resolved_source.source_key,
                 identity_sha256=resolved_source.identity_sha256,
+                content_sha256=(
+                    raw_asset.content_sha256
+                    if raw_asset is not None
+                    else resolved_source.content_sha256
+                ),
             )
 
     def _write_output_manifest(
@@ -798,7 +809,7 @@ class LoaderRunner:
                 if recorder is not None:
                     recorder.increment("reused_ingestion")
                     recorder.increment("rehydrated_noop")
-                self._pin_source(identity.resolved_source, spec)
+                self._pin_source(identity.resolved_source, spec, rehydrated.raw_asset)
                 self._ingestion.record_reuse(ingestion_run.id)
                 record_span("rehydrate_reuse")
                 return (

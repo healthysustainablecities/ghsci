@@ -532,13 +532,23 @@ def test_osm_fetch_raw_mode_b_downloads_via_httpx_and_lands(
     assert raw2.content_sha256 == raw.content_sha256
 
 
+class _Sidecar:
+    """What ``httpx.get`` answers for an ``.md5`` sidecar."""
+
+    status_code = 200
+
+    def __init__(self, md5: str) -> None:
+        self.text = f"{md5}  monaco-latest.osm.pbf\n"
+
+
 @pytest.mark.unit
 def test_osm_fetch_raw_mode_b_md5_mismatch_raises_loud(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """If the downloaded PBF's MD5 doesn't match the upstream
     sidecar, fetch_raw raises ValueError so the runner marks
-    the ingestion_run failed (transient corruption signal)."""
+    the ingestion_run failed. The sidecar still naming the pinned
+    MD5 is what makes it corruption in transit."""
     from ghsci.loaders.builtins import osm as osm_module
 
     real_pbf = tmp_path / "src" / "monaco-latest.osm.pbf"
@@ -570,13 +580,16 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_raises_loud(
     import httpx as _httpx
 
     monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _FakeStream(pbf_bytes))
+    monkeypatch.setattr(_httpx, "get", lambda *a, **k: _Sidecar("0" * 32))
 
     ctx = _make_ctx(tmp_path)
     ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
     ctx.raw_dir.mkdir()
 
-    with pytest.raises(ValueError, match="MD5"):
+    with pytest.raises(ValueError, match="MD5") as caught:
         OsmLoader().fetch_raw(ctx)
+    assert not isinstance(caught.value, osm_module.NewerOsmExtractAvailable)
+    assert "damaged in transit" in str(caught.value)
 
 
 @pytest.mark.unit
@@ -618,6 +631,7 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_purges_corrupted_landing(
     import httpx as _httpx
 
     monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _FakeStream(pbf_bytes))
+    monkeypatch.setattr(_httpx, "get", lambda *a, **k: _Sidecar("0" * 32))
 
     ctx = _make_ctx(tmp_path).model_copy(update={"cache_dir": tmp_path / "cache"})
     ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
@@ -629,6 +643,122 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_purges_corrupted_landing(
     # cache-hit on it.
     survivors = list((tmp_path / "cache").rglob("*.osm.pbf"))
     assert survivors == [], f"corrupted PBF survived: {survivors}"
+
+
+class _BodyStream:
+    """``httpx.stream`` serving one body."""
+
+    status_code = 200
+    headers: dict[str, str] = {}
+
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    def __enter__(self) -> _BodyStream:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def iter_bytes(self, chunk_size: int):  # type: ignore[no-untyped-def]
+        for i in range(0, len(self._body), chunk_size):
+            yield self._body[i : i + chunk_size]
+
+
+@pytest.mark.unit
+def test_osm_md5_mismatch_from_a_newer_extract_is_its_own_coded_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A source pinned to yesterday's MD5 meets today's file once its own copy
+    has left the cache. When the sidecar now names exactly the bytes that
+    arrived, that is a newer extract, not corruption: rerunning cannot help,
+    and the failure says so with a code the run's diagnosis carries."""
+    import hashlib
+
+    import httpx as _httpx
+
+    from ghsci.diagnostics import FailureEnvelopeFactory
+    from ghsci.loaders.builtins import osm as osm_module
+    from ghsci.redaction import Redactor
+
+    newer = tmp_path / "src" / "monaco-latest.osm.pbf"
+    newer.parent.mkdir()
+    _write_tiny_pbf(newer)
+    newer_bytes = newer.read_bytes()
+    newer_md5 = hashlib.md5(newer_bytes).hexdigest()  # noqa: S324
+    monkeypatch.setattr(
+        osm_module, "_resolve_auto_extract", lambda *a, **k: _resolution("0" * 32)
+    )
+    monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _BodyStream(newer_bytes))
+    monkeypatch.setattr(_httpx, "get", lambda *a, **k: _Sidecar(newer_md5))
+    ctx = _make_ctx(tmp_path).model_copy(update={"cache_dir": tmp_path / "cache"})
+    ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
+
+    with pytest.raises(osm_module.NewerOsmExtractAvailable) as caught:
+        OsmLoader().fetch_raw(ctx)
+
+    assert caught.value.error_code == "osm_newer_extract_available"
+    assert "corruption" not in str(caught.value)
+    assert "Check for source updates" in str(caught.value)
+    # The newer bytes never stand in for the pinned ones under their key.
+    assert list((tmp_path / "cache").rglob("*.osm.pbf")) == []
+    envelope = FailureEnvelopeFactory(
+        redactor=Redactor(tmp_path), runtime_manifest=lambda: {}
+    ).from_exception(caught.value, component="loader.osm", operation="execute")
+    assert envelope.error_subtype == "osm_newer_extract_available"
+
+
+@pytest.mark.unit
+def test_osm_pinned_bytes_refuse_a_validator_that_outlived_its_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ETag pin has no checksum to fail, so a server reusing the ETag for
+    another file would land that file under the pinned identity. A source
+    whose bytes are pinned accepts only those bytes."""
+    import hashlib
+
+    import httpx as _httpx
+
+    from ghsci.loaders.builtins import osm as osm_module
+
+    pinned = tmp_path / "src" / "monaco-latest.osm.pbf"
+    pinned.parent.mkdir()
+    _write_tiny_pbf(pinned)
+    pinned_sha256 = hashlib.sha256(pinned.read_bytes()).hexdigest()
+
+    class _Pins:
+        """The source catalog, holding a project pinned to ``pinned``."""
+
+        def pinned_content_sha256(self, **_kwargs: object) -> str:
+            return pinned_sha256
+
+    monkeypatch.setattr(
+        osm_module,
+        "_resolve_auto_extract_for_policy",
+        lambda *a, **k: _resolution('"snapshot-v1"', kind="etag"),
+    )
+    monkeypatch.setattr(osm_module, "source_catalog_for", lambda _path: _Pins())
+    monkeypatch.setattr(
+        _httpx, "stream", lambda *a, **k: _BodyStream(b"another file entirely")
+    )
+    resolved = OsmLoader.resolve_source_with_context(
+        {"aoi_bbox": (7.41, 43.72, 7.43, 43.74)},
+        cache_catalog_path=tmp_path / "global.sqlite",
+        cache_enabled=True,
+        source_update_mode="use_available",
+    )
+    assert resolved.content_sha256 == pinned_sha256
+    ctx = _make_ctx(tmp_path).model_copy(
+        update={"cache_dir": tmp_path / "cache", "resolved_source": resolved}
+    )
+    ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
+
+    with pytest.raises(osm_module.NewerOsmExtractAvailable, match="SHA-256"):
+        OsmLoader().fetch_raw(ctx)
+    assert list((tmp_path / "cache").rglob("*.osm.pbf")) == []
 
 
 @pytest.mark.unit

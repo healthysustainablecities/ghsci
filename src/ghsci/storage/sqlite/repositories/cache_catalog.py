@@ -90,7 +90,7 @@ class SqliteCacheCatalogRepository:
         row = fetch_one(
             self._con,
             "SELECT project_id, loader_role, provider, source_key, "
-            "identity_sha256, selected_at FROM cache_project_sources "
+            "identity_sha256, selected_at, content_sha256 FROM cache_project_sources "
             "WHERE project_id = ? AND loader_role = ?",
             (project_id, loader_role),
         )
@@ -103,16 +103,25 @@ class SqliteCacheCatalogRepository:
             source_key=row["source_key"],
             identity_sha256=row["identity_sha256"],
             selected_at=require_timestamp(row["selected_at"], column="selected_at"),
+            content_sha256=row["content_sha256"],
         )
 
     def pin_project_source(self, pin: ProjectSourcePin) -> None:
+        """Upsert the project's pin. A pin that does not know its bytes keeps
+        the ones already recorded for the same identity, and drops them for
+        another: they belong to that identity alone."""
         with atomic(self._con):
             self._con.execute(
                 "INSERT INTO cache_project_sources "
                 "(project_id, loader_role, provider, source_key, identity_sha256, "
-                "selected_at) VALUES (?, ?, ?, ?, ?, ?) "
+                "selected_at, content_sha256) VALUES (?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(project_id, loader_role) DO UPDATE SET "
                 "provider=excluded.provider, source_key=excluded.source_key, "
+                "content_sha256=CASE "
+                "WHEN excluded.content_sha256 IS NOT NULL "
+                "THEN excluded.content_sha256 "
+                "WHEN excluded.identity_sha256 = cache_project_sources.identity_sha256 "
+                "THEN cache_project_sources.content_sha256 END, "
                 "identity_sha256=excluded.identity_sha256, "
                 "selected_at=excluded.selected_at",
                 (
@@ -122,8 +131,39 @@ class SqliteCacheCatalogRepository:
                     pin.source_key,
                     pin.identity_sha256,
                     to_timestamp_text(pin.selected_at),
+                    pin.content_sha256,
                 ),
             )
+
+    def pinned_content_sha256(self, provider: str, identity_sha256: str) -> str | None:
+        """The raw SHA-256 some project pin records for this identity, if any.
+
+        An identity names one upstream snapshot, so any project pinned to it
+        recorded the same bytes; the newest pin answers should two disagree.
+        """
+        row = fetch_one(
+            self._con,
+            "SELECT content_sha256 FROM cache_project_sources "
+            "WHERE provider = ? AND identity_sha256 = ? "
+            "AND content_sha256 IS NOT NULL "
+            "ORDER BY selected_at DESC LIMIT 1",
+            (provider, identity_sha256),
+        )
+        return None if row is None else str(row["content_sha256"])
+
+    def list_retained_artifacts(self) -> list[CacheArtifactRecord]:
+        """The cached artifacts holding bytes a project pin names
+        (``cache_retained_artifacts``): what an off-host archive must keep."""
+        rows = fetch_all(
+            self._con,
+            "SELECT DISTINCT artifact_key FROM cache_retained_artifacts "
+            "ORDER BY artifact_key",
+        )
+        return [
+            artifact
+            for row in rows
+            if (artifact := self.get_artifact(row["artifact_key"])) is not None
+        ]
 
     def get_artifact(self, artifact_key: str) -> CacheArtifactRecord | None:
         row = fetch_one(
