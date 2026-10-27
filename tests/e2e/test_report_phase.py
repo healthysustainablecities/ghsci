@@ -20,7 +20,7 @@ from tests.e2e.test_indicator_run_endpoint import (
     _ingest,
     _seed_population_observations,
 )
-from tests.e2e.test_lineage_emission import _emitted
+from tests.e2e.test_lineage_emission import _emitted_through_terminal
 
 pytestmark = pytest.mark.e2e
 
@@ -63,7 +63,7 @@ def test_a_report_is_rendered_from_the_published_results(
     phase_id = phase_of(state, "report_generation")["id"]
     assert [
         (e["eventType"], e["job"]["name"])
-        for e in _emitted(tmp_path)
+        for e in _emitted_through_terminal(tmp_path, phase_id)
         if e["run"]["runId"] == phase_id
     ] == [
         ("START", f"report_generation.{pid}"),
