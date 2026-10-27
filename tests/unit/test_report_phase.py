@@ -8,6 +8,7 @@ record what the phase writes."""
 from __future__ import annotations
 
 import json
+import shutil
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -163,8 +164,10 @@ class _ProjectBackend:
             for role, details in runs.items()
         ]
         self.ingestion_run = SimpleNamespace(
+            # a later data preparation that reused every loader lists the
+            # same runs (``_LATER``)
             list_by_phase_run=lambda phase: (
-                generation if str(phase) == GENERATION else []
+                generation if str(phase) in (GENERATION, _LATER) else []
             ),
             list_by_source=lambda source, status: [],
         )
@@ -217,6 +220,7 @@ def _phase(
     is_cancelled: Any = lambda: False,
     forget_cancellation: Any = lambda: None,
     backend: _ProjectBackend | None = None,
+    generation: str = GENERATION,
 ) -> tuple[P.ReportPhase, _Progress, _ProjectBackend, list[str]]:
     project = las_palmas_template()
     reporting = project.reporting.model_copy(
@@ -233,7 +237,7 @@ def _phase(
         project=project.model_copy(update={"reporting": reporting}),
         phase_run_id=str(uuid4()),
         config_snapshot_id=str(uuid4()),
-        data_generation=GENERATION,
+        data_generation=generation,
         artifact_root=root,
         settings=settings,
         local_paths=lambda: nullcontext(_bundled_only),
@@ -340,6 +344,70 @@ def test_imagery_is_frozen_once_beside_the_reports(
     assert {b.attribution for b in runner._imagery_cache.values() if b} == {
         "Contains modified Copernicus Sentinel data 2026"  # the frozen file's credit
     }
+
+
+_LATER = "01a1254c-0000-7000-8000-000000000001"
+
+
+def _later_generation(root: Path) -> None:
+    """A new data generation that left the report's inputs alone."""
+    shutil.copytree(root / "snapshots" / GENERATION, root / "snapshots" / _LATER)
+
+
+def _refuse(*a: Any, **kw: Any) -> Any:
+    raise AssertionError("made again")
+
+
+def test_a_later_generation_links_the_frozen_imagery(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Imagery is named by its window, so a generation drawing the same window
+    takes the file an earlier one froze: nothing fetched, the same day drawn."""
+    import ghsci.reports.basemap as basemap
+
+    def freeze(source: Any, extent: Any, crs: str, **kw: Any) -> Any:
+        credit = "Contains modified Copernicus Sentinel data 2026"
+        return ReportBasemap(jpeg=b"\xff\xd8\xff frozen", attribution=credit), {
+            "properties": {"datetime": "2026-06-12T11:52:29Z", "attribution": credit},
+            "assets": {"image": {"href": ""}},
+        }
+
+    settings = ReportingSettings(basemap=COPERNICUS_SENTINEL2)
+    monkeypatch.setattr(basemap, "freeze", freeze)
+    runner = _phase(root, settings=settings)[0]
+    runner._render = lambda *a: True  # type: ignore[method-assign]  # imagery only
+    runner.dispatch()
+    _later_generation(root)
+
+    monkeypatch.setattr(basemap, "freeze", _refuse)
+    runner = _phase(root, settings=settings, generation=_LATER)[0]
+    runner._render = lambda *a: True  # type: ignore[method-assign]
+    runner.dispatch()
+
+    frozen = sorted(P.reports_dir(root, GENERATION).iterdir())
+    assert len(frozen) == 4
+    for image in frozen:
+        linked = P.reports_dir(root, _LATER) / image.name
+        assert linked.stat().st_ino == image.stat().st_ino, image.name
+
+
+def test_a_later_generation_links_an_unchanged_report(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A PDF is named by its inputs, so a generation whose report is the same
+    takes the one an earlier generation rendered instead of rendering it."""
+    _phase(root)[0].dispatch()
+    _later_generation(root)
+    monkeypatch.setattr("ghsci.reports.render.render_in_subprocess", _refuse)
+
+    runner, progress, backend, _ = _phase(root, generation=_LATER)
+    runner.dispatch()
+
+    assert progress.run.status == "succeeded"
+    [rendered] = P.reports_dir(root, GENERATION).glob("*.pdf")
+    linked = P.reports_dir(root, _LATER) / rendered.name
+    assert linked.stat().st_ino == rendered.stat().st_ino
+    assert backend.assets[0]["storage_uri"] == linked.resolve().as_uri()
 
 
 def test_without_imagery_the_maps_are_drawn_on_white(

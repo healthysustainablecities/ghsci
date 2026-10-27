@@ -4,7 +4,7 @@
 `src/ghsci/reports/templates/spatial/` from a typed `ReportContext` and one
 language's view (`context.py`, `view.py`, `render.py`;
 [ADR 0014](../adr/0014-report-rendering-typst.md)), with its figures
-(`figures.py`), its maps' imagery, frozen per data generation from the
+(`figures.py`), its maps' imagery, frozen once per window from the
 deployment's source (`basemap.py`, `reporting.basemap`), and the context
 builder (`build.py`): a published generation snapshot and the project's
 settings in, the report's `ReportContext` out, every value the project's own.
@@ -276,14 +276,17 @@ Reports use the same duplicate-run guard as indicators: a report run keyed on `(
 computation. It runs in the API process (`workflow.phase_thunks.report_thunks`
 -> `reports.phase.ReportPhase`), against the current data generation:
 
-1. it rewrites the generation snapshot from the published results and builds
-   the context from it (`build.build_context`), reading the results computed on
+1. it brings the generation snapshot up to date with the published results (a
+   file whose inputs are unchanged is kept or linked, `25_ANALYTICS_SNAPSHOTS.md`)
+   and builds the context from it (`build.build_context`), reading the results computed on
    the project's network (`street_network.profile`); configured files
    (photographs, boundary layers) are staged through the uploads sandbox into a
    directory removed once the context is built;
-2. the maps' imagery is frozen once per generation and window beside the PDFs
+2. the maps' imagery is frozen once per window beside the PDFs
    (`reports/<generation>/basemap-<key>.jpg` + a STAC Item carrying its credit,
-   the day it shows and the scenes it came from). By default it is one clear
+   the day it shows and the scenes it came from) and hard-linked into a later
+   generation that draws the same window, so a re-run fetches nothing and
+   prints the same imagery. By default it is one clear
    day of Copernicus Sentinel-2 from Earth Search (scenes under 1% cloud and
    the highest sun first, then checked over the window by the scenes' own
    cloud classification), the same day for every map of the report. A failed
@@ -293,7 +296,8 @@ computation. It runs in the API process (`workflow.phase_thunks.report_thunks`
    (`report.spatial.<tag>`) renders in a subprocess (60 s timeout, 4 GiB address
    space) to `reports/<generation>/spatial.<tag>.<revision>.pdf`, the revision
    a digest of everything the PDF is made of, so an unchanged report is not
-   rendered again (the printed date is when its results were published, not
+   rendered again, and one an earlier generation rendered is linked from it
+   (the printed date is when its results were published, not
    when the snapshot was rewritten); each is registered as a `report` file
    asset and recorded as a `report_run`.
 4. after a run that succeeded, retention: a generation's reports go when its
