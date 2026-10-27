@@ -447,6 +447,35 @@ class DuckdbFeatureRepository:
             raise NotFoundError(str(feature_id))
         return resolved
 
+    def retire_current_features_of_type(self, feature_type_slug: str) -> int:
+        # The columnar apply's dependents sweep, so a retired stop takes its
+        # observations and edges with it exactly as an orphaned one does.
+        from ghsci.storage.duckdb.columnar_apply import (
+            _retire_dependents_of_retired_features,
+        )
+
+        now = datetime.now(UTC)
+        with atomic(self._con):
+            retired = [
+                str(row[0])
+                for row in self._con.execute(
+                    "UPDATE curated.feature SET valid_to = ?, is_current = FALSE "
+                    "WHERE is_current = TRUE AND type_slug = ? RETURNING id",
+                    [now, feature_type_slug],
+                ).fetchall()
+            ]
+            if retired:
+                bump_generations(
+                    self._con,
+                    [
+                        feature_term(feature_type_slug),
+                        *_retire_dependents_of_retired_features(
+                            self._con, retired, now
+                        ),
+                    ],
+                )
+        return len(retired)
+
     def exists_current_feature_type(self, feature_type_slug: str) -> bool:
         """Scalar presence probe with no geometry or domain-row materialization."""
         row = self._con.execute(

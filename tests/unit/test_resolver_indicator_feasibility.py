@@ -4,7 +4,8 @@ Per ``docs/architecture/12_ORCHESTRATION.md`` "DAG construction"
 + ``10_INDICATOR_EXECUTION.md`` "Planner contract": the resolver
 auto-selects only indicators whose declared inputs are
 satisfiable by (a) loaders in this apply, (b) prior project
-state, or (c) another schedulable indicator (transitive).
+state, or (c) another schedulable indicator (transitive) — the
+only path for a required upstream indicator result.
 
 Closes the M10.4 regression where 25 newly-registered indicators
 were auto-scheduled into every apply, failing because their leaf
@@ -191,15 +192,15 @@ def test_prior_observation_satisfies_input_when_loader_absent(
     assert "population_per_sqkm" in slugs
 
 
-def test_prior_succeeded_result_set_satisfies_indicator_result_input(
+def test_prior_succeeded_result_set_does_not_satisfy_indicator_result_input(
     empty_backend: Any,
 ) -> None:
-    """Codex feasibility-filter round-1 finding: a composite
-    indicator's ``IndicatorResultInput`` must be satisfiable when
-    a current succeeded result_set exists from a prior apply, even
-    if the upstream indicator isn't scheduled in this apply.
-    Verifies the 'clause (b) for IndicatorResultInput' branch.
-    """
+    """A required ``IndicatorResultInput`` is satisfiable only by an upstream
+    scheduled in this run. The worker binds a consumer to the sets of its own
+    run, so a prior succeeded result_set of an upstream that cannot run now is
+    not a satisfaction path: scheduling the composite on it would fail at
+    compute, or, before the binding, serve it a frozen result of another data
+    epoch."""
     from datetime import UTC, datetime
 
     import ghsci.indicators.builtins  # noqa: F401
@@ -245,14 +246,14 @@ def test_prior_succeeded_result_set_satisfies_indicator_result_input(
         rs2.id, status="succeeded", completed_at=datetime.now(UTC)
     )
 
-    # Apply with no loaders — the composite Family-3.1 indicator
-    # should be schedulable purely from prior IndicatorResult
-    # state.
+    # Apply with no loaders: neither upstream can run, so the composite
+    # Family-3.1 indicator must not schedule on their prior results.
     slugs = _resolve_schedulable_indicator_slugs(
         loader_classes=[],
         project_backend=empty_backend,
     )
-    assert "sp_access_pt_any_score" in slugs
+    assert "sp_access_pt_osm_any_score" not in slugs
+    assert "sp_access_pt_any_score" not in slugs
 
 
 def test_filter_returns_topological_order(empty_backend: Any) -> None:
