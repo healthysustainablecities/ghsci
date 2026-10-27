@@ -8,7 +8,8 @@ indicator phase, against the current data generation:
 2. the context is built from it (``build.build_context``), the maps' imagery
    frozen once per generation and window (``basemap.freeze``, cached beside the
    PDFs; a failed fetch draws the maps on white, and the run's other windows
-   don't try the source again);
+   don't try the source again), and its "About these figures" page from what
+   the results and the generation's ingestion runs record (``about``);
 3. one task per language renders a PDF in a subprocess
    (``render.render_in_subprocess``), named by its inputs
    (``reports/<generation>/spatial.<language>.<revision>.pdf``; an unchanged
@@ -249,16 +250,24 @@ class ReportPhase:
 
     def _context(self) -> tuple[ReportContext, list[str]]:
         from ghsci.analytics.snapshots import open_generation_snapshot
+        from ghsci.catalog.attribution import credits_metadata, read_credits
+        from ghsci.reports.about import about_figures
         from ghsci.reports.build import build_context, result_set_ids
         from ghsci.spatial.snapshots import materialize_generation_snapshots
 
-        for pass_ in ("geometry", "results"):
+        # the layer files credited as the run's publisher credits them: what the
+        # database names (no timetable, which no layer file holds)
+        layers = credits_metadata(
+            read_credits(self._project_backend, data_generation=self._generation)
+        )
+        for stage in ("geometry", "results"):
             materialize_generation_snapshots(
                 project_backend=self._project_backend,
                 artifact_root=self._artifact_root,
                 data_generation=self._generation,
-                phase=pass_,
+                phase=stage,
                 retention=self._retention,
+                layer_metadata=layers if stage == "geometry" else None,
             )
         snapshot = open_generation_snapshot(self._artifact_root, self._generation)
         with self._local_paths() as local_path:
@@ -278,7 +287,13 @@ class ReportPhase:
                     "created_at": max(s.completed_at or s.created_at for s in published)
                 }
             )
-        return context, result_sets
+        about = about_figures(
+            self._project_backend,
+            self._project,
+            data_generation=self._generation,
+            result_sets=published,
+        )
+        return context.model_copy(update={"about": about}), result_sets
 
     def _imagery(
         self, extent: tuple[float, float, float, float], crs: str, greyscale: bool

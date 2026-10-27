@@ -34,11 +34,12 @@ def pdfs() -> dict[str, bytes]:
 
 
 @pytest.mark.parametrize("tag", ["en", "es", "ca", "fa"])
-def test_twelve_tagged_pages_in_the_reports_language(
+def test_thirteen_tagged_pages_in_the_reports_language(
     pdfs: dict[str, bytes], tag: str
 ) -> None:
+    """Legacy's twelve, then "About these figures"."""
     reader = pypdf.PdfReader(io.BytesIO(pdfs[tag]))
-    assert len(reader.pages) == 12
+    assert len(reader.pages) == 13
     root = reader.trailer["/Root"]
     assert bool(root["/MarkInfo"]["/Marked"])
     assert root["/Lang"].split("-")[0] == tag
@@ -86,6 +87,19 @@ def test_the_text_is_in_the_pdf(pdfs: dict[str, bytes]) -> None:
     assert "target threshold" in " ".join(reader.pages[7].extract_text().split())
     fa = pypdf.PdfReader(io.BytesIO(pdfs["fa"])).pages[0].extract_text()
     assert set("۲۰۲۵") <= set(fa)  # order-free: extractors reorder RTL runs
+
+
+def test_the_about_page_follows_legacys_twelve(pdfs: dict[str, bytes]) -> None:
+    about = " ".join(
+        pypdf.PdfReader(io.BytesIO(pdfs["en"])).pages[12].extract_text().split()
+    )
+    assert about.startswith("About these figures Method legacy_v4_16")
+    assert "© OpenStreetMap contributors. Licence: ODbL-1.0" in about
+    assert "Interurban buses. Licence not stated." in about
+    es = pypdf.PdfReader(io.BytesIO(pdfs["es"])).pages[12].extract_text()
+    assert "Acerca de estas cifras" in es and "Licencia no indicada" in es
+    without = pypdf.PdfReader(io.BytesIO(render(las_palmas_context(about=None), "en")))
+    assert len(without.pages) == 12
 
 
 def test_the_same_view_gives_the_same_bytes(pdfs: dict[str, bytes]) -> None:

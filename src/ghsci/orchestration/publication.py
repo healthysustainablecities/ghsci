@@ -290,17 +290,28 @@ class RunArtifactPublisher:
         reader mistakes for a snapshot — the materializer guarantees that by
         publishing its manifest last, so an aborted pass is simply absent.
         """
+        from ghsci.catalog.attribution import credits_metadata, read_credits
         from ghsci.spatial.snapshots import materialize_generation_snapshots
 
         def _materialize() -> None:
             started = time.perf_counter()
             try:
+                # the layer files credit the generation's data (no timetable:
+                # no layer holds any, and the settings are not at hand here)
+                metadata = (
+                    credits_metadata(
+                        read_credits(self._project, data_generation=data_generation)
+                    )
+                    if phase == "geometry"
+                    else None
+                )
                 materialize_generation_snapshots(
                     project_backend=self._project,
                     artifact_root=artifact_root,
                     data_generation=data_generation,
                     phase=phase,  # type: ignore[arg-type]
                     retention=self._config.snapshot_retention,
+                    layer_metadata=metadata,
                 )
             except Exception:
                 _log.exception(

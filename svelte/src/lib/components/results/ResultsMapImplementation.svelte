@@ -30,6 +30,7 @@
 	import MapHover from '#lib/components/map/MapHover.svelte';
 	import ManifestLayers from '#lib/components/layers/ManifestLayers.svelte';
 	import type { LayerManifestEntry } from '#lib/api/layers.js';
+	import { creditHtml, projectAttributionQuery } from '#lib/api/attribution.js';
 	import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 	import type { TooltipDescriptor } from '#lib/components/map/tooltip.js';
 
@@ -126,6 +127,20 @@
 	const zoom = $derived(grainLayer ? sourceZoomRange(grainLayer) : { minzoom: 0, maxzoom: 14 });
 
 	let map = $state<MlMap>();
+
+	// The data the map draws, credited as the report and the downloads credit it.
+	const attribution = projectAttributionQuery(
+		() => projectId,
+		() => manifestVersion
+	);
+	const credits = $derived(
+		(attribution.data?.credits ?? []).map((credit) =>
+			creditHtml(credit, {
+				licence: m.map_credit_licence(),
+				licenceNotStated: m.map_credit_licence_not_stated()
+			})
+		)
+	);
 
 	// Two sources, a double buffer. The ACTIVE one shows the committed frame. A
 	// frame whose tiles differ loads into the other one, STAGING: drawn at layer
@@ -343,6 +358,7 @@
 <BaseMap
 	bind:map
 	contentBounds={regionBounds}
+	{credits}
 	autoFit
 	reveal
 	fitKey={projectId}

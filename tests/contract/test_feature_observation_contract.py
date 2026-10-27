@@ -18,6 +18,7 @@ verifies both.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1498,6 +1499,38 @@ def test_geoparquet_export_streams_current_layer(
     assert coltype.startswith("GEOMETRY")
     assert fid == str(feature.id)
     assert pop == pytest.approx(100.0)
+
+
+@pytest.mark.contract
+def test_geoparquet_export_writes_its_file_metadata_beside_geo(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """The snapshot's credits travel in the file: both engines write the pairs
+    they are given beside ``geo``, which stays theirs, and refuse a key that is
+    not a plain name."""
+    ftype, src, run = _seed(project_backend)
+    project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    credits = json.dumps([{"attribution": "© OpenStreetMap contributors"}])
+    output = tmp_path / "grid.parquet"
+
+    project_backend.feature.export_layer_geoparquet(
+        type_slug="grid_cell",
+        output_path=output,
+        file_metadata={"attribution": credits},
+    )
+
+    metadata = pq.read_metadata(output).metadata
+    assert json.loads(metadata[b"attribution"]) == json.loads(credits)
+    assert json.loads(metadata[b"geo"])["primary_column"] == "geometry"
+    for key in ("geo", "Attribution", "a; DROP"):
+        with pytest.raises(ValueError, match="metadata key"):
+            project_backend.feature.export_layer_geoparquet(
+                type_slug="grid_cell",
+                output_path=tmp_path / "refused.parquet",
+                file_metadata={key: "x"},
+            )
 
 
 @pytest.mark.contract

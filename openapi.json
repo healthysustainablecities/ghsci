@@ -4083,7 +4083,7 @@
           "indicator-results"
         ],
         "summary": "Export Indicator Result",
-        "description": "Download one computed result_set as CSV (``feature_id,value`` plus the\n``methodology`` it was computed under and the SHA-256 of that methodology's\nrules) or GeoJSON (the values joined onto each feature's geometry, and a\ntop-level ``result_set`` member naming the methodology and the software).\nTwo results under one methodology label but different rules have different\n``methodology_sha256``, so the export alone tells them apart.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist.\n- 409 ``pipeline_running`` while a run holds the project DB.\n\nGeoJSON geometry comes from ``list_current_features_geojson`` for the\nindicator's result grain, which already reprojects ``sample_point`` from the\nnetwork metric CRS to EPSG:4326 \u2014 so the export is canonical lon/lat.",
+        "description": "Download one computed result_set as CSV (``feature_id,value`` plus the\n``methodology`` it was computed under and the SHA-256 of that methodology's\nrules) or GeoJSON (the values joined onto each feature's geometry, and a\ntop-level ``result_set`` member naming the methodology and the software).\nTwo results under one methodology label but different rules have different\n``methodology_sha256``, so the export alone tells them apart.\n\nEach carries the data's credits (``catalog.attribution``) the way its format\nallows: GeoJSON in a top-level ``attribution`` member, CSV, which has no\nplace for them, in a ``Link`` header naming each licence and the project's\ncredits as its ``describedby``.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist.\n- 409 ``pipeline_running`` while a run holds the project DB.\n\nGeoJSON geometry comes from ``list_current_features_geojson`` for the\nindicator's result grain, which already reprojects ``sample_point`` from the\nnetwork metric CRS to EPSG:4326 \u2014 so the export is canonical lon/lat.",
         "operationId": "export_indicator_result_api_v1_projects__project_id__indicator_results__result_set_id__export_get",
         "security": [
           {
@@ -4203,6 +4203,55 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AssetListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/attribution": {
+      "get": {
+        "tags": [
+          "attribution"
+        ],
+        "summary": "Get Attribution",
+        "description": "The credits of the data the project's published figures were computed\nfrom, as each source's licence asks. 409 ``pipeline_running`` while a run\nholds the project DB.",
+        "operationId": "get_attribution_api_v1_projects__project_id__attribution_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttributionResponse"
                 }
               }
             }
@@ -4463,7 +4512,7 @@
           "layers"
         ],
         "summary": "Export Layer",
-        "description": "Download one input layer whole, as GeoJSON: every current feature, with the\nattribute the map colours it by (population on the grid). The ``/geojson``\nfeed above is capped for drawing; this is the file a user takes away.\n\n- 404 ``not_found`` for an unknown layer or project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
+        "description": "Download one input layer whole, as GeoJSON: every current feature, with the\nattribute the map colours it by (population on the grid). The ``/geojson``\nfeed above is capped for drawing; this is the file a user takes away, so it\ncarries the data's credits (``catalog.attribution``) in a top-level\n``attribution`` member.\n\n- 404 ``not_found`` for an unknown layer or project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
         "operationId": "export_layer_api_v1_projects__project_id__layers__type_slug__export_get",
         "security": [
           {
@@ -6065,6 +6114,24 @@
         "title": "AssetVintage",
         "description": "Which vintage of a fetched product the run actually read.\n\nThe project asks for a year; the product has the vintages it has (GHSL's 5-year\nepochs, WorldPop's per-variant year range), so the two can differ, and the\nsource's ``coverage_temporal_*`` only says what the product spans. The year asked\nfor is not recorded here (a run is reused when the same product recurs, so it would\ngo stale): the page compares ``year`` with the project's own target year.\n\n``projection`` is ``None`` when the publisher does not say."
       },
+      "AttributionResponse": {
+        "properties": {
+          "credits": {
+            "items": {
+              "$ref": "#/components/schemas/Credit"
+            },
+            "type": "array",
+            "title": "Credits",
+            "description": "OpenStreetMap first, then the population dataset, each timetable in the\nsettings' order, and the reference benchmarks."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "credits"
+        ],
+        "title": "AttributionResponse"
+      },
       "CRSReference": {
         "properties": {
           "id": {
@@ -6475,6 +6542,100 @@
           "target_phase"
         ],
         "title": "CreateWorkflowResponse"
+      },
+      "Credit": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "osm",
+              "population",
+              "gtfs",
+              "reference_benchmark"
+            ],
+            "title": "Role",
+            "description": "What the source is to the project: its street and destination data, its\npopulation grid, a timetable, or a reference benchmark."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The source as its publisher names it."
+          },
+          "attribution": {
+            "type": "string",
+            "title": "Attribution",
+            "description": "The credit line, as the source asks for it (\"\u00a9 OpenStreetMap contributors\")."
+          },
+          "licence": {
+            "type": "string",
+            "title": "Licence",
+            "description": "An SPDX identifier, the licence's address, the source's own words, or\n:data:`LICENCE_NOT_STATED`."
+          },
+          "licence_stated": {
+            "type": "boolean",
+            "title": "Licence Stated",
+            "description": "False when the source states no licence (``licence`` is then\n:data:`LICENCE_NOT_STATED`)."
+          },
+          "licence_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence Url",
+            "description": "Where the licence is published."
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice",
+            "description": "A notice the licence asks every produced work to carry (the ODbL's)."
+          },
+          "doi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doi",
+            "description": "The dataset's DOI, as its citation names it."
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "Where the source, or its terms, can be read."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "name",
+          "attribution",
+          "licence",
+          "licence_stated"
+        ],
+        "title": "Credit",
+        "description": "One source the figures were computed from, credited as its licence asks."
       },
       "CuratedIntegrityAudit": {
         "properties": {

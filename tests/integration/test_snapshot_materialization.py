@@ -10,9 +10,11 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 
+from ghsci.catalog.attribution import credits_metadata, read_credits
 from ghsci.loaders.builtins.region import (
     REGION_BUFFERED_SOURCE_RECORD_REF,
     REGION_SOURCE_RECORD_REF,
@@ -27,6 +29,7 @@ from ghsci.spatial.snapshots import (
     prune_old_generations,
     snapshots_root,
 )
+from ghsci.storage.ids import ConfigSnapshotId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -192,6 +195,62 @@ def _seed_regions(backend: Any) -> tuple[Any, list[Any]]:
         ]
     )
     return region, cells
+
+
+@pytest.mark.integration
+def test_each_layer_file_credits_the_generations_data(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """A layer file passed on carries the OpenStreetMap notice and the population
+    dataset its generation's run was certified as, in its file metadata."""
+    import pyarrow.parquet as pq
+
+    _seed(project_backend)
+    project_backend.source_catalog.register_or_get_source(
+        slot_name="osm",
+        provider="OpenStreetMap",
+        storage_type="vector",
+        integration_role="osm",
+        loader="osm_loader",
+        upstream_version="v1",
+        citation={"title": "OSM", "attribution": "OSM", "license": "ODbL"},
+    )
+    population = next(
+        s
+        for s in project_backend.source_catalog.list()
+        if s.integration_role == "population"
+    )
+    run = project_backend.ingestion_run.start_ingestion_run(
+        source_id=population.id,
+        orchestrator="test",
+        phase_run_id=RunId(UUID(_GENERATION)),
+        transformation_step="derive",
+        code_version="v1",
+        idempotency_key="snapshot-credits",
+        source_content_sha256=None,
+        parameters_json={},
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    project_backend.ingestion_run.complete_ingestion_run(
+        run.id,
+        status="succeeded",
+        completed_at=datetime.now(UTC),
+        details_json={
+            "population_source": {"dataset_id": "worldpop_r2025a", "certified": True}
+        },
+    )
+
+    credits = read_credits(project_backend, data_generation=_GENERATION)
+    _build(
+        project_backend, tmp_path, "geometry", layer_metadata=credits_metadata(credits)
+    )
+
+    layer = snapshots_root(tmp_path) / _GENERATION / "grid_cell.parquet"
+    credits = json.loads(pq.read_metadata(layer).metadata[b"attribution"])
+    assert [c["role"] for c in credits] == ["osm", "population"]
+    assert credits[0]["attribution"] == "© OpenStreetMap contributors"
+    assert credits[0]["notice"].startswith("Contains information from OpenStreetMap")
+    assert credits[1]["doi"] == "10.5258/SOTON/WP00839"
 
 
 @pytest.mark.integration

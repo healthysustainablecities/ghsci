@@ -18,6 +18,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.diagnostics import FailureEnvelopeFactory
+from ghsci.indicators.methodology import methodology_identity, resolve_methodology
 from ghsci.redaction import Redactor
 from ghsci.reports import phase as P
 from ghsci.reports.build import _bundled_only
@@ -101,6 +102,10 @@ class _Progress:
 
 
 class _ProjectBackend:
+    """The project store as the phase reads it: the results it prints (stamped
+    with their methodology and software), the sources and the generation's
+    ingestion runs ("About these figures"), and what it records."""
+
     def __init__(self) -> None:
         self.runs: dict[str, Any] = {}
         self.assets: list[dict[str, Any]] = []
@@ -112,7 +117,71 @@ class _ProjectBackend:
         published = datetime(2026, 10, 9, 8, tzinfo=UTC)
         self.indicator_result = SimpleNamespace(
             get_result_set=lambda i: SimpleNamespace(
-                created_at=published, completed_at=published
+                created_at=published,
+                completed_at=published,
+                code_version="215febb/0.1.0",
+                parameters_json={"methodology": "legacy_v4_16"},
+                lineage_json={
+                    "methodology": methodology_identity(
+                        resolve_methodology("legacy_v4_16")
+                    )
+                },
+            )
+        )
+        sources = {
+            role: SimpleNamespace(id=uuid4(), integration_role=role)
+            for role in ("osm", "population", "gtfs")
+        }
+        self.source_catalog = SimpleNamespace(list=lambda: list(sources.values()))
+        runs = {
+            "osm": {},
+            "population": {
+                "population_source": {
+                    "dataset_id": "ghsl_ghs_pop_r2023a",
+                    "certified": True,
+                    "fetch": {"provider": "ghsl", "year": 2025, "release": "R2023A"},
+                }
+            },
+            "gtfs": {},
+        }
+        generation = [
+            SimpleNamespace(
+                id=uuid4(),
+                source_id=sources[role].id,
+                status="succeeded",
+                details_json=details,
+                parameters_json=(
+                    {
+                        "feature_type_id": str(uuid4()),
+                        "feed_paths": ["guaguas.zip"],
+                        "time_window": {"start": "07:00:00", "end": "19:00:00"},
+                    }
+                    if role == "gtfs"
+                    else {}
+                ),
+            )
+            for role, details in runs.items()
+        ]
+        self.ingestion_run = SimpleNamespace(
+            list_by_phase_run=lambda phase: (
+                generation if str(phase) == GENERATION else []
+            ),
+            list_by_source=lambda source, status: [],
+        )
+        osm_run = generation[0].id
+        self.loader_manifest = SimpleNamespace(
+            get_manifest=lambda run_id: (
+                SimpleNamespace(
+                    standardized_asset_json={
+                        "metadata_json": {
+                            "prepared_osm": {
+                                "source_replication_timestamp": "2026-10-01T20:21:02Z"
+                            }
+                        }
+                    }
+                )
+                if run_id == str(osm_run)
+                else None
             )
         )
 
@@ -495,3 +564,25 @@ def test_the_deployment_s_fonts_reach_the_render(
     runner.dispatch()
 
     assert progress.run.status == "succeeded" and seen == [(fonts,)]
+
+
+def test_the_about_page_states_what_the_results_and_the_generation_record(
+    root: Path,
+) -> None:
+    runner, *_ = _phase(root)
+    about = runner._context()[0].about
+    assert about is not None
+    method = methodology_identity(resolve_methodology("legacy_v4_16"))
+    assert [(m.label, m.policy_sha256) for m in about.methods] == [
+        (method["label"], method["policy_sha256"])
+    ]
+    assert about.software == ["215febb/0.1.0"]
+    assert about.osm_replication == datetime(2026, 10, 1, 20, 21, 2, tzinfo=UTC)
+    assert about.population == "GHSL GHS-POP R2023A (100 m), 2025"
+    assert about.timetables is not None
+    assert (about.timetables.start, about.timetables.end) == ("07:00", "19:00")
+    assert about.timetables.days == [0, 1, 2, 3, 4]
+    assert about.grain_m == 100.0  # the example's legacy grid
+    assert about.coverage_gate is None  # legacy_v4_16 has none
+    assert [c.role for c in about.credits] == ["osm", "population", "gtfs"]
+    assert about.credits[1].doi == "10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE"

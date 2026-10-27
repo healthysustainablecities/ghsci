@@ -81,6 +81,7 @@ GET    /api/v1/projects/{project_id}/gtfs/downloads/{download_id}  # where it st
 GET    /api/v1/projects/{project_id}/snapshots        # (+ /{snapshot_id})
 GET    /api/v1/projects/{project_id}/runs
 GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
+GET    /api/v1/projects/{project_id}/attribution      # the published figures' data credits (the map's attribution)
 POST   /api/v1/projects/{project_id}/workflow-runs    # the one analysis command → 202
 GET    /api/v1/projects/{project_id}/workflow-state   # per-phase progress poll
 GET    /api/v1/config/schema                          # ProjectConfig JSON Schema (drives SJSF forms)
@@ -690,6 +691,7 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | `GET` | `/api/v1/projects/{id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets` | `specs/loaders/gtfs.md` (a feed's earlier copies from the Mobility Database API, newest first, each with its service dates; `available: false` and no request when the deployment has no token; cached 6 h) |
 | `GET` | `/api/v1/projects/{id}/gtfs/days` | `specs/loaders/gtfs.md` (the draft's hours, or the methodology's default ones, and the days picked from its timetables' calendars as the loader picks them: one week for all, or one per timetable when they share none) |
 | `GET` | `/api/v1/projects/{id}/assets` | `05_DATA_PIPELINE.md` (raw-data inventory powering the Data page) |
+| `GET` | `/api/v1/projects/{id}/attribution` | `13_REPORTS.md` (the credits of the data the published figures were computed from, from the one attribution registry the report and the downloads print too: OpenStreetMap with the ODbL notice, the population dataset with its DOI, each timetable with its licence or `licence not stated`; the results map's attribution control reads it; 409 while a run holds the project DB) |
 | `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
 | `POST` | `/api/v1/config/annotate` | `04_CONFIGURATION_MANAGEMENT.md` (YAML round-trip with inline guidance comments) |
 | `GET` | `/api/v1/config/schema` | `04_CONFIGURATION_MANAGEMENT.md` (live `ProjectConfig` JSON Schema; drives the SJSF forms) |
@@ -746,7 +748,7 @@ The ingest/indicator-split trigger and the per-feature result surface are routed
 | `GET` | `/api/v1/projects/{id}/city-card` | `13_REPORTS.md` (the city summary's headline figures and the study area's outline as a one-page card; `?format=png\|pdf`; 404 before any whole-city result) |
 | `DELETE` | `/api/v1/projects/{id}/indicator-results` | `10_INDICATOR_EXECUTION.md` (drop every result set for the project). **`DELETE` only — there is no `GET` on this path.** To enumerate result sets, read `GET /api/v1/projects/{id}/indicators`: each entry carries the slug's `result_set_id`. |
 | `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/values` | `10_INDICATOR_EXECUTION.md` (per-feature numeric values as JSON; `?format=summary` is the bounded 101-quantile distribution that classes the results map and draws its legend — the map's values ride its tiles) |
-| `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/export` | `10_INDICATOR_EXECUTION.md` (download a result_set as CSV or GeoJSON; `?format=csv\|geojson`. CSV columns `feature_id,value,methodology,methodology_sha256`; GeoJSON carries a top-level `result_set` member with the methodology identity and the software versions, so two results under one methodology label but different rules differ in the export) |
+| `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/export` | `10_INDICATOR_EXECUTION.md` (download a result_set as CSV or GeoJSON; `?format=csv\|geojson`. CSV columns `feature_id,value,methodology,methodology_sha256`; GeoJSON carries a top-level `result_set` member with the methodology identity and the software versions, so two results under one methodology label but different rules differ in the export. Both carry the data's credits: GeoJSON in a top-level `attribution` member, CSV in a `Link` header, each licence as `rel="license"` and `/attribution` as its `rel="describedby"`) |
 
 ### Map layers + tiles (**live**)
 
@@ -756,7 +758,7 @@ Project-scoped layer manifest, GeoJSON, and MVT tiles (`routes/layers.py`).
 |---|---|---|
 | `GET` | `/api/v1/projects/{id}/layers` | `18_FRONTEND_ARCHITECTURE.md` (layer manifest + data-state/freshness) |
 | `GET` | `/api/v1/projects/{id}/layers/{type_slug}/geojson` | `18_FRONTEND_ARCHITECTURE.md` (one layer as GeoJSON; optional choropleth attribute) |
-| `GET` | `/api/v1/projects/{id}/layers/{type_slug}/export` | `18_FRONTEND_ARCHITECTURE.md` (one input layer whole, as a GeoJSON attachment; the Analysis Download tool) |
+| `GET` | `/api/v1/projects/{id}/layers/{type_slug}/export` | `18_FRONTEND_ARCHITECTURE.md` (one input layer whole, as a GeoJSON attachment with the data's credits in a top-level `attribution` member; the Analysis Download tool) |
 | `GET` | `/api/v1/projects/{id}/tiles/{type_slug}/{z}/{x}/{y}.mvt` | `18_FRONTEND_ARCHITECTURE.md` (Mapbox Vector Tiles for the layer, made on request; contract below) |
 
 **Dynamic vector tiles.** A layer whose PMTiles archive exists is read from the archive (`/tile-archives/…`); this route makes the tile on request, from the current tables. Below `PYRAMID_NATIVE_Z` (12) a grid tile is overview blocks, read from the grid's stored block pyramid ([ADR 0015](../adr/0015-grid-block-pyramid-and-indicator-tiles.md)).

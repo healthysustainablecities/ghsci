@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { ControlPosition, FitBoundsOptions, Map as MlMap } from 'maplibre-gl';
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { AttributionControl, MapLibre } from 'svelte-maplibre-gl';
 	// MapLibre 6 runs its worker from a separate module; this points it at the
 	// bundled copy, so the CSP needs no blob: worker.
@@ -35,6 +35,7 @@
 		veilWhileLoading = false,
 		interactive = true,
 		attributionPosition = 'bottom-right',
+		credits = [],
 		showFitControl = false,
 		showStyleControl = false,
 		class: className = 'h-full w-full',
@@ -64,6 +65,9 @@
 		interactive?: boolean;
 		/** Where the compact credit sits, clear of anything overlaid on the map. */
 		attributionPosition?: ControlPosition;
+		/** The credits of the project data drawn, as HTML (`creditHtml`), shown
+		 *  before the basemap's own. */
+		credits?: string[];
 		showFitControl?: boolean;
 		showStyleControl?: boolean;
 		class?: string;
@@ -149,6 +153,11 @@
 			?.classList.remove('maplibregl-compact-show');
 	}
 
+	// The control is built anew whenever its credits change, and opens again.
+	$effect(() => {
+		if (map && credits.length) void tick().then(collapseAttribution);
+	});
+
 	function fitContent(): void {
 		fitMapToBbox(map, contentBounds, { padding: 40, maxZoom: 14, animate: true, ...fitOptions });
 	}
@@ -176,9 +185,9 @@
 		onerror={onMapError}
 		onload={collapseAttribution}
 	>
-		<!-- The basemap style owns the map attribution. Project-source citations
-		     remain attached to their source records on the Data page. -->
-		<AttributionControl compact position={attributionPosition} />
+		<!-- The basemap style credits the basemap; `credits` the project's data, from
+		     the server's attribution registry (the one the report prints). -->
+		<AttributionControl compact position={attributionPosition} customAttribution={credits} />
 		{@render children?.()}
 	</MapLibre>
 

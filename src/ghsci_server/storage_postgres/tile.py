@@ -26,7 +26,7 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -36,7 +36,7 @@ import pyarrow as pa
 from psycopg import sql
 from pyogrio.raw import write_arrow
 
-from ghsci.spatial.geoparquet import GEOMETRY_COLUMN
+from ghsci.spatial.geoparquet import GEOMETRY_COLUMN, layer_file_metadata
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import FeatureId, ProjectId, ScenarioId
 from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild, TileIndicator
@@ -842,6 +842,7 @@ class PostgresTileReader:
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
         indicator_scope: Collection[FeatureId] | None = None,
+        file_metadata: Mapping[str, str] | None = None,
     ) -> None:
         """Write a layer as EPSG:4326 GeoParquet. See the port docstring.
 
@@ -869,6 +870,7 @@ class PostgresTileReader:
                 raise ValueError(f"invalid indicator slug: {slug!r}")
         if include_observation is not None and not _IDENT_RE.match(include_observation):
             raise ValueError(f"invalid observation attribute: {include_observation!r}")
+        metadata = layer_file_metadata(file_metadata)
 
         columns, sql, params = self._export_sql(
             type_slug=type_slug,
@@ -888,6 +890,7 @@ class PostgresTileReader:
             cur.execute(sql, params)
             write_arrow_geoparquet(
                 pa.RecordBatchReader.from_batches(schema, _record_batches(cur, schema)),
+                file_metadata=metadata,
                 output_path=output_path,
             )
 

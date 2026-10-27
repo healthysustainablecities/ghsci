@@ -13,6 +13,7 @@ analysis run can't wedge or starve these reads.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import time
 from typing import Annotated, Any
@@ -24,6 +25,7 @@ from pydantic import ValidationError
 from starlette.responses import FileResponse
 
 from ghsci.api.analysis_state import AnalysisStateService, AnalysisStatus
+from ghsci.api.attribution import published_credits
 from ghsci.api.dependencies import get_db_gate
 from ghsci.api.errors import (
     GridPyramidUnavailableError,
@@ -416,7 +418,9 @@ async def get_layer_geojson(
 async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Response:
     """Download one input layer whole, as GeoJSON: every current feature, with the
     attribute the map colours it by (population on the grid). The ``/geojson``
-    feed above is capped for drawing; this is the file a user takes away.
+    feed above is capped for drawing; this is the file a user takes away, so it
+    carries the data's credits (``catalog.attribution``) in a top-level
+    ``attribution`` member.
 
     - 404 ``not_found`` for an unknown layer or project.
     - 409 ``pipeline_running`` while a run holds the project DB.
@@ -433,14 +437,19 @@ async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Re
     def _export() -> Response:
         # ponytail: built in memory like the indicator export; stream it if a
         # metro-scale street network ever makes this response too large.
-        rows = open_project_backend_or_404(
-            request, project_id
-        ).feature.list_current_features_geojson(
+        project_backend = open_project_backend_or_404(request, project_id)
+        rows = project_backend.feature.list_current_features_geojson(
             feature_type_slug=type_slug,
             include_observations=[choropleth_attr] if choropleth_attr else None,
         )
+        collection = feature_collection(rows, cap=len(rows)).model_dump(mode="json")
+        # A foreign member (RFC 7946 §6.1): readers that do not know it skip it.
+        collection["attribution"] = [
+            c.model_dump(mode="json")
+            for c in published_credits(request, project_id, project_backend)
+        ]
         return Response(
-            content=feature_collection(rows, cap=len(rows)).model_dump_json(),
+            content=json.dumps(collection),
             media_type="application/geo+json",
             headers={
                 "Content-Disposition": f'attachment; filename="{type_slug}.geojson"'

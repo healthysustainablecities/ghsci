@@ -13,26 +13,38 @@ from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import numpy as np
 import shapely
 
+from ghsci.catalog.attribution import project_credits
+from ghsci.indicators.methodology import methodology_identity, resolve_methodology
 from ghsci.reports import figures as F
 from ghsci.reports.basemap import freeze
 from ghsci.reports.context import (
     AccessBar,
+    ReportAbout,
     ReportBasemap,
     ReportCitations,
     ReportContext,
     ReportMap,
+    ReportMethod,
     ReportStats,
     ReportStudyRegion,
+    ReportTimetables,
 )
 from ghsci.reports.figures import report_files
 from ghsci.reports.render import render_pdf
 from ghsci.reports.view import build_view
 from ghsci.settings.deployment import BasemapSource
+from ghsci.settings.metadata import (
+    GTFS_GUAGUAS_2023_DATASET_METADATA,
+    DatasetMetadata,
+)
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
+from ghsci.storage.ids import DataSourceId
+from ghsci.storage.interfaces.source_catalog import DataSourceRow
 
 #: Languages whose fonts a deployment installs (legacy left CJK fonts to the
 #: deployer too; ``deploy/install-report-fonts.sh``); without them Typst refuses
@@ -121,6 +133,53 @@ def grid_study_region() -> ReportStudyRegion:
     )
 
 
+def las_palmas_about(**overrides: Any) -> ReportAbout:
+    """The example's "About these figures": its sources as the registry credits
+    them (OpenStreetMap, the GHS-POP tile, the Guaguas timetable and a feed
+    whose licence is not stated), computed under ``legacy_v4_16``."""
+
+    def row(role: str) -> DataSourceRow:
+        return DataSourceRow(
+            id=DataSourceId(UUID(int=len(role))),
+            slot_name=role,
+            provider="test",
+            storage_type="vector",
+            integration_role=role,  # type: ignore[arg-type]
+            loader=role,
+            title=role,
+            attribution=role,
+            license="Unknown",
+            created_at=datetime(2026, 10, 1, tzinfo=UTC),
+        )
+
+    unstated = DatasetMetadata(
+        title="Interurban buses",
+        attribution="Interurban buses",
+        license="Unknown",
+        citations=["https://mobilitydatabase.org/feeds/gtfs/mdb-1234"],
+    )
+    method = methodology_identity(resolve_methodology("legacy_v4_16"))
+    fields: dict[str, Any] = dict(
+        methods=[
+            ReportMethod(label=method["label"], policy_sha256=method["policy_sha256"])
+        ],
+        software=["215febb/0.1.0"],
+        osm_replication=datetime(2026, 10, 1, 20, 21, 2, tzinfo=UTC),
+        timetables=ReportTimetables(start="07:00", end="19:00", days=[0, 1, 2, 3, 4]),
+        population="Global Human Settlement Population (GHS-POP) 2023A, 2025",
+        grain_m=100.0,
+        coverage_gate=None,
+        credits=project_credits(
+            [row("osm"), row("population"), row("gtfs")],
+            population={
+                "population_source": {"dataset_id": "ghs_pop_2023a", "certified": True}
+            },
+            gtfs=[GTFS_GUAGUAS_2023_DATASET_METADATA, unstated],
+        ),
+    )
+    return ReportAbout(**(fields | overrides))
+
+
 def las_palmas_context(**overrides: Any) -> ReportContext:
     fields: dict[str, Any] = dict(
         created_at=datetime(2026, 10, 5, 10, 8, 17, tzinfo=UTC),
@@ -187,6 +246,7 @@ def las_palmas_context(**overrides: Any) -> ReportContext:
                 ("public_transport_with_regular_service", 89.38, 38.71, 56.71, 76.16),
             )
         ],
+        about=las_palmas_about(),
     )
     return ReportContext(**(fields | overrides))
 

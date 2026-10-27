@@ -13,10 +13,15 @@ from pathlib import Path
 import pytest
 
 from ghsci.reports import figures as F
-from ghsci.reports.context import ReportMap, ReportPicture, ReportStudyRegion
+from ghsci.reports.context import (
+    ReportMap,
+    ReportMethod,
+    ReportPicture,
+    ReportStudyRegion,
+)
 from ghsci.reports.view import build_view
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
-from tests._support.reports import las_palmas_context
+from tests._support.reports import las_palmas_about, las_palmas_context
 
 pytestmark = pytest.mark.unit
 
@@ -343,3 +348,114 @@ def test_the_maps_lie_on_their_frozen_imagery() -> None:
     # five maps on one window share one file
     files = F.report_files(context)
     assert sum(name.startswith("figures/basemap-") for name in files) == 2
+
+
+def _about(tag: str, **overrides: object) -> dict[str, object]:
+    context = las_palmas_context(about=las_palmas_about(**overrides))
+    about = build_view(context, tag)["about"]
+    assert isinstance(about, dict)
+    return about
+
+
+def test_the_about_page_states_how_the_figures_were_made() -> None:
+    from ghsci.indicators.methodology import methodology_identity, resolve_methodology
+
+    about = _about("en")
+    assert about["title"] == "About these figures"
+    items = {i["label"]: i["body"] for i in about["items"]}  # type: ignore[attr-defined]
+    method = methodology_identity(resolve_methodology("legacy_v4_16"))
+    assert items == {
+        "Method": f"{method['label']}; SHA-256 of its rules: {method['policy_sha256']}",
+        "Software": "GHSCI 215febb/0.1.0",
+        "OpenStreetMap replication time": "2026-10-01 20:21 UTC",
+        "Public transport timetables": (
+            "Guaguas GTFS feed (Las Palmas de Gran Canaria, 2023-02-22); "
+            "Interurban buses; service measured 07:00–19:00, Monday–Friday"
+        ),
+        "Population data": "Global Human Settlement Population (GHS-POP) 2023A, 2025",
+        "Analysis grain": (
+            "Grid cells of 100 m. The figures change with the cell size: in Monaco, "
+            "walkability fell by 55% from 100 m to 250 m cells. Compare cities only "
+            "at the same cell size."
+        ),
+        "Public transport coverage gate": (
+            "Off: a stop served on only some of the analysed days can count as frequent"
+        ),
+    }
+
+
+def test_the_about_page_credits_each_source_as_its_licence_asks() -> None:
+    osm, population, guaguas, unstated = _about("en")["credits"]  # type: ignore[misc]
+    assert osm == (
+        "OpenStreetMap: © OpenStreetMap contributors. Licence: ODbL-1.0 "
+        "(https://opendatacommons.org/licenses/odbl/1-0/). Contains information from "
+        "OpenStreetMap, which is made available here under the Open Database License "
+        "(ODbL). https://www.openstreetmap.org/copyright"
+    )
+    assert population.startswith(
+        "Global Human Settlement Population (GHS-POP) 2023A: © European Commission JRC. "
+        "Licence: CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/)"
+    )
+    assert population.endswith(
+        "https://doi.org/10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE"
+    )
+    assert "Licence: Public transit feed (see provider terms)" in guaguas
+    assert unstated == (
+        "Interurban buses. Licence not stated. "
+        "https://mobilitydatabase.org/feeds/gtfs/mdb-1234"
+    )
+
+
+def test_the_about_page_is_in_the_reports_language() -> None:
+    about = _about("es", coverage_gate=0.8, grain_m=None, osm_replication=None)
+    assert about["title"] == "Acerca de estas cifras"
+    items = {i["label"]: i["body"] for i in about["items"]}  # type: ignore[attr-defined]
+    assert items["Fecha de replicación de OpenStreetMap"] == "No consta"
+    assert items["Horarios de transporte público"].endswith(
+        "servicio medido de 07:00 a 19:00, lunes–viernes"
+    )
+    assert items["Unidad espacial de análisis"].startswith(
+        "Los propios píxeles del ráster de población. Las cifras cambian"
+    )
+    assert items["Umbral de cobertura del transporte público"] == (
+        "Activado: una parada cuenta como frecuente solo si tiene servicio en al "
+        "menos el 80\xa0% de los días analizados"
+    )
+    assert about["credits"][-1].startswith(  # type: ignore[index]
+        "Interurban buses. Licencia no indicada."
+    )
+
+
+@pytest.mark.parametrize("tag", ["ca", "fa"])
+def test_a_language_without_the_pages_phrases_has_it_in_english(tag: str) -> None:
+    """English phrases around Catalan or Persian numerals and day names would
+    read in neither language: the page is English throughout, and says so."""
+    about = _about(tag)
+    assert (about["lang"], about["dir"], about["title"]) == (
+        "en",
+        "ltr",
+        "About these figures",
+    )
+    assert about["items"] == _about("en")["items"]
+    assert (_about("es")["lang"], _about("fa")["lang"]) == ("es", "en")
+
+
+def test_results_computed_before_their_record_say_what_was_not_recorded() -> None:
+    about = _about(
+        "en",
+        methods=[ReportMethod(label="legacy_v0")],
+        software=[],
+        osm_replication=None,
+        population=None,
+        timetables=None,
+        credits=[],
+    )
+    items = {i["label"]: i["body"] for i in about["items"]}  # type: ignore[attr-defined]
+    assert items["Method"] == "legacy_v0; the SHA-256 of its rules was not recorded"
+    assert items["Software"] == items["Population data"] == "Not recorded"
+    assert items["OpenStreetMap replication time"] == "Not recorded"
+    assert items["Public transport timetables"] == "None"
+
+
+def test_a_report_without_its_about_block_prints_no_such_page() -> None:
+    assert build_view(las_palmas_context(about=None), "en")["about"] is None

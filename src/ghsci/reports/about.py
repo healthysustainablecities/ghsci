@@ -1,0 +1,150 @@
+"""What the report's "About these figures" page states (``ReportAbout``).
+
+Read by the report phase from what the figures already record about themselves,
+nothing computed again: the methodology and the software each result set was
+stamped with (``IndicatorWorker.run_indicator``), the OpenStreetMap replication
+time the OSM run's prepared extract keeps, the hours and days the GTFS run
+measured, the population dataset that run was certified as, the project's grid
+and its methodology's transit coverage gate, and the data credits
+(``catalog.attribution``, the registry the downloads and the map read too).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
+
+from ghsci.catalog.attribution import osm_replication_timestamp, read_credits, run_of
+from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.indicators.methodology import recorded_methodology, resolve_methodology
+from ghsci.reports.context import ReportAbout, ReportMethod, ReportTimetables
+from ghsci.settings import ProjectConfig
+
+
+def about_figures(
+    project_backend: Any,
+    project: ProjectConfig,
+    *,
+    data_generation: str,
+    result_sets: Iterable[Any],
+) -> ReportAbout:
+    """The page for the results in ``result_sets``, computed on the data the
+    data-preparation phase ``data_generation`` prepared (each source's run is
+    ``run_of`` it)."""
+    sets = list(result_sets)
+    sources: dict[str, Any] = {}
+    for row in project_backend.source_catalog.list():
+        sources.setdefault(row.integration_role, row)
+
+    def run(role: str) -> Any:
+        source = sources.get(role)
+        return run_of(project_backend, source, data_generation) if source else None
+
+    methods = (recorded_methodology(rs.lineage_json, rs.parameters_json) for rs in sets)
+    return ReportAbout(
+        methods=list(
+            dict.fromkeys(
+                ReportMethod(
+                    label=str(m.get("label") or m.get("version")),
+                    policy_sha256=m.get("policy_sha256"),
+                )
+                for m in methods
+            )
+        ),
+        software=sorted({str(rs.code_version) for rs in sets if rs.code_version}),
+        osm_replication=_replication(project_backend, run("osm")),
+        timetables=_timetables(run("gtfs")) if project.sources.gtfs else None,
+        population=_population(run("population"), project),
+        grain_m=_grain_m(project),
+        coverage_gate=resolve_methodology(project.methodology).gtfs_coverage_gate,
+        credits=read_credits(
+            project_backend, data_generation=data_generation, project=project
+        ),
+    )
+
+
+def _replication(project_backend: Any, run: Any) -> datetime | None:
+    manifests = getattr(project_backend, "loader_manifest", None)
+    if run is None or manifests is None:
+        return None
+    stamp = osm_replication_timestamp(manifests.get_manifest(str(run.id)))
+    try:
+        moment = datetime.fromisoformat(stamp) if stamp else None
+    except ValueError:
+        return None
+    if moment is not None and moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment
+
+
+def _timetables(run: Any) -> ReportTimetables | None:
+    """The GTFS run's window and days, as its loader read them (the two
+    parameters only: the rest of a stored run's need not validate today)."""
+    from pydantic import TypeAdapter, ValidationError
+
+    from ghsci.loaders.builtins.gtfs import GtfsLoaderParams
+    from ghsci.loaders.taxonomies.gtfs_vocab import (
+        DAYS_OF_WEEK,
+        DayOfWeek,
+        TimeWindow,
+        resolve_service_days,
+        time_window_to_hhmm,
+    )
+
+    if run is None:
+        return None
+    params = run.parameters_json or {}
+    default = GtfsLoaderParams.model_fields["time_window"].default
+    try:
+        window: TimeWindow = TypeAdapter(TimeWindow).validate_python(
+            params.get("time_window", default)
+        )
+        chosen: tuple[DayOfWeek, ...] | None = TypeAdapter(
+            tuple[DayOfWeek, ...] | None
+        ).validate_python(params.get("service_days"))
+    except ValidationError:
+        return None
+    start, end = time_window_to_hhmm(window)
+    days = resolve_service_days(window, chosen)
+    return ReportTimetables(
+        start=start[:5],
+        end=end[:5],
+        days=sorted(DAYS_OF_WEEK.index(day) for day in days),
+    )
+
+
+def _population(run: Any, project: ProjectConfig) -> str | None:
+    """The product the grid was built from, as its run was certified, with the
+    year of the epoch a fetch read; a custom raster as the settings name it;
+    None for a raster proven to be no product."""
+    from ghsci.loaders.builtins._population_dataset_registry import (
+        population_certification,
+    )
+
+    details = run.details_json if run is not None else {}
+    certified = population_certification(details)
+    if certified and certified.get("certification_kind") != "operator_declared":
+        fetch = (details.get("population_source") or {}).get("fetch") or {}
+        year = fetch.get("year")
+        title = str(certified.get("title"))
+        return f"{title}, {year}" if isinstance(year, int) else title
+    if project.sources.population.preset is None:
+        return resolve_source_selection(project.sources.population).metadata.title
+    return None
+
+
+def _grain_m(project: ProjectConfig) -> float | None:
+    from ghsci.loaders.builtins._grid_registry import get_grid
+
+    aggregation = project.aggregation
+    if aggregation.method == "legacy_grid":
+        return aggregation.cell_size_m
+    if aggregation.method == "metric_regular":
+        return aggregation.grid_size_m
+    if aggregation.method == "canonical":
+        return get_grid(aggregation.active_grid_name).cell_size_m
+    return aggregation.resample_m
+
+
+__all__ = ["about_figures"]

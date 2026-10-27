@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -805,6 +805,7 @@ class DuckdbTileReader:
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
         indicator_scope: Collection[FeatureId] | None = None,
+        file_metadata: Mapping[str, str] | None = None,
     ) -> None:
         """Write a layer as EPSG:4326 GeoParquet. See the port docstring.
 
@@ -840,6 +841,7 @@ class DuckdbTileReader:
             ),
             params=[*p.ind_params, p.src_crs, *p.obs_params, type_slug],
             output_path=output_path,
+            file_metadata=file_metadata,
         )
 
     def export_layer_flatgeobuf(

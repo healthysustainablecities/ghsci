@@ -36,7 +36,6 @@ uses ``InMemoryLineageEmitter`` for inspectable assertions. An HTTP transport
 
 from __future__ import annotations
 
-import re
 import threading
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
@@ -53,10 +52,10 @@ from openlineage.client.run import (
 )
 from openlineage.client.serde import Serde
 
+from ghsci.catalog.attribution import doi_in, osm_replication_timestamp
 from ghsci.loaders.builtins._population_dataset_registry import (
     population_certification,
 )
-from ghsci.loaders.builtins.osm_assets import PREPARED_OSM_METADATA_KEY
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     ProjectId,
@@ -78,8 +77,6 @@ _FILE_NAMESPACE = "file"
 _VERSION_FACET = (
     "https://openlineage.io/spec/facets/1-0-1/DatasetVersionDatasetFacet.json"
 )
-
-_DOI = re.compile(r"doi:\s*(10\.\d{4,9}/[^\s,;]+)", re.IGNORECASE)
 
 
 class LineageEmitter(Protocol):
@@ -232,8 +229,8 @@ def input_datasets(
         if raw.get("path"):
             uris.add(str(raw["path"]))
         provenance = {
-            "replication_timestamp": _replication_timestamp(manifest),
-            "doi": _doi(run.details_json),
+            "replication_timestamp": osm_replication_timestamp(manifest),
+            "doi": doi_in(population_certification(run.details_json).get("citation")),
             "ingestion_run_id": str(run.id),
             "source_id": str(run.source_id),
         }
@@ -277,23 +274,6 @@ def _parameter_paths(parameters: dict[str, Any]) -> list[str]:
     if isinstance(region_file, dict):
         paths.append(region_file.get("path"))
     return [str(p) for p in paths if isinstance(p, str) and p]
-
-
-def _replication_timestamp(manifest: Any) -> str | None:
-    standardized = getattr(manifest, "standardized_asset_json", None) or {}
-    prepared = (standardized.get("metadata_json") or {}).get(PREPARED_OSM_METADATA_KEY)
-    value = (
-        prepared.get("source_replication_timestamp")
-        if isinstance(prepared, dict)
-        else None
-    )
-    return value if isinstance(value, str) else None
-
-
-def _doi(details: dict[str, Any]) -> str | None:
-    citation = population_certification(details or {}).get("citation")
-    match = _DOI.search(citation) if isinstance(citation, str) else None
-    return match.group(1) if match else None
 
 
 def output_datasets(
