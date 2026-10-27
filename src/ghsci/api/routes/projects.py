@@ -35,6 +35,7 @@ from ghsci.api.dependencies import (
 from ghsci.api.errors import (
     DraftNotFoundError,
     GtfsLinkKeyUnkept,
+    ProjectIdTakenError,
     ProtectedProjectError,
 )
 from ghsci.api.maintenance_service import (
@@ -43,7 +44,7 @@ from ghsci.api.maintenance_service import (
     repair_curated_integrity,
     reset_project_data,
 )
-from ghsci.api.openapi import content
+from ghsci.api.openapi import content, problem_responses
 from ghsci.api.pagination import (
     DEFAULT_PAGE_SIZE,
     PageEnvelope,
@@ -58,7 +59,7 @@ from ghsci.api.routes.project_deletions import (
     ProjectDeletionOut,
     project_deletion_out,
 )
-from ghsci.launch.gtfs_link_keys import LinkKeysNotKept
+from ghsci.launch.gtfs_link_keys import GtfsLinkKeys, LinkKeysNotKept
 from ghsci.settings.examples import is_builtin_fixture
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
@@ -293,34 +294,123 @@ async def save_draft(
     owner_id = None if identity is None else str(identity.user.id)
 
     def _save() -> ProjectSummary:
-        if identity is not None:
-            try:
-                existing = repo.get_project(ProjectId(project_id))
-            except UnknownProjectError:
-                existing = None
-            if existing is not None and existing.owner_id != owner_id:
-                # Editing a project the caller does not own — 404, never 403
-                # (§5.1). An absent project falls through to the create path.
-                raise UnknownProjectError(str(project_id))
-        pid = ProjectId(project_id)
-        try:
-            config = link_keys.keep(
-                pid, draft.model_dump(), stored=lambda: repo.get_draft(pid)
-            )
-        except LinkKeysNotKept as exc:
-            raise GtfsLinkKeyUnkept() from exc
-        record = repo.save_draft(
-            pid,
-            name=draft.name,
-            codename=draft.codename,
-            config=config,
-            create_if_absent=create_if_absent,
+        record = _store_draft(
+            repo,
+            link_keys,
+            ProjectId(project_id),
+            draft.model_dump(),
             owner_id=owner_id,
+            create_if_absent=create_if_absent,
         )
-        link_keys.forget_removed(pid, config)
         return ProjectSummary.from_record(record)
 
     return await gate.run(_save, label="projects:save-draft")
+
+
+class DuplicateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: The copy's id, chosen by the client: a retry after a timeout sends the
+    #: same one and gets the copy already made instead of a second.
+    project_id: UUID
+    name: str = Field(min_length=1)
+
+
+@router.post(
+    "/{project_id}/duplicate",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[_OWN],
+    responses=problem_responses(409),
+)
+async def duplicate_project(
+    project_id: UUID,
+    body: DuplicateBody,
+    request: Request,
+    repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
+    link_keys: GtfsLinkKeysDep,
+) -> ProjectSummary:
+    """A new project with this project's settings under a new name, owned by the
+    caller. Settings only: no prepared data and no runs, as running it is its own
+    decision. Timetable link keys go with the settings.
+
+    A retry with the same ``project_id`` returns the copy already made; an id
+    that names any other project is refused (``project_id_taken``)."""
+
+    identity = request_identity(request)
+    owner_id = None if identity is None else str(identity.user.id)
+
+    def _duplicate() -> ProjectSummary:
+        source = ProjectId(project_id)
+        target = ProjectId(body.project_id)
+        settings = {**(repo.get_draft(source) or {}), "name": body.name}
+        existing = _owned_or_absent(repo, target, owner_id)
+        if existing is None:
+            record = _store_draft(
+                repo,
+                link_keys,
+                target,
+                {**settings, "codename": repo.get_project(source).codename},
+                owner_id=owner_id,
+                create_if_absent=True,
+            )
+        elif _without_codename(repo.get_draft(target)) == _without_codename(settings):
+            record = existing
+        else:
+            raise ProjectIdTakenError()
+        link_keys.copy(source, target, settings)
+        return ProjectSummary.from_record(record)
+
+    return await gate.run(_duplicate, label="projects:duplicate")
+
+
+def _owned_or_absent(
+    repo: ProjectConfigRepository, project_id: ProjectId, owner_id: str | None
+) -> ProjectRecord | None:
+    """The caller's project ``project_id``, or ``None`` when there is none.
+    Someone else's is 404, never 403 (§5.1): its existence is not disclosed."""
+    try:
+        existing = repo.get_project(project_id)
+    except UnknownProjectError:
+        return None
+    if owner_id is not None and existing.owner_id != owner_id:
+        raise UnknownProjectError(str(project_id))
+    return existing
+
+
+def _store_draft(
+    repo: ProjectConfigRepository,
+    link_keys: GtfsLinkKeys,
+    project_id: ProjectId,
+    draft: dict[str, Any],
+    *,
+    owner_id: str | None,
+    create_if_absent: bool,
+) -> ProjectRecord:
+    """Save ``draft`` as the caller's project ``project_id``: each pasted link's
+    key sealed apart first, and the keys of links it no longer has dropped."""
+    _owned_or_absent(repo, project_id, owner_id)
+    try:
+        config = link_keys.keep(
+            project_id, draft, stored=lambda: repo.get_draft(project_id)
+        )
+    except LinkKeysNotKept as exc:
+        raise GtfsLinkKeyUnkept() from exc
+    record = repo.save_draft(
+        project_id,
+        name=draft["name"],
+        codename=draft["codename"],
+        config=config,
+        create_if_absent=create_if_absent,
+        owner_id=owner_id,
+    )
+    link_keys.forget_removed(project_id, config)
+    return record
+
+
+def _without_codename(draft: Mapping[str, object] | None) -> dict[str, object]:
+    """A draft compared as settings: the store assigns a copy its own codename."""
+    return {key: value for key, value in (draft or {}).items() if key != "codename"}
 
 
 @router.get("/{project_id}/draft", status_code=status.HTTP_200_OK, dependencies=[_OWN])
