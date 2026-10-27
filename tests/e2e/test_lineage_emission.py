@@ -9,6 +9,7 @@ fire on dispatch terminal. Per-task emission is opt-in (slice
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,26 @@ def _emitted(tmp_path: Path) -> list[dict]:
         for line in path.read_text().splitlines()
         if line.strip()
     ]
+
+
+_TERMINAL = frozenset({"COMPLETE", "FAIL", "ABORT"})
+
+
+def _emitted_through_terminal(tmp_path: Path, run_id: str) -> list[dict]:
+    """``_emitted`` once ``run_id``'s terminal event is among them.
+
+    A phase reads as finished once its run row is terminal, and the run's
+    terminal event is emitted just after that write (``finalize_run``), so a
+    read the moment the phase finishes can find START alone."""
+    deadline = time.monotonic() + 10
+    while True:
+        events = _emitted(tmp_path)
+        done = any(
+            e["eventType"] in _TERMINAL and e["run"]["runId"] == run_id for e in events
+        )
+        if done or time.monotonic() > deadline:
+            return events
+        time.sleep(0.05)
 
 
 # A W3C-valid traceparent (32-hex trace-id + 16-hex span-id). The request
@@ -87,7 +108,9 @@ def test_a_workflow_phase_emits_start_then_complete_lineage(
     # Read what the deployment's real FileLineageEmitter wrote, rather than
     # swapping in a buffer: the emitter is captured by the launch context at
     # startup, so a post-hoc reassignment of app.state would not be seen.
-    events = _emitted(tmp_path)
+    events = _emitted_through_terminal(
+        tmp_path, phase_of(state, "data_preparation")["id"]
+    )
     types = [event["eventType"] for event in events]
     assert "START" in types, f"no START among {types}"
     assert "COMPLETE" in types, f"no COMPLETE among {types}"
@@ -117,7 +140,7 @@ def test_an_indicator_phase_emits_lineage_under_its_own_job(
     phase_id = phase_of(state, "indicator_computation")["id"]
     assert [
         (e["eventType"], e["job"]["name"])
-        for e in _emitted(tmp_path)
+        for e in _emitted_through_terminal(tmp_path, phase_id)
         if e["run"]["runId"] == phase_id
     ] == [
         ("START", f"indicator_computation.{pid}"),
