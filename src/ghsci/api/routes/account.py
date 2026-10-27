@@ -35,15 +35,23 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
-from ghsci.api.auth_dependencies import AuthRuntime, CurrentUserDep, Identity
+from ghsci.api.auth_dependencies import (
+    AuthRuntime,
+    CurrentUserDep,
+    Identity,
+    client_source,
+    require_auth_runtime,
+)
 from ghsci.api.auth_errors import (
     NO_STORE,
     RecentMfaRequiredProblem,
     RecentSignInRequiredProblem,
+    no_store,
     translate_auth_errors,
 )
-from ghsci.api.dependencies import exclusive_maintenance_endpoint
-from ghsci.api.middleware.ratelimit import report_quota
+from ghsci.api.dependencies import exclusive_maintenance_endpoint, get_deployment
+from ghsci.api.downloads import file_response
+from ghsci.api.middleware.ratelimit import charge
 from ghsci.api.openapi import problem_responses, rate_limited
 from ghsci.api.routes.admin.users import (
     ConfirmationMismatchProblem,
@@ -51,7 +59,7 @@ from ghsci.api.routes.admin.users import (
     deletion_out,
     freeze_account,
 )
-from ghsci.api.routes.auth import apply_cookie, client_ip, runtime_or_503
+from ghsci.api.routes.auth import apply_cookie
 from ghsci.auth.audit import audit
 from ghsci.auth.cookies import clear_session_cookie
 from ghsci.auth.emails import normalize_email
@@ -245,10 +253,6 @@ class AccountDeleteBody(BaseModel):
 # --- reads -----------------------------------------------------------
 
 
-def _deployment(request: Request) -> Any:
-    return getattr(request.app.state, "deployment", None)
-
-
 async def _owned_projects(request: Request, owner_id: str) -> list[Any]:
     """The AUTHORITATIVE set, owner-scoped in storage (§5.1), through the gate
     like every other DuckDB read."""
@@ -332,17 +336,12 @@ def _access_request(row: AccessRequest) -> ExportAccessRequest:
     )
 
 
-def _identity_export(
-    runtime: AuthRuntime, identity: Identity, now: datetime
-) -> dict[str, Any]:
-    """Charge the limiter, then read everything the identity store holds about
-    the caller in one checkout. Charged first, so a refused request reads
-    nothing."""
+def _identity_export(runtime: AuthRuntime, identity: Identity) -> dict[str, Any]:
+    """Everything the identity store holds about the caller, in one checkout.
+    The route charges the export first, so a refused request reads nothing."""
 
     user_id = identity.user.id
     with translate_auth_errors():
-        runtime.limiter_data_export.record(str(user_id), now)
-        runtime.limiter_data_export_global.record("*", now)
         with runtime.store.repository() as repo:
             user = repo.get_user(user_id)
             sessions = repo.list_sessions_for_user(user_id)
@@ -421,20 +420,21 @@ async def export_my_data(request: Request, identity: CurrentUserDep) -> Response
     administrator's export — a file of personal data is leaving the server.
     """
 
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     owner_id = str(identity.user.id)
-    report_quota(request, "data-export", runtime.limiter_data_export, owner_id)
-    report_quota(
-        request,
-        "data-export-all",
-        runtime.limiter_data_export_global,
-        "*",
-        shared=True,
-    )
-    held = await run_in_threadpool(_identity_export, runtime, identity, now)
+    with translate_auth_errors():
+        charge(
+            request,
+            now,
+            policy="data-export",
+            limiter=runtime.limiter_data_export,
+            key=owner_id,
+            global_limiter=runtime.limiter_data_export_global,
+        )
+    held = await run_in_threadpool(_identity_export, runtime, identity)
     projects = await _owned_projects(request, owner_id)
-    deployment = _deployment(request)
+    deployment = get_deployment(request)
     sizes = await run_in_threadpool(_project_sizes, deployment, projects)
     uploads = await run_in_threadpool(_uploads, deployment, owner_id)
     privacy = deployment.privacy if deployment is not None else None
@@ -457,17 +457,13 @@ async def export_my_data(request: Request, identity: CurrentUserDep) -> Response
         **held,
     )
     audit("auth.account.export", request=request, actor_id=owner_id)
-    return Response(
-        content=export.model_dump_json(indent=2),
+    return file_response(
+        export.model_dump_json(indent=2),
         media_type="application/json",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="ghsci-my-data-{now.strftime("%Y%m%d")}.json"'
-            ),
-            # A directly-returned Response does not pick up the injected
-            # response's headers the way a model return does.
-            "Cache-Control": NO_STORE,
-        },
+        filename=f"ghsci-my-data-{now.strftime('%Y%m%d')}.json",
+        # A directly-returned Response does not pick up the injected
+        # response's headers the way a model return does.
+        headers={"Cache-Control": NO_STORE},
     )
 
 
@@ -506,11 +502,11 @@ async def preview_my_deletion(
 ) -> AccountDeletionPreview:
     """What ``DELETE /me`` would take, and what it will ask for."""
 
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     preview = await run_in_threadpool(_preview, runtime, identity)
     projects = await _owned_projects(request, str(identity.user.id))
-    deployment = _deployment(request)
-    response.headers["Cache-Control"] = NO_STORE
+    deployment = get_deployment(request)
+    no_store(response)
     return AccountDeletionPreview(
         projects=len(projects),
         backup_retention_days=(
@@ -546,15 +542,14 @@ def _reauthenticate(
         return
     assert user.password_hash is not None
     email = user.email_normalized
-    source = client_ip(request)
+    source = client_source(request)
     with translate_auth_errors():
         runtime.limiter_account.reserve(email, now)
         runtime.limiter_source.reserve(source, now)
         if current_password is None or not runtime.passwords.verify(
             user.password_hash, current_password
         ):
-            runtime.limiter_account.record_failure(email, now)
-            runtime.limiter_source.record_failure(source, now)
+            runtime.record_sign_in_failure(email, source, now)
             audit(
                 "auth.account.delete",
                 outcome="failure",
@@ -596,7 +591,7 @@ async def delete_my_account(
     flight.
     """
 
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     user = identity.user
     if normalize_email(body.confirm_email) != user.email_normalized:
         raise ConfirmationMismatchProblem()
@@ -612,7 +607,7 @@ async def delete_my_account(
         operation_id=operation.id,
     )
     apply_cookie(response, clear_session_cookie(runtime.settings))
-    response.headers["Cache-Control"] = NO_STORE
+    no_store(response)
     return await run_in_threadpool(deletion_out, runtime, operation)
 
 

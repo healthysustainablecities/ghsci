@@ -294,7 +294,7 @@ def build_workspace_manifest(
 
     ``artifact_root`` is the project's serving-artifact directory, read only to
     check which tile archives are published; ``None`` skips that check."""
-    state = AnalysisStateService.from_plane(backend, control_plane, registry).get_state(
+    state = AnalysisStateService.over(backend, control_plane, registry).get_state(
         project_id
     )
     readiness = _readiness(backend, project_id, registry)

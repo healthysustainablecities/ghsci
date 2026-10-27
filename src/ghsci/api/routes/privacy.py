@@ -26,6 +26,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.auth_dependencies import get_auth_runtime
+from ghsci.api.dependencies import get_deployment
 from ghsci.auth.mail import ManualInvitationDelivery
 from ghsci.auth.sessions import SESSION_SWEEP_INTERVAL_S
 from ghsci.settings.deployment import GeocodingSettings, PrivacySettings
@@ -95,7 +96,7 @@ class PrivacyNotice(BaseModel):
 
 @router.get("", response_model=PrivacyNotice)
 def privacy_notice(request: Request) -> PrivacyNotice:
-    deployment = getattr(request.app.state, "deployment", None)
+    deployment = get_deployment(request)
     privacy = deployment.privacy if deployment is not None else PrivacySettings()
     geocoding = deployment.geocoding if deployment is not None else GeocodingSettings()
     runtime = get_auth_runtime(request)

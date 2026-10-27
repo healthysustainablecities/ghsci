@@ -9,20 +9,20 @@ landed together. There is exactly one transfer path.
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.api.auth_dependencies import AdminDep, require_recent_admin
+from ghsci.api.auth_dependencies import (
+    AdminDep,
+    require_auth_runtime,
+    require_recent_admin,
+)
+from ghsci.api.auth_errors import no_store
 from ghsci.api.dependencies import require_shared_maintenance_lease
 from ghsci.api.errors import IdempotencyKeyConflictError, ProblemError
-from ghsci.api.idempotency import require_idempotency_key
+from ghsci.api.idempotency import IdempotencyKeyHeader, require_idempotency_key
 from ghsci.api.openapi import problem_responses
-from ghsci.api.routes.admin._shared import (
-    no_store,
-    runtime_for,
-)
 from ghsci.api.transfer_service import OwnershipTransferService, TransferRefused
 from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import UnknownUserError
@@ -95,9 +95,7 @@ def transfer_project(
     request: Request,
     response: Response,
     admin: AdminDep,
-    idempotency_key_header: Annotated[
-        str | None, Header(alias="Idempotency-Key")
-    ] = None,
+    idempotency_key_header: IdempotencyKeyHeader = None,
 ) -> TransferOut:
     """Move a project and its referenced uploads to another account.
 
@@ -108,7 +106,7 @@ def transfer_project(
     """
 
     idempotency_key = require_idempotency_key(idempotency_key_header)
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     dst = AuthUserId(body.dst_owner_id)
     with runtime.store.repository() as repo:
         try:

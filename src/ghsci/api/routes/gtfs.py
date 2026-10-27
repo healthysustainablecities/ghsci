@@ -12,7 +12,9 @@ import logging
 import threading
 import time
 import zipfile
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from tempfile import gettempdir
@@ -34,6 +36,8 @@ from ghsci.api.dependencies import (
     DbGateDep,
     GtfsLinkKeysDep,
     ProjectConfigRepoDep,
+    get_deployment,
+    get_geocoder,
     get_gtfs_link_keys,
 )
 from ghsci.api.errors import (
@@ -45,7 +49,7 @@ from ghsci.api.errors import (
     GtfsLinkRefused,
     GtfsNoStudyArea,
 )
-from ghsci.api.middleware.ratelimit import report_quota
+from ghsci.api.middleware.ratelimit import charge, report_quota
 from ghsci.api.openapi import problem_responses, rate_limited
 from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.auth.errors import RateLimitedError
@@ -112,7 +116,7 @@ def _checked_source_path(source_path: str, request: Request) -> str:
     # ``package://`` bundled-asset locator → absolute path (else unchanged);
     # a malformed locator raises ValueError → 400, same as any bad path.
     source_path = str(resolve_source_locator(source_path))
-    deployment = getattr(request.app.state, "deployment", None)
+    deployment = get_deployment(request)
     uploads_dir = getattr(getattr(deployment, "storage", None), "uploads_dir", None)
     if uploads_dir is None:
         return source_path
@@ -133,7 +137,7 @@ def _checked_source_path(source_path: str, request: Request) -> str:
 
 
 def _gtfs_cache_dir(request: Request) -> Path:
-    deployment = getattr(request.app.state, "deployment", None)
+    deployment = get_deployment(request)
     if deployment is not None:
         return Path(deployment.cache.dir_for("gtfs"))
     return Path(gettempdir()) / "ghsci-gtfs-cache"
@@ -147,6 +151,26 @@ def _gtfs_cache_dir(request: Request) -> Path:
 # each check is bounded (range reads, a deadline, four at a time).
 
 _CHECK_SLOTS = threading.BoundedSemaphore(4)
+#: A catalogue feed id, as a path parameter and in a download's body.
+_FEED_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._~-]*$"
+
+
+@contextmanager
+def _check_slot() -> Iterator[None]:
+    """One of the four check slots for the body, or ``GtfsBusy`` (503) now."""
+    if not _CHECK_SLOTS.acquire(blocking=False):
+        raise GtfsBusy()
+    try:
+        yield
+    finally:
+        _CHECK_SLOTS.release()
+
+
+def _iso_days(profile: dict[date, int]) -> dict[str, int]:
+    """A day profile as the JSON the check cache stores."""
+    return {day.isoformat(): count for day, count in profile.items()}
+
+
 # What a feed that cannot be fetched or read raises: the fetch's errors and the
 # reader's (``_gtfs_fetch.UNREADABLE``, from the zip to the CSV parser).
 _UNREADABLE: tuple[type[Exception], ...] = (
@@ -191,16 +215,13 @@ async def _area_of(draft: dict[str, Any] | None, request: Request) -> BaseGeomet
     region = (draft or {}).get("region")
     if not region:
         raise GtfsNoStudyArea()
-    from ghsci.api.routes.regions import _geocoder_from_request
 
     body = RegionPreviewRequest(region=region, include_geometry=True)
     summary = await run_in_threadpool(
         preview_region,
         body,
-        geocoder=_geocoder_from_request(request)
-        if body.region.kind == "place"
-        else None,
-        deployment=getattr(request.app.state, "deployment", None),
+        geocoder=get_geocoder(request) if body.region.kind == "place" else None,
+        deployment=get_deployment(request),
         owner_id=request_owner_id(request),
     )
     geometry = summary.buffer_geojson or summary.geometry_geojson
@@ -246,7 +267,7 @@ async def gtfs_feed_check(
     request: Request,
     repo: ProjectConfigRepoDep,
     gate: DbGateDep,
-    feed_id: str = PathParam(pattern=r"^[A-Za-z0-9][A-Za-z0-9._~-]*$"),
+    feed_id: str = PathParam(pattern=_FEED_ID_PATTERN),
 ) -> Any:
     """One feed's facts for the study area, read with range requests."""
     _count_check(request)
@@ -264,21 +285,18 @@ async def gtfs_feed_check(
     except (RuntimeError, httpx.HTTPError) as exc:
         raise GtfsCatalogueUnavailable() from exc
 
-    cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
+    cache = get_cache("gtfs_check", get_deployment(request))
     key = hashlib.sha256(f"{url}|{area.wkb_hex}".encode()).hexdigest()
     cached = cache.get(key)
     if cached is not None:
         return cached
-    if not _CHECK_SLOTS.acquire(blocking=False):
-        raise GtfsBusy()
     try:
-        result = await run_in_threadpool(quick_check, url, area, feed_id=feed_id)
+        with _check_slot():
+            result = await run_in_threadpool(quick_check, url, area, feed_id=feed_id)
     except RangesUnsupported as exc:
         raise GtfsCheckedOnAdd() from exc
     except _UNREADABLE as exc:
         raise GtfsFeedUnreadable() from exc
-    finally:
-        _CHECK_SLOTS.release()
     payload = result.model_dump(mode="json")
     cache.set(key, payload)
     return payload
@@ -301,11 +319,11 @@ class GtfsDatasets(BaseModel):
 async def gtfs_feed_datasets(
     project_id: UUID,
     request: Request,
-    feed_id: str = PathParam(pattern=r"^[A-Za-z0-9][A-Za-z0-9._~-]*$"),
+    feed_id: str = PathParam(pattern=_FEED_ID_PATTERN),
 ) -> Any:
     """A catalogue feed's earlier copies, newest first, for a study of an earlier
     year (needs the deployment's Mobility Database token)."""
-    deployment = getattr(request.app.state, "deployment", None)
+    deployment = get_deployment(request)
     token = deployment.gtfs.mobilitydatabase_token() if deployment is not None else None
     if token is None:
         return GtfsDatasets(available=False, datasets=[]).model_dump(mode="json")
@@ -324,13 +342,16 @@ async def gtfs_feed_datasets(
 
 
 def _count_check(request: Request) -> None:
-    owner = request_owner_id(request) or "-"
-    now = datetime.now(UTC)
-    report_quota(request, "gtfs-checks", _CHECKS_PER_OWNER, owner)
-    report_quota(request, "gtfs-checks-all", _CHECKS_GLOBAL, "all", shared=True)
     try:
-        _CHECKS_PER_OWNER.record(owner, now)
-        _CHECKS_GLOBAL.record("all", now)
+        charge(
+            request,
+            datetime.now(UTC),
+            policy="gtfs-checks",
+            limiter=_CHECKS_PER_OWNER,
+            key=request_owner_id(request) or "-",
+            global_limiter=_CHECKS_GLOBAL,
+            global_key="all",
+        )
     except RateLimitedError as exc:
         raise RateLimitedProblem(exc.retry_after_s) from exc
 
@@ -478,21 +499,18 @@ async def gtfs_days(
             hours=project.hours, default_hours=project.default_hours, pick=None
         ).model_dump(mode="json")
 
-    if not _CHECK_SLOTS.acquire(blocking=False):
-        raise GtfsBusy()
     try:
-        profiles = await run_in_threadpool(
-            _profiles,
-            project.entries,
-            request,
-            project.around,
-            project.routes,
-            project.link_queries,
-        )
+        with _check_slot():
+            profiles = await run_in_threadpool(
+                _profiles,
+                project.entries,
+                request,
+                project.around,
+                project.routes,
+                project.link_queries,
+            )
     except _UNREADABLE as exc:
         raise GtfsFeedUnreadable() from exc
-    finally:
-        _CHECK_SLOTS.release()
     known = [p for p in profiles if p is not None]
     pick = pick_days(known, project.days, project.around)
     if pick.per_feed is not None:
@@ -513,10 +531,20 @@ async def gtfs_days(
 # forgotten id gets 404 and starts again, and the feed and its check come back
 # from the caches.
 
+
+class _DownloadOwner(NamedTuple):
+    """Whose a download is, and what it fetches."""
+
+    owner: str
+    project_id: UUID
+    file_id: str
+    """The download id less the check's inputs."""
+    link: str | None
+    """For a pasted link, a digest of what it is fetched from."""
+
+
 _DOWNLOADS: dict[str, GtfsDownload] = {}
-_DOWNLOAD_OWNERS: dict[str, tuple[str, UUID, str, str | None]] = {}
-"""Each download's owner, project, file (the download id less the check's
-inputs) and, for a link, the link (a digest of what it is fetched from)."""
+_DOWNLOAD_OWNERS: dict[str, _DownloadOwner] = {}
 _DOWNLOAD_POOL: ThreadPoolExecutor | None = None
 _STOPPING = threading.Event()
 # The full check runs the loader on the feed's area cut: one at a time.
@@ -538,7 +566,7 @@ class GtfsDownloadBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     provider: Literal["mobilitydatabase", "url"]
-    feed_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._~-]*$")
+    feed_id: str = Field(pattern=_FEED_ID_PATTERN)
     dataset_id: str | None = None
     """The copy the row's check confirmed; ``None`` downloads the latest."""
     url: str | None = None
@@ -634,15 +662,15 @@ async def start_gtfs_download(
     had = [
         owned
         for key, owned in _DOWNLOAD_OWNERS.items()
-        if owned[0] == owner and _DOWNLOADS[key].state != "failed"
+        if owned.owner == owner and _DOWNLOADS[key].state != "failed"
     ]
     # A link not pinned is downloaded every time (force_refetch), so it always
     # counts; a pinned one counts once per link, whatever pin it claims (a pin
     # that is not the file's is refused only once the file is downloaded).
     new_link = link is not None and (
-        spec.force_refetch or not any(owned[3] == link for owned in had)
+        spec.force_refetch or not any(owned.link == link for owned in had)
     )
-    if new_link or not any(owned[2] == file_id for owned in had):
+    if new_link or not any(owned.file_id == file_id for owned in had):
         try:
             _DOWNLOADS_PER_OWNER.record(owner, datetime.now(UTC))
             _DOWNLOADS_GLOBAL.record("all", datetime.now(UTC))
@@ -652,7 +680,7 @@ async def start_gtfs_download(
             raise RateLimitedProblem(exc.retry_after_s) from exc
     _forget_finished()
     _DOWNLOADS[download_id] = GtfsDownload(state="queued")
-    _DOWNLOAD_OWNERS[download_id] = (owner, project_id, file_id, link)
+    _DOWNLOAD_OWNERS[download_id] = _DownloadOwner(owner, project_id, file_id, link)
     _download_pool().submit(_download, download_id, spec, project, request, link_query)
     return {"id": download_id}
 
@@ -689,11 +717,8 @@ async def gtfs_download(
     if (
         current is None
         or owned is None
-        or owned[:2]
-        != (
-            request_owner_id(request) or "-",
-            project_id,
-        )
+        or (owned.owner, owned.project_id)
+        != (request_owner_id(request) or "-", project_id)
     ):
         raise NotFoundError(
             "No such download: start it again.", context={"download_id": download_id}
@@ -747,7 +772,7 @@ def _download(
             total,
         )
 
-    deployment = getattr(request.app.state, "deployment", None)
+    deployment = get_deployment(request)
     gtfs = deployment.gtfs if deployment is not None else GtfsSettings()
     try:
         with bind_download_progress(progress), bind_abort_check(_STOPPING.is_set):
@@ -790,14 +815,14 @@ def _checked(
     pick among the timetables that state none and this one. Days the hours do
     not measure fail it (``GtfsDaysInvalid``), as they fail the run."""
     check_feed_zip(path)
-    cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
+    cache = get_cache("gtfs_check", get_deployment(request))
     with path.open("rb") as fh:
         sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
     mine = feed_profile(path, project.around, project.routes)
     # The added copy's days: what the days route reads for a pinned timetable.
     cache.set(
         _days_key(sha256, project.around, project.routes),
-        {d.isoformat(): n for d, n in mine.items()},
+        _iso_days(mine),
     )
     stated = days_of_entries(project.entries, project.around.year)
     own = _own_days(spec, project.entries)
@@ -909,15 +934,12 @@ def _profiles(
     A link is read with its key (``link_queries``) put back."""
     # One deadline for the request, whatever the number of timetables.
     deadline = time.monotonic() + _DAYS_DEADLINE_S
-    cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
+    cache = get_cache("gtfs_check", get_deployment(request))
 
     def read(entry: dict[str, Any]) -> dict[str, int] | None:
         if entry.get("source_path"):
             path = _checked_source_path(str(entry["source_path"]), request)
-            return {
-                d.isoformat(): n
-                for d, n in feed_profile(Path(path), around, routes).items()
-            }
+            return _iso_days(feed_profile(Path(path), around, routes))
         fetch = entry.get("fetch") or {}
         if fetch.get("sha256") and (
             pinned := cache.get(_days_key(fetch["sha256"], around, routes))
@@ -957,10 +979,7 @@ def _profiles(
                     )
                 ):
                     return None  # read once the timetable is added
-                cached = {
-                    d.isoformat(): n
-                    for d, n in service_profile(zf, around, routes=routes).items()
-                }
+                cached = _iso_days(service_profile(zf, around, routes=routes))
             cache.set(key, cached)
         return dict(cached)
 

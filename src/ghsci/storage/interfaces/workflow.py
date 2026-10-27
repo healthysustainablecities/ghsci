@@ -80,6 +80,9 @@ TERMINAL_PHASE_STATUSES: frozenset[str] = frozenset(
 TERMINAL_TASK_STATUSES: frozenset[str] = frozenset(
     {"succeeded", "failed", "skipped", "cancelled"}
 )
+#: A phase in one of these is in flight: it holds its workflow (nothing after it
+#: is chosen until it settles), and it is what a cancel must reach.
+IN_FLIGHT_PHASE_STATUSES: frozenset[str] = frozenset({"ready", "running", "cancelling"})
 
 # Derived, never stored: ``ProjectPhaseState`` records what was published and
 # what invalidated it, and freshness is computed from that plus the desired
@@ -637,6 +640,7 @@ class PhaseOutputRepository(Protocol):
 
 
 __all__ = [
+    "IN_FLIGHT_PHASE_STATUSES",
     "TERMINAL_PHASE_STATUSES",
     "TERMINAL_TASK_STATUSES",
     "TERMINAL_WORKFLOW_STATUSES",

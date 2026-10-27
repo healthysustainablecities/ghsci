@@ -17,6 +17,7 @@ from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.project_config import ProjectConfigRepository
+from ghsci.workflow.publication import current_publication
 
 
 class IndicatorListItem(BaseModel):
@@ -114,27 +115,14 @@ def build_indicator_list(
 
     built_snapshot_id: str | None = None
     if control_plane is not None:
-        state = control_plane.phase_output.get_current(
-            str(project_id), "", "data_preparation"
+        published = current_publication(
+            control_plane.phase_output,
+            control_plane.workflow,
+            str(project_id),
+            "data_preparation",
         )
-        output = (
-            control_plane.phase_output.get_output(state.current_output_id)
-            if state is not None
-            else None
-        )
-        phase = (
-            control_plane.workflow.get_phase(output.phase_run_id)
-            if output is not None
-            else None
-        )
-        workflow = (
-            control_plane.workflow.get_workflow(phase.workflow_run_id)
-            if phase is not None
-            else None
-        )
-        built_snapshot_id = (
-            workflow.config_snapshot_id if workflow is not None else None
-        )
+        if published is not None:
+            built_snapshot_id = published.workflow.config_snapshot_id
 
     ingested = built_snapshot_id is not None
     network_mode: str

@@ -32,7 +32,9 @@ from ghsci.api.auth_dependencies import (
     IdentityAnyDep,
     OptionalIdentityDep,
     PendingIdentityDep,
+    client_source,
     get_auth_runtime,
+    require_auth_runtime,
 )
 from ghsci.api.auth_errors import (
     NO_STORE,
@@ -40,11 +42,13 @@ from ghsci.api.auth_errors import (
     InvalidInviteAcceptProblem,
     InvalidInviteProblem,
     TotpAlreadyEnrolledProblem,
+    no_store,
     translate_auth_errors,
 )
 from ghsci.api.builtin_examples import ensure_builtin_example
+from ghsci.api.dependencies import get_deployment
 from ghsci.api.errors import ApiRouteNotFoundError
-from ghsci.api.middleware.ratelimit import report_quota
+from ghsci.api.middleware.ratelimit import charge, report_quota
 from ghsci.api.openapi import RATE_LIMIT_HEADERS, problem_responses, rate_limited
 from ghsci.auth.audit import audit
 from ghsci.auth.cookies import (
@@ -165,13 +169,6 @@ class TotpVerifyRequest(BaseModel):
 _log = logging.getLogger("ghsci.auth")
 
 
-def runtime_or_503(request: Request) -> AuthRuntime:
-    runtime = get_auth_runtime(request)
-    if runtime is None:
-        raise AuthUnavailableProblem()
-    return runtime
-
-
 def apply_cookie(response: Response, spec: CookieSpec) -> None:
     response.set_cookie(
         key=spec.key,
@@ -184,42 +181,27 @@ def apply_cookie(response: Response, spec: CookieSpec) -> None:
     )
 
 
-def _no_store(response: Response) -> None:
-    response.headers["Cache-Control"] = NO_STORE
-
-
-def client_ip(request: Request) -> str:
-    return request.client.host if request.client is not None else "unknown"
-
-
 def _count_public_auth_request(
     runtime: AuthRuntime, request: Request, now: datetime
 ) -> None:
-    """Charge unauthenticated invite/OAuth work before doing any of it.
+    """Charge unauthenticated invite/OAuth work, per source and deployment-wide,
+    before doing any of it."""
 
-    Both controls count every attempt: per-source alone is weak against a
-    rotating-source flood, while a global limit alone lets one caller consume
-    the whole deployment budget.
-    """
-
-    source = client_ip(request)
-    report_quota(request, "public-auth", runtime.limiter_public_auth, source)
-    report_quota(
+    charge(
         request,
-        "public-auth-all",
-        runtime.limiter_public_auth_global,
-        "*",
-        shared=True,
+        now,
+        policy="public-auth",
+        limiter=runtime.limiter_public_auth,
+        key=client_source(request),
+        global_limiter=runtime.limiter_public_auth_global,
     )
-    runtime.limiter_public_auth.record(source, now)
-    runtime.limiter_public_auth_global.record("*", now)
 
 
 def _report_sign_in_quota(runtime: AuthRuntime, request: Request) -> None:
     """The caller's own failed-attempt budget, by source address. Not the
     account's: its count includes other people's attempts on that account."""
 
-    report_quota(request, "sign-in", runtime.limiter_source, client_ip(request))
+    report_quota(request, "sign-in", runtime.limiter_source, client_source(request))
 
 
 def _session_state_for(user: AuthUser) -> SessionState:
@@ -258,6 +240,14 @@ def _live_invite(invite: AuthInvite | None, now: datetime) -> AuthInvite:
     return invite
 
 
+def _live_invite_to_accept(invite: AuthInvite | None, now: datetime) -> AuthInvite:
+    """:func:`_live_invite`, refused as the accept route's own problem."""
+    try:
+        return _live_invite(invite, now)
+    except InvalidInviteProblem as exc:
+        raise InvalidInviteAcceptProblem() from exc
+
+
 def _establish_session(
     runtime: AuthRuntime,
     repo: IdentityRepository,
@@ -276,7 +266,7 @@ def _establish_session(
         user,
         state=state,
         now=now,
-        client_ip=client_ip(request),
+        client_ip=client_source(request),
         user_agent=request.headers.get("user-agent"),
         mfa_verified_at=mfa_verified_at,
     )
@@ -302,10 +292,10 @@ def login(
     response: Response,
     identity: OptionalIdentityDep,
 ) -> UserOut:
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     email = normalize_email(body.email)
-    source = client_ip(request)
+    source = client_source(request)
     _report_sign_in_quota(runtime, request)
     with translate_auth_errors():
         runtime.limiter_account.reserve(email, now)
@@ -319,16 +309,14 @@ def login(
             )
             if not usable:
                 runtime.passwords.dummy_verify()
-                runtime.limiter_account.record_failure(email, now)
-                runtime.limiter_source.record_failure(source, now)
+                runtime.record_sign_in_failure(email, source, now)
                 # No actor id: there may be no account, and inventing one
                 # would let the audit trail confirm which emails exist.
                 audit("auth.login", outcome="failure", request=request)
                 raise InvalidCredentialsError()
             assert user is not None and user.password_hash is not None
             if not runtime.passwords.verify(user.password_hash, body.password):
-                runtime.limiter_account.record_failure(email, now)
-                runtime.limiter_source.record_failure(source, now)
+                runtime.record_sign_in_failure(email, source, now)
                 audit(
                     "auth.login",
                     outcome="failure",
@@ -359,7 +347,7 @@ def login(
         actor_id=str(user.id),
         reason="pending_mfa" if state == "pending_mfa" else None,
     )
-    _no_store(response)
+    no_store(response)
     return _user_out(user, mfa_required=state == "pending_mfa")
 
 
@@ -377,7 +365,7 @@ def logout(
         audit("auth.logout", request=request, actor_id=str(identity.user.id))
     if runtime is not None:
         apply_cookie(response, clear_session_cookie(runtime.settings))
-    _no_store(response)
+    no_store(response)
     response.status_code = 204
     return response
 
@@ -387,7 +375,7 @@ def me(request: Request, response: Response, identity: IdentityAnyDep) -> UserOu
     """The SPA's session probe — cheap, 401-never-redirect, and accepts a
     ``pending_mfa`` session so a refresh mid-challenge can resume (§9.4)."""
 
-    _no_store(response)
+    no_store(response)
     return _user_out(
         identity.user, mfa_required=identity.session.state == "pending_mfa"
     )
@@ -406,8 +394,8 @@ def update_preferences(
     follow the user to another device: today, the app language. Only an
     offered language is accepted (preview ones only where this deployment
     lists them)."""
-    runtime = runtime_or_503(request)
-    deployment = getattr(request.app.state, "deployment", None)
+    runtime = require_auth_runtime(request)
+    deployment = get_deployment(request)
     previews = deployment.i18n.preview_languages if deployment is not None else []
     if body.ui_language is not None and body.ui_language not in {
         language.tag for language in offered(previews)
@@ -425,7 +413,7 @@ def update_preferences(
     with translate_auth_errors(), runtime.store.repository() as repo:
         user = repo.set_ui_language(identity.user.id, body.ui_language)
     audit("auth.preferences.update", request=request, actor_id=str(user.id))
-    _no_store(response)
+    no_store(response)
     return _user_out(user, mfa_required=False)
 
 
@@ -441,7 +429,7 @@ def probe_invite(
     set the one-time invite-flow cookie that later carries the association
     into an OAuth start without a token in any URL."""
 
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     with translate_auth_errors():
         _count_public_auth_request(runtime, request, now)
@@ -466,7 +454,7 @@ def probe_invite(
                 )
             )
     apply_cookie(response, invite_flow_cookie(runtime.settings, raw_flow))
-    _no_store(response)
+    no_store(response)
     return ProbeResponse(
         email=invite.email_normalized,
         role=invite.role,
@@ -505,7 +493,7 @@ def accept_invite(
     (§4.5 recovery) — then establish a session. One transaction; the invite
     can be redeemed exactly once."""
 
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     with translate_auth_errors():
         _count_public_auth_request(runtime, request, now)
@@ -517,20 +505,16 @@ def accept_invite(
         # transaction re-reads it below: this first check is only an admission
         # gate and never authorizes redemption.
         with runtime.store.repository() as repo:
-            invite = repo.get_invite_by_token_hash(hash_token(body.token))
-            try:
-                _live_invite(invite, now)
-            except InvalidInviteProblem as exc:
-                raise InvalidInviteAcceptProblem() from exc
+            _live_invite_to_accept(
+                repo.get_invite_by_token_hash(hash_token(body.token)), now
+            )
 
         password_hash = runtime.passwords.hash(password)
         with runtime.store.repository() as repo:
             with repo.transaction():
-                invite = repo.get_invite_by_token_hash(hash_token(body.token))
-                try:
-                    live = _live_invite(invite, now)
-                except InvalidInviteProblem as exc:
-                    raise InvalidInviteAcceptProblem() from exc
+                live = _live_invite_to_accept(
+                    repo.get_invite_by_token_hash(hash_token(body.token)), now
+                )
                 existing = repo.get_user_by_email(live.email_normalized)
                 if existing is None:
                     user = repo.create_user(
@@ -581,7 +565,7 @@ def accept_invite(
         reason="recovery" if existing is not None else "created",
     )
     apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
-    _no_store(response)
+    no_store(response)
     return _user_out(user, mfa_required=state == "pending_mfa")
 
 
@@ -597,7 +581,7 @@ def change_password(
     a hash exists — an OAuth-only user sets their first password without
     one."""
 
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     with translate_auth_errors():
         user = identity_any.user
@@ -628,7 +612,7 @@ def change_password(
                     mfa_verified_at=identity_any.session.mfa_verified_at,
                 )
     audit("auth.password.change", request=request, actor_id=str(user.id))
-    _no_store(response)
+    no_store(response)
     response.status_code = 204
     return response
 
@@ -645,7 +629,7 @@ def totp_enroll(
     Re-enrolling before confirmation replaces the secret (fresh QR); after
     confirmation it is a 409 — recovery is an admin re-invite."""
 
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     with translate_auth_errors():
         with runtime.store.repository() as repo:
             if runtime.totp.is_confirmed(repo, identity.user.id):
@@ -654,7 +638,7 @@ def totp_enroll(
                 repo, identity.user.id, identity.user.email, now=utcnow()
             )
     audit("auth.totp.enroll", request=request, actor_id=str(identity.user.id))
-    _no_store(response)
+    no_store(response)
     return TotpEnrollResponse(
         provisioning_uri=material.provisioning_uri,
         recovery_codes=material.recovery_codes,
@@ -675,9 +659,9 @@ def totp_verify(
     """Complete an admin login (``pending_mfa`` → rotated active session), or
     refresh the recent-MFA window on an already-active session (§4.9)."""
 
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
-    source = client_ip(request)
+    source = client_source(request)
     _report_sign_in_quota(runtime, request)
     with translate_auth_errors():
         runtime.limiter_source.reserve(source, now)
@@ -694,10 +678,9 @@ def totp_verify(
                     repo, identity.user.id, body.recovery_code, now=now
                 )
             if not verified:
-                runtime.limiter_account.record_failure(
-                    identity.user.email_normalized, now
+                runtime.record_sign_in_failure(
+                    identity.user.email_normalized, source, now
                 )
-                runtime.limiter_source.record_failure(source, now)
                 audit(
                     "auth.totp.verify",
                     outcome="failure",
@@ -726,7 +709,7 @@ def totp_verify(
         actor_id=str(identity.user.id),
         reason="recovery_code" if body.recovery_code is not None else None,
     )
-    _no_store(response)
+    no_store(response)
     return _user_out(identity.user, mfa_required=False)
 
 
@@ -783,7 +766,7 @@ def list_providers(request: Request, response: Response) -> ProvidersResponse:
     (§4.6a), so the login page never offers a button that cannot work."""
 
     runtime = get_auth_runtime(request)
-    _no_store(response)
+    no_store(response)
     if runtime is None or runtime.oauth is None:
         return ProvidersResponse(providers=[])
     return ProvidersResponse(providers=runtime.oauth.configured_providers())
@@ -802,7 +785,7 @@ def oauth_start(
     navigation is governed by no shipping CSP directive, while ``form-action``
     would block the redirect chain."""
 
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     if runtime.oauth is None:
         raise AuthUnavailableProblem()
 
@@ -861,7 +844,7 @@ def oauth_callback(
     """Complete a provider flow: consume the transaction, exchange the code,
     resolve a verified identity, then apply the §4.7 linking rules."""
 
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     if runtime.oauth is None:
         raise AuthUnavailableProblem()
     now = utcnow()
@@ -923,6 +906,17 @@ def oauth_callback(
                 if isinstance(decision, Refuse):
                     raise OAuthFlowError(decision.code, decision.message)
 
+                def link_to(user_id: AuthUserId, email: str) -> None:
+                    repo.link_oauth_account(
+                        OAuthAccount(
+                            provider=identity.provider,
+                            provider_account_id=identity.provider_account_id,
+                            user_id=user_id,
+                            email_at_link=email,
+                            linked_at=now,
+                        )
+                    )
+
                 if isinstance(decision, LoginExisting):
                     user = repo.get_user(decision.user_id)
                 elif isinstance(decision, LinkToExisting):
@@ -931,15 +925,7 @@ def oauth_callback(
                         raise OAuthFlowError(
                             "account_disabled", "This account is disabled."
                         )
-                    repo.link_oauth_account(
-                        OAuthAccount(
-                            provider=identity.provider,
-                            provider_account_id=identity.provider_account_id,
-                            user_id=user.id,
-                            email_at_link=decision.email_normalized,
-                            linked_at=now,
-                        )
-                    )
+                    link_to(user.id, decision.email_normalized)
                 else:
                     assert isinstance(decision, CreateFromInvite)
                     live = repo.get_invite(decision.invite_id)
@@ -956,15 +942,7 @@ def oauth_callback(
                         role=live.role,
                         created_at=now,
                     )
-                    repo.link_oauth_account(
-                        OAuthAccount(
-                            provider=identity.provider,
-                            provider_account_id=identity.provider_account_id,
-                            user_id=user.id,
-                            email_at_link=decision.email_normalized,
-                            linked_at=now,
-                        )
-                    )
+                    link_to(user.id, decision.email_normalized)
                     if not repo.redeem_invite(
                         decision.invite_id,
                         accepted_user_id=user.id,
@@ -1070,29 +1048,26 @@ def request_access(
     a failure.
     """
 
-    runtime = runtime_or_503(request)
+    runtime = require_auth_runtime(request)
     if not runtime.settings.access_requests_enabled:
         raise ApiRouteNotFoundError("access requests are not enabled")
 
     now = utcnow()
-    _no_store(response)
+    no_store(response)
     accepted = {"status": "accepted"}
 
     # Counted BEFORE any work, and counting every request — duplicates and
     # honeypot hits included. Excluding the cheap paths would let a flood pick
     # one and stay under the limit.
-    source = client_ip(request)
-    report_quota(request, "access-requests", runtime.limiter_access_requests, source)
-    report_quota(
-        request,
-        "access-requests-all",
-        runtime.limiter_access_requests_global,
-        "*",
-        shared=True,
-    )
     with translate_auth_errors():
-        runtime.limiter_access_requests.record(source, now)
-        runtime.limiter_access_requests_global.record("*", now)
+        charge(
+            request,
+            now,
+            policy="access-requests",
+            limiter=runtime.limiter_access_requests,
+            key=client_source(request),
+            global_limiter=runtime.limiter_access_requests_global,
+        )
 
     if body.company:
         # A bot. Accepted and discarded: refusing would tell it which field

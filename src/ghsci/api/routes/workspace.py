@@ -8,15 +8,13 @@ from fastapi import APIRouter, Request, status
 from starlette.responses import Response
 
 from ghsci.api.dependencies import BackendDep, DbGateDep
-from ghsci.api.etag import etagged_json
+from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.api.workspace import ProjectWorkspaceManifest, build_workspace_manifest
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.storage.ids import ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["workspace"])
-
-_CACHE_CONTROL = "private, max-age=0, must-revalidate"
 
 
 @router.get(
@@ -51,7 +49,7 @@ async def get_workspace_manifest(
         return etagged_json(
             manifest.model_dump(mode="json"),
             request,
-            cache_control=_CACHE_CONTROL,
+            cache_control=PRIVATE_REVALIDATE,
         )
 
     return await gate.run(_build, label="workspace:manifest")

@@ -26,6 +26,18 @@ _MEMBER = re.compile(
     r'[ \t]*(?:(?:W/)?(?P<tag>"[\x21\x23-\x7e\x80-\xff]*")[ \t]*)?(?:,|\Z)'
 )
 
+# The Cache-Control policies of the cacheable reads (17_API_DESIGN.md, "HTTP
+# caching"). Named once so an endpoint class changes its policy in one place.
+
+#: Project-scoped reads that any apply can change: revalidate every time, while
+#: the ETag still lets a 304 skip the body.
+PRIVATE_REVALIDATE = "private, max-age=0, must-revalidate"
+#: A project file named by its inputs, whose bytes never change.
+PRIVATE_IMMUTABLE = "private, max-age=31536000, immutable"
+#: Public reads that change only with an app release (catalog, config schema):
+#: a short shared cache, then the ETag.
+PUBLIC_SHORT = "public, max-age=300, must-revalidate"
+
 #: What a 304 repeats from the 200 it stands for (RFC 9110 §15.4.5).
 _VALIDATORS = frozenset(
     {

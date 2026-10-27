@@ -40,7 +40,7 @@ def test_publishing_data_preparation_draws_its_region_thumbnail(
 ) -> None:
     drawn: list[str] = []
     monkeypatch.setattr(
-        "ghsci.api.app.record_region_thumbnail",
+        "ghsci.api.workflow_wiring.record_region_thumbnail",
         lambda _plane, _backend, output_id: drawn.append(output_id) or True,
     )
 
@@ -61,7 +61,7 @@ def test_a_thumbnail_that_cannot_be_drawn_never_fails_the_run(
     def _explode(*_args: object) -> bool:
         raise RuntimeError("the region could not be read")
 
-    monkeypatch.setattr("ghsci.api.app.record_region_thumbnail", _explode)
+    monkeypatch.setattr("ghsci.api.workflow_wiring.record_region_thumbnail", _explode)
 
     _, state = _prepare(workflow_client, tmp_path)
 

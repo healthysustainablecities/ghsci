@@ -16,11 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, NoReturn
-from uuid import UUID, uuid4
+from typing import NoReturn
 
 import anyio
 from fastapi import Depends, FastAPI
@@ -30,14 +27,12 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
-from ghsci.api.account_deletion import AccountDeletionService
 from ghsci.api.auth_dependencies import (
-    AuthRuntime,
+    build_auth_runtime,
     require_admin_gate,
     require_session,
 )
 from ghsci.api.db_gate import DbExecutionGate
-from ghsci.api.deletion_service import DeletionReconciler, ProjectDeletionService
 from ghsci.api.dependencies import (
     require_incident_owner,
     require_project,
@@ -47,7 +42,6 @@ from ghsci.api.dependencies import (
 )
 from ghsci.api.errors import (
     ApiRouteNotFoundError,
-    MaintenanceInProgressError,
     ProblemError,
     http_exception_handler,
     problem_error_handler,
@@ -58,6 +52,7 @@ from ghsci.api.errors import (
     unhandled_exception_handler,
     validation_handler,
 )
+from ghsci.api.lifespan import build_lifespan
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.middleware import (
     BodySizeLimitMiddleware,
@@ -69,10 +64,6 @@ from ghsci.api.middleware import (
 from ghsci.api.network_guard import LocalCallersOnlyMiddleware
 from ghsci.api.openapi import install_contract, operation_id
 from ghsci.api.origin_guard import OriginGuardMiddleware
-from ghsci.api.region_thumbnails import (
-    fill_missing_region_thumbnails,
-    record_region_thumbnail,
-)
 from ghsci.api.routes.account import router as account_router
 from ghsci.api.routes.admin import router as admin_router
 from ghsci.api.routes.analysis import router as analysis_router
@@ -105,23 +96,16 @@ from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
 from ghsci.api.routes.workspace import router as workspace_router
+from ghsci.api.startup_checks import validate_deployment
 from ghsci.api.token_scopes import index_token_routes, install_token_security
-from ghsci.api.usage_sweep import SweepState, sweep_forever
-from ghsci.auth.activation import check_startup_invariants, check_store_marker
-from ghsci.auth.deployment_security import validate_auth_deployment
-from ghsci.auth.mail import build_invitation_delivery
-from ghsci.auth.oauth import OAuthService
-from ghsci.auth.passwords import PasswordService
-from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
-from ghsci.auth.sessions import SESSION_SWEEP_INTERVAL_S, SessionService
-from ghsci.auth.tokens import ENDED_TOKEN_RETENTION, AccessTokenService
-from ghsci.auth.totp import TotpService
-from ghsci.diagnostics import FailureEnvelopeFactory
+from ghsci.api.usage_sweep import SweepState
+from ghsci.api.workflow_wiring import install_workflow
+from ghsci.auth.activation import check_store_marker
+from ghsci.auth.key_ring import KeyRing
 from ghsci.editions import load_edition_overlay
 from ghsci.launch.run_launcher import (
     LocalRunLauncher,
     build_run_launcher,
-    should_use_worker,
 )
 from ghsci.observability import configure_logging
 from ghsci.orchestration import (
@@ -129,21 +113,15 @@ from ghsci.orchestration import (
     OrchestrationEventBus,
     build_lineage_emitter,
 )
-from ghsci.orchestration.resource_budget import ApplyAdmission
 from ghsci.orchestration.worker_runner import WorkerSupervisor
-from ghsci.redaction import Redactor
 from ghsci.settings.deployment import (
     AuthSettings,
     CorsSettings,
     DeploymentConfig,
     MailSettings,
 )
-from ghsci.storage import project_lease
-from ghsci.storage.duckdb.backend import _resolve_project_path
 from ghsci.storage.errors import StorageError
-from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
-from ghsci.storage.interfaces.incident import IncidentWrite
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
 )
@@ -160,59 +138,6 @@ from ghsci.storage.sqlite.tile_cache import open_map_tile_cache
 # identity store: authentication returned 503 for every request, permanently,
 # about fifteen minutes after each start.
 _log = logging.getLogger("ghsci.api.app")
-
-
-def _warn_about_foreign_project_leases(
-    deployment: DeploymentConfig, control_plane: Any
-) -> None:
-    """Report, at boot, any project database owned by a process that is not us.
-
-    Normally there is none: a worker watches a liveness pipe and exits the moment
-    its parent dies, so a `uvicorn --reload` restart leaves nothing behind. But
-    "normally" is not "always" — a worker mid-syscall can outlive the restart by a
-    moment — and this is the one condition that makes a project inexplicably
-    refuse to open. Saying so at startup, with the PID, turns a mystery into a
-    one-line diagnosis.
-
-    Deliberately does NOT kill the holder. PIDs are recycled, so signalling one we
-    only inferred from a lock file risks killing something unrelated; and the
-    process either finishes its run (fine) or exits on its liveness pipe (fine).
-    """
-    # Locks are the whole safety story here, so a filesystem that cannot hold one
-    # has to be said out loud. Loud rather than fatal: refusing to boot would strand
-    # an operator whose deployment has worked so far, and the risk only bites when
-    # two processes contend.
-    unsafe = project_lease.network_filesystem_warning(deployment.storage.data_dir)
-    if unsafe is not None:
-        _log.error(
-            "data_dir is on a %s filesystem; DuckDB and flock locking are "
-            "unreliable there, so two processes may write one project database. "
-            "Move storage to a local disk.",
-            unsafe,
-            extra={"event": "unsafe_storage_filesystem", "component": "api"},
-        )
-
-    try:
-        projects = control_plane.project_config.list_projects()
-    except Exception:  # noqa: BLE001 - never block startup on a diagnostic
-        return
-    for record in projects:
-        try:
-            holder = project_lease.probe(_resolve_project_path(deployment, record.id))
-        except Exception:  # noqa: BLE001
-            continue
-        if holder is None:
-            continue
-        _log.warning(
-            "project %s database is held by another process at startup: %s",
-            record.id,
-            holder.describe(),
-            extra={
-                "event": "foreign_project_lease_at_startup",
-                "component": "api",
-                "retryable": True,
-            },
-        )
 
 
 _DEFAULT_CORS = CorsSettings()
@@ -242,103 +167,6 @@ _EXPOSE_HEADERS = [
 
 
 _DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024  # matches ServerSettings default (10 MB)
-
-
-def build_auth_runtime(
-    auth: AuthSettings, auth_store: AuthStore, mail: MailSettings | None = None
-) -> AuthRuntime:
-    """Every service the auth surface resolves off ``app.state.auth_runtime``.
-
-    Its own function so a test can stand up the auth routers over a bare app
-    without the rest of ``create_app`` — the DuckDB tier included — and still
-    get the limiters, TTLs and delivery the real app wires.
-    """
-
-    if auth.totp_encryption_keys is None:
-        raise ValueError("build_auth_runtime requires totp_encryption_keys")
-    # A provider needs BOTH credentials and public_base_url to be usable:
-    # redirect_uri comes from config and must match the registered value
-    # byte-for-byte (§4.4). A half-configured provider is treated as
-    # absent rather than offered and then failing at the callback.
-    oauth_service = OAuthService(auth) if auth.public_base_url else None
-    if oauth_service is not None and not oauth_service.configured_providers():
-        # Construction owns an httpx pool. A canonical base URL without a
-        # complete provider is valid configuration, but discarding the
-        # unusable service must not discard its open sockets with it.
-        oauth_service.close()
-        oauth_service = None
-    return AuthRuntime(
-        settings=auth,
-        store=auth_store,
-        sessions=SessionService(auth),
-        totp=TotpService(auth.totp_encryption_keys),
-        passwords=PasswordService(max_concurrency=auth.argon2_max_concurrency),
-        limiter_account=LoginRateLimiter(
-            max_failures=auth.login_rate_limit_account_attempts,
-            window_s=auth.login_rate_limit_window_s,
-        ),
-        limiter_source=LoginRateLimiter(
-            max_failures=auth.login_rate_limit_source_attempts,
-            window_s=auth.login_rate_limit_window_s,
-        ),
-        limiter_public_auth=RequestRateLimiter(
-            max_requests=auth.public_auth_max_per_ip_per_hour,
-            window_s=3600,
-        ),
-        limiter_public_auth_global=RequestRateLimiter(
-            max_requests=auth.public_auth_max_per_hour,
-            window_s=3600,
-            max_keys=1,
-        ),
-        limiter_access_requests=RequestRateLimiter(
-            max_requests=auth.access_request_max_per_ip_per_hour,
-            window_s=3600,
-        ),
-        limiter_access_requests_global=RequestRateLimiter(
-            max_requests=auth.access_request_max_per_hour,
-            window_s=3600,
-            # One global counter, so a small map is the whole map.
-            max_keys=1,
-        ),
-        limiter_invite_mint=RequestRateLimiter(
-            max_requests=auth.invite_mint_max_per_address_per_hour,
-            window_s=3600,
-        ),
-        limiter_invite_mint_global=RequestRateLimiter(
-            max_requests=auth.invite_mint_max_per_hour,
-            window_s=3600,
-            max_keys=1,
-        ),
-        limiter_data_export=RequestRateLimiter(
-            max_requests=auth.data_export_max_per_account_per_hour,
-            window_s=3600,
-        ),
-        limiter_data_export_global=RequestRateLimiter(
-            max_requests=auth.data_export_max_per_hour,
-            window_s=3600,
-            max_keys=1,
-        ),
-        tokens=AccessTokenService(auth),
-        limiter_token=RequestRateLimiter(
-            max_requests=auth.access_token_rate_limit_per_minute, window_s=60
-        ),
-        limiter_token_user=RequestRateLimiter(
-            max_requests=auth.access_token_user_rate_limit_per_minute, window_s=60
-        ),
-        # Same thresholds as the login source bucket, a bucket of its own:
-        # a script stuck on a revoked token must not back off its whole
-        # network's sign-ins.
-        limiter_token_failures=LoginRateLimiter(
-            max_failures=auth.login_rate_limit_source_attempts,
-            window_s=auth.login_rate_limit_window_s,
-        ),
-        limiter_token_create=RequestRateLimiter(
-            max_requests=auth.access_token_create_max_per_hour, window_s=3600
-        ),
-        limiter_token_denial_audit=RequestRateLimiter(max_requests=1, window_s=60),
-        oauth=oauth_service,
-        invitations=build_invitation_delivery(mail or MailSettings()),
-    )
 
 
 def create_app(
@@ -765,77 +593,12 @@ def build_app(
     # Configure structured logging at the composition root, before anything else,
     # so even the startup validation below emits correlated records.
     configure_logging(deployment)
-    # Production safety: require ``uploads_dir`` unless the operator
-    # has explicitly opted into unrestricted source paths
-    # (``allow_unrestricted_uploads=True``). Codex M6 review #15
-    # caught the prior default — None ``uploads_dir`` silently
-    # disabled the path sandbox at runtime, so a default-config
-    # deployment was a server-side file read + DoS surface.
-    if (
-        deployment.storage.uploads_dir is None
-        and not deployment.storage.allow_unrestricted_uploads
-    ):
-        raise ValueError(
-            "DeploymentConfig.storage.uploads_dir is required for "
-            "production API deployments. Set it to the operator-"
-            "controlled directory under which client source paths "
-            "must resolve, OR set "
-            "DeploymentConfig.storage.allow_unrestricted_uploads=True "
-            "to explicitly opt in to unsandboxed paths (dev only)."
-        )
-    # Production safety: ``frontend_dir`` is optional so tests and API-only
-    # deployments can skip it, but that makes a dropped environment variable
-    # indistinguishable from a healthy API — /health passes either way and the
-    # UI is simply gone. ``serve_frontend`` turns that into a startup failure.
-    frontend_dir = deployment.server.frontend_dir
-    if deployment.server.serve_frontend:
-        if frontend_dir is None:
-            raise ValueError(
-                "DeploymentConfig.server.serve_frontend is True but "
-                "server.frontend_dir is unset. Point it at the built SPA "
-                "(adapter-static output), or set serve_frontend=False for an "
-                "API-only deployment."
-            )
-        if not (frontend_dir / "index.html").is_file():
-            raise ValueError(
-                f"DeploymentConfig.server.frontend_dir ({frontend_dir}) has no "
-                "readable index.html. Expected the adapter-static build output; "
-                "run `npm run build` in svelte/ or correct the path."
-            )
-    # ---- Multi-user auth startup invariants (21_MULTI_USER.md §4.0) -----
-    #
-    # The symmetric sentinel check runs in EVERY mode — `disabled` after the
-    # cutover must refuse just as `enforced` before it does — and the
-    # cross-field requirements (secret ≥32 bytes, TOTP key ring) are
-    # startup failures, not silent downgrades.
+    validate_deployment(deployment)
     auth_settings = deployment.auth
-    check_startup_invariants(auth_settings)
-    validate_auth_deployment(auth_settings, deployment.mail)
-    if auth_settings.mode != "disabled":
-        if (
-            auth_settings.secret_key is None
-            or len(auth_settings.secret_key.get_secret_value().encode("utf-8")) < 32
-        ):
-            raise ValueError(
-                "GHSCI_AUTH__SECRET_KEY must be set (>=32 bytes) whenever "
-                "GHSCI_AUTH__MODE is not 'disabled'. Generate one with: "
-                'python -c "import secrets;print(secrets.token_urlsafe(48))"'
-            )
-        if auth_settings.totp_encryption_keys is None:
-            raise ValueError(
-                "GHSCI_AUTH__TOTP_ENCRYPTION_KEYS must be set whenever "
-                "GHSCI_AUTH__MODE is not 'disabled' (format: "
-                "'v1:<urlsafe-b64 32-byte key>[,older...]'). Generate one "
-                'with: python -c "import base64,secrets;'
-                "print('v1:'+base64.urlsafe_b64encode(secrets.token_bytes(32))"
-                '.decode())"'
-            )
 
     # The pasted links' key ring is read before anything opens: one that cannot
     # be read stops the start, as the TOTP ring does, rather than failing the
     # first save of a link with a key.
-    from ghsci.auth.key_ring import KeyRing
-
     link_ring_value = deployment.gtfs.link_secret_key_ring()
     link_ring = (
         KeyRing(link_ring_value, name="GHSCI_GTFS__LINK_SECRET_KEYS")
@@ -851,311 +614,6 @@ def build_app(
         # backup; fail closed with the repair instruction (§4.0).
         with auth_store.repository() as _auth_repo:
             check_store_marker(auth_settings, _auth_repo)
-
-    def _sweep_auth_store(store: Any) -> None:
-        from datetime import timedelta
-
-        from ghsci.auth.sessions import utcnow
-
-        now = utcnow()
-        with store.repository() as repo:
-            removed = repo.sweep_expired(now)
-            # Handled access requests age out; PENDING ones never do — an
-            # unanswered request is the queue, not litter.
-            retired = repo.sweep_access_requests(
-                handled_before=now
-                - timedelta(days=deployment.auth.access_request_retention_days)
-            )
-            # Unaccepted and long expired. Accepted rows stay — they record who
-            # vouched for whom.
-            collected = repo.sweep_invites(
-                expired_before=now
-                - timedelta(days=deployment.auth.invite_retention_days)
-            )
-            # Revoked or expired a month ago: long enough for the token list to
-            # say "expired", and for a refusal to say why.
-            ended = repo.sweep_access_tokens(ended_before=now - ENDED_TOKEN_RETENTION)
-        if retired:
-            logging.getLogger("ghsci.auth").info(
-                "auth sweep retired %d handled access request(s)", retired
-            )
-        if collected:
-            logging.getLogger("ghsci.auth").info(
-                "auth sweep collected %d expired invite(s)", collected
-            )
-        if ended:
-            logging.getLogger("ghsci.auth").info(
-                "auth sweep removed %d ended access token(s)", ended
-            )
-        if removed:
-            logging.getLogger("ghsci.auth").info(
-                "auth sweep removed %d expired records", removed
-            )
-
-    @asynccontextmanager
-    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        stop_reconciliation = asyncio.Event()
-
-        async def _reconcile_workflows() -> None:
-            """Periodic safety sweep; callbacks remain the fast path."""
-
-            next_cache_maintenance = asyncio.get_running_loop().time() + 900.0
-            next_session_sweep = (
-                asyncio.get_running_loop().time() + SESSION_SWEEP_INTERVAL_S
-            )
-            while not stop_reconciliation.is_set():
-                try:
-                    await asyncio.wait_for(stop_reconciliation.wait(), timeout=2.0)
-                except TimeoutError:
-                    reconciler = getattr(_app.state, "workflow_reconciler", None)
-                    if reconciler is not None:
-                        try:
-                            await asyncio.to_thread(reconciler.periodically)
-                        except Exception:
-                            # Reconciliation is a safety sweep. A transient
-                            # failure is observable and retried on the next
-                            # interval; it must not tear down the API process.
-                            logging.getLogger("ghsci.workflow.recovery").exception(
-                                "periodic workflow reconciliation failed"
-                            )
-                    if (
-                        deployment.cache.enabled
-                        and asyncio.get_running_loop().time() >= next_cache_maintenance
-                    ):
-                        from ghsci.cache.maintenance import (
-                            enforce_shared_cache_budget,
-                        )
-
-                        try:
-                            await asyncio.to_thread(
-                                enforce_shared_cache_budget,
-                                deployment.cache.dir,
-                                _app.state.control_plane.cache_catalog,
-                                max_bytes=deployment.cache.loader_max_bytes,
-                            )
-                        except Exception:  # noqa: BLE001 - retention is fail-open
-                            logging.getLogger("ghsci.cache").exception(
-                                "periodic cache maintenance failed"
-                            )
-                        finally:
-                            next_cache_maintenance = (
-                                asyncio.get_running_loop().time() + 900.0
-                            )
-                    if (
-                        auth_store is not None
-                        and asyncio.get_running_loop().time() >= next_session_sweep
-                    ):
-                        # Expired sessions, consumed OAuth transactions and
-                        # spent invite flows accumulate forever otherwise:
-                        # nothing else deletes them, and every one of them is a
-                        # row that once carried a credential fingerprint.
-                        # Expiry is enforced on read, so this is hygiene rather
-                        # than a security control — hence fail-open, on the
-                        # same loop, in a thread (the store is sync).
-                        try:
-                            await asyncio.to_thread(_sweep_auth_store, auth_store)
-                        except Exception:  # noqa: BLE001 - hygiene is fail-open
-                            logging.getLogger("ghsci.auth").exception(
-                                "periodic auth session sweep failed"
-                            )
-                        finally:
-                            next_session_sweep = (
-                                asyncio.get_running_loop().time()
-                                + SESSION_SWEEP_INTERVAL_S
-                            )
-
-        async def _reconcile_deletions() -> None:
-            """Durable deletion, on its own task rather than the workflow loop.
-
-            A multi-gigabyte ``rmtree`` inside ``_reconcile_workflows`` would
-            delay workflow recovery and every slow-lane task queued behind it,
-            so this is a sibling task under the same ``TaskGroup`` — still no
-            new scheduler.
-
-            One durable stage per pass, under a **shared** maintenance lease so
-            an exclusive operation (a factory reset) drains it rather than
-            racing it. The claim is released every pass, so a crash leaves work
-            claimable by the next boot instead of held by a dead process.
-            """
-
-            reconciler = getattr(_app.state, "deletion_reconciler", None)
-            if reconciler is None:  # a backend without a deletion ledger
-                return
-            try:
-                recovered = await asyncio.to_thread(reconciler.on_startup)
-                if recovered:
-                    logging.getLogger("ghsci.deletion").info(
-                        "released %d deletion claim(s) from a previous boot",
-                        recovered,
-                    )
-            except Exception:  # noqa: BLE001 - recovery must not stop the task
-                logging.getLogger("ghsci.deletion").exception(
-                    "startup deletion claim recovery failed"
-                )
-            while not stop_reconciliation.is_set():
-                try:
-                    await asyncio.wait_for(stop_reconciliation.wait(), timeout=2.0)
-                except TimeoutError:
-                    coordinator = getattr(_app.state, "maintenance", None)
-                    try:
-                        if coordinator is None:
-                            await asyncio.to_thread(reconciler.run_once)
-                        else:
-                            async with coordinator.shared():
-                                await asyncio.to_thread(reconciler.run_once)
-                    except MaintenanceInProgressError:
-                        # A reset or deploy owns the box. Skip this pass; the
-                        # ledger is durable and the next one picks it up.
-                        continue
-                    except Exception:
-                        # Deletion is durable and retried from the ledger. A
-                        # transient failure is recorded there and must not tear
-                        # down the API process.
-                        logging.getLogger("ghsci.deletion").exception(
-                            "deletion reconciliation pass failed"
-                        )
-
-        # Every TOTP secret bound to its user before the first request (plan
-        # SEC-8): ciphertexts sealed before binding are re-sealed, and from then
-        # on an unbound one is refused, so one copied from another user's row or
-        # an old backup cannot open. Fail-open: if the sweep fails, unbound ones
-        # stay accepted as before, rather than locking administrators out.
-        totp_runtime: AuthRuntime | None = getattr(_app.state, "auth_runtime", None)
-        if totp_runtime is not None and auth_store is not None:
-
-            def _bind_totp_secrets() -> int:
-                with auth_store.repository() as repo:
-                    return totp_runtime.totp.rewrap_unbound(repo)
-
-            try:
-                bound = await asyncio.to_thread(_bind_totp_secrets)
-                if bound:
-                    logging.getLogger("ghsci.auth").info(
-                        "bound %d TOTP secret(s) to their users", bound
-                    )
-            except Exception:  # noqa: BLE001 - must not stop the API starting
-                logging.getLogger("ghsci.auth").exception(
-                    "binding TOTP secrets to their users failed; unbound ones "
-                    "stay accepted until the next start"
-                )
-
-        # Built-in example fixtures converge to their frozen definition on every
-        # boot — the same "converge state to the desired shape at startup" job
-        # the orphaned-run reconcile does, but here rather than beside it: the
-        # drift check reads the config hash the materialized data was built
-        # under off the CONTROL PLANE, which exists only inside this function.
-        # With no plane the check returns None and never wipes, so a changed
-        # definition would re-save the draft and leave stale results under it.
-        #
-        # Ungated on purpose: it is idempotent, cheap on the steady state, and
-        # isolates each fixture so a broken factory logs instead of failing the
-        # boot. `reconcile_orphaned_at_startup` is not the flag for it — that
-        # one answers a different question, about lease evidence for in-flight
-        # runs.
-        from ghsci.api.builtin_examples import reconcile_builtin_examples
-
-        await asyncio.to_thread(
-            reconcile_builtin_examples,
-            backend,
-            getattr(_app.state, "control_plane", None),
-        )
-
-        # A link saved with its key before keys were kept apart (plan GTFS-5)
-        # loses it here, before any request: sealed in the project's store, and
-        # the project and the control plane's copy saved without it. Idempotent;
-        # fail-open, as a save and a run keep the key out of anything new anyway.
-        control = getattr(_app.state, "control_plane", None)
-        if control is not None:
-            try:
-                moved = await asyncio.to_thread(
-                    _app.state.gtfs_link_keys.move_out,
-                    backend.project_config,
-                    control.project_config,
-                )
-                if moved:
-                    logging.getLogger("ghsci.gtfs.link_keys").info(
-                        "moved the timetable link keys of %d project draft(s) "
-                        "out of their configuration",
-                        moved,
-                    )
-            except Exception:  # noqa: BLE001 - never block startup on the sweep
-                logging.getLogger("ghsci.gtfs.link_keys").exception(
-                    "moving timetable link keys out of the projects failed"
-                )
-
-        async def _fill_region_thumbnails() -> None:
-            """Thumbnails for projects prepared before they existed: one pass per
-            start, in the background, never blocking or failing it."""
-            control = getattr(_app.state, "control_plane", None)
-            if control is None:
-                return
-            try:
-                drawn = await asyncio.to_thread(
-                    fill_missing_region_thumbnails,
-                    control,
-                    backend.open_project_backend,
-                )
-                if drawn:
-                    logging.getLogger("ghsci.api.region_thumbnails").info(
-                        "drew the region thumbnails of %d project(s)", drawn
-                    )
-            except Exception:  # noqa: BLE001 - cards fall back to a placeholder
-                logging.getLogger("ghsci.api.region_thumbnails").exception(
-                    "filling missing region thumbnails failed"
-                )
-
-        try:
-            async with asyncio.TaskGroup() as tasks:
-                tasks.create_task(
-                    _reconcile_workflows(), name="workflow-reconciliation"
-                )
-                tasks.create_task(_fill_region_thumbnails(), name="region-thumbnails")
-                tasks.create_task(
-                    _reconcile_deletions(), name="deletion-reconciliation"
-                )
-                # Third child, same shape: it races `stop_reconciliation` rather
-                # than parking on its request event, because TaskGroup.__aexit__
-                # awaits children and a task blocked forever would hang shutdown.
-                tasks.create_task(
-                    sweep_forever(_app, stop_reconciliation), name="usage-sweep"
-                )
-                try:
-                    yield
-                finally:
-                    stop_reconciliation.set()
-        finally:
-            # Terminate — then kill — any live apply workers before releasing the
-            # backend. A worker also self-exits when the API dies (it watches a
-            # parent-liveness pipe, see worker_runner.spawn_worker), so this is the
-            # fast path for a graceful stop; the watchdog covers crashes/kill -9.
-            # The worker treats SIGTERM as a cooperative-cancel request and may not
-            # exit, so escalate to SIGKILL after a short grace.
-            _app.state.worker_supervisor.shutdown()
-            from ghsci.api.routes.gtfs import stop_downloads
-
-            stop_downloads()
-            from ghsci.cache import close_cache_services
-
-            close_cache_services()
-            close_tile_cache = getattr(_app.state.map_tile_cache, "close", None)
-            if callable(close_tile_cache):
-                close_tile_cache()
-            auth_runtime = getattr(_app.state, "auth_runtime", None)
-            oauth = getattr(auth_runtime, "oauth", None)
-            if oauth is not None:
-                try:
-                    oauth.close()
-                except Exception:  # noqa: BLE001 - continue closing local stores
-                    logging.getLogger("ghsci.auth").exception(
-                        "failed to close OAuth HTTP client"
-                    )
-            control = getattr(_app.state, "control_plane", None)
-            if control is not None:
-                control.close()
-            manager.close_auth_store()
-            close = getattr(backend, "close", None)
-            if callable(close):
-                close()
 
     cors_settings = cors if cors is not None else deployment.cors
     # Wildcard CORS lets any web origin POST to the mutating API. Fine for a
@@ -1193,13 +651,15 @@ def build_app(
             )
         ),
         admission_marker_path=deployment.executor.admission_marker_path,
-        frontend_dir=frontend_dir,
+        frontend_dir=deployment.server.frontend_dir,
         enable_docs=deployment.server.enable_docs,
         auth=auth_settings,
         auth_store=auth_store,
         mail=deployment.mail,
     )
-    app.router.lifespan_context = _lifespan
+    app.router.lifespan_context = build_lifespan(
+        deployment=deployment, manager=manager, backend=backend, auth_store=auth_store
+    )
     app.state.deployment = deployment
     app.state.map_tile_cache = open_map_tile_cache(deployment)
     # Production lineage emitter: strict — a transport the runtime can't honor
@@ -1213,399 +673,14 @@ def build_app(
     # lineage emitter above.
     app.state.run_launcher = build_run_launcher(deployment.queue.backend)
 
-    # ---- Server-owned workflow (ADR 0003) -------------------------------
-    #
-    # The control plane is opened here rather than lazily, so that a schema or
-    # migration problem surfaces at startup instead of on the first user action
-    # — the same reason the DuckDB backend migrates on construction.
-    #
-    # Registered even when the analysis-state service is absent (a test app
-    # wired with a bare backend): the route reads it off app.state and would
-    # fail clearly, which beats a router that silently is not there.
-    from ghsci.code_version import code_version
-    from ghsci.launch.run_launcher import LaunchContext
-    from ghsci.storage.sqlite.backend import SqliteControlPlane
-    from ghsci.workflow.engine import WorkflowExecutionEngine
-    from ghsci.workflow.launchers import make_launcher
-    from ghsci.workflow.phase_thunks import (
-        PhaseAlreadyFailedError,
-        data_preparation_thunks,
-        indicator_thunks,
-        report_thunks,
-    )
-    from ghsci.workflow.progress import WorkflowProgressBackend
-    from ghsci.workflow.publication import PhasePublisher, validate_required_tasks
-    from ghsci.workflow.recovery import WorkflowReconciler
-    from ghsci.workflow.registry import build_default_registry
-
-    control_plane = SqliteControlPlane.for_deployment(deployment)
-    app.state.control_plane = control_plane
-    from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
-
-    app.state.gtfs_link_keys = GtfsLinkKeys(link_ring, control_plane.project_secret)
-    if deployment.cache.enabled:
-        from ghsci.cache.maintenance import enforce_shared_cache_budget
-
-        try:
-            pruned = enforce_shared_cache_budget(
-                deployment.cache.dir,
-                control_plane.cache_catalog,
-                max_bytes=deployment.cache.loader_max_bytes,
-            )
-            if pruned.artifacts_removed:
-                logging.getLogger("ghsci.cache").info(
-                    "startup cache retention removed %d artifacts (%d -> %d bytes)",
-                    pruned.artifacts_removed,
-                    pruned.bytes_before,
-                    pruned.bytes_after,
-                    extra={"event": "cache_retention"},
-                )
-        except Exception:  # noqa: BLE001 - cache retention is fail-open
-            logging.getLogger("ghsci.cache").exception(
-                "startup cache retention failed; continuing without pruning"
-            )
-    # One id per process, so recovery can tell attempts abandoned by a dead
-    # process from ones this process is still running.
-    app.state.process_boot_id = str(uuid4())
-
-    def _advance(phase_run_id: str) -> None:
-        """Advance the workflow that owns a phase which has just gone terminal."""
-        phase = control_plane.workflow.get_phase(phase_run_id)
-        if phase is not None:
-            app.state.workflow_engine.advance(phase.workflow_run_id)
-
-    # Admission policy lives beside its arithmetic (orchestration/
-    # resource_budget.ApplyAdmission); the factory only binds the supervisor.
-    admission = ApplyAdmission(
-        executor=deployment.executor,
-        scratch_root=Path(deployment.storage.data_dir) / "scratch",
-        live_count=lambda: app.state.worker_supervisor.live_count(),
-        live_scratch_bytes=lambda: tuple(
-            int(snapshot["scratch_bytes"])
-            for snapshot in app.state.worker_supervisor.snapshots()
-        ),
-    )
-
-    def _admit_phase(phase_key: str) -> bool:
-        # A deploy is draining: start nothing. The phase stays pending, and the
-        # sweep starts it once the marker is gone — in the next process after a
-        # switch, in this one if the deploy gave up. Started, a deploy would stop
-        # it seconds later.
-        if app.state.maintenance.admission_blocked:
-            return False
-        # Only a phase that spawns an apply worker spends a slot; the report
-        # phase runs here and never waits on other projects' workers.
-        return (
-            not should_use_worker(deployment, run_kind=phase_key)
-            or admission.available()
-        )
-
-    def _admit_reason() -> str:
-        if app.state.maintenance.admission_blocked:
-            return "the server is installing an update; this step starts right after"
-        return admission.reason()
-
-    # Every phase is wired, so a `required` workflow runs the whole chain
-    # server-side. The callables are placeholders for the registry's own
-    # validation — availability is what the engine reads, and the real work is
-    # in the thunks below.
-    def _validate_phase_output(*, phase: Any, **_: Any) -> dict[str, Any]:
-        # The gate itself lives beside the publisher so it is testable and
-        # reusable; this closure only binds the control plane.
-        return validate_required_tasks(control_plane.workflow, phase)
-
-    _wired = {
-        "planner": lambda **kwargs: None,
-        "launcher": lambda **kwargs: None,
-        "fingerprint": lambda **kwargs: "",
-        "output_validator": _validate_phase_output,
-    }
-    registry = build_default_registry(
-        data_preparation=dict(_wired),
-        indicator_computation=dict(_wired),
-        # a project may configure no reports: the phase then renders none
-        report_generation=dict(
-            _wired,
-            output_validator=lambda *, phase, **_: validate_required_tasks(
-                control_plane.workflow, phase, allow_empty=True
-            ),
-        ),
-    )
-    app.state.phase_registry = registry
-
-    def _project_backend(project_id: str) -> Any:
-        # Resolved per call rather than cached: the data-preparation subprocess
-        # takes the project's exclusive writer lock, so a handle held across a
-        # phase would be the wrong one by the time publication needs it.
-        return manager.open_global_backend().open_project_backend(
-            ProjectId(UUID(project_id))
-        )
-
-    publisher = PhasePublisher(
-        workflows=control_plane.workflow,
-        outputs=control_plane.phase_output,
-        registry=registry,
-        unit_of_work=control_plane.unit_of_work,
-        # The marker lives in the project's own database, because that is where
-        # the analytical state it attests to lives.
-        markers_for=lambda project_id: _project_backend(project_id).phase_output_marker,
-    )
-
-    phase_failures = FailureEnvelopeFactory(
-        redactor=Redactor(deployment.storage.data_dir),
-        runtime_manifest=dict,
-    )
-    """Publication and launch failures need an incident like any other failure.
-
-    Task failures record one through ``WorkflowProgressBackend``; publication
-    ran outside that path and recorded nothing, so a workflow could fail with
-    ``incident_count: 0`` and the failure UI — ``GET /runs/{id}/diagnostics``,
-    the one surface built to explain a failure to a non-developer — had nothing
-    at all to show. Observed for real: a 36-minute run whose data preparation
-    succeeded reported only "failed", with the cause visible solely in the
-    server log.
-    """
-
-    def _publish_phase(workflow: Any, phase: Any) -> None:
-        """Publish one succeeded phase.
-
-        The fingerprint is the one stamped when the workflow was planned. A
-        phase that somehow has none publishes an empty string rather than
-        nothing — a published output with no fingerprint compares unequal to
-        every desired one, so the next run recomputes it, which is the safe
-        direction to be wrong in.
-        """
-
-        implementation = registry.get(phase.phase_key, version=phase.phase_version)
-        assert implementation.output_validator is not None
-        validation = implementation.output_validator(workflow=workflow, phase=phase)
-        try:
-            output = publisher.publish(
-                phase,
-                project_id=workflow.project_id,
-                scenario_id=workflow.scenario_id,
-                scenario_key=workflow.scenario_key,
-                input_fingerprint=phase.desired_input_fingerprint or "",
-                validation_result=validation,
-                invalidates=list(
-                    registry.pinned_descendants(
-                        workflow.workflow_definition_json, phase.phase_key
-                    )
-                ),
-            )
-        except Exception as exc:
-            # Recorded here rather than in the engine: this is where the project
-            # id lives, and the engine deliberately knows nothing about opening
-            # project databases. Re-raised unchanged — the engine still decides
-            # whether the failure is deferrable, retryable or terminal.
-            _record_phase_incident(
-                workflow, phase, exc, operation=f"publish:{phase.phase_key}"
-            )
-            raise
-        if phase.phase_key == "data_preparation":
-            # The project's card shows the study area this preparation wrote.
-            # A convenience: it never fails the publication it follows.
-            try:
-                record_region_thumbnail(
-                    control_plane, _project_backend(workflow.project_id), output.id
-                )
-            except Exception:  # noqa: BLE001 - the card falls back to a placeholder
-                logging.getLogger("ghsci.api.region_thumbnails").exception(
-                    "could not draw the region thumbnail of project %s",
-                    workflow.project_id,
-                )
-
-    def _recording_launch_failures(launch: Any) -> Any:
-        """The engine's launcher, recording an incident for a phase refused at
-        launch: a configuration the resolver rejects before any worker starts
-        (a map projection in degrees, say) otherwise failed the phase with
-        nothing for the failure screen to show. Re-raised unchanged; the engine
-        still fails the phase."""
-
-        def _launch(request: Any) -> None:
-            try:
-                launch(request)
-            except PhaseAlreadyFailedError:
-                # A relaunch refused because a task already failed: that task's
-                # incident is the cause, and a run-scoped one would outrank it.
-                raise
-            except Exception as exc:
-                _record_phase_incident(
-                    request.workflow,
-                    request.phase,
-                    exc,
-                    operation=f"launch:{request.phase.phase_key}",
-                )
-                raise
-
-        return _launch
-
-    def _record_phase_incident(
-        workflow: Any, phase: Any, exc: Exception, *, operation: str
-    ) -> None:
-        """Persist one incident for a failed publication or launch. Never raises.
-
-        A failure while recording a failure must not replace the original, so
-        this swallows its own errors and leaves the real exception to propagate.
-        """
-        try:
-            envelope = phase_failures.from_exception(
-                exc,
-                component="workflow",
-                operation=operation,
-                diagnostic_context={
-                    "workflow_run_id": workflow.id,
-                    "phase_run_id": phase.id,
-                    "phase_key": phase.phase_key,
-                },
-            )
-            control_plane.incident.record(
-                IncidentWrite.from_envelope(
-                    envelope,
-                    project_id=workflow.project_id,
-                    code_version=code_version(),
-                    run_id=phase.id,
-                )
-            )
-        except Exception:
-            _log.exception("failed to record a phase incident")
-
-    app.state.workflow_engine = WorkflowExecutionEngine(
-        workflows=control_plane.workflow,
-        registry=registry,
-        launch=_recording_launch_failures(
-            make_launcher(
-                context=LaunchContext.from_app_state(app.state),
-                backend=manager.open_global_backend(),
-                progress_for=lambda workflow, phase, use_worker: (
-                    WorkflowProgressBackend(
-                        workflows=control_plane.workflow,
-                        phase=phase,
-                        project_id=workflow.project_id,
-                        config_snapshot_id=workflow.config_snapshot_id,
-                        code_version=code_version(),
-                        incidents=control_plane.incident,
-                        on_phase_terminal=_advance,
-                        # A subprocess still holds the project database when it reports
-                        # terminal; the supervisor fires this once it has exited.
-                        advance_on_terminal=not use_worker,
-                    )
-                ),
-                thunks_for={
-                    "data_preparation": data_preparation_thunks(
-                        workflows=control_plane.workflow,
-                        plane_incidents=control_plane.incident,
-                        on_phase_terminal=_advance,
-                        isolation=control_plane.isolation,
-                        link_keys=app.state.gtfs_link_keys,
-                    ),
-                    "indicator_computation": indicator_thunks(
-                        workflows=control_plane.workflow,
-                        phase_outputs=control_plane.phase_output,
-                        plane_incidents=control_plane.incident,
-                        on_phase_terminal=_advance,
-                        isolation=control_plane.isolation,
-                    ),
-                    "report_generation": report_thunks(
-                        workflows=control_plane.workflow,
-                        phase_outputs=control_plane.phase_output,
-                        plane_incidents=control_plane.incident,
-                        on_phase_terminal=_advance,
-                        isolation=control_plane.isolation,
-                    ),
-                },
-            )
-        ),
-        boot_id=app.state.process_boot_id,
-        outputs=control_plane.phase_output,
-        publish=_publish_phase,
-        admit=_admit_phase,
-        admit_reason=_admit_reason,
-    )
-
-    def _project_db_owned_elsewhere(project_id: str) -> bool:
-        """Whether some other process owns this project's database right now.
-
-        Read from the advisory lease, so it sees an apply worker that outlived a
-        previous API process — which the in-memory supervisor cannot, and which is
-        exactly the case that used to burn relaunch attempts against a project
-        that was busy rather than abandoned.
-        """
-        try:
-            return (
-                project_lease.probe(
-                    _resolve_project_path(deployment, ProjectId(UUID(project_id)))
-                )
-                is not None
-            )
-        except Exception:  # noqa: BLE001 - a probe must never break the sweep
-            return False
-
-    app.state.workflow_reconciler = WorkflowReconciler(
-        workflows=control_plane.workflow,
-        engine=app.state.workflow_engine,
-        publisher=publisher,
-        boot_id=app.state.process_boot_id,
-        is_project_busy=_project_db_owned_elsewhere,
-    )
-    # Durable project deletion. The service is also the route's front door, so
-    # an HTTP DELETE and the offline cleanup command drive the same stage
-    # engine — one returning 202, the other running it to completion.
-    app.state.deletion_service = ProjectDeletionService(
+    install_workflow(
+        app,
+        deployment=deployment,
+        manager=manager,
         backend=backend,
-        control_plane=control_plane,
-        boot_id=app.state.process_boot_id,
-    )
-    # Account deletion delegates project work to the service above rather than
-    # reimplementing a stage order that is already load-bearing.
-    app.state.account_deletion_service = (
-        AccountDeletionService(
-            backend=backend,
-            control_plane=control_plane,
-            auth_store=auth_store,
-            deployment=deployment,
-            projects=app.state.deletion_service,
-            boot_id=app.state.process_boot_id,
-        )
-        if auth_store is not None
-        else None
-    )
-    # ONE runner, two operation kinds. PR 4 extends it rather than forking a
-    # second lifespan task: one claim, backoff and stale-recovery
-    # implementation instead of two near-identical ones across two databases.
-    app.state.deletion_reconciler = DeletionReconciler(
-        projects=app.state.deletion_service,
-        ledger=control_plane.project_deletion,
-        boot_id=app.state.process_boot_id,
-        accounts=app.state.account_deletion_service,
         auth_store=auth_store,
+        link_ring=link_ring,
     )
-    _warn_about_foreign_project_leases(deployment, control_plane)
-    # Deployment preflight: never resume a pinned workflow with a different
-    # implementation. Keeping the service unready is safer than silently
-    # changing semantics halfway through a durable request.
-    for active in control_plane.workflow.list_non_terminal_workflows():
-        registry.assert_can_resume(active.workflow_definition_json)
-    # Recover work a previous process abandoned, before serving anything. An
-    # interrupted phase whose attempts remain is requeued, not failed — the
-    # blanket sweep this replaces destroyed in-flight work on every restart.
-    #
-    # Gated by the same flag as the legacy sweep above, and for the same
-    # reason (ADR D20): startup recovery assumes everything non-terminal
-    # belongs to a dead process, which is only true with one API process.
-    # A second worker booting would reset a phase the first is executing and
-    # spawn a second writer against the same project database.
-    if deployment.executor.reconcile_orphaned_at_startup:
-        app.state.workflow_reconciler.on_startup()
-    else:
-        unresolved = control_plane.workflow.list_non_terminal_workflows()
-        if unresolved:
-            logging.getLogger("ghsci.workflow.recovery").warning(
-                "startup reconciliation disabled; %d non-terminal workflows "
-                "await the periodic sweep or a reconciling process",
-                len(unresolved),
-            )
-
     return app
 
 

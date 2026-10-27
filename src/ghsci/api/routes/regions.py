@@ -9,8 +9,12 @@ from fastapi import APIRouter, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 
 from ghsci.api.auth_dependencies import request_owner_id
-from ghsci.api.dependencies import ReadableProjectBackendDep
-from ghsci.api.etag import etagged_json
+from ghsci.api.dependencies import (
+    ReadableProjectBackendDep,
+    get_deployment,
+    get_geocoder,
+)
+from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.region_service import (
     CurrentRegionResponse,
     PlaceResolveRequest,
@@ -26,32 +30,10 @@ from ghsci.api.region_service import (
     search_places,
 )
 from ghsci.api.vocabulary import LocaleDep
-from ghsci.geocoding import GeocodingService
-from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.errors import NotFoundError
 
 router = APIRouter(prefix="/api/v1/regions", tags=["regions"])
 project_router = APIRouter(prefix="/api/v1/projects", tags=["regions"])
-
-_CURRENT_REGION_CACHE_CONTROL = "private, max-age=0, must-revalidate"
-
-
-def _geocoder_from_request(request: Request) -> GeocodingService:
-    injected: GeocodingService | None = getattr(request.app.state, "geocoder", None)
-    if injected is not None:
-        return injected
-    region_injected: GeocodingService | None = getattr(
-        request.app.state, "region_geocoder", None
-    )
-    if region_injected is not None:
-        return region_injected
-
-    from ghsci.geocoding.provider import region_geocoder_from_deployment
-
-    deployment = getattr(request.app.state, "deployment", None)
-    geocoder = region_geocoder_from_deployment(deployment or DeploymentConfig())
-    request.app.state.region_geocoder = geocoder
-    return geocoder
 
 
 @router.post("/preview", status_code=status.HTTP_200_OK, response_model=RegionSummary)
@@ -63,11 +45,11 @@ async def preview(
     # puts the request schema into the OpenAPI document, which is what lets
     # the SPA's generated client type this call instead of casting to never.
     geocoder = (
-        _geocoder_from_request(request)
+        get_geocoder(request)
         if body.region.kind == "place" or body.derive_country_code
         else None
     )
-    deployment = getattr(request.app.state, "deployment", None)
+    deployment = get_deployment(request)
     result = await run_in_threadpool(
         preview_region,
         body,
@@ -94,7 +76,7 @@ async def search_place_candidates(
     list rather than an error.
     """
     result = await run_in_threadpool(
-        search_places, body, geocoder=_geocoder_from_request(request)
+        search_places, body, geocoder=get_geocoder(request)
     )
     return result.model_dump(mode="json")
 
@@ -108,7 +90,7 @@ async def resolve_place_region(
     request: Request, body: PlaceResolveRequest
 ) -> dict[str, Any]:
     result = await run_in_threadpool(
-        resolve_place, body, geocoder=_geocoder_from_request(request)
+        resolve_place, body, geocoder=get_geocoder(request)
     )
     return result.model_dump(mode="json")
 
@@ -136,4 +118,4 @@ def get_current_region(
     payload = current_region_response(
         rows[0], include_geometry=include_geometry
     ).model_dump(mode="json")
-    return etagged_json(payload, request, cache_control=_CURRENT_REGION_CACHE_CONTROL)
+    return etagged_json(payload, request, cache_control=PRIVATE_REVALIDATE)

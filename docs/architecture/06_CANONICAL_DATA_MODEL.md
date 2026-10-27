@@ -647,11 +647,14 @@ export, and workspace reads join from this pointer, so they observe either the
 complete previous generation or the complete replacement—never a per-indicator
 mixture. A failed or cancelled replacement leaves the pointer unchanged.
 
-Planner, cache-reuse, and in-run dependency resolution deliberately use the
-newest succeeded *build* result set, which may not yet be published. Serving
-surfaces use only the published view. This explicit split prevents private
-sibling results from being invisible to downstream indicators without leaking
-them to users.
+Cache reuse and in-run dependency resolution bind each upstream input to the
+*build* result set that upstream produced in the same run (computed, reused, or
+re-adopted on resume), which is not yet published. Serving surfaces use only the
+published view. This explicit split prevents private sibling results from being
+invisible to downstream indicators without leaking them to users. The binding is
+to this run's set, never to the newest succeeded one: after a failed run that can
+be a set that was never published, and a consumer computed from it would be
+published beside a different upstream.
 
 ### Scenario semantics
 
