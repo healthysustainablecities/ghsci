@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.unit.test_switch_rolls_back import _DARWIN_MV, _STUBS
+from tests.unit.test_switch_rolls_back import _DARWIN_MV, _STUBS, _darwin_gnu
 from tests.unit.test_switch_rolls_back import _release as _switch_release
 
 pytestmark = [
@@ -80,6 +80,7 @@ class Host:
         self.log.write_text("")
         self.state = tmp / "state"
         self.bin = _stubs(tmp / "bin", _HOST_STUBS)
+        _darwin_gnu(self.bin)
         self.env_file = tmp / "backup.env"
         if configured:
             self.env_file.write_text("GHSCI_BACKUP_PG_PORT=5433\n")

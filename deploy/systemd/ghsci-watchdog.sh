@@ -309,8 +309,8 @@ fi
 # liveness check instead: one check, louder than none.
 if [ -x "$HEARTBEAT" ]; then
 	summary=""
-	for line in "${OPS_PAGE[@]}"; do summary+="PAGE: $line"$'\n'; done
-	for line in "${OPS_WARN[@]}"; do summary+="WARN: $line"$'\n'; done
+	for line in ${OPS_PAGE[@]+"${OPS_PAGE[@]}"}; do summary+="PAGE: $line"$'\n'; done
+	for line in ${OPS_WARN[@]+"${OPS_WARN[@]}"}; do summary+="WARN: $line"$'\n'; done
 	if [ -z "$health_ok" ]; then
 		live=fail
 		live_msg="liveness: ${HEALTH_URL} did not answer (${RETRIES}x >${TIMEOUT}s); ghsci-api restarted"
