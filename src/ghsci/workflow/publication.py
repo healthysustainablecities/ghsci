@@ -30,7 +30,7 @@ import logging
 from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.ids import new_row_id
@@ -42,7 +42,9 @@ from ghsci.storage.interfaces.workflow import (
     PhaseOutputRepository,
     PhaseOutputRow,
     PhaseRunRow,
+    ProjectPhaseStateRow,
     WorkflowRepository,
+    WorkflowRunRow,
 )
 from ghsci.workflow.registry import PhaseRegistry
 
@@ -308,9 +310,51 @@ class PhasePublisher:
         return output
 
 
+class CurrentPublication(NamedTuple):
+    """The publication chain behind a project's current output of one phase:
+    the pointer, the output it names, the phase run that produced it, and the
+    workflow that ran it (whose ``config_snapshot_id`` pins the settings)."""
+
+    state: ProjectPhaseStateRow
+    output: PhaseOutputRow
+    phase: PhaseRunRow
+    workflow: WorkflowRunRow
+
+
+def current_publication(
+    outputs: PhaseOutputRepository,
+    workflows: WorkflowRepository,
+    project_id: str,
+    phase_key: str,
+    scenario_key: str = "",
+) -> CurrentPublication | None:
+    """Walk the publication chain for ``phase_key``; ``None`` when any link is
+    missing (never published, or reset away).
+
+    Reads the control plane only — never a project database — and leaves the
+    pinned snapshot to the caller, whose read and error policy differ. A stale
+    pointer is still returned: ``state.stale_since`` says whether it serves.
+    """
+    state = outputs.get_current(project_id, scenario_key, phase_key)
+    if state is None:
+        return None
+    output = outputs.get_output(state.current_output_id)
+    if output is None:
+        return None
+    phase = workflows.get_phase(output.phase_run_id)
+    if phase is None:
+        return None
+    workflow = workflows.get_workflow(phase.workflow_run_id)
+    if workflow is None:
+        return None
+    return CurrentPublication(state, output, phase, workflow)
+
+
 __all__ = [
     "MAX_PUBLICATION_ATTEMPTS",
+    "CurrentPublication",
     "MarkerRepositoryFor",
     "PhasePublisher",
+    "current_publication",
     "validate_required_tasks",
 ]

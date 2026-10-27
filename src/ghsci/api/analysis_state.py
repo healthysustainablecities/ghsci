@@ -30,13 +30,18 @@ from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.workflow import (
+    IN_FLIGHT_PHASE_STATUSES,
     PhaseOutputRepository,
     WorkflowRepository,
 )
 from ghsci.storage.project_lease import ProjectDbBusy
-from ghsci.workflow.freshness import desired_fingerprints, phase_states
+from ghsci.workflow.freshness import (
+    current_freshness,
+    desired_fingerprints,
+    fingerprint_for,
+)
+from ghsci.workflow.publication import current_publication
 from ghsci.workflow.registry import PhaseRegistry
-from ghsci.workflow.scope import derive_freshness
 
 AnalysisStatus = Literal[
     "missing", "current", "stale", "running", "failed", "incomplete"
@@ -163,6 +168,77 @@ def _population_apportioning_revision(config: ProjectConfig) -> int | None:
     return _POPULATION_APPORTIONING_REVISION if coarse else None
 
 
+def compute_fingerprints(
+    config: ProjectConfig, *, population_revisions: bool = True
+) -> AnalysisFingerprints:
+    """The digests the freshness oracle compares. ``population_revisions=False``
+    leaves out the population revisions (the fetch's and the grid's apportioning),
+    to tell "only how the population is produced moved" from "a setting changed"."""
+    map_payload = {
+        "region": _model_dict(config.region),
+        "metric_crs": _model_dict(config.metric_crs),
+        "default_source_crs": _model_dict(config.default_source_crs),
+        "target_year": config.target_year,
+        "country": _model_dict(config.country),
+        "sources": _model_dict(config.sources),
+        # The lattice (`aggregation`) and the value knobs (`population`,
+        # minus `threshold`) both feed `apply_resolution.raster_grid_params`
+        # — omitting either would let a lattice or rounding switch leave the
+        # digest byte-identical while the map reports "current" against the
+        # previous grid.
+        #
+        # `threshold` is excluded, matching the exclude= in
+        # `apply_resolution.raster_grid_params` exactly: it is a client-side
+        # map filter on `population_total`, never threaded to the loader, so
+        # the grid is built complete either way. Hashing it would make a
+        # display toggle invalidate the build and force a full re-apply.
+        # The rule for this payload is what ingestion consumes, not what the
+        # section happens to contain.
+        "aggregation": _model_dict(config.aggregation),
+        "population": config.population.model_dump(
+            mode="json", by_alias=True, exclude={"threshold"}
+        ),
+        "street_network": _model_dict(config.street_network),
+        "sample_points": _model_dict(config.sample_points),
+        "poi": _model_dict(config.poi),
+    }
+    # Everything below changes what a run produces, and was missing: switching
+    # the science version or the open-space filter left both phases "current".
+    # Added only when not the default, so every existing project (all default)
+    # keeps the digest it has and is not flagged out of date by this change.
+    if config.methodology != DEFAULT_METHODOLOGY:
+        map_payload["methodology"] = config.methodology
+    if config.open_space != OpenSpaceConfig():
+        map_payload["open_space"] = _model_dict(config.open_space)
+    if population_revisions:
+        if revision := _population_fetch_revision(config):
+            map_payload["population_fetch_revision"] = revision
+        if apportioning := _population_apportioning_revision(config):
+            map_payload["population_apportioning_revision"] = apportioning
+    indicator_payload: dict[str, Any] = {
+        "map_layers": map_payload,
+        "indicators": _model_dict(config.indicators),
+    }
+    if config.access_scores != AccessScoresConfig():
+        indicator_payload["access_scores"] = _model_dict(config.access_scores)
+    # The report reads the indicators' results and settings no analysis
+    # reads (the narrative, photographs, boundary layers, the name and the
+    # authors): editing those makes only the report out of date. `version`
+    # re-renders every project's report when the report itself changes.
+    report_payload = {
+        "indicators": indicator_payload,
+        "reporting": _model_dict(config.reporting),
+        "name": config.name,
+        "authors": list(config.documentation.authors),
+        "version": 1,
+    }
+    return AnalysisFingerprints(
+        map_layers=canonical_digest(map_payload),
+        indicators=canonical_digest(indicator_payload),
+        reports=canonical_digest(report_payload),
+    )
+
+
 class AnalysisStateService:
     """Computes analysis state from the draft plus workflow publications."""
 
@@ -179,75 +255,28 @@ class AnalysisStateService:
         self._workflow_repository = workflow_repository
         self._phase_registry = phase_registry
 
-    def compute_fingerprints(
-        self, config: ProjectConfig, *, population_revisions: bool = True
-    ) -> AnalysisFingerprints:
-        """The digests the freshness oracle compares. ``population_revisions=False``
-        leaves out the population revisions (the fetch's and the grid's apportioning),
-        to tell "only how the population is produced moved" from "a setting changed"."""
-        map_payload = {
-            "region": _model_dict(config.region),
-            "metric_crs": _model_dict(config.metric_crs),
-            "default_source_crs": _model_dict(config.default_source_crs),
-            "target_year": config.target_year,
-            "country": _model_dict(config.country),
-            "sources": _model_dict(config.sources),
-            # The lattice (`aggregation`) and the value knobs (`population`,
-            # minus `threshold`) both feed `apply_resolution.raster_grid_params`
-            # — omitting either would let a lattice or rounding switch leave the
-            # digest byte-identical while the map reports "current" against the
-            # previous grid.
-            #
-            # `threshold` is excluded, matching the exclude= in
-            # `apply_resolution.raster_grid_params` exactly: it is a client-side
-            # map filter on `population_total`, never threaded to the loader, so
-            # the grid is built complete either way. Hashing it would make a
-            # display toggle invalidate the build and force a full re-apply.
-            # The rule for this payload is what ingestion consumes, not what the
-            # section happens to contain.
-            "aggregation": _model_dict(config.aggregation),
-            "population": config.population.model_dump(
-                mode="json", by_alias=True, exclude={"threshold"}
+    @classmethod
+    def over(
+        cls,
+        backend: GlobalBackend,
+        control_plane: Any | None,
+        phase_registry: PhaseRegistry | None,
+    ) -> AnalysisStateService:
+        """The service reading ``control_plane``'s publications; without one (an
+        app built with no control plane) it answers from the backend alone."""
+        return cls(
+            backend,
+            workflow_outputs=(
+                control_plane.phase_output if control_plane is not None else None
             ),
-            "street_network": _model_dict(config.street_network),
-            "sample_points": _model_dict(config.sample_points),
-            "poi": _model_dict(config.poi),
-        }
-        # Everything below changes what a run produces, and was missing: switching
-        # the science version or the open-space filter left both phases "current".
-        # Added only when not the default, so every existing project (all default)
-        # keeps the digest it has and is not flagged out of date by this change.
-        if config.methodology != DEFAULT_METHODOLOGY:
-            map_payload["methodology"] = config.methodology
-        if config.open_space != OpenSpaceConfig():
-            map_payload["open_space"] = _model_dict(config.open_space)
-        if population_revisions:
-            if revision := _population_fetch_revision(config):
-                map_payload["population_fetch_revision"] = revision
-            if apportioning := _population_apportioning_revision(config):
-                map_payload["population_apportioning_revision"] = apportioning
-        indicator_payload: dict[str, Any] = {
-            "map_layers": map_payload,
-            "indicators": _model_dict(config.indicators),
-        }
-        if config.access_scores != AccessScoresConfig():
-            indicator_payload["access_scores"] = _model_dict(config.access_scores)
-        # The report reads the indicators' results and settings no analysis
-        # reads (the narrative, photographs, boundary layers, the name and the
-        # authors): editing those makes only the report out of date. `version`
-        # re-renders every project's report when the report itself changes.
-        report_payload = {
-            "indicators": indicator_payload,
-            "reporting": _model_dict(config.reporting),
-            "name": config.name,
-            "authors": list(config.documentation.authors),
-            "version": 1,
-        }
-        return AnalysisFingerprints(
-            map_layers=canonical_digest(map_payload),
-            indicators=canonical_digest(indicator_payload),
-            reports=canonical_digest(report_payload),
+            workflow_repository=(
+                control_plane.workflow if control_plane is not None else None
+            ),
+            phase_registry=phase_registry,
         )
+
+    #: Kept as a method for callers holding a service; it reads only the config.
+    compute_fingerprints = staticmethod(compute_fingerprints)
 
     def get_state(self, project_id: ProjectId) -> AnalysisState:
         outputs = self._workflow_outputs
@@ -287,27 +316,17 @@ class AnalysisStateService:
                 active_run_id=active.id if active is not None else None,
             )
 
-        desired = self.compute_fingerprints(config)
+        desired = compute_fingerprints(config)
         # Only worked out when a verdict needs it: what the digests would be had the
         # fetch's revision not moved (see ``published_component``).
         revision_free: list[AnalysisFingerprints] = []
 
-        def digests(fingerprints: AnalysisFingerprints, phase_key: str) -> str:
-            if phase_key == _MAP_PHASE:
-                return fingerprints.map_layers
-            if phase_key == _REPORT_PHASE:
-                return fingerprints.reports
-            return fingerprints.indicators
-
-        freshness = derive_freshness(
-            registry,
-            phase_states(
-                registry=registry,
-                outputs=outputs,
-                project_id=project_key,
-                scenario_key="",
-                desired=desired,
-            ),
+        freshness = current_freshness(
+            registry=registry,
+            outputs=outputs,
+            project_id=project_key,
+            scenario_key="",
+            desired=desired,
         )
         stored = {
             state.phase_key: state for state in outputs.list_current(project_key, "")
@@ -349,15 +368,17 @@ class AnalysisStateService:
                 # store. If the draft was reverted since, "settings changed" would be
                 # untrue; if it moved on again, it is true as well.
                 reasons = ["previous_run_failed"]
-                if state.input_fingerprint != digests(desired, phase_key):
+                if state.input_fingerprint != fingerprint_for(desired, phase_key):
                     reasons.append("settings_changed")
             else:
                 reasons = ["settings_changed"]
                 if not revision_free:
                     revision_free.append(
-                        self.compute_fingerprints(config, population_revisions=False)
+                        compute_fingerprints(config, population_revisions=False)
                     )
-                if state.input_fingerprint == digests(revision_free[0], phase_key):
+                if state.input_fingerprint == fingerprint_for(
+                    revision_free[0], phase_key
+                ):
                     # Nothing was changed by anyone: the population fetch now returns
                     # different data, or the grid now apportions it differently (a
                     # revision), so the output was built from population that no longer
@@ -380,11 +401,7 @@ class AnalysisStateService:
             active_id = active.id
             phases = workflows.list_phases(active.id)
             executing = next(
-                (
-                    phase
-                    for phase in phases
-                    if phase.status in ("ready", "running", "cancelling")
-                ),
+                (phase for phase in phases if phase.status in IN_FLIGHT_PHASE_STATUSES),
                 None,
             )
             status_of = {phase.phase_key: phase.status for phase in phases}
@@ -553,21 +570,12 @@ class AnalysisStateService:
         workflows = self._workflow_repository
         assert outputs is not None and workflows is not None
         for phase_key in (_INDICATOR_PHASE, _MAP_PHASE):
-            state = outputs.get_current(project_key, "", phase_key)
-            if state is None:
-                continue
-            output = outputs.get_output(state.current_output_id)
-            if output is None:
-                continue
-            phase = workflows.get_phase(output.phase_run_id)
-            if phase is None:
-                continue
-            workflow = workflows.get_workflow(phase.workflow_run_id)
-            if workflow is None or workflow.config_snapshot_id is None:
+            published = current_publication(outputs, workflows, project_key, phase_key)
+            if published is None or published.workflow.config_snapshot_id is None:
                 continue
             try:
                 snapshot = self._backend.project_config.get_snapshot(
-                    ConfigSnapshotId(UUID(workflow.config_snapshot_id))
+                    ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
                 )
                 return project_config_from_stored_json(snapshot.config_json)
             except Exception:

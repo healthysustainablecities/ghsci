@@ -17,14 +17,10 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.attribution import published_credits
 from ghsci.api.dependencies import ReadableProjectBackendDep, get_db_gate
-from ghsci.api.etag import etagged_json
+from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.catalog.attribution import Credit
 
 router = APIRouter(prefix="/api/v1/projects", tags=["attribution"])
-
-# Project-scoped and changed by any apply, so revalidate every time but still let
-# a 304 skip the body (the assets route's policy).
-_CACHE_CONTROL = "private, max-age=0, must-revalidate"
 
 
 class AttributionResponse(BaseModel):
@@ -54,7 +50,7 @@ async def get_attribution(
 
     body = await get_db_gate(request).run(_read, label="attribution:read")
     return etagged_json(
-        body.model_dump(mode="json"), request, cache_control=_CACHE_CONTROL
+        body.model_dump(mode="json"), request, cache_control=PRIVATE_REVALIDATE
     )
 
 

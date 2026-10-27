@@ -13,7 +13,6 @@ analysis run can't wedge or starve these reads.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import time
 from typing import Annotated, Any
@@ -28,16 +27,21 @@ from starlette.responses import FileResponse
 from ghsci.api.analysis_state import AnalysisStateService, AnalysisStatus
 from ghsci.api.attribution import published_credits
 from ghsci.api.bbox import BBoxDep
-from ghsci.api.dependencies import get_db_gate
+from ghsci.api.dependencies import get_control_plane, get_db_gate
+from ghsci.api.downloads import geojson_file
 from ghsci.api.errors import (
     GridPyramidUnavailableError,
     IndicatorTileRequestError,
-    PipelineRunningError,
     SupersededGenerationError,
     TileUnavailableError,
 )
-from ghsci.api.etag import etagged_json, not_modified
-from ghsci.api.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM
+from ghsci.api.etag import (
+    PRIVATE_IMMUTABLE,
+    PRIVATE_REVALIDATE,
+    etagged_json,
+    not_modified,
+)
+from ghsci.api.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM, LayerStyle
 from ghsci.api.layers_service import (
     DEFAULT_FEATURE_CAP,
     LastRun,
@@ -53,6 +57,7 @@ from ghsci.api.map_generation import (
 )
 from ghsci.api.openapi import content, problem_responses
 from ghsci.api.project_db import (
+    ensure_project_readable,
     executing_phase,
     open_project_backend_or_404,
     project_db_locked,
@@ -75,8 +80,6 @@ from ghsci.storage.interfaces.feature import TileIndicator
 router = APIRouter(prefix="/api/v1/projects", tags=["layers"])
 
 _log = logging.getLogger(__name__)
-
-_LAYERS_CACHE_CONTROL = "private, max-age=0, must-revalidate"
 
 
 def _last_run_payload(row: Any) -> LastRun:
@@ -143,18 +146,62 @@ def _cached_tile_coverage_ok(
     )
 
 
+def _layer_or_404(type_slug: str, project_id: UUID) -> LayerStyle:
+    """The registered layer ``type_slug``; 404 for one the map does not draw."""
+    style = LAYER_REGISTRY.get(type_slug)
+    if style is None:
+        raise NotFoundError(
+            f"unknown layer {type_slug!r}",
+            context={"type_slug": type_slug, "project_id": str(project_id)},
+        )
+    return style
+
+
+def _requested_generation(
+    version: str | None, project_id: UUID, *, what: str
+) -> MapGeneration | None:
+    """The build a ``v=`` names, ``None`` without one. A malformed one is 404
+    before anything touches a database."""
+    if version is None:
+        return None
+    requested = MapGeneration.parse(version)
+    if requested is None:
+        raise NotFoundError(
+            f"unknown {what} generation",
+            context={"project_id": str(project_id), "requested_generation": version},
+        )
+    return requested
+
+
+def _manifest_cache_miss(
+    request: Request,
+    project_id: ProjectId,
+    generation: MapGeneration,
+    cached: dict[str, Any] | None,
+) -> str | None:
+    """Why the materialized manifest ``cached`` cannot serve ``generation``, or
+    ``None`` when it can. Each check runs once: the shape check validates the
+    whole blob and the coverage check lists the tile directory."""
+    if cached is None:
+        return "no_row"
+    if cached.get("version") != generation.version:
+        return "version_mismatch"
+    if not _cache_shape_ok(cached):
+        return "shape_invalid"
+    if not _cached_tile_coverage_ok(request, project_id, generation, cached):
+        return "tile_coverage_changed"
+    return None
+
+
 def _analysis_data_state(
     backend: GlobalBackend, plane: Any, registry: Any, project_id: ProjectId
 ) -> tuple[AnalysisStatus, MapGeneration | None, LastRun | None]:
     """The manifest ``data_state`` IS the ``map_layers`` component of Analysis
     State — one freshness vocabulary across the app, no synonym translation."""
     built_generation = resolve_current_map_generation(backend, plane, project_id)
-    analysis_state = AnalysisStateService(
-        backend,
-        workflow_outputs=plane.phase_output if plane is not None else None,
-        workflow_repository=plane.workflow if plane is not None else None,
-        phase_registry=registry,
-    ).get_state(project_id)
+    analysis_state = AnalysisStateService.over(backend, plane, registry).get_state(
+        project_id
+    )
     # ``last_run`` is the latest workflow's data-preparation phase — status and
     # error for the manifest's provenance line.
     latest = None
@@ -190,12 +237,12 @@ async def get_layers_manifest(
         # Layer names in the reader's language; the cached manifest stays English.
         payload["layers"] = localized_layer_names(payload["layers"], locale)
         return etagged_json(
-            payload, request, cache_control=_LAYERS_CACHE_CONTROL, language=locale
+            payload, request, cache_control=PRIVATE_REVALIDATE, language=locale
         )
 
     def _build() -> Response:
         backend = request.app.state.backend
-        plane = getattr(request.app.state, "control_plane", None)
+        plane = get_control_plane(request)
         registry = getattr(request.app.state, "phase_registry", None)
         pid = ProjectId(project_id)
         executing = executing_phase(request, project_id)
@@ -219,12 +266,8 @@ async def get_layers_manifest(
             # generations — that one is withheld while it is being replaced.)
             if scenario_id is None and built is not None:
                 cached = backend.project_layers_manifest.get(pid)
-                if (
-                    cached is not None
-                    and cached.get("version") == built.version
-                    and _cache_shape_ok(cached)
-                    and _cached_tile_coverage_ok(request, pid, built, cached)
-                ):
+                miss = _manifest_cache_miss(request, pid, built, cached)
+                if cached is not None and miss is None:
                     return respond(
                         {
                             **cached,
@@ -277,12 +320,8 @@ async def get_layers_manifest(
         # a non-optional one.
         if scenario_id is None and generation is not None:
             cached = backend.project_layers_manifest.get(pid)
-            if (
-                cached is not None
-                and cached.get("version") == version
-                and _cache_shape_ok(cached)
-                and _cached_tile_coverage_ok(request, pid, generation, cached)
-            ):
+            miss = _manifest_cache_miss(request, pid, generation, cached)
+            if cached is not None and miss is None:
                 payload = {
                     **cached,
                     "data_state": data_state,
@@ -295,18 +334,9 @@ async def get_layers_manifest(
             # holds _GLOBAL_LOCK and slows every concurrent request. Log why, so a
             # perpetual miss (the manifest should serve from cache after the first
             # build) is diagnosable in production instead of silently rebuilding.
-            miss_reason = (
-                "no_row"
-                if cached is None
-                else "version_mismatch"
-                if cached.get("version") != version
-                else "shape_invalid"
-                if not _cache_shape_ok(cached)
-                else "tile_coverage_changed"
-            )
             _log.info(
                 "layers manifest cache MISS (%s) for project %s version %s — rebuilding",
-                miss_reason,
+                miss,
                 pid,
                 version,
                 extra={"cached_version": (cached or {}).get("version")},
@@ -390,25 +420,15 @@ async def get_layer_geojson(
     those that intersect ``bbox`` when one is given. A feed, not a paged list:
     past ``limit`` it says ``truncated``, and a smaller box or the ``/export``
     download is the way to the rest."""
-    if type_slug not in LAYER_REGISTRY:
-        raise NotFoundError(
-            f"unknown layer {type_slug!r}",
-            context={"type_slug": type_slug, "project_id": str(project_id)},
-        )
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
-    requested = MapGeneration.parse(version) if version is not None else None
-    if version is not None and requested is None:
-        raise NotFoundError(
-            "unknown layer generation",
-            context={"project_id": str(project_id), "requested_generation": version},
-        )
+    style = _layer_or_404(type_slug, project_id)
+    ensure_project_readable(request, project_id)
+    requested = _requested_generation(version, project_id, what="layer")
     if requested is not None and scenario_id is None:
         await _require_current_generation(request, project_id, requested)
     # A choropleth layer (e.g. grid_cell coloured by population_total) carries its
     # observation value as a per-feature property so the frontend can build a
     # data-driven ramp + matching legend; flat-fill layers request none.
-    choropleth_attr = LAYER_REGISTRY[type_slug].choropleth_attribute
+    choropleth_attr = style.choropleth_attribute
 
     def _read() -> Any:
         project_backend = open_project_backend_or_404(request, project_id)
@@ -427,9 +447,9 @@ async def get_layer_geojson(
         payload,
         request,
         cache_control=(
-            _VERSIONED_TILE_CACHE_CONTROL
+            PRIVATE_IMMUTABLE
             if requested is not None and scenario_id is None
-            else _LAYERS_CACHE_CONTROL
+            else PRIVATE_REVALIDATE
         ),
     )
 
@@ -450,14 +470,8 @@ async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Re
     - 404 ``not_found`` for an unknown layer or project.
     - 409 ``pipeline_running`` while a run holds the project DB.
     """
-    if type_slug not in LAYER_REGISTRY:
-        raise NotFoundError(
-            f"unknown layer {type_slug!r}",
-            context={"type_slug": type_slug, "project_id": str(project_id)},
-        )
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
-    choropleth_attr = LAYER_REGISTRY[type_slug].choropleth_attribute
+    choropleth_attr = _layer_or_404(type_slug, project_id).choropleth_attribute
+    ensure_project_readable(request, project_id)
 
     def _export() -> Response:
         # ponytail: built in memory like the indicator export; stream it if a
@@ -473,20 +487,13 @@ async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Re
             c.model_dump(mode="json")
             for c in published_credits(request, project_id, project_backend)
         ]
-        return Response(
-            content=json.dumps(collection),
-            media_type="application/geo+json",
-            headers={
-                "Content-Disposition": f'attachment; filename="{type_slug}.geojson"'
-            },
-        )
+        return geojson_file(collection, f"{type_slug}.geojson")
 
     return await get_db_gate(request).run(_export, label="layers:export")
 
 
 _MVT_MEDIA_TYPE = "application/vnd.mapbox-vector-tile"
 _TILE_CACHE_CONTROL = "private, max-age=60"
-_VERSIONED_TILE_CACHE_CONTROL = "private, max-age=31536000, immutable"
 
 
 def _tile_cache_key(
@@ -522,7 +529,7 @@ def _tile_response(
 ) -> Response:
     """The tile, with ``Server-Timing`` naming where its time went when it went
     anywhere: a cache hit, or the read's own execution time."""
-    cache_control = _VERSIONED_TILE_CACHE_CONTROL if versioned else _TILE_CACHE_CONTROL
+    cache_control = PRIVATE_IMMUTABLE if versioned else _TILE_CACHE_CONTROL
     headers = {"Cache-Control": cache_control}
     if timing is not None:
         headers["Server-Timing"] = timing
@@ -563,11 +570,7 @@ async def get_layer_pmtiles(
     same generation publish a new revision, never new bytes under an old URL; the
     previous revision stays for a client still holding the old manifest.
     """
-    if type_slug not in LAYER_REGISTRY:
-        raise NotFoundError(
-            f"unknown layer {type_slug!r}",
-            context={"type_slug": type_slug, "project_id": str(project_id)},
-        )
+    _layer_or_404(type_slug, project_id)
     requested = MapGeneration.parse(version)
     if requested is None:
         raise NotFoundError(
@@ -597,7 +600,7 @@ async def get_layer_pmtiles(
         stat_result=archive.stat(),
         media_type="application/vnd.pmtiles",
         headers={
-            "Cache-Control": _VERSIONED_TILE_CACHE_CONTROL,
+            "Cache-Control": PRIVATE_IMMUTABLE,
             # PMTiles is internally compressed and must remain byte-addressable;
             # prevent outer gzip from changing Range offsets.
             "Content-Encoding": "identity",
@@ -619,7 +622,7 @@ async def _require_current_generation(
     ``404`` when the version names no build of this project.
     """
     backend = request.app.state.backend
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
     pid = ProjectId(project_id)
 
     def _check() -> None:
@@ -695,11 +698,7 @@ async def get_layer_tile(
         ),
     ] = None,
 ) -> Response:
-    if type_slug not in LAYER_REGISTRY:
-        raise NotFoundError(
-            f"unknown layer {type_slug!r}",
-            context={"type_slug": type_slug, "project_id": str(project_id)},
-        )
+    style = _layer_or_404(type_slug, project_id)
     if indicator is not None and (type_slug != "grid_cell" or scenario_id is not None):
         raise IndicatorTileRequestError(
             "indicator values ride the baseline grid_cell tiles only",
@@ -707,12 +706,7 @@ async def get_layer_tile(
     # A versioned request is a claim about WHICH build's bytes are wanted, answered
     # with a year of immutability. Parse it before anything else — a malformed
     # version is 404 without touching a database.
-    requested = MapGeneration.parse(version) if version is not None else None
-    if version is not None and requested is None:
-        raise NotFoundError(
-            "unknown tile generation",
-            context={"project_id": str(project_id), "requested_generation": version},
-        )
+    requested = _requested_generation(version, project_id, what="tile")
     # Scenario overlays are mutable independently of the baseline build version,
     # so they intentionally bypass this cache. Baseline URLs emitted by the
     # manifest carry `v=<build-version>` and are immutable/cacheable.
@@ -745,12 +739,11 @@ async def get_layer_tile(
     # before acquiring a DuckDB slot (and avoid extreme ST_TileEnvelope inputs).
     if x >= 2**z or y >= 2**z:
         return _tile_response(None, versioned=cache_key is not None)
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
+    ensure_project_readable(request, project_id)
     # A choropleth layer (e.g. grid_cell by population_total) bakes its observation
     # value into each tile feature so the client colours by it at any zoom — the
     # MVT counterpart of the geojson path's include_observations.
-    choropleth_attr = LAYER_REGISTRY[type_slug].choropleth_attribute
+    choropleth_attr = style.choropleth_attribute
     # Half a Web-Mercator pixel: enough to remove invisible line vertices while
     # retaining viewport detail. Applied only to the network line artifact;
     # polygon boundaries and points stay exact.

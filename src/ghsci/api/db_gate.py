@@ -78,6 +78,7 @@ class DbAdmissionError(ProblemError):
     problem_detail = (
         "The server has as much database work queued as it accepts; retry shortly."
     )
+    retry_after_s = 1
 
     def __init__(self, reason: str) -> None:
         self.reason = reason
@@ -85,9 +86,6 @@ class DbAdmissionError(ProblemError):
 
     def problem_context(self) -> dict[str, Any] | None:
         return {"reason": self.reason}
-
-    def problem_headers(self) -> dict[str, str] | None:
-        return {"Retry-After": "1"}
 
 
 class DbExecutionGate:
@@ -185,8 +183,9 @@ class DbExecutionGate:
                 )
                 raise DbAdmissionError("admission_timeout")
             done = time.monotonic()
-            wait_s = (started_at[0] - t0) if started_at else (done - t0)
-            exec_s = (done - started_at[0]) if started_at else 0.0
+            # A set ``result`` means ``_timed`` ran, so ``started_at`` holds its start.
+            wait_s = started_at[0] - t0
+            exec_s = done - started_at[0]
             if wait_s > deadline * 0.5:
                 _log.info(
                     "db gate slow admission wait %.3fs for %s (waiting for a worker "

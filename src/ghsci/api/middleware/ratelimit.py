@@ -37,6 +37,10 @@ class _Limiter(Protocol):
     def state(self, key: str, now: datetime) -> QuotaState: ...
 
 
+class _Charged(_Limiter, Protocol):
+    def record(self, key: str, now: datetime) -> None: ...
+
+
 @dataclass(frozen=True)
 class _Quota:
     policy: str
@@ -57,6 +61,30 @@ def report_quota(
         _STATE_KEY, []
     )
     quotas.append(_Quota(policy, limiter, key, shared))
+
+
+def charge(
+    request: Request,
+    now: datetime,
+    *,
+    policy: str,
+    limiter: _Charged,
+    key: str,
+    global_limiter: _Charged,
+    global_key: str = "*",
+) -> None:
+    """Charge one request to ``key``'s quota and to the deployment-wide ceiling
+    over it, reporting both (the ceiling as ``{policy}-all``, ``shared``).
+
+    Both count every attempt: per key alone is weak against a flood from many
+    keys, and the ceiling alone lets one caller spend the whole deployment's
+    budget. Raises ``RateLimitedError`` past either; the caller maps it to its
+    429 the way its routes do.
+    """
+    report_quota(request, policy, limiter, key)
+    report_quota(request, f"{policy}-all", global_limiter, global_key, shared=True)
+    limiter.record(key, now)
+    global_limiter.record(global_key, now)
 
 
 def _fields(quotas: list[_Quota], now: datetime) -> list[tuple[bytes, bytes]]:

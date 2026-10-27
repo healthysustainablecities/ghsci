@@ -15,24 +15,26 @@ them). A route that 404'd on a missing run would go blind at exactly the moment
 the user needs it. ``/diagnostics`` therefore *degrades*: ``run_available:
 false`` plus whatever the incidents table still knows.
 
-**No endpoint serves the raw worker log.** This application has no
-authentication boundary of any kind — no security schemes, no auth middleware,
-no reverse-proxy auth — so everything here is world-readable to anyone who can
-reach the API. Every field served below was redacted at persistence time
+**No endpoint serves the raw worker log.** These routers are owner-scoped
+(``run_scoped`` / ``project_scoped`` / ``incident_scoped`` in ``app.py``), and
+with authentication disabled they are readable by anyone who can reach the
+API. Either way, every field served below was redacted at persistence time
 (``ghsci.redaction``); an unredacted native log stream is a different thing
 entirely and stays on disk, reachable only through the support bundle.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from collections.abc import Iterable
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.api.dependencies import get_db_gate
+from ghsci._time import as_utc
+from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.pagination import (
     DEFAULT_PAGE_SIZE,
     InvalidCursorError,
@@ -162,6 +164,22 @@ def _backend(request: Request) -> Any:
     return request.app.state.backend
 
 
+def _failed_steps(
+    tasks: Iterable[Any], records: list[IncidentRecord], root: IncidentRecord | None
+) -> list[FailedStep]:
+    """The run's failed tasks, each with its own incident, else the run's root.
+
+    Cascade "skipped" tasks are excluded deliberately: they never ran, so
+    presenting them as failures would bury the one step that actually broke.
+    """
+    by_task = {r.task_id: r for r in records if r.task_id is not None}
+    return [
+        _failed_step(task, by_task.get(str(task.id)) or root)
+        for task in tasks
+        if task.status == "failed"
+    ]
+
+
 def _failed_step(task: Any, incident: IncidentRecord | None) -> FailedStep:
     if incident is None:
         # A failed task with no incident at all: a run recorded before incidents
@@ -265,16 +283,9 @@ async def get_run_diagnostics(run_id: UUID, request: Request) -> RunDiagnosticsR
         run_error: str | None = run.error if run is not None else None
         run_available = run is not None
         if run is not None:
-            by_task = {r.task_id: r for r in records if r.task_id is not None}
-            for task in backend.task.list_for_run(rid):
-                # Cascade "skipped" tasks are excluded deliberately: they never
-                # ran, so presenting them as failures would bury the one step
-                # that actually broke.
-                if task.status != "failed":
-                    continue
-                steps.append(_failed_step(task, by_task.get(str(task.id)) or root))
+            steps = _failed_steps(backend.task.list_for_run(rid), records, root)
         else:
-            plane = getattr(request.app.state, "control_plane", None)
+            plane = get_control_plane(request)
             phase = None if plane is None else plane.workflow.get_phase(str(run_id))
             if plane is not None and phase is not None:
                 run_available = True
@@ -283,11 +294,9 @@ async def get_run_diagnostics(run_id: UUID, request: Request) -> RunDiagnosticsR
                 if not records:
                     records = plane.incident.list_for_run(str(run_id))
                     root = plane.incident.root_for_run(str(run_id))
-                by_task = {r.task_id: r for r in records if r.task_id is not None}
-                for task in plane.workflow.list_tasks(phase.id):
-                    if task.status != "failed":
-                        continue
-                    steps.append(_failed_step(task, by_task.get(str(task.id)) or root))
+                steps = _failed_steps(
+                    plane.workflow.list_tasks(phase.id), records, root
+                )
 
         return RunDiagnosticsResponse(
             run_id=str(run_id),
@@ -304,14 +313,9 @@ async def get_run_diagnostics(run_id: UUID, request: Request) -> RunDiagnosticsR
     return await get_db_gate(request).run(_get, label="incidents:diagnostics")
 
 
-def _utc(moment: datetime) -> datetime:
-    """Aware, so a cursor and a row always compare: a naive time is UTC here."""
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-
-
 def _keyset(record: IncidentRecord) -> tuple[datetime, datetime, str]:
     """A record's place in newest-first order, as ``ORDER BY`` compares it."""
-    return (_utc(record.occurred_at), _utc(record.created_at), str(record.id))
+    return (as_utc(record.occurred_at), as_utc(record.created_at), str(record.id))
 
 
 def _page_token(last: IncidentRecord) -> str:
@@ -336,8 +340,8 @@ def _cursor_to_keyset(token: str) -> tuple[datetime, datetime, str]:
     cursor = decode_cursor(token)
     try:
         return (
-            _utc(datetime.fromisoformat(str(cursor["occurred_at"]))),
-            _utc(datetime.fromisoformat(str(cursor["created_at"]))),
+            as_utc(datetime.fromisoformat(str(cursor["occurred_at"]))),
+            as_utc(datetime.fromisoformat(str(cursor["created_at"]))),
             str(cursor["id"]),
         )
     except (KeyError, ValueError) as exc:
