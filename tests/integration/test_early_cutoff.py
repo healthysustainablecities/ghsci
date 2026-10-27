@@ -67,6 +67,9 @@ _CONSUMERS = {_DOUBLED, _POINT_MEAN}
 # What the producers multiply their input by: a test that wants an upstream to
 # recompute to OTHER values changes it.
 _SCALE = {"factor": 1.0}
+# Consumers whose kernel raises: a run that must fail after its producers
+# succeeded, leaving their new sets unpublished.
+_FAILING: set[str] = set()
 
 
 class _DoubledParams(BaseModel):
@@ -85,6 +88,7 @@ def _restore_indicator_registry() -> Iterator[None]:
         indicator_registry._kernels.clear()  # noqa: SLF001
         indicator_registry._kernels.update(snapshot)  # noqa: SLF001
         _SCALE["factor"] = 1.0
+        _FAILING.clear()
 
 
 def _register_chain() -> None:
@@ -138,6 +142,8 @@ def _register_chain() -> None:
     def doubled(
         ctx: IndicatorContext, inputs: dict, params: Any
     ) -> Iterable[IndicatorResultRow]:
+        if _DOUBLED in _FAILING:
+            raise RuntimeError("induced consumer failure")
         for feature_id, value in inputs["cells"].items():
             yield IndicatorResultRow(feature_id=feature_id, value=2.0 * value)
 
@@ -205,12 +211,14 @@ class _Project:
         *,
         methodology: str = "legacy_v0",
         params_by_slug: dict[str, dict[str, Any]] | None = None,
+        expect: str = "succeeded",
     ) -> dict[str, dict[str, int]]:
-        """Run the chain once; return each indicator's persisted counters."""
+        """Run the chain once; return each indicator's persisted counters
+        (none for a run expected not to succeed: the recorder asserts success)."""
         self.runs += 1
         recording = _RecordingBackend(self.global_backend)
         final = Orchestrator(
-            global_backend=recording,
+            global_backend=recording if expect == "succeeded" else self.global_backend,
             project_backend=self.backend,
             project_id=self.project_id,
             config_snapshot_id=self.snapshot_id,
@@ -222,7 +230,7 @@ class _Project:
             methodology=methodology,
             params_by_slug=params_by_slug,
         ).run()
-        assert final.status == "succeeded", final
+        assert final.status == expect, final
         return recording.task.counters
 
     def result_set(self, slug: str) -> Any:
@@ -418,6 +426,75 @@ def test_a_consumer_whose_methodology_changed_recomputes(project: _Project) -> N
     assert _reused(project.run(methodology="v1")) == set()
     for slug in _PRODUCERS:
         assert _digest(project.result_set(slug)) == digests[slug]
+
+
+def _published(project: _Project, slug: str) -> Any:
+    rs = project.backend.indicator_result.find_current_succeeded_result_set(
+        indicator_slug=slug, scenario_id=None
+    )
+    assert rs is not None
+    return rs
+
+
+def _leave_newer_unpublished_producers(
+    project: _Project, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    """Publish the chain, then fail a run after both producers recomputed to
+    other values: the newest succeeded producer sets are not the published
+    ones. Back on the first run's code, the producers reuse their published
+    sets. Returns those sets."""
+    project.run()
+    published = {slug: _published(project, slug) for slug in _CHAIN}
+
+    original = _input_fingerprint.indicator_code_version
+    _SCALE["factor"] = 3.0
+    _edit_code(monkeypatch, _PRODUCERS, "rescaled")
+    _FAILING.add(_DOUBLED)
+    project.run(expect="partial_success")
+    for slug in _PRODUCERS:
+        newer = project.result_set(slug)
+        assert newer.id != published[slug].id
+        assert _digest(newer) != _digest(published[slug])
+        assert _published(project, slug).id == published[slug].id
+
+    _SCALE["factor"] = 1.0
+    monkeypatch.setattr(_input_fingerprint, "indicator_code_version", original)
+    _FAILING.clear()
+    return published
+
+
+@pytest.mark.usefixtures("keyed_by")
+def test_a_consumer_is_keyed_on_the_upstream_set_of_its_own_run(
+    project: _Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not on the newest succeeded one. A failed run leaves newer producer
+    sets that were never published; the next run reuses the published ones,
+    so its consumers must match the sets they were published with."""
+    published = _leave_newer_unpublished_producers(project, monkeypatch)
+
+    assert _reused(project.run()) == set(_CHAIN)
+    for slug in _CHAIN:
+        assert _published(project, slug).id == published[slug].id
+
+
+@pytest.mark.usefixtures("keyed_by")
+def test_a_recomputed_consumer_reads_the_upstream_set_of_its_own_run(
+    project: _Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published = _leave_newer_unpublished_producers(project, monkeypatch)
+    expected = {
+        row.feature_id: 2.0 * (row.value_numeric or 0.0)
+        for row in project.backend.indicator_result.list_results(published[_CELLS].id)
+    }
+
+    counters = project.run(params_by_slug={_DOUBLED: {"label": "b"}})
+
+    assert _reused(counters) == set(_CHAIN) - {_DOUBLED}
+    rs = _published(project, _DOUBLED)
+    assert {
+        row.feature_id: row.value_numeric
+        for row in project.backend.indicator_result.list_results(rs.id)
+    } == expected
 
 
 # ---- the data preparation phase and deploys, on the real chain ---------------

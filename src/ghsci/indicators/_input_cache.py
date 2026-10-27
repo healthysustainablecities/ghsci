@@ -14,9 +14,9 @@ Safety model:
   ``indicator_result`` tables — so any read keyed by its full query signature
   (including scenario) is phase-stable.
 - Indicator-result reads are cached ONLY per result_set id: a succeeded set's
-  rows never change. The *lookup* of which set is current
-  (``find_latest_succeeded_result_set``) is never cached — sets are created
-  during the phase.
+  rows never change. The *lookup* of which set an upstream input binds to
+  (``bound_upstream_result_set``) is never cached — sets are created during
+  the phase.
 - Values are stored as immutable containers (tuples; ``MappingProxyType`` for
   dict payloads) so concurrent kernels cannot mutate a shared copy; a kernel
   that tries fails loudly instead of corrupting a sibling's input.

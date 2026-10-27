@@ -33,11 +33,15 @@ Correctness stance — conservative by construction:
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from ghsci._hashing import canonical_digest
 from ghsci.indicators import _input_fingerprint
-from ghsci.indicators._input_resolver import consumed_weight_aliases
+from ghsci.indicators._input_resolver import (
+    bound_upstream_result_set,
+    consumed_weight_aliases,
+)
 from ghsci.indicators._values_digest import upstream_identity
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import (
@@ -47,7 +51,7 @@ from ghsci.indicators.idl import (
     ObservationInput,
 )
 from ghsci.performance import current_task_performance
-from ghsci.storage.ids import ScenarioId
+from ghsci.storage.ids import IndicatorResultSetId, ScenarioId
 
 _log = logging.getLogger("ghsci.indicators.reuse_key")
 
@@ -62,6 +66,7 @@ def compute_reuse_key(
     network_mode: str | None,
     unavailable_upstreams: set[str] | None = None,
     input_cache: Any | None = None,
+    upstream_result_sets: Mapping[str, IndicatorResultSetId] | None = None,
 ) -> str | None:
     """The structural reuse key, or ``None`` when the cheap path cannot
     cover this spec faithfully (caller falls back to full resolution)."""
@@ -77,6 +82,7 @@ def compute_reuse_key(
             network_mode=network_mode,
             unavailable=unavailable_upstreams or set(),
             input_cache=input_cache,
+            upstream_result_sets=upstream_result_sets,
         )
         # A ``None`` from _compute means a required upstream was missing; that
         # origin has already named itself, so only success is counted here.
@@ -127,6 +133,7 @@ def _compute(
     network_mode: str | None,
     unavailable: set[str],
     input_cache: Any | None,
+    upstream_result_sets: Mapping[str, IndicatorResultSetId] | None,
 ) -> str | None:
     # Deliberately not generic: the loaders below are lambdas carrying default
     # arguments to bind the loop variable, and those do not match a
@@ -249,6 +256,7 @@ def _compute(
                 registry=registry,
                 network_mode=network_mode,
                 unavailable=unavailable,
+                upstream_result_sets=upstream_result_sets,
                 cached=cached,
                 feature_digest=feature_digest,
                 relationship_terms=relationship_terms,
@@ -285,6 +293,7 @@ def _indicator_result_terms(
     registry: Any,
     network_mode: str | None,
     unavailable: set[str],
+    upstream_result_sets: Mapping[str, IndicatorResultSetId] | None,
     cached: Any,
     feature_digest: Any,
     relationship_terms: Any,
@@ -297,10 +306,12 @@ def _indicator_result_terms(
             return {"upstream": "unavailable"}
         _count("reuse_key_bail_upstream_unavailable_required")
         return None
-    # Same lookup the resolver performs; NOT cached in the run-scoped cache —
+    # Same binding the resolver performs; NOT cached in the run-scoped cache —
     # result sets are created during the phase and this must see them.
-    upstream_rs = backend.indicator_result.find_latest_succeeded_result_set(
-        indicator_slug=input_obj.dependency_indicator_slug,
+    upstream_rs = bound_upstream_result_set(
+        backend,
+        input_obj.dependency_indicator_slug,
+        upstream_result_sets=upstream_result_sets,
         scenario_id=None,
         network_mode=network_mode,
     )
