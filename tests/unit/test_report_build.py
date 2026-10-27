@@ -16,7 +16,7 @@ from ghsci.analytics.snapshots import open_generation_snapshot
 from ghsci.reports.build import build_context, result_set_ids, to_metric_layer
 from ghsci.reports.context import ReportBasemap
 from ghsci.settings.examples import las_palmas_template
-from ghsci.spatial.geoparquet import geo_metadata_json
+from ghsci.storage.duckdb.geoparquet import write_geoparquet
 from ghsci.storage.duckdb.spatial_session import spatial_session
 
 pytestmark = pytest.mark.unit
@@ -80,15 +80,18 @@ def write_snapshot(root: Path, region_values: dict[str, float]) -> Path:
     )  # duplicate NaN, dropped
     files = {}
     with spatial_session() as con:
-        meta = geo_metadata_json().replace("'", "''")
+        # The layers go through the snapshot's own writer, so the report reads
+        # what a published snapshot holds: Hilbert order, the native type.
         for name, rows in (
             ("region", [(REGION_ID, region.wkt)]),
             ("grid_cell", [(i, g.wkt) for i, g in sorted(cells.items())]),
         ):
             values = ", ".join(f"('{i}', ST_GeomFromText('{w}'))" for i, w in rows)
-            con.execute(
-                f"COPY (SELECT col0 AS id, NULL::VARCHAR AS name, col1 AS geometry FROM (VALUES {values})) "  # noqa: S608
-                f"TO '{directory / (name + '.parquet')}' (FORMAT PARQUET, KV_METADATA {{geo: '{meta}'}})"
+            write_geoparquet(
+                con,
+                select_sql="SELECT col0 AS id, NULL::VARCHAR AS name, "  # noqa: S608
+                f"col1 AS geometry FROM (VALUES {values})",
+                output_path=directory / f"{name}.parquet",
             )
             files[f"{name}.parquet"] = {}
         values = ", ".join(

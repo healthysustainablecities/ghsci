@@ -26,7 +26,6 @@ from uuid import UUID
 import duckdb
 
 from ghsci.performance import task_performance_phase
-from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
@@ -35,6 +34,7 @@ from ghsci.storage.duckdb._shared import (
     json_field,
     validate_feature_ids_exist,
 )
+from ghsci.storage.duckdb.geoparquet import PARQUET_COPY_OPTIONS
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import (
     DuplicateRunError,
@@ -1158,8 +1158,7 @@ class DuckdbIndicatorResultRepository:
             " v.value_numeric FROM serving.indicator_result_current_v v"
             " WHERE v.scenario_id IS NULL"
             " ORDER BY v.indicator_slug, v.network_mode, feature_id"
-            ") TO ? WITH (FORMAT PARQUET, COMPRESSION zstd, "
-            f"ROW_GROUP_SIZE {PARQUET_ROW_GROUP_SIZE})",
+            f") TO ? WITH ({PARQUET_COPY_OPTIONS})",
             [str(output_path)],
         )
 

@@ -459,25 +459,27 @@ class FeatureRepository(Protocol):
         include_indicators: tuple[str, ...] = (),
         indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
-        """Stream a current baseline layer to EPSG:4326 WKB GeoParquet.
+        """Write a current baseline layer as EPSG:4326 GeoParquet.
 
         The analytics-lane counterpart to ``export_layer_flatgeobuf``: same
         database-native contract (no domain rows, no Python geometry), same
         "``output_path`` must not already exist", different destination
         format and a different consumer. FlatGeobuf feeds tippecanoe and is
-        read once; this feeds DuckDB and is read repeatedly, so the file is
-        written ``ORDER BY id`` — which makes a re-export of unchanged data
-        byte-identical, and makes joins against the long-format snapshot
-        tables (also id-sorted) merge-friendly.
+        read once; this feeds DuckDB and is read repeatedly, so both editions
+        write it through the one GeoParquet writer
+        (``ghsci.storage.duckdb.geoparquet``): rows ordered by Hilbert index,
+        then id, which keeps a re-export of unchanged data byte-identical and
+        gives each row group a compact extent.
 
         No overview blocks: they are a tiling concern, and an analytical
         reader wants native resolution. ``network`` raises
         ``ValueError`` — its geometry already lives in an immutable
         GeoParquet artifact, which a snapshot references rather than copies.
 
-        The file carries GeoParquet 1.1.0 ``geo`` metadata naming ``geometry``
-        as the primary WKB column, so DuckDB types it as ``GEOMETRY`` and
-        GeoPandas reads it without help.
+        ``geometry`` carries Parquet's native GEOMETRY type in OGC:CRS84 and
+        the file one ``geo`` key (format 1.0.0) naming it as the primary WKB
+        column, so DuckDB, GDAL and GeoPandas all read it as geometry without
+        help. An empty layer has no ``geo`` key, only the native type.
         """
 
 

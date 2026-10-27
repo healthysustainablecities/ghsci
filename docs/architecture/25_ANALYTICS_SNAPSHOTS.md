@@ -41,7 +41,7 @@ A directory of parquet files and one manifest, under
 `artifacts/<project_id>/snapshots/<data_generation>/`:
 
 ```
-region.parquet             id, name, geometry                (EPSG:4326 WKB)
+region.parquet             id, name, geometry                (GEOMETRY, OGC:CRS84)
 grid_cell.parquet          id, name, population_total, geometry
 sample_point.parquet       id, name, geometry
 observations.parquet       feature_id, attribute_key, value_*, unit, quality_flag
@@ -80,29 +80,60 @@ the reader is manifest-driven anyway.
 
 ## Writing
 
-Both engines write GeoParquet with EPSG:4326 WKB geometry, zstd compression,
-and `ORDER BY id`. The ordering is load-bearing: it makes a re-export of
-unchanged data byte-identical, and it lets the two engines be compared row for
-row rather than after a re-sort.
+Every layer file goes through one writer, `write_geoparquet` in
+`ghsci.storage.duckdb.geoparquet`: a single DuckDB `COPY`, whichever engine
+holds the rows. The DuckDB edition hands it a query on its project connection.
+The Postgres edition streams EPSG:4326 WKB out of a server-side cursor, in
+bounded batches, into an in-memory DuckDB, which holds the layer while it
+orders it. The format itself is named in `ghsci.spatial.geoparquet`:
 
-The `geo` file metadata is written by hand on both sides — through `COPY`'s
-`KV_METADATA` on DuckDB, through the Arrow schema on Postgres. A parquet file
-is only *Geo*Parquet because of that one key, and inheriting a library's format
-defaults across a version bump is not something to do silently.
+- **GeoParquet 2.0's native type beside a 1.x `geo` key.** `geometry` carries
+  Parquet's own GEOMETRY logical type, with its CRS on the column. DuckDB writes
+  it with `GEOPARQUET_VERSION 'BOTH'`, which also writes one `geo` key at format
+  version 1.0.0. `'V2'` would write the same column under a 2.0.0 key, and
+  DuckDB 1.3.2 refuses such a file outright ("Geoparquet version 2.0.0 is not
+  supported"), while it reads the `'BOTH'` file. DuckDB 1.4.4 and later read
+  both. Moving to `'V2'` is one constant once those readers stop mattering.
+- **One `geo` key, DuckDB's own.** It is built from the statistics DuckDB
+  gathers while writing: geometry types and bounding box included. The key used
+  to be written by hand through `KV_METADATA` as well, so every DuckDB file
+  carried two that disagreed (1.1.0 with no types against DuckDB's 1.0.0), and
+  Parquet says nothing about which of two equal keys wins. An empty layer
+  gets no key (there is nothing to describe), only the native type, which is
+  what DuckDB and GDAL read.
+- **OGC:CRS84.** Every export is longitude/latitude in that order, which is what
+  OGC:CRS84 means and what a `geo` key without a `crs` stands for.
+- **zstd at level 3, 100,000-row groups**, for the long tables and
+  `scope.parquet` too. DuckDB fills a row group in whole 2,048-row vectors, so a
+  full group holds 100,352 rows. Level 3 is zstd's own default. Level 15 was
+  measured (below) and bought 2% for seven times the export, spent in the
+  DuckDB edition under the process-wide DuckDB lock that tile and API reads
+  wait on.
+- **Hilbert order.** Rows are ordered by `ST_Hilbert` over the layer's own
+  extent, then by id. Each row group then covers a compact patch of the city,
+  so its bounding-box statistics let a reader skip it; the id breaks ties, so a
+  re-export of unchanged data is still byte-identical and the two engines can
+  be compared row for row. Every reader in the codebase joins or keys by id:
+  the report builder looks cells up by id and takes the region `ORDER BY id`.
 
-Postgres writes through pyarrow rather than pyogrio, because neither pyogrio's
-bundled GDAL nor duckdb-spatial's has a Parquet driver. The long-table exports
-stream through a server-side cursor into `ParquetWriter` a row group at a time,
-so peak memory is the batch rather than the table.
+The long tables carry no geometry and keep their natural keys' order:
+observations by `(attribute_key, feature_id)`, results by
+`(indicator_slug, network_mode, feature_id)`. On Postgres they stream through a
+server-side cursor into `ParquetWriter` a row group at a time, so peak memory is
+the batch rather than the table.
+
+The network artifact is not written by this writer. It is the loader's,
+GeoArrow-encoded, and its row order is part of what it means: sample points are
+numbered in it. A snapshot references it rather than copying it.
 
 ### Parity
 
 Cross-engine parity is **value-level**: identical row sequence, column names
 and types, exact float equality, and geometry equal as WKB bytes for
-4326-stored layers. It is *not* byte-level — the two parquet writers differ in
-page layout, dictionary encoding and statistics, and demanding they agree would
-be demanding one engine reimplement the other's writer. Same-engine byte
-stability is asserted separately, in the contract suite.
+4326-stored layers. It is *not* byte-level: the writer is shared, but one
+edition feeds it a query and the other an Arrow stream, and nothing promises
+the two land in identical pages. Same-engine byte stability is asserted
+separately, in the contract suite.
 
 `tests/integration/test_snapshot_parity.py` pins feature ids explicitly,
 because each backend otherwise mints its own uuid7 and the check would have to
@@ -152,7 +183,9 @@ with snapshot.session() as con:                             # one view per file
 
 Views are registered over `read_parquet` rather than loading the files, so
 DuckDB pushes projections and filters into the scan. Geometry columns arrive
-typed as `GEOMETRY` off the file's own metadata — no cast, no hint.
+typed as `GEOMETRY('OGC:CRS84')` off the column's native type — no cast, no
+hint. Rows within a layer file are in Hilbert order, so a reader that needs an
+order asks for one.
 
 A missing or unreadable manifest raises `SnapshotNotFoundError` rather than
 returning no rows. That is the whole point of publishing the manifest last: an
@@ -175,6 +208,20 @@ grows (~0.022 s at both sizes) while the store's grows with it, so the gap
 widens with scale. Export costs about half a second and eight megabytes per
 generation at metro scale.
 
+Those runs predate the one GeoParquet writer. Its cost was measured on a
+noisier four-core machine (DuckDB 1.5.5, PostgreSQL 16 / PostGIS 3.4), 200k
+cells, against the code before it on the same machine:
+
+| Writer | DuckDB export | DuckDB snapshot | Postgres snapshot |
+|---|---|---|---|
+| Before (`ORDER BY id`, `KV_METADATA`) | 1.1–2.3 s | 8.07 MB | 7.91 MB |
+| Hilbert order, zstd level 3 | 2.1–2.4 s | 8.46 MB | 8.60 MB |
+| Hilbert order, zstd level 15 | 15.5–18.3 s | 8.26 MB | 8.40 MB |
+
+Hilbert order costs size on this synthetic grid (the grid file grows from
+4.90 to 5.29 MB), because id order on a regular grid already lays neighbours
+side by side; what it buys is row groups that a spatial filter can skip.
+
 ### One trap, worth recording
 
 An early version of the bench seeded through `bulk_insert_features` rather than
@@ -193,9 +240,9 @@ planner's ignorance, not the feature.
 
 ## Deliberate non-goals
 
-- **No GeoParquet `covering` bbox column, no Hilbert sort.** A snapshot file
-  spans one city, so intra-file spatial pushdown buys almost nothing, while
-  `ORDER BY id` buys determinism and merge-friendly joins.
+- **No GeoParquet `covering` bbox column.** The native GEOMETRY type already
+  records each row group's bounding box in its statistics, which is what a
+  covering column would add for a reader that skips row groups.
 - **No DuckLake.** Its writer is DuckDB-only — the Postgres edition exports its
   own data, and routing through `postgres_scanner` would pull every row over
   the wire. It is also a network-fetched extension on an exactly-pinned engine,
