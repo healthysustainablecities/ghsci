@@ -39,6 +39,7 @@ from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.storage.sqlite.backend import default_control_db_path
 from ghsci.storage.sqlite.migrations import CONTROL_MIGRATIONS
 from ghsci.uploads import user_uploads_root
+from ghsci.workflow.registry import build_default_registry
 
 _log = logging.getLogger("ghsci.api.maintenance")
 
@@ -617,10 +618,27 @@ def reset_project_data(
     backend.reset_project(project_id)
     if plane is None:
         return
-    now = datetime.now(UTC)
-    for phase_key in ("data_preparation", "indicator_computation"):
+    invalidate_from(
+        plane,
+        str(project_id),
+        "data_preparation",
+        now=datetime.now(UTC),
+        reason="project_reset",
+    )
+
+
+def invalidate_from(
+    plane: Any, project_id: str, phase_key: str, *, now: datetime, reason: str
+) -> None:
+    """Stop serving ``phase_key`` and every phase built on it.
+
+    The phase graph decides what is built on what, as it does when a run
+    publishes; a wipe that stopped at a hard-coded list left the report phase
+    current over PDFs that were gone.
+    """
+    for key in (phase_key, *build_default_registry().descendants(phase_key)):
         plane.phase_output.invalidate_current(
-            str(project_id), "", phase_key, now=now, reason="project_reset"
+            project_id, "", key, now=now, reason=reason
         )
 
 
