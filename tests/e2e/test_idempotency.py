@@ -83,11 +83,12 @@ def test_a_retry_with_the_same_key_returns_the_same_workflow(
     wait_for_workflow(workflow_client, first.json()["workflow_run_id"])
 
 
-def test_the_same_key_with_a_different_request_is_a_conflict(
+def test_the_same_key_with_a_different_request_is_refused(
     workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:
     """Returning the first workflow for a different second request would hide a
-    client bug behind a success."""
+    client bug behind a success. 422, as draft-ietf-httpapi-idempotency-key-header
+    asks: the request is well-formed, and no retry of it can succeed."""
     pid = str(uuid4())
     seed_draft(workflow_client, pid, workflow_config(tmp_path))
 
@@ -96,7 +97,7 @@ def test_the_same_key_with_a_different_request_is_a_conflict(
 
     conflict = _post(workflow_client, pid, key=_KEY_A, recompute_policy="always")
 
-    assert conflict.status_code == 409, conflict.text
+    assert conflict.status_code == 422, conflict.text
     assert conflict.headers["content-type"].startswith("application/problem+json")
     assert conflict.json()["code"] == "idempotency_key_conflict"
     wait_for_workflow(workflow_client, first.json()["workflow_run_id"])

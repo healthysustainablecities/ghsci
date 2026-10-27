@@ -77,7 +77,8 @@ def test_a_method_the_path_does_not_serve_answers_a_405_problem(
 ) -> None:
     response = client.delete("/api/v1/health")
     _problem(response, 405, "method_not_allowed")
-    assert response.headers["allow"] == "GET"
+    # HEAD is answered wherever GET is, so the path takes both.
+    assert response.headers["allow"] == "GET, HEAD"
 
 
 def test_a_path_off_the_api_answers_a_404_problem(client: TestClient) -> None:

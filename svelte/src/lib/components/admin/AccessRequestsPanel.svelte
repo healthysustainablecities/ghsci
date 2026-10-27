@@ -26,7 +26,7 @@
 	};
 
 	let requests = $state<AccessRequest[]>([]);
-	let cursor = $state<string | null>(null);
+	let pageToken = $state<string | null>(null);
 	let filter = $state<'pending' | 'invited' | 'dismissed'>('pending');
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
@@ -40,7 +40,7 @@
 		const ticket = ++generation;
 		const { data, error: err } = await api.GET('/api/v1/admin/access-requests', {
 			params: {
-				query: { status, ...(append && cursor ? { cursor } : {}) }
+				query: { status, ...(append && pageToken ? { page_token: pageToken } : {}) }
 			}
 		});
 		if (ticket !== generation) return; // a newer load already owns the panel
@@ -48,17 +48,17 @@
 			error = problemMessage(err, 'Could not load access requests.');
 			return;
 		}
-		const page = data as { items: AccessRequest[]; next_cursor: string | null };
+		const page = data as { items: AccessRequest[]; next_page_token: string | null };
 		requests = append ? [...requests, ...page.items] : page.items;
-		cursor = page.next_cursor;
+		pageToken = page.next_page_token;
 	}
 
 	$effect(() => {
 		// Reading `filter` is what registers the dependency, so the panel reloads
 		// when the tab changes. A filter switch starts a new page run, so the
-		// cursor from the previous filter must not carry over.
+		// page token from the previous filter must not carry over.
 		const active = filter;
-		cursor = null;
+		pageToken = null;
 		void load(false, active);
 	});
 
@@ -192,7 +192,7 @@
 		</ul>
 	{/if}
 
-	{#if cursor}
+	{#if pageToken}
 		<Button variant="outline" size="sm" onclick={() => load(true)}>Load more</Button>
 	{/if}
 </section>

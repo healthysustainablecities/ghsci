@@ -13,6 +13,7 @@ from starlette.responses import FileResponse
 
 from ghsci.api.dependencies import get_db_gate
 from ghsci.api.errors import PipelineRunningError
+from ghsci.api.etag import not_modified
 from ghsci.api.openapi import content
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.launch.run_launcher import resolve_paths
@@ -37,6 +38,7 @@ _CACHE_CONTROL = "private, max-age=31536000, immutable"
             binary=True,
             description="The byte range a Range header asked for",
         ),
+        304: {"description": "Unchanged since the client's ETag"},
     },
 )
 async def download_report(
@@ -79,8 +81,10 @@ async def download_report(
     path = path.resolve()
     if not path.is_relative_to(reports.resolve()) or not path.is_file():
         raise missing
-    return FileResponse(
+    response = FileResponse(
         path,
+        # Stat now, so the ETag exists before If-None-Match is read.
+        stat_result=path.stat(),
         media_type="application/pdf",
         filename=f"{_safe(name) or 'ghsci'} - spatial report - {language}.pdf",
         content_disposition_type="inline" if view else "attachment",
@@ -91,6 +95,7 @@ async def download_report(
             "Content-Encoding": "identity",
         },
     )
+    return not_modified(request, response.headers) or response
 
 
 def _safe(name: str) -> str:

@@ -61,6 +61,8 @@ from ghsci.api.errors import (
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.middleware import (
     BodySizeLimitMiddleware,
+    HeadMiddleware,
+    RateLimitHeadersMiddleware,
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
@@ -219,9 +221,8 @@ _EXPOSE_HEADERS = [
     "Last-Modified",
     "Location",
     "Link",
-    "RateLimit-Limit",
-    "RateLimit-Remaining",
-    "RateLimit-Reset",
+    "RateLimit",
+    "RateLimit-Policy",
     "Deprecation",
     "Sunset",
     "Retry-After",
@@ -377,14 +378,19 @@ def create_app(
     #   RequestContextMiddleware  (request_id/traceparent — added LAST, further
     #                              down, so even the guards' own rejections
     #                              carry the ids and log with context)
+    #   HeadMiddleware            (HEAD runs as GET without the content; outside
+    #                              GZip, so HEAD's headers are the GET's)
     #   LocalCallersOnlyMiddleware (auth disabled, no opt-in: this machine only)
     #   OriginGuardMiddleware     (every mode; added after the auth block)
     #   GZipMiddleware            (compresses large JSON/MVT responses)
     #   CORSMiddleware            (preflight + CORS headers)
     #   BodySizeLimitMiddleware   (rejects oversized bodies before handlers)
     #   SecurityHeadersMiddleware (adds HSTS, CSP, etc.)
+    #   RateLimitHeadersMiddleware (RateLimit fields for the quotas a route
+    #                              reported; innermost, on the scope it wrote)
     #   router
     cors_settings = cors if cors is not None else _DEFAULT_CORS
+    app.add_middleware(RateLimitHeadersMiddleware)
     app.add_middleware(SecurityHeadersMiddleware, docs_enabled=enable_docs)
     app.add_middleware(
         BodySizeLimitMiddleware,
@@ -397,7 +403,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=cors_settings.allow_origins,
         allow_credentials=cors_settings.allow_credentials,
-        allow_methods=["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=_ALLOW_HEADERS,
         expose_headers=_EXPOSE_HEADERS,
         max_age=cors_settings.max_age_s,
@@ -545,6 +551,9 @@ def create_app(
             )
         else:
             app.add_middleware(LocalCallersOnlyMiddleware)
+
+    # Outside the origin guard and GZip, inside the request context.
+    app.add_middleware(HeadMiddleware)
 
     # Added last ⇒ true outermost (see the stack comment above): a BodySize 413
     # or a guard's 403 must carry X-Request-ID/traceparent like every other

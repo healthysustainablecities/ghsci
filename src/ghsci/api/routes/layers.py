@@ -27,6 +27,7 @@ from starlette.responses import FileResponse
 
 from ghsci.api.analysis_state import AnalysisStateService, AnalysisStatus
 from ghsci.api.attribution import published_credits
+from ghsci.api.bbox import BBoxDep
 from ghsci.api.dependencies import get_db_gate
 from ghsci.api.errors import (
     GridPyramidUnavailableError,
@@ -35,7 +36,7 @@ from ghsci.api.errors import (
     SupersededGenerationError,
     TileUnavailableError,
 )
-from ghsci.api.etag import etagged_json
+from ghsci.api.etag import etagged_json, not_modified
 from ghsci.api.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM
 from ghsci.api.layers_service import (
     DEFAULT_FEATURE_CAP,
@@ -372,10 +373,23 @@ async def get_layer_geojson(
     project_id: UUID,
     type_slug: str,
     request: Request,
+    bbox: BBoxDep,
     scenario_id: Annotated[UUID | None, Query()] = None,
-    limit: int | None = Query(default=None, ge=1),
+    limit: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=DEFAULT_FEATURE_CAP,
+            description="The most features drawn; past it the collection says "
+            "`truncated`.",
+        ),
+    ] = DEFAULT_FEATURE_CAP,
     version: Annotated[str | None, Query(alias="v", max_length=128)] = None,
 ) -> Response:
+    """One layer's current features, for drawing: at most ``limit``, and only
+    those that intersect ``bbox`` when one is given. A feed, not a paged list:
+    past ``limit`` it says ``truncated``, and a smaller box or the ``/export``
+    download is the way to the rest."""
     if type_slug not in LAYER_REGISTRY:
         raise NotFoundError(
             f"unknown layer {type_slug!r}",
@@ -391,7 +405,6 @@ async def get_layer_geojson(
         )
     if requested is not None and scenario_id is None:
         await _require_current_generation(request, project_id, requested)
-    cap = int(limit) if limit is not None else DEFAULT_FEATURE_CAP
     # A choropleth layer (e.g. grid_cell coloured by population_total) carries its
     # observation value as a per-feature property so the frontend can build a
     # data-driven ramp + matching legend; flat-fill layers request none.
@@ -403,12 +416,13 @@ async def get_layer_geojson(
         return project_backend.feature.list_current_features_geojson(
             feature_type_slug=type_slug,
             scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
-            limit=cap + 1,
+            bbox=bbox,
+            limit=limit + 1,
             include_observations=[choropleth_attr] if choropleth_attr else None,
         )
 
     rows = await get_db_gate(request).run(_read, label="layers:geojson")
-    payload = feature_collection(rows, cap=cap).model_dump(mode="json")
+    payload = feature_collection(rows, cap=limit).model_dump(mode="json")
     return etagged_json(
         payload,
         request,
@@ -528,6 +542,7 @@ def _tile_response(
             binary=True,
             description="The byte range a Range header asked for",
         ),
+        304: {"description": "Unchanged since the client's ETag"},
     },
 )
 async def get_layer_pmtiles(
@@ -576,8 +591,10 @@ async def get_layer_pmtiles(
             f"tile archive unavailable for layer {type_slug!r}",
             context={"type_slug": type_slug, "project_id": str(project_id)},
         )
-    return FileResponse(
+    response = FileResponse(
         archive,
+        # Stat now, so the ETag exists before If-None-Match is read.
+        stat_result=archive.stat(),
         media_type="application/vnd.pmtiles",
         headers={
             "Cache-Control": _VERSIONED_TILE_CACHE_CONTROL,
@@ -586,6 +603,7 @@ async def get_layer_pmtiles(
             "Content-Encoding": "identity",
         },
     )
+    return not_modified(request, response.headers) or response
 
 
 async def _require_current_generation(

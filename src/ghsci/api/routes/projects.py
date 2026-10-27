@@ -14,11 +14,11 @@ existing run rather than starting a new one.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci.api.auth_dependencies import request_identity
@@ -42,9 +42,13 @@ from ghsci.api.maintenance_service import (
 )
 from ghsci.api.openapi import content
 from ghsci.api.pagination import (
+    DEFAULT_PAGE_SIZE,
     PageEnvelope,
+    PageSize,
+    PageToken,
     decode_cursor,
     encode_cursor,
+    link_next,
 )
 from ghsci.api.project_db import assert_not_busy
 from ghsci.api.routes.project_deletions import (
@@ -420,6 +424,7 @@ class SnapshotSummary(BaseModel):
 
     @classmethod
     def from_snapshot(cls, snapshot: ConfigSnapshot) -> SnapshotSummary:
+        created_at = snapshot.created_at
         return cls(
             id=snapshot.id,
             project_id=snapshot.project_id,
@@ -428,7 +433,13 @@ class SnapshotSummary(BaseModel):
             source=snapshot.source,
             code_version=snapshot.code_version,
             created_by=snapshot.created_by,
-            created_at=snapshot.created_at,
+            # DuckDB hands back a naive timestamp, which serializes without an
+            # offset and is no RFC 3339 date-time; it is UTC.
+            created_at=(
+                created_at
+                if created_at.tzinfo is not None
+                else created_at.replace(tzinfo=UTC)
+            ),
         )
 
 
@@ -437,10 +448,12 @@ class SnapshotSummary(BaseModel):
 )
 async def list_snapshots(
     project_id: UUID,
+    request: Request,
+    response: Response,
     repo: ProjectConfigRepoDep,
     gate: DbGateDep,
-    limit: int = Query(default=50, ge=1, le=200),
-    page_token: str | None = Query(default=None),
+    limit: PageSize = DEFAULT_PAGE_SIZE,
+    page_token: PageToken = None,
 ) -> PageEnvelope[SnapshotSummary]:
     snapshots = await gate.run(
         lambda: repo.list_snapshots(ProjectId(project_id)), label="projects:snapshots"
@@ -468,6 +481,7 @@ async def list_snapshots(
     if len(snapshots) > start + limit:
         next_token = encode_cursor({"after_id": str(page[-1].id)})
 
+    link_next(request, response, next_token)
     return PageEnvelope[SnapshotSummary](
         items=[SnapshotSummary.from_snapshot(s) for s in page],
         next_page_token=next_token,

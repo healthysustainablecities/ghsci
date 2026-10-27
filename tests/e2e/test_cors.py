@@ -104,3 +104,33 @@ def test_actual_request_exposes_etag_and_request_id(
     exposed = response.headers["access-control-expose-headers"].lower()
     for header in ("etag", "x-request-id", "idempotent-replayed"):
         assert header in exposed
+
+
+@pytest.mark.e2e
+def test_preflight_allows_patch(cross_origin_client: TestClient) -> None:
+    """Preferences, users and access requests are edited with PATCH; a
+    split-origin console was refused all three at the preflight."""
+    response = cross_origin_client.options(
+        "/api/v1/auth/me/preferences",
+        headers={
+            "Origin": "https://example.com",
+            "Access-Control-Request-Method": "PATCH",
+        },
+    )
+    assert response.status_code == 200
+    allowed = [
+        m.strip() for m in response.headers["access-control-allow-methods"].split(",")
+    ]
+    assert "PATCH" in allowed
+
+
+@pytest.mark.e2e
+def test_actual_request_exposes_the_paging_and_rate_limit_fields(
+    cross_origin_client: TestClient,
+) -> None:
+    response = cross_origin_client.get(
+        "/api/v1/catalog/enums", headers={"Origin": "https://example.com"}
+    )
+    exposed = response.headers["access-control-expose-headers"].lower()
+    for header in ("link", "ratelimit", "ratelimit-policy", "retry-after"):
+        assert header in [h.strip() for h in exposed.split(",")]

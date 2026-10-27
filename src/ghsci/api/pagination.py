@@ -1,5 +1,12 @@
 """Cursor-based pagination per ``docs/architecture/17_API_DESIGN.md``.
 
+One dialect for every paged list: the request takes ``limit`` (capped) and
+``page_token``; the response carries ``next_page_token`` and, when there is a
+next page, an RFC 8288 ``Link: <…>; rel="next"`` naming it. The contract
+documents each paged operation's ``Link`` header and its OpenAPI ``next`` link
+from its ``page_token`` parameter (``ghsci.api.openapi``), so a list cannot be
+paged one way and documented another.
+
 Tokens are opaque to clients but are deterministic: a base64url-encoded
 JSON dict prefixed with a version byte (``v1.``). The version byte
 exists so we can rotate the encoding scheme later without silently
@@ -17,13 +24,32 @@ from __future__ import annotations
 import base64
 import binascii
 import json
-from typing import Any
+from typing import Annotated, Any
 
+from fastapi import Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci._hashing import canonical_blob
 
 CURSOR_VERSION = "v1"
+
+#: The largest page a list of records answers, and the page it answers when the
+#: request names none. A list whose entries are numbers rather than records
+#: sets its own (the indicator values).
+MAX_PAGE_SIZE = 200
+DEFAULT_PAGE_SIZE = 50
+
+PageToken = Annotated[
+    str | None,
+    Query(
+        description="The `next_page_token` of the previous page. Leave it out "
+        "for the first page."
+    ),
+]
+PageSize = Annotated[
+    int,
+    Query(ge=1, le=MAX_PAGE_SIZE, description="The most entries this page holds."),
+]
 
 
 class InvalidCursorError(ValueError):
@@ -59,6 +85,30 @@ def decode_cursor(token: str) -> dict[str, Any]:
     if not isinstance(decoded, dict):
         raise InvalidCursorError("cursor payload must be a JSON object")
     return decoded
+
+
+#: Query parameters a next link never repeats: the token it replaces, and the
+#: administration lists' old name for it.
+_TOKEN_PARAMETERS = ["page_token", "cursor"]
+
+
+def link_next(
+    request: Request, response: Response, next_page_token: str | None
+) -> None:
+    """Name the next page in ``Link`` (RFC 8288), when there is one.
+
+    The target is this request's own path and query with ``page_token``
+    replaced, so the limit and the filters carry over. A path-absolute
+    reference rather than an absolute URL: the scheme and host a proxy
+    presents are not the ones this process sees, and a relative target
+    resolves against whatever the client asked.
+    """
+    if next_page_token is None:
+        return
+    target = request.url.remove_query_params(_TOKEN_PARAMETERS).include_query_params(
+        page_token=next_page_token
+    )
+    response.headers["Link"] = f'<{target.path}?{target.query}>; rel="next"'
 
 
 class PageEnvelope[T](BaseModel):

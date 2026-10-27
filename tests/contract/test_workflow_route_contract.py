@@ -197,7 +197,9 @@ def test_the_same_key_with_a_different_body_is_a_conflict(
 
     response = client.post(url, json={"recompute_policy": "always"}, headers=headers)
 
-    assert response.status_code == 409
+    # 422, not 409: the draft keeps 409 for a request still in flight.
+    assert response.status_code == 422
+    assert response.json()["code"] == "idempotency_key_conflict"
 
 
 def test_a_stale_prerequisite_is_an_rfc_9457_problem(

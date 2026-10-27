@@ -18,6 +18,7 @@ from ghsci.api.auth_dependencies import AdminDep, require_recent_admin
 from ghsci.api.dependencies import require_shared_maintenance_lease
 from ghsci.api.errors import IdempotencyKeyConflictError, ProblemError
 from ghsci.api.idempotency import require_idempotency_key
+from ghsci.api.openapi import problem_responses
 from ghsci.api.routes.admin._shared import (
     no_store,
     runtime_for,
@@ -85,6 +86,8 @@ class TransferOut(BaseModel):
         Depends(require_recent_admin),
         Depends(require_shared_maintenance_lease),
     ],
+    # 422: the Idempotency-Key was used before for a different transfer.
+    responses=problem_responses(404, 409, 422),
 )
 def transfer_project(
     project_id: uuid.UUID,

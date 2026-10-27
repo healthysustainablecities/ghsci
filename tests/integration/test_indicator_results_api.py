@@ -38,6 +38,9 @@ from ghsci.storage.interfaces.indicator_catalog import (
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.indicator_results import SLUG as _SLUG
+from tests._support.indicator_results import seed_grid_result_set
+from tests._support.paging import walk_pages
 
 _NOW = datetime.now(UTC)
 # WKB POLYGON((0 0,1 0,1 1,0 1,0 0)).
@@ -49,7 +52,6 @@ _BOX_WKB = (
     "0000000000000000000000000000F03F"
     "00000000000000000000000000000000"
 )
-_SLUG = "population_per_sqkm"
 
 
 @pytest.fixture
@@ -73,101 +75,7 @@ def _seed_result_set(backend: Any, pid: ProjectId) -> tuple[Any, list[Any]]:
     """Register the project, seed 3 grid cells, and a succeeded result_set with
     values [10, 20, None] over them. Returns (result_set_id, [feature_ids])."""
     backend.project_config.save_intent(pid, _config())
-    pb = backend.open_project_backend(pid)
-    # DuckDB enforces result_set.indicator_slug → indicator definition FK.
-    pb.indicator_catalog.sync(
-        CatalogManifest(
-            definitions=[
-                IndicatorDefinitionRow(
-                    slug=_SLUG,
-                    name="Population per sqkm",
-                    version="v1",
-                    status="active",
-                    computation_kind="direct",
-                    implementation_ref="tests:fake",
-                    result_grain="grid_cell",
-                    value_type="numeric",
-                    synced_at=_NOW,
-                )
-            ],
-            inputs=[],
-            dependencies=[],
-            manifest_hash="results_api_contract",
-        )
-    )
-    grid_ft = pb.feature_type.upsert_feature_type(
-        type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
-    )
-    src = pb.source_catalog.register_or_get_source(
-        slot_name="population",
-        provider="synthetic",
-        storage_type="vector",
-        integration_role="population",
-        loader="region",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "T",
-            "attribution": "T",
-            "license": "CC0-1.0",
-            "citations": ["T"],
-        },
-    )
-    run = pb.ingestion_run.start_ingestion_run(
-        source_id=src.id,
-        orchestrator="test",
-        phase_run_id=RunId(uuid4()),
-        transformation_step="derive",
-        code_version="v1",
-        idempotency_key=f"res_api_{uuid4()}",
-        source_content_sha256=None,
-        parameters_json={},
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-    )
-    feats = pb.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=grid_ft.id,
-                type_slug="grid_cell",
-                source_id=src.id,
-                ingestion_run_id=run.id,
-                geometry_wkb_hex=_BOX_WKB,
-                source_record_ref=f"cell_{i}",
-                valid_from=_NOW,
-            )
-            for i in range(3)
-        ]
-    )
-    fids = [f.id for f in feats]
-    rs = pb.indicator_result.open_result_set(
-        indicator_slug=_SLUG,
-        task_run_id=TaskId(uuid4()),
-        scenario_id=None,
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        parameters_hash="h",
-        parameters_json={},
-        input_fingerprint="fp",
-        code_version="v1",
-    )
-    values: list[float | None] = [10.0, 20.0, None]
-    pb.indicator_result.write_indicator_results(
-        rs.id,
-        [
-            IndicatorResultRow(
-                result_set_id=rs.id,
-                feature_id=fid,
-                value_type="numeric",
-                value_numeric=v,
-                quality_flag="ok" if v is not None else "null",
-                computed_at=_NOW,
-            )
-            for fid, v in zip(fids, values, strict=True)
-        ],
-    )
-    pb.indicator_result.complete_result_set(
-        rs.id, status="succeeded", completed_at=_NOW
-    )
-    return rs.id, fids
+    return seed_grid_result_set(backend.open_project_backend(pid), [10.0, 20.0, None])
 
 
 def _seed_scoped_sample_point_result_set(
@@ -366,6 +274,47 @@ def test_values_returns_numeric_map_and_etag(backend: Any) -> None:
         headers={"If-None-Match": etag},
     )
     assert cached.status_code == 304
+
+
+@pytest.mark.integration
+def test_values_page_in_feature_order(backend: Any) -> None:
+    """The one long-format read pages like every other list: ``limit``,
+    ``page_token`` and a ``Link`` to the next page, in feature-id order, with
+    the request's filter carried to every page."""
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, fids = _seed_result_set(backend, pid)
+    client = TestClient(app)
+    url = f"/api/v1/projects/{pid}/indicator-results/{rsid}/values"
+
+    pages = walk_pages(
+        client, url, {"limit": 2, "include_nulls": "true"}, items="values"
+    )
+
+    assert [len(page) for page in pages] == [2, 1]
+    walked = [fid for page in pages for fid in page]
+    assert walked == sorted(str(fid) for fid in fids)
+    first = client.get(url, params={"limit": 2, "include_nulls": "true"}).json()
+    assert first["count"] == 2
+
+
+@pytest.mark.integration
+def test_values_one_page_by_default(backend: Any) -> None:
+    """The default page is the ceiling, so a result set that fitted the old
+    unpaged answer still arrives whole, with no next page."""
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, _ = _seed_result_set(backend, pid)
+    client = TestClient(app)
+    url = f"/api/v1/projects/{pid}/indicator-results/{rsid}/values"
+
+    response = client.get(url)
+
+    assert response.json()["next_page_token"] is None
+    assert "link" not in response.headers
+    assert client.get(url, params={"limit": 50_001}).status_code == 400
+    summary = client.get(url, params={"format": "summary", "limit": 1})
+    assert summary.status_code == 422
 
 
 @pytest.mark.integration

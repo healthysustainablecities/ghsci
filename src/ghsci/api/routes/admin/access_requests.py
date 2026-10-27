@@ -6,17 +6,18 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep
 from ghsci.api.auth_errors import AuthUnavailableProblem
 from ghsci.api.errors import ProblemError
-from ghsci.api.openapi import problem_responses
+from ghsci.api.openapi import problem_responses, rate_limited
+from ghsci.api.pagination import DEFAULT_PAGE_SIZE, PageSize, PageToken, link_next
 from ghsci.api.routes.admin._shared import (
-    DEFAULT_ADMIN_PAGE,
-    MAX_ADMIN_PAGE,
+    LEGACY_NEXT_CURSOR,
     AccountDeletionInProgressProblem,
     DomainNotAllowedProblem,
+    LegacyCursor,
     PendingInviteProblem,
     charge_invite_mint,
     decode_cursor,
@@ -74,8 +75,9 @@ class AccessRequestPage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[AccessRequestOut]
-    #: Opaque continuation. Absent when this is the last page.
-    next_cursor: str | None = None
+    #: Opaque continuation. Null on the last page.
+    next_page_token: str | None = None
+    next_cursor: str | None = Field(default=None, deprecated=LEGACY_NEXT_CURSOR)
 
 
 class AccessRequestPatch(BaseModel):
@@ -122,14 +124,15 @@ def list_access_requests(
     status_filter: Annotated[
         Literal["pending", "invited", "dismissed"] | None, Query(alias="status")
     ] = None,
-    cursor: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=MAX_ADMIN_PAGE)] = DEFAULT_ADMIN_PAGE,
+    page_token: PageToken = None,
+    limit: PageSize = DEFAULT_PAGE_SIZE,
+    cursor: LegacyCursor = None,
 ) -> AccessRequestPage:
     """The queue, oldest first. Keyset-paged on ``(created_at, id)`` — an
     offset cursor would skip or repeat rows as the queue is worked through."""
 
     runtime = runtime_for(request)
-    after = decode_cursor(cursor)
+    after = decode_cursor(page_token or cursor)
     with runtime.store.repository() as repo:
         # One extra row answers "is there a next page" without a second query.
         rows = repo.list_access_requests(
@@ -137,14 +140,13 @@ def list_access_requests(
         )
     has_more = len(rows) > limit
     rows = rows[:limit]
+    token = (
+        encode_cursor(rows[-1].created_at, rows[-1].id) if has_more and rows else None
+    )
     no_store(response)
+    link_next(request, response, token)
     return AccessRequestPage(
-        items=[_out(row) for row in rows],
-        next_cursor=(
-            encode_cursor(rows[-1].created_at, rows[-1].id)
-            if has_more and rows
-            else None
-        ),
+        items=[_out(row) for row in rows], next_page_token=token, next_cursor=token
     )
 
 
@@ -152,7 +154,7 @@ def list_access_requests(
     "/access-requests/{request_id}/invite",
     status_code=201,
     response_model=AccessRequestInvited,
-    responses=problem_responses(404, 409, 429),
+    responses={**problem_responses(404, 409), **rate_limited(201)},
 )
 def convert_access_request(
     request_id: str, request: Request, response: Response, admin: RecentAdminDep
@@ -183,7 +185,7 @@ def convert_access_request(
             # The second minting route, so it takes the same charge. Inside the
             # transaction rather than before it because the address is not
             # known until the row is read.
-            charge_invite_mint(runtime, pending.email_normalized)
+            charge_invite_mint(runtime, request, pending.email_normalized)
             invite = repo.create_invite(
                 invite_id=AuthInviteId(new_row_id()),
                 email_normalized=pending.email_normalized,

@@ -4,21 +4,21 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta
-from typing import Annotated
 
-from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, EmailStr
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep
 from ghsci.api.auth_errors import AuthUnavailableProblem
-from ghsci.api.openapi import problem_responses
+from ghsci.api.openapi import problem_responses, rate_limited
+from ghsci.api.pagination import DEFAULT_PAGE_SIZE, PageSize, PageToken, link_next
 from ghsci.api.routes.admin._shared import (
-    DEFAULT_ADMIN_PAGE,
-    MAX_ADMIN_PAGE,
+    LEGACY_NEXT_CURSOR,
     AccountDeletionInProgressProblem,
     DomainNotAllowedProblem,
     InviteNotFoundProblem,
     InviteNotLiveProblem,
+    LegacyCursor,
     PendingInviteProblem,
     charge_invite_mint,
     decode_cursor,
@@ -87,8 +87,9 @@ class InvitePage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[InviteOut]
-    #: Opaque continuation. Absent when this is the last page.
-    next_cursor: str | None = None
+    #: Opaque continuation. Null on the last page.
+    next_page_token: str | None = None
+    next_cursor: str | None = Field(default=None, deprecated=LEGACY_NEXT_CURSOR)
 
 
 class InviteIssued(BaseModel):
@@ -127,7 +128,7 @@ def _out(invite: AuthInvite) -> InviteOut:
     "/invites",
     status_code=201,
     response_model=InviteIssued,
-    responses=problem_responses(409, 429),
+    responses={**problem_responses(409), **rate_limited(201)},
 )
 def create_invite(
     body: InviteCreate, request: Request, response: Response, admin: RecentAdminDep
@@ -138,7 +139,7 @@ def create_invite(
     email = normalize_email(body.email)
     if not domain_is_allowed(runtime, email):
         raise DomainNotAllowedProblem()
-    charge_invite_mint(runtime, email)
+    charge_invite_mint(runtime, request, email)
     raw = new_token()
     try:
         with runtime.store.repository() as repo:
@@ -196,8 +197,9 @@ def list_invites(
     request: Request,
     response: Response,
     admin: AdminDep,
-    cursor: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=MAX_ADMIN_PAGE)] = DEFAULT_ADMIN_PAGE,
+    page_token: PageToken = None,
+    limit: PageSize = DEFAULT_PAGE_SIZE,
+    cursor: LegacyCursor = None,
 ) -> InvitePage:
     """Newest first, keyset-paged on ``(created_at, id)``.
 
@@ -207,27 +209,30 @@ def list_invites(
     """
 
     runtime = runtime_for(request)
-    after = decode_cursor(cursor)
+    after = decode_cursor(page_token or cursor)
     with runtime.store.repository() as repo:
         # One extra row answers "is there a next page" without a second query.
         invites = repo.list_invites(after=after, limit=limit + 1)
     has_more = len(invites) > limit
     invites = invites[:limit]
+    token = (
+        encode_cursor(invites[-1].created_at, str(invites[-1].id))
+        if has_more and invites
+        else None
+    )
     no_store(response)
+    link_next(request, response, token)
     return InvitePage(
         items=[_out(invite) for invite in invites],
-        next_cursor=(
-            encode_cursor(invites[-1].created_at, str(invites[-1].id))
-            if has_more and invites
-            else None
-        ),
+        next_page_token=token,
+        next_cursor=token,
     )
 
 
 @router.post(
     "/invites/{invite_id}/resend",
     response_model=InviteIssued,
-    responses=problem_responses(404, 409, 429),
+    responses={**problem_responses(404, 409), **rate_limited()},
 )
 def resend_invite(
     invite_id: uuid.UUID, request: Request, response: Response, admin: RecentAdminDep
@@ -267,7 +272,7 @@ def resend_invite(
 
     expires_at = _extended_expiry(current, now, runtime.settings)
     # Before the mutation, so a later 409 still costs a token.
-    charge_invite_mint(runtime, current.email_normalized)
+    charge_invite_mint(runtime, request, current.email_normalized)
     raw = new_token()
     try:
         with runtime.store.repository() as repo:

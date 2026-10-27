@@ -277,10 +277,13 @@ async def require_workflow_run_owner(workflow_run_id: str, request: Request) -> 
 
 
 @answers(404, 503)
-async def require_run_owner(run_id: str, request: Request) -> None:
+async def require_run_owner(run_id: UUID, request: Request) -> None:
     """Ownership gate for ``/runs/{run_id}/…`` (§5.1). A run id is a workflow run
     id, or the id of one of its phases: the failure view asks for the diagnostics
-    of the phase that failed (``last_failed_phase_run_id``)."""
+    of the phase that failed (``last_failed_phase_run_id``).
+
+    Typed as the routes type it, so a malformed id is the 400 they answer: as a
+    ``str`` it reached the control plane's UUID parse, a 500."""
 
     if _no_identity(request):
         return
@@ -288,9 +291,9 @@ async def require_run_owner(run_id: str, request: Request) -> None:
 
     def _check() -> None:
         control = request.app.state.control_plane
-        row = control.workflow.get_workflow(run_id)
+        row = control.workflow.get_workflow(str(run_id))
         if row is None:
-            phase = control.workflow.get_phase(run_id)
+            phase = control.workflow.get_phase(str(run_id))
             if phase is not None:
                 row = control.workflow.get_workflow(phase.workflow_run_id)
         _enforce_owner_of_project_id(
