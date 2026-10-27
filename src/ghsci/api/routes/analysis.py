@@ -15,7 +15,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request, status
 
 from ghsci.api.analysis_state import AnalysisState, AnalysisStateService
-from ghsci.api.dependencies import BackendDep, DbGateDep
+from ghsci.api.dependencies import BackendDep, DbGateDep, get_control_plane
 from ghsci.storage.ids import ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["analysis"])
@@ -40,13 +40,10 @@ async def get_analysis_state(
 def _analysis_state_service(
     request: Request, backend: BackendDep
 ) -> AnalysisStateService:
-    plane = getattr(request.app.state, "control_plane", None)
-    registry = getattr(request.app.state, "phase_registry", None)
-    return AnalysisStateService(
+    return AnalysisStateService.over(
         backend,
-        workflow_outputs=plane.phase_output if plane is not None else None,
-        workflow_repository=plane.workflow if plane is not None else None,
-        phase_registry=registry,
+        get_control_plane(request),
+        getattr(request.app.state, "phase_registry", None),
     )
 
 

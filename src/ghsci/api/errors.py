@@ -23,6 +23,7 @@ from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
 )
+from ghsci.api.problem_types import problem_type
 from ghsci.api.vocabulary import request_locale, translate
 from ghsci.i18n import BASE_LOCALE
 from ghsci.settings.serialization import YamlParseError
@@ -37,7 +38,6 @@ from ghsci.storage.interfaces.project_config import (
     UnknownSnapshotError,
 )
 
-_PROBLEM_TYPE_BASE = "https://docs.ghsci.org/errors/"
 _log = logging.getLogger("ghsci.api")
 
 
@@ -62,6 +62,10 @@ class ProblemError(Exception):
     problem_detail_variant: ClassVar[str | None] = None
     """Names this detail when several share one ``problem_code``, so each has
     its own translation key (:meth:`detail_key`)."""
+    retry_after_s: int | None = None
+    """Seconds to advertise in ``Retry-After`` (a transient 503 or a 429);
+    ``None`` sends no such header. Declarative so a transient error states its
+    back-off on the class instead of overriding :meth:`problem_headers`."""
 
     @classmethod
     def detail_key(cls) -> str:
@@ -74,10 +78,13 @@ class ProblemError(Exception):
         return None
 
     def problem_headers(self) -> dict[str, str] | None:
-        """Per-instance response headers (e.g. ``Retry-After`` on a 503). Default
-        none. Declaring a header on the class alone is not enough — the handler
-        forwards whatever this returns."""
-        return None
+        """Per-instance response headers. Default: ``Retry-After`` when
+        :attr:`retry_after_s` is set, otherwise none. Override for anything
+        else (``WWW-Authenticate``) — the handler forwards whatever this
+        returns."""
+        if self.retry_after_s is None:
+            return None
+        return {"Retry-After": str(self.retry_after_s)}
 
 
 class RegionResolutionError(ProblemError):
@@ -102,9 +109,7 @@ class GeocoderUnavailableError(ProblemError):
     http_status = 503
     problem_code = "geocoder_unavailable"
     problem_title = "Place search is temporarily unavailable"
-
-    def problem_headers(self) -> dict[str, str] | None:
-        return {"Retry-After": "2"}
+    retry_after_s = 2
 
 
 class TileUnavailableError(ProblemError):
@@ -117,9 +122,7 @@ class TileUnavailableError(ProblemError):
     http_status = 503
     problem_code = "tile_read_timeout"
     problem_title = "This part of the map is taking too long"
-
-    def problem_headers(self) -> dict[str, str] | None:
-        return {"Retry-After": "2"}
+    retry_after_s = 2
 
 
 class IndicatorTileRequestError(ProblemError):
@@ -481,6 +484,7 @@ class MirrorReconciliationError(ProblemError):
     http_status = 503
     problem_code = "mirror_reconciliation_failed"
     problem_title = "Project created, mirror not yet consistent"
+    retry_after_s = 2
 
     def __init__(self, project_id: str) -> None:
         self.project_id = project_id
@@ -488,9 +492,6 @@ class MirrorReconciliationError(ProblemError):
             f"project {project_id} was created but its control-plane mirror is "
             "not yet consistent; retry the same request"
         )
-
-    def problem_headers(self) -> dict[str, str] | None:
-        return {"Retry-After": "2"}
 
     def problem_context(self) -> dict[str, Any] | None:
         return {"project_id": self.project_id}
@@ -522,9 +523,7 @@ class GtfsCatalogueUnavailable(ProblemError):
     problem_code = "gtfs_catalogue_unavailable"
     problem_title = "The timetable catalogue cannot be reached"
     problem_detail = "Try again in a few minutes."
-
-    def problem_headers(self) -> dict[str, str] | None:
-        return {"Retry-After": "60"}
+    retry_after_s = 60
 
 
 class GtfsFeedUnreadable(ProblemError):
@@ -594,9 +593,7 @@ class GtfsBusy(ProblemError):
     problem_code = "gtfs_busy"
     problem_title = "Many timetables are being checked"
     problem_detail = "Try again in a moment."
-
-    def problem_headers(self) -> dict[str, str] | None:
-        return {"Retry-After": "2"}
+    retry_after_s = 2
 
 
 class UploadContentRejectedError(UploadRejectedError):
@@ -739,6 +736,7 @@ class MaintenanceInProgressError(ProblemError):
     #: ``None`` so the handler falls back to ``str(exc)`` — the sentence varies
     #: with the cause, and a class-level detail would silently win over it.
     problem_detail = None
+    retry_after_s = MAINTENANCE_RETRY_AFTER_S
 
     _GENERIC = (
         "Maintenance is in progress; mutating requests are refused. Retry shortly."
@@ -761,9 +759,6 @@ class MaintenanceInProgressError(ProblemError):
     def problem_context(self) -> dict[str, Any] | None:
         return {"reason": self.reason} if self.reason else None
 
-    def problem_headers(self) -> dict[str, str] | None:
-        return {"Retry-After": str(MAINTENANCE_RETRY_AFTER_S)}
-
 
 def _problem(
     request: Request,
@@ -776,7 +771,7 @@ def _problem(
     extra_headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body: dict[str, Any] = {
-        "type": f"{_PROBLEM_TYPE_BASE}{code}",
+        "type": problem_type(code),
         "title": title,
         "status": status,
         "detail": detail,

@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -189,18 +190,10 @@ async def run_sweep(app: Any, stop: asyncio.Event) -> None:
     )
 
 
-class _NullLease:
-    """Used when no coordinator is bound — a test or documentation app."""
-
-    async def __aenter__(self) -> None:
-        return None
-
-    async def __aexit__(self, *exc: object) -> None:
-        return None
-
-
 def _lease(coordinator: Any) -> Any:
-    return _NullLease() if coordinator is None else coordinator.shared()
+    """The shared lease; none when no coordinator is bound (a test or
+    documentation app)."""
+    return nullcontext() if coordinator is None else coordinator.shared()
 
 
 async def _measure_with_lease(

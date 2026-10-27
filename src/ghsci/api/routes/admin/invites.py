@@ -8,26 +8,23 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep
-from ghsci.api.auth_errors import AuthUnavailableProblem
+from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep, require_auth_runtime
+from ghsci.api.auth_errors import no_store
 from ghsci.api.openapi import problem_responses, rate_limited
 from ghsci.api.pagination import DEFAULT_PAGE_SIZE, PageSize, PageToken, link_next
 from ghsci.api.routes.admin._shared import (
     LEGACY_NEXT_CURSOR,
-    AccountDeletionInProgressProblem,
     DomainNotAllowedProblem,
     InviteNotFoundProblem,
     InviteNotLiveProblem,
     LegacyCursor,
-    PendingInviteProblem,
     charge_invite_mint,
     decode_cursor,
-    deliver_invite,
     domain_is_allowed,
-    encode_cursor,
-    invite_url_for,
-    no_store,
-    runtime_for,
+    fresh_invite_expiry,
+    keyset_page,
+    send_invite,
+    translate_invite_errors,
 )
 from ghsci.auth.audit import audit
 from ghsci.auth.emails import normalize_email
@@ -38,14 +35,10 @@ from ghsci.settings.deployment import AuthSettings
 from ghsci.storage.ids import AuthInviteId, new_row_id
 from ghsci.storage.interfaces.identity import (
     AuthInvite,
-    AuthStoreUnavailableError,
     DeliveryErrorCode,
     DeliveryState,
-    DuplicatePendingInviteError,
-    InviteNotLiveError,
     InvitePurpose,
     UnknownInviteError,
-    UserDeletingError,
     UserRole,
 )
 
@@ -133,7 +126,7 @@ def _out(invite: AuthInvite) -> InviteOut:
 def create_invite(
     body: InviteCreate, request: Request, response: Response, admin: RecentAdminDep
 ) -> InviteIssued:
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
 
     email = normalize_email(body.email)
@@ -141,24 +134,17 @@ def create_invite(
         raise DomainNotAllowedProblem()
     charge_invite_mint(runtime, request, email)
     raw = new_token()
-    try:
-        with runtime.store.repository() as repo:
-            invite = repo.create_invite(
-                invite_id=AuthInviteId(new_row_id()),
-                email_normalized=email,
-                token_hash=hash_token(raw),
-                role=body.role,
-                purpose=body.purpose,
-                invited_by=admin.user.id,
-                created_at=now,
-                expires_at=now + timedelta(seconds=runtime.settings.invite_ttl_s),
-            )
-    except DuplicatePendingInviteError as exc:
-        raise PendingInviteProblem() from exc
-    except UserDeletingError as exc:
-        raise AccountDeletionInProgressProblem() from exc
-    except AuthStoreUnavailableError as exc:
-        raise AuthUnavailableProblem() from exc
+    with translate_invite_errors(), runtime.store.repository() as repo:
+        invite = repo.create_invite(
+            invite_id=AuthInviteId(new_row_id()),
+            email_normalized=email,
+            token_hash=hash_token(raw),
+            role=body.role,
+            purpose=body.purpose,
+            invited_by=admin.user.id,
+            created_at=now,
+            expires_at=fresh_invite_expiry(runtime, now),
+        )
     audit(
         "admin.invite.create",
         request=request,
@@ -168,18 +154,15 @@ def create_invite(
         role=body.role,
         purpose=body.purpose,
     )
-    # AFTER the invite has committed, and after its own audit record. Delivery
-    # is a separate act with a separate outcome: an invite that exists but was
-    # not delivered is a normal, recoverable state, and rolling the creation
-    # back because a mail server was down would be the wrong repair.
-    invite_url = invite_url_for(request, raw)
-    report = deliver_invite(
+    # AFTER the invite has committed, and after its own audit record: rolling
+    # the creation back because a mail server was down would be the wrong repair.
+    invite_url, report = send_invite(
         runtime,
         request,
-        email,
-        invite_url,
-        body.purpose,
-        invite.expires_at,
+        raw,
+        email=email,
+        purpose=body.purpose,
+        expires_at=invite.expires_at,
         invite_id=invite.id,
         actor_id=str(admin.user.id),
     )
@@ -208,18 +191,13 @@ def list_invites(
     attempt and this table outgrows the user table it describes.
     """
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     after = decode_cursor(page_token or cursor)
     with runtime.store.repository() as repo:
         # One extra row answers "is there a next page" without a second query.
-        invites = repo.list_invites(after=after, limit=limit + 1)
-    has_more = len(invites) > limit
-    invites = invites[:limit]
-    token = (
-        encode_cursor(invites[-1].created_at, str(invites[-1].id))
-        if has_more and invites
-        else None
-    )
+        invites, token = keyset_page(
+            repo.list_invites(after=after, limit=limit + 1), limit
+        )
     no_store(response)
     link_next(request, response, token)
     return InvitePage(
@@ -255,40 +233,28 @@ def resend_invite(
     blocking SMTP call on the event loop.
     """
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     invite_key = AuthInviteId(invite_id)
-    try:
-        with runtime.store.repository() as repo:
-            # The admission read, in its OWN transaction. `rotation_count` from
-            # here is the compare-and-swap value: read inside the rotation's
-            # transaction it would be tautological, because `BEGIN IMMEDIATE`
-            # means nothing can commit in between.
-            current = repo.get_invite(invite_key)
-    except UnknownInviteError as exc:
-        raise InviteNotFoundProblem() from exc
-    except AuthStoreUnavailableError as exc:
-        raise AuthUnavailableProblem() from exc
+    with translate_invite_errors(), runtime.store.repository() as repo:
+        # The admission read, in its OWN transaction. `rotation_count` from
+        # here is the compare-and-swap value: read inside the rotation's
+        # transaction it would be tautological, because `BEGIN IMMEDIATE`
+        # means nothing can commit in between.
+        current = repo.get_invite(invite_key)
 
     expires_at = _extended_expiry(current, now, runtime.settings)
     # Before the mutation, so a later 409 still costs a token.
     charge_invite_mint(runtime, request, current.email_normalized)
     raw = new_token()
-    try:
-        with runtime.store.repository() as repo:
-            repo.rotate_invite_token(
-                invite_key,
-                token_hash=hash_token(raw),
-                expires_at=expires_at,
-                at=now,
-                expected_rotation_count=current.rotation_count,
-            )
-    except UnknownInviteError as exc:
-        raise InviteNotFoundProblem() from exc
-    except InviteNotLiveError as exc:
-        raise InviteNotLiveProblem(exc.state) from exc
-    except AuthStoreUnavailableError as exc:
-        raise AuthUnavailableProblem() from exc
+    with translate_invite_errors(), runtime.store.repository() as repo:
+        repo.rotate_invite_token(
+            invite_key,
+            token_hash=hash_token(raw),
+            expires_at=expires_at,
+            at=now,
+            expected_rotation_count=current.rotation_count,
+        )
     audit(
         "admin.invite.resend",
         request=request,
@@ -297,14 +263,13 @@ def resend_invite(
         target_email=current.email_normalized,
         purpose=current.purpose,
     )
-    invite_url = invite_url_for(request, raw)
-    report = deliver_invite(
+    invite_url, report = send_invite(
         runtime,
         request,
-        current.email_normalized,
-        invite_url,
-        current.purpose,
-        expires_at,
+        raw,
+        email=current.email_normalized,
+        purpose=current.purpose,
+        expires_at=expires_at,
         invite_id=invite_key,
         actor_id=str(admin.user.id),
         # The mail says so. The recipient may hold two messages that look
@@ -360,7 +325,7 @@ def revoke_invite(
     live credential, so that one is gated.
     """
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     try:
         with runtime.store.repository() as repo:
             repo.revoke_invite(AuthInviteId(invite_id), utcnow())

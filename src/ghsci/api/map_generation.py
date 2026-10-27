@@ -39,6 +39,7 @@ from ghsci.api.layers_service import manifest_schema_version
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.workflow.publication import current_publication
 
 _VERSION_RE = re.compile(
     r"(?P<config_hash>[0-9a-f]{64}):"
@@ -90,29 +91,20 @@ def resolve_current_map_generation(
     """
     if plane is None:
         return None
-    state = plane.phase_output.get_current(str(project_id), "", "data_preparation")
-    if state is None:
-        return None
-    output = plane.phase_output.get_output(state.current_output_id)
-    if output is None:
-        return None
-    phase = plane.workflow.get_phase(output.phase_run_id)
-    workflow = (
-        plane.workflow.get_workflow(phase.workflow_run_id)
-        if phase is not None
-        else None
+    published = current_publication(
+        plane.phase_output, plane.workflow, str(project_id), "data_preparation"
     )
-    if workflow is None or workflow.config_snapshot_id is None:
+    if published is None or published.workflow.config_snapshot_id is None:
         return None
     try:
         snapshot = backend.project_config.get_snapshot(
-            ConfigSnapshotId(UUID(workflow.config_snapshot_id))
+            ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
         )
     except NotFoundError:
         return None
     return MapGeneration(
         config_hash=str(snapshot.config_hash),
-        apply_run_id=UUID(output.phase_run_id),
+        apply_run_id=UUID(published.output.phase_run_id),
         schema_version=manifest_schema_version(),
     )
 

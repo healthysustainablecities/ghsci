@@ -31,14 +31,14 @@ from ghsci.api.auth_dependencies import (
     AuthRuntime,
     CurrentUserDep,
     Identity,
-    get_auth_runtime,
+    client_source,
+    require_auth_runtime,
 )
 from ghsci.api.auth_errors import (
-    NO_STORE,
-    AuthUnavailableProblem,
     PasswordRequiredProblem,
     RecentMfaRequiredProblem,
     TokenNotFoundProblem,
+    no_store,
     translate_auth_errors,
 )
 from ghsci.auth.audit import audit
@@ -121,17 +121,6 @@ class TokenList(BaseModel):
 # --- helpers ---------------------------------------------------------
 
 
-def _runtime(request: Request) -> AuthRuntime:
-    runtime = get_auth_runtime(request)
-    if runtime is None:
-        raise AuthUnavailableProblem()
-    return runtime
-
-
-def _client_ip(request: Request) -> str:
-    return request.client.host if request.client is not None else "unknown"
-
-
 def _reauthentication(user: AuthUser) -> Reauthentication:
     if user.role == "admin":
         return "authenticator"
@@ -178,12 +167,11 @@ def _reauthenticate(
     assert user.password_hash is not None
     if password is None:
         raise InvalidCredentialsError()
-    source = _client_ip(request)
+    source = client_source(request)
     runtime.limiter_source.reserve(source, now)
     runtime.limiter_account.reserve(user.email_normalized, now)
     if not runtime.passwords.verify(user.password_hash, password):
-        runtime.limiter_account.record_failure(user.email_normalized, now)
-        runtime.limiter_source.record_failure(source, now)
+        runtime.record_sign_in_failure(user.email_normalized, source, now)
         audit(
             "auth.token.create",
             outcome="failure",
@@ -202,11 +190,11 @@ def _reauthenticate(
 def list_tokens(
     request: Request, response: Response, identity: CurrentUserDep
 ) -> TokenList:
-    runtime = _runtime(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     with translate_auth_errors(), runtime.store.repository() as repo:
         tokens = repo.list_access_tokens(identity.user.id)
-    response.headers["Cache-Control"] = NO_STORE
+    no_store(response)
     return TokenList(
         items=[_out(token, now) for token in tokens],
         scopes=list(TOKEN_SCOPES),
@@ -226,7 +214,7 @@ def create_token(
     """Create a token, after re-authenticating; the response is the only place
     it will ever appear."""
 
-    runtime = _runtime(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     try:
         expires_at = runtime.tokens.expires_at(body.expires_in_days, now=now)
@@ -260,7 +248,7 @@ def create_token(
         token_id=token.id,
         scopes=" ".join(token.scopes),
     )
-    response.headers["Cache-Control"] = NO_STORE
+    no_store(response)
     return TokenCreated(**_out(token, now).model_dump(), token=raw)
 
 
@@ -271,7 +259,7 @@ def revoke_token(
     """Revoke one of the caller's tokens; its next request is refused. One 404
     for an unknown id, one already revoked and another account's."""
 
-    runtime = _runtime(request)
+    runtime = require_auth_runtime(request)
     with translate_auth_errors(), runtime.store.repository() as repo:
         revoked = repo.revoke_access_token(identity.user.id, token_id, at=utcnow())
     if not revoked:
@@ -282,6 +270,6 @@ def revoke_token(
         actor_id=str(identity.user.id),
         token_id=token_id,
     )
-    response.headers["Cache-Control"] = NO_STORE
+    no_store(response)
     response.status_code = 204
     return response

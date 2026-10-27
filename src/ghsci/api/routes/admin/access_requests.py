@@ -2,31 +2,28 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep
-from ghsci.api.auth_errors import AuthUnavailableProblem
+from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep, require_auth_runtime
+from ghsci.api.auth_errors import no_store
 from ghsci.api.errors import ProblemError
 from ghsci.api.openapi import problem_responses, rate_limited
 from ghsci.api.pagination import DEFAULT_PAGE_SIZE, PageSize, PageToken, link_next
 from ghsci.api.routes.admin._shared import (
     LEGACY_NEXT_CURSOR,
-    AccountDeletionInProgressProblem,
     DomainNotAllowedProblem,
     LegacyCursor,
-    PendingInviteProblem,
     charge_invite_mint,
     decode_cursor,
-    deliver_invite,
     domain_is_allowed,
-    encode_cursor,
-    invite_url_for,
-    no_store,
-    runtime_for,
+    fresh_invite_expiry,
+    keyset_page,
+    send_invite,
+    translate_invite_errors,
 )
 from ghsci.auth.audit import audit
 from ghsci.auth.mail import DeliveryOutcome
@@ -34,11 +31,6 @@ from ghsci.auth.passwords import hash_token, new_token
 from ghsci.auth.sessions import utcnow
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import AuthInviteId, new_row_id
-from ghsci.storage.interfaces.identity import (
-    AuthStoreUnavailableError,
-    DuplicatePendingInviteError,
-    UserDeletingError,
-)
 
 router = APIRouter()
 
@@ -131,18 +123,16 @@ def list_access_requests(
     """The queue, oldest first. Keyset-paged on ``(created_at, id)`` — an
     offset cursor would skip or repeat rows as the queue is worked through."""
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     after = decode_cursor(page_token or cursor)
     with runtime.store.repository() as repo:
         # One extra row answers "is there a next page" without a second query.
-        rows = repo.list_access_requests(
-            status=status_filter, after=after, limit=limit + 1
+        rows, token = keyset_page(
+            repo.list_access_requests(
+                status=status_filter, after=after, limit=limit + 1
+            ),
+            limit,
         )
-    has_more = len(rows) > limit
-    rows = rows[:limit]
-    token = (
-        encode_cursor(rows[-1].created_at, rows[-1].id) if has_more and rows else None
-    )
     no_store(response)
     link_next(request, response, token)
     return AccessRequestPage(
@@ -170,47 +160,44 @@ def convert_access_request(
     rather than silently creating a duplicate invite.
     """
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     raw = new_token()
-    try:
-        with runtime.store.repository() as repo, repo.transaction():
-            pending = repo.get_access_request(request_id)
-            if pending is None:
-                raise NotFoundError(f"no access request {request_id}")
-            if pending.status != "pending":
-                raise AccessRequestNotPendingProblem(pending.status)
-            if not domain_is_allowed(runtime, pending.email_normalized):
-                raise DomainNotAllowedProblem()
-            # The second minting route, so it takes the same charge. Inside the
-            # transaction rather than before it because the address is not
-            # known until the row is read.
-            charge_invite_mint(runtime, request, pending.email_normalized)
-            invite = repo.create_invite(
-                invite_id=AuthInviteId(new_row_id()),
-                email_normalized=pending.email_normalized,
-                token_hash=hash_token(raw),
-                role="member",
-                purpose="invite",
-                invited_by=admin.user.id,
-                created_at=now,
-                expires_at=now + timedelta(seconds=runtime.settings.invite_ttl_s),
-            )
-            if not repo.handle_access_request(
-                request_id,
-                status="invited",
-                handled_by=admin.user.id,
-                at=now,
-                invite_id=invite.id,
-            ):
-                # Someone else won the race between the read and this update.
-                raise AccessRequestNotPendingProblem("invited")
-    except DuplicatePendingInviteError as exc:
-        raise PendingInviteProblem() from exc
-    except UserDeletingError as exc:
-        raise AccountDeletionInProgressProblem() from exc
-    except AuthStoreUnavailableError as exc:
-        raise AuthUnavailableProblem() from exc
+    with (
+        translate_invite_errors(),
+        runtime.store.repository() as repo,
+        repo.transaction(),
+    ):
+        pending = repo.get_access_request(request_id)
+        if pending is None:
+            raise NotFoundError(f"no access request {request_id}")
+        if pending.status != "pending":
+            raise AccessRequestNotPendingProblem(pending.status)
+        if not domain_is_allowed(runtime, pending.email_normalized):
+            raise DomainNotAllowedProblem()
+        # The second minting route, so it takes the same charge. Inside the
+        # transaction rather than before it because the address is not
+        # known until the row is read.
+        charge_invite_mint(runtime, request, pending.email_normalized)
+        invite = repo.create_invite(
+            invite_id=AuthInviteId(new_row_id()),
+            email_normalized=pending.email_normalized,
+            token_hash=hash_token(raw),
+            role="member",
+            purpose="invite",
+            invited_by=admin.user.id,
+            created_at=now,
+            expires_at=fresh_invite_expiry(runtime, now),
+        )
+        if not repo.handle_access_request(
+            request_id,
+            status="invited",
+            handled_by=admin.user.id,
+            at=now,
+            invite_id=invite.id,
+        ):
+            # Someone else won the race between the read and this update.
+            raise AccessRequestNotPendingProblem("invited")
     audit(
         "admin.access_request.invite",
         request=request,
@@ -218,14 +205,13 @@ def convert_access_request(
         target_id=request_id,
         target_email=pending.email_normalized,
     )
-    invite_url = invite_url_for(request, raw)
-    report = deliver_invite(
+    invite_url, report = send_invite(
         runtime,
         request,
-        pending.email_normalized,
-        invite_url,
-        "invite",
-        invite.expires_at,
+        raw,
+        email=pending.email_normalized,
+        purpose="invite",
+        expires_at=invite.expires_at,
         invite_id=invite.id,
         actor_id=str(admin.user.id),
     )
@@ -249,7 +235,7 @@ def update_access_request(
 ) -> AccessRequestOut:
     """Dismiss a request. PATCH rather than DELETE: the decision is the record."""
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     with runtime.store.repository() as repo:
         if repo.get_access_request(request_id) is None:

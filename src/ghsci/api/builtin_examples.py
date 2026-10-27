@@ -42,6 +42,7 @@ from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.project_config import ProjectInUseError
+from ghsci.workflow.publication import current_publication
 
 _log = logging.getLogger(__name__)
 
@@ -258,26 +259,21 @@ def _built_config_hash(
     """The config hash the project's current build was produced under."""
     if plane is None:
         return None
-    state = plane.phase_output.get_current(str(project_id), "", "data_preparation")
+    published = current_publication(
+        plane.phase_output, plane.workflow, str(project_id), "data_preparation"
+    )
     # An invalidated pointer (a reset, a partial apply) still names its old
     # output, but nothing is served from it: there is no build to have drifted,
     # and comparing its hash would wipe the fixture again on every boot.
-    if state is None or state.stale_since is not None:
-        return None
-    output = plane.phase_output.get_output(state.current_output_id)
-    phase = (
-        plane.workflow.get_phase(output.phase_run_id) if output is not None else None
-    )
-    workflow = (
-        plane.workflow.get_workflow(phase.workflow_run_id)
-        if phase is not None
-        else None
-    )
-    if workflow is None or workflow.config_snapshot_id is None:
+    if (
+        published is None
+        or published.state.stale_since is not None
+        or published.workflow.config_snapshot_id is None
+    ):
         return None
     try:
         snapshot = backend.project_config.get_snapshot(
-            ConfigSnapshotId(UUID(workflow.config_snapshot_id))
+            ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
         )
     except Exception:
         return None

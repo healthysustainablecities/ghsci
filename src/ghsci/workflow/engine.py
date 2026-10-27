@@ -32,6 +32,7 @@ from uuid import uuid4
 from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.interfaces.workflow import (
+    IN_FLIGHT_PHASE_STATUSES,
     TERMINAL_PHASE_STATUSES,
     TERMINAL_WORKFLOW_STATUSES,
     PhaseOutputRepository,
@@ -50,11 +51,11 @@ _log = logging.getLogger("ghsci.workflow.engine")
 # without stopping it (ADR D6: there is no partial_success to reason about).
 _UNLOCKS_DOWNSTREAM = frozenset({"succeeded"})
 _PASSED_OVER = frozenset({"skipped", "unavailable"})
-# A phase in one of these holds the workflow: nothing after it is chosen until
-# it settles. Shared by `_advance_claimed` and `capacity_block_reason` so the
+# A phase in flight holds the workflow: nothing after it is chosen until it
+# settles. Shared by `_advance_claimed` and `capacity_block_reason` so the
 # browser is told a phase is waiting for capacity only when the engine would
 # actually be trying to start it.
-_IN_FLIGHT = frozenset({"ready", "running", "cancelling"})
+_IN_FLIGHT = IN_FLIGHT_PHASE_STATUSES
 
 # Relaunches of one durably-ready phase before it is failed as unexecutable.
 # Durable (phase_runs.relaunch_attempts): a crash-looping deployment must not
