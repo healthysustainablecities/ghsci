@@ -5,6 +5,10 @@ or 404) was copy-pasted across ~6 routes; ``ReadableProjectBackendDep`` is the
 single injectable form. ``ProjectDep`` is the load-or-404 existence check. The
 ``app.state`` handles (backend / event bus / deployment) get typed accessors too
 so handlers stop reaching into ``request.app.state`` directly.
+
+Each guard is marked with the statuses it answers (``openapi.answers``): the
+ownership gates 404, and every gate that waits on the DB gate can be refused
+with its 503.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from fastapi import Depends, Request
 from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
+from ghsci.api.openapi import MUTATING_METHODS, answers
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
 from ghsci.orchestration.worker_runner import WorkerSupervisor
@@ -27,15 +32,13 @@ from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
 )
 
-#: Mutating HTTP methods that take a shared maintenance lease (reads take none).
-_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-
 
 def exclusive_maintenance_endpoint(func: Any) -> Any:
-    """Mark a route that owns the coordinator's exclusive lease itself."""
+    """Mark a route that owns the coordinator's exclusive lease itself. The
+    lease refuses with 503 while another maintenance operation holds it."""
 
     func.__ghsci_exclusive_maintenance__ = True
-    return func
+    return answers(503)(func)
 
 
 def admission_exempt_endpoint(func: Any) -> Any:
@@ -104,6 +107,7 @@ def get_maintenance_coordinator(request: Request) -> MaintenanceCoordinator | No
     return getattr(request.app.state, "maintenance", None)
 
 
+@answers(503, methods=MUTATING_METHODS)
 async def require_shared_maintenance_lease(request: Request) -> AsyncIterator[None]:
     """App-wide dependency: every mutating request (``POST/PUT/PATCH/DELETE``) holds a
     **shared** maintenance lease for its duration, so a factory reset's exclusive lease
@@ -115,7 +119,7 @@ async def require_shared_maintenance_lease(request: Request) -> AsyncIterator[No
     endpoint = request.scope.get("endpoint")
     if (
         coordinator is None
-        or request.method not in _MUTATING_METHODS
+        or request.method not in MUTATING_METHODS
         or bool(getattr(endpoint, "__ghsci_exclusive_maintenance__", False))
     ):
         yield
@@ -153,6 +157,7 @@ def _enforce_project_ownership(record: Any, request: Request) -> None:
         raise UnknownProjectError(str(getattr(record, "id", "")))
 
 
+@answers(404, 503)
 async def load_project_or_404(project_id: UUID, request: Request) -> Any:
     """The project record for ``project_id``, or RFC-9457 404 if absent — or if
     the caller does not own it (§5, fail-closed).
@@ -185,6 +190,7 @@ def require_project(access: str) -> Any:
     ``{project_id}`` route that omits it.
     """
 
+    @answers(404, 503)
     async def _guard(project_id: UUID, request: Request) -> None:
         # Disabled mode (and bare test apps): no identity resolved, nothing to
         # enforce — skip entirely so the guard is a true no-op and adds not
@@ -232,6 +238,7 @@ def _no_identity(request: Request) -> bool:
     return getattr(request.state, "identity", None) is None
 
 
+@answers(404, 503)
 async def require_incident_owner(incident_id: str, request: Request) -> None:
     """Ownership gate for ``/incidents/{id}`` (§5.1). The incidents table
     carries ``project_id`` directly."""
@@ -251,6 +258,7 @@ async def require_incident_owner(incident_id: str, request: Request) -> None:
     await gate.run(_check, label="dep:require-incident-owner")
 
 
+@answers(404, 503)
 async def require_workflow_run_owner(workflow_run_id: str, request: Request) -> None:
     """Ownership gate for ``/workflow-runs/{id}`` (§5.1)."""
 
@@ -268,6 +276,7 @@ async def require_workflow_run_owner(workflow_run_id: str, request: Request) -> 
     await gate.run(_check, label="dep:require-workflow-run-owner")
 
 
+@answers(404, 503)
 async def require_run_owner(run_id: str, request: Request) -> None:
     """Ownership gate for ``/runs/{run_id}/…`` (§5.1). A run id is a workflow run
     id, or the id of one of its phases: the failure view asks for the diagnostics
@@ -291,6 +300,7 @@ async def require_run_owner(run_id: str, request: Request) -> None:
     await gate.run(_check, label="dep:require-run-owner")
 
 
+@answers(404, 409, 503)
 async def open_readable_project_backend(project_id: UUID, request: Request) -> Any:
     """Guard against an in-flight INGEST (→ ``pipeline_running``), then open the
     per-project backend (→ 404 if the project is absent).

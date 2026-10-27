@@ -18,6 +18,7 @@ import logging
 import secrets
 import uuid
 from datetime import datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -43,6 +44,7 @@ from ghsci.api.auth_errors import (
 )
 from ghsci.api.builtin_examples import ensure_builtin_example
 from ghsci.api.errors import ApiRouteNotFoundError
+from ghsci.api.openapi import problem_responses
 from ghsci.auth.audit import audit
 from ghsci.auth.cookies import (
     INVITE_FLOW_COOKIE,
@@ -272,7 +274,9 @@ def _establish_session(
 # --- routes ----------------------------------------------------------
 
 
-@router.post("/login", response_model=UserOut)
+@router.post(
+    "/login", response_model=UserOut, responses=problem_responses(401, 429, 503)
+)
 def login(
     body: LoginRequest,
     request: Request,
@@ -369,7 +373,9 @@ def me(request: Request, response: Response, identity: IdentityAnyDep) -> UserOu
     )
 
 
-@router.patch("/me/preferences", response_model=UserOut)
+@router.patch(
+    "/me/preferences", response_model=UserOut, responses=problem_responses(503)
+)
 def update_preferences(
     body: PreferencesRequest,
     request: Request,
@@ -403,7 +409,11 @@ def update_preferences(
     return _user_out(user, mfa_required=False)
 
 
-@router.post("/invites/probe", response_model=ProbeResponse)
+@router.post(
+    "/invites/probe",
+    response_model=ProbeResponse,
+    responses=problem_responses(404, 429, 503),
+)
 def probe_invite(
     body: ProbeRequest, request: Request, response: Response
 ) -> ProbeResponse:
@@ -460,7 +470,9 @@ def _seed_example_for_new_account(request: Request, user_id: str) -> None:
     ensure_builtin_example(backend, user_id)
 
 
-@router.post("/invites/accept", response_model=UserOut)
+@router.post(
+    "/invites/accept", response_model=UserOut, responses=problem_responses(429, 503)
+)
 def accept_invite(
     body: AcceptRequest,
     request: Request,
@@ -548,7 +560,7 @@ def accept_invite(
     return _user_out(user, mfa_required=state == "pending_mfa")
 
 
-@router.post("/password", status_code=204)
+@router.post("/password", status_code=204, responses=problem_responses(429, 503))
 def change_password(
     body: PasswordChangeRequest,
     request: Request,
@@ -591,7 +603,11 @@ def change_password(
     return response
 
 
-@router.post("/totp/enroll", response_model=TotpEnrollResponse)
+@router.post(
+    "/totp/enroll",
+    response_model=TotpEnrollResponse,
+    responses=problem_responses(409, 503),
+)
 def totp_enroll(
     request: Request, response: Response, identity: PendingIdentityDep
 ) -> TotpEnrollResponse:
@@ -615,7 +631,9 @@ def totp_enroll(
     )
 
 
-@router.post("/totp/verify", response_model=UserOut)
+@router.post(
+    "/totp/verify", response_model=UserOut, responses=problem_responses(429, 503)
+)
 def totp_verify(
     body: TotpVerifyRequest,
     request: Request,
@@ -703,6 +721,19 @@ def _validated_next(raw: str | None) -> str | None:
     return raw
 
 
+#: Both OAuth legs answer a redirect — on to the provider or the app, or back to
+#: ``/login?error=<reason>`` on failure — except when the deployment has no
+#: usable provider (503) or the caller is over its limit (429).
+_OAUTH_RESPONSES: dict[int | str, dict[str, Any]] = {
+    302: {
+        "description": "A redirect to the provider or the app, or back to "
+        "/login?error=<reason>",
+        "headers": {"Location": {"schema": {"type": "string"}}},
+    },
+    **problem_responses(429, 503),
+}
+
+
 def _oauth_failure(runtime: AuthRuntime, slug: str) -> RedirectResponse:
     """Every OAuth failure is a redirect: the browser is mid-navigation, and a
     JSON problem document would strand it on a blank page (§9.4)."""
@@ -725,7 +756,12 @@ def list_providers(request: Request, response: Response) -> ProvidersResponse:
     return ProvidersResponse(providers=runtime.oauth.configured_providers())
 
 
-@router.get("/oauth/{provider}/start")
+@router.get(
+    "/oauth/{provider}/start",
+    status_code=302,
+    response_class=RedirectResponse,
+    responses=_OAUTH_RESPONSES,
+)
 def oauth_start(
     provider: str, request: Request, next: str | None = None
 ) -> RedirectResponse:
@@ -777,7 +813,12 @@ def oauth_start(
     return redirect
 
 
-@router.get("/oauth/{provider}/callback")
+@router.get(
+    "/oauth/{provider}/callback",
+    status_code=302,
+    response_class=RedirectResponse,
+    responses=_OAUTH_RESPONSES,
+)
 def oauth_callback(
     provider: str,
     request: Request,
@@ -975,7 +1016,11 @@ class AccessRequestBody(BaseModel):
     company: str | None = Field(default=None, max_length=200)
 
 
-@router.post("/access-requests", status_code=202)
+@router.post(
+    "/access-requests",
+    status_code=202,
+    responses=problem_responses(404, 429, 503),
+)
 def request_access(
     body: AccessRequestBody, request: Request, response: Response
 ) -> dict[str, str]:

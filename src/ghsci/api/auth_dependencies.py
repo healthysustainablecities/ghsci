@@ -30,6 +30,7 @@ from ghsci.api.auth_errors import (
     ProjectApisUnavailableProblem,
     RecentMfaRequiredProblem,
 )
+from ghsci.api.openapi import answers
 from ghsci.auth.mail import InvitationDelivery, ManualInvitationDelivery
 from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
@@ -159,6 +160,7 @@ def request_owner_id(request: Request) -> str | None:
 # --- route-class dependencies (§5.1a) --------------------------------
 
 
+@answers(401)
 def current_identity_any(
     request: Request,
     runtime: AuthRuntimeDep,
@@ -173,6 +175,7 @@ def current_identity_any(
     return identity
 
 
+@answers(401)
 def current_user(
     request: Request,
     runtime: AuthRuntimeDep,
@@ -187,6 +190,7 @@ def current_user(
     return identity
 
 
+@answers(401)
 def current_identity_pending(
     request: Request,
     runtime: AuthRuntimeDep,
@@ -213,6 +217,7 @@ def optional_identity(
     return _resolve_identity(request, runtime)
 
 
+@answers(401, 403)
 def require_admin(
     request: Request,
     runtime: AuthRuntimeDep,
@@ -234,6 +239,7 @@ def require_admin(
     return identity
 
 
+@answers(401, 403)
 def require_admin_gate(
     request: Request,
     runtime: AuthRuntimeDep,
@@ -254,6 +260,7 @@ def require_admin_gate(
 AdminGateDep = Annotated[Identity | None, Depends(require_admin_gate)]
 
 
+@answers(401, 403)
 def require_recent_admin(
     admin: Annotated[Identity, Depends(require_admin)],
     runtime: AuthRuntimeDep,
@@ -273,6 +280,7 @@ def require_recent_admin(
     return admin
 
 
+@answers(401, 403)
 def require_recent_admin_gate(
     request: Request,
     admin: AdminGateDep,
@@ -300,6 +308,7 @@ def require_recent_admin_gate(
     return admin
 
 
+@answers(401, 503)
 def require_session(
     request: Request,
     runtime: AuthRuntimeDep,

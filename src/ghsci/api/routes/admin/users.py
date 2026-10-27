@@ -37,6 +37,7 @@ from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem
 from ghsci.api.db_gate import DbAdmissionError
 from ghsci.api.dependencies import exclusive_maintenance_endpoint
 from ghsci.api.errors import ProblemError
+from ghsci.api.openapi import content
 from ghsci.api.routes.admin._shared import (
     AccountDeletionInProgressProblem,
     LastAdminProblem,
@@ -721,7 +722,9 @@ def _iso(value: Any) -> str:
     return "" if value is None else value.isoformat()
 
 
-@router.post("/users/export")
+@router.post(
+    "/users/export", response_class=Response, responses={200: content("text/csv")}
+)
 async def export_users(
     body: UserExportBody, request: Request, admin: RecentAdminDep
 ) -> Response:

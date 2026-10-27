@@ -56,6 +56,7 @@ from ghsci.api.errors import (
     UploadStorageFullError,
 )
 from ghsci.api.multipart_stream import receive_file
+from ghsci.api.openapi import problem_responses
 from ghsci.api.upload_profiles import (
     UPLOAD_PROFILES,
     UploadProfile,
@@ -224,7 +225,10 @@ def _declared_length(request: Request) -> int | None:
 
 
 @router.post(
-    "", status_code=status.HTTP_200_OK, openapi_extra={"requestBody": _REQUEST_BODY}
+    "",
+    status_code=status.HTTP_200_OK,
+    responses=problem_responses(413, 429, 507),
+    openapi_extra={"requestBody": _REQUEST_BODY},
 )
 async def upload(
     request: Request,

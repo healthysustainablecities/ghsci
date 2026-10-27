@@ -19,6 +19,7 @@ from fastapi.responses import Response
 from ghsci.api.body import JsonParseError, parse_project_config
 from ghsci.api.dependencies import get_gtfs_link_keys
 from ghsci.api.etag import etagged_json
+from ghsci.api.openapi import content
 from ghsci.api.vocabulary import LocaleDep, localized_schema
 from ghsci.settings.gtfs_links import without_link_keys
 from ghsci.settings.project_config import ProjectConfig
@@ -46,6 +47,9 @@ def _project_config_schema() -> dict[str, object]:
 @router.post(
     "/validate",
     status_code=status.HTTP_200_OK,
+    # The normalized config, as JSON or YAML per `Accept`.
+    response_class=Response,
+    responses={200: content("application/json", "application/yaml")},
     # This endpoint deliberately CANNOT take a typed body parameter: it
     # accepts JSON or YAML by Content-Type. openapi_extra documents the
     # request shape so the generated client carries a body type instead of
@@ -90,6 +94,8 @@ async def validate_config(request: Request) -> Response:
 @router.post(
     "/annotate",
     status_code=status.HTTP_200_OK,
+    response_class=Response,
+    responses={200: content("application/yaml")},
     # Deliberately an arbitrary partial dict (the draft is permissive by
     # design); documented as a free-form object so the generated client has
     # a body type without inventing a schema the endpoint would not enforce.

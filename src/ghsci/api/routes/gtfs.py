@@ -45,6 +45,7 @@ from ghsci.api.errors import (
     GtfsLinkRefused,
     GtfsNoStudyArea,
 )
+from ghsci.api.openapi import problem_responses
 from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.auth.errors import RateLimitedError
 from ghsci.auth.ratelimit import RequestRateLimiter
@@ -207,7 +208,11 @@ async def _area_of(draft: dict[str, Any] | None, request: Request) -> BaseGeomet
     return shape(geometry.get("geometry", geometry))
 
 
-@project_router.get("/{project_id}/gtfs/candidates", response_model=GtfsCandidates)
+@project_router.get(
+    "/{project_id}/gtfs/candidates",
+    response_model=GtfsCandidates,
+    responses=problem_responses(409),
+)
 async def gtfs_candidates(
     project_id: UUID,
     request: Request,
@@ -233,6 +238,7 @@ async def gtfs_candidates(
 @project_router.get(
     "/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}",
     response_model=QuickCheck,
+    responses=problem_responses(409, 422, 429),
 )
 async def gtfs_feed_check(
     project_id: UUID,
@@ -289,6 +295,7 @@ class GtfsDatasets(BaseModel):
 @project_router.get(
     "/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets",
     response_model=GtfsDatasets,
+    responses=problem_responses(429),
 )
 async def gtfs_feed_datasets(
     project_id: UUID,
@@ -447,7 +454,11 @@ def _without_link_key(entry: dict[str, Any]) -> dict[str, Any]:
     return entry if query is None else {**entry, "fetch": {**fetch, "url": url}}
 
 
-@project_router.get("/{project_id}/gtfs/days", response_model=GtfsDays)
+@project_router.get(
+    "/{project_id}/gtfs/days",
+    response_model=GtfsDays,
+    responses=problem_responses(409, 422, 429),
+)
 async def gtfs_days(
     project_id: UUID,
     request: Request,
@@ -557,6 +568,7 @@ class GtfsDownload(BaseModel):
     "/{project_id}/gtfs/downloads",
     status_code=202,
     response_model=GtfsDownloadStarted,
+    responses=problem_responses(409, 422, 429),
 )
 async def start_gtfs_download(
     project_id: UUID,

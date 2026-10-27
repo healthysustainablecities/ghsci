@@ -16,6 +16,7 @@ from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ghsci.api.body import JsonParseError
 from ghsci.api.pagination import (
@@ -1010,6 +1011,43 @@ async def request_validation_handler(request: Request, exc: Exception) -> JSONRe
                 for e in exc.errors()
             ]
         },
+    )
+
+
+#: Code and title of a status raised as a bare ``HTTPException``, which carries
+#: neither. Fixed text, not ``HTTPStatus.phrase``: Python 3.13 renamed 422
+#: "Unprocessable Content", so a derived code would change with the interpreter.
+HTTP_EXCEPTION_PROBLEMS: dict[int, tuple[str, str]] = {
+    404: ("not_found", "Resource not found"),
+    405: ("method_not_allowed", "Method not allowed"),
+    422: ("unprocessable_content", "Request cannot be processed"),
+}
+
+
+def http_exception_problem(status: int) -> tuple[str, str]:
+    """``(code, title)`` for an ``HTTPException`` of ``status``; a status with no
+    entry above is ``http_<status>``, so its code is still stable."""
+    return HTTP_EXCEPTION_PROBLEMS.get(status, (f"http_{status}", "Request failed"))
+
+
+async def http_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Starlette's and FastAPI's ``HTTPException`` in the same RFC 9457 shape.
+
+    Starlette raises it itself — 405 for a method a path does not serve, 404 for
+    a path nothing serves — and a route may raise one. FastAPI's default answer
+    is ``{"detail": ...}`` as plain JSON, a second error shape. The status and
+    headers (``Allow`` on a 405) are kept; a string detail is kept as the
+    detail."""
+    assert isinstance(exc, StarletteHTTPException)
+    code, title = http_exception_problem(exc.status_code)
+    detail = exc.detail if isinstance(exc.detail, str) and exc.detail else title
+    return _problem(
+        request,
+        status=exc.status_code,
+        code=code,
+        title=title,
+        detail=detail,
+        extra_headers=dict(exc.headers) if exc.headers else None,
     )
 
 

@@ -198,6 +198,55 @@ Mapping from typed Python errors to HTTP problem responses:
 | Pydantic `ValidationError` | `request_validation_failed` | 400 |
 | Repository preconditions failed | `precondition_failed` | 409 |
 | Resource not found | `not_found` | 404 |
+| `DbAdmissionError` (the DB gate is full) | `db_unavailable` | 503, `Retry-After: 1` |
+| Starlette / FastAPI `HTTPException` | `not_found`, `method_not_allowed`, `unprocessable_content`, else `http_<status>` | its own, headers kept (`Allow` on a 405) |
+
+Every code, with its status and what a client does about it, is in the error
+catalogue, [`docs/errors.md`](../errors.md); `type` names its row
+(`https://docs.ghsci.org/errors/<code>`, anchor `#<code>`). `docs.ghsci.org` does
+not serve it yet, so the `type` URIs resolve nowhere until a host publishes
+`docs/` there. `tests/unit/api/test_error_catalogue.py` fails on a code the app can
+answer that the catalogue does not list, or lists with another status.
+
+There is no second error shape. The DB gate's refusal under load, an
+`HTTPException` a route raises, and Starlette's own 404 and 405 used to answer
+FastAPI's `{"detail": ...}` JSON; all three are problem documents now, with their
+statuses unchanged (`tests/unit/api/test_problem_error_paths.py`). One answer is
+deliberately not a problem: `GET /api/v1/ready`'s 503 is a readiness report
+(`status: not_ready`), which a load balancer reads, and the contract says so.
+
+### How the contract documents errors
+
+FastAPI documents a handler's success and, for any operation with parameters, a
+422 `HTTPValidationError` this API never sends. `ghsci.api.openapi` rewrites the
+generated schema so it says what the app answers:
+
+- **`default`** on every operation is the shared `Problem` schema (RFC 9457, with
+  `code`, `request_id`, `trace_id` and `context`).
+- **400** on every operation that validates parameters or a body; the 422
+  `HTTPValidationError` is removed, with its component schemas.
+- **What the gates answer**, per operation. Each route gate declares its
+  statuses (`@answers(...)` in `auth_dependencies.py` and `dependencies.py`), and
+  every dependency an operation solves is read, the router-level ones included:
+  401 from the session gates, 403 from the administrator gates, 404 from the
+  ownership gates, 409 from the project-database guard, 503 from bootstrap mode,
+  the DB gate and the maintenance lease (mutations only). Every mutation also
+  documents the origin guard's 403.
+- **What only the handler knows**, declared on the route with
+  `problem_responses(...)`: 429 on the rate-limited sign-in, invite, access-request
+  and timetable routes, the template routes' 404, a tile's 410.
+- **One shared response per status** under `components/responses`
+  (`Unauthorized`, `NotFound`, `ServiceUnavailable`, …), each with a description,
+  an example body and, for 429 and 503, the `Retry-After` header.
+  `tests/unit/api/test_openapi_error_model.py` checks every route of the
+  route-policy registry (`tests/_support/route_policy.py`) documents what its
+  policy class answers.
+
+Non-JSON answers name their media type: `application/vnd.mapbox-vector-tile`,
+`application/vnd.pmtiles`, `image/png` and `application/pdf` as binary;
+`image/svg+xml`, `text/csv`, `application/geo+json` and `application/yaml` as
+text. Operation IDs are the handlers' names (`login`, `get_layer_tile`), so the
+generated client's `operations` read the same.
 
 #### `ingestion_quarantine` `error_code` vocabulary
 
@@ -384,8 +433,8 @@ A consistent mapping per outcome class:
 | `204 No Content` | Successful operation with no body (e.g. cancellation acknowledgment). |
 | `304 Not Modified` | Conditional request matched the cached etag/Last-Modified. |
 | `400 Bad Request` | Malformed request (invalid JSON, unknown query param, etc.). Body: `application/problem+json` with `code=request_validation_failed`. |
-| `401 Unauthorized` | (v2) Auth required. |
-| `403 Forbidden` | (v2) Auth provided but insufficient scope/ACL. |
+| `401 Unauthorized` | No active session, or invalid credentials (`invalid_credentials`). Only when authentication is enabled. |
+| `403 Forbidden` | An administrator gate (`not_permitted`, `recent_mfa_required`), or a mutation from another origin (`cross_origin_rejected`). A project the caller may not see is a 404, never a 403. |
 | `404 Not Found` | Resource does not exist. |
 | `405 Method Not Allowed` | Method not supported on this URL; `Allow` header lists alternatives. |
 | `406 Not Acceptable` | Cannot produce a content type the client's `Accept` allows. |
@@ -393,7 +442,7 @@ A consistent mapping per outcome class:
 | `410 Gone` | Resource intentionally removed (e.g. deprecated/removed indicator). |
 | `415 Unsupported Media Type` | Request body content type not supported. |
 | `422 Unprocessable Entity` | Request shape valid but semantically invalid (cycle, missing dependency, expectation suite failed). |
-| `429 Too Many Requests` | (v2) Rate limit exceeded; `Retry-After` header. |
+| `429 Too Many Requests` | Rate limited (`rate_limited`), on sign-in, invite, access-request and timetable routes; `Retry-After` header. |
 | `500 Internal Server Error` | Unexpected server bug. Body: problem+json with `code=internal_error`; trace_id always present. |
 | `502 / 503 / 504` | Upstream failures (e.g. external source unreachable, repository connection failed). |
 
@@ -646,7 +695,9 @@ flowchart LR
 ```
 
 - **OpenAPI 3.1** is the committed version. Pydantic v2's `.model_json_schema()` emits JSON Schema 2020-12 natively; FastAPI 0.103+ generates 3.1-compliant openapi.json.
-- The `openapi.json` artifact is **committed to the repo** (under `docs/openapi.json` or similar) and a CI check compares the live FastAPI-generated schema against the committed file. Drift fails the build.
+- The `openapi.json` artifact is **committed to the repo** (at the root) and a CI check compares the live FastAPI-generated schema against the committed file (`tests/unit/api/test_openapi_contract_sync.py`). Drift fails the build. `make dump-openapi` writes it and `make generate-api` regenerates `svelte/src/lib/api/schema.d.ts` from it.
+- The contract comes from the **hermetic documentation app** (`ghsci.api.docs_app`): the complete `enforced` surface, built without a database. Its storage opens on first use, so a test that serves the app gets the real DuckDB backend and printing the schema never touches one.
+- **The running app is tested against the contract.** `tests/unit/api/test_contract_conformance.py` runs Schemathesis over every operation of the documentation app, without a session, with valid and invalid requests; every status the app answers must be listed for its operation (`default` does not count; 500 is the one exception), and the media type, headers and body must match what is listed. It is in Tier 2, so CI runs it on every push.
 - The TypeScript SDK is regenerated on every frontend build (already in `svelte/package.json` via `npm run generate:api`).
 - A Python notebook SDK is generated for analytical / scripting use cases (`openapi-python-client`); same generator chain.
 - **Hand-written client code that bypasses the SDK is forbidden**; the generated SDKs are the only sanctioned API consumers. Frontend lint rule rejects raw `fetch('/api/...')` outside the SDK wrapper (per `18_FRONTEND_ARCHITECTURE.md`).

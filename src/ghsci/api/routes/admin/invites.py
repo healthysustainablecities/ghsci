@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr
 
 from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep
 from ghsci.api.auth_errors import AuthUnavailableProblem
+from ghsci.api.openapi import problem_responses
 from ghsci.api.routes.admin._shared import (
     DEFAULT_ADMIN_PAGE,
     MAX_ADMIN_PAGE,
@@ -122,7 +123,12 @@ def _out(invite: AuthInvite) -> InviteOut:
     )
 
 
-@router.post("/invites", status_code=201, response_model=InviteIssued)
+@router.post(
+    "/invites",
+    status_code=201,
+    response_model=InviteIssued,
+    responses=problem_responses(409, 429),
+)
 def create_invite(
     body: InviteCreate, request: Request, response: Response, admin: RecentAdminDep
 ) -> InviteIssued:
@@ -218,7 +224,11 @@ def list_invites(
     )
 
 
-@router.post("/invites/{invite_id}/resend", response_model=InviteIssued)
+@router.post(
+    "/invites/{invite_id}/resend",
+    response_model=InviteIssued,
+    responses=problem_responses(404, 409, 429),
+)
 def resend_invite(
     invite_id: uuid.UUID, request: Request, response: Response, admin: RecentAdminDep
 ) -> InviteIssued:
