@@ -282,6 +282,10 @@ def _machine(seeded: _Seeded, operation: str, followed: list[str]) -> Any:
             for name in case.path_parameters or {}:
                 if name in seeded.parameters:
                     case.path_parameters[name] = seeded.parameters[name]
+            # A values page holds 50 000 unless asked, more than the seeded
+            # set, so a case that names no limit asks for a quarter of it.
+            if operation == "get_indicator_result_values":
+                case.query = {"limit": _VALUES // 4, **(case.query or {})}
 
         def step(self, input: StepInput) -> StepOutput:
             output: StepOutput = super().step(input)

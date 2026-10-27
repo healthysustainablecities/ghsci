@@ -41,9 +41,9 @@ def _request() -> Request:
 
 def _body(exc: Exception) -> tuple[int, dict[str, Any]]:
     spec = next(s for t, s in _STATIC_PROBLEMS.items() if type(exc) is t)
-    response = asyncio.get_event_loop().run_until_complete(
-        _static_problem_handler(spec)(_request(), exc)
-    )
+    # A loop of its own: once any earlier test on this worker has used
+    # ``asyncio.run``, ``get_event_loop`` raises instead of making one.
+    response = asyncio.run(_static_problem_handler(spec)(_request(), exc))
     import json
 
     return response.status_code, json.loads(bytes(response.body))
