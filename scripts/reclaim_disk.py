@@ -23,9 +23,10 @@ What it does, per project database:
 
 Safety — the same posture as ``scripts/reset_data.py``:
 
-- requires the API + workers to be STOPPED: takes the **exclusive** lifecycle
-  lock, and every per-project step additionally runs under the project's
-  file-exclusivity claim;
+- requires the API + workers to be STOPPED: probes the **exclusive** lifecycle
+  lock (released before the backend takes it shared, as in
+  ``ghsci.auth.activate``), and every per-project step additionally runs under
+  the project's file-exclusivity claim;
 - ``--yes`` is required to mutate; without it the run is a DRY RUN printing
   the exact counts and byte totals it would reclaim;
 - deletes only via the typed repository/backend operations — no path
@@ -92,10 +93,13 @@ def main(argv: list[str] | None = None) -> int:
     except LifecycleLockError as exc:
         print(f"refusing: {exc} — stop the API/workers first", file=sys.stderr)
         return 2
+    # Probe only: DuckdbBackend takes this lock SHARED on construction, and an
+    # flock conflicts per open file description, so holding it would refuse our
+    # own backend.
+    lock.release()
 
+    backend = StorageManager(deployment=deployment).open_global_backend()
     try:
-        manager = StorageManager(deployment)
-        backend = manager.open_global_backend()
         records = backend.project_config.list_projects()
         wanted = set(args.project or [])
         if wanted:
@@ -158,7 +162,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1 if failures else 0
     finally:
-        lock.release()
+        close = getattr(backend, "close", None)
+        if callable(close):
+            close()
 
 
 if __name__ == "__main__":
