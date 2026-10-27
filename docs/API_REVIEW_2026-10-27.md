@@ -35,7 +35,7 @@ What shrank is the number of places a rule lives.
 | `startup_checks.py` | `validate_deployment()`: every production startup invariant (uploads sandbox, SPA presence, auth secret and TOTP key ring) as one testable function |
 | `lifespan.py` | `build_lifespan()`: startup convergence, background upkeep and teardown. The six hand-written `try / to_thread / log` blocks are now `_fail_open()`, the two hand-rolled 900-second timers are `_Every`, and the stop-wait loop is `_stopped()` |
 | `workflow_wiring.py` | `install_workflow()`: control plane, phase registry, publisher, incident recording, engine, reconcilers, deletion services, preflight |
-| `auth_dependencies.AuthRuntime.for_settings()` | Replaces the 75-line inline construction in `create_app`. The six hourly limiters are now `per_hour(...)`, built next to the dataclass they populate |
+| `auth_dependencies.build_auth_runtime()` | Moved out of `app.py`, next to the `AuthRuntime` dataclass it populates. Each hourly limiter is one `per_hour(...)` call (`ghsci.api.app` still re-exports the function) |
 
 Logger names, log messages, the order of startup steps, the evaluation-inside-`try`
 semantics of every fail-open step, and the teardown order are all preserved. The
@@ -205,8 +205,8 @@ pass left.
 
 ## Still open — needs a plan, a decision, or a contract change
 
-These are not simplifications that can be made safely without a decision. They
-are scoped in the plan-mode follow-up session.
+These are not simplifications that can be made safely without a decision. Each
+needs its own PR.
 
 1. **Move the project-DB reader routes onto `ReadableProjectBackendDep`.** This
    is a deliberate `openapi.json` change: it adds documented 404/409/503

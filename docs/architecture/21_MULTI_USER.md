@@ -72,7 +72,7 @@ It changes two of the existing numbered docs:
 
 1. **`projects.owner_id TEXT` already exists**, nullable, in both `projects` tables (`migrations/v1/global/0001_orchestration.sql:33`, `control_sqlite/0001_control_plane.sql:28`) and on the DTO (`storage/interfaces/project_config.py:29`). It is selected on every read and never written. The column we need is already plumbed.
 2. **Isolation is already physical.** Every project is its own DuckDB *file* at `data/projects/<project_uuid>/project.duckdb` (`storage/duckdb/backend.py:113-114`) with its own artifact tree (`storage/project_lifecycle.py:47-55`). There is no shared row-space to partition — ownership is a metadata question, not a data-layout one.
-3. **The check costs nothing.** `load_project_or_404` (`api/dependencies.py:122`) already loads the project record — carrying `owner_id` — on every project-scoped request. Ownership is a comparison on data already in hand, **zero extra queries**.
+3. **The check costs nothing.** `_owned_project` (`api/dependencies.py`) already loads the project record — carrying `owner_id` — on every project-scoped request. Ownership is a comparison on data already in hand, **zero extra queries**.
 
 ---
 
@@ -547,7 +547,7 @@ Creations are also counted per account (`access_token_create_max_per_hour`, befo
 
 ### 5.1 The gate
 
-One `Depends` factory, `AuthorizedProjectDep` (`require_project("read"|"write")`), wrapping the existing `load_project_or_404` (`api/dependencies.py:122`) and `open_readable_project_backend` (`:139`). Because those already load the `ProjectRecord` — which already carries `owner_id` — **the check costs zero extra queries**, and handlers reuse the returned record rather than re-loading. Today `"read"` and `"write"` collapse to the same owner-only rule — the split is the seam a future sharing model would widen, not behavior.
+One `Depends` factory, `AuthorizedProjectDep` (`require_project("read"|"write")`), built on `_owned_project` (`api/dependencies.py`), which `open_readable_project_backend` also calls before it opens the project database. Because both already load the `ProjectRecord` — which already carries `owner_id` — **the check costs zero extra queries**, and handlers reuse the returned record rather than re-loading. Today `"read"` and `"write"` collapse to the same owner-only rule — the split is the seam a future sharing model would widen, not behavior.
 
 **Indirect resources get typed dependencies of the same shape** — `AuthorizedWorkflowDep`, `AuthorizedRunDep`, `AuthorizedIncidentDep` — each resolving resource → project → owner. Default-deny must be structural, not a matter of remembering explicit asserts in dozens of handlers; an OpenAPI-driven test can enumerate routes but cannot construct valid workflow/run/incident ids, so the *architecture* carries the guarantee and per-family e2e fixtures verify it (§11).
 
@@ -844,7 +844,7 @@ Recorded in `docs/adr/0005-single-worker-api-retained.md`.
 **Two module-boundary corrections**, both cases of a file drifting into `auth/` because auth prompted it:
 
 - **`user_uploads_root()` is not authentication, it is upload path resolution.** It belongs in the existing `src/ghsci/uploads.py` next to the sandbox validator it parameterises (`uploads.py:98-180`), taking `user_id` as an argument. Putting it in `auth/` would make `uploads.py` import `auth/`, inverting the dependency: uploads is a lower layer.
-- **`require_project` belongs in `api/dependencies.py`, not `auth_dependencies.py`.** It wraps `load_project_or_404` (`:122`) and `open_readable_project_backend` (`:139`), which live there; splitting a project-loading dependency across two modules means a reader chasing "how is a project resolved" reads two files. `auth_dependencies.py` answers *who is calling*; `dependencies.py` answers *what may they touch*. It imports `CurrentUserDep` — one direction, no cycle.
+- **`require_project` belongs in `api/dependencies.py`, not `auth_dependencies.py`.** It resolves the project through `_owned_project`, which lives there beside `open_readable_project_backend`; splitting a project-loading dependency across two modules means a reader chasing "how is a project resolved" reads two files. `auth_dependencies.py` answers *who is calling*; `dependencies.py` answers *what may they touch*. It imports `CurrentUserDep` — one direction, no cycle.
 
 ### 9.2 Backend — modified
 
@@ -857,7 +857,7 @@ Recorded in `docs/adr/0005-single-worker-api-retained.md`.
 | `storage/sqlite/repositories/__init__.py` | export `SqliteIdentityRepository` |
 | `api/app.py` | mode-conditional mounting of `auth_router` (phase 1) + `admin_router` (phase 2) per §4.0; `dependencies=[Depends(require_session)]` on the 18 protected `include_router` calls (of the 19 at `:381-399`, all but `health_router`) plus `admin_router`; move `require_shared_maintenance_lease` (§4.1); startup assertions incl. the symmetric sentinel check (§4.0); wire `app.state.auth_store` / `app.state.sessions` |
 | `api/maintenance_service.py` | **no change** — confirm `auth.sqlite` is absent from the `ResetTarget` list (`:162-268`) and add a test asserting it stays absent |
-| `api/dependencies.py` | ownership check inside the existing `gate.run` closure in `load_project_or_404` (`:122`) and `open_readable_project_backend` (`:139`) — no extra round trip |
+| `api/dependencies.py` | ownership check in `_owned_project`, run inside the `gate.run` calls of `require_project` and `open_readable_project_backend` — no extra round trip |
 | `api/routes/projects.py` | list via `list_projects_for_owner` (§5.1); `create_owned_draft` on `create_if_absent`; `AuthorizedProjectDep` on the direct-backend routes `:207,227,254,280` |
 | `api/routes/workflow.py` | ownership on `:340,381,638,671`; `created_by` at `:504,527`; carry `owner_id` through the mirror at `:443` |
 | `api/routes/system.py` | every route `Depends(require_admin)` |
