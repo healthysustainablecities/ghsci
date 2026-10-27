@@ -80,46 +80,44 @@ journeys run on the production build, served the way nginx serves it.
 
 ## Budgets
 
-Every route has a budget, and every budget is enforced. Relative gates compare
-merge base and candidate on the same runner; absolute budgets prevent a
-succession of individually small regressions.
+The bundle gate catches a heavy dependency reaching a page, and shows every
+page's size on every pull request. It does not hold pages to fixed sizes, and it
+never blocks a deploy.
 
-The canonical budgets are
+On a pull request that touches `svelte/`, CI's frontend job profiles both the
+change and its merge base (`HEAD^1`) on the same runner, and
+`scripts/bundle-budget.mjs` fails the job when a route's initial graph grows by
+more than `maxGrowthKiB` (15 KiB) Brotli in
 [`svelte/scripts/bundle-budgets.json`](../../svelte/scripts/bundle-budgets.json).
-On a pull request, CI's frontend job profiles both the change and its merge base
-(`HEAD^1`) on the same runner; a push to `main` — the PR it merged — is judged on
-the absolute budgets alone, which keeps the base build off the merge-to-deploy
-path. `scripts/bundle-budget.mjs` fails the job when:
+An `approvals` entry (`route`, `maxGrowthKiB`, `reason`, `pr`) records reviewed
+growth for one route. A route the base does not have is listed as new and not
+failed. Every run prints each route's size, with its change over the base, to the
+log and to the job summary. A push to `main`, and a pull request that leaves
+`svelte/` alone, have no base build: the sizes are reported and nothing fails.
 
-- **Relative:** a route's initial graph grows by more than `maxGrowthPercent`
-  (5%) Brotli. An `approvals` entry (`route`, `maxGrowthPercent`, `reason`,
-  `pr`) records reviewed growth for one route.
-- **Absolute:** a route exceeds its `brotliBytes`.
-- **Unbudgeted:** the build has a route with no budget (the failure names the
-  budget to add: its size plus 5%), or the file budgets a route the build no
-  longer has.
-- **Ratchet overdue**, on a pull request only: see below.
+15 KiB is above what features, translations and dependency bumps add to a page,
+and below what a misplaced heavy import does: MapLibre is about 200 KiB, the
+schema-form editor about 85, a chart library 30-60. The two shell leaks found by
+profiling on 2026-10-26 (8.0 and 10.9 KiB, below) are smaller than the limit;
+they show in the summary's sizes, and profiling, not a gate, is what found them.
 
-### Per-route budgets and the quarterly ratchet
+### Why there are no per-route budgets
 
-Since 2026-10-26 each route's budget is its own initial graph plus 5%
-(`ratchet.headroomPercent`), measured on the build that set it. Once a quarter
-(`ratchet.everyMonths`, 3, after `ratchet.last`) the budgets come down to each
-route's size then, plus 5%; a ratchet never raises one. It is one command, on a
-fresh profile:
+From 2026-10-02 the gate also held Analysis to an absolute budget, and from
+2026-10-26 every route to its own size plus 5%, lowered each quarter and never
+raised (a ratchet). Absolute budgets were judged on the push to `main` too, so a
+route over its budget stopped every deploy. They were removed on 2026-10-27:
 
-```bash
-node scripts/profile-bundle.mjs --output bundle-head.json
-node scripts/bundle-budget.mjs --head bundle-head.json --ratchet
-```
-
-which rewrites the file: every budget lowered where its route has shrunk, a new
-route added at its size plus 5%, a removed one dropped, and `ratchet.last` set to
-today. The script checks the calendar: once a quarter has passed since
-`ratchet.last`, a pull request's bundle job fails until the ratchet is committed,
-while a push to `main` only warns, so a date can never block a deploy. Raising a
-budget is a reviewed edit of the file, with the reason recorded below, as the
-Analysis raises are.
+- **They blocked work without changing it.** Analysis's cap was raised three
+  times in eleven days, once while it was blocking every deploy for 90 B, and
+  each time the decision was to keep the growth (the history below).
+- **They were about to block everything at once.** A day after the per-route
+  budgets were set, every route was within 3.5-4.7% of its budget, 6-8 KiB, and
+  had grown about 1 KiB. Most of a route is the shared shell, so a dependency
+  bump, a translation or a top-bar change grows all 28 routes together.
+- **5% is not a cost a person notices.** About 8 KiB Brotli: tens of
+  milliseconds on a slow mobile connection.
+- The 5% relative gate they sat beside never needed an approval.
 
 The first absolute budgets, set by the phase-0 programme, were targets rather
 than gates until a surface met them, and only Analysis ever did:
@@ -350,7 +348,8 @@ An output that differs outside its contract does not receive a performance score
 - A unit test that logs a console error or warning it did not declare with
   `expectConsoleOutput`, or declares one that never appears: **fail**.
 - Any svelte-check or ESLint warning: **fail**.
-- Bundle regression above the active budget: **fail**.
+- A pull request that grows a route's initial graph by more than 15 KiB Brotli
+  over its merge base, without an approval: **fail**.
 - Browser performance result without enough trials: inconclusive and **fail the
   qualification**, not necessarily the ordinary unit-test job.
 - Stored reports are evidence; relative gates remeasure base and head on the same
