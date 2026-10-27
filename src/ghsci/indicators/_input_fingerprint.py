@@ -1,10 +1,11 @@
 """Compute an indicator's ``input_fingerprint``.
 
 Extracted from the worker (pure): a SHA-256 over the resolved input identities +
-relationships + upstream result_sets + params + indicator version, per
-``06_CANONICAL_DATA_MODEL.md`` "input_fingerprint". Recomputing an upstream (new
-result_set id) or mutating containment under a scenario forces a downstream
-recompute; folding in ``network_mode`` keeps walk/bike/car results distinct.
+relationships + upstream result_sets' values + params + indicator version, per
+``06_CANONICAL_DATA_MODEL.md`` "input_fingerprint". An upstream recompute that
+stores other values, or mutating containment under a scenario, forces a
+downstream recompute; one that stores the same values does not; folding in
+``network_mode`` keeps walk/bike/car results distinct.
 """
 
 from __future__ import annotations
@@ -20,10 +21,12 @@ from ghsci._code_identity import (
     files_digest,
     import_closure,
     library_versions,
+    source_digest,
     storage_code_files,
 )
 from ghsci._hashing import canonical_digest
 from ghsci.indicators._input_resolver import _ResolvedInput
+from ghsci.indicators._values_digest import upstream_identity
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import FeatureAttributeInput
 from ghsci.storage.ids import IngestionRunId, ScenarioId
@@ -100,7 +103,8 @@ def _shared_core_hash() -> str:
 
 @functools.lru_cache(maxsize=256)
 def _module_source_hash(module_name: str) -> str:
-    """SHA-256 of one module's source bytes (the per-module level). A module
+    """SHA-256 of one module's syntax tree without its docstrings
+    (:func:`~ghsci._code_identity.source_digest`, the per-module level). A module
     without a resolvable source file (dynamically exec'd code) hashes to a
     constant sentinel — for such kernels only the manual ``version`` label and
     the shared level govern code identity.
@@ -114,7 +118,7 @@ def _module_source_hash(module_name: str) -> str:
     spec = importlib.util.find_spec(module_name)
     if spec is None or spec.origin is None or not Path(spec.origin).is_file():
         return "no-source"
-    return hashlib.sha256(Path(spec.origin).read_bytes()).hexdigest()
+    return source_digest(Path(spec.origin).read_bytes())
 
 
 def indicator_code_version(spec: IndicatorSpec) -> str:
@@ -189,10 +193,10 @@ def compute_input_fingerprint(
 
     Composition (sorted, canonicalized JSON): slug + version + code_version,
     scenario_id, network_mode, params, and per input alias either the upstream
-    result_set identity, the projected (feature_id, value) items, or the sorted
-    per-row ``(row_id, ingestion_run_id)`` tuples — plus, for grouped inputs, the
-    sorted relationship lineage tuples, and for ``weighted_mean`` inputs the
-    sorted weight-observation lineage tuples.
+    result_set's values digest, the projected (feature_id, value) items, or the
+    sorted per-row ``(row_id, ingestion_run_id)`` tuples — plus, for grouped
+    inputs, the sorted relationship lineage tuples, and for ``weighted_mean``
+    inputs the sorted weight-observation lineage tuples.
 
     ``code_version`` (two-level: shared engine/helper hash ⊕ the slug's
     defining-module hash) is what makes a kernel/helper edit invalidate the
@@ -248,18 +252,18 @@ def compute_input_fingerprint(
                 )
             payload["inputs"][alias] = entry
             continue
-        # For ``IndicatorResultInput``, identity is fully covered by
-        # ``upstream_result_set: (id, input_fingerprint)`` — the upstream
-        # result_set id changes whenever its rows do (recomputing always produces
-        # a new id). ``IndicatorResultRow`` has no ``id`` / ``ingestion_run_id``
+        # For ``IndicatorResultInput``, identity is the digest of the values the
+        # upstream stored (``upstream_identity``), not its result_set id and
+        # fingerprint: those move whenever it recomputes, and the fingerprint
+        # carries its code identity, so a recompute to the same values used to
+        # invalidate every consumer (early cutoff, ``_values_digest``).
+        # ``IndicatorResultRow`` has no ``id`` / ``ingestion_run_id``
         # fields, so the per-row enumeration produced sorted lists of ``("", "")``
         # tuples — noise that paid 88k Pydantic ``__getattr__`` calls per call.
         # Skip it when an upstream result_set is present.
         if resolved.upstream_result_set is not None:
-            rs = resolved.upstream_result_set
-            entry["upstream_result_set"] = (
-                str(rs.id),
-                rs.input_fingerprint,
+            entry["upstream_result_set"] = upstream_identity(
+                resolved.upstream_result_set
             )
         elif (
             isinstance(resolved.data, dict)
@@ -357,13 +361,14 @@ def _iter_rows_for_fingerprint(data: Any) -> Iterator[HasLineage]:
 
     Aggregate-pushdown case: when ``data`` is ``dict[parent, float]`` (from
     ``IndicatorResultInput(aggregation='mean')``) there are no upstream rows
-    materialised; the fingerprint's ``upstream_result_set.input_fingerprint``
-    already covers identity for that branch. Yield nothing in that case."""
+    materialised; the fingerprint's ``upstream_result_set`` term (the upstream's
+    values digest) already covers identity for that branch. Yield nothing in
+    that case."""
     if isinstance(data, dict):
         for group_rows in data.values():
             if not isinstance(group_rows, list):
                 # Aggregate pushdown — scalar per parent. Identity is covered by
-                # the upstream result_set fingerprint.
+                # the upstream result_set's values digest.
                 return
             yield from group_rows
     else:

@@ -44,6 +44,7 @@ from ghsci.indicators._result_writer import (
     to_persisted_batch,
 )
 from ghsci.indicators._reuse_key import compute_reuse_key
+from ghsci.indicators._values_digest import VALUES_DIGEST_KEY, result_values_digest
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import IndicatorContext, IndicatorResultBatch
@@ -116,6 +117,17 @@ def _values_from_kernel_output(
             ]
         return dict(zip(map(FeatureId, persisted.feature_ids), values, strict=True))
     return intermediate_values(spec, kernel_rows)
+
+
+def _record_values_digest(
+    spec: IndicatorSpec,
+    kernel_rows: IndicatorResultBatch | list[Any],
+    lineage: dict[str, Any],
+) -> None:
+    """Stamp the digest of the values about to be stored, which consumers are
+    keyed on (``_values_digest``), into the completion lineage."""
+    with task_performance_phase("persist_results.values_digest"):
+        lineage[VALUES_DIGEST_KEY] = result_values_digest(spec, kernel_rows)
 
 
 class IndicatorWorker:
@@ -280,6 +292,9 @@ class IndicatorWorker:
         ephemeral = is_ephemeral_spec(spec)
         if existing is not None:
             if existing.status == "succeeded":
+                recorder = current_task_performance()
+                if recorder is not None:
+                    recorder.increment("reused_result_set")
                 if EPHEMERAL_LINEAGE_KEY in (existing.lineage_json or {}):
                     # The guard skipped the kernel, so this run holds none of
                     # the intermediate's values — and the set on disk has no
@@ -422,14 +437,21 @@ class IndicatorWorker:
                         kernel_rows,
                         completion_lineage=completion_lineage,
                     )
+                if isinstance(kernel_rows, IndicatorResultBatch) and (
+                    kernel_rows.nulls is None or not any(kernel_rows.nulls)
+                ):
+                    # Mapped first, so its contract checks raise before
+                    # anything is digested.
+                    batch = to_persisted_batch(spec, rs.id, kernel_rows)
+                    _record_values_digest(spec, kernel_rows, completion_lineage)
+                    return self._backend.indicator_result.write_batch_and_complete(
+                        rs.id,
+                        batch,
+                        completed_at=datetime.now(UTC),
+                        lineage_json=completion_lineage,
+                    )
+                _record_values_digest(spec, kernel_rows, completion_lineage)
                 if isinstance(kernel_rows, IndicatorResultBatch):
-                    if kernel_rows.nulls is None or not any(kernel_rows.nulls):
-                        return self._backend.indicator_result.write_batch_and_complete(
-                            rs.id,
-                            to_persisted_batch(spec, rs.id, kernel_rows),
-                            completed_at=datetime.now(UTC),
-                            lineage_json=completion_lineage,
-                        )
                     # Nulls are rows of their own (flag and lineage), which
                     # the columnar write does not carry.
                     kernel_rows = batch_rows(kernel_rows)
@@ -513,6 +535,9 @@ class IndicatorWorker:
         if recorder is not None:
             recorder.increment("ephemeral_row_count", len(values))
         lineage = dict(completion_lineage or {})
+        # Digested as the rows it would have stored, so its consumers are keyed
+        # the same way whether it is held in memory or written.
+        _record_values_digest(spec, kernel_rows, lineage)
         lineage[EPHEMERAL_LINEAGE_KEY] = spec.result_grain
         # The count the rows would have had: the only trace of the intermediate's
         # size once it is not on disk, and what a certify run compares.

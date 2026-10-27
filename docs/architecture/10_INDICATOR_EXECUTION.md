@@ -59,9 +59,9 @@ Outputs: an execution DAG. Each node carries:
 - resolved `parameters` (decorator defaults + config-snapshot overrides + caller overrides, validated against the parameter JSON Schema)
 - `input_fingerprint` (definition in [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md))
 - the resolved typed input plan (per alias: kind, source identity, `valid_at`)
-- a `staleness` decision: `reuse` | `recompute` | `block` - `reuse` — an existing `indicator_result_set` with `status='succeeded'` and matching `input_fingerprint` is current. - `recompute` — no matching successful result_set, or upstream dependencies have moved. - `block` — a plan-time validation surface (see [`09_INDICATOR_LIFECYCLE.md`](09_INDICATOR_LIFECYCLE.md)) failed.
+- a `staleness` decision: `reuse` | `recompute` | `block` - `reuse` — an existing `indicator_result_set` with `status='succeeded'` and matching `input_fingerprint` is current. - `recompute` — no matching successful result_set, or the values of upstream dependencies have moved. - `block` — a plan-time validation surface (see [`09_INDICATOR_LIFECYCLE.md`](09_INDICATOR_LIFECYCLE.md)) failed.
 
-DAG edges come from `indicator_dependency`. The planner schedules upstream nodes first; a downstream `recompute` automatically forces a fingerprint recheck on its consumers.
+DAG edges come from `indicator_dependency`. The planner schedules upstream nodes first; an upstream `recompute` forces a fingerprint recheck on its consumers, which recompute only when the values it stored differ from those they were computed from (early cutoff: a consumer is keyed on its upstream's `values_sha256`, see [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md), "Idempotency at task dispatch").
 
 The planner must:
 
@@ -103,7 +103,10 @@ The `input_fingerprint` automatically captures relationship state because the re
 7. **Close the result set** via
    `IndicatorResultRepository.complete_result_set(...)`: update to
    `status='succeeded'` and record `completed_at`. The set remains a private,
-   immutable build record.
+   immutable build record. Its `lineage_json` records `values_sha256`, the
+   digest of the rows just stored (`_values_digest.result_values_digest`), which
+   every consumer of the set is keyed on; a compute intermediate, which stores
+   no rows, records the digest of the rows it would have stored.
 8. **Optionally trigger materializers** declared in `materializations_json`. V1 is lazy-on-request only — see "Materialization" below.
 
 After every scheduled indicator task succeeds, the orchestrator collects the

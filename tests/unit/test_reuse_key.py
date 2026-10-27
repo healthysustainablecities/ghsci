@@ -81,6 +81,7 @@ class _Backend:
                 class _RS:
                     id = pair[0]
                     input_fingerprint = pair[1]
+                    lineage_json = backend.state.get("upstream_lineage", {})
 
                 return _RS()
 
@@ -159,6 +160,19 @@ def test_every_mutation_class_moves_the_key(mutation: str) -> None:
         backend.state["upstream"] = ("rs-2", "fp-2")
     else:
         backend.state[mutation] = "11|CHANGED"
+    assert _key(backend) != before
+
+
+def test_an_upstream_recomputed_to_the_same_values_keeps_the_key() -> None:
+    """Early cutoff: a new upstream set (new id, new fingerprint, so its own
+    code changed) that stored the same values keys its consumer as before; one
+    that stored other values does not."""
+    backend = _Backend()
+    backend.state["upstream_lineage"] = {"values_sha256": "v-1"}
+    before = _key(backend)
+    backend.state["upstream"] = ("rs-2", "fp-2")
+    assert _key(backend) == before
+    backend.state["upstream_lineage"] = {"values_sha256": "v-2"}
     assert _key(backend) != before
 
 

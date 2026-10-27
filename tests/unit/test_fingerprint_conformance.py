@@ -54,7 +54,9 @@ BAIL_KINDS = {AssetInput, ParameterInput}
 #   relationships       → relationship-lineage digest (+ parent row digest)
 #   weight_observations → weight observation lineage digest
 #   weight_multipliers  → coverage-multiplier values digest
-#   upstream_result_set → (result_set_id, input_fingerprint) pair
+#   upstream_result_set → the upstream's values digest, or its
+#                         (result_set_id, input_fingerprint) pair when it
+#                         recorded none (both sides: upstream_identity)
 #   database_digests    → repository digests (pushdowns; same digests the
 #                         reuse key reads directly)
 IDENTITY_FIELDS = {

@@ -64,7 +64,7 @@ Two tiers are chosen by artifact nature (`durable_base(ctx, ns, tier=…)`):
 | Tier | What | Location | Key | Examples |
 |---|---|---|---|---|
 | **1 — source downloads** | bytes fetched from an external provider, identified by their **source** (project-independent) | `cache.dir/<ns>` (**cross-project** — one download serves every project in that region) | source identity | OSM region extract (`cache.dir/osm`, key = `extract_id`+upstream md5); population (`cache.dir/population` — the WorldPop country file and the AOI clip are separate artifacts, so the ~90 MB country download is reused across region tweaks; GHSL tiles are staging intermediates of the clip artifact, discarded after the mosaic); GTFS feed zips (`cache.dir/gtfs/<provider>`, identity-addressed by provider + feed id + the server-resolved download URL, also recorded in the manifest) |
-| **2 — derived computations** | outputs of running code over inputs, identified by their **inputs** (project-dependent) | `artifact_dir/<ns>` (**per-project**) | `ctx.input_fingerprint` (= the runner idempotency material: params + upstream identity + source content), **catalog identity additionally project-scoped** by `get_or_build_cached` — a content key alone would make two projects with identical inputs fight over one catalog row | OSM parse (`…/osm/standardized`), network graph (`…/network/graph`), GTFS stats (`…/gtfs/stats`) |
+| **2 — derived computations** | outputs of running code over inputs, identified by their **inputs** (project-dependent) | `artifact_dir/<ns>` (**per-project**) | `ctx.input_fingerprint` (= the runner idempotency material: params + upstream identity + source content + the loaders' code identity), **catalog identity additionally project-scoped** by `get_or_build_cached` — a content key alone would make two projects with identical inputs fight over one catalog row | OSM parse (`…/osm/standardized`), network graph (`…/network/graph`), GTFS stats (`…/gtfs/stats`) |
 
 `LoaderContext` carries both durable roots (`cache_dir`, `artifact_dir`) plus the per-loader
 `input_fingerprint` and the `force_refresh` flag — all threaded by the runner. When a durable root
@@ -115,6 +115,11 @@ disables loader reuse as well as small server caches; builds fall back to scratc
   stampede would breach the 1 req/s cap and get us banned).
 - **Stale-after-deploy** — keys carry a schema version (`geocoding:v1:…`, `region_preview:v1:…`);
   bump it when geocode-parse or geometry logic changes so old entries are ignored, not served.
+  Derived loader artifacts and computed results need no bump: their keys hold the code identity
+  of what computes them, each module hashed as its syntax tree without its docstrings, so an edit
+  to that code rebuilds them and an edit to a docstring or a comment does not. An indicator that
+  reads another one is keyed on the values that one stored, so it is not rebuilt when its upstream
+  recomputes to the same values (`12_ORCHESTRATION.md`, "Idempotency at task dispatch").
 - **Errors aren't cached** — only successful results; transient failures propagate so a retry can
   succeed.
 - **Disk hygiene** — small cachelib namespaces use TTL/LRU thresholds. Loader
