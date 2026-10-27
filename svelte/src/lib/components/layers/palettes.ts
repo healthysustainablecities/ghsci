@@ -1,7 +1,13 @@
 // Industry-standard choropleth palettes the user can pick in Preferences → Map
-// appearance. Perceptual palettes (Viridis…Turbo) are sampled from d3's continuous
+// appearance. Perceptual palettes (Viridis…Cividis) are sampled from d3's continuous
 // interpolators at N evenly-spaced stops; ColorBrewer sequential palettes use d3's
 // pre-quantised N-class `scheme*` arrays (defined for 3..9 classes).
+//
+// Every one rises in lightness from low to high, so the classes keep their order
+// for a colour-blind reader and in greyscale. Turbo, a rainbow, was dropped: its
+// lightness rises and then falls, and it leans on red against green, so those
+// readers could not tell which of two classes is the higher. A saved Turbo pick
+// paints with the fallback ramp.
 //
 // The colours feed the ONE ChoroplethScale (#lib/choropleth) that drives the map
 // `step` expression, the legend, and the histogram bars — so a palette switch
@@ -15,7 +21,6 @@ import {
 	interpolateInferno,
 	interpolatePlasma,
 	interpolateCividis,
-	interpolateTurbo,
 	schemeBlues,
 	schemeGreens,
 	schemeYlOrRd,
@@ -44,8 +49,7 @@ const INTERPOLATORS: Record<string, (t: number) => string> = {
 	magma: interpolateMagma,
 	inferno: interpolateInferno,
 	plasma: interpolatePlasma,
-	cividis: interpolateCividis,
-	turbo: interpolateTurbo
+	cividis: interpolateCividis
 };
 
 /** d3 ColorBrewer pre-quantised schemes (index by class count 3..9), by palette id. */
@@ -78,7 +82,6 @@ export const PALETTES: readonly PaletteOption[] = [
 	{ id: 'inferno', label: 'Inferno', ramp: sample(interpolateInferno, PREVIEW_CLASSES) },
 	{ id: 'plasma', label: 'Plasma', ramp: sample(interpolatePlasma, PREVIEW_CLASSES) },
 	{ id: 'cividis', label: 'Cividis', ramp: sample(interpolateCividis, PREVIEW_CLASSES) },
-	{ id: 'turbo', label: 'Turbo', ramp: sample(interpolateTurbo, PREVIEW_CLASSES) },
 	{
 		id: 'blues',
 		get label() {

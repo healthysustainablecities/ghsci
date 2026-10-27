@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchValueSummary } from './valuesTransport';
+import { fetchValueClasses, fetchValueSummary } from './valuesTransport';
 
 describe('fetchValueSummary', () => {
 	afterEach(() => vi.unstubAllGlobals());
@@ -49,5 +49,66 @@ describe('fetchValueSummary', () => {
 			})
 		);
 		await expect(fetchValueSummary('p', 'rs', null)).rejects.toThrow(/not monotonic/);
+	});
+});
+
+describe('fetchValueClasses', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	const answer = (body: Record<string, unknown>) =>
+		vi.stubGlobal('fetch', () => Promise.resolve({ ok: true, json: () => Promise.resolve(body) }));
+
+	it('asks for the counts at the breaks of a scale, with the display floor and signal', async () => {
+		const controller = new AbortController();
+		let requestUrl = '';
+		let requestSignal: AbortSignal | null | undefined;
+		vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+			requestUrl = url;
+			requestSignal = init?.signal;
+			return Promise.resolve({
+				ok: true,
+				json: () =>
+					Promise.resolve({
+						result_set_id: 'rs',
+						breaks: [14.285714285714286, 40],
+						cells: [1, 2, 3],
+						population: [10, 20, 70]
+					})
+			});
+		});
+
+		const counts = await fetchValueClasses(
+			'p',
+			'rs',
+			[14.285714285714286, 40],
+			1,
+			controller.signal
+		);
+		const query = new URL(requestUrl, 'http://x').searchParams;
+		expect(query.get('format')).toBe('classes');
+		expect(query.getAll('breaks')).toEqual(['14.285714285714286', '40']);
+		expect(query.get('minimum')).toBe('1');
+		expect(requestSignal).toBe(controller.signal);
+		expect(counts).toEqual({
+			breaks: [14.285714285714286, 40],
+			cells: [1, 2, 3],
+			population: [10, 20, 70]
+		});
+	});
+
+	it('reads no population as none', async () => {
+		answer({ result_set_id: 'rs', breaks: [], cells: [4], population: null });
+		expect((await fetchValueClasses('p', 'rs', [], null)).population).toBeNull();
+	});
+
+	it('refuses counts for other breaks or of the wrong shape', async () => {
+		answer({ result_set_id: 'rs', breaks: [10], cells: [1, 2], population: null });
+		await expect(fetchValueClasses('p', 'rs', [20], null)).rejects.toThrow(/breaks/);
+		answer({ result_set_id: 'rs', breaks: [10], cells: [1, 2, 3], population: null });
+		await expect(fetchValueClasses('p', 'rs', [10], null)).rejects.toThrow(/counts/);
+		answer({ result_set_id: 'rs', breaks: [10], cells: [1, -2], population: [1, 1] });
+		await expect(fetchValueClasses('p', 'rs', [10], null)).rejects.toThrow(/counts/);
+		answer({ result_set_id: 'other', breaks: [10], cells: [1, 2], population: null });
+		await expect(fetchValueClasses('p', 'rs', [10], null)).rejects.toThrow(/identity/);
 	});
 });

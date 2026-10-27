@@ -51,8 +51,8 @@ describe('PreferencesStore', () => {
 		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, layers: {} }));
 		expect(new PreferencesStore().prefs.palette).toBe('viridis');
 
-		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, palette: 'turbo', layers: {} }));
-		expect(new PreferencesStore().prefs.palette).toBe('turbo');
+		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, palette: 'magma', layers: {} }));
+		expect(new PreferencesStore().prefs.palette).toBe('magma');
 	});
 
 	it('resetLayer reverts one layer, reset() reverts everything', () => {

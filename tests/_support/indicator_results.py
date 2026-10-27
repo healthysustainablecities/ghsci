@@ -19,6 +19,7 @@ from ghsci.storage.interfaces.indicator_catalog import (
     IndicatorDefinitionRow,
 )
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
+from ghsci.storage.interfaces.observation import ObservationWrite
 
 _NOW = datetime.now(UTC)
 # WKB POLYGON((0 0,1 0,1 1,0 1,0 0)).
@@ -33,10 +34,13 @@ _BOX_WKB = (
 SLUG = "population_per_sqkm"
 
 
-def seed_grid_result_set(pb: Any, values: list[float | None]) -> tuple[Any, list[Any]]:
+def seed_grid_result_set(
+    pb: Any, values: list[float | None], population: list[float] | None = None
+) -> tuple[Any, list[Any]]:
     """One grid cell per value and a succeeded ``population_per_sqkm`` result
-    set over them, in the project backend ``pb``. Returns ``(result_set_id,
-    [feature_ids])``, the ids in the order of ``values``."""
+    set over them, in the project backend ``pb``; with ``population``, each
+    cell's ``population_total`` too. Returns ``(result_set_id, [feature_ids])``,
+    the ids in the order of ``values``."""
     # DuckDB enforces result_set.indicator_slug → indicator definition FK.
     pb.indicator_catalog.sync(
         CatalogManifest(
@@ -102,6 +106,21 @@ def seed_grid_result_set(pb: Any, values: list[float | None]) -> tuple[Any, list
         ]
     )
     fids = [f.id for f in feats]
+    if population is not None:
+        pb.observation.bulk_upsert_current_observations(
+            [
+                ObservationWrite(
+                    feature_id=fid,
+                    attribute_key="population_total",
+                    value_type="numeric",
+                    value_numeric=people,
+                    source_id=src.id,
+                    ingestion_run_id=run.id,
+                    valid_from=_NOW,
+                )
+                for fid, people in zip(fids, population, strict=True)
+            ]
+        )
     rs = pb.indicator_result.open_result_set(
         indicator_slug=SLUG,
         task_run_id=TaskId(uuid4()),

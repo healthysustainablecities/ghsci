@@ -71,11 +71,16 @@ def _config() -> Any:
     )
 
 
-def _seed_result_set(backend: Any, pid: ProjectId) -> tuple[Any, list[Any]]:
+def _seed_result_set(
+    backend: Any, pid: ProjectId, population: list[float] | None = None
+) -> tuple[Any, list[Any]]:
     """Register the project, seed 3 grid cells, and a succeeded result_set with
-    values [10, 20, None] over them. Returns (result_set_id, [feature_ids])."""
+    values [10, 20, None] over them; with ``population``, each cell's
+    ``population_total`` too. Returns (result_set_id, [feature_ids])."""
     backend.project_config.save_intent(pid, _config())
-    return seed_grid_result_set(backend.open_project_backend(pid), [10.0, 20.0, None])
+    return seed_grid_result_set(
+        backend.open_project_backend(pid), [10.0, 20.0, None], population
+    )
 
 
 def _seed_scoped_sample_point_result_set(
@@ -418,6 +423,68 @@ def test_values_summary_is_bounded_scoped_and_filterable(backend: Any) -> None:
         params={"format": "summary", "minimum": "nan"},
     )
     assert non_finite.status_code == 422
+
+
+@pytest.mark.integration
+def test_values_classes_count_cells_and_people_per_class(backend: Any) -> None:
+    """The legend's classes: the cells and people in each, for the breaks the
+    browser classed the map with. A value at a break is in the class above it,
+    as the map's ``step`` paints it; a cell with no value is in none."""
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, _ = _seed_result_set(backend, pid, population=[100.0, 300.0, 50.0])
+    client = TestClient(app)
+    url = f"/api/v1/projects/{pid}/indicator-results/{rsid}/values"
+
+    response = client.get(url, params={"format": "classes", "breaks": [10, 15]})
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "result_set_id": str(rsid),
+        "indicator_slug": _SLUG,
+        "grain": "grid_cell",
+        "breaks": [10.0, 15.0],
+        "cells": [0, 1, 1],
+        "population": [0.0, 100.0, 300.0],
+    }
+    assert response.headers["etag"]
+
+    # The display floor the summary takes, so the classes count what is painted.
+    floored = client.get(
+        url, params={"format": "classes", "breaks": [10, 15], "minimum": 15}
+    ).json()
+    assert floored["cells"] == [0, 0, 1]
+    assert floored["population"] == [0.0, 0.0, 300.0]
+
+    # A scale with no breaks is one class.
+    single = client.get(url, params={"format": "classes"}).json()
+    assert single["breaks"] == []
+    assert single["cells"] == [2]
+    assert single["population"] == [400.0]
+
+    for bad in ([15, 10], [10, 10], ["nan"], ["inf"], list(range(20))):
+        refused = client.get(url, params={"format": "classes", "breaks": bad})
+        assert refused.status_code == 422, bad
+    assert (
+        client.get(url, params={"format": "summary", "breaks": [10]}).status_code == 422
+    )
+
+
+@pytest.mark.integration
+def test_values_classes_without_population_counts_cells_only(backend: Any) -> None:
+    """A grain with no population observation has cells to count but no people."""
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, _ = _seed_result_set(backend, pid)
+    body = (
+        TestClient(app)
+        .get(
+            f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
+            params={"format": "classes", "breaks": [15]},
+        )
+        .json()
+    )
+    assert body["cells"] == [1, 1]
+    assert body["population"] is None
 
 
 @pytest.mark.integration

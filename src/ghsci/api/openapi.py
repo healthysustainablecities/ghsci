@@ -483,13 +483,20 @@ def _referenced(schema: dict[str, Any], name: str) -> bool:
     return ref in json.dumps(schema["paths"]) or ref in json.dumps(others)
 
 
+def _repeated(parameter: dict[str, Any]) -> bool:
+    schema = parameter.get("schema", {})
+    return any(s.get("type") == "array" for s in (schema, *schema.get("anyOf", ())))
+
+
 def document_paging(schema: dict[str, Any]) -> dict[str, Any]:
     """Document every paged list's ``Link`` header and ``next`` link.
 
     A paged list is an operation that takes ``page_token``. Its ``next`` link
     repeats the request, path and query (the deprecated ``cursor`` aside), with
     ``page_token`` from the body: what a client, or Schemathesis's state
-    machine, follows to the next page.
+    machine, follows to the next page. A runtime expression names one value, so
+    a repeated parameter (``breaks``) is left out of the link; the ``Link``
+    header repeats it.
     """
     for methods in schema["paths"].values():
         for operation in methods.values():
@@ -504,6 +511,7 @@ def document_paging(schema: dict[str, Any]) -> dict[str, Any]:
                 if p["in"] in ("path", "query")
                 and p["name"] != "page_token"
                 and not p.get("deprecated", False)
+                and not _repeated(p)
             }
             success = operation["responses"]["200"]
             success.setdefault("headers", {})["Link"] = _header("Link")

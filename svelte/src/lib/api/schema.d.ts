@@ -1940,14 +1940,18 @@ export interface paths {
          *     them so the distribution + scale see only real numbers.
          *
          *     ``format=summary`` returns a bounded 101-quantile distribution for a metric
-         *     already carried by vector tiles. ``minimum`` applies the same inclusive
-         *     display floor before summarising; it is rejected for the other formats.
+         *     already carried by vector tiles. ``format=classes`` counts the same values
+         *     into the classes ``breaks`` divide them into (repeat the parameter, low to
+         *     high; none is one class), with each class's people: the map's legend, which
+         *     the browser classes from the summary. ``minimum`` applies the same inclusive
+         *     display floor to both; it is rejected for ``json``, and ``breaks`` for all
+         *     but ``classes``.
          *
          *     ``format=json`` pages like every list (``limit``, ``page_token``, ``Link``),
          *     in feature-id order. The page is cut after the reporting-scope filter, so
          *     the whole set is read for each page; what the cap bounds is the answer.
-         *     ``limit`` and ``page_token`` are rejected for ``format=summary``, which has
-         *     one bounded answer.
+         *     ``limit`` and ``page_token`` are rejected for ``summary`` and ``classes``,
+         *     which have one bounded answer each.
          */
         get: operations["get_indicator_result_values"];
         put?: never;
@@ -3390,6 +3394,27 @@ export interface components {
             methodology?: string | null;
             /** Gtfs Coverage Gate */
             gtfs_coverage_gate?: number | null;
+        };
+        /**
+         * IndicatorValueClassesResponse
+         * @description The cells and people in each class of a classed map, for its legend.
+         */
+        IndicatorValueClassesResponse: {
+            /**
+             * Result Set Id
+             * Format: uuid
+             */
+            result_set_id: string;
+            /** Indicator Slug */
+            indicator_slug: string;
+            /** Grain */
+            grain: string;
+            /** Breaks */
+            breaks: number[];
+            /** Cells */
+            cells: number[];
+            /** Population */
+            population: number[] | null;
         };
         /**
          * IndicatorValueSummaryResponse
@@ -7989,12 +8014,13 @@ export interface operations {
         parameters: {
             query?: {
                 include_nulls?: boolean;
-                format?: "json" | "summary";
+                format?: "json" | "summary" | "classes";
                 minimum?: number | null;
                 /** @description The most values this page holds (`format=json` only). */
                 limit?: number;
                 /** @description The `next_page_token` of the previous page. Leave it out for the first page. */
                 page_token?: string | null;
+                breaks?: number[] | null;
             };
             header?: never;
             path: {
@@ -8012,7 +8038,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IndicatorValuesResponse"] | components["schemas"]["IndicatorValueSummaryResponse"];
+                    "application/json": components["schemas"]["IndicatorValuesResponse"] | components["schemas"]["IndicatorValueSummaryResponse"] | components["schemas"]["IndicatorValueClassesResponse"];
                 };
             };
             400: components["responses"]["BadRequest"];

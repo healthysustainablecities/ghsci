@@ -1,8 +1,8 @@
 import { browser } from '$app/env';
 import { catalogMetricsQuery } from '#lib/api/metrics.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
-import { resultSummaryQuery } from '#lib/api/results.js';
-import type { ValueSummary } from '#lib/api/valuesTransport.js';
+import { resultClassesQuery, resultSummaryQuery } from '#lib/api/results.js';
+import type { ClassCounts, ValueSummary } from '#lib/api/valuesTransport.js';
 import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import { HeldFrame } from '#lib/async/heldFrame.svelte.js';
 import { choroplethScale, fixedScaleFor, type ChoroplethScale } from '#lib/choropleth/index.js';
@@ -68,6 +68,11 @@ interface AnalysisResultsController {
 	readonly selectedFamilyKey: string | null;
 	readonly indicatorVisible: boolean;
 	readonly scale: ChoroplethScale;
+	/** The committed frame's cells and people per class of `scale`; null until
+	 *  counted, or when they could not be. */
+	readonly classes: ClassCounts | null;
+	/** Those counts are on their way. */
+	readonly classesPending: boolean;
 	readonly frame: ResultFrame | null;
 	readonly grainLayer: LayerManifestEntry | null;
 	/** The committed frame, as the map paints it. */
@@ -202,6 +207,13 @@ export function createAnalysisResultsController(
 		);
 	}
 	const scale = $derived(scaleOf(frame?.summary, frame?.item.unit));
+	// Counted once the frame's scale is built: its breaks are what is counted.
+	const classesQuery = resultClassesQuery(
+		projectId,
+		() => frame?.summary.resultSetId ?? null,
+		() => scale.breaks,
+		() => emptyBelow
+	);
 	const paintFrame = $derived<PaintFrame | null>(
 		frame ? { tiles: frame.tiles, attribute: frame.item.slug, scale, hideBelow: emptyBelow } : null
 	);
@@ -296,6 +308,12 @@ export function createAnalysisResultsController(
 		},
 		get scale() {
 			return scale;
+		},
+		get classes() {
+			return classesQuery.data ?? null;
+		},
+		get classesPending() {
+			return classesQuery.isPending;
 		},
 		get frame() {
 			return frame;

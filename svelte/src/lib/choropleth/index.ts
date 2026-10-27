@@ -12,3 +12,4 @@ export {
 } from './classification';
 export { choroplethScale, type ChoroplethScale } from './scale';
 export { fixedScaleFor } from './fixedScales';
+export { legendClasses, type ClassTally, type LegendClass } from './legend';

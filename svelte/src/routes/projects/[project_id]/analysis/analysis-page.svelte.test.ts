@@ -9,9 +9,22 @@ vi.mock('#lib/api/client.js', () => ({
 	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
 // The value summary is a raw-fetch module, not the openapi client — mock it at the
-// module seam and keep driving it from the same Record fixtures via `wireGet`.
-const { fetchSummary } = vi.hoisted(() => ({ fetchSummary: vi.fn() }));
-vi.mock('#lib/api/valuesTransport.js', () => ({ fetchValueSummary: fetchSummary }));
+// module seam and keep driving it from the same Record fixtures via `wireGet`. The
+// legend's class counts come from the same module; every cell lands in one class.
+const { fetchSummary, fetchClasses } = vi.hoisted(() => ({
+	fetchSummary: vi.fn(),
+	fetchClasses: vi.fn((_projectId: string, _rsid: string, breaks: readonly number[]) =>
+		Promise.resolve({
+			breaks: [...breaks],
+			cells: [...breaks.map(() => 0), 1],
+			population: null
+		})
+	)
+}));
+vi.mock('#lib/api/valuesTransport.js', () => ({
+	fetchValueSummary: fetchSummary,
+	fetchValueClasses: fetchClasses
+}));
 const { goto, replaceState } = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto, replaceState }));
 // A real, drivable address. This page reads `page.url.searchParams` for the

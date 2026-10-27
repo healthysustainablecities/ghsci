@@ -2,9 +2,10 @@
 // §9.3). The root layout consults this to decide whether to draw the top bar
 // and apply the session gate — without it, /login would be gated by the very
 // gate that redirects to /login (an infinite loop) and would render the app
-// chrome above the sign-in form.
+// chrome above the sign-in form. The accessibility statement is here too: it
+// must be readable by someone who cannot sign in.
 
-const AUTH_PATHS = ['/login', '/invite'] as const;
+const AUTH_PATHS = ['/login', '/invite', '/accessibility'] as const;
 
 export function isAuthPath(pathname: string): boolean {
 	return AUTH_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));

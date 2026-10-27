@@ -13,6 +13,7 @@
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { onMount } from 'svelte';
 	import { encode } from 'uqr';
@@ -274,4 +275,9 @@
 			</form>
 		{/if}
 	</div>
+	<p class="text-center text-xs">
+		<a class="text-muted-foreground hover:text-foreground underline" href="/accessibility">
+			{m.a11y_title()}
+		</a>
+	</p>
 </div>
