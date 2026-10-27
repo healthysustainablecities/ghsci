@@ -27,11 +27,11 @@ import pytest
 import ghsci.api.app  # noqa: F401 — imports every route module and its errors
 import ghsci.api.auth_errors  # noqa: F401
 from ghsci.api.errors import (
-    _PROBLEM_TYPE_BASE,
     _STATIC_PROBLEMS,
     HTTP_EXCEPTION_PROBLEMS,
     ProblemError,
 )
+from ghsci.api.problem_types import PROBLEM_TYPE_BASE
 from ghsci.storage.errors import StorageError
 
 pytestmark = pytest.mark.unit
@@ -113,6 +113,6 @@ def test_no_row_documents_a_code_nothing_answers() -> None:
 
 def test_problem_types_name_the_catalogue() -> None:
     """Every ``type`` is the base followed by the code, the anchor of its row."""
-    assert _PROBLEM_TYPE_BASE == "https://docs.ghsci.org/errors/"
+    assert PROBLEM_TYPE_BASE == "https://docs.ghsci.org/errors/"
     text = _CATALOGUE.read_text(encoding="utf-8")
-    assert f"`{_PROBLEM_TYPE_BASE}<code>`" in text
+    assert f"`{PROBLEM_TYPE_BASE}<code>`" in text

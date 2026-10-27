@@ -20,11 +20,10 @@ from ghsci.api.routes.admin._shared import (
     LegacyCursor,
     charge_invite_mint,
     decode_cursor,
-    deliver_invite,
     domain_is_allowed,
     fresh_invite_expiry,
-    invite_url_for,
     keyset_page,
+    send_invite,
     translate_invite_errors,
 )
 from ghsci.auth.audit import audit
@@ -155,18 +154,15 @@ def create_invite(
         role=body.role,
         purpose=body.purpose,
     )
-    # AFTER the invite has committed, and after its own audit record. Delivery
-    # is a separate act with a separate outcome: an invite that exists but was
-    # not delivered is a normal, recoverable state, and rolling the creation
-    # back because a mail server was down would be the wrong repair.
-    invite_url = invite_url_for(request, raw)
-    report = deliver_invite(
+    # AFTER the invite has committed, and after its own audit record: rolling
+    # the creation back because a mail server was down would be the wrong repair.
+    invite_url, report = send_invite(
         runtime,
         request,
-        email,
-        invite_url,
-        body.purpose,
-        invite.expires_at,
+        raw,
+        email=email,
+        purpose=body.purpose,
+        expires_at=invite.expires_at,
         invite_id=invite.id,
         actor_id=str(admin.user.id),
     )
@@ -267,14 +263,13 @@ def resend_invite(
         target_email=current.email_normalized,
         purpose=current.purpose,
     )
-    invite_url = invite_url_for(request, raw)
-    report = deliver_invite(
+    invite_url, report = send_invite(
         runtime,
         request,
-        current.email_normalized,
-        invite_url,
-        current.purpose,
-        expires_at,
+        raw,
+        email=current.email_normalized,
+        purpose=current.purpose,
+        expires_at=expires_at,
         invite_id=invite_key,
         actor_id=str(admin.user.id),
         # The mail says so. The recipient may hold two messages that look

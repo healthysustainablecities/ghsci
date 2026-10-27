@@ -46,6 +46,7 @@ from uuid import UUID
 
 from fastapi import Request
 
+from ghsci.api.errors import PipelineRunningError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.workflow import IN_FLIGHT_PHASE_STATUSES
 
@@ -99,6 +100,13 @@ def project_db_locked(request: Request, project_id: UUID) -> bool:
     deployment = getattr(request.app.state, "deployment", None)
     on_postgres = deployment is not None and deployment.storage.backend != "duckdb"
     return not (on_postgres and phase.phase_key == "indicator_computation")
+
+
+def ensure_project_readable(request: Request, project_id: UUID) -> None:
+    """``PipelineRunningError`` (409 ``pipeline_running``) while a subprocess
+    owns the project database against reads (:func:`project_db_locked`)."""
+    if project_db_locked(request, project_id):
+        raise PipelineRunningError(str(project_id))
 
 
 def open_project_backend_or_404(request: Request, project_id: UUID) -> Any:

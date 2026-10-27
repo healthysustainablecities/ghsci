@@ -474,6 +474,7 @@ source_modules = [
     "ghsci._code_identity",
     "ghsci._hashing",
     "ghsci._params",
+    "ghsci._time",
     "ghsci.analytics",
     "ghsci.auth",
     "ghsci.bundled_data",

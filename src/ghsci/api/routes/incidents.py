@@ -26,13 +26,14 @@ entirely and stays on disk, reachable only through the support bundle.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
+from ghsci._time import as_utc
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.pagination import (
     DEFAULT_PAGE_SIZE,
@@ -312,14 +313,9 @@ async def get_run_diagnostics(run_id: UUID, request: Request) -> RunDiagnosticsR
     return await get_db_gate(request).run(_get, label="incidents:diagnostics")
 
 
-def _utc(moment: datetime) -> datetime:
-    """Aware, so a cursor and a row always compare: a naive time is UTC here."""
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-
-
 def _keyset(record: IncidentRecord) -> tuple[datetime, datetime, str]:
     """A record's place in newest-first order, as ``ORDER BY`` compares it."""
-    return (_utc(record.occurred_at), _utc(record.created_at), str(record.id))
+    return (as_utc(record.occurred_at), as_utc(record.created_at), str(record.id))
 
 
 def _page_token(last: IncidentRecord) -> str:
@@ -344,8 +340,8 @@ def _cursor_to_keyset(token: str) -> tuple[datetime, datetime, str]:
     cursor = decode_cursor(token)
     try:
         return (
-            _utc(datetime.fromisoformat(str(cursor["occurred_at"]))),
-            _utc(datetime.fromisoformat(str(cursor["created_at"]))),
+            as_utc(datetime.fromisoformat(str(cursor["occurred_at"]))),
+            as_utc(datetime.fromisoformat(str(cursor["created_at"]))),
             str(cursor["id"]),
         )
     except (KeyError, ValueError) as exc:

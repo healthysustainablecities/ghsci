@@ -48,7 +48,7 @@ from ghsci.api.auth_errors import (
 from ghsci.api.builtin_examples import ensure_builtin_example
 from ghsci.api.dependencies import get_deployment
 from ghsci.api.errors import ApiRouteNotFoundError
-from ghsci.api.middleware.ratelimit import report_quota
+from ghsci.api.middleware.ratelimit import charge, report_quota
 from ghsci.api.openapi import RATE_LIMIT_HEADERS, problem_responses, rate_limited
 from ghsci.auth.audit import audit
 from ghsci.auth.cookies import (
@@ -184,24 +184,17 @@ def _apply_cookie(response: Response, spec: CookieSpec) -> None:
 def _count_public_auth_request(
     runtime: AuthRuntime, request: Request, now: datetime
 ) -> None:
-    """Charge unauthenticated invite/OAuth work before doing any of it.
+    """Charge unauthenticated invite/OAuth work, per source and deployment-wide,
+    before doing any of it."""
 
-    Both controls count every attempt: per-source alone is weak against a
-    rotating-source flood, while a global limit alone lets one caller consume
-    the whole deployment budget.
-    """
-
-    source = client_source(request)
-    report_quota(request, "public-auth", runtime.limiter_public_auth, source)
-    report_quota(
+    charge(
         request,
-        "public-auth-all",
-        runtime.limiter_public_auth_global,
-        "*",
-        shared=True,
+        now,
+        policy="public-auth",
+        limiter=runtime.limiter_public_auth,
+        key=client_source(request),
+        global_limiter=runtime.limiter_public_auth_global,
     )
-    runtime.limiter_public_auth.record(source, now)
-    runtime.limiter_public_auth_global.record("*", now)
 
 
 def _report_sign_in_quota(runtime: AuthRuntime, request: Request) -> None:
@@ -245,6 +238,14 @@ def _live_invite(invite: AuthInvite | None, now: datetime) -> AuthInvite:
     ):
         raise InvalidInviteProblem()
     return invite
+
+
+def _live_invite_to_accept(invite: AuthInvite | None, now: datetime) -> AuthInvite:
+    """:func:`_live_invite`, refused as the accept route's own problem."""
+    try:
+        return _live_invite(invite, now)
+    except InvalidInviteProblem as exc:
+        raise InvalidInviteAcceptProblem() from exc
 
 
 def _establish_session(
@@ -308,16 +309,14 @@ def login(
             )
             if not usable:
                 runtime.passwords.dummy_verify()
-                runtime.limiter_account.record_failure(email, now)
-                runtime.limiter_source.record_failure(source, now)
+                runtime.record_sign_in_failure(email, source, now)
                 # No actor id: there may be no account, and inventing one
                 # would let the audit trail confirm which emails exist.
                 audit("auth.login", outcome="failure", request=request)
                 raise InvalidCredentialsError()
             assert user is not None and user.password_hash is not None
             if not runtime.passwords.verify(user.password_hash, body.password):
-                runtime.limiter_account.record_failure(email, now)
-                runtime.limiter_source.record_failure(source, now)
+                runtime.record_sign_in_failure(email, source, now)
                 audit(
                     "auth.login",
                     outcome="failure",
@@ -506,20 +505,16 @@ def accept_invite(
         # transaction re-reads it below: this first check is only an admission
         # gate and never authorizes redemption.
         with runtime.store.repository() as repo:
-            invite = repo.get_invite_by_token_hash(hash_token(body.token))
-            try:
-                _live_invite(invite, now)
-            except InvalidInviteProblem as exc:
-                raise InvalidInviteAcceptProblem() from exc
+            _live_invite_to_accept(
+                repo.get_invite_by_token_hash(hash_token(body.token)), now
+            )
 
         password_hash = runtime.passwords.hash(password)
         with runtime.store.repository() as repo:
             with repo.transaction():
-                invite = repo.get_invite_by_token_hash(hash_token(body.token))
-                try:
-                    live = _live_invite(invite, now)
-                except InvalidInviteProblem as exc:
-                    raise InvalidInviteAcceptProblem() from exc
+                live = _live_invite_to_accept(
+                    repo.get_invite_by_token_hash(hash_token(body.token)), now
+                )
                 existing = repo.get_user_by_email(live.email_normalized)
                 if existing is None:
                     user = repo.create_user(
@@ -683,10 +678,9 @@ def totp_verify(
                     repo, identity.user.id, body.recovery_code, now=now
                 )
             if not verified:
-                runtime.limiter_account.record_failure(
-                    identity.user.email_normalized, now
+                runtime.record_sign_in_failure(
+                    identity.user.email_normalized, source, now
                 )
-                runtime.limiter_source.record_failure(source, now)
                 audit(
                     "auth.totp.verify",
                     outcome="failure",
@@ -912,6 +906,17 @@ def oauth_callback(
                 if isinstance(decision, Refuse):
                     raise OAuthFlowError(decision.code, decision.message)
 
+                def link_to(user_id: AuthUserId, email: str) -> None:
+                    repo.link_oauth_account(
+                        OAuthAccount(
+                            provider=identity.provider,
+                            provider_account_id=identity.provider_account_id,
+                            user_id=user_id,
+                            email_at_link=email,
+                            linked_at=now,
+                        )
+                    )
+
                 if isinstance(decision, LoginExisting):
                     user = repo.get_user(decision.user_id)
                 elif isinstance(decision, LinkToExisting):
@@ -920,15 +925,7 @@ def oauth_callback(
                         raise OAuthFlowError(
                             "account_disabled", "This account is disabled."
                         )
-                    repo.link_oauth_account(
-                        OAuthAccount(
-                            provider=identity.provider,
-                            provider_account_id=identity.provider_account_id,
-                            user_id=user.id,
-                            email_at_link=decision.email_normalized,
-                            linked_at=now,
-                        )
-                    )
+                    link_to(user.id, decision.email_normalized)
                 else:
                     assert isinstance(decision, CreateFromInvite)
                     live = repo.get_invite(decision.invite_id)
@@ -945,15 +942,7 @@ def oauth_callback(
                         role=live.role,
                         created_at=now,
                     )
-                    repo.link_oauth_account(
-                        OAuthAccount(
-                            provider=identity.provider,
-                            provider_account_id=identity.provider_account_id,
-                            user_id=user.id,
-                            email_at_link=decision.email_normalized,
-                            linked_at=now,
-                        )
-                    )
+                    link_to(user.id, decision.email_normalized)
                     if not repo.redeem_invite(
                         decision.invite_id,
                         accepted_user_id=user.id,
@@ -1070,18 +1059,15 @@ def request_access(
     # Counted BEFORE any work, and counting every request — duplicates and
     # honeypot hits included. Excluding the cheap paths would let a flood pick
     # one and stay under the limit.
-    source = client_source(request)
-    report_quota(request, "access-requests", runtime.limiter_access_requests, source)
-    report_quota(
-        request,
-        "access-requests-all",
-        runtime.limiter_access_requests_global,
-        "*",
-        shared=True,
-    )
     with translate_auth_errors():
-        runtime.limiter_access_requests.record(source, now)
-        runtime.limiter_access_requests_global.record("*", now)
+        charge(
+            request,
+            now,
+            policy="access-requests",
+            limiter=runtime.limiter_access_requests,
+            key=client_source(request),
+            global_limiter=runtime.limiter_access_requests_global,
+        )
 
     if body.company:
         # A bot. Accepted and discarded: refusing would tell it which field

@@ -14,13 +14,14 @@ existing run rather than starting a new one.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ghsci._time import as_utc
 from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import (
@@ -30,6 +31,7 @@ from ghsci.api.dependencies import (
     get_control_plane,
     require_project,
 )
+from ghsci.api.downloads import file_response
 from ghsci.api.errors import (
     DraftNotFoundError,
     GtfsLinkKeyUnkept,
@@ -133,6 +135,16 @@ class DraftBody(BaseModel):
             if isinstance(fetch, dict) and fetch.get("provider") == "url":
                 GtfsFetchSpec.model_validate(fetch)
         return self
+
+
+def _open_idle_project(request: Request, project_id: UUID) -> Any:
+    """The project's backend, once it is known (404) and nothing runs on it
+    (``ProjectInUseError``, 409)."""
+    pid = ProjectId(project_id)
+    backend = request.app.state.backend
+    backend.project_config.get_project(pid)
+    assert_not_busy(request, project_id)
+    return backend.open_project_backend(pid)
 
 
 @router.get("", status_code=status.HTTP_200_OK)
@@ -366,14 +378,9 @@ async def audit_project_curated_integrity(
     observations on retired features, current relationships with retired
     endpoints, and choropleth layers whose current features lack current values.
     """
-    backend = request.app.state.backend
-    pid = ProjectId(project_id)
 
     def _audit() -> CuratedIntegrityAudit:
-        backend.project_config.get_project(pid)
-        assert_not_busy(request, project_id)
-        project_backend = backend.open_project_backend(pid)
-        return audit_curated_integrity(project_backend)
+        return audit_curated_integrity(_open_idle_project(request, project_id))
 
     return await gate.run(_audit, label="curated-integrity:audit")
 
@@ -393,15 +400,10 @@ async def repair_project_curated_integrity(
     Affected projects should be re-applied afterwards so loaders re-emit
     authoritative observations against current feature row IDs.
     """
-    backend = request.app.state.backend
-    pid = ProjectId(project_id)
 
     def _repair() -> CuratedIntegrityAudit:
-        backend.project_config.get_project(pid)
-        assert_not_busy(request, project_id)
-        project_backend = backend.open_project_backend(pid)
-        audit = repair_curated_integrity(project_backend)
-        backend.project_layers_manifest.delete(pid)
+        audit = repair_curated_integrity(_open_idle_project(request, project_id))
+        request.app.state.backend.project_layers_manifest.delete(ProjectId(project_id))
         return audit
 
     return await gate.run(_repair, label="curated-integrity:repair")
@@ -432,13 +434,9 @@ class SnapshotSummary(BaseModel):
             source=snapshot.source,
             code_version=snapshot.code_version,
             created_by=snapshot.created_by,
-            # DuckDB hands back a naive timestamp, which serializes without an
-            # offset and is no RFC 3339 date-time; it is UTC.
-            created_at=(
-                created_at
-                if created_at.tzinfo is not None
-                else created_at.replace(tzinfo=UTC)
-            ),
+            # A naive timestamp serializes without an offset and is no RFC 3339
+            # date-time.
+            created_at=as_utc(created_at),
         )
 
 
@@ -513,14 +511,10 @@ async def get_snapshot(
         raise UnknownSnapshotError(str(snapshot_id))
 
     if "yaml" in request.headers.get("accept", ""):
-        return Response(
-            content=project_config_json_to_yaml(snapshot.config_json),
+        return file_response(
+            project_config_json_to_yaml(snapshot.config_json),
             media_type="application/yaml",
-            headers={
-                "Content-Disposition": (
-                    f'attachment; filename="snapshot-{snapshot.id}.yaml"'
-                ),
-            },
+            filename=f"snapshot-{snapshot.id}.yaml",
         )
     return Response(
         content=snapshot.model_dump_json(),

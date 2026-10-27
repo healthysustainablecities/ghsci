@@ -27,6 +27,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from ghsci._time import as_utc
 from ghsci.api.dependencies import ReadableProjectBackendDep, get_db_gate
 from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.loaders.builtins._population_dataset_registry import (
@@ -212,7 +213,7 @@ def _freshness(
     period = _PERIOD_DAYS[frequency]
     if period is None:  # irregular: no cadence to be late against
         return "unknown"
-    age = now - _aware(retrieved_at)
+    age = now - as_utc(retrieved_at)
     return "due" if age.days > period else "current"
 
 
@@ -284,16 +285,11 @@ def _ingest_block(run: IngestionRunRow) -> AssetIngest:
     return AssetIngest.model_validate(run, from_attributes=True)
 
 
-def _aware(moment: datetime) -> datetime:
-    """DuckDB hands back naive timestamps, Postgres aware ones; both mean UTC."""
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-
-
 def _recency(run: IngestionRunRow | None) -> datetime:
     """When this run last settled; a run nobody can find sorts first."""
     if run is None:
         return datetime.min.replace(tzinfo=UTC)
-    return _aware(run.completed_at or run.started_at)
+    return as_utc(run.completed_at or run.started_at)
 
 
 def _current_rows(

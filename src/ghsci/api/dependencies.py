@@ -2,9 +2,10 @@
 
 The project-DB reader guard (in-flight apply → ``pipeline_running``, then open
 or 404) was copy-pasted across ~6 routes; ``ReadableProjectBackendDep`` is the
-single injectable form. ``ProjectDep`` is the load-or-404 existence check. The
-``app.state`` handles (backend / event bus / deployment) get typed accessors too
-so handlers stop reaching into ``request.app.state`` directly.
+single injectable form, and ``require_project`` the ownership gate. The
+``app.state`` handles (backend, DB gate, event bus, deployment, control plane)
+get typed accessors too so handlers stop reaching into ``request.app.state``
+directly.
 
 Each guard is marked with the statuses it answers (``openapi.answers``): the
 ownership gates 404, and every gate that waits on the DB gate can be refused
@@ -21,10 +22,13 @@ from fastapi import Depends, Request
 
 from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.db_gate import DbExecutionGate
-from ghsci.api.errors import PipelineRunningError
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.openapi import MUTATING_METHODS, answers
-from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
+from ghsci.api.project_db import (
+    ensure_project_readable,
+    open_project_backend_or_404,
+)
+from ghsci.geocoding import GeocodingService
 from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
 from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.settings.deployment import DeploymentConfig
@@ -107,6 +111,27 @@ def get_control_plane(request: Request) -> Any | None:
     return getattr(request.app.state, "control_plane", None)
 
 
+def get_geocoder(request: Request) -> GeocodingService:
+    """The region geocoder: one injected on ``app.state`` (tests), else the
+    deployment's, built once and kept there."""
+    injected: GeocodingService | None = getattr(request.app.state, "geocoder", None)
+    if injected is not None:
+        return injected
+    region_injected: GeocodingService | None = getattr(
+        request.app.state, "region_geocoder", None
+    )
+    if region_injected is not None:
+        return region_injected
+
+    from ghsci.geocoding.provider import region_geocoder_from_deployment
+
+    geocoder = region_geocoder_from_deployment(
+        get_deployment(request) or DeploymentConfig()
+    )
+    request.app.state.region_geocoder = geocoder
+    return geocoder
+
+
 def get_event_bus(request: Request) -> Any:
     """The orchestration ``OrchestrationEventBus`` off ``app.state``."""
     return request.app.state.event_bus
@@ -176,21 +201,6 @@ def _owned_project(request: Request, project_id: UUID) -> Any:
     record = request.app.state.backend.project_config.get_project(ProjectId(project_id))
     _enforce_project_ownership(record, request)
     return record
-
-
-@answers(404, 503)
-async def load_project_or_404(project_id: UUID, request: Request) -> Any:
-    """The project record for ``project_id``, or RFC-9457 404 if absent — or if
-    the caller does not own it (§5, fail-closed).
-
-    Use for existence checks that do NOT open the per-project DB.
-    """
-    return await get_db_gate(request).run(
-        _owned_project, request, project_id, label="dep:load-project"
-    )
-
-
-ProjectDep = Annotated[Any, Depends(load_project_or_404)]
 
 
 def require_project(access: str) -> Any:
@@ -302,8 +312,7 @@ async def open_readable_project_backend(project_id: UUID, request: Request) -> A
     (MVCC), so reads are served normally. Routes that need the phase's KIND to render in-flight state (e.g. the
     layers manifest's "building" response) call ``executing_phase`` directly.
     """
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
+    ensure_project_readable(request, project_id)
 
     def _open() -> Any:
         # Ownership first (§5): a non-owner must 404 without the per-project DB

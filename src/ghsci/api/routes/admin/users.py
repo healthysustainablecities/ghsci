@@ -40,12 +40,13 @@ from ghsci.api.dependencies import (
     get_control_plane,
     get_deployment,
 )
+from ghsci.api.downloads import file_response
 from ghsci.api.errors import ProblemError
 from ghsci.api.openapi import content
 from ghsci.api.routes.admin._shared import (
-    AccountDeletionInProgressProblem,
     LastAdminProblem,
     UserNotFoundProblem,
+    translate_user_errors,
 )
 from ghsci.auth.audit import audit
 from ghsci.auth.emails import normalize_email
@@ -54,8 +55,6 @@ from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import (
     LastActiveAdminError,
-    UnknownUserError,
-    UserDeletingError,
     UserRole,
     UserStatus,
 )
@@ -109,7 +108,19 @@ class NotResumableProblem(ProblemError):
 # --- wire models -----------------------------------------------------
 
 
-class UserUsage(BaseModel):
+class _AlwaysSerialized(BaseModel):
+    """Base of the admin user responses. Defaulted fields here are ALWAYS
+    serialized (FastAPI renders responses in serialization mode), so the OpenAPI
+    document must mark them required — otherwise every generated client treats
+    permanently-present fields as optional and forces hand-tightening downstream.
+    Field-less, so it adds nothing to the schema."""
+
+    model_config = ConfigDict(
+        extra="forbid", json_schema_serialization_defaults_required=True
+    )
+
+
+class UserUsage(_AlwaysSerialized):
     """What one account is HOLDING. Not a quota: there is no limit anywhere in
     this model, and nothing refuses anything on the strength of it.
 
@@ -117,14 +128,6 @@ class UserUsage(BaseModel):
     to 0, so a construction path that omits one cannot claim the account owns
     nothing.
     """
-
-    # Defaulted fields here are ALWAYS serialized (FastAPI renders responses in
-    # serialization mode), so the OpenAPI document must mark them required —
-    # otherwise every generated client treats permanently-present fields as
-    # optional and forces hand-tightening downstream.
-    model_config = ConfigDict(
-        extra="forbid", json_schema_serialization_defaults_required=True
-    )
 
     #: Null when the DuckDB gate rejected the scan, or when the page was
     #: truncated and the scan was skipped.
@@ -141,15 +144,7 @@ class UserUsage(BaseModel):
     storage_measured_at: datetime | None = None
 
 
-class UserOut(BaseModel):
-    # Defaulted fields here are ALWAYS serialized (FastAPI renders responses in
-    # serialization mode), so the OpenAPI document must mark them required —
-    # otherwise every generated client treats permanently-present fields as
-    # optional and forces hand-tightening downstream.
-    model_config = ConfigDict(
-        extra="forbid", json_schema_serialization_defaults_required=True
-    )
-
+class UserOut(_AlwaysSerialized):
     id: uuid.UUID
     email: str
     display_name: str | None
@@ -172,7 +167,7 @@ class UserOut(BaseModel):
     usage: UserUsage = Field(default_factory=UserUsage)
 
 
-class UserSummary(BaseModel):
+class UserSummary(_AlwaysSerialized):
     """ALWAYS global and unfiltered, and always over every account even when
     ``items`` was truncated.
 
@@ -185,14 +180,6 @@ class UserSummary(BaseModel):
     ``total == active + disabled + deleting + deletion_failed`` holds by
     construction, so the buckets visibly close.
     """
-
-    # Defaulted fields here are ALWAYS serialized (FastAPI renders responses in
-    # serialization mode), so the OpenAPI document must mark them required —
-    # otherwise every generated client treats permanently-present fields as
-    # optional and forces hand-tightening downstream.
-    model_config = ConfigDict(
-        extra="forbid", json_schema_serialization_defaults_required=True
-    )
 
     total: int
     total_new_30d: int
@@ -809,15 +796,13 @@ async def export_users(
     )
 
     stem = f"ghsci-users-{generated_at.strftime('%Y%m%dT%H%MZ')}"
-    return Response(
-        content=buf.getvalue(),
+    return file_response(
+        buf.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="{stem}.csv"',
-            # A directly-returned Response does not pick up the injected
-            # response's headers the way a model return does.
-            "Cache-Control": NO_STORE,
-        },
+        filename=f"{stem}.csv",
+        # A directly-returned Response does not pick up the injected
+        # response's headers the way a model return does.
+        headers={"Cache-Control": NO_STORE},
     )
 
 
@@ -835,10 +820,8 @@ async def list_user_projects(
             repo.get_user(AuthUserId(user_id))  # -> 404 if unknown
         return _owned_projects(request, str(user_id))
 
-    try:
+    with translate_user_errors():
         projects = await run_in_threadpool(_load)
-    except UnknownUserError as exc:
-        raise UserNotFoundProblem() from exc
     no_store(response)
     return projects
 
@@ -854,7 +837,7 @@ def patch_user(
     runtime = require_auth_runtime(request)
     now = utcnow()
     uid = AuthUserId(user_id)
-    try:
+    with translate_user_errors():
         with runtime.store.repository() as repo:
             with repo.transaction():
                 user = repo.get_user(uid)
@@ -874,12 +857,6 @@ def patch_user(
                         # back with it (§4.10).
                         repo.revoke_access_tokens_for_user(uid, at=now)
             confirmed = _totp_confirmed(repo, uid)
-    except UnknownUserError as exc:
-        raise UserNotFoundProblem() from exc
-    except LastActiveAdminError as exc:
-        raise LastAdminProblem() from exc
-    except UserDeletingError as exc:
-        raise AccountDeletionInProgressProblem() from exc
     audit(
         "admin.user.update",
         request=request,
@@ -927,10 +904,8 @@ async def delete_user(
         with runtime.store.repository() as repo:
             return repo.get_user(uid)
 
-    try:
+    with translate_user_errors():
         target = await run_in_threadpool(_load_target)
-    except UnknownUserError as exc:
-        raise UserNotFoundProblem() from exc
     if normalize_email(body.confirm_email) != target.email_normalized:
         raise ConfirmationMismatchProblem()
     await run_in_threadpool(_assert_no_inflight_transfer, request, str(uid))

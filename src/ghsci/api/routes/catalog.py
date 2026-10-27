@@ -19,7 +19,12 @@ from pydantic import BaseModel
 
 from ghsci.api.dependencies import get_deployment
 from ghsci.api.etag import PUBLIC_SHORT, etagged_json
-from ghsci.api.vocabulary import LocaleDep, localized_countries, localized_metrics
+from ghsci.api.vocabulary import (
+    LocaleDep,
+    deployment_languages,
+    localized_countries,
+    localized_metrics,
+)
 from ghsci.catalog import (
     DatasetPreset,
     LoaderEntry,
@@ -27,7 +32,7 @@ from ghsci.catalog import (
     loader_registry,
     preset_registry,
 )
-from ghsci.i18n.languages import Status, offered
+from ghsci.i18n.languages import Status
 
 # Module level, unlike the registry reads below: the response model is referenced in
 # a route decorator, which evaluates at import time. Cheap — ``metrics`` imports the
@@ -84,14 +89,12 @@ def list_languages(request: Request) -> Response:
     """The languages a user can choose for the app, base language first: the
     stable and beta ones, plus the preview ones this deployment lists
     (``i18n.preview_languages``). See ``ghsci.i18n.languages``."""
-    deployment = get_deployment(request)
-    previews = deployment.i18n.preview_languages if deployment is not None else []
     payload = UiLanguagesResponse(
         items=[
             UiLanguageEntry(
                 tag=lang.tag, name=lang.name, dir=lang.direction, status=lang.status
             )
-            for lang in offered(previews)
+            for lang in deployment_languages(get_deployment(request))
         ]
     )
     return _etagged(payload.model_dump(mode="json"), request)

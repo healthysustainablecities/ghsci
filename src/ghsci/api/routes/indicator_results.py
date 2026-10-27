@@ -16,7 +16,6 @@ from __future__ import annotations
 import bisect
 import csv
 import io
-import json
 import math
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -28,7 +27,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.api.attribution import credit_links, published_credits
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.distributions import class_totals, percentile_sample
-from ghsci.api.errors import PipelineRunningError
+from ghsci.api.downloads import file_response, geojson_file
 from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.api.openapi import content, problem_responses
@@ -41,8 +40,8 @@ from ghsci.api.pagination import (
 )
 from ghsci.api.project_db import (
     assert_not_busy,
+    ensure_project_readable,
     open_project_backend_or_404,
-    project_db_locked,
 )
 from ghsci.indicators.methodology import recorded_methodology
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
@@ -304,8 +303,7 @@ async def get_indicator_result_values(
     ``limit`` and ``page_token`` are rejected for ``summary`` and ``classes``,
     which have one bounded answer each.
     """
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
+    ensure_project_readable(request, project_id)
 
     if fmt != "json" and ("limit" in request.query_params or page_token is not None):
         raise _unprocessable("limit and page_token are supported only for format=json")
@@ -459,8 +457,7 @@ async def export_indicator_result(
     indicator's result grain, which already reprojects ``sample_point`` from the
     network metric CRS to EPSG:4326 — so the export is canonical lon/lat.
     """
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
+    ensure_project_readable(request, project_id)
 
     def _export() -> Response:
         project_backend = open_project_backend_or_404(request, project_id)
@@ -492,13 +489,11 @@ async def export_indicator_result(
             digest = methodology.get("policy_sha256") or ""
             for fid, v in values_by_str.items():
                 writer.writerow([fid, "" if v is None else v, label, digest])
-            return Response(
-                content=buf.getvalue(),
+            return file_response(
+                buf.getvalue(),
                 media_type="text/csv",
-                headers={
-                    "Content-Disposition": f'attachment; filename="{stem}.csv"',
-                    "Link": credit_links(credits, project_id),
-                },
+                filename=f"{stem}.csv",
+                headers={"Link": credit_links(credits, project_id)},
             )
 
         # GeoJSON: join the values onto the result grain's feature geometry.
@@ -526,11 +521,7 @@ async def export_indicator_result(
             "attribution": [c.model_dump(mode="json") for c in credits],
             "features": features,
         }
-        return Response(
-            content=json.dumps(collection),
-            media_type="application/geo+json",
-            headers={"Content-Disposition": f'attachment; filename="{stem}.geojson"'},
-        )
+        return geojson_file(collection, f"{stem}.geojson")
 
     return await get_db_gate(request).run(_export, label="indicator-results:export")
 

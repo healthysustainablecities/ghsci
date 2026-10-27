@@ -16,10 +16,10 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from fastapi import Query, Request
 
-from ghsci.api.auth_dependencies import AuthRuntime, require_auth_runtime
+from ghsci.api.auth_dependencies import AuthRuntime
 from ghsci.api.auth_errors import AuthUnavailableProblem, translate_auth_errors
 from ghsci.api.errors import ProblemError
-from ghsci.api.middleware.ratelimit import report_quota
+from ghsci.api.middleware.ratelimit import charge
 from ghsci.api.pagination import InvalidCursorError
 from ghsci.api.pagination import decode_cursor as _decode_versioned_cursor
 from ghsci.api.pagination import encode_cursor as _encode_versioned_cursor
@@ -33,7 +33,9 @@ from ghsci.storage.interfaces.identity import (
     DuplicatePendingInviteError,
     InviteNotLiveError,
     InviteNotLiveReason,
+    LastActiveAdminError,
     UnknownInviteError,
+    UnknownUserError,
     UserDeletingError,
 )
 
@@ -151,8 +153,7 @@ class InviteNotLiveProblem(ProblemError):
 # --- guards ----------------------------------------------------------
 
 
-def invite_url_for(request: Request, raw_token: str) -> str:
-    runtime = require_auth_runtime(request)
+def _invite_url(runtime: AuthRuntime, raw_token: str) -> str:
     base = runtime.settings.public_base_url
     prefix = str(base).rstrip("/") if base is not None else ""
     return f"{prefix}/invite#token={raw_token}"
@@ -186,6 +187,21 @@ def translate_invite_errors() -> Iterator[None]:
         raise InviteNotLiveProblem(exc.state) from exc
     except AuthStoreUnavailableError as exc:
         raise AuthUnavailableProblem() from exc
+
+
+@contextmanager
+def translate_user_errors() -> Iterator[None]:
+    """The identity store's account failures, as the problems the user routes
+    answer: an unknown account (404), the last active administrator (409), an
+    account being deleted (409)."""
+    try:
+        yield
+    except UnknownUserError as exc:
+        raise UserNotFoundProblem() from exc
+    except LastActiveAdminError as exc:
+        raise LastAdminProblem() from exc
+    except UserDeletingError as exc:
+        raise AccountDeletionInProgressProblem() from exc
 
 
 def fresh_invite_expiry(runtime: AuthRuntime, now: datetime) -> datetime:
@@ -256,21 +272,52 @@ def charge_invite_mint(
     charge above.
     """
 
-    now = utcnow()
-    report_quota(request, "invite-mint", runtime.limiter_invite_mint, email_normalized)
-    report_quota(
-        request,
-        "invite-mint-all",
-        runtime.limiter_invite_mint_global,
-        "*",
-        shared=True,
-    )
     with translate_auth_errors():
-        runtime.limiter_invite_mint.record(email_normalized, now)
-        runtime.limiter_invite_mint_global.record("*", now)
+        charge(
+            request,
+            utcnow(),
+            policy="invite-mint",
+            limiter=runtime.limiter_invite_mint,
+            key=email_normalized,
+            global_limiter=runtime.limiter_invite_mint_global,
+        )
 
 
 # --- delivery --------------------------------------------------------
+
+
+def send_invite(
+    runtime: AuthRuntime,
+    request: Request,
+    raw_token: str,
+    *,
+    email: str,
+    purpose: str,
+    expires_at: datetime,
+    invite_id: AuthInviteId,
+    actor_id: str,
+    resend: bool = False,
+) -> tuple[str, DeliveryReport]:
+    """The invite link for ``raw_token``, and the report of delivering it.
+
+    Called AFTER the invite has committed and been audited: delivery is a
+    separate act with a separate outcome, and an invite that exists but was not
+    delivered is a normal, recoverable state. The link is returned beside the
+    report because the administrator's response is where it must always be.
+    """
+    invite_url = _invite_url(runtime, raw_token)
+    report = deliver_invite(
+        runtime,
+        request,
+        email,
+        invite_url,
+        purpose,
+        expires_at,
+        invite_id=invite_id,
+        actor_id=actor_id,
+        resend=resend,
+    )
+    return invite_url, report
 
 
 def deliver_invite(

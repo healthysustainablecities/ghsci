@@ -154,43 +154,88 @@ would change behaviour, so they are left for an explicit decision.
    page, skips symlinks and tolerates any `OSError`. The quota you enforce and
    the usage you display should agree.
 
-## Recommended next steps (not done here)
+## Second pass
 
-Ordered by value over risk.
+A dead-code scan (`vulture`) and a second sweep for the repetition the first
+pass left.
 
-1. **Use `ReadableProjectBackendDep` where it was meant to be used.** About ten
-   routes still hand-roll `project_db_locked → PipelineRunningError →
-   open_project_backend_or_404`. Moving them to the dependency adds documented
-   409/404/503 responses to their operations, which changes `openapi.json`. Do it
-   as a deliberate contract PR, or add a plain sync `open_readable(request, id)`
-   for use inside the existing gate closures.
-2. **A download-response helper.** `Content-Disposition` is built by hand in six
-   routes, and the GeoJSON-with-`attribution` collection in two. A
-   `downloads.attachment(body, media_type, filename)` helper would put filename
-   quoting in one place.
-3. **Charging a quota with a global ceiling.** "Report both quotas, then record
-   both" appears in public auth, access requests, invite minting and GTFS checks.
-   A `ratelimit.charge(...)` helper should keep each caller's error translation
-   explicit, which is why it was not done here.
-4. **A sign-in budget helper** for login, TOTP and token re-authentication. Keep
-   each site's reservation order: it decides which 429 wins.
-5. **Typed application state.** `app.state` is an untyped bag read through
-   `getattr`. A frozen `AppServices` dataclass, set once by the factory and read
-   through one accessor, would let mypy check the composition root end to end.
-   This is the 2026 FastAPI norm (typed lifespan state). The accessors added here
-   are a step towards it.
-6. **Smaller items**
-   - `maintenance_service.build_reset_manifest` could be table-driven.
-   - `region_service` builds `FileSpec` and `PlaceSpec` twice each.
-   - `gtfs.py` reads the deployment eight times per request; a per-request
-     context would remove that.
-   - Both pure-ASGI guards hard-code the problem `type` URI. A dependency-free
-     `problem_wire` module would keep their encode-once design.
+- **Dead code.** Every `vulture` hit was checked by hand against the whole
+  repository. The only true one was `load_project_or_404` / `ProjectDep`: no
+  route injected them, and they are removed. The rest are Pydantic fields,
+  decorator-registered routes, or names used outside Python, such as the
+  Makefile's `build_documentation_app`.
+- **`downloads.file_response` / `geojson_file`.** Every file built in memory
+  now has its `Content-Disposition` built in one place. That covers the CSV
+  and GeoJSON exports, the city card, snapshot YAML and the admin user CSV
+  (6 hand-written headers before).
+- **`middleware.ratelimit.charge`.** One helper reports and records a per-key
+  quota with its deployment-wide `-all` ceiling. It is used by public auth,
+  access requests, invite minting and GTFS checks. Each caller still maps the
+  429 its own way.
+- **`AuthRuntime.record_sign_in_failure`.** A failed password or code counts
+  against both budgets in one place (4 sites). Each route still reserves in
+  its own order, because that order decides which 429 wins.
+- **`project_db.ensure_project_readable`.** This is the one owner of "a locked
+  project database is 409 `pipeline_running`" (9 hand-written copies, plus the
+  dependency). Moving the routes onto `ReadableProjectBackendDep` itself would
+  change `openapi.json`, so that is left for the plan below.
+- **`workflow.freshness.current_freshness` / `fingerprint_for`** replace the
+  freshness computation written three times. They also replace a local copy of
+  the phase-to-fingerprint table. `compute_fingerprints` is a module function,
+  since it never read `self`, and is kept as a static method for existing
+  callers.
+- **Small one-owner helpers**
+  - `ghsci._time.as_utc` replaces 3 naive-to-UTC copies.
+  - `problem_types.problem_type` replaces the problem URI hard-coded in both
+    guards, `errors` and `openapi`.
+  - `dependencies.get_geocoder` was a private function imported across routes.
+  - `admin._shared.send_invite` replaces three "build the link, then deliver"
+    blocks.
+  - `translate_user_errors` replaces three `except` chains.
+  - `_AlwaysSerialized` replaces three copies of the same `model_config` and
+    comment.
+  - `_template_or_404` (4 sites), `_open_idle_project` (2), `_place_spec` (2),
+    one `FileSpec` construction (was 2), `_grid_size_or_default` (2),
+    `_live_invite_to_accept` (2), the OAuth `link_to` (2), the deletion
+    service's `_advance_claimed` (2).
+  - `add_dir` makes the reset manifest a list of one-line entries.
+  - `_is_ancestor` uses `Path.is_relative_to`.
+  - `_strict_remove` loses its unused `kind` parameter.
+  - The report download no longer looks the project up twice.
+
+## Still open — needs a plan, a decision, or a contract change
+
+These are not simplifications that can be made safely without a decision. They
+are scoped in the plan-mode follow-up session.
+
+1. **Move the project-DB reader routes onto `ReadableProjectBackendDep`.** This
+   is a deliberate `openapi.json` change: it adds documented 404/409/503
+   responses to their operations.
+2. **Typed application state.** Replace the `app.state` bag with a frozen,
+   typed `AppServices` set once by the factory, so mypy can check the
+   composition root end to end. Tests that set `app.state.*` directly need a
+   migration path.
+3. **`gtfs.py` request context.** Build the deployment, owner and cache once per
+   request, and stop passing a live `Request` into worker threads.
+4. **Read owned projects with `list_projects_for_owner`.** Use it in
+   `admin/users.py`, `account_deletion.py` and `transfer_service.py`, instead of
+   filtering every project in Python. It sits on account-deletion paths, so it
+   needs the Postgres adapter verified too.
+5. **The workspace manifest validates the draft twice per request.** Fixing it
+   couples `workspace._readiness` to `AnalysisStateService`.
+6. **`system.py` forgets the download cache's catalog entries twice.** The
+   service's copy opens a second SQLite connection.
+7. **The six behaviour issues listed above.**
 
 ## Verification
 
-- `ruff check`, `ruff format --check` (all trees), `mypy src/ghsci src/ghsci_server`
-  and `lint-imports` (4 contracts kept) all pass.
+Run after each pass.
+
+
+- `ruff check` and `ruff format --check` (all trees), `mypy src/ghsci` and
+  `lint-imports` (4 contracts kept) all pass. `src/ghsci_server` is unchanged
+  by this branch. It cannot be type-checked in this sandbox, which lacks its
+  optional `psycopg` driver; CI checks it.
 - **`openapi.json` is byte-identical.** It was regenerated from the code and
   compared with `cmp` against the committed file, which the base commit also
   reproduces byte for byte.

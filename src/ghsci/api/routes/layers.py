@@ -13,7 +13,6 @@ analysis run can't wedge or starve these reads.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import time
 from typing import Annotated, Any
@@ -29,10 +28,10 @@ from ghsci.api.analysis_state import AnalysisStateService, AnalysisStatus
 from ghsci.api.attribution import published_credits
 from ghsci.api.bbox import BBoxDep
 from ghsci.api.dependencies import get_control_plane, get_db_gate
+from ghsci.api.downloads import geojson_file
 from ghsci.api.errors import (
     GridPyramidUnavailableError,
     IndicatorTileRequestError,
-    PipelineRunningError,
     SupersededGenerationError,
     TileUnavailableError,
 )
@@ -58,6 +57,7 @@ from ghsci.api.map_generation import (
 )
 from ghsci.api.openapi import content, problem_responses
 from ghsci.api.project_db import (
+    ensure_project_readable,
     executing_phase,
     open_project_backend_or_404,
     project_db_locked,
@@ -421,8 +421,7 @@ async def get_layer_geojson(
     past ``limit`` it says ``truncated``, and a smaller box or the ``/export``
     download is the way to the rest."""
     style = _layer_or_404(type_slug, project_id)
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
+    ensure_project_readable(request, project_id)
     requested = _requested_generation(version, project_id, what="layer")
     if requested is not None and scenario_id is None:
         await _require_current_generation(request, project_id, requested)
@@ -472,8 +471,7 @@ async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Re
     - 409 ``pipeline_running`` while a run holds the project DB.
     """
     choropleth_attr = _layer_or_404(type_slug, project_id).choropleth_attribute
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
+    ensure_project_readable(request, project_id)
 
     def _export() -> Response:
         # ponytail: built in memory like the indicator export; stream it if a
@@ -489,13 +487,7 @@ async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Re
             c.model_dump(mode="json")
             for c in published_credits(request, project_id, project_backend)
         ]
-        return Response(
-            content=json.dumps(collection),
-            media_type="application/geo+json",
-            headers={
-                "Content-Disposition": f'attachment; filename="{type_slug}.geojson"'
-            },
-        )
+        return geojson_file(collection, f"{type_slug}.geojson")
 
     return await get_db_gate(request).run(_export, label="layers:export")
 
@@ -747,8 +739,7 @@ async def get_layer_tile(
     # before acquiring a DuckDB slot (and avoid extreme ST_TileEnvelope inputs).
     if x >= 2**z or y >= 2**z:
         return _tile_response(None, versioned=cache_key is not None)
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
+    ensure_project_readable(request, project_id)
     # A choropleth layer (e.g. grid_cell by population_total) bakes its observation
     # value into each tile feature so the client colours by it at any zoom — the
     # MVT counterpart of the geojson path's include_observations.

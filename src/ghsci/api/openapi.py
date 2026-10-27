@@ -45,8 +45,8 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
-from ghsci.api.errors import _PROBLEM_TYPE_BASE
 from ghsci.api.origin_guard import MUTATING_METHODS, OriginGuardMiddleware
+from ghsci.api.problem_types import problem_type
 
 PROBLEM_MEDIA_TYPE: Final = "application/problem+json"
 
@@ -67,7 +67,7 @@ def _example(
 ) -> dict[str, Any]:
     """A body exactly as ``errors._problem`` writes it."""
     body: dict[str, Any] = {
-        "type": f"{_PROBLEM_TYPE_BASE}{code}",
+        "type": problem_type(code),
         "title": title,
         "status": status,
         "detail": detail,

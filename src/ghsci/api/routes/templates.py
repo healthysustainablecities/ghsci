@@ -224,14 +224,20 @@ def _catalog() -> tuple[tuple[TemplateSummary, ...], str]:
     return summaries, f'W/"catalog-{digest[:16]}"'
 
 
+def _template_or_404(template_id: str) -> ProjectTemplate:
+    """The catalog's template ``template_id``; 404 for one it does not list."""
+    template = get_template(template_id)
+    if template is None:
+        raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    return template
+
+
 @cache
 def _detail(template_id: str) -> TemplateDetail:
     """One template's public detail, built once. Keyed on the id, which is
     unique across ``PROJECT_TEMPLATES`` (enforced at import)."""
 
-    template = get_template(template_id)
-    if template is None:  # pragma: no cover - callers check first
-        raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    template = _template_or_404(template_id)
     return TemplateDetail(**_summary_fields(template), settings=_settings(template))
 
 
@@ -281,9 +287,7 @@ async def get_template_detail(
 ) -> TemplateDetail | Response:
     """PUBLIC. Inspecting a template creates nothing and computes nothing."""
 
-    template = get_template(template_id)
-    if template is None:
-        raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    template = _template_or_404(template_id)
     return _revalidated(request, response, _etag(template)) or _detail(template_id)
 
 
@@ -306,9 +310,7 @@ async def get_template_preview(template_id: str, request: Request) -> Response:
     the manifest's config hash is what a regeneration changes.
     """
 
-    template = get_template(template_id)
-    if template is None:
-        raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    _template_or_404(template_id)
     manifest = load_manifest(template_id)
     svg = load_image(template_id)
     if svg is None or manifest is None:
@@ -363,9 +365,7 @@ async def instantiate_template(
     now own, and confirms again to run it.
     """
 
-    template = get_template(template_id)
-    if template is None:
-        raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    template = _template_or_404(template_id)
     if identity is None:
         # `require_session` yields None in `disabled` mode rather than 401.
         # There is no owner to stamp, and an unowned project is invisible to

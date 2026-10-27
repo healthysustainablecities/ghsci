@@ -197,13 +197,12 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
     scratch_free = available_storage_bytes(
         Path(deployment.storage.data_dir) / "scratch"
     )
+    scratch_bytes = tuple(int(snapshot["scratch_bytes"]) for snapshot in snapshots)
     scratch_derived = scratch_capacity(
         free_bytes=scratch_free,
         worker_limit_bytes=executor.worker_scratch_limit_bytes,
         live_workers=live,
-        live_allocated_bytes=tuple(
-            int(snapshot["scratch_bytes"]) for snapshot in snapshots
-        ),
+        live_allocated_bytes=scratch_bytes,
     )
     effective = effective_apply_capacity(
         configured_max=executor.max_concurrent_applies,
@@ -213,9 +212,7 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
         scratch_free_bytes=scratch_free,
         worker_scratch_limit_bytes=executor.worker_scratch_limit_bytes,
         live_workers=live,
-        live_scratch_bytes=tuple(
-            int(snapshot["scratch_bytes"]) for snapshot in snapshots
-        ),
+        live_scratch_bytes=scratch_bytes,
     )
     return WorkerCapacityState(
         configured_max=executor.max_concurrent_applies,

@@ -164,11 +164,16 @@ class ProjectDeletionService:
         ):
             # The reconciler got there first. Nothing to do but report it.
             return self._reload(operation)
+        self._advance_claimed(operation, token)
+        return self._reload(operation)
+
+    def _advance_claimed(self, operation: ProjectDeletionOperation, token: str) -> None:
+        """One stage under the claim ``token`` holds, releasing it however the
+        stage ends: a crash must leave the operation claimable, never held."""
         try:
             self.advance_once(operation, token=token)
         finally:
             self._ledger.release(operation.id, token=token)
-        return self._reload(operation)
 
     def get_operation(self, operation_id: str) -> ProjectDeletionOperation | None:
         return self._ledger.get_deletion(operation_id)
@@ -208,10 +213,7 @@ class ProjectDeletionService:
                     operation.id, token=token, boot_id=self._boot_id, now=self._now()
                 ):
                     return self._reload(operation)
-            try:
-                self.advance_once(operation, token=token)
-            finally:
-                self._ledger.release(operation.id, token=token)
+            self._advance_claimed(operation, token)
             operation = self._reload(operation)
             if operation.error_category == "blocked":
                 # Nothing here will clear it: this loop is the only thing

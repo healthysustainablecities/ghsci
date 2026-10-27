@@ -37,6 +37,7 @@ from ghsci.api.dependencies import (
     GtfsLinkKeysDep,
     ProjectConfigRepoDep,
     get_deployment,
+    get_geocoder,
     get_gtfs_link_keys,
 )
 from ghsci.api.errors import (
@@ -48,7 +49,7 @@ from ghsci.api.errors import (
     GtfsLinkRefused,
     GtfsNoStudyArea,
 )
-from ghsci.api.middleware.ratelimit import report_quota
+from ghsci.api.middleware.ratelimit import charge, report_quota
 from ghsci.api.openapi import problem_responses, rate_limited
 from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.auth.errors import RateLimitedError
@@ -214,15 +215,12 @@ async def _area_of(draft: dict[str, Any] | None, request: Request) -> BaseGeomet
     region = (draft or {}).get("region")
     if not region:
         raise GtfsNoStudyArea()
-    from ghsci.api.routes.regions import _geocoder_from_request
 
     body = RegionPreviewRequest(region=region, include_geometry=True)
     summary = await run_in_threadpool(
         preview_region,
         body,
-        geocoder=_geocoder_from_request(request)
-        if body.region.kind == "place"
-        else None,
+        geocoder=get_geocoder(request) if body.region.kind == "place" else None,
         deployment=get_deployment(request),
         owner_id=request_owner_id(request),
     )
@@ -344,13 +342,16 @@ async def gtfs_feed_datasets(
 
 
 def _count_check(request: Request) -> None:
-    owner = request_owner_id(request) or "-"
-    now = datetime.now(UTC)
-    report_quota(request, "gtfs-checks", _CHECKS_PER_OWNER, owner)
-    report_quota(request, "gtfs-checks-all", _CHECKS_GLOBAL, "all", shared=True)
     try:
-        _CHECKS_PER_OWNER.record(owner, now)
-        _CHECKS_GLOBAL.record("all", now)
+        charge(
+            request,
+            datetime.now(UTC),
+            policy="gtfs-checks",
+            limiter=_CHECKS_PER_OWNER,
+            key=request_owner_id(request) or "-",
+            global_limiter=_CHECKS_GLOBAL,
+            global_key="all",
+        )
     except RateLimitedError as exc:
         raise RateLimitedProblem(exc.retry_after_s) from exc
 

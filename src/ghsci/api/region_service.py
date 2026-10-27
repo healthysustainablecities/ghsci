@@ -226,16 +226,22 @@ def _grid_estimate(geom: Any, grid_size_m: float | None) -> tuple[int, str | Non
     The area is ``geodesic_area_km2``'s, which does not depend on ring winding; a
     perimeter is a length and never did."""
     from ghsci.loaders.builtins._grid_allocation import estimate_retained_cells
-    from ghsci.settings.aggregation import RegularGridAggregation
 
-    gsize = (
-        grid_size_m if grid_size_m is not None else RegularGridAggregation().grid_size_m
-    )
+    gsize = _grid_size_or_default(grid_size_m)
     _area_m2, perimeter_m = _GEOD.geometry_area_perimeter(geom)
     estimated = estimate_retained_cells(
         geodesic_area_km2(geom) * 1_000_000.0, abs(float(perimeter_m)), gsize
     )
     return estimated, grid_cell_warning(estimated, gsize)
+
+
+def _grid_size_or_default(grid_size_m: float | None) -> float:
+    """``grid_size_m``, or the grid's default cell size (100 m) when unset."""
+    from ghsci.settings.aggregation import RegularGridAggregation
+
+    return (
+        grid_size_m if grid_size_m is not None else RegularGridAggregation().grid_size_m
+    )
 
 
 #: The grid ceiling warning in English; ``ghsci.api.vocabulary`` translates it.
@@ -252,13 +258,10 @@ def grid_cell_warning(
     """The warning for ``estimated`` cells at ``grid_size_m`` (``None``: the 100 m
     default), in ``locale``; ``None`` under the ceiling."""
     from ghsci.loaders.builtins._grid_allocation import MAX_MATERIALIZED_GRID_CELLS
-    from ghsci.settings.aggregation import RegularGridAggregation
 
     if estimated <= MAX_MATERIALIZED_GRID_CELLS:
         return None
-    size = (
-        grid_size_m if grid_size_m is not None else RegularGridAggregation().grid_size_m
-    )
+    size = _grid_size_or_default(grid_size_m)
     values = {
         "size": number(locale, size),
         "cells": number(locale, estimated),
@@ -378,56 +381,51 @@ def _file_spec_for_preview(
         path = str(resolve_source_locator(region.path))
     except ValueError as exc:
         raise RegionResolutionError(str(exc)) from exc
-    content_sha256: str | None = None
     storage = getattr(deployment, "storage", None)
     uploads_dir = getattr(storage, "uploads_dir", None)
+    staging_root: Path | None = None
     if uploads_dir is None:
         source_path = Path(path)
         if not source_path.exists():
             raise RegionResolutionError(f"region.path {path!r} does not exist")
         content_sha256 = sha256_file(source_path)
-        return (
-            FileSpec(
-                path=path,
-                layer=region.layer,
-                where=region.where,
-                source_crs=source_crs,
-            ),
-            content_sha256,
-            None,
-        )
+    else:
+        staging_root = Path(tempfile.mkdtemp(prefix="ghsci-region-preview-"))
+        try:
+            ensure_single_file_vector_upload(path, field_label="region.path")
+            # Same exact-file allowlist as the apply path — the bundled Las
+            # Palmas example region lives outside uploads_dir; without this
+            # the preview rejects a region the apply accepts.
+            from ghsci.bundled_data import example_asset_paths
 
-    staging_root = Path(tempfile.mkdtemp(prefix="ghsci-region-preview-"))
-    try:
-        ensure_single_file_vector_upload(path, field_label="region.path")
-        # Same exact-file allowlist as the apply path — the bundled Las
-        # Palmas example region lives outside uploads_dir; without this
-        # the preview rejects a region the apply accepts.
-        from ghsci.bundled_data import example_asset_paths
+            path, content_sha256 = stage_source_file(
+                path,
+                # Per-user root (§6.1): previewing a path copied from another
+                # user's tree fails the sandbox here, before any read happens.
+                uploads_dir=user_uploads_root(uploads_dir, owner_id),
+                staging_dir=staging_root,
+                max_size_bytes=getattr(storage, "uploads_max_size_bytes", None),
+                field_label="region.path",
+                extra_allowed_paths=example_asset_paths(),
+            )
+        except UnresolvableConfigError as exc:
+            shutil.rmtree(staging_root, ignore_errors=True)
+            raise RegionResolutionError(str(exc)) from exc
+    spec = FileSpec(
+        path=path, layer=region.layer, where=region.where, source_crs=source_crs
+    )
+    return spec, content_sha256, staging_root
 
-        staged_path, content_sha256 = stage_source_file(
-            path,
-            # Per-user root (§6.1): previewing a path copied from another
-            # user's tree fails the sandbox here, before any read happens.
-            uploads_dir=user_uploads_root(uploads_dir, owner_id),
-            staging_dir=staging_root,
-            max_size_bytes=getattr(storage, "uploads_max_size_bytes", None),
-            field_label="region.path",
-            extra_allowed_paths=example_asset_paths(),
-        )
-        return (
-            FileSpec(
-                path=staged_path,
-                layer=region.layer,
-                where=region.where,
-                source_crs=source_crs,
-            ),
-            content_sha256,
-            staging_root,
-        )
-    except UnresolvableConfigError as exc:
-        shutil.rmtree(staging_root, ignore_errors=True)
-        raise RegionResolutionError(str(exc)) from exc
+
+def _place_spec(place: RegionFromPlace | PlaceResolveRequest) -> PlaceSpec:
+    """The geocoder query a place region or a resolve request names."""
+    return PlaceSpec(
+        query=place.query,
+        country_code=place.country_code,
+        which_result=place.which_result,
+        osm_type=place.osm_type,
+        osm_id=place.osm_id,
+    )
 
 
 def _spec_from_region(
@@ -447,17 +445,7 @@ def _spec_from_region(
             owner_id=owner_id,
         )
     if isinstance(region, RegionFromPlace):
-        return (
-            PlaceSpec(
-                query=region.query,
-                country_code=region.country_code,
-                which_result=region.which_result,
-                osm_type=region.osm_type,
-                osm_id=region.osm_id,
-            ),
-            None,
-            None,
-        )
+        return _place_spec(region), None, None
     if isinstance(region, RegionFromWKT):
         return WKTSpec(wkt=region.wkt, crs=region.crs), None, None
     if isinstance(region, RegionFromGeoJSON):
@@ -636,13 +624,7 @@ def resolve_place(
     geocoder: GeocodingService,
 ) -> PlaceResolveResponse:
     try:
-        spec = PlaceSpec(
-            query=request.query,
-            country_code=request.country_code,
-            which_result=request.which_result,
-            osm_type=request.osm_type,
-            osm_id=request.osm_id,
-        )
+        spec = _place_spec(request)
         identity = request.model_dump(mode="json")
         preview_hash = canonical_digest(identity)
         roi = resolve_roi(spec, geocoder=geocoder)

@@ -17,10 +17,14 @@ from fastapi import APIRouter, Query, Request, Response, status
 
 from ghsci.api.city_summary import CitySummaryResponse, city_figures
 from ghsci.api.dependencies import ProjectConfigRepoDep, get_control_plane, get_db_gate
-from ghsci.api.errors import PipelineRunningError
+from ghsci.api.downloads import file_response
 from ghsci.api.indicator_service import IndicatorListResponse, build_indicator_list
 from ghsci.api.openapi import content
-from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
+from ghsci.api.project_db import (
+    ensure_project_readable,
+    open_project_backend_or_404,
+    project_db_locked,
+)
 from ghsci.indicators.metrics import published_metrics
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.reports.card import card_view, outline_svg, render_card
@@ -79,8 +83,7 @@ async def get_city_summary(
     - 404 ``not_found`` for an unknown project.
     - 409 ``pipeline_running`` while a run holds the project DB.
     """
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
+    ensure_project_readable(request, project_id)
 
     def _build() -> CitySummaryResponse:
         backend = open_project_backend_or_404(request, project_id)
@@ -109,8 +112,7 @@ async def get_city_card(
       results yet.
     - 409 ``pipeline_running`` while a run holds the project DB.
     """
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
+    ensure_project_readable(request, project_id)
 
     def _render() -> Response:
         backend = open_project_backend_or_404(request, project_id)
@@ -146,14 +148,11 @@ async def get_city_card(
             None,
         )
         content = render_card(view, outline_svg(region) if region else None, fmt)
-        return Response(
-            content=content,
+        return file_response(
+            content,
             media_type="image/png" if fmt == "png" else "application/pdf",
-            headers={
-                "Content-Disposition": (
-                    f'inline; filename="{project.codename}-city-card.{fmt}"'
-                )
-            },
+            filename=f"{project.codename}-city-card.{fmt}",
+            disposition="inline",
         )
 
     return await get_db_gate(request).run(_render, label="indicators:city-card")

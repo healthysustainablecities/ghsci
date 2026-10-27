@@ -41,6 +41,8 @@ import json
 import logging
 from typing import Any
 
+from ghsci.api.problem_types import problem_type
+
 _log = logging.getLogger("ghsci.api.network_guard")
 
 _OPT_IN = "GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS"
@@ -50,7 +52,7 @@ _OPT_IN = "GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS"
 #: one setting to type, rather than a code to look up.
 _REJECTION_BODY = json.dumps(
     {
-        "type": "https://docs.ghsci.org/errors/unauthenticated_network_access_refused",
+        "type": problem_type("unauthenticated_network_access_refused"),
         "title": "Sign-in is off, so this server answers only its own machine",
         "status": 403,
         "code": "unauthenticated_network_access_refused",

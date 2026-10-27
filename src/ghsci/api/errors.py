@@ -23,6 +23,7 @@ from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
 )
+from ghsci.api.problem_types import problem_type
 from ghsci.api.vocabulary import request_locale, translate
 from ghsci.i18n import BASE_LOCALE
 from ghsci.settings.serialization import YamlParseError
@@ -37,7 +38,6 @@ from ghsci.storage.interfaces.project_config import (
     UnknownSnapshotError,
 )
 
-_PROBLEM_TYPE_BASE = "https://docs.ghsci.org/errors/"
 _log = logging.getLogger("ghsci.api")
 
 
@@ -771,7 +771,7 @@ def _problem(
     extra_headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body: dict[str, Any] = {
-        "type": f"{_PROBLEM_TYPE_BASE}{code}",
+        "type": problem_type(code),
         "title": title,
         "status": status,
         "detail": detail,

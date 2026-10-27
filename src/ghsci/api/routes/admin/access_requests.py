@@ -19,11 +19,10 @@ from ghsci.api.routes.admin._shared import (
     LegacyCursor,
     charge_invite_mint,
     decode_cursor,
-    deliver_invite,
     domain_is_allowed,
     fresh_invite_expiry,
-    invite_url_for,
     keyset_page,
+    send_invite,
     translate_invite_errors,
 )
 from ghsci.auth.audit import audit
@@ -206,14 +205,13 @@ def convert_access_request(
         target_id=request_id,
         target_email=pending.email_normalized,
     )
-    invite_url = invite_url_for(request, raw)
-    report = deliver_invite(
+    invite_url, report = send_invite(
         runtime,
         request,
-        pending.email_normalized,
-        invite_url,
-        "invite",
-        invite.expires_at,
+        raw,
+        email=pending.email_normalized,
+        purpose="invite",
+        expires_at=invite.expires_at,
         invite_id=invite.id,
         actor_id=str(admin.user.id),
     )

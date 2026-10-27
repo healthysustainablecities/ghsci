@@ -124,6 +124,12 @@ class AuthRuntime:
     #: answer, so there is no absent case for a caller to forget to handle.
     invitations: InvitationDelivery = field(default_factory=ManualInvitationDelivery)
 
+    def record_sign_in_failure(self, email: str, source: str, now: datetime) -> None:
+        """A failed password or code counts against the account's budget and the
+        source's. Each route reserves both first, in the order it answers 429."""
+        self.limiter_account.record_failure(email, now)
+        self.limiter_source.record_failure(source, now)
+
     @classmethod
     def for_settings(
         cls, auth: AuthSettings, store: AuthStore, mail: MailSettings | None = None

@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from ghsci.api.analysis_state import AnalysisStateService
+from ghsci.api.analysis_state import compute_fingerprints
 from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.dependencies import (
     BackendDep,
@@ -60,8 +60,8 @@ from ghsci.storage.interfaces.workflow import (
     WorkflowScope,
 )
 from ghsci.workflow.creation import NothingToDoError
-from ghsci.workflow.freshness import phase_states
-from ghsci.workflow.scope import PrerequisiteStaleError, derive_freshness
+from ghsci.workflow.freshness import current_freshness
+from ghsci.workflow.scope import PrerequisiteStaleError
 
 
 def _actor(request: Request) -> str:
@@ -263,16 +263,12 @@ def _workflow_state_response(
             # button mid-run the moment a required setting was cleared.
             config = None
         if config is not None:
-            desired = AnalysisStateService(backend).compute_fingerprints(config)
-            freshness = derive_freshness(
-                registry,
-                phase_states(
-                    registry=registry,
-                    outputs=plane.phase_output,
-                    project_id=workflow.project_id,
-                    scenario_key=workflow.scenario_key,
-                    desired=desired,
-                ),
+            freshness = current_freshness(
+                registry=registry,
+                outputs=plane.phase_output,
+                project_id=workflow.project_id,
+                scenario_key=workflow.scenario_key,
+                desired=compute_fingerprints(config),
             )
     stats = plane.workflow.count_task_stats(workflow.id)
     rows = list(plane.workflow.list_phases(workflow.id))

@@ -171,8 +171,7 @@ def _reauthenticate(
     runtime.limiter_source.reserve(source, now)
     runtime.limiter_account.reserve(user.email_normalized, now)
     if not runtime.passwords.verify(user.password_hash, password):
-        runtime.limiter_account.record_failure(user.email_normalized, now)
-        runtime.limiter_source.record_failure(source, now)
+        runtime.record_sign_in_failure(user.email_normalized, source, now)
         audit(
             "auth.token.create",
             outcome="failure",

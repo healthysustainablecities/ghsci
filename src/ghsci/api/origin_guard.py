@@ -36,6 +36,8 @@ import json
 from typing import Any, Final
 from urllib.parse import urlsplit
 
+from ghsci.api.problem_types import problem_type
+
 #: The methods this guard refuses cross-origin. ``openapi`` documents its 403 on
 #: exactly these, so the contract and the guard read one set.
 MUTATING_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -43,7 +45,7 @@ _ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
 
 _REJECTION_BODY = json.dumps(
     {
-        "type": "https://docs.ghsci.org/errors/cross_origin_rejected",
+        "type": problem_type("cross_origin_rejected"),
         "title": "Cross-origin request rejected",
         "status": 403,
         "code": "cross_origin_rejected",
