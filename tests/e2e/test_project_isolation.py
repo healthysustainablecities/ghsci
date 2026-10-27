@@ -214,6 +214,20 @@ def test_list_is_owner_scoped(app_client: tuple[TestClient, str, str]) -> None:
     assert project_b not in ids  # B's project never reaches A's selector
 
 
+def test_cards_are_owner_scoped(
+    app_client: tuple[TestClient, str, str], tmp_path: Path
+) -> None:
+    from tests._support.workflow_plane import attach_workflow_plane
+
+    client, project_a, project_b = app_client
+    attach_workflow_plane(client.app, tmp_path)
+    cards = client.get("/api/v1/projects/cards")
+    assert cards.status_code == 200, cards.text
+    ids = {row["project_id"] for row in cards.json()}
+    assert project_a in ids
+    assert project_b not in ids
+
+
 def test_create_stamps_the_authenticated_owner(
     app_client: tuple[TestClient, str, str],
 ) -> None:

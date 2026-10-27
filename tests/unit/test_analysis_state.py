@@ -618,3 +618,88 @@ def test_indicators_are_updating_while_a_run_that_recomputes_them_prepares(
 
     assert state.map_layers.status == "running"
     assert state.results.status == "running"
+
+
+def _never_run(plane: Any, service: AnalysisStateService) -> None:
+    return None
+
+
+def _all_current(plane: Any, service: AnalysisStateService) -> None:
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+
+
+def _indicators_superseded(plane: Any, service: AnalysisStateService) -> None:
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, "superseded-fp", position=200)
+
+
+def _preparing(plane: Any, service: AnalysisStateService) -> None:
+    active = _workflow(plane, status="running")
+    _phase(plane, active.id, DATA, status="running", position=100)
+    _phase(plane, active.id, INDICATORS, status="blocked", position=200)
+
+
+def _failed_on_current_settings(plane: Any, service: AnalysisStateService) -> None:
+    failed = _workflow(plane, status="failed")
+    _phase(
+        plane,
+        failed.id,
+        DATA,
+        status="failed",
+        position=100,
+        desired_fingerprint=_desired(service).map_layers,
+    )
+
+
+@pytest.mark.parametrize(
+    ("seed", "draft", "expected"),
+    [
+        (_never_run, None, "missing"),
+        (_all_current, None, "current"),
+        (_indicators_superseded, None, "stale"),
+        (_preparing, None, "running"),
+        (_failed_on_current_settings, None, "failed"),
+        (_never_run, {"name": "not a valid config"}, "incomplete"),
+    ],
+)
+def test_the_project_list_status_is_the_overview_verdict(
+    plane: Any, seed: Any, draft: dict[str, Any] | None, expected: str
+) -> None:
+    """The home page's cards and the Overview must never disagree: both read the
+    same decision. The list only skips the stored-results lookup, which would
+    open every project's own database."""
+    stored = set() if seed is _never_run else {"walkability"}
+    service = _service(plane, stored_results=stored, draft=draft)
+    seed(plane, service)
+    overview = service.get_state(PROJECT_ID).overall_status
+
+    def no_project_database(project_id: ProjectId) -> Any:
+        raise AssertionError("the project list opened a project database")
+
+    service._backend.open_project_backend = no_project_database  # noqa: SLF001
+    statuses = service.overall_statuses(
+        {PROJECT_ID: draft if draft is not None else CONFIG.model_dump(mode="json")}
+    )
+
+    assert overview == expected
+    assert statuses == {PROJECT_ID: expected}
+
+
+def test_last_run_times_count_finished_runs_of_any_outcome(plane: Any) -> None:
+    service = _service(plane)
+    done = _workflow(plane)
+    plane.workflow.set_workflow_status(
+        done.id, status="succeeded", completed_at=NOW.replace(hour=10)
+    )
+    failed = _workflow(plane, status="failed")
+    plane.workflow.set_workflow_status(
+        failed.id, status="failed", completed_at=NOW.replace(hour=11)
+    )
+    _workflow(plane, status="running")  # still going: not a finished run
+
+    assert service.last_run_times() == {str(PROJECT_ID): NOW.replace(hour=11)}

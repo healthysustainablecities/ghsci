@@ -230,7 +230,7 @@ def test_the_token_surface_is_the_reviewed_closed_list(app: FastAPI) -> None:
 
     ``workflows:run`` is pinned whole: it is the scope that changes things.
     ``projects:read`` is every project read except the reviewed
-    ``COOKIE_ONLY_PROJECT_READS``, plus the owner's project list, so a new
+    ``COOKIE_ONLY_PROJECT_READS``, plus the owner's project list and its cards, so a new
     project read fails here until somebody says which side it is on. Nothing
     under ``/auth``, ``/admin`` or ``/system`` is ever granted.
     """
@@ -254,7 +254,8 @@ def test_the_token_surface_is_the_reviewed_closed_list(app: FastAPI) -> None:
     }
     assert COOKIE_ONLY_PROJECT_READS <= project_reads
     assert by_scope["projects:read"] == (project_reads - COOKIE_ONLY_PROJECT_READS) | {
-        ("GET", "/api/v1/projects")
+        ("GET", "/api/v1/projects"),
+        ("GET", "/api/v1/projects/cards"),
     }
 
     for method, path in TOKEN_ROUTE_SCOPES:

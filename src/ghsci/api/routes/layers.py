@@ -149,11 +149,8 @@ def _analysis_data_state(
     """The manifest ``data_state`` IS the ``map_layers`` component of Analysis
     State — one freshness vocabulary across the app, no synonym translation."""
     built_generation = resolve_current_map_generation(backend, plane, project_id)
-    analysis_state = AnalysisStateService(
-        backend,
-        workflow_outputs=plane.phase_output if plane is not None else None,
-        workflow_repository=plane.workflow if plane is not None else None,
-        phase_registry=registry,
+    analysis_state = AnalysisStateService.from_plane(
+        backend, plane, registry
     ).get_state(project_id)
     # ``last_run`` is the latest workflow's data-preparation phase — status and
     # error for the manifest's provenance line.

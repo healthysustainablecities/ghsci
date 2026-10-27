@@ -13,6 +13,7 @@ state/status terms.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -179,6 +180,19 @@ class AnalysisStateService:
         self._workflow_repository = workflow_repository
         self._phase_registry = phase_registry
 
+    @classmethod
+    def from_plane(
+        cls, backend: GlobalBackend, plane: Any, registry: PhaseRegistry | None
+    ) -> AnalysisStateService:
+        """The service wired to the workflow control plane. ``plane`` is ``None``
+        in an app built without one; the state reads then refuse to answer."""
+        return cls(
+            backend,
+            workflow_outputs=plane.phase_output if plane is not None else None,
+            workflow_repository=plane.workflow if plane is not None else None,
+            phase_registry=registry,
+        )
+
     def compute_fingerprints(
         self, config: ProjectConfig, *, population_revisions: bool = True
     ) -> AnalysisFingerprints:
@@ -250,23 +264,63 @@ class AnalysisStateService:
         )
 
     def get_state(self, project_id: ProjectId) -> AnalysisState:
+        self._plane()
+        # 404 boundary: an unknown project is not "no analysis yet".
+        self._backend.project_config.get_project(project_id)
+        draft = self._backend.project_config.get_draft(project_id)
+        return self._state_for(project_id, draft, check_results=True)
+
+    def overall_statuses(
+        self, drafts: Mapping[ProjectId, Mapping[str, object] | None]
+    ) -> dict[ProjectId, AnalysisStatus]:
+        """``overall_status`` of many projects, from their drafts: the project list.
+
+        The same decision as ``get_state`` except that stored results are not
+        looked up. That needs each project's own database (``_has_results``),
+        and a list must not open one per row, so ``results`` follows the
+        indicator verdict. The two answers differ only where storage disagrees
+        with the publications: result sets deleted while the indicator phase
+        stays current (both ways of deleting them invalidate it: project reset,
+        ``DELETE …/indicator-results``), or result sets stored with no indicator
+        publication at all (a control plane rebuilt under existing project
+        databases), which ``get_state`` calls stale and the list missing."""
+        self._plane()
+        # ponytail: ~7 indexed control-plane reads per project; read the plane in
+        # bulk by project id if lists reach hundreds.
+        return {
+            project_id: self._state_for(
+                project_id, draft, check_results=False
+            ).overall_status
+            for project_id, draft in drafts.items()
+        }
+
+    def last_run_times(self) -> dict[str, datetime]:
+        """When each project's latest workflow finished, keyed by project id."""
+        return self._plane()[1].last_completed_at_by_project("")
+
+    def _plane(self) -> tuple[PhaseOutputRepository, WorkflowRepository, PhaseRegistry]:
         outputs = self._workflow_outputs
         workflows = self._workflow_repository
         registry = self._phase_registry
         if outputs is None or workflows is None or registry is None:
             raise RuntimeError(
-                "AnalysisStateService.get_state needs the workflow control "
-                "plane; construct it with workflow_outputs/workflow_repository/"
-                "phase_registry"
+                "AnalysisStateService needs the workflow control plane; construct "
+                "it with workflow_outputs/workflow_repository/phase_registry"
             )
+        return outputs, workflows, registry
 
-        # 404 boundary: an unknown project is not "no analysis yet".
-        self._backend.project_config.get_project(project_id)
+    def _state_for(
+        self,
+        project_id: ProjectId,
+        draft: Mapping[str, object] | None,
+        *,
+        check_results: bool,
+    ) -> AnalysisState:
+        outputs, workflows, registry = self._plane()
         project_key = str(project_id)
         active = workflows.find_active_workflow(project_key, "")
         latest = active or workflows.get_latest_workflow(project_key, "")
 
-        draft = self._backend.project_config.get_draft(project_id)
         config: ProjectConfig | None
         try:
             config = ProjectConfig.model_validate(draft) if draft is not None else None
@@ -471,8 +525,10 @@ class AnalysisStateService:
         # Presence is checked against the BUILT configuration's travel mode,
         # not the draft's: switching walking→cycling must read as "out of
         # date", never as "my results disappeared".
-        results_state = self._results_state(
-            project_id, project_key, indicator_state, config
+        results_state = (
+            self._results_state(project_id, project_key, indicator_state, config)
+            if check_results
+            else indicator_state
         )
 
         reasons = list(

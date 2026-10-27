@@ -2725,6 +2725,60 @@
         ]
       }
     },
+    "/api/v1/projects/cards": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "List Project Cards",
+        "description": "The caller's projects as the home page shows them, each with its status\nand when it last ran. Most recent activity first: a project's last run, or\nits creation when it is newer, so a new project or a copy is not listed\nbelow every project that ran before it.\n\n``GET /api/v1/projects`` stays the bare identity list that the top bar and\nthe resume check read on every page.",
+        "operationId": "list_project_cards",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectCard"
+                  },
+                  "type": "array",
+                  "title": "Response List Project Cards"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/draft": {
       "put": {
         "tags": [
@@ -12132,6 +12186,96 @@
         ],
         "title": "Problem",
         "type": "object"
+      },
+      "ProjectCard": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "codename": {
+            "type": "string",
+            "title": "Codename"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "origin_template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Template Id"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "target_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Year"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "current",
+              "stale",
+              "running",
+              "failed",
+              "incomplete"
+            ],
+            "title": "Status"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "codename",
+          "name",
+          "created_at",
+          "status"
+        ],
+        "title": "ProjectCard",
+        "description": "A project as the home page's card shows it: its identity, what it is\nabout, and how it stands. Country and year come from the draft and are\nabsent while the draft has none."
       },
       "ProjectDeletionOut": {
         "properties": {

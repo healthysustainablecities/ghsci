@@ -14,6 +14,7 @@ existing run rather than starting a new one.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -21,9 +22,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ghsci.api.analysis_state import AnalysisStatus
 from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import (
+    AnalysisStateDep,
     DbGateDep,
     GtfsLinkKeysDep,
     ProjectConfigRepoDep,
@@ -61,6 +64,7 @@ from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
+    ProjectConfigRepository,
     ProjectRecord,
     UnknownProjectError,
     UnknownSnapshotError,
@@ -147,14 +151,88 @@ async def list_projects(
     identity = request_identity(request)
 
     def _list() -> list[ProjectSummary]:
-        records = (
-            repo.list_projects()
-            if identity is None
-            else repo.list_projects_for_owner(str(identity.user.id))
-        )
-        return [ProjectSummary.from_record(r) for r in records]
+        return [ProjectSummary.from_record(r) for r in _listed(repo, identity)]
 
     return await gate.run(_list, label="projects:list")
+
+
+class ProjectCard(ProjectSummary):
+    """A project as the home page's card shows it: its identity, what it is
+    about, and how it stands. Country and year come from the draft and are
+    absent while the draft has none."""
+
+    country_code: str | None = None
+    target_year: int | None = None
+    #: The project's ``overall_status`` (``AnalysisStateService.overall_statuses``).
+    status: AnalysisStatus
+    #: When its latest workflow finished, whatever the outcome.
+    last_run_at: datetime | None = None
+
+
+@router.get("/cards", status_code=status.HTTP_200_OK)
+async def list_project_cards(
+    request: Request,
+    repo: ProjectConfigRepoDep,
+    analysis: AnalysisStateDep,
+    gate: DbGateDep,
+) -> list[ProjectCard]:
+    """The caller's projects as the home page shows them, each with its status
+    and when it last ran. Most recent activity first: a project's last run, or
+    its creation when it is newer, so a new project or a copy is not listed
+    below every project that ran before it.
+
+    ``GET /api/v1/projects`` stays the bare identity list that the top bar and
+    the resume check read on every page."""
+
+    identity = request_identity(request)
+
+    def _cards() -> list[ProjectCard]:
+        records = _listed(repo, identity)
+        # ponytail: one draft read per project; one SELECT with the drafts if
+        # lists reach hundreds.
+        drafts = {record.id: repo.get_draft(record.id) for record in records}
+        statuses = analysis.overall_statuses(drafts)
+        last_runs = analysis.last_run_times()
+        cards = [
+            ProjectCard(
+                **ProjectSummary.from_record(record).model_dump(),
+                country_code=_draft_country(drafts[record.id]),
+                target_year=_draft_year(drafts[record.id]),
+                status=statuses[record.id],
+                last_run_at=last_runs.get(str(record.id)),
+            )
+            for record in records
+        ]
+        return sorted(cards, key=_latest_activity, reverse=True)
+
+    return await gate.run(_cards, label="projects:cards")
+
+
+def _listed(repo: ProjectConfigRepository, identity: Any) -> list[ProjectRecord]:
+    """The caller's projects, newest first: owner-scoped in storage (§5.1), or
+    every project when there is no identity (``disabled`` mode)."""
+    if identity is None:
+        return repo.list_projects()
+    return repo.list_projects_for_owner(str(identity.user.id))
+
+
+def _draft_country(draft: Mapping[str, object] | None) -> str | None:
+    country = draft.get("country") if draft else None
+    code = country.get("code") if isinstance(country, dict) else None
+    return code if isinstance(code, str) else None
+
+
+def _draft_year(draft: Mapping[str, object] | None) -> int | None:
+    year = draft.get("target_year") if draft else None
+    return year if isinstance(year, int) and not isinstance(year, bool) else None
+
+
+def _latest_activity(card: ProjectCard) -> datetime:
+    def aware(moment: datetime) -> datetime:
+        return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+    created = aware(card.created_at)
+    return max(created, aware(card.last_run_at)) if card.last_run_at else created
 
 
 @router.put("/{project_id}/draft", status_code=status.HTTP_200_OK)

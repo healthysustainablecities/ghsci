@@ -318,6 +318,15 @@ class WorkflowRepository(Protocol):
         """
         ...
 
+    def last_completed_at_by_project(self, scenario_key: str) -> dict[str, datetime]:
+        """When each project's most recent finished workflow ended (succeeded,
+        failed or cancelled), keyed by project id: the project list's "last run".
+
+        One ``GROUP BY`` for the whole plane. A project that never finished a
+        workflow has no entry.
+        """
+        ...
+
     def set_workflow_status(
         self,
         workflow_run_id: str,

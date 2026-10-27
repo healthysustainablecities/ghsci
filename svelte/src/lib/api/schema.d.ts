@@ -1097,6 +1097,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Cards
+         * @description The caller's projects as the home page shows them, each with its status
+         *     and when it last ran. Most recent activity first: a project's last run, or
+         *     its creation when it is newer, so a new project or a copy is not listed
+         *     below every project that ran before it.
+         *
+         *     ``GET /api/v1/projects`` stays the bare identity list that the top bar and
+         *     the resume check read on every page.
+         */
+        get: operations["list_project_cards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/draft": {
         parameters: {
             query?: never;
@@ -4406,6 +4432,41 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * ProjectCard
+         * @description A project as the home page's card shows it: its identity, what it is
+         *     about, and how it stands. Country and year come from the draft and are
+         *     absent while the draft has none.
+         */
+        ProjectCard: {
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Codename */
+            codename: string;
+            /** Name */
+            name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Origin Template Id */
+            origin_template_id?: string | null;
+            /** Country Code */
+            country_code?: string | null;
+            /** Target Year */
+            target_year?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
+            /** Last Run At */
+            last_run_at?: string | null;
+        };
+        /**
          * ProjectDeletionOut
          * @description What the caller of ``DELETE /projects/{id}`` gets, and what polling
          *     returns. Deliberately the same fields as ``UserDeletionOut``.
@@ -7362,6 +7423,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectSummary"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_project_cards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectCard"][];
                 };
             };
             400: components["responses"]["BadRequest"];

@@ -255,6 +255,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("POST", "/api/v1/config/validate", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/incidents/{incident_id}", RoutePolicy.INDIRECT_OWNER),
     ("GET", "/api/v1/projects", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/projects/cards", RoutePolicy.AUTHENTICATED),
     ("DELETE", "/api/v1/projects/{project_id}", RoutePolicy.PROJECT_WRITE),
     # The operation outlives the project, so there is no owner row left to
     # resolve — `requested_by` on the ledger row is the check, in the handler.
