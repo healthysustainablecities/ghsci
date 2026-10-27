@@ -20,6 +20,9 @@ from ghsci.storage.sqlite.repositories.project_layers_manifest import (
 from ghsci.storage.sqlite.repositories.project_secret import (
     SqliteProjectSecretRepository,
 )
+from ghsci.storage.sqlite.repositories.region_thumbnail import (
+    SqliteRegionThumbnailRepository,
+)
 from ghsci.storage.sqlite.repositories.user_usage import (
     SqliteUserStorageUsageRepository,
 )
@@ -38,6 +41,7 @@ __all__ = [
     "SqliteProjectDeletionRepository",
     "SqliteProjectLayersManifestRepository",
     "SqliteProjectSecretRepository",
+    "SqliteRegionThumbnailRepository",
     "SqliteUserStorageUsageRepository",
     "SqliteWorkflowRepository",
 ]

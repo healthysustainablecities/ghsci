@@ -69,6 +69,10 @@ from ghsci.api.middleware import (
 from ghsci.api.network_guard import LocalCallersOnlyMiddleware
 from ghsci.api.openapi import install_contract, operation_id
 from ghsci.api.origin_guard import OriginGuardMiddleware
+from ghsci.api.region_thumbnails import (
+    fill_missing_region_thumbnails,
+    record_region_thumbnail,
+)
 from ghsci.api.routes.account import router as account_router
 from ghsci.api.routes.admin import router as admin_router
 from ghsci.api.routes.analysis import router as analysis_router
@@ -1079,11 +1083,33 @@ def build_app(
                     "moving timetable link keys out of the projects failed"
                 )
 
+        async def _fill_region_thumbnails() -> None:
+            """Thumbnails for projects prepared before they existed: one pass per
+            start, in the background, never blocking or failing it."""
+            control = getattr(_app.state, "control_plane", None)
+            if control is None:
+                return
+            try:
+                drawn = await asyncio.to_thread(
+                    fill_missing_region_thumbnails,
+                    control,
+                    backend.open_project_backend,
+                )
+                if drawn:
+                    logging.getLogger("ghsci.api.region_thumbnails").info(
+                        "drew the region thumbnails of %d project(s)", drawn
+                    )
+            except Exception:  # noqa: BLE001 - cards fall back to a placeholder
+                logging.getLogger("ghsci.api.region_thumbnails").exception(
+                    "filling missing region thumbnails failed"
+                )
+
         try:
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(
                     _reconcile_workflows(), name="workflow-reconciliation"
                 )
+                tasks.create_task(_fill_region_thumbnails(), name="region-thumbnails")
                 tasks.create_task(
                     _reconcile_deletions(), name="deletion-reconciliation"
                 )
@@ -1307,21 +1333,22 @@ def build_app(
     )
     app.state.phase_registry = registry
 
+    def _project_backend(project_id: str) -> Any:
+        # Resolved per call rather than cached: the data-preparation subprocess
+        # takes the project's exclusive writer lock, so a handle held across a
+        # phase would be the wrong one by the time publication needs it.
+        return manager.open_global_backend().open_project_backend(
+            ProjectId(UUID(project_id))
+        )
+
     publisher = PhasePublisher(
         workflows=control_plane.workflow,
         outputs=control_plane.phase_output,
         registry=registry,
         unit_of_work=control_plane.unit_of_work,
         # The marker lives in the project's own database, because that is where
-        # the analytical state it attests to lives. Resolved per call rather
-        # than cached: the data-preparation subprocess takes the project's
-        # exclusive writer lock, so a handle held across a phase would be the
-        # wrong one by the time publication needs it.
-        markers_for=lambda project_id: (
-            manager.open_global_backend()
-            .open_project_backend(ProjectId(UUID(project_id)))
-            .phase_output_marker
-        ),
+        # the analytical state it attests to lives.
+        markers_for=lambda project_id: _project_backend(project_id).phase_output_marker,
     )
 
     phase_failures = FailureEnvelopeFactory(
@@ -1353,7 +1380,7 @@ def build_app(
         assert implementation.output_validator is not None
         validation = implementation.output_validator(workflow=workflow, phase=phase)
         try:
-            publisher.publish(
+            output = publisher.publish(
                 phase,
                 project_id=workflow.project_id,
                 scenario_id=workflow.scenario_id,
@@ -1375,6 +1402,18 @@ def build_app(
                 workflow, phase, exc, operation=f"publish:{phase.phase_key}"
             )
             raise
+        if phase.phase_key == "data_preparation":
+            # The project's card shows the study area this preparation wrote.
+            # A convenience: it never fails the publication it follows.
+            try:
+                record_region_thumbnail(
+                    control_plane, _project_backend(workflow.project_id), output.id
+                )
+            except Exception:  # noqa: BLE001 - the card falls back to a placeholder
+                logging.getLogger("ghsci.api.region_thumbnails").exception(
+                    "could not draw the region thumbnail of project %s",
+                    workflow.project_id,
+                )
 
     def _recording_launch_failures(launch: Any) -> Any:
         """The engine's launcher, recording an incident for a phase refused at

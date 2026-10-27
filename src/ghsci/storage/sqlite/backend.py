@@ -27,6 +27,7 @@ from ghsci.storage.sqlite.repositories import (
     SqliteProjectDeletionRepository,
     SqliteProjectLayersManifestRepository,
     SqliteProjectSecretRepository,
+    SqliteRegionThumbnailRepository,
     SqliteUserStorageUsageRepository,
     SqliteWorkflowRepository,
 )
@@ -74,6 +75,7 @@ class SqliteControlPlane:
         self.workflow = SqliteWorkflowRepository(self._con)
         self.phase_output = SqlitePhaseOutputRepository(self._con)
         self.user_usage = SqliteUserStorageUsageRepository(self._con)
+        self.region_thumbnail = SqliteRegionThumbnailRepository(self._con)
 
     @classmethod
     def for_deployment(cls, deployment: DeploymentConfig) -> SqliteControlPlane:

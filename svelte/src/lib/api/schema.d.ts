@@ -4465,6 +4465,10 @@ export interface components {
             status: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             /** Last Run At */
             last_run_at?: string | null;
+            /** Area Km2 */
+            area_km2?: number | null;
+            /** Outline Path */
+            outline_path?: string | null;
         };
         /**
          * ProjectDeletionOut

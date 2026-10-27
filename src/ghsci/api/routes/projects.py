@@ -69,6 +69,7 @@ from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
 )
+from ghsci.storage.sqlite.repositories.region_thumbnail import RegionThumbnail
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
@@ -167,6 +168,10 @@ class ProjectCard(ProjectSummary):
     status: AnalysisStatus
     #: When its latest workflow finished, whatever the outcome.
     last_run_at: datetime | None = None
+    #: The study area its current prepared data covers: geodesic area, and an
+    #: SVG path in a 160 x 100 box. Absent until data preparation has run.
+    area_km2: float | None = None
+    outline_path: str | None = None
 
 
 @router.get("/cards", status_code=status.HTTP_200_OK)
@@ -185,6 +190,7 @@ async def list_project_cards(
     the resume check read on every page."""
 
     identity = request_identity(request)
+    plane = getattr(request.app.state, "control_plane", None)
 
     def _cards() -> list[ProjectCard]:
         records = _listed(repo, identity)
@@ -193,6 +199,7 @@ async def list_project_cards(
         drafts = {record.id: repo.get_draft(record.id) for record in records}
         statuses = analysis.overall_statuses(drafts)
         last_runs = analysis.last_run_times()
+        thumbnails = plane.region_thumbnail.by_project("") if plane else {}
         cards = [
             ProjectCard(
                 **ProjectSummary.from_record(record).model_dump(),
@@ -200,6 +207,7 @@ async def list_project_cards(
                 target_year=_draft_year(drafts[record.id]),
                 status=statuses[record.id],
                 last_run_at=last_runs.get(str(record.id)),
+                **_thumbnail_fields(thumbnails.get(str(record.id))),
             )
             for record in records
         ]
@@ -225,6 +233,12 @@ def _draft_country(draft: Mapping[str, object] | None) -> str | None:
 def _draft_year(draft: Mapping[str, object] | None) -> int | None:
     year = draft.get("target_year") if draft else None
     return year if isinstance(year, int) and not isinstance(year, bool) else None
+
+
+def _thumbnail_fields(thumbnail: RegionThumbnail | None) -> dict[str, Any]:
+    if thumbnail is None:
+        return {}
+    return {"area_km2": thumbnail.area_km2, "outline_path": thumbnail.outline_path}
 
 
 def _latest_activity(card: ProjectCard) -> datetime:
