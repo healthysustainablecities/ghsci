@@ -89,6 +89,7 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 | Code | Status | Meaning and what to do |
 | --- | --- | --- |
 | <a id="no_draft"></a>`no_draft` | 404 | The project exists but has no draft configuration yet. Start from the defaults. |
+| <a id="project_id_taken"></a>`project_id_taken` | 409 | A copy was asked for under the id of another project. Retry with a new id; retrying with the same id returns the copy already made. |
 | <a id="protected_project"></a>`protected_project` | 403 | The server's own copy of a built-in example cannot be deleted. Your own copy can. `context.codename`. |
 | <a id="conflict"></a>`conflict` | 409 | The project is busy: a workflow is running, or another process holds its database. `context.reason` says what. Wait for it to finish, or cancel it. |
 | <a id="project_db_busy"></a>`project_db_busy` | 409 | Another process owns the project's database. Retry shortly. |

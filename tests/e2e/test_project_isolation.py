@@ -228,6 +228,35 @@ def test_cards_are_owner_scoped(
     assert project_b not in ids
 
 
+def test_a_copy_belongs_to_its_caller_and_only_their_projects_copy(
+    app_client: tuple[TestClient, str, str],
+) -> None:
+    client, project_a, project_b = app_client
+    if _is_token(client):
+        # No scope creates a project: a copy is refused alike for any source.
+        _assert_refused_alike(
+            client,
+            "POST",
+            f"/api/v1/projects/{project_a}/duplicate",
+            f"/api/v1/projects/{project_b}/duplicate",
+        )
+        return
+    copy_id = str(uuid.uuid4())
+    theirs = client.post(
+        f"/api/v1/projects/{project_b}/duplicate",
+        json={"project_id": copy_id, "name": "Not mine"},
+    )
+    assert theirs.status_code == 404, theirs.text  # B's project is not disclosed
+
+    mine = client.post(
+        f"/api/v1/projects/{project_a}/duplicate",
+        json={"project_id": copy_id, "name": "Mine (copy)"},
+    )
+    assert mine.status_code == 201, mine.text
+    ids = {row["project_id"] for row in client.get("/api/v1/projects").json()}
+    assert copy_id in ids
+
+
 def test_create_stamps_the_authenticated_owner(
     app_client: tuple[TestClient, str, str],
 ) -> None:
