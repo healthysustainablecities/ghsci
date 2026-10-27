@@ -18,9 +18,14 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.storage.interfaces.workflow import WorkflowRunRow
+from ghsci.storage.sqlite.repositories.region_thumbnail import RegionThumbnail
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
-from tests._support.workflow_plane import attach_workflow_plane, open_running_phase
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    open_running_phase,
+    publish_data_preparation,
+)
 
 pytestmark = pytest.mark.e2e
 
@@ -136,3 +141,27 @@ def test_cards_put_the_most_recent_activity_first(client: TestClient) -> None:
 
     assert [card["project_id"] for card in cards] == [ran, newest, oldest]
     assert cards[0]["last_run_at"] is not None
+
+
+def test_a_card_shows_the_study_area_its_prepared_data_covers(
+    client: TestClient,
+) -> None:
+    project_id = _create(client, _complete("Parma"))
+    output_id = publish_data_preparation(_plane(client), project_id)
+    _plane(client).region_thumbnail.put(output_id, RegionThumbnail(260.8, "M0 0L9 9Z"))
+
+    (card,) = _cards(client)
+
+    assert card["area_km2"] == 260.8
+    assert card["outline_path"] == "M0 0L9 9Z"
+
+
+def test_a_card_has_no_study_area_before_its_data_is_prepared(
+    client: TestClient,
+) -> None:
+    _create(client, _complete("Turin"))
+
+    (card,) = _cards(client)
+
+    assert card["area_km2"] is None
+    assert card["outline_path"] is None

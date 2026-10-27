@@ -9,7 +9,7 @@ cells have a value.
 
 from __future__ import annotations
 
-from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+from ghsci.loaders.builtins.region import analysis_region
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.backend import ProjectBackend
 
@@ -22,14 +22,13 @@ def reporting_scope_feature_ids(
     ``None`` when the project predates the explicit region feature, so
     historical tests and fixtures keep their full-result behaviour.
     """
-    regions = project_backend.feature.list_current_features(feature_type_slug="region")
-    analysis_region = next(
-        (r for r in regions if r.source_record_ref == REGION_SOURCE_RECORD_REF), None
+    region = analysis_region(
+        project_backend.feature.list_current_features(feature_type_slug="region")
     )
-    if analysis_region is None:
+    if region is None:
         return None
     if grain == "region":
-        return {analysis_region.id}
+        return {region.id}
 
     # Ids only, filtered by grain in SQL. Reading a row per node plus a second
     # full read of every feature of the grain (which carries geometry and
@@ -37,7 +36,7 @@ def reporting_scope_feature_ids(
     # project, against ~17 MB and ~375 ms here, and it runs under the DuckDB
     # gate where that cost is multiplied by every concurrent reader.
     return project_backend.feature_relationship.list_descendant_ids_of(
-        analysis_region.id,
+        region.id,
         relationship_kind="spatial_containment",
         descendant_type_slug=grain,
     )

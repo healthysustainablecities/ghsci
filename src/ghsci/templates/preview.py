@@ -28,6 +28,7 @@ decide would be worse than an empty panel.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from functools import cache
 from importlib import resources
 from pathlib import Path
@@ -97,13 +98,15 @@ def _rings(geometry: dict[str, Any]) -> list[list[list[float]]]:
     raise ValueError(f"unsupported preview geometry: {kind}")
 
 
-def render_region_svg(
+def region_ring_paths(
     feature_collection: dict[str, Any],
     *,
-    width: int = PREVIEW_WIDTH,
-    height: int = PREVIEW_HEIGHT,
-) -> str:
-    """Draw the study region's boundary. Pure function of its input.
+    width: int,
+    height: int,
+    pad: int = 16,
+) -> list[str]:
+    """One SVG path per ring of the region's boundary, fitted to ``width`` x
+    ``height``. Pure function of its input.
 
     An equirectangular fit to the bounding box, with latitude scaled by
     ``cos(mid-latitude)`` so the shape is not visibly stretched — this is a
@@ -125,12 +128,11 @@ def render_region_svg(
     span_x = max((max_x - min_x) * lat_scale, 1e-9)
     span_y = max(max_y - min_y, 1e-9)
 
-    pad = 16
     scale = min((width - 2 * pad) / span_x, (height - 2 * pad) / span_y)
     off_x = (width - span_x * scale) / 2
     off_y = (height - span_y * scale) / 2
 
-    def project(point: list[float]) -> tuple[float, float]:
+    def project(point: Sequence[float]) -> tuple[float, float]:
         x = (point[0] - min_x) * lat_scale * scale + off_x
         # SVG y grows downward; latitude grows upward.
         y = (max_y - point[1]) * scale + off_y
@@ -150,7 +152,18 @@ def render_region_svg(
         head = f"M{deduped[0][0]} {deduped[0][1]}"
         rest = "".join(f"L{x} {y}" for x, y in deduped[1:])
         paths.append(f"{head}{rest}Z")
+    return paths
 
+
+def render_region_svg(
+    feature_collection: dict[str, Any],
+    *,
+    width: int = PREVIEW_WIDTH,
+    height: int = PREVIEW_HEIGHT,
+) -> str:
+    """Draw the study region's boundary as a complete SVG document."""
+
+    paths = region_ring_paths(feature_collection, width=width, height=height)
     # No background rect, and one colour that carries on both themes. A baked
     # light background is a white slab on a dark page; `currentColor` would be
     # better still, but the asset is served as an <img>, which does not inherit

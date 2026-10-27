@@ -8,9 +8,9 @@ the project, the link's ``feed_id`` and its address, so a key opens only for the
 link it came with: copied to another project, or kept under a link pointed
 elsewhere, it does not open, and the key never goes to another host.
 
-Every way a key enters goes through :meth:`GtfsLinkKeys.keep` (the draft's save)
-or :meth:`GtfsLinkKeys.move_out` (projects saved before this, at the API's
-start); every way one leaves is a fetch, through :meth:`GtfsLinkKeys.query`
+Every way a key enters goes through :meth:`GtfsLinkKeys.keep` (the draft's save),
+:meth:`GtfsLinkKeys.copy` (a duplicated project) or :meth:`GtfsLinkKeys.move_out`
+(projects saved before this, at the API's start); every way one leaves is a fetch, through :meth:`GtfsLinkKeys.query`
 (the settings page's checks) or :meth:`GtfsLinkKeys.for_run` (a run, which gets
 the keys beside its configuration, never in it).
 
@@ -94,6 +94,20 @@ class GtfsLinkKeys:
         for key in moved:
             self._seal(project_id, key)
         return stripped
+
+    def copy(
+        self, source: ProjectId, target: ProjectId, draft: Mapping[str, Any]
+    ) -> None:
+        """Keep for ``target`` the keys ``source`` keeps for the links in
+        ``draft``: a project duplicated with its settings. Each is sealed afresh,
+        as a key opens only for the project it is kept for."""
+        if not self.kept:
+            return
+        for fetch in link_fetches(draft):
+            url, _ = split_link(fetch["url"])
+            query = self.query(source, fetch["feed_id"], url)
+            if query:
+                self._seal(target, LinkKey(fetch["feed_id"], url, query))
 
     def forget_removed(self, project_id: ProjectId, draft: Mapping[str, Any]) -> None:
         """Drop the keys of links no longer in the saved ``draft``."""
