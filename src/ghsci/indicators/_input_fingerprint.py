@@ -18,9 +18,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ghsci._code_identity import (
-    files_digest,
+    code_identity,
     import_closure,
-    library_versions,
     source_digest,
     storage_code_files,
 )
@@ -50,6 +49,12 @@ def _shared_core_files() -> list[Path]:
     module in ``builtins/`` is shared plumbing — its edits bust everything.
     ``_rollups.py`` defines slugs AND sits in the shared bucket; its edits are
     table-wide by nature, so bust-all is the correct grain there.
+
+    ``methodology.py`` is left out: it is the table of rules, and the rules an
+    indicator was computed under are in its key as data (``methodology_policy``,
+    the SHA-256 of the resolved policy, which the worker puts in its params). Its
+    bytes in the hash recomputed every indicator of every project whenever any
+    version's rules moved, the project's own or not.
     """
     ind_dir = Path(__file__).resolve().parent
     spatial_spec = importlib.util.find_spec("ghsci.spatial")
@@ -60,7 +65,7 @@ def _shared_core_files() -> list[Path]:
         )
     spatial_dir = Path(spatial_spec.origin).resolve().parent
 
-    files = [p for p in ind_dir.glob("*.py")]
+    files = [p for p in ind_dir.glob("*.py") if p.name != "methodology.py"]
     files += [
         p
         for p in (ind_dir / "builtins").glob("*.py")
@@ -95,10 +100,7 @@ def _outside_dependency_files(ind_dir: Path, spatial_dir: Path) -> list[Path]:
 def _shared_core_hash() -> str:
     """SHA-256 over the shared level (see ``_shared_core_files``) and the
     library versions."""
-    digest = hashlib.sha256()
-    digest.update(files_digest(_shared_core_files()).encode())
-    digest.update(library_versions().encode())
-    return digest.hexdigest()
+    return code_identity(_shared_core_files())
 
 
 @functools.lru_cache(maxsize=256)

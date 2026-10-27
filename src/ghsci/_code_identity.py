@@ -87,16 +87,33 @@ def _imported_ghsci_files(path: Path) -> Iterator[Path]:
             if node.level:
                 parent = package[: len(package) - node.level + 1]
                 base = ".".join([*parent, *([base] if base else [])])
-            names = [base, *(f"{base}.{alias.name}" for alias in node.names)]
+            submodules = [f"{base}.{alias.name}" for alias in node.names]
+            # ``from pkg import submodule`` reads the submodule, not what the
+            # package's ``__init__`` imports: ``from ghsci.loaders.builtins
+            # import _upstreams`` would otherwise reach every loader the
+            # builtins package registers, so an edit to one loader would move
+            # every other loader's identity. The package counts when a name is
+            # one it defines rather than a submodule.
+            names = submodules
+            if not all(_module_file(name) for name in submodules):
+                names = [base, *submodules]
         else:
             continue
         for name in names:
-            if name.split(".")[0] not in ("ghsci", "ghsci_server"):
-                continue
-            candidate = _SRC.joinpath(*name.split("."))
-            for found in (candidate / "__init__.py", candidate.with_suffix(".py")):
-                if found.is_file():
-                    yield found.resolve()
+            found = _module_file(name)
+            if found is not None:
+                yield found
+
+
+def _module_file(name: str) -> Path | None:
+    """The ``ghsci`` source file a dotted module name resolves to, if any."""
+    if name.split(".")[0] not in ("ghsci", "ghsci_server"):
+        return None
+    candidate = _SRC.joinpath(*name.split("."))
+    for found in (candidate / "__init__.py", candidate.with_suffix(".py")):
+        if found.is_file():
+            return found.resolve()
+    return None
 
 
 def storage_code_files() -> set[Path]:
@@ -129,6 +146,16 @@ def files_digest(files: Iterable[Path]) -> str:
         digest.update(b"\0")
         digest.update(source_digest(path.read_bytes()).encode())
         digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def code_identity(files: Iterable[Path]) -> str:
+    """The code a result depends on: :func:`files_digest` of ``files`` plus the
+    :func:`library_versions` it is computed with. The one composition every
+    loader's and every indicator's code identity is built from."""
+    digest = hashlib.sha256()
+    digest.update(files_digest(files).encode())
+    digest.update(library_versions().encode())
     return digest.hexdigest()
 
 

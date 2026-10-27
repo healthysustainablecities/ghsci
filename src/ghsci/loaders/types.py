@@ -287,6 +287,17 @@ class SourceFingerprintHook(Protocol):
     def __call__(self, params: dict[str, Any]) -> str: ...
 
 
+class KeyParamsHook(Protocol):
+    """Optional loader staticmethod: the part of its (already de-plumbed) params
+    that says what its output is, for what only the loader knows. A GTFS upload is
+    staged under a new name on every apply and is identified by its position; a
+    feed's fetch spec carries settings that name no other file. Must keep every
+    param that can change a stored row: a dropped one lets a changed setting
+    reuse the old output."""
+
+    def __call__(self, params: dict[str, Any]) -> dict[str, Any]: ...
+
+
 class ResolveSourceHook(Protocol):
     """Select an immutable upstream identity before opening the ingestion run."""
 
@@ -336,6 +347,7 @@ __all__ = [
     "ExpectationSet",
     "ExternalFileReport",
     "ExternalFileReportsHook",
+    "KeyParamsHook",
     "LoaderContext",
     "RawAsset",
     "ResolvedSource",

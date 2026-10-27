@@ -17,20 +17,15 @@ collaborators:
 from __future__ import annotations
 
 import functools
-import hashlib
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ghsci._code_identity import (
-    files_digest,
-    import_closure,
-    library_versions,
-    storage_code_files,
-)
+from ghsci._code_identity import code_identity, import_closure, storage_code_files
 from ghsci._hashing import sha256_file, tagged_digest
 from ghsci.loaders.decorator import LoaderSpec
-from ghsci.loaders.types import ExternalFileReportsHook
+from ghsci.loaders.types import ExternalFileReportsHook, KeyParamsHook
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -39,28 +34,33 @@ from ghsci.storage.ids import (
     RunId,
 )
 
+_LOADERS = Path(__file__).resolve().parent
+_SRC = _LOADERS.parents[1]
 
-def loader_code_files() -> set[Path]:
-    """Every ``ghsci`` module the loaders import, transitively, plus the
-    storage code they read inputs and write rows through."""
-    loaders = Path(__file__).resolve().parent
-    return import_closure(loaders.rglob("*.py")) | storage_code_files()
+
+def loader_code_files(loader_cls: type) -> set[Path]:
+    """The code one loader's output depends on: its own module and every
+    ``ghsci`` module it imports, transitively; the loader machinery every
+    loader runs through (``ghsci/loaders/*.py``); and the storage code it reads
+    inputs and writes rows through.
+
+    One loader's code, not all of them: an edit to the GTFS loader used to move
+    the identity of the network, the grid and the sample points too, and the
+    next run recomputed all of them to the same rows."""
+    shared = [p for p in _LOADERS.glob("*.py") if p.name != "__init__.py"]
+    own = Path(getattr(sys.modules.get(loader_cls.__module__), "__file__", "") or "")
+    roots = [*shared, own.resolve()] if own.is_relative_to(_SRC) else shared
+    return import_closure(roots) | storage_code_files()
 
 
 @functools.cache
-def loader_code_version() -> str:
-    """The code a loader's output depends on (:func:`loader_code_files`) plus
-    the numeric and geometry library versions.
-
-    It replaces the deployed commit in the reuse key. The commit changes with
-    every deploy, including ones that touch nothing a loader runs (the API, the
-    frontend, the indicators, deploy scripts), and each of those made every
-    loader recompute and rewrite identical data on the next run.
-    """
-    digest = hashlib.sha256()
-    digest.update(files_digest(loader_code_files()).encode())
-    digest.update(library_versions().encode())
-    return digest.hexdigest()
+def loader_code_version(loader_cls: type) -> str:
+    """:func:`~ghsci._code_identity.code_identity` of
+    :func:`loader_code_files`: what replaced the deployed commit in the reuse
+    key. The commit moves with every deploy, including ones that touch nothing
+    a loader runs, and each of those made every loader recompute and rewrite
+    identical data on the next run."""
+    return code_identity(loader_code_files(loader_cls))
 
 
 # Loader params that say HOW the input was read, not WHAT it is.
@@ -73,6 +73,10 @@ _EXECUTION_ONLY_PARAMS = frozenset(
         "fetch_cache_enabled",
         "fetch_country_alpha2",
         "fetch_link_deadline_s",
+        # How long the OSM download and its checksum request may take: they read
+        # the same bytes, which are in ``source_content_sha256``, however fast.
+        "fetch_timeout_seconds",
+        "sidecar_timeout_seconds",
     }
 )
 
@@ -84,20 +88,40 @@ _EXECUTION_ONLY_PARAMS = frozenset(
 _SECRET_PARAMS = frozenset({"transitland_api_key", "link_queries"})
 
 
+def params_for_key(loader_cls: type, params: dict[str, Any]) -> dict[str, Any]:
+    """The params that say WHAT a loader's output is: ``params`` without how the
+    input was read (``_EXECUTION_ONLY_PARAMS``) or the credentials it was read
+    with (``_SECRET_PARAMS``), then through the loader's own ``key_params`` when
+    it declares one, for what only it knows: GTFS feeds staged under a new name
+    on every apply, the parts of a feed's fetch that name no other file.
+
+    The one projection the reuse key and anything that compares a loader's
+    settings (the phase fingerprints, the impact preview) read, so the two can
+    never disagree about what counts as a change."""
+    kept = {
+        k: v
+        for k, v in params.items()
+        if k not in _EXECUTION_ONLY_PARAMS and k not in _SECRET_PARAMS
+    }
+    key_params: KeyParamsHook | None = getattr(loader_cls, "key_params", None)
+    return key_params(kept) if callable(key_params) else kept
+
+
 def ingestion_idempotency_key(
     *,
     project_id: ProjectId,
     source_id: DataSourceId,
-    spec: LoaderSpec,
+    loader_cls: type,
     params: dict[str, Any],
-    upstream_ingestion_run_ids: list[str],
+    upstream_identities: list[str],
     source_content_sha256: str | None,
     salt: str | None = None,
 ) -> str:
     """Hash the full set of dimensions that uniquely identify the
     loader's output: project + source + transformation steps +
-    the loaders' code (:func:`loader_code_version`) + **validated loader
-    params**.
+    the loader's own code (:func:`loader_code_version`) + **validated loader
+    params** (:func:`params_for_key`) + its upstreams' outputs + its source's
+    content.
 
     ``params`` is included because user-controlled inputs (region
     bbox, grid cell_size_deg, population source_path/year, etc.)
@@ -108,26 +132,24 @@ def ingestion_idempotency_key(
     new run used the old logical inputs (caught by the M6
     Codex adversarial review).
 
-    ``upstream_ingestion_run_ids`` is included because a
-    downstream loader's output depends on its upstreams' output
-    even when the loader's own params are constant. Region's
-    bbox change → fresh region ingestion_run → grid loader's
-    OWN params unchanged but its INPUT (the region polygon)
-    changed → grid's idempotency_key must differ to avoid
-    reusing the prior grid ingestion_run for a different
-    tessellation. (Also caught by the M6 Codex review.)
+    ``upstream_identities`` is included because a downstream loader's output
+    depends on its upstreams' output even when the loader's own params are
+    constant: region's bbox changes, the grid loader's OWN params do not, but
+    its INPUT (the region polygon) does, so the grid's key must differ. Each
+    identity names what the upstream stored (the runner's
+    ``_output_identity``), not the run that stored it: an upstream that
+    recomputes to the same rows leaves its consumers' keys as they were, which
+    is the early-cutoff rule the indicators' ``values_sha256`` follows.
 
     ``phase_run_id`` is intentionally NOT part of the
     key — different orchestrator runs with the same logical
     inputs should collide so the second one short-circuits on
     the first's succeeded row.
 
-    Params are serialized via ``json.dumps(..., sort_keys=True,
-    default=str)`` so dict ordering doesn't perturb the hash and
-    non-JSON types (Path, UUID, tuple) round-trip stably. The
-    runner already ran ``_validate_params`` (Pydantic
-    round-trip) before this point, so ``params`` is the
-    canonical model_dump form.
+    Params are serialized as canonical JSON (sorted keys), so dict ordering
+    doesn't perturb the hash and non-JSON types (Path, UUID, tuple) round-trip
+    stably. The runner already ran ``_validate_params`` (Pydantic round-trip)
+    before this point, so ``params`` is the canonical model_dump form.
 
     ``source_path`` is excluded from the hash because the API
     stages every uploaded file into a fresh temp path per
@@ -145,28 +167,7 @@ def ingestion_idempotency_key(
     ``fetch_resolved``. Left in, a project whose target year moved from 2023 to
     2024 (both GHSL epoch 2025) or whose cache root changed re-keyed identical
     data and rewrote every observation."""
-    params_for_key = {
-        k: v
-        for k, v in params.items()
-        if k not in _EXECUTION_ONLY_PARAMS and k not in _SECRET_PARAMS
-    }
-    # A GTFS upload is staged under a new random name on every apply; its bytes
-    # are in ``source_content_sha256``, feed by feed in order, so the key takes the
-    # feeds' positions, not their paths (and their own days by position).
-    paths = params_for_key.get("feed_paths")
-    if isinstance(paths, list):
-        position = {path: str(i) for i, path in enumerate(paths)}
-        params_for_key["feed_paths"] = len(paths)
-        if isinstance(params_for_key.get("feed_dates"), dict):
-            params_for_key["feed_dates"] = {
-                position.get(path, path): days
-                for path, days in params_for_key["feed_dates"].items()
-            }
-    # A region file is staged the same way, under ``file.path``.
-    if isinstance(params_for_key.get("file"), dict):
-        params_for_key["file"] = {
-            k: v for k, v in params_for_key["file"].items() if k != "path"
-        }
+    spec: LoaderSpec = loader_cls.__loader_spec__  # type: ignore[attr-defined]
     # Hash the (tag, *fields) tuple via canonical JSON: embedding the params
     # dict + id lists directly (rather than a "|"-joined string) keeps field
     # boundaries unambiguous, so a params value containing the old "|"
@@ -174,10 +175,7 @@ def ingestion_idempotency_key(
     # for the normal stable key; a force-refresh apply passes the run id so
     # the key is unique and a fresh ingestion_run always opens.
     # ``impl_version`` participates only when a loader has bumped it off the
-    # default: appending a constant for every loader would silently re-key the
-    # whole fleet on this code change, while the conditional keeps every
-    # existing key byte-stable and re-keys exactly the loaders whose output
-    # identity actually changed (plan decision D2).
+    # default (plan decision D2).
     impl_component: list[str] = (
         [f"impl_version={spec.impl_version}"] if spec.impl_version != "1" else []
     )
@@ -187,9 +185,9 @@ def ingestion_idempotency_key(
         str(source_id),
         spec.integration_role,
         spec.transformation_steps,
-        loader_code_version(),
-        params_for_key,
-        upstream_ingestion_run_ids,
+        loader_code_version(loader_cls),
+        params_for_key(loader_cls, params),
+        sorted(upstream_identities),
         source_content_sha256 or "",
         salt or "",
         *impl_component,
@@ -223,10 +221,10 @@ class IngestionRunLifecycle:
     def open_or_reuse(
         self,
         *,
-        spec: LoaderSpec,
+        loader_cls: type,
         source_id: DataSourceId,
         params: dict[str, Any],
-        upstream_ingestion_run_ids: list[str],
+        upstream_identities: list[str],
         source_content_sha256: str | None,
         force_fresh: bool = False,
     ) -> tuple[Any, bool]:
@@ -271,29 +269,30 @@ class IngestionRunLifecycle:
         from ghsci.storage.errors import DuplicateIngestionError
 
         salt = str(self._phase_run_id) if force_fresh else None
+        spec: LoaderSpec = loader_cls.__loader_spec__  # type: ignore[attr-defined]
+        idempotency_key = ingestion_idempotency_key(
+            project_id=self._project_id,
+            source_id=source_id,
+            loader_cls=loader_cls,
+            params=params,
+            upstream_identities=upstream_identities,
+            source_content_sha256=source_content_sha256,
+            salt=salt,
+        )
         try:
             return (
                 self._open(
                     spec=spec,
                     source_id=source_id,
                     params=params,
-                    upstream_ingestion_run_ids=upstream_ingestion_run_ids,
+                    idempotency_key=idempotency_key,
                     source_content_sha256=source_content_sha256,
-                    salt=salt,
                 ),
                 False,
             )
         except DuplicateIngestionError:
             existing = self._backend.ingestion_run.find_by_idempotency_key(
-                ingestion_idempotency_key(
-                    project_id=self._project_id,
-                    source_id=source_id,
-                    spec=spec,
-                    params=params,
-                    upstream_ingestion_run_ids=upstream_ingestion_run_ids,
-                    source_content_sha256=source_content_sha256,
-                    salt=salt,
-                )
+                idempotency_key
             )
             if existing is None or existing.status != "succeeded":
                 raise
@@ -305,9 +304,8 @@ class IngestionRunLifecycle:
         spec: LoaderSpec,
         source_id: DataSourceId,
         params: dict[str, Any],
-        upstream_ingestion_run_ids: list[str],
+        idempotency_key: str,
         source_content_sha256: str | None,
-        salt: str | None = None,
     ) -> Any:
         # One ingestion_run per loader invocation in slice 2; slice 5
         # refines this to one per transformation_step.
@@ -318,15 +316,6 @@ class IngestionRunLifecycle:
         # re-run with identical inputs hits the existing succeeded
         # row (architecture's resume-after-failure model — claim 15
         # in 19_POPULATION_VERTICAL_SLICE.md).
-        idempotency_key = ingestion_idempotency_key(
-            project_id=self._project_id,
-            source_id=source_id,
-            spec=spec,
-            params=params,
-            upstream_ingestion_run_ids=upstream_ingestion_run_ids,
-            source_content_sha256=source_content_sha256,
-            salt=salt,
-        )
         return self._backend.ingestion_run.start_ingestion_run(
             source_id=source_id,
             orchestrator="loader_runner",

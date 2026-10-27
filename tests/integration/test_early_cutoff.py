@@ -588,7 +588,9 @@ def test_data_preparation_recomputed_to_the_same_rows_leaves_indicators_reused(
     writes keep as they are, so the indicator is not invalidated."""
     real_chain.run("first")
 
-    monkeypatch.setattr(_ingestion, "loader_code_version", lambda: "loaders-edited")
+    monkeypatch.setattr(
+        _ingestion, "loader_code_version", lambda cls: f"{cls.__name__}-edited"
+    )
     after = real_chain.run("loaders")
 
     loaders = _loaders(after)
@@ -596,4 +598,32 @@ def test_data_preparation_recomputed_to_the_same_rows_leaves_indicators_reused(
     for counters in loaders.values():
         assert not counters.get("reused_ingestion"), counters
         assert counters.get("features", 0) > 0, counters
+    assert after[_INDICATOR].get("reused_result_set") == 1
+
+
+@pytest.mark.usefixtures("fresh_code_identity")
+def test_an_upstream_loader_recomputed_to_the_same_rows_leaves_its_consumers_reused(
+    real_chain: _RealChain, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The early-cutoff rule between loaders: a consumer is keyed on what its
+    upstream stored, not on the run that stored it. Only the region's code
+    moves; it runs its whole data path and writes the rows already stored, so
+    the grid's key is as it was and the grid is reused, not recomputed."""
+    from ghsci.loaders.builtins.region import RegionLoader
+
+    real_chain.run("first")
+
+    current = _ingestion.loader_code_version
+    monkeypatch.setattr(
+        _ingestion,
+        "loader_code_version",
+        lambda cls: "region-edited" if cls is RegionLoader else current(cls),
+    )
+    after = real_chain.run("region")
+
+    loaders = _loaders(after)
+    region = next(c for ref, c in loaders.items() if ".region." in ref)
+    grid = next(c for ref, c in loaders.items() if ".raster_grid." in ref)
+    assert not region.get("reused_ingestion"), region
+    assert grid.get("reused_ingestion") == 1, grid
     assert after[_INDICATOR].get("reused_result_set") == 1

@@ -269,6 +269,16 @@ class RegionLoader:
     """Root derived loader; consumes project region intent, writes one
     ``region`` feature (via ``ghsci.roi.resolve_roi``)."""
 
+    @staticmethod
+    def key_params(params: dict[str, Any]) -> dict[str, Any]:
+        """What of ``params`` the reuse key reads (``KeyParamsHook``): all of it
+        but a region file's ``path``, which the API stages under a new name on
+        every apply. Its bytes are in ``source_fingerprint``."""
+        if not isinstance(params.get("file"), dict):
+            return params
+        file = {k: v for k, v in params["file"].items() if k != "path"}
+        return {**params, "file": file}
+
     @classmethod
     def source_fingerprint(cls, params: dict[str, Any]) -> str:
         """Content fingerprint extending the ingestion idempotency key.
