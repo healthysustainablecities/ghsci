@@ -15,6 +15,8 @@ type MapErrorAction =
 	| { kind: 'transient' }
 	/** The basemap's style, sprite, glyphs or tiles. The app's data still draws. */
 	| { kind: 'basemap' }
+	/** The app refused the session: the API client's 401 policy applies. */
+	| { kind: 'unauthorized'; url: string }
 	/** The app's own data for one source: that layer is blank. */
 	| { kind: 'layer'; sourceId: string }
 	/** Anything else, including a map that cannot draw at all. */
@@ -34,6 +36,7 @@ export function classifyMapError(event: MapErrorEvent, basemapOrigin: string): M
 	if (typeof error.status === 'number' && isTransient(error.status)) return { kind: 'transient' };
 	if (typeof error.url === 'string' && URL.canParse(error.url)) {
 		if (new URL(error.url).origin === basemapOrigin) return { kind: 'basemap' };
+		if (error.status === 401) return { kind: 'unauthorized', url: error.url };
 	}
 	if (event.sourceId) return { kind: 'layer', sourceId: event.sourceId };
 	return { kind: 'fatal' };

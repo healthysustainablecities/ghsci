@@ -8,10 +8,10 @@
 	// than tinted text on tinted background: a status is the one thing in a table
 	// row carrying a decision, and it has to clear WCAG 1.4.3 (4.5:1) at 12px.
 	import type { HTMLAnchorAttributes, HTMLAttributes } from 'svelte/elements';
-	import { type VariantProps, tv } from 'tailwind-variants';
-	import { cn, type WithElementRef } from '#lib/utils.js';
+	import type { VariantProps } from 'tailwind-variants/lite';
+	import { cn, tv, type WithElementRef } from '#lib/utils.js';
 
-	const badgeVariants = tv({
+	export const badgeVariants = tv({
 		base: "inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-md border px-1.5 py-0.5 text-xs font-medium whitespace-nowrap [&>svg]:pointer-events-none [&>svg:not([class*='size-'])]:size-3",
 		variants: {
 			variant: {

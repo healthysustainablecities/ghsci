@@ -5,7 +5,10 @@
 	// MapLibre 6 runs its worker from a separate module; this points it at the
 	// bundled copy, so the CSP needs no blob: worker.
 	import 'svelte-maplibre-gl/vite';
+	// MapLibre's stylesheet, which only a page with a map loads.
+	import './maplibreStyles';
 	import { AlertTriangle, Check, Crosshair, Map as MapIcon } from '@lucide/svelte';
+	import { applyAuthStatus } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
@@ -128,7 +131,10 @@
 	function onMapError(event: { error?: unknown; sourceId?: string }): void {
 		const action = classifyMapError(event, BASEMAP_ORIGIN);
 		if (action.kind === 'ignore') return;
-		if (action.kind === 'transient') {
+		if (action.kind === 'unauthorized') {
+			// The worker's request, refused as the API client's would be: to sign in.
+			applyAuthStatus(401, action.url);
+		} else if (action.kind === 'transient') {
 			console.warn('A map request failed; it may succeed if asked again:', event.error);
 		} else if (action.kind === 'basemap') {
 			// A third party's outage, not a defect here: the app's data still draws.
@@ -173,10 +179,10 @@
 
 <div class={cn('relative overflow-hidden', className)}>
 	<!-- `autoloadGlobalCss={false}`: svelte-maplibre-gl injects maplibre's stylesheet
-	     from unpkg unless it finds a `link[href$="/maplibre-gl.css"]`. We import it in
-	     `app.css`, so it is BUNDLED rather than a <link> — the guard misses it and the
-	     CDN copy gets requested on every page load, where the CSP (rightly) blocks it.
-	     The styles are already present; only the redundant request goes. -->
+	     from unpkg unless it finds a `link[href$="/maplibre-gl.css"]`. Ours is bundled
+	     with the map (`maplibreStyles.ts`) rather than a <link>, so the guard misses it
+	     and the CDN copy would be requested on every map, where the CSP (rightly)
+	     blocks it. The styles are already present; only the redundant request goes. -->
 	<MapLibre
 		bind:map
 		style={activeStyle}
