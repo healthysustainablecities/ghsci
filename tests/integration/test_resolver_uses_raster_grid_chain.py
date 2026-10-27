@@ -978,7 +978,6 @@ def test_family_3_composites_scheduled_when_osm_chain_wired(
             loader_classes=args.loader_classes,
             project_backend=pb,
             params_by_role=args.params_by_role,
-            network_mode=args.network_mode,
         )
     )
     # Family 3 composites — all three should appear in the planner's
