@@ -33,6 +33,7 @@ from tests._support.stub_chain import (
 # sweep needed the same sequence against a real uvicorn. Every e2e module still
 # imports them from here.
 from tests._support.workflow_http import (
+    WORKFLOW_WAIT_S,
     phase_of,
     seed_draft,
     start_workflow,
@@ -186,7 +187,7 @@ def run_workflow(
     client: TestClient,
     project_id: str,
     *,
-    timeout_s: float = 15.0,
+    timeout_s: float = WORKFLOW_WAIT_S,
     **body: Any,
 ) -> dict[str, Any]:
     """Start a workflow and block until it is terminal, returning its final state.
