@@ -13,11 +13,26 @@ import { API, apiAvailable, apiFetch, test, expect, suppressOnboarding } from '.
 /** Rows this spec created, torn down after. A create-flow test has to write. */
 const created: string[] = [];
 
-/** The picker is one screen — projects, template catalog, then the blank-project
- *  form, all rendered at once. Every deep link lands on that screen, so the form
- *  needs no tab switch and no disclosure click to reach. */
-async function openBlankProjectForm(page: import('@playwright/test').Page) {
+/** A new project with no study area yet: the New project dialog's "draw or upload
+ *  a boundary instead" path. It lands on Region settings, the step the user just
+ *  chose and the one the project cannot run without (the settings shell has a way
+ *  back and a way on, which the second test holds). Returns the project's id. */
+async function createWithoutBoundary(
+	page: import('@playwright/test').Page,
+	name: string
+): Promise<string> {
 	await page.goto('/?new-project');
+	const dialog = page.getByRole('dialog', { name: 'New project' });
+	await dialog.getByRole('button', { name: 'Draw or upload a boundary instead' }).click();
+	await dialog.getByLabel('Project name').fill(name);
+	await dialog.getByLabel('Country').click();
+	await page.getByPlaceholder('Search country or code...').fill('IT');
+	await page.getByRole('option', { name: /italy/i }).first().click();
+	await dialog.getByRole('button', { name: 'Create and draw the boundary' }).click();
+	await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}\/settings\/region$/);
+	const id = page.url().split('/')[4];
+	created.push(id);
+	return id;
 }
 
 test.describe('Creating a project', () => {
@@ -36,20 +51,12 @@ test.describe('Creating a project', () => {
 		}
 	});
 
-	test('create lands on the Overview, which names the one remaining gap', async ({ page }) => {
-		await openBlankProjectForm(page);
-		await page.getByLabel('Project name').fill(`E2E create flow ${Date.now()}`);
-		await page.getByLabel('Country code').click();
-		await page.getByPlaceholder('Search country or code...').fill('IT');
-		await page.getByRole('option', { name: /italy/i }).first().click();
-		await page.getByRole('button', { name: 'Create project' }).click();
+	test('a project without a boundary names that one remaining gap', async ({ page }) => {
+		const id = await createWithoutBoundary(page, `E2E create flow ${Date.now()}`);
+		await page.goto(`/projects/${id}`);
 
-		// The Overview, not a settings section. `/projects/{id}` with no trailing path.
-		await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
-		created.push(page.url().split('/').pop() as string);
-
-		// A new project is 3/4: the form supplies name/country/year and the draft
-		// defaults supply both sources, so Region is the single gap — and the page
+		// A project without a boundary is 3/4: the form supplies name/country/year and
+		// the draft defaults supply both sources, so Region is the single gap — and the page
 		// says exactly that, rather than leaving the user to infer it from a sidebar.
 		await expect(page.getByText(/3 of 4 required sections complete/i)).toBeVisible();
 		await expect(page.locator('[data-role="next-action"]')).toHaveText(/define the study area/i);
@@ -58,15 +65,8 @@ test.describe('Creating a project', () => {
 	});
 
 	test('the settings shell offers a way back and a way on', async ({ page }) => {
-		await openBlankProjectForm(page);
-		await page.getByLabel('Project name').fill(`E2E settings exit ${Date.now()}`);
-		await page.getByLabel('Country code').click();
-		await page.getByPlaceholder('Search country or code...').fill('IT');
-		await page.getByRole('option', { name: /italy/i }).first().click();
-		await page.getByRole('button', { name: 'Create project' }).click();
-		await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
-		const id = page.url().split('/').pop() as string;
-		created.push(id);
+		const id = await createWithoutBoundary(page, `E2E settings exit ${Date.now()}`);
+		await page.goto(`/projects/${id}`);
 
 		// Safe to click without guarding the run endpoint, and it must stay that way:
 		// this project is setup-incomplete, so the CTA is "Define the study area" and
@@ -84,15 +84,8 @@ test.describe('Creating a project', () => {
 	});
 
 	test('an unconfigured project cannot start a run, and the block says why', async ({ page }) => {
-		await openBlankProjectForm(page);
-		await page.getByLabel('Project name').fill(`E2E run gate ${Date.now()}`);
-		await page.getByLabel('Country code').click();
-		await page.getByPlaceholder('Search country or code...').fill('IT');
-		await page.getByRole('option', { name: /italy/i }).first().click();
-		await page.getByRole('button', { name: 'Create project' }).click();
-		await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
-		const id = page.url().split('/').pop() as string;
-		created.push(id);
+		const id = await createWithoutBoundary(page, `E2E run gate ${Date.now()}`);
+		await page.goto(`/projects/${id}`);
 
 		// Straight to Analysis by address — the deep-link/bookmark/run-badge path. The
 		// run button used to be enabled here and the request went out for the backend

@@ -29,6 +29,7 @@
 	import {
 		freshnessLabel,
 		phaseActivity,
+		projectStatus,
 		reasonText,
 		runCommandLabel,
 		statusCondition,
@@ -280,8 +281,7 @@
 			};
 		}
 
-		const condition = statusCondition(analysis?.overall_status);
-		const conditionLabel = freshnessLabel(analysis?.overall_status) || 'Not run';
+		const { condition, label: conditionLabel } = projectStatus(analysis?.overall_status);
 
 		if (running) {
 			const done = executingPhase?.tasks_succeeded ?? 0;

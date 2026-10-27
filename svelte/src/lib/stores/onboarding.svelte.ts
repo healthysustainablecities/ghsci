@@ -14,10 +14,12 @@ const KEY = 'ghsci_onboarding';
 
 type Flags = {
 	analysisTourSeen: boolean;
+	exampleHidden: boolean;
 };
 
 const DEFAULTS: Flags = {
-	analysisTourSeen: false
+	analysisTourSeen: false,
+	exampleHidden: false
 };
 
 class OnboardingStore {
@@ -36,6 +38,16 @@ class OnboardingStore {
 	}
 	set analysisTourSeen(v: boolean) {
 		this.flags.analysisTourSeen = v;
+		this.persist();
+	}
+
+	/** The example row on the projects page was dismissed. The example stays in the
+	 *  New project dialog, and on the page when there are no projects at all. */
+	get exampleHidden(): boolean {
+		return this.flags.exampleHidden;
+	}
+	set exampleHidden(v: boolean) {
+		this.flags.exampleHidden = v;
 		this.persist();
 	}
 

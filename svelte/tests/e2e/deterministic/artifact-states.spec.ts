@@ -53,16 +53,65 @@ test('the Overview compares the city with others, side by side', async ({ page }
 	await expect(page.getByRole('button', { name: 'Add city' })).toBeDisabled();
 });
 
-test('the project picker offers the new-project form', async ({ page }) => {
-	// Ends on the picker, so the end-of-test audit covers the form: the country
-	// trigger is a button, and `aria-required` on one fails aria-allowed-attr.
+test('the projects page lists the project; its menu and New project pass the audit', async ({
+	page
+}) => {
+	// Ends on the open dialog, so the end-of-test audit covers it as well. With the
+	// example offered, as on a real deployment: its row sits above the cards, and the
+	// end-of-test layout-shift check holds that it does not push them down late.
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	await page.route('**/api/v1/templates', (route) =>
+		route.fulfill({
+			json: [
+				{
+					id: 'las-palmas',
+					version: '7',
+					name: 'Las Palmas de Gran Canaria',
+					description: 'A complete worked example.',
+					config_hash: 'h',
+					country_code: 'ES',
+					target_year: 2026
+				}
+			]
+		})
+	);
+	await page.route('**/api/v1/templates/las-palmas/preview.svg', (route) =>
+		route.fulfill({
+			contentType: 'image/svg+xml',
+			body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 1H9V9Z"/></svg>'
+		})
+	);
+	await page.goto('/?projects');
+	await expect(page.getByRole('button', { name: 'Use the example' })).toBeVisible();
+
+	await expect(page.getByRole('heading', { name: 'Projects', level: 1 })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Deterministic City' })).toHaveAttribute(
+		'href',
+		`/projects/${FIXTURE_PROJECT_ID}`
+	);
+	await page.getByRole('button', { name: 'Actions for Deterministic City' }).click();
+	await expect(page.getByRole('menuitem', { name: 'Duplicate' })).toBeVisible();
+	await expectNoViolations(page, 'project card menu');
+	await page.keyboard.press('Escape');
+
+	await page.getByRole('button', { name: 'New project' }).click();
+	await expect(
+		page
+			.getByRole('dialog', { name: 'New project' })
+			.getByRole('combobox', { name: 'City or area' })
+	).toBeVisible();
+});
+
+test('with no projects, the page is the create form', async ({ page }) => {
+	// Ends on the draw-instead path, so the audit covers the country trigger: a
+	// button, on which `aria-required` fails aria-allowed-attr.
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	await page.route('**/api/v1/projects/cards', (route) => route.fulfill({ json: [] }));
 	await page.goto('/?projects');
 
-	await expect(page.getByRole('heading', { name: 'Define your own study area' })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Country code' })).toHaveAccessibleDescription(
-		/required/i
-	);
+	await expect(page.getByRole('heading', { name: 'Start your first project' })).toBeVisible();
+	await page.getByRole('button', { name: 'Draw or upload a boundary instead' }).click();
+	await expect(page.getByRole('button', { name: 'Country' })).toBeVisible();
 });
 
 /** A values read of a fixed size: the distribution that classes the map, or the

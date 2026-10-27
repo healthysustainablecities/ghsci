@@ -11,6 +11,7 @@ import {
 	runLabel,
 	sentenceCase,
 	statusCondition,
+	projectStatus,
 	type ReasonCode
 } from './vocabulary';
 
@@ -203,5 +204,20 @@ describe('sentenceCase', () => {
 		expect(sentenceCase('raster_grid')).toBe('Raster grid');
 		expect(sentenceCase('open-space')).toBe('Open space');
 		expect(sentenceCase('')).toBe('');
+	});
+});
+
+describe('projectStatus', () => {
+	it('a draft that is not yet a project is not set up, never out of date', () => {
+		expect(projectStatus('incomplete')).toEqual({ condition: 'none', label: 'Not set up' });
+	});
+
+	it('every other status keeps its label and condition', () => {
+		expect(projectStatus('current')).toEqual({ condition: 'ok', label: 'Up to date' });
+		expect(projectStatus('running')).toEqual({ condition: 'busy', label: 'Running' });
+		expect(projectStatus('stale')).toEqual({ condition: 'attention', label: 'Out of date' });
+		expect(projectStatus('failed')).toEqual({ condition: 'error', label: 'Stopped' });
+		expect(projectStatus('missing')).toEqual({ condition: 'none', label: 'Not run' });
+		expect(projectStatus(null)).toEqual({ condition: 'none', label: 'Not run' });
 	});
 });

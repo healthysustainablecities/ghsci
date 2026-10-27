@@ -131,8 +131,7 @@
 	{#if loading}
 		<p class="text-muted-foreground text-sm">Loading projects…</p>
 	{:else if projects.length > 0}
-		<!-- Same shell as the picker's `ProjectList`: a `p-2` frame with rounded
-			 items nested inside, the item radius being the card's minus the frame
+		<!-- A `p-2` frame with rounded items nested inside, the item radius being the card's minus the frame
 			 padding so the corners stay concentric. Rows here are NOT hover targets —
 			 only the Select and the Transfer button do anything — so the hover band is
 			 deliberately left off rather than implying a clickable row. -->
@@ -186,13 +185,9 @@
 />
 
 <style>
-	/* Mirrors `ProjectList`'s separator, and for the same reason: the rule is drawn
-	   in the GAP above each row but the first, not on the row itself, so it lines
-	   up with the text and cannot be clipped by a row's own rounded corners the way
-	   a `divide-y` hairline is. Duplicated rather than shared — Svelte scopes
-	   styles to the component that owns the markup, so a snippet-based extraction
-	   would need `:global`, and the two lists take different actions and different
-	   secondary text anyway. Keep the two in step by eye; it is six lines. */
+	/* The separator is drawn in the GAP above each row but the first, not on the
+	   row itself, so it lines up with the text and cannot be clipped by a row's own
+	   rounded corners the way a `divide-y` hairline is. */
 	li + li::before {
 		content: '';
 		position: absolute;

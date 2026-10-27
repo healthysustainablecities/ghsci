@@ -13,7 +13,6 @@
 		regionGridEstimateQuery,
 		regionPreviewQuery,
 		fetchRegionPreview,
-		resolvePlace,
 		type RegionInput
 	} from '#lib/api/queries.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
@@ -27,6 +26,7 @@
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { StatusPill } from '#lib/components/ui/status-pill/index.js';
 	import { formatNumber } from '#lib/utils.js';
+	import { pinPlace } from '#lib/region/place.js';
 	import { regionKindLabel, regionPreviewable as previewable } from '#lib/region/previewable.js';
 	import { gridEstimateInput, type GridLattice } from '#lib/region/gridEstimate.js';
 	import { settingsHref } from '#lib/nav/paths.js';
@@ -130,42 +130,17 @@
 			let resolvedCountry: string | null = null;
 
 			if (needsResolve(region, committed)) {
-				const resolved = await resolvePlace({
-					query: region.query ?? '',
-					country_code: region.country_code ?? null,
-					osm_type: region.osm_type ?? null,
-					osm_id: region.osm_id ?? null,
-					buffer_m: region.buffer_m ?? DEFAULT_REGION_BUFFER_M
-				});
+				const pinned = await pinPlace(region);
 				if (!stillCurrent()) return;
-				// A pinned request goes to the geocoder's /lookup path, which answers
-				// with that exact boundary. If it somehow came back as a different one,
-				// persisting it would silently swap the user's study area.
-				if (region.osm_id && resolved.osm_id != null && resolved.osm_id !== region.osm_id) {
-					throw new Error(m.region_apply_failed());
-				}
-				resolvedCountry =
-					typeof resolved.region.country_code === 'string'
-						? resolved.region.country_code.toUpperCase()
-						: null;
-				// `resolved.region` is persist-ready and carries the buffer it was
-				// computed at, but it is typed as an open bag by the generated client,
-				// so the region is assembled field by field rather than spread.
-				toPersist = {
-					kind: 'place',
-					query: region.query ?? '',
-					...(resolvedCountry ? { country_code: resolvedCountry } : {}),
-					osm_type: (resolved.osm_type ?? undefined) as 'node' | 'way' | 'relation' | undefined,
-					osm_id: resolved.osm_id ?? undefined,
-					buffer_m: region.buffer_m ?? DEFAULT_REGION_BUFFER_M
-				};
+				toPersist = pinned.region;
+				resolvedCountry = pinned.countryCode;
 				// The resolve response IS a region summary computed at this buffer, so
 				// seeding it here is the difference between one round trip per pick and
 				// two. Only valid because the buffers match — nothing later corrects a
 				// seeded mismatch.
-				const echoedBuffer = resolved.region?.buffer_m;
+				const echoedBuffer = pinned.resolved.region?.buffer_m;
 				if (typeof echoedBuffer === 'number' && echoedBuffer === toPersist.buffer_m) {
-					queryClient.setQueryData(queryKeys.regionPreview(toPersist), resolved);
+					queryClient.setQueryData(queryKeys.regionPreview(toPersist), pinned.resolved);
 				}
 			} else {
 				// staleTime:0 forces a real backend validation even for a region
