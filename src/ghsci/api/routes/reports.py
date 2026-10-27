@@ -13,7 +13,7 @@ from starlette.responses import FileResponse
 
 from ghsci.api.dependencies import get_db_gate
 from ghsci.api.errors import PipelineRunningError
-from ghsci.api.etag import not_modified
+from ghsci.api.etag import PRIVATE_IMMUTABLE, not_modified
 from ghsci.api.openapi import content
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.launch.run_launcher import resolve_paths
@@ -21,10 +21,6 @@ from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import FileAssetId, ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["reports"])
-
-# A report run names one rendering, whose file is named by its inputs: its bytes
-# never change, and a new rendering is a new run.
-_CACHE_CONTROL = "private, max-age=31536000, immutable"
 
 
 @router.get(
@@ -89,7 +85,7 @@ async def download_report(
         filename=f"{_safe(name) or 'ghsci'} - spatial report - {language}.pdf",
         content_disposition_type="inline" if view else "attachment",
         headers={
-            "Cache-Control": _CACHE_CONTROL,
+            "Cache-Control": PRIVATE_IMMUTABLE,
             # already compressed: gzip would only cost time and drop the
             # Content-Length a download's progress needs
             "Content-Encoding": "identity",

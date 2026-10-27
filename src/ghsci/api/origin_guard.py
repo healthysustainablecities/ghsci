@@ -33,10 +33,12 @@ rejection path allocates nothing per request on the happy path.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Final
 from urllib.parse import urlsplit
 
-_MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+#: The methods this guard refuses cross-origin. ``openapi`` documents its 403 on
+#: exactly these, so the contract and the guard read one set.
+MUTATING_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
 
 _REJECTION_BODY = json.dumps(
@@ -93,7 +95,7 @@ class OriginGuardMiddleware:
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if (
             scope["type"] == "http"
-            and scope.get("method", "GET").upper() in _MUTATING
+            and scope.get("method", "GET").upper() in MUTATING_METHODS
             and _is_cross_origin(scope, self._public_base_url)
         ):
             await send(

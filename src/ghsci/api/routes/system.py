@@ -27,7 +27,12 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.api import maintenance_service
 from ghsci.api.auth_dependencies import require_recent_admin_gate
-from ghsci.api.dependencies import exclusive_maintenance_endpoint, get_db_gate
+from ghsci.api.dependencies import (
+    exclusive_maintenance_endpoint,
+    get_control_plane,
+    get_db_gate,
+    get_deployment,
+)
 from ghsci.api.maintenance_service import StorageUsage
 from ghsci.api.project_db import assert_not_busy
 
@@ -38,16 +43,6 @@ router = APIRouter(prefix="/api/v1/system", tags=["system"])
 admission_router = APIRouter(prefix="/api/v1/system", tags=["system"])
 
 _RECENT_ADMIN = Depends(require_recent_admin_gate)
-
-
-def _deployment(request: Request) -> Any:
-    # A test app with no bound deployment has no deployment — the service treats
-    # None as "no filesystem roots" (zero usage / no-op clears).
-    return getattr(request.app.state, "deployment", None)
-
-
-def _plane(request: Request) -> Any | None:
-    return getattr(request.app.state, "control_plane", None)
 
 
 class AdmissionState(BaseModel):
@@ -172,7 +167,7 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
         scratch_capacity,
     )
 
-    deployment = _deployment(request)
+    deployment = get_deployment(request)
     supervisor = getattr(request.app.state, "worker_supervisor", None)
     if deployment is None:
         return WorkerCapacityState(
@@ -247,7 +242,7 @@ def get_storage_usage(request: Request) -> StorageUsage:
     Pure filesystem walk (no DuckDB, so no ``_GLOBAL_LOCK``) — stays a sync
     ``def`` in Starlette's threadpool; tracked under the separate non-DB
     blocking-I/O audit, not the DB gate."""
-    return maintenance_service.storage_usage(_deployment(request))
+    return maintenance_service.storage_usage(get_deployment(request))
 
 
 @router.delete(
@@ -267,10 +262,10 @@ async def clear_download_cache(request: Request) -> Response:
     async with request.app.state.maintenance.exclusive():
         assert_not_busy(request)
         await anyio.to_thread.run_sync(
-            maintenance_service.clear_downloads, _deployment(request)
+            maintenance_service.clear_downloads, get_deployment(request)
         )
-        plane = _plane(request)
-        deployment = _deployment(request)
+        plane = get_control_plane(request)
+        deployment = get_deployment(request)
         if plane is not None and deployment is not None:
             plane.cache_catalog.forget_payloads_under(
                 str(Path(deployment.cache.dir).resolve())
@@ -290,7 +285,7 @@ async def clear_scratch(request: Request) -> Response:
     async with request.app.state.maintenance.exclusive():
         assert_not_busy(request)
         await anyio.to_thread.run_sync(
-            maintenance_service.clear_scratch, _deployment(request)
+            maintenance_service.clear_scratch, get_deployment(request)
         )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -310,7 +305,7 @@ async def clear_all_indicator_results(request: Request) -> Response:
     def _clear() -> None:
         assert_not_busy(request)  # under the slot
         backend.delete_all_indicator_results()
-        plane = _plane(request)
+        plane = get_control_plane(request)
         if plane is not None:
             now = datetime.now(UTC)
             for project in backend.project_config.list_projects():
@@ -345,7 +340,7 @@ async def reclaim_project_space(
     database file. The dry run (the default) returns identical counts while
     touching nothing. ``409`` while any workflow is live."""
     backend = request.app.state.backend
-    plane = _plane(request)
+    plane = get_control_plane(request)
 
     def _reclaim(*, dry: bool) -> maintenance_service.ProjectReclaimReport:
         assert_not_busy(request, project_id)  # under the slot
@@ -411,10 +406,10 @@ async def factory_reset(body: FactoryResetRequest, request: Request) -> Response
     direct HTTP clients face the same irreversible-action boundary."""
     del body  # validation is the control; the phrase must never enter logs
     backend = request.app.state.backend
-    deployment = _deployment(request)
+    deployment = get_deployment(request)
     gate = get_db_gate(request)
     coordinator = request.app.state.maintenance
-    plane = _plane(request)
+    plane = get_control_plane(request)
 
     # Build + validate the manifest BEFORE any mutation (→ MaintenanceSafetyError).
     resolved_targets: list[Any] = []

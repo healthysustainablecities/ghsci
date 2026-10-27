@@ -30,11 +30,13 @@ from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.workflow import (
+    IN_FLIGHT_PHASE_STATUSES,
     PhaseOutputRepository,
     WorkflowRepository,
 )
 from ghsci.storage.project_lease import ProjectDbBusy
 from ghsci.workflow.freshness import desired_fingerprints, phase_states
+from ghsci.workflow.publication import current_publication
 from ghsci.workflow.registry import PhaseRegistry
 from ghsci.workflow.scope import derive_freshness
 
@@ -178,6 +180,26 @@ class AnalysisStateService:
         self._workflow_outputs = workflow_outputs
         self._workflow_repository = workflow_repository
         self._phase_registry = phase_registry
+
+    @classmethod
+    def over(
+        cls,
+        backend: GlobalBackend,
+        control_plane: Any | None,
+        phase_registry: PhaseRegistry | None,
+    ) -> AnalysisStateService:
+        """The service reading ``control_plane``'s publications; without one (an
+        app built with no control plane) it answers from the backend alone."""
+        return cls(
+            backend,
+            workflow_outputs=(
+                control_plane.phase_output if control_plane is not None else None
+            ),
+            workflow_repository=(
+                control_plane.workflow if control_plane is not None else None
+            ),
+            phase_registry=phase_registry,
+        )
 
     def compute_fingerprints(
         self, config: ProjectConfig, *, population_revisions: bool = True
@@ -380,11 +402,7 @@ class AnalysisStateService:
             active_id = active.id
             phases = workflows.list_phases(active.id)
             executing = next(
-                (
-                    phase
-                    for phase in phases
-                    if phase.status in ("ready", "running", "cancelling")
-                ),
+                (phase for phase in phases if phase.status in IN_FLIGHT_PHASE_STATUSES),
                 None,
             )
             status_of = {phase.phase_key: phase.status for phase in phases}
@@ -553,21 +571,12 @@ class AnalysisStateService:
         workflows = self._workflow_repository
         assert outputs is not None and workflows is not None
         for phase_key in (_INDICATOR_PHASE, _MAP_PHASE):
-            state = outputs.get_current(project_key, "", phase_key)
-            if state is None:
-                continue
-            output = outputs.get_output(state.current_output_id)
-            if output is None:
-                continue
-            phase = workflows.get_phase(output.phase_run_id)
-            if phase is None:
-                continue
-            workflow = workflows.get_workflow(phase.workflow_run_id)
-            if workflow is None or workflow.config_snapshot_id is None:
+            published = current_publication(outputs, workflows, project_key, phase_key)
+            if published is None or published.workflow.config_snapshot_id is None:
                 continue
             try:
                 snapshot = self._backend.project_config.get_snapshot(
-                    ConfigSnapshotId(UUID(workflow.config_snapshot_id))
+                    ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
                 )
                 return project_config_from_stored_json(snapshot.config_json)
             except Exception:

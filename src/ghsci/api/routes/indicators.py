@@ -16,7 +16,7 @@ import shapely.geometry
 from fastapi import APIRouter, Query, Request, Response, status
 
 from ghsci.api.city_summary import CitySummaryResponse, city_figures
-from ghsci.api.dependencies import ProjectConfigRepoDep, get_db_gate
+from ghsci.api.dependencies import ProjectConfigRepoDep, get_control_plane, get_db_gate
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.indicator_service import IndicatorListResponse, build_indicator_list
 from ghsci.api.openapi import content
@@ -50,7 +50,7 @@ async def list_indicators(
 
     def _build() -> IndicatorListResponse:
         pid = ProjectId(project_id)
-        plane = getattr(request.app.state, "control_plane", None)
+        plane = get_control_plane(request)
         locked = project_db_locked(request, project_id)
         return build_indicator_list(
             project_id=pid,
@@ -169,7 +169,7 @@ def _city_summary(
     listing = build_indicator_list(
         project_id=ProjectId(project_id),
         repo=repo,
-        control_plane=getattr(request.app.state, "control_plane", None),
+        control_plane=get_control_plane(request),
         project_backend_factory=lambda: backend,
     )
     return city_figures(

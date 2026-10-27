@@ -32,18 +32,20 @@ from ghsci.api.admin_usage import (
     project_counts,
     select_ids,
 )
-from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep
-from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem
+from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep, require_auth_runtime
+from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem, no_store
 from ghsci.api.db_gate import DbAdmissionError
-from ghsci.api.dependencies import exclusive_maintenance_endpoint
+from ghsci.api.dependencies import (
+    exclusive_maintenance_endpoint,
+    get_control_plane,
+    get_deployment,
+)
 from ghsci.api.errors import ProblemError
 from ghsci.api.openapi import content
 from ghsci.api.routes.admin._shared import (
     AccountDeletionInProgressProblem,
     LastAdminProblem,
     UserNotFoundProblem,
-    no_store,
-    runtime_for,
 )
 from ghsci.auth.audit import audit
 from ghsci.auth.emails import normalize_email
@@ -407,7 +409,7 @@ def _assert_no_inflight_transfer(request: Request, user_id: str) -> None:
     about, and it is nearly always zero.
     """
 
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
     if plane is None:
         return
     active = plane.isolation.active_transfer_for_owner(user_id)
@@ -440,7 +442,7 @@ def _read_auth(request: Request) -> AuthSnapshot:
     per row: the per-user TOTP read selects `secret_ciphertext` to answer a
     boolean, and asking it per account would pull every secret into memory."""
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     with runtime.store.repository() as repo:
         return AuthSnapshot(
             users=repo.list_users(),
@@ -459,7 +461,7 @@ def _read_activity(request: Request) -> dict[str, Any] | None:
     number is unknown, and reporting 0 for every account would be a lie.
     """
 
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
     if plane is None:
         return None
     return activity_by_actor(plane.workflow.list_actor_activity())
@@ -470,7 +472,7 @@ def _read_storage(request: Request) -> dict[str, Any]:
     control-plane table with one row per measured account. The WALK that fills
     it is the expensive part, and it happens in the background sweep."""
 
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
     if plane is None:
         return {}
     rows: dict[str, Any] = plane.user_usage.list_all()
@@ -591,7 +593,7 @@ async def list_users(request: Request, response: Response, admin: AdminDep) -> U
 
 def _sweep_state(request: Request) -> Any:
     state = getattr(request.app.state, "usage_sweep", None)
-    if state is None or getattr(request.app.state, "deployment", None) is None:
+    if state is None or get_deployment(request) is None:
         raise UsageUnavailableProblem()
     return state
 
@@ -650,7 +652,7 @@ def get_usage_refresh(
 
 
 def _oauth_providers(request: Request, user_id: uuid.UUID) -> list[str]:
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     with runtime.store.repository() as repo:
         accounts = repo.list_oauth_accounts_for_user(AuthUserId(user_id))
     return sorted(account.provider for account in accounts)
@@ -826,7 +828,7 @@ async def list_user_projects(
     """What this account owns — what an administrator needs before choosing
     between transferring the projects out and deleting them with the account."""
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
 
     def _load() -> list[OwnedProject]:
         with runtime.store.repository() as repo:
@@ -849,7 +851,7 @@ def patch_user(
     response: Response,
     admin: RecentAdminDep,
 ) -> UserOut:
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     uid = AuthUserId(user_id)
     try:
@@ -912,7 +914,7 @@ async def delete_user(
     user, which would hand them a project moments before their account goes.
     """
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     uid = AuthUserId(user_id)
     if uid == admin.user.id:
         raise SelfDeletionProblem()
@@ -970,7 +972,7 @@ def get_user_deletion(
     """Follow an account deletion. Readable AFTER the user and their projects
     are gone — the operation outlives its target by design."""
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     with runtime.store.repository() as repo:
         operation = repo.get_user_deletion(operation_id)
     if operation is None:
@@ -990,7 +992,7 @@ def resume_user_deletion(
     retrying it forever hides it.
     """
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     with runtime.store.repository() as repo:
         operation = repo.get_user_deletion(operation_id)

@@ -9,17 +9,15 @@ dependency the route-policy structural test can prove attached.)
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 from typing import Annotated, Any, ClassVar, Literal
 
-from fastapi import Query, Request, Response
+from fastapi import Query, Request
 
-from ghsci.api.auth_dependencies import AuthRuntime, get_auth_runtime
-from ghsci.api.auth_errors import (
-    NO_STORE,
-    AuthUnavailableProblem,
-    translate_auth_errors,
-)
+from ghsci.api.auth_dependencies import AuthRuntime, require_auth_runtime
+from ghsci.api.auth_errors import AuthUnavailableProblem, translate_auth_errors
 from ghsci.api.errors import ProblemError
 from ghsci.api.middleware.ratelimit import report_quota
 from ghsci.api.pagination import InvalidCursorError
@@ -32,7 +30,11 @@ from ghsci.auth.sessions import utcnow
 from ghsci.storage.ids import AuthInviteId
 from ghsci.storage.interfaces.identity import (
     AuthStoreUnavailableError,
+    DuplicatePendingInviteError,
+    InviteNotLiveError,
     InviteNotLiveReason,
+    UnknownInviteError,
+    UserDeletingError,
 )
 
 _log = logging.getLogger("ghsci.auth")
@@ -149,19 +151,8 @@ class InviteNotLiveProblem(ProblemError):
 # --- guards ----------------------------------------------------------
 
 
-def runtime_for(request: Request) -> AuthRuntime:
-    runtime = get_auth_runtime(request)
-    if runtime is None:  # pragma: no cover - admin router only mounts with auth
-        raise AuthUnavailableProblem()
-    return runtime
-
-
-def no_store(response: Response) -> None:
-    response.headers["Cache-Control"] = NO_STORE
-
-
 def invite_url_for(request: Request, raw_token: str) -> str:
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     base = runtime.settings.public_base_url
     prefix = str(base).rstrip("/") if base is not None else ""
     return f"{prefix}/invite#token={raw_token}"
@@ -172,6 +163,45 @@ def domain_is_allowed(runtime: AuthRuntime, email_normalized: str) -> bool:
     two doors into this deployment cannot disagree about who may come in."""
 
     return domain_allowed(email_normalized, runtime.settings.allowed_email_domains)
+
+
+# --- invites -------------------------------------------------------
+
+
+@contextmanager
+def translate_invite_errors() -> Iterator[None]:
+    """The identity store's invite failures, as the problems the invite routes
+    answer: a pending invite for the address (409), an account being deleted
+    (409), an unknown or no-longer-live invite (404 / 409), the store down (503).
+    """
+    try:
+        yield
+    except DuplicatePendingInviteError as exc:
+        raise PendingInviteProblem() from exc
+    except UserDeletingError as exc:
+        raise AccountDeletionInProgressProblem() from exc
+    except UnknownInviteError as exc:
+        raise InviteNotFoundProblem() from exc
+    except InviteNotLiveError as exc:
+        raise InviteNotLiveProblem(exc.state) from exc
+    except AuthStoreUnavailableError as exc:
+        raise AuthUnavailableProblem() from exc
+
+
+def fresh_invite_expiry(runtime: AuthRuntime, now: datetime) -> datetime:
+    """When a newly minted invite stops working: the configured TTL from now."""
+    return now + timedelta(seconds=runtime.settings.invite_ttl_s)
+
+
+def keyset_page[Row](rows: list[Row], limit: int) -> tuple[list[Row], str | None]:
+    """One admin page from ``limit + 1`` rows read in keyset order: the page, and
+    the cursor after its last row when the extra row says there is more. Rows
+    carry ``created_at`` and ``id`` (:func:`encode_cursor`)."""
+    page = rows[:limit]
+    if len(rows) <= limit or not page:
+        return page, None
+    last: Any = page[-1]
+    return page, encode_cursor(last.created_at, str(last.id))
 
 
 # --- cursors ---------------------------------------------------------
@@ -215,11 +245,9 @@ def charge_invite_mint(
     cannot reset it. Charged BEFORE the mutation, so a request that then 409s
     still consumes a token — fail-closed, and it stops probing.
 
-    ``translate_auth_errors`` is not optional here. It is imported only by
-    ``routes/auth.py`` today, so nothing under ``routes/admin/`` maps
-    ``RateLimitedError``; raised bare it escapes as an unhandled **500** rather
-    than the 429 with ``Retry-After`` that ``RateLimitedProblem`` already
-    emits.
+    ``translate_auth_errors`` is not optional here: no app-level handler maps
+    ``RateLimitedError``, so raised bare it escapes as an unhandled **500**
+    rather than the 429 with ``Retry-After`` that ``RateLimitedProblem`` emits.
 
     Three residuals, all admin-only and low severity at that trust level:
     ``normalize_email`` trims and lowercases and nothing more, so ``+tag``

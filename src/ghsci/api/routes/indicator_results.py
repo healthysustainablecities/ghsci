@@ -26,10 +26,10 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.attribution import credit_links, published_credits
-from ghsci.api.dependencies import get_db_gate
+from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.distributions import class_totals, percentile_sample
 from ghsci.api.errors import PipelineRunningError
-from ghsci.api.etag import etagged_json
+from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.api.openapi import content, problem_responses
 from ghsci.api.pagination import (
@@ -51,7 +51,6 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 
 router = APIRouter(prefix="/api/v1/projects", tags=["indicator-results"])
 
-_CACHE_CONTROL = "private, max-age=0, must-revalidate"
 
 #: The most values one page of ``/values`` holds, and the page it answers when
 #: the request names none. The values are numbers, not records, so the page is
@@ -103,7 +102,7 @@ async def delete_indicator_results(project_id: UUID, request: Request) -> Respon
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
     is running. No-op (still ``204``) when the project has no results."""
     backend = request.app.state.backend
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
 
     def _delete() -> None:
         assert_not_busy(request, project_id)
@@ -159,7 +158,7 @@ def _reporting_scope_memoized(
     """
     generation = resolve_current_map_generation(
         request.app.state.backend,
-        getattr(request.app.state, "control_plane", None),
+        get_control_plane(request),
         ProjectId(project_id),
     )
     if generation is None:
@@ -177,18 +176,20 @@ def _reporting_scope_memoized(
     return scope
 
 
-def _filter_values_to_reporting_scope(
-    values: dict[FeatureId, float | None],
-    *,
-    request: Request,
-    project_id: UUID,
-    project_backend: ProjectBackend,
-    grain: str,
+def _in_scope(
+    values: dict[FeatureId, float | None], scope: set[FeatureId] | None
 ) -> dict[FeatureId, float | None]:
-    allowed = _reporting_scope_memoized(request, project_id, project_backend, grain)
-    if allowed is None:
+    """``values`` within the reporting scope; all of them where it is unknown."""
+    if scope is None:
         return values
-    return {fid: value for fid, value in values.items() if fid in allowed}
+    return {fid: value for fid, value in values.items() if fid in scope}
+
+
+def _unprocessable(detail: str) -> HTTPException:
+    """The 422 for a query this result set cannot answer as asked."""
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail
+    )
 
 
 class IndicatorValuesResponse(BaseModel):
@@ -243,17 +244,11 @@ def _checked_breaks(breaks: list[float]) -> list[float]:
     """The breaks of one classification, or 422: finite, strictly increasing and
     few. Anything else divides no map into classes."""
     if len(breaks) > _MAX_BREAKS:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"at most {_MAX_BREAKS} breaks",
-        )
+        raise _unprocessable(f"at most {_MAX_BREAKS} breaks")
     if not all(math.isfinite(b) for b in breaks) or any(
         later <= earlier for earlier, later in zip(breaks, breaks[1:], strict=False)
     ):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="breaks must be finite and strictly increasing",
-        )
+        raise _unprocessable("breaks must be finite and strictly increasing")
     return breaks
 
 
@@ -313,35 +308,24 @@ async def get_indicator_result_values(
         raise PipelineRunningError(str(project_id))
 
     if fmt != "json" and ("limit" in request.query_params or page_token is not None):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="limit and page_token are supported only for format=json",
-        )
+        raise _unprocessable("limit and page_token are supported only for format=json")
     after = _values_cursor(page_token) if page_token is not None else None
 
     if minimum is not None and fmt == "json":
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="minimum is supported only for format=summary and format=classes",
+        raise _unprocessable(
+            "minimum is supported only for format=summary and format=classes"
         )
     if minimum is not None and not math.isfinite(minimum):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="minimum must be finite",
-        )
+        raise _unprocessable("minimum must be finite")
     if breaks is not None and fmt != "classes":
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="breaks is supported only for format=classes",
-        )
+        raise _unprocessable("breaks is supported only for format=classes")
     cuts = _checked_breaks(breaks or [])
 
-    def _read() -> tuple[
+    def _read() -> (
         IndicatorValuesResponse
         | IndicatorValueSummaryResponse
-        | IndicatorValueClassesResponse,
-        str,
-    ]:
+        | IndicatorValueClassesResponse
+    ):
         project_backend = open_project_backend_or_404(request, project_id)
         rsid = IndicatorResultSetId(result_set_id)
         rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
@@ -355,18 +339,9 @@ async def get_indicator_result_values(
             reporting_scope = _reporting_scope_memoized(
                 request, project_id, project_backend, grain
             )
-            scoped = (
-                values
-                if reporting_scope is None
-                else {
-                    fid: value
-                    for fid, value in values.items()
-                    if fid in reporting_scope
-                }
-            )
             shown = {
                 fid: float(value)
-                for fid, value in scoped.items()
+                for fid, value in _in_scope(values, reporting_scope).items()
                 if value is not None
                 and math.isfinite(value)
                 and (minimum is None or value >= minimum)
@@ -376,76 +351,62 @@ async def get_indicator_result_values(
                     attribute_key=_POPULATION_ATTRIBUTE, feature_type_slug=grain
                 )
                 cells, population = class_totals(shown, cuts, people or None)
-                return (
-                    IndicatorValueClassesResponse(
-                        result_set_id=result_set_id,
-                        indicator_slug=rs.indicator_slug,
-                        grain=grain,
-                        breaks=cuts,
-                        cells=cells,
-                        population=population,
-                    ),
-                    str(rs.status),
-                )
-            finite = list(shown.values())
-            return (
-                IndicatorValueSummaryResponse(
+                return IndicatorValueClassesResponse(
                     result_set_id=result_set_id,
                     indicator_slug=rs.indicator_slug,
                     grain=grain,
-                    count=(
-                        len(reporting_scope)
-                        if reporting_scope is not None
-                        else len(
-                            project_backend.feature.list_current_feature_ids(
-                                feature_type_slug=grain
-                            )
+                    breaks=cuts,
+                    cells=cells,
+                    population=population,
+                )
+            finite = list(shown.values())
+            return IndicatorValueSummaryResponse(
+                result_set_id=result_set_id,
+                indicator_slug=rs.indicator_slug,
+                grain=grain,
+                count=(
+                    len(reporting_scope)
+                    if reporting_scope is not None
+                    else len(
+                        project_backend.feature.list_current_feature_ids(
+                            feature_type_slug=grain
                         )
-                    ),
-                    finite_count=len(finite),
-                    min=min(finite) if finite else None,
-                    max=max(finite) if finite else None,
-                    percentiles=percentile_sample(finite),
+                    )
                 ),
-                str(rs.status),
+                finite_count=len(finite),
+                min=min(finite) if finite else None,
+                max=max(finite) if finite else None,
+                percentiles=percentile_sample(finite),
             )
 
-        values = _filter_values_to_reporting_scope(
+        values = _in_scope(
             values,
-            request=request,
-            project_id=project_id,
-            project_backend=project_backend,
-            grain=grain,
+            _reporting_scope_memoized(request, project_id, project_backend, grain),
         )
         ordered = sorted(((str(fid), v) for fid, v in values.items()), key=_by_id)
         if after is not None:
             ordered = ordered[bisect.bisect_right(ordered, after, key=_by_id) :]
         page = dict(ordered[:limit])
-        return (
-            IndicatorValuesResponse(
-                result_set_id=result_set_id,
-                indicator_slug=rs.indicator_slug,
-                count=len(page),
-                values=page,
-                next_page_token=(
-                    encode_cursor({"after": ordered[limit - 1][0]})
-                    if len(ordered) > limit
-                    else None
-                ),
+        return IndicatorValuesResponse(
+            result_set_id=result_set_id,
+            indicator_slug=rs.indicator_slug,
+            count=len(page),
+            values=page,
+            next_page_token=(
+                encode_cursor({"after": ordered[limit - 1][0]})
+                if len(ordered) > limit
+                else None
             ),
-            str(rs.status),
         )
 
-    payload, _rs_status = await get_db_gate(request).run(
-        _read, label="indicator-results:values"
-    )
+    payload = await get_db_gate(request).run(_read, label="indicator-results:values")
     response = etagged_json(
         payload.model_dump(mode="json"),
         request,
         # The stored result rows are immutable, but this representation also
         # filters them through the current reporting-region generation. Until
         # that generation is part of the URL identity, the body must revalidate.
-        cache_control=_CACHE_CONTROL,
+        cache_control=PRIVATE_REVALIDATE,
     )
     if isinstance(payload, IndicatorValuesResponse):
         link_next(request, response, payload.next_page_token)
@@ -511,12 +472,9 @@ async def export_indicator_result(
             rsid, include_nulls=True
         )
         grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
-        values = _filter_values_to_reporting_scope(
+        values = _in_scope(
             values,
-            request=request,
-            project_id=project_id,
-            project_backend=project_backend,
-            grain=grain,
+            _reporting_scope_memoized(request, project_id, project_backend, grain),
         )
         values_by_str = {str(fid): v for fid, v in values.items()}
         stem = f"{rs.indicator_slug}_{result_set_id}"

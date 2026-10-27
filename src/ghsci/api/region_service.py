@@ -563,14 +563,11 @@ def preview_region(
         )
         cache.set(cache_key, summary.model_dump(mode="json"))
         return summary
-    except RegionResolutionError:
-        raise
     except (  # type: ignore[misc]  # mypy can't verify the *splat derives from BaseException
         GeocodingError,
         ROIError,
         RuntimeError,
         ValueError,
-        FileNotFoundError,
         OSError,
         *_geospatial_read_errors(),
     ) as exc:
@@ -682,7 +679,7 @@ def resolve_place(
                 "buffer_m": request.buffer_m,
             },
         )
-    except (GeocodingError, ROIError, ValueError, FileNotFoundError, OSError) as exc:
+    except (GeocodingError, ROIError, ValueError, OSError) as exc:
         raise RegionResolutionError(str(exc)) from exc
 
 

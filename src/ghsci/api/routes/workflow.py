@@ -14,20 +14,22 @@ changes, which is exactly the coupling being removed.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ghsci.api.analysis_state import AnalysisStateService
-from ghsci.api.auth_dependencies import request_identity
+from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.dependencies import (
     BackendDep,
     DbGateDep,
     EventBusDep,
     WorkerSupervisorDep,
     admission_exempt_endpoint,
+    get_control_plane,
+    get_deployment,
 )
 from ghsci.api.errors import (
     ActiveWorkflowConflictError,
@@ -36,7 +38,7 @@ from ghsci.api.errors import (
     WorkflowRequestInvalidError,
     WorkflowUnavailableError,
 )
-from ghsci.api.idempotency import validate_uuid_idempotency_key
+from ghsci.api.idempotency import IdempotencyKeyHeader, validate_uuid_idempotency_key
 from ghsci.api.openapi import problem_responses
 from ghsci.api.workflow_service import (
     WorkflowCommand,
@@ -48,6 +50,7 @@ from ghsci.settings import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.workflow import (
+    IN_FLIGHT_PHASE_STATUSES,
     TERMINAL_WORKFLOW_STATUSES,
     ActiveWorkflowExistsError,
     DuplicateIdempotencyKeyError,
@@ -61,17 +64,16 @@ from ghsci.workflow.freshness import phase_states
 from ghsci.workflow.scope import PrerequisiteStaleError, derive_freshness
 
 
+def _actor(request: Request) -> str:
+    """The authenticated user id, or ``"api"`` when auth is disabled (§6.2)."""
+
+    return request_owner_id(request) or "api"
+
+
 # Same prefix as every other project-scoped router. Declared here rather
 # than at include time because that is where the others declare it, and a
 # route that mounted at /projects/... instead of /api/v1/projects/... would
 # be reachable but invisible to any client following the convention.
-def _actor(request: Request) -> str:
-    """The authenticated user id, or ``"api"`` when auth is disabled (§6.2)."""
-
-    identity = request_identity(request)
-    return str(identity.user.id) if identity is not None else "api"
-
-
 router = APIRouter(prefix="/api/v1/projects", tags=["workflow"])
 # Workflow runs are not project-scoped in the URL once they exist — the id
 # identifies them — so they get their own router rather than a nested path
@@ -217,7 +219,7 @@ class CancelWorkflowResponse(BaseModel):
 
 
 def _control_plane(request: Request) -> Any:
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
     if plane is None:
         raise WorkflowUnavailableError()
     return plane
@@ -329,20 +331,7 @@ def _workflow_state_response(
                 in_run=phase.workflow_run_id == workflow.id,
                 freshness=freshness.get(phase.phase_key, "unavailable"),
                 tasks=[
-                    TaskSummary(
-                        id=task.id,
-                        task_key=task.task_key,
-                        task_kind=task.task_kind,
-                        node_ref=task.node_ref,
-                        required=task.required,
-                        status=task.status,
-                        current_attempt_number=task.current_attempt_number,
-                        started_at=task.started_at,
-                        completed_at=task.completed_at,
-                        error=task.error,
-                        performance_json=task.performance_json,
-                        download=task.download,
-                    )
+                    TaskSummary.model_validate(task, from_attributes=True)
                     for task in tasks
                 ],
             )
@@ -411,7 +400,7 @@ def create_workflow_run(
     request: Request,
     response: Response,
     backend: BackendDep,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    idempotency_key: IdempotencyKeyHeader = None,
 ) -> CreateWorkflowResponse:
     """Plan and start a workflow.
 
@@ -449,7 +438,7 @@ def create_workflow_run(
         plane=plane,
         registry=registry,
         engine=engine,
-        deployment=getattr(request.app.state, "deployment", None),
+        deployment=get_deployment(request),
     )
     command = WorkflowCommand(
         project_id=project_id,
@@ -585,7 +574,7 @@ def cancel_workflow_run(
         workflow.id, status="cancelling", expected=workflow.status
     )
     for phase in plane.workflow.list_phases(workflow.id):
-        if phase.status not in ("ready", "running", "cancelling"):
+        if phase.status not in IN_FLIGHT_PHASE_STATUSES:
             continue
         phase_run_id = RunId(UUID(phase.id))
         # Both signals on purpose: the supervisor terminates a subprocess

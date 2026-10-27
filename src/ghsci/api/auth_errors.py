@@ -12,6 +12,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from fastapi import Response
+
 from ghsci.api.errors import ProblemError
 from ghsci.auth.errors import (
     InvalidAccessTokenError,
@@ -29,6 +31,11 @@ from ghsci.storage.interfaces.identity import (
 #: account state gets this header. Browsers and shared caches must never
 #: retain them.
 NO_STORE = "no-store"
+
+
+def no_store(response: Response) -> None:
+    """Mark ``response`` as never to be stored (:data:`NO_STORE`)."""
+    response.headers["Cache-Control"] = NO_STORE
 
 
 class AuthRequiredProblem(ProblemError):
@@ -158,10 +165,7 @@ class RateLimitedProblem(ProblemError):
 
     def __init__(self, retry_after_s: int) -> None:
         super().__init__(f"retry after {retry_after_s}s")
-        self._retry_after_s = retry_after_s
-
-    def problem_headers(self) -> dict[str, str]:
-        return {"Retry-After": str(self._retry_after_s)}
+        self.retry_after_s = retry_after_s
 
 
 class PasswordPolicyProblem(ProblemError):
@@ -230,9 +234,7 @@ class AuthUnavailableProblem(ProblemError):
     problem_code = "auth_unavailable"
     problem_title = "Authentication temporarily unavailable"
     problem_detail = "The identity store cannot be reached; retry shortly."
-
-    def problem_headers(self) -> dict[str, str]:
-        return {"Retry-After": "10"}
+    retry_after_s = 10
 
 
 class ProjectApisUnavailableProblem(ProblemError):

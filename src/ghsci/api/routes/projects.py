@@ -21,12 +21,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ghsci.api.auth_dependencies import request_identity
+from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import (
     DbGateDep,
     GtfsLinkKeysDep,
     ProjectConfigRepoDep,
+    get_control_plane,
     require_project,
 )
 from ghsci.api.errors import (
@@ -144,13 +145,13 @@ async def list_projects(
     user's projects never reach this handler. In ``disabled`` mode there is
     no identity and the legacy full list is returned."""
 
-    identity = request_identity(request)
+    owner_id = request_owner_id(request)
 
     def _list() -> list[ProjectSummary]:
         records = (
             repo.list_projects()
-            if identity is None
-            else repo.list_projects_for_owner(str(identity.user.id))
+            if owner_id is None
+            else repo.list_projects_for_owner(owner_id)
         )
         return [ProjectSummary.from_record(r) for r in records]
 
@@ -197,11 +198,10 @@ async def save_draft(
     has are dropped once it is saved. Without a ring to seal it with, a new
     link with a query string is refused (``gtfs_link_key_unkept``)."""
 
-    identity = request_identity(request)
-    owner_id = None if identity is None else str(identity.user.id)
+    owner_id = request_owner_id(request)
 
     def _save() -> ProjectSummary:
-        if identity is not None:
+        if owner_id is not None:
             try:
                 existing = repo.get_project(ProjectId(project_id))
             except UnknownProjectError:
@@ -287,8 +287,7 @@ async def delete_project(
     reset path calls the backend directly and MUST still be able to remove it.
     """
 
-    identity = request_identity(request)
-    requested_by = None if identity is None else str(identity.user.id)
+    requested_by = request_owner_id(request)
 
     def _start() -> ProjectDeletionOut:
         # Before anything is mutated, and before an operation is opened: a
@@ -342,7 +341,7 @@ async def reset_project(project_id: UUID, request: Request) -> Response:
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
     is running or another process owns the project's database. The backend
     orchestrates the cross-tier + filesystem wipe."""
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
 
     def _reset() -> None:
         assert_not_busy(request, project_id)

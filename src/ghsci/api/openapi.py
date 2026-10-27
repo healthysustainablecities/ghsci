@@ -46,10 +46,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from ghsci.api.errors import _PROBLEM_TYPE_BASE
-from ghsci.api.origin_guard import OriginGuardMiddleware
+from ghsci.api.origin_guard import MUTATING_METHODS, OriginGuardMiddleware
 
 PROBLEM_MEDIA_TYPE: Final = "application/problem+json"
-MUTATING_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 _PROBLEM_SCHEMA: Final = {"$ref": "#/components/schemas/Problem"}
 _DEFAULT_RESPONSE: Final = "Problem"

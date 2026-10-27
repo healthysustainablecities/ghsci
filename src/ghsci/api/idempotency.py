@@ -25,10 +25,18 @@ Two key grammars, and the difference is a documented decision, not drift:
 from __future__ import annotations
 
 import re
+from typing import Annotated
+
+from fastapi import Header
 
 from ghsci.api.errors import InvalidIdempotencyKeyError
 
 IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
+
+#: The ``Idempotency-Key`` request header as a route parameter type. Optional at
+#: the HTTP layer: each route decides what a missing key means (validated here,
+#: never a framework 422).
+IdempotencyKeyHeader = Annotated[str | None, Header(alias=IDEMPOTENCY_KEY_HEADER)]
 
 # UUIDv4 or v7, per the recommendation in
 # draft-ietf-httpapi-idempotency-key-header. Deliberately narrower than "any
@@ -84,6 +92,7 @@ def require_idempotency_key(value: str | None) -> str:
 
 __all__ = [
     "IDEMPOTENCY_KEY_HEADER",
+    "IdempotencyKeyHeader",
     "require_idempotency_key",
     "validate_uuid_idempotency_key",
 ]

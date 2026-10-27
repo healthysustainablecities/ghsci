@@ -17,7 +17,8 @@ from typing import Any, Literal
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel
 
-from ghsci.api.etag import etagged_json
+from ghsci.api.dependencies import get_deployment
+from ghsci.api.etag import PUBLIC_SHORT, etagged_json
 from ghsci.api.vocabulary import LocaleDep, localized_countries, localized_metrics
 from ghsci.catalog import (
     DatasetPreset,
@@ -35,13 +36,9 @@ from ghsci.indicators.metrics import PublishedMetricsResponse
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 
-_CACHE_CONTROL = "public, max-age=300, must-revalidate"
-
 
 def _etagged(payload: Any, request: Request, language: str | None = None) -> Response:
-    return etagged_json(
-        payload, request, cache_control=_CACHE_CONTROL, language=language
-    )
+    return etagged_json(payload, request, cache_control=PUBLIC_SHORT, language=language)
 
 
 @router.get("/presets")
@@ -87,7 +84,7 @@ def list_languages(request: Request) -> Response:
     """The languages a user can choose for the app, base language first: the
     stable and beta ones, plus the preview ones this deployment lists
     (``i18n.preview_languages``). See ``ghsci.i18n.languages``."""
-    deployment = getattr(request.app.state, "deployment", None)
+    deployment = get_deployment(request)
     previews = deployment.i18n.preview_languages if deployment is not None else []
     payload = UiLanguagesResponse(
         items=[

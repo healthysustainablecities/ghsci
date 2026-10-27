@@ -27,7 +27,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from ghsci.storage.interfaces.workflow import WorkflowRepository
+from ghsci.storage.interfaces.workflow import (
+    IN_FLIGHT_PHASE_STATUSES,
+    WorkflowRepository,
+)
 from ghsci.workflow.engine import WorkflowExecutionEngine
 from ghsci.workflow.publication import PhasePublisher
 from ghsci.workflow.retry import DEFAULT_POLICY, RetryPolicy
@@ -208,7 +211,7 @@ class WorkflowReconciler:
         workflows_to_relaunch: list[str] = []
         for workflow in self._workflows.list_non_terminal_workflows():
             for phase in self._workflows.list_phases(workflow.id):
-                if phase.status not in ("ready", "running", "cancelling"):
+                if phase.status not in IN_FLIGHT_PHASE_STATUSES:
                     continue
                 if workflow.status == "cancelling" or phase.status == "cancelling":
                     # Either the workflow is being cancelled or the executor
