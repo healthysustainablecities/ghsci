@@ -79,6 +79,7 @@ def test_every_small_feed_gets_what_legacys_function_gave(name: str) -> None:
         assert got[stop] == pytest.approx(headway, rel=1e-12, abs=0), (name, stop)
 
 
+@pytest.mark.pipeline
 def test_the_bundled_las_palmas_feed_through_the_loader_gets_what_legacys_function_gave() -> (
     None
 ):

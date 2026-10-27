@@ -477,6 +477,19 @@ already routes every CI job to the pool:
 gh api repos/healthysustainablecities/ghsci/actions/runners --jq '.runners[]|{name,status,busy,labels:[.labels[].name]}'
 ```
 
+**One light runner** keeps ci.yml's two short jobs, `changes` (which jobs a
+change reaches) and `promote`, from queueing behind the test jobs: without it
+each run waits for the pool twice. Register a fifth runner the same way, with
+`GHSCI_CI_RUNNER_LABEL=ghsci-ci-light` (its own name and directory), then route
+those two jobs to it; nothing else runs there:
+
+```bash
+gh variable set CI_LIGHT_RUNNER_LABELS --repo healthysustainablecities/ghsci \
+  --body '["self-hosted","ghsci-ci-light"]'
+```
+
+Until the variable is set, both jobs use the pool.
+
 **CI is the only code gate** ([ADR 0010](adr/0010-self-hosted-ci-compute.md),
 amended 2026-10-05). `ci.yml`'s `promote` job moves `production` — the only ref
 the box deploys — to a `main` commit only after every check in the same run has
@@ -528,7 +541,8 @@ known vulnerability fails it. Fix one by moving the package to its first fixed
 version: security fixes skip Dependabot's cooldown, and the smallest fixed version
 takes the least new code. Or accept it, for at most 90 days and with a reason, in
 `.github/vulnerability-allowlist.toml`; it fails again the day it expires. The
-same job runs gitleaks over the tree (`.gitleaks.toml`). Each release keeps
+`python` job, which every change runs, scans the tree with gitleaks
+(`.gitleaks.toml`). Each release keeps
 `sbom/python.cdx.json`, `sbom/frontend.cdx.json` and `sbom/SHA256SUMS`, written by
 `deploy/sbom.sh` from the same locks.
 

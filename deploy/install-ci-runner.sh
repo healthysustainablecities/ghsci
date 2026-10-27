@@ -11,6 +11,9 @@
 # the user's passwd home on the root disk. Unset, jobs keep the passwd home.
 # GHSCI_CI_TEST_WORKERS (default 8) caps pytest-xdist's `-n auto` per job, so
 # several runners share the cores instead of each starting one worker per core.
+# GHSCI_CI_RUNNER_LABEL (default ghsci-ci) is the pool it joins. One runner
+# labelled ghsci-ci-light takes ci.yml's two seconds-long jobs (changes, promote)
+# so they never queue behind the test jobs; it takes nothing else.
 #
 # Mint the token (expires in an hour) with:
 #     gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/registration-token --jq .token
@@ -35,7 +38,7 @@ RUNNER_NAME="${GHSCI_CI_RUNNER_NAME:-ghsci-ci}"
 CI_HOME="${GHSCI_CI_HOME:-}"
 TEST_WORKERS="${GHSCI_CI_TEST_WORKERS:-8}"
 REPO_URL="https://github.com/healthysustainablecities/ghsci"
-LABELS="self-hosted,ghsci-ci"
+LABELS="self-hosted,${GHSCI_CI_RUNNER_LABEL:-ghsci-ci}"
 SERVICE_USER="ghsci"
 
 die() { echo "FAIL: $*" >&2; exit 1; }
@@ -169,4 +172,9 @@ cat <<DONE
 
       gh variable set CI_RUNNER_LABELS \\
         --repo healthysustainablecities/ghsci --body '["self-hosted","ghsci-ci"]'
+
+    For the light runner (GHSCI_CI_RUNNER_LABEL=ghsci-ci-light), the same once:
+
+      gh variable set CI_LIGHT_RUNNER_LABELS \\
+        --repo healthysustainablecities/ghsci --body '["self-hosted","ghsci-ci-light"]'
 DONE

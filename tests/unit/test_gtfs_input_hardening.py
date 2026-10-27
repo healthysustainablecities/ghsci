@@ -464,6 +464,7 @@ MODELS = [
 
 
 @given(calendars=_calendars(), model=st.sampled_from(MODELS), auto=st.booleans())
+@pytest.mark.pipeline
 def test_a_random_calendar_is_measured_or_refused_with_a_code(
     calendars: dict[str, Any], model: dict[str, Any], auto: bool
 ) -> None:
@@ -675,6 +676,7 @@ def test_random_time_strings_are_measured_or_refused_with_a_code(
     zeros=st.lists(st.integers(0, 2), min_size=10, max_size=10),
     model=st.sampled_from(MODELS),
 )
+@pytest.mark.pipeline
 def test_leading_zeros_beyond_two_digits_change_no_measurement(
     minutes: list[int], zeros: list[int], model: dict[str, Any]
 ) -> None:
