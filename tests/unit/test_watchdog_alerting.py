@@ -30,6 +30,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.test_switch_rolls_back import _darwin_gnu
+
 pytestmark = [
     pytest.mark.unit,
     pytest.mark.skipif(shutil.which("curl") is None, reason="curl required"),
@@ -226,6 +228,7 @@ class Watchdog:
         self.tmp = tmp
         self.endpoint = endpoint
         self.bin = tmp / "bin"
+        _darwin_gnu(self.bin)
         self.calls = tmp / "calls"
         self.calls.mkdir(parents=True)
         # Real curl for the heartbeat endpoint, canned answers for the API.

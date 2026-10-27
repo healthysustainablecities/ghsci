@@ -85,6 +85,33 @@ if [ "$1" = "-T" ]; then shift; exec /bin/mv -h "$@"; fi
 exec /bin/mv "$@"
 """
 
+# The host scripts use GNU `stat -c %Y` and `date -d`, and macOS has no `timeout`.
+_DARWIN_GNU = {
+    "stat": """#!/usr/bin/env bash
+if [ "$1" = "-c" ] && [ "$2" = "%Y" ]; then shift 2; exec /usr/bin/stat -f %m "$@"; fi
+exec /usr/bin/stat "$@"
+""",
+    # Only the form the watchdog uses: an openssl notAfter date, always GMT.
+    "date": """#!/usr/bin/env bash
+if [ "$1" = "-d" ]; then exec /bin/date -j -u -f "%b %d %T %Y GMT" "$2" "${@:3}"; fi
+exec /bin/date "$@"
+""",
+    "timeout": """#!/usr/bin/env bash
+shift
+exec "$@"
+""",
+}
+
+
+def _darwin_gnu(bindir: Path) -> None:
+    """On macOS, put GNU-compatible ``stat``/``date``/``timeout`` first on PATH."""
+    if sys.platform != "darwin":
+        return
+    bindir.mkdir(parents=True, exist_ok=True)
+    for name, body in _DARWIN_GNU.items():
+        (bindir / name).write_text(body)
+        (bindir / name).chmod(0o755)
+
 
 def _release(app: Path, name: str, nginx_conf: str) -> None:
     root = app / "releases" / name
