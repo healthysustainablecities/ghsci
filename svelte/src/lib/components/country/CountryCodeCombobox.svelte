@@ -36,14 +36,16 @@
 	const selectedCountry = $derived(
 		sortedCountries.find((country) => country.code.toUpperCase() === normalizedValue)
 	);
-	// The name replaces the button's text, so it carries the value too.
-	const name = $derived(
+	// What the button shows.
+	const shown = $derived(
 		selectedCountry
-			? m.country_code_set({ country: `${selectedCountry.name} (${selectedCountry.code})` })
-			: normalizedValue
-				? m.country_code_set({ country: normalizedValue })
-				: m.country_code()
+			? `${selectedCountry.code} · ${selectedCountry.name}`
+			: normalizedValue || placeholder
 	);
+	// The name replaces the button's text, so it carries the field and that text
+	// word for word: a screen reader hears which country is set, and a voice-control
+	// user can say what they see (WCAG 2.5.3; axe's label-content-name-mismatch).
+	const name = $derived(m.country_code_set({ country: shown }));
 	const filteredCountries = $derived(
 		sortedCountries
 			.map((country) => ({ country, score: countrySearchScore(country, search) }))

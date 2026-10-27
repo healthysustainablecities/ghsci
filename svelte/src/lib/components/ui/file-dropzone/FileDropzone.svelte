@@ -107,7 +107,6 @@
 		ondragover={onDragOver}
 		ondragleave={() => (dragActive = false)}
 		ondrop={onDrop}
-		aria-label={m.dropzone_label()}
 		class={cn(
 			'flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-4 py-8 text-center transition-colors',
 			'focus-visible:border-ring focus-visible:ring-ring outline-none focus-visible:ring-2',
