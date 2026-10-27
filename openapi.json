@@ -6132,7 +6132,7 @@
           "layers"
         ],
         "summary": "Get Layer Pmtiles",
-        "description": "Serve one immutable PMTiles archive with HTTP range support.\n\nA SUPERSEDED generation is served here deliberately, unlike on the dynamic\nroute: the archive is a frozen artifact that already IS the bytes of the\ngeneration its path names, so a retained old archive can honour its own\nimmutable URL. Retention is the file's existence \u2014 no archive, no answer.\n\n``r`` names the revision of a BAKED archive. Results recomputed under the\nsame generation publish a new revision, never new bytes under an old URL; the\nprevious revision stays for a client still holding the old manifest.",
+        "description": "Serve one immutable PMTiles archive with HTTP range support.\n\nA SUPERSEDED generation is served here deliberately, unlike on the dynamic\nroute: the archive is a frozen artifact that already IS the bytes of the\ngeneration its path names, so a retained old archive can honour its own\nimmutable URL. Retention is the file's existence \u2014 no archive, no answer.\n\n``r`` names the archive's revision, a digest of what it was built from.\nResults recomputed under the same generation publish a new revision, never\nnew bytes under an old URL; the previous revision stays for a client still\nholding the old manifest.",
         "operationId": "get_layer_pmtiles",
         "security": [
           {
