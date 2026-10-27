@@ -11,6 +11,11 @@ included, must have the same bits, the same flag and the same lineage.
 
 The network built for the project names itself by a digest that is part of every
 cache's identity; it must also be the one the row-by-row digest gives.
+
+One run peaks near 2 GB resident and takes two to five minutes, so it runs alone
+on the host: it holds the reference project's host-wide lock
+(``tests/_support/host_lock.py``), and the other xdist workers and CI jobs that
+reach it wait there.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ import ghsci.indicators._input_fingerprint as input_fingerprint
 import ghsci.indicators.builtins._accessibility_core as core
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.settings.examples import las_palmas_2025_reference_template
+from tests._support.host_lock import REFERENCE_PROJECT_LOCK, host_lock
 from tests._support.workflow_http import (
     seed_draft,
     start_workflow,
@@ -43,6 +49,21 @@ from tests.unit.test_network_digests import (
 )
 
 pytestmark = [pytest.mark.e2e, pytest.mark.slow]
+
+# The run itself, timed from the call: CI measured 194-274 s with two runs side
+# by side, near the 300 s every other test gets.
+_RUN_TIMEOUT_S = 600
+# The wait for the lock, timed by the lock. A job's three runs take turns, and
+# another job's may come first: half the CI runs overlap another one's Tier 4 + 5,
+# a few two others. Inside the contract job's 45 minutes (ci.yml).
+_LOCK_TIMEOUT_S = 1800
+
+
+@pytest.fixture
+def reference_project_slot() -> Iterator[None]:
+    """Held for the whole test: one reference project run on the host at a time."""
+    with host_lock(REFERENCE_PROJECT_LOCK, timeout_s=_LOCK_TIMEOUT_S):
+        yield
 
 
 @contextmanager
@@ -126,6 +147,8 @@ def _results(data: Path) -> tuple[dict[tuple[Any, ...], tuple[Any, ...]], Any]:
     return values, json.loads(network[0])
 
 
+@pytest.mark.usefixtures("reference_project_slot")
+@pytest.mark.timeout(_RUN_TIMEOUT_S, func_only=True)
 @pytest.mark.parametrize("methodology", ["legacy_v0", "legacy_v4_16", "v1"])
 def test_every_value_is_the_same_on_the_routing_layout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, methodology: str

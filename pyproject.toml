@@ -155,6 +155,8 @@ test = [
                                        # the per-test ephemeral-DuckDB setup cost
     "pytest-timeout>=2.3",             # a hung gate test fails alone, with stacks
                                        # (Makefile PYTEST_TIMEOUT)
+    "filelock>=4.2",                   # one run of a heavy test at a time on the
+                                       # host (tests/_support/host_lock.py)
     # Property-based tests: the routing kernels against their scipy oracle, the
     # geometry guards over random polygons, GTFS feeds and calendars that must
     # fail only with a coded error. A failing case shrinks to its smallest form,

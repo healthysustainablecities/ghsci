@@ -170,10 +170,12 @@ jobs:
   contract:
     name: Python — Tier 3-5 (DuckDB + Postgres), deploy config
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    # Tier 3 takes about three minutes, Tier 4 + 5 about three and a half: this
-    # job still ends before frontend-build (about eight), so a run takes no
-    # longer than before.
-    timeout-minutes: 25
+    # Tier 3 takes about four minutes, Tier 4 + 5 about ten, most of it the
+    # reference project's three parity runs. Those run one at a time on the host
+    # (tests/_support/host_lock.py), so when another run's job reaches them too,
+    # as in half the runs, the two jobs take turns. 45 minutes leaves room for
+    # that wait, which fails the test by name after 30.
+    timeout-minutes: 45
     env:
       # As in python: the Postgres leg fails the run without it.
       GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}

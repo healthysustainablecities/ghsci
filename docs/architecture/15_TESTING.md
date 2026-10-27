@@ -152,6 +152,17 @@ Every test must be deterministic given fixed inputs. Sources of non-determinism 
   target is under 10 minutes. The hang guard is per test: `PYTEST_TIMEOUT` (five minutes,
   thread method) fails a hung test by name in every gate tier, and the job timeout is only
   the backstop.
+- A test that runs a whole city runs alone on the host. The four CI runners share one
+  machine with production, and xdist can start the same test in several workers of a
+  job and in several jobs at once. One run of the Las Palmas reference project peaks
+  near 2 GB resident. So `tests/e2e/test_reference_project_layout_parity.py` holds a
+  host-wide lock for each run (`tests/_support/host_lock.py`: an `flock` on
+  `/tmp/ghsci-tests-reference-project.lock`, which the kernel drops if its holder is
+  killed). Other workers and jobs that reach it wait there, and every other test goes on.
+  Its run is timed from the call (`timeout(..., func_only=True)`), so the wait does not
+  count against the hang guard; the lock bounds the wait (30 minutes) and fails the test
+  by name, inside the contract job's 45, which leaves room for another job's turn. A new
+  test that runs the reference project takes the same lock.
 - Every Python CI job sets `GHSCI_REQUIRE_POSTGRES=1`: if the Postgres legs cannot run (no
   DSN, server edition not importable, server not answering), the run stops before its
   first test instead of skipping them under a green check.

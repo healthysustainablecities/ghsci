@@ -961,6 +961,7 @@ server = [
     { name = "psycopg", extra = ["binary", "pool"] },
 ]
 test = [
+    { name = "filelock" },
     { name = "hypothesis" },
     { name = "import-linter" },
     { name = "mypy" },
@@ -996,6 +997,7 @@ requires-dist = [
     { name = "duckdb", specifier = "==1.5.6" },
     { name = "exactextract", specifier = ">=0.3.0,<0.4" },
     { name = "fastapi", specifier = ">=0.141.1" },
+    { name = "filelock", marker = "extra == 'test'", specifier = ">=4.2" },
     { name = "geopandas", specifier = ">=1.1.0" },
     { name = "gtfs-kit", specifier = ">=12.0.0" },
     { name = "httpx", specifier = ">=0.28.0" },
