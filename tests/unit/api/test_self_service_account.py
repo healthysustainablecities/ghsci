@@ -498,6 +498,27 @@ def test_wrong_passwords_back_off(tmp_path: Path, store: AuthStore) -> None:
     assert statuses == [401, 401, 429]
 
 
+def test_wrong_current_passwords_back_off_on_password_change(
+    tmp_path: Path, store: AuthStore
+) -> None:
+    # The same password oracle as a login: a stolen session must not get
+    # unlimited guesses at the account's password here.
+    app = _app(store, _settings(tmp_path, login_rate_limit_account_attempts=2))
+    client = TestClient(app)
+    _user(app, "member@example.org")
+    _sign_in(client, "member@example.org")
+
+    statuses = [
+        client.post(
+            "/api/v1/auth/password",
+            json={"current_password": "x", "new_password": "a brand new passphrase"},
+        ).status_code
+        for _ in range(3)
+    ]
+
+    assert statuses == [401, 401, 429]
+
+
 def test_an_administrator_needs_recent_mfa_and_cannot_be_the_last(
     tmp_path: Path, store: AuthStore
 ) -> None:
