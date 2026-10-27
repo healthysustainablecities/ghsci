@@ -277,7 +277,7 @@ export class ProjectStore {
 				description: normalized.description ?? '',
 				target_year: Number(normalized.targetYear),
 				country: { code: countryCode },
-				region: { kind: 'place', country_code: countryCode }
+				region: normalized.region ?? { kind: 'place', country_code: countryCode }
 			};
 		}
 		// The report starts in its creator's language: every app language is a

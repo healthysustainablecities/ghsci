@@ -70,3 +70,49 @@ export async function awaitProjectDeletion(
 		await new Promise((resolve) => setTimeout(resolve, intervalMs));
 	}
 }
+
+/** Rename a project from the outside: the project list, not its own settings.
+ *  The name lives in the draft, so the draft is read and written back whole. The
+ *  project open in this tab is renamed through the store instead, whose autosave
+ *  owns that draft and would otherwise write the old name back. */
+export async function renameProject(
+	id: string,
+	name: string,
+	queryClient: QueryClient
+): Promise<void> {
+	if (projectStore.id === id) {
+		projectStore.config.name = name;
+	} else {
+		// The stored draft always carries its codename; the generated type cannot say so.
+		const draft = unwrap(
+			await api.GET('/api/v1/projects/{project_id}/draft', {
+				params: { path: { project_id: id } }
+			})
+		) as Record<string, unknown> & { codename: string };
+		unwrap(
+			await api.PUT('/api/v1/projects/{project_id}/draft', {
+				params: { path: { project_id: id } },
+				body: { ...draft, name }
+			})
+		);
+	}
+	await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
+}
+
+/** A new project with `id`'s settings under `name`; resolves to the copy's id.
+ *  The id is chosen here, so a retry after a failure lands on the same copy. */
+export async function duplicateProject(
+	id: string,
+	name: string,
+	queryClient: QueryClient,
+	copyId: string = crypto.randomUUID()
+): Promise<string> {
+	unwrap(
+		await api.POST('/api/v1/projects/{project_id}/duplicate', {
+			params: { path: { project_id: id } },
+			body: { project_id: copyId, name }
+		})
+	);
+	await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
+	return copyId;
+}

@@ -211,6 +211,21 @@ export function statusCondition(status: string | null | undefined): Condition {
 	return CONDITIONS[status] ?? 'none';
 }
 
+/** A project's state as one condition and label, from its `overall_status`: the
+ *  Overview's status line and the home page's cards say the same. A draft that is
+ *  not yet a complete configuration (`incomplete`) is "Not set up", not "Out of
+ *  date": it has never had results to be out of date. */
+export function projectStatus(overallStatus: string | null | undefined): {
+	condition: Condition;
+	label: string;
+} {
+	if (overallStatus === 'incomplete') return { condition: 'none', label: 'Not set up' };
+	return {
+		condition: statusCondition(overallStatus),
+		label: freshnessLabel(overallStatus) || 'Not run'
+	};
+}
+
 export type ReasonCode = components['schemas']['AnalysisComponentState']['reason_codes'][number];
 
 /** Why an output stopped being up to date. The API has always sent these; nothing

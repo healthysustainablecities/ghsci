@@ -6,7 +6,7 @@
 	// an address of its own (`/projects/{id}`), so this route has one job — and the
 	// localStorage pointer demotes from "the open project" to a resume hint used
 	// only here, which is what lets two tabs hold two different projects.
-	import { afterNavigate, goto } from '$app/navigation';
+	import { afterNavigate, goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { awaitProjectDeletion, deleteProjectAndReconcile } from '#lib/api/projectActions.js';
@@ -14,7 +14,7 @@
 	import { instantiateTemplate, projectsQueryOptions } from '#lib/api/queries.js';
 	import { problemOf } from '#lib/api/submit.js';
 	import ProjectSelector from '#lib/components/project/ProjectSelector.svelte';
-	import { projectPath } from '#lib/nav/paths.js';
+	import { projectPath, settingsHref } from '#lib/nav/paths.js';
 	import { readPointer } from '#lib/stores/project/persistence.js';
 	import { projectStore, type ProjectCreateInput } from '#lib/stores/project.svelte.js';
 
@@ -63,15 +63,15 @@
 			return;
 		}
 
-		// An explicit project-management intent. The picker is ONE screen now —
-		// projects, templates and the blank-project form all on it — so every one
-		// of these params means the same thing: show it instead of resuming. They
-		// survive only as inbound links (top bar, welcome dialog, old bookmarks).
-		// Consume the one-shot param so a reload doesn't re-open the picker.
+		// An explicit project-management intent: show the projects page instead of
+		// resuming. `?new-project` also opens the New project dialog. The params are
+		// inbound links only (the top bar, old bookmarks), consumed so a reload does
+		// not act on them again.
 		// Navigation APIs are only valid after the client router has mounted; an
 		// eager effect here threw before the projects query could settle and left
 		// the page loading.
-		goto('/', { shallow: true, replace: true });
+		if (page.url.searchParams.has('new-project')) replaceState('/', { newProject: true });
+		else goto('/', { shallow: true, replace: true });
 	});
 
 	// Each handler navigates into the project ONLY on success; on failure it keeps
@@ -83,20 +83,20 @@
 		else selectorError = res.message;
 	}
 
-	// Create lands on the Overview, exactly as `openProject` does — one destination
-	// after opening a project, not two. It used to deep-link into
-	// `settings/region?onboarding=1`, which dropped the user mid-hierarchy on a page
-	// with no way back and no way on: the checklist, the readiness count and the
-	// single next action all live on the Overview, and the create flow skipped them.
-	// A new project is 3/4 complete (the form supplies name/country/year, the draft
-	// defaults supply the sources), so the Overview names Region as the one gap and
-	// links straight to it. The `?onboarding=1` flag was never read by anything.
-	async function createProject(input: ProjectCreateInput) {
+	// A project made from a picked place lands on its Overview, which already shows
+	// the boundary and the next step. One whose boundary is to be drawn or uploaded
+	// lands on Region settings, the one step it cannot run without.
+	async function createProject(
+		input: ProjectCreateInput,
+		{ drawBoundary }: { drawBoundary: boolean }
+	) {
 		selectorError = null;
 		const res = await projectStore.create(input);
 		if (res.ok) {
 			await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
-			await goto(projectPath(projectStore.id));
+			await goto(
+				drawBoundary ? settingsHref(projectStore.id, 'region') : projectPath(projectStore.id)
+			);
 		} else selectorError = res.message;
 	}
 
@@ -190,24 +190,9 @@
 <svelte:head><title>GHSCI</title></svelte:head>
 
 <ProjectSelector
-	currentId={projectStore.id}
 	{deletingTemplateIds}
-	error={selectorError}
-	onOpenProject={openProject}
+	error={deleteError ?? selectorError}
 	onCreateProject={createProject}
 	onInstantiateTemplate={instantiate}
 	onDeleteProject={deleteProject}
 />
-
-{#if deleteError}
-	<div
-		class="border-destructive/40 bg-destructive/10 text-destructive fixed bottom-6 left-1/2 z-50 flex max-w-md -translate-x-1/2 items-start gap-3 rounded-xl border px-4 py-3 text-sm shadow-lg"
-		role="alert"
-	>
-		<span class="flex-1">{deleteError}</span>
-		<button
-			class="text-destructive/70 hover:text-destructive font-medium"
-			onclick={() => (deleteError = null)}>Dismiss</button
-		>
-	</div>
-{/if}
