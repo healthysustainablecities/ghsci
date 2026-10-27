@@ -379,6 +379,65 @@ def test_a_tile_read_timeout_is_a_retryable_503_that_is_never_cached(
 
 
 @pytest.mark.integration
+def test_the_sqlite_tile_store_serves_the_tile_the_file_cache_served(
+    tmp_path: Path,
+) -> None:
+    """Moving ``map_tiles`` from cachelib's file cache to the SQLite store moves
+    where the bytes live, not what is served: a real tile and an empty one,
+    computed and then cached, come back byte-identical with the same headers."""
+    from cachelib import FileSystemCache
+
+    from ghsci.storage.sqlite.tile_cache import SqliteTileStore
+
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(create_app(backend), tmp_path)
+        pid = ProjectId(uuid4())
+        backend.project_config.save_intent(pid, _config())
+        _seed_features(backend, pid)
+        client = TestClient(app)
+        generation = _build_generation(backend, app.state.control_plane, pid)
+        urls = [
+            f"/api/v1/projects/{pid}/tiles/grid_cell/{tile}.mvt?v={generation.version}"
+            for tile in ("0/0/0", "5/0/0")
+        ]
+
+        served: dict[str, list[tuple[Any, ...]]] = {}
+        for name, cache in (
+            ("cachelib", FileSystemCache(str(tmp_path / "cachelib"), threshold=16)),
+            (
+                "store",
+                SqliteTileStore(
+                    tmp_path / "tiles.sqlite",
+                    max_entries=16,
+                    max_bytes=1 << 20,
+                    ttl_s=60,
+                ),
+            ),
+        ):
+            app.state.map_tile_cache = cache
+            served[name] = []
+            for url in urls:
+                for response in (client.get(url), client.get(url)):
+                    timing = response.headers["server-timing"]
+                    served[name].append(
+                        (
+                            response.status_code,
+                            response.content,
+                            response.headers.get("content-type"),
+                            response.headers.get("cache-control"),
+                            response.headers.get("etag"),
+                            "db" if timing.startswith("db;dur=") else timing,
+                        )
+                    )
+
+        assert served["store"] == served["cachelib"]
+        statuses = [row[0] for row in served["store"]]
+        assert statuses == [200, 200, 204, 204]
+        assert served["store"][0][1]  # a real, non-empty MVT
+        assert [row[5] for row in served["store"]] == ["db", 'cache;desc="hit"'] * 2
+
+
+@pytest.mark.integration
 def test_an_overview_grid_tile_reads_the_stored_pyramid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

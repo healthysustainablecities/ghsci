@@ -663,11 +663,30 @@ class CacheNamespacePolicy(BaseModel):
     """Max entries before LRU pruning — bounds the on-disk/in-memory size."""
 
 
+class MapTileCachePolicy(CacheNamespacePolicy):
+    """The ``map_tiles`` policy: the shared fields plus a byte budget.
+
+    Its ``file`` backend is one SQLite database under ``cache.dir/map_tiles/``
+    (``ghsci.storage.sqlite.tile_cache``), not cachelib's file per entry, whose
+    prune stalled the event loop once the cache was full. There ``threshold``
+    is the entry cap (0 for none) and eviction is least recently used, a read
+    counting as a use; ``max_bytes`` is a second bound, and whichever is
+    reached first evicts. The ``memory`` backend is cachelib's, as before, and
+    has no byte budget.
+    """
+
+    max_bytes: int = Field(default=536_870_912, ge=1_048_576)
+    """Bytes of tiles the ``file`` backend keeps (default 512 MiB). The entry
+    cap alone allowed ~1.4 GB if every entry were a metro's largest overview
+    tile; at the measured means it is reached first (1024 tiles, 60-230 MB)."""
+
+
 class CacheSettings(BaseModel):
     """Server-side caching (see ``docs/architecture/CACHING.md``).
 
-    Backed by ``cachelib`` — no Redis in v1 (``file``/``memory`` only). The
-    cache is an optimization (fail-open): a fault degrades to the source. The
+    Backed by ``cachelib`` — no Redis in v1 (``file``/``memory`` only) — except
+    the ``file`` backend of ``map_tiles``, a SQLite database. The cache is an
+    optimization (fail-open): a fault degrades to the source. The
     ``geocoding`` namespace persists to files so a reload/restart serves a
     previously-resolved boundary **without** re-hitting Nominatim (whose policy
     *requires* result caching).
@@ -697,17 +716,17 @@ class CacheSettings(BaseModel):
         backend="file",
         ttl_s=2_592_000,  # 30 days
     )
-    map_tiles: CacheNamespacePolicy = CacheNamespacePolicy(
+    map_tiles: MapTileCachePolicy = MapTileCachePolicy(
         backend="file",
         ttl_s=604_800,  # one build generation is immutable for seven days
         threshold=1024,
     )
     """Version-keyed baseline MVT responses, one per tile and indicator result
-    set. The entry bound keeps large tiles from growing the disposable cache
-    without limit: a mean tile measured 57–223 KB (Las Palmas, Rome), so 1024
-    entries is about 60–230 MB, and at most ~1.4 GB if every entry were a
-    metro's largest overview tile. 256 thrashed once each indicator had tiles
-    of its own (a city view is ~16 tiles x ~20 indicators)."""
+    set. The bounds keep large tiles from growing the disposable cache without
+    limit: a mean tile measured 57–223 KB (Las Palmas, Rome), so 1024 entries
+    is about 60–230 MB, and ``max_bytes`` caps the metro case. 256 entries
+    thrashed once each indicator had tiles of its own (a city view is ~16
+    tiles x ~20 indicators)."""
     gtfs_check: CacheNamespacePolicy = CacheNamespacePolicy(
         backend="file",
         ttl_s=21_600,  # the catalogue's hosted copies refresh about daily

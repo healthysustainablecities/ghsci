@@ -496,8 +496,9 @@ out-of-the-box deployment compliant with Nominatim's usage policy.
 
 ### 4.9 `CacheSettings`
 
-Server-side caching, backed by `cachelib` — no Redis in v1. The cache is an
-optimization and fails open: a fault degrades to the source. See `CACHING.md`.
+Server-side caching, backed by `cachelib` — no Redis in v1 — except `map_tiles`,
+whose `file` backend is one SQLite database. The cache is an optimization and
+fails open: a fault degrades to the source. See `CACHING.md`.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -507,7 +508,7 @@ optimization and fails open: a fault degrades to the source. See `CACHING.md`.
 | `geocoding` | `CacheNamespacePolicy` | `file`, 7 days | Persisted to disk so a restart serves a previously-resolved boundary without re-hitting Nominatim — whose usage policy *requires* result caching. |
 | `region_preview` | `CacheNamespacePolicy` | `file`, 30 days | Region preview geometry. |
 | `gtfs_check` | `CacheNamespacePolicy` | `file`, 6 hours, `threshold=4096` | One GTFS feed's facts for one study area (stops inside it, dates, modes), from `GET /projects/{id}/gtfs/feeds/…`, a feed's trips per date, from `GET /projects/{id}/gtfs/days`, and an added feed's full check. The catalogue's hosted copies refresh about daily. |
-| `map_tiles` | `CacheNamespacePolicy` | `file`, 7 days, `threshold=256` | Version-keyed baseline MVT responses; one build generation is immutable for seven days. The low entry bound keeps large vector tiles from growing the cache without limit. |
+| `map_tiles` | `MapTileCachePolicy` | `file`, 7 days, `threshold=1024`, `max_bytes=536870912` (512 MiB) | Version-keyed baseline MVT responses, one per tile and result set; one build generation is immutable for seven days. **`file` here is a SQLite database**, `cache.dir/map_tiles/tiles.sqlite`, not cachelib's file per entry: `threshold` is its tile cap (0 for none) and `max_bytes` its byte budget, and a write past either evicts the least recently used tiles, a read counting as a use (cachelib's prune removed the oldest written). `memory` is cachelib's, as before, without a byte budget. The store's first open deletes the files cachelib left in that directory. |
 | `default` | `CacheNamespacePolicy` | `memory`, 1 hour | Fallback for any namespace without an explicit entry. |
 
 **`CacheNamespacePolicy`**
@@ -517,6 +518,12 @@ optimization and fails open: a fault degrades to the source. See `CACHING.md`.
 | `backend` | `Literal["file","memory"]` | `"file"` | Where entries live. |
 | `ttl_s` | `int` | `604800` (7 days) | Entry lifetime. |
 | `threshold` | `int` | `2048` | Max entries before LRU pruning — bounds on-disk/in-memory size. |
+
+**`MapTileCachePolicy`** — `CacheNamespacePolicy` plus:
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `max_bytes` | `int` | `536870912` (512 MiB) | Bytes of tiles the `file` backend keeps, enforced with `threshold` — whichever is reached first evicts. Minimum 1 MiB. Ignored by `memory`. At the measured mean tiles (57–223 KB) the 1024-tile cap binds first; this caps the metro case, whose largest overview tiles would otherwise reach ~1.4 GB. |
 
 ### 4.10 `GtfsSettings`
 
@@ -952,6 +959,8 @@ startup failure rather than a default.
 | `GHSCI_CACHE__ENABLED` | `cache.enabled` |
 | `GHSCI_CACHE__DIR` | `cache.dir` (derived from `data_dir` if unset) |
 | `GHSCI_CACHE__LOADER_MAX_BYTES` | `cache.loader_max_bytes` (catalog-managed Tier-1 budget) |
+| `GHSCI_CACHE__MAP_TILES__THRESHOLD` | `cache.map_tiles.threshold` (tiles the map tile cache keeps) |
+| `GHSCI_CACHE__MAP_TILES__MAX_BYTES` | `cache.map_tiles.max_bytes` (bytes the map tile cache keeps) |
 | `GHSCI_GTFS__TRANSITLAND_API_KEY` | `gtfs.transitland_api_key` |
 | `GHSCI_GTFS__MOBILITYDATABASE_REFRESH_TOKEN` | `gtfs.mobilitydatabase_refresh_token` |
 | `GHSCI_GTFS__LINK_SECRET_KEYS` | `gtfs.link_secret_keys` — the AEAD key ring of pasted links' keys, `v1:<b64-32>,v2:…`; the FIRST entry seals, the rest only open |

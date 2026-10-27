@@ -404,6 +404,10 @@ ignore = [
 # assertions about the database itself, not about a repository.
 "tests/unit/storage/test_rebaseline.py" = ["TID251"]
 "tests/unit/storage/test_threadsafe_connection.py" = ["TID251"]
+# The map tile store's claims about the database itself — another process's
+# write lock, counters that agree with the rows, WAL in the file — are checked
+# on the file, not through the store under test.
+"tests/unit/storage/test_sqlite_tile_store.py" = ["TID251"]
 "tests/contract/duckdb/**" = ["TID251"]
 # Reads back the FlatGeobuf the export just wrote, to prove a baked indicator
 # value actually landed as a tile attribute. That is an assertion about the

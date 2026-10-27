@@ -258,6 +258,22 @@ A read past `storage.pool.tile_statement_timeout_s` (15 s) is cancelled and answ
 `503` with `Retry-After`, so a pathological tile costs a hole in the map, not a pool
 connection.
 
+Every first read ends in a write to the server's tile cache, and a full cache must not
+make that write a pause for everyone else. The budget, at the cache's 1024-tile cap:
+
+- a cache write: p95 ≤ 1 ms;
+- event-loop lag during a burst of first reads: p99 ≤ 20 ms.
+
+`bench/bench_tile_cache.py` measures both, against the cachelib file cache the SQLite
+store replaced, and exits non-zero on a miss. It runs by hand, like the bench above.
+Measured 2026-10-26 on the shared 4-core CI host, load average 5–125, writes paced at 50
+a second: the store's writes at p95 0.29–0.72 ms with 16 and 64 KiB tiles and
+0.95–1.9 ms with 220 KiB ones (Rome's mean; within budget only on the quieter runs),
+reads under 0.1 ms, and loop lag p99 5.5–21 ms; cachelib's writes, made on the loop,
+75–350 ms at p95, and loop lag p99 240–600 ms. In CI,
+`tests/unit/api/test_tile_cache_off_loop.py` checks that no cache call runs on the loop
+thread and holds the lag well under cachelib's, measured in the same test.
+
 ## Correctness gate
 
 Performance never overrides analytical correctness. Result values, feature IDs,
