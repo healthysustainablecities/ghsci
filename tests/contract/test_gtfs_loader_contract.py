@@ -327,6 +327,65 @@ def test_gtfs_loader_round_trips_features_through_backend(
 
 
 @pytest.mark.contract
+def test_removing_every_feed_retires_the_stops_an_earlier_run_ingested(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """With no GTFS feed left, ``GtfsLoader`` leaves the plan and nothing else
+    writes or retires ``pt_stop``. The stops an earlier data preparation
+    ingested used to stay current, so the PT indicators kept scheduling (the
+    planner probes ``exists_current_feature_type``) and reused the results
+    built from them (their key reads the type's generation). Provisioning the
+    feed-less config retires the stops and moves that generation."""
+    from ghsci.orchestration.resolver.apply_provisioning import provision_apply
+    from ghsci.settings import DatasetMetadata, SourceSelection
+    from ghsci.testing import make_project_config
+
+    backend, project_id = project_backend
+    feed_path = tmp_path / "test_feed.zip"
+    _build_minimal_gtfs_zip(feed_path)
+    region_upstream = _make_region_upstream(backend)
+    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
+    ctx = _make_ctx(
+        project_id=project_id,
+        source_id=source.id,
+        work_root=tmp_path,
+        feed_path=feed_path,
+        feature_type_id=str(ftype.id),
+    )
+    backend.apply_curated_write_batch(
+        GtfsLoader().derive(ctx, {"region": region_upstream})
+    )
+    ingested = backend.feature.digest_current_features(feature_type_slug="pt_stop")
+
+    feed = SourceSelection(
+        loader="gtfs_loader",
+        metadata=DatasetMetadata(
+            title="Test GTFS feed",
+            attribution="Test",
+            license="CC0-1.0",
+            citations=["test"],
+        ),
+        params={"source_path": str(feed_path)},
+    )
+    provision_apply(make_project_config(gtfs=[feed]), backend)
+    assert backend.feature.exists_current_feature_type("pt_stop")
+    assert (
+        backend.feature.digest_current_features(feature_type_slug="pt_stop") == ingested
+    )
+
+    provision_apply(make_project_config(gtfs=[]), backend)
+    assert not backend.feature.exists_current_feature_type("pt_stop")
+    retired = backend.feature.digest_current_features(feature_type_slug="pt_stop")
+    assert retired != ingested
+
+    # Idempotent: a second feed-less provisioning finds nothing to retire.
+    provision_apply(make_project_config(gtfs=[]), backend)
+    assert (
+        backend.feature.digest_current_features(feature_type_slug="pt_stop") == retired
+    )
+
+
+@pytest.mark.contract
 def test_gtfs_loader_legacy_v0_parity_via_one_param_override(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:

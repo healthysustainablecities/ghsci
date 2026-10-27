@@ -69,6 +69,7 @@ The planner must:
 - **Be deterministic.** Same registry state + same project state + same request → same DAG and same fingerprints.
 - **Refuse cycles.** Cycles are rejected at sync-time, but the planner defends in depth and rejects them with a planner-error response.
 - **Not invoke kernels.** Even for "trivial" derived metrics; the worker is the only invocation path.
+- **Satisfy a required upstream result only from this run.** A required `IndicatorResultInput` is satisfiable only by a producer scheduled in the same run. A prior result set is not a satisfaction path: the worker binds every consumer to the sets its upstreams produced in its own run, so a producer that cannot run now leaves its consumers nothing to read.
 - **Honor `indicators.disabled` inside feasibility.** A disabled slug never schedules, and it is not a satisfaction path for dependents: an indicator that *requires* it cascades out of the run; one whose input on it is *optional* stays schedulable and resolves that input to the absent-fallback at compute time (never the disabled slug's frozen prior result_set).
 
 ## Worker contract (imperative shell)

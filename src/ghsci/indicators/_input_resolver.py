@@ -39,7 +39,7 @@ from ghsci.indicators.idl import (
 from ghsci.indicators.methodology import MethodologyPolicy
 from ghsci.indicators.registry import IndicatorRegistry
 from ghsci.performance import current_task_performance
-from ghsci.storage.ids import ScenarioId
+from ghsci.storage.ids import IndicatorResultSetId, ScenarioId
 from ghsci.storage.interfaces.feature import PointFeatures, SpatialFeature
 
 _log = logging.getLogger("ghsci.indicators.input_resolver")
@@ -255,6 +255,37 @@ def consumed_weight_aliases(spec: IndicatorSpec) -> set[str]:
     return skip
 
 
+def bound_upstream_result_set(
+    backend: Any,
+    slug: str,
+    *,
+    upstream_result_sets: Mapping[str, IndicatorResultSetId] | None,
+    scenario_id: ScenarioId | None,
+    network_mode: str | None,
+) -> Any:
+    """The upstream result set a consumer reads, or ``None`` when absent.
+
+    ``upstream_result_sets`` is the dispatcher's map of the sets that succeeded
+    in THIS run (computed, reused or re-adopted on resume). A consumer binds to
+    those and only those: a slug missing from the map was not dispatched in this
+    run and counts as absent, as a disabled one does. The newest succeeded set
+    is not a substitute — after a failed run it can be one that was never
+    published, so the consumer would be computed from, and keyed on, an
+    upstream other than the one published beside it.
+
+    ``None`` (a direct worker call outside a dispatched phase) keeps the newest
+    succeeded set. The resolver and the reuse key both read this one rule.
+    """
+    if upstream_result_sets is None:
+        return backend.indicator_result.find_latest_succeeded_result_set(
+            indicator_slug=slug, scenario_id=scenario_id, network_mode=network_mode
+        )
+    result_set_id = upstream_result_sets.get(slug)
+    if result_set_id is None:
+        return None
+    return backend.indicator_result.get_result_set(result_set_id)
+
+
 def _keeps_null_weights(policy: MethodologyPolicy | None) -> bool:
     """Whether a cell with no value still counts in a weighted mean's denominator
     (legacy GHSCI's ``pop_est.sum()``), by the run's methodology."""
@@ -307,6 +338,7 @@ class InputResolver:
         network_mode: str | None = None,
         unavailable_upstreams: set[str] | None = None,
         policy: MethodologyPolicy | None = None,
+        upstream_result_sets: Mapping[str, IndicatorResultSetId] | None = None,
     ) -> dict[str, _ResolvedInput]:
         """Resolve every declared input through the project backend's repository
         ports.
@@ -332,6 +364,9 @@ class InputResolver:
         ``policy`` is the run's methodology. The one thing it changes here is how a
         ``weighted_mean`` weighs its cells (``population_border_cells``,
         ``regional_mean_missing_cells``); ``None`` is the default methodology.
+
+        ``upstream_result_sets``: this run's succeeded sets by slug, the only
+        ones an upstream input binds to (``bound_upstream_result_set``).
         """
         unavailable = unavailable_upstreams or set()
         weight_alias_skip = consumed_weight_aliases(spec)
@@ -359,6 +394,7 @@ class InputResolver:
                     network_mode=network_mode,
                     unavailable=unavailable,
                     policy=policy,
+                    upstream_result_sets=upstream_result_sets,
                 )
             else:
                 raise IndicatorWorkerError(
@@ -697,8 +733,9 @@ class InputResolver:
         network_mode: str | None,
         unavailable: set[str],
         policy: MethodologyPolicy | None = None,
+        upstream_result_sets: Mapping[str, IndicatorResultSetId] | None = None,
     ) -> _ResolvedInput:
-        """Another indicator's current succeeded result_set (composites)."""
+        """Another indicator's succeeded result_set of this run (composites)."""
         if input_obj.dependency_indicator_slug in unavailable:
             if not input_obj.required:
                 # Same fallback shape as a never-ran optional dependency
@@ -714,15 +751,17 @@ class InputResolver:
                 "this run (disabled or failed upstream); refusing to "
                 "serve its prior result_set (stale-epoch guard)"
             )
-        upstream_rs = self._backend.indicator_result.find_latest_succeeded_result_set(
-            indicator_slug=input_obj.dependency_indicator_slug,
+        upstream_rs = bound_upstream_result_set(
+            self._backend,
+            input_obj.dependency_indicator_slug,
+            upstream_result_sets=upstream_result_sets,
             scenario_id=scenario_id,
             network_mode=network_mode,
         )
         if upstream_rs is None:
             if not input_obj.required:
-                # Optional dependency that never ran (e.g. the GTFS access
-                # score in a no-GTFS project). Deliver an empty container
+                # Optional dependency with no set in this run (e.g. the GTFS
+                # access score in a no-GTFS project). Deliver an empty container
                 # in the shape the kernel expects so it can fall back
                 # (e.g. sp_access_pt_any_score → OSM-only). The planner
                 # already cleared this slug to schedule via the same

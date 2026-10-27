@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Iterable
+from datetime import UTC, datetime
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -192,6 +193,36 @@ class PostgresFeatureRepository:
         if resolved is None:
             raise NotFoundError(str(feature_id))
         return resolved
+
+    def retire_current_features_of_type(self, feature_type_slug: str) -> int:
+        # The columnar apply's dependents sweep, as in the DuckDB edition.
+        from ghsci_server.storage_postgres.columnar_apply import (
+            _retire_dependents_of_retired_features,
+        )
+
+        now = datetime.now(UTC)
+        with self._connections.connection() as conn, conn.transaction():
+            retired = [
+                str(row[0])
+                for row in conn.execute(
+                    "UPDATE feature SET valid_to = %s, is_current = false "
+                    "WHERE project_id = %s AND is_current AND type_slug = %s "
+                    "RETURNING id",
+                    (now, self._project_id, feature_type_slug),
+                ).fetchall()
+            ]
+            if retired:
+                bump_generations(
+                    conn,
+                    self._project_id,
+                    [
+                        feature_term(feature_type_slug),
+                        *_retire_dependents_of_retired_features(
+                            conn, self._project_id, retired, now
+                        ),
+                    ],
+                )
+        return len(retired)
 
     def exists_current_feature_type(self, feature_type_slug: str) -> bool:
         with self._connections.connection() as conn:

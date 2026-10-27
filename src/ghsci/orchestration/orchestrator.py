@@ -1165,6 +1165,7 @@ class Orchestrator:
             slug: str,
             tid: TaskId,
             unavailable: set[str],
+            upstream: dict[str, IndicatorResultSetId],
             performance: TaskPerformanceRecorder,
         ) -> Any:
             with (
@@ -1184,6 +1185,7 @@ class Orchestrator:
                     parameters_json=self._params_by_slug.get(slug),
                     unavailable_upstreams=unavailable,
                     methodology=self._methodology,
+                    upstream_result_sets=upstream,
                 )
 
         def _settle(fut: _cf.Future[Any], slug: str) -> None:
@@ -1324,6 +1326,11 @@ class Orchestrator:
                     # already terminal (the sorter released it), so later
                     # failures of unrelated slugs can't affect it.
                     unavailable = set(self._disabled_slugs | failed_slugs)
+                    # Same moment, same finality: the sets this slug's
+                    # dependencies produced (or reused, or re-adopted on
+                    # resume) in THIS run — the only ones it may read. A copy,
+                    # because ``_settle`` keeps adding to ``succeeded``.
+                    upstream = dict(succeeded)
                     performance = TaskPerformanceRecorder()
                     performance.sample_memory("start")
                     performance_by_slug[slug] = performance
@@ -1333,6 +1340,7 @@ class Orchestrator:
                             slug,
                             tid,
                             unavailable,
+                            upstream,
                             performance,
                         )
                     ] = slug
