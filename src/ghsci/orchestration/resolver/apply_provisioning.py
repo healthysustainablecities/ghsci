@@ -9,7 +9,8 @@ touching the backend, so resolution is a pure function and unit-testable.
 
 OSM is a mandatory source (``ProjectSources.osm`` is required), so the OSM
 feature types + sources are always provisioned; only the GTFS source is
-conditional (on ``sources.gtfs``).
+conditional (on ``sources.gtfs``). Without it, provisioning retires the stops an
+earlier run ingested, since no loader in the plan will.
 """
 
 from __future__ import annotations
@@ -327,6 +328,17 @@ def provision_apply(
             coverage=_coverage(gtfs_meta),
             provenance=_provenance(gtfs_meta),
         ).id
+    else:
+        # No feed left: ``GtfsLoader`` leaves the plan, and nothing else writes
+        # or retires its types, so the stops an earlier run ingested would stay
+        # current — keeping the PT indicators schedulable and their reuse keys
+        # unchanged over stops the project no longer has. Idempotent: once
+        # retired, nothing is current and no generation moves.
+        from ghsci.loaders.builtins.gtfs import GtfsLoader
+
+        produced = GtfsLoader.__loader_spec__.produces_feature_types  # type: ignore[attr-defined]
+        for type_slug in produced:
+            backend.feature.retire_current_features_of_type(type_slug)
 
     return Provisioned(feature_type_ids=ft, sources=src)
 

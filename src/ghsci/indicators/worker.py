@@ -193,6 +193,7 @@ class IndicatorWorker:
         parameters_json: dict[str, Any] | None = None,
         unavailable_upstreams: set[str] | None = None,
         methodology: str = DEFAULT_METHODOLOGY,
+        upstream_result_sets: Mapping[str, IndicatorResultSetId] | None = None,
     ) -> Any:
         """Run a single indicator end-to-end. Returns the
         ``IndicatorResultSetRow`` for the (running or freshly completed)
@@ -217,6 +218,10 @@ class IndicatorWorker:
         ``unavailable_upstreams``: slugs whose result_sets must not be consumed
         this run (project-disabled + failed earlier in the run) — enforced by
         ``InputResolver`` (see its docstring for the stale-epoch rationale).
+
+        ``upstream_result_sets``: the sets that succeeded in this run, by slug.
+        Upstream inputs bind to these, in the reuse key and in resolution alike;
+        a slug not in the map is absent (``bound_upstream_result_set``).
         """
         with task_performance_phase("load_spec_and_validate"):
             kernel = self._registry.get(slug)
@@ -262,6 +267,7 @@ class IndicatorWorker:
                 network_mode=network_mode,
                 unavailable_upstreams=unavailable_upstreams,
                 input_cache=self._input_cache,
+                upstream_result_sets=upstream_result_sets,
             )
         reuse_key_used = fingerprint is not None
         resolved_inputs: dict[str, Any] | None = None
@@ -273,6 +279,7 @@ class IndicatorWorker:
                     network_mode=network_mode,
                     unavailable_upstreams=unavailable_upstreams,
                     policy=policy,
+                    upstream_result_sets=upstream_result_sets,
                 )
             with task_performance_phase("fingerprint_inputs"):
                 fingerprint = compute_input_fingerprint(
@@ -322,6 +329,7 @@ class IndicatorWorker:
                             network_mode=network_mode,
                             unavailable_upstreams=unavailable_upstreams,
                             policy=policy,
+                            upstream_result_sets=upstream_result_sets,
                         ),
                     )
                 return existing
@@ -351,6 +359,7 @@ class IndicatorWorker:
                     network_mode=network_mode,
                     unavailable_upstreams=unavailable_upstreams,
                     policy=policy,
+                    upstream_result_sets=upstream_result_sets,
                 )
 
         with task_performance_phase("open_result_set"):
@@ -561,6 +570,7 @@ class IndicatorWorker:
         network_mode: str | None,
         unavailable_upstreams: set[str] | None,
         policy: MethodologyPolicy,
+        upstream_result_sets: Mapping[str, IndicatorResultSetId] | None,
     ) -> dict[Any, float | None]:
         """Re-run a reused intermediate's kernel because a consumer needs it.
 
@@ -582,6 +592,7 @@ class IndicatorWorker:
             network_mode=network_mode,
             unavailable_upstreams=unavailable_upstreams,
             policy=policy,
+            upstream_result_sets=upstream_result_sets,
         )
         ctx = self._build_context(
             spec,

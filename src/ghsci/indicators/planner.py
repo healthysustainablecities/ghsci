@@ -5,8 +5,11 @@ work (no canonical I/O). An indicator is schedulable iff every declared input
 (``FeatureInput`` / ``ObservationInput`` / ``IndicatorResultInput``) can be
 satisfied by (a) a loader in this apply via its ``LoaderSpec.produces_*``, (b)
 existing project state from prior applies, or (c) another schedulable indicator
-(transitive, cycle-safe). Composite indicators are satisfiable only when their
-full upstream chain bottoms out in loader-produced or already-present data.
+(transitive, cycle-safe). A required ``IndicatorResultInput`` has only (c): the
+worker binds a consumer to the sets of its own run, so a producer that cannot
+run now has nothing to serve it, and its prior result set would mix data
+epochs. Composite indicators are satisfiable only when their full upstream
+chain bottoms out in loader-produced or already-present data.
 
 This lives in the indicators subsystem (it serves the indicator catalog +
 worker), not in the apply resolver; ``ghsci.orchestration.resolver`` re-exports
@@ -90,7 +93,6 @@ def _resolve_schedulable_indicator_slugs(
     loader_classes: list[type],
     project_backend: Any,
     params_by_role: dict[str, dict[str, Any]] | None = None,
-    network_mode: str | None = None,
     disabled_slugs: set[str] | None = None,
 ) -> list[str]:
     """Filter the registered indicator catalog to those whose declared inputs
@@ -223,35 +225,16 @@ def _resolve_schedulable_indicator_slugs(
             inp.attribute_key, inp.feature_type_slug
         )
 
-    def _upstream_result_present_in_prior_state(slug: str) -> bool:
-        """Probe whether the upstream indicator has a current succeeded
-        result_set in the project **for this run's travel mode** — matches the
-        worker's own resolution path for ``IndicatorResultInput``."""
-        try:
-            rs = project_backend.indicator_result.find_latest_succeeded_result_set(
-                indicator_slug=slug,
-                scenario_id=None,
-                network_mode=network_mode,
-            )
-        except (AttributeError, NotImplementedError):
-            return False
-        return rs is not None
-
     def _result_input_ok(inp: IndicatorResultInput) -> bool:
         if not inp.required:
             return True
-        # A disabled dependency is never a satisfaction path — not via this
-        # run (it won't be scheduled) and not via a prior result_set (the
-        # project turned the producer off; consuming its frozen output would
-        # silently mix a live composite with dead upstream data).
-        if inp.dependency_indicator_slug in disabled:
-            return False
-        # Either the upstream is scheduled to run in this apply (clause c —
-        # transitive feasibility), OR a current succeeded result_set already
-        # exists from a prior apply (clause b — prior project state).
-        if inp.dependency_indicator_slug in schedulable:
-            return True
-        return _upstream_result_present_in_prior_state(inp.dependency_indicator_slug)
+        # Only an upstream scheduled in this run (clause c — transitive
+        # feasibility) satisfies a required dependency; a disabled one never
+        # is. A prior result_set is not a satisfaction path: the worker binds
+        # consumers to this run's sets (``bound_upstream_result_set``), and
+        # consuming a producer's frozen output would silently mix a live
+        # composite with dead upstream data.
+        return inp.dependency_indicator_slug in schedulable
 
     for slug in ordered:
         if slug in disabled:
@@ -297,10 +280,9 @@ def resolve_indicator_run_args(
 
     Pure read-only planning against **prior project state**: with no loaders in
     the run, ``_resolve_schedulable_indicator_slugs`` probes the project's
-    existing feature types, observations, and succeeded result_sets (clauses
-    b/c of the planner contract) — exactly the state a previous ingest apply
-    produced. Callers must have verified an ingest succeeded (else the result
-    is ``[]``).
+    existing feature types and observations (clause b of the planner contract)
+    — exactly the state a previous ingest apply produced. Callers must have
+    verified an ingest succeeded (else the result is ``[]``).
     """
     from ghsci.indicators.config import disabled_slugs, indicator_params_by_slug
     from ghsci.loaders.builtins.network_profiles import resolve_profile
@@ -324,7 +306,6 @@ def resolve_indicator_run_args(
         loader_classes=[],
         project_backend=project_backend,
         params_by_role=None,
-        network_mode=project_config.street_network.profile,
         # ``indicators.disabled`` participates in feasibility (not a
         # post-filter) so disabling a producer cascades to its dependents.
         disabled_slugs=disabled,

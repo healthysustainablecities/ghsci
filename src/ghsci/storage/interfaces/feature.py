@@ -184,6 +184,17 @@ class FeatureRepository(Protocol):
         forbidden — this method is the only legal write path.
         """
 
+    def retire_current_features_of_type(self, feature_type_slug: str) -> int:
+        """Retire every current feature of one type, with the current
+        observations and relationships that depend on them, and move the
+        generations those retirements touch. Returns the number of features
+        retired; 0 (and no generation change) when none was current.
+
+        For a type whose producing loader is no longer in the plan (all GTFS
+        feeds removed): no write batch will ever name it again, so the
+        per-batch orphan retirement of ``bulk_insert_features`` cannot reach it.
+        """
+
     def get(
         self,
         feature_id: FeatureId,
