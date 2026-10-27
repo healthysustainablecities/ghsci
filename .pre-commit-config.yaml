@@ -2,7 +2,7 @@ repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     # The ruff uv.lock pins (make lint): a hook on another version formats and
     # flags differently from the gate. Dependabot's pre-commit ecosystem moves it.
-    rev: v0.16.10
+    rev: v0.17.1
     hooks:
       - id: ruff-check
         args: [--fix]
