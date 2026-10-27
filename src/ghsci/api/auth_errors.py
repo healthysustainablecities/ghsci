@@ -10,15 +10,18 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 
 from ghsci.api.errors import ProblemError
 from ghsci.auth.errors import (
+    InvalidAccessTokenError,
     InvalidCredentialsError,
     PasswordPolicyError,
     RateLimitedError,
 )
 from ghsci.storage.interfaces.identity import (
     AuthStoreUnavailableError,
+    TooManyAccessTokensError,
     UserDeletingError,
 )
 
@@ -37,6 +40,114 @@ class AuthRequiredProblem(ProblemError):
     problem_code = "invalid_credentials"
     problem_title = "Authentication required or credentials invalid"
     problem_detail = "Sign in to continue."
+
+
+class InvalidAccessTokenProblem(AuthRequiredProblem):
+    """The same generic 401 for a bearer token — unknown, wrong, revoked,
+    expired, or its owner disabled — with the RFC 6750 challenge a client
+    library reads, and a detail that does not tell a script to sign in."""
+
+    problem_detail = (
+        "The access token is not valid: it may have expired or been revoked."
+    )
+    problem_detail_variant = "token"
+
+    def problem_headers(self) -> dict[str, str]:
+        return {"WWW-Authenticate": 'Bearer error="invalid_token"'}
+
+
+class AmbiguousCredentialsProblem(ProblemError):
+    """A request that carries an access token AND the session cookie (§4.10).
+
+    Refused rather than resolved, whichever one is valid: acting on the cookie
+    would put a token request under the browser's rules, and acting on the
+    token would leave a browser's ambient cookie riding a request nobody
+    vetted for it. RFC 6750's ``invalid_request`` covers "more than one method
+    for including an access token"."""
+
+    http_status = 400
+    problem_code = "ambiguous_credentials"
+    problem_title = "Two credentials sent"
+    problem_detail = (
+        "Send an access token or a session cookie, not both: a script sends only "
+        "the token."
+    )
+
+    def problem_headers(self) -> dict[str, str]:
+        return {"WWW-Authenticate": 'Bearer error="invalid_request"'}
+
+
+class TokenNotAcceptedProblem(ProblemError):
+    """A valid access token on an operation no scope names: token management,
+    passwords, TOTP, administration, and any route not yet classified."""
+
+    http_status = 403
+    problem_code = "token_not_accepted"
+    problem_title = "Access tokens cannot be used here"
+    problem_detail = (
+        "This operation needs a signed-in browser session; no access token can "
+        "perform it."
+    )
+
+
+class InsufficientScopeProblem(ProblemError):
+    """A valid access token whose scopes do not include the one the operation
+    needs. ``context.required_scope`` names it, as RFC 6750's challenge does."""
+
+    http_status = 403
+    problem_code = "insufficient_scope"
+    problem_title = "Access token scope too narrow"
+    problem_detail = (
+        "This access token's scopes do not include {required_scope}; create a "
+        "token that has it."
+    )
+
+    def __init__(self, required_scope: str) -> None:
+        super().__init__(f"needs {required_scope}")
+        self.required_scope = required_scope
+
+    def problem_context(self) -> dict[str, Any]:
+        return {"required_scope": self.required_scope}
+
+    def problem_headers(self) -> dict[str, str]:
+        return {
+            "WWW-Authenticate": (
+                f'Bearer error="insufficient_scope", scope="{self.required_scope}"'
+            )
+        }
+
+
+class PasswordRequiredProblem(ProblemError):
+    """Creating an access token re-authenticates, and an account that signs in
+    only with Google or GitHub has no password to do it with (and, not being an
+    administrator, no authenticator)."""
+
+    http_status = 403
+    problem_code = "password_required"
+    problem_title = "Password required"
+    problem_detail = (
+        "This account signs in with Google or GitHub only, so it has no password "
+        "to confirm a new access token with. Ask an administrator for a link to "
+        "set one."
+    )
+
+
+class TokenLimitProblem(ProblemError):
+    http_status = 409
+    problem_code = "token_limit_reached"
+    problem_title = "Too many access tokens"
+    problem_detail = (
+        "This account has as many access tokens as it may hold; revoke one first."
+    )
+
+
+class TokenNotFoundProblem(ProblemError):
+    """One shape for unknown, already revoked and another account's token."""
+
+    http_status = 404
+    problem_code = "token_not_found"
+    problem_title = "Access token not found"
+    problem_detail = "No access token of yours has this id."
 
 
 class RateLimitedProblem(ProblemError):
@@ -143,8 +254,12 @@ def translate_auth_errors() -> Iterator[None]:
 
     try:
         yield
+    except InvalidAccessTokenError as exc:
+        raise InvalidAccessTokenProblem() from exc
     except InvalidCredentialsError as exc:
         raise AuthRequiredProblem() from exc
+    except TooManyAccessTokensError as exc:
+        raise TokenLimitProblem() from exc
     except UserDeletingError as exc:
         # From a public credential path the frozen account is indistinguishable
         # from an absent/disabled one. Administration gets a separate 409.

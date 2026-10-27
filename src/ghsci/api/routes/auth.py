@@ -552,6 +552,9 @@ def accept_invite(
                     user = existing
                     repo.set_password(user.id, password_hash, changed_at=now)
                     repo.revoke_sessions_for_user(user.id, now)
+                    # Recovery is the remedy for a taken-over account, so it
+                    # ends every credential the taker could have made (§4.10).
+                    repo.revoke_access_tokens_for_user(user.id, at=now)
                 if not repo.redeem_invite(live.id, accepted_user_id=user.id, at=now):
                     raise InvalidInviteAcceptProblem()
                 repo.record_login(user.id, now)
@@ -589,9 +592,10 @@ def change_password(
     response: Response,
     identity_any: CurrentUserDep,
 ) -> Response:
-    """Active session only; rotates it and revokes every other one (§9.4).
-    ``current_password`` is required iff a hash exists — an OAuth-only user
-    sets their first password without one."""
+    """Active session only; rotates it and revokes every other one, and every
+    personal access token (§9.4, §4.10). ``current_password`` is required iff
+    a hash exists — an OAuth-only user sets their first password without
+    one."""
 
     runtime = _runtime_or_503(request)
     now = utcnow()
@@ -608,6 +612,10 @@ def change_password(
             with repo.transaction():
                 repo.set_password(user.id, new_hash, changed_at=now)
                 repo.revoke_sessions_for_user(user.id, now)
+                # A password change is what someone does when they suspect
+                # the account was used by another; a token made with the old
+                # password must not outlive it.
+                repo.revoke_access_tokens_for_user(user.id, at=now)
                 _establish_session(
                     runtime,
                     repo,

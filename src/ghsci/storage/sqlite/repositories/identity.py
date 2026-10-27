@@ -8,7 +8,8 @@ converters at the bottom.
 Every race-sensitive transition is a **conditional write decided by row
 count** under ``BEGIN IMMEDIATE`` — invite redemption, transaction/flow
 consumption, recovery-code redemption, TOTP time-step claims, the last-admin
-guard. Two racing requests get exactly one winner; nobody read-then-writes.
+guard, access-token revocation and its throttled last-use stamp. Two racing
+requests get exactly one winner; nobody read-then-writes.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from ghsci.storage.interfaces.identity import (
     DeletionErrorCategory,
     DeliveryErrorCode,
     DeliveryState,
+    DuplicateAccessTokenError,
     DuplicatePendingInviteError,
     DuplicateUserError,
     InviteFlow,
@@ -42,6 +44,8 @@ from ghsci.storage.interfaces.identity import (
     OAuthAccount,
     OAuthProvider,
     OAuthTransaction,
+    PersonalAccessToken,
+    TooManyAccessTokensError,
     TotpCredential,
     UnknownInviteError,
     UnknownUserError,
@@ -53,10 +57,12 @@ from ghsci.storage.interfaces.identity import (
     delivery_state_from_row,
 )
 from ghsci.storage.sqlite._serde import (
+    from_json_text,
     from_timestamp_text,
     require_bool,
     require_timestamp,
     to_bool_int,
+    to_json_text,
     to_timestamp_text,
     to_uuid_text,
 )
@@ -85,6 +91,12 @@ _ACCESS_REQUEST_COLUMNS = (
 _SESSION_COLUMNS = (
     "id, user_id, state, generation, created_at, last_used_at, expires_at, "
     "absolute_expires_at, mfa_verified_at, user_agent_hash, ip_hash, revoked_at"
+)
+#: ``secret_hmac`` is absent, as ``token_hash`` is from the invite columns:
+#: only ``resolve_access_token`` selects it, to hand it to the comparison.
+_ACCESS_TOKEN_COLUMNS = (
+    "id, public_id, user_id, name, scopes, generation, created_at, expires_at, "  # noqa: S105 - column names
+    "last_used_at, revoked_at"
 )
 _TXN_COLUMNS = (
     "state_hash, provider, browser_binding_hmac, pkce_verifier, oidc_nonce, "
@@ -780,6 +792,7 @@ class SqliteIdentityRepository:
             # Raises LastActiveAdminError before anything is destroyed.
             self.set_status(operation.target_user_id, "disabled")
             self.revoke_sessions_for_user(operation.target_user_id, at=at)
+            self.revoke_access_tokens_for_user(operation.target_user_id, at=at)
             execute(
                 self._con,
                 "UPDATE auth_invite SET revoked_at = ? "
@@ -1246,6 +1259,129 @@ class SqliteIdentityRepository:
             )
         return removed
 
+    # --- personal access tokens (§4.10) ------------------------------
+
+    def create_access_token(
+        self, token: PersonalAccessToken, *, secret_hmac: str, max_live: int
+    ) -> None:
+        """The deletion guard and the cap are read inside this transaction,
+        like ``issue_session``'s: a creation racing a freeze, or a second
+        creation, sees the other's write or loses to it."""
+
+        user = to_uuid_text(token.user_id)
+        with atomic(self._con):
+            self._guard_user_not_deleting(token.user_id)
+            live = fetch_one(
+                self._con,
+                "SELECT COUNT(*) AS n FROM auth_personal_access_token "
+                "WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?",
+                (user, to_timestamp_text(token.created_at)),
+            )
+            if live is not None and int(live["n"]) >= max_live:
+                raise TooManyAccessTokensError(str(token.user_id))
+            try:
+                self._con.execute(
+                    f"INSERT INTO auth_personal_access_token "
+                    f"({_ACCESS_TOKEN_COLUMNS}, secret_hmac) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        token.id,
+                        token.public_id,
+                        user,
+                        token.name,
+                        to_json_text(sorted(token.scopes)),
+                        token.generation,
+                        to_timestamp_text(token.created_at),
+                        to_timestamp_text(token.expires_at),
+                        to_timestamp_text(token.last_used_at),
+                        to_timestamp_text(token.revoked_at),
+                        secret_hmac,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                if "auth_personal_access_token.public_id" in str(exc):
+                    raise DuplicateAccessTokenError(token.public_id) from exc
+                raise
+
+    def resolve_access_token(
+        self, public_id: str
+    ) -> tuple[PersonalAccessToken, str, AuthUser] | None:
+        token_columns = ", ".join(
+            f"t.{c.strip()} AS t_{c.strip()}" for c in _ACCESS_TOKEN_COLUMNS.split(",")
+        )
+        user_columns = ", ".join(
+            f"u.{c.strip()} AS u_{c.strip()}" for c in _USER_COLUMNS.split(",")
+        )
+        row = fetch_one(
+            self._con,
+            f"SELECT {token_columns}, t.secret_hmac AS t_secret_hmac, {user_columns} "
+            "FROM auth_personal_access_token t JOIN auth_user u ON u.id = t.user_id "
+            "WHERE t.public_id = ?",
+            (public_id,),
+        )
+        if row is None:
+            return None
+        return (
+            _to_access_token(row, prefix="t_"),
+            str(row["t_secret_hmac"]),
+            _to_user(row, prefix="u_"),
+        )
+
+    def list_access_tokens(self, user_id: AuthUserId) -> list[PersonalAccessToken]:
+        rows = fetch_all(
+            self._con,
+            f"SELECT {_ACCESS_TOKEN_COLUMNS} FROM auth_personal_access_token "
+            "WHERE user_id = ? AND revoked_at IS NULL "
+            "ORDER BY created_at DESC, id DESC",
+            (to_uuid_text(user_id),),
+        )
+        return [_to_access_token(row) for row in rows]
+
+    def touch_access_token(
+        self, token_id: str, *, at: datetime, stale_before: datetime
+    ) -> bool:
+        return (
+            execute(
+                self._con,
+                "UPDATE auth_personal_access_token SET last_used_at = ? "
+                "WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)",
+                (to_timestamp_text(at), token_id, to_timestamp_text(stale_before)),
+            )
+            == 1
+        )
+
+    def revoke_access_token(
+        self, user_id: AuthUserId, token_id: str, *, at: datetime
+    ) -> bool:
+        return (
+            execute(
+                self._con,
+                "UPDATE auth_personal_access_token SET revoked_at = ? "
+                "WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+                (to_timestamp_text(at), token_id, to_uuid_text(user_id)),
+            )
+            == 1
+        )
+
+    def revoke_access_tokens_for_user(
+        self, user_id: AuthUserId, *, at: datetime
+    ) -> int:
+        return execute(
+            self._con,
+            "UPDATE auth_personal_access_token SET revoked_at = ? "
+            "WHERE user_id = ? AND revoked_at IS NULL",
+            (to_timestamp_text(at), to_uuid_text(user_id)),
+        )
+
+    def sweep_access_tokens(self, *, ended_before: datetime) -> int:
+        cutoff = to_timestamp_text(ended_before)
+        return execute(
+            self._con,
+            "DELETE FROM auth_personal_access_token "
+            "WHERE revoked_at < ? OR expires_at < ?",
+            (cutoff, cutoff),
+        )
+
     # --- OAuth accounts ----------------------------------------------
 
     def get_oauth_account(
@@ -1587,6 +1723,25 @@ def _to_session(row: sqlite3.Row, prefix: str = "") -> AuthSession:
         mfa_verified_at=from_timestamp_text(_field(row, "mfa_verified_at", prefix)),
         user_agent_hash=_field(row, "user_agent_hash", prefix),
         ip_hash=_field(row, "ip_hash", prefix),
+        revoked_at=from_timestamp_text(_field(row, "revoked_at", prefix)),
+    )
+
+
+def _to_access_token(row: sqlite3.Row, prefix: str = "") -> PersonalAccessToken:
+    return PersonalAccessToken(
+        id=_field(row, "id", prefix),
+        public_id=_field(row, "public_id", prefix),
+        user_id=AuthUserId(UUID(_field(row, "user_id", prefix))),
+        name=_field(row, "name", prefix),
+        scopes=tuple(from_json_text(_field(row, "scopes", prefix))),
+        generation=int(_field(row, "generation", prefix)),
+        created_at=require_timestamp(
+            _field(row, "created_at", prefix), column="created_at"
+        ),
+        expires_at=require_timestamp(
+            _field(row, "expires_at", prefix), column="expires_at"
+        ),
+        last_used_at=from_timestamp_text(_field(row, "last_used_at", prefix)),
         revoked_at=from_timestamp_text(_field(row, "revoked_at", prefix)),
     )
 

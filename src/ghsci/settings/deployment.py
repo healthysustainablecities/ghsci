@@ -839,10 +839,12 @@ class AuthSettings(BaseModel):
     to let a colleague look."""
 
     secret_key: TransportableSecret | None = None
-    """≥32 bytes. HMACs ip/user-agent hashes, OAuth browser bindings and
-    invite-flow cookies (§4.8). Rotating it never logs anyone out. A secret
-    type for the same reason as ``mail.password``: an accidental ``repr`` of
-    the config must not print it."""
+    """≥32 bytes. HMACs ip/user-agent hashes, OAuth browser bindings,
+    invite-flow cookies (§4.8) and, under a derived key, personal access
+    tokens (§4.10). Rotating it signs nobody out of the browser, but it does
+    end every personal access token. A secret type for the same reason as
+    ``mail.password``: an accidental ``repr`` of the config must not print
+    it."""
 
     totp_encryption_keys: str | None = None
     """Versioned AEAD key ring for TOTP secrets (§4.9), distinct from
@@ -982,6 +984,30 @@ class AuthSettings(BaseModel):
     """Permits on the process-wide Argon2 semaphore (§4.8): each verify costs
     ~46 MiB, so this bounds hashing memory at ~140 MiB. Benchmark on the
     production host before raising."""
+
+    access_token_default_ttl_days: int = Field(default=90, ge=1)
+    access_token_max_ttl_days: int = Field(default=365, ge=1, le=365)
+    """A personal access token's lifetime when none is asked for, and the most
+    one may be given (§4.10). Every token expires: there is no "never". The
+    ceiling can be lowered, not raised past a year."""
+
+    access_token_rate_limit_per_minute: int = Field(default=600, ge=1)
+    access_token_user_rate_limit_per_minute: int = Field(default=1200, ge=1)
+    """Requests a minute, counted for each token and for all of one account's
+    tokens together, so minting another token does not buy another budget.
+    Browser sessions are not counted."""
+
+    access_token_create_max_per_hour: int = Field(default=20, ge=1)
+    """Tokens one account may create an hour, charged before the password is
+    checked, so creating cannot be used to make the server run Argon2 at will."""
+
+    @model_validator(mode="after")
+    def _token_default_within_ceiling(self) -> "AuthSettings":
+        if self.access_token_default_ttl_days > self.access_token_max_ttl_days:
+            raise ValueError(
+                "access_token_default_ttl_days must not exceed access_token_max_ttl_days"
+            )
+        return self
 
 
 class BasemapSource(BaseModel):

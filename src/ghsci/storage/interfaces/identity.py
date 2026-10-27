@@ -6,9 +6,9 @@ Implemented by ``storage/sqlite/repositories/identity.py`` over
 stable ``code``, one Protocol.
 
 Secrets never cross this boundary raw. Callers pass session ids, invite
-tokens and recovery codes **already hashed** (SHA-256), browser bindings
-already HMAC'd, and TOTP secrets already AEAD-encrypted — the repository
-stores and compares opaque values. The one plaintext-adjacent field is
+tokens and recovery codes **already hashed** (SHA-256), browser bindings and
+personal access tokens already HMAC'd, and TOTP secrets already
+AEAD-encrypted — the repository stores and compares opaque values. The one plaintext-adjacent field is
 ``AuthUser.password_hash``, which is an Argon2 *hash* the login path needs
 back for verification.
 
@@ -98,6 +98,9 @@ DeliveryErrorCode = Literal[
 #: by composing on top of it — so the two vocabularies cannot drift apart.
 InviteNotLiveReason = Literal["accepted", "revoked", "superseded"]
 OAuthProvider = Literal["google", "github"]
+#: What a personal access token may be granted (§4.10). Declared here because
+#: storage persists it; ``ghsci.auth.tokens.TOKEN_SCOPES`` is the ordered list.
+AccessTokenScope = Literal["projects:read", "workflows:run"]
 
 #: ``auth_meta`` keys with defined semantics (§4.0, §12).
 META_ACTIVATION = "activation"
@@ -267,6 +270,28 @@ class AuthSession(BaseModel):
     revoked_at: datetime | None = None
 
 
+class PersonalAccessToken(BaseModel):
+    """One personal access token's row, without its MAC (§4.10).
+
+    ``public_id`` is the lookup half printed in the token, not a secret. The
+    MAC travels only out of ``resolve_access_token``, to be compared in
+    constant time; nothing that lists or shows a token has a use for it.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    public_id: str
+    user_id: AuthUserId
+    name: str
+    scopes: tuple[AccessTokenScope, ...]
+    generation: int
+    created_at: datetime
+    expires_at: datetime
+    last_used_at: datetime | None = None
+    revoked_at: datetime | None = None
+
+
 class OAuthAccount(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -357,6 +382,20 @@ class InviteNotLiveError(RuntimeError):
     def __init__(self, state: InviteNotLiveReason) -> None:
         super().__init__(state)
         self.state = state
+
+
+class DuplicateAccessTokenError(ValueError):
+    """Another token already has this public id. 71 random bits make it a
+    once-in-a-universe event; the issuing service draws again."""
+
+    code = "access_token_exists"
+
+
+class TooManyAccessTokensError(RuntimeError):
+    """The account already holds the most live tokens it may (checked inside
+    the inserting transaction, so two racing creations cannot both pass)."""
+
+    code = "token_limit_reached"
 
 
 class UserDeletingError(RuntimeError):
@@ -700,6 +739,57 @@ class IdentityRepository(Protocol):
     def sweep_expired(self, now: datetime) -> int:
         """Delete expired/consumed sessions, OAuth transactions and invite
         flows. Runs on the periodic loop; returns rows removed."""
+        ...
+
+    # -- personal access tokens (§4.10) ----------------------------------
+
+    def create_access_token(
+        self, token: PersonalAccessToken, *, secret_hmac: str, max_live: int
+    ) -> None:
+        """Insert one token. Inside one transaction: refuses an account being
+        deleted (``UserDeletingError``, like ``issue_session``), and one that
+        already holds ``max_live`` tokens unrevoked and unexpired at
+        ``token.created_at`` (``TooManyAccessTokensError``). A public id in
+        use raises ``DuplicateAccessTokenError``."""
+        ...
+
+    def resolve_access_token(
+        self, public_id: str
+    ) -> tuple[PersonalAccessToken, str, AuthUser] | None:
+        """The hot-path join, one indexed read: the token, its stored MAC and
+        its owner. Revoked and expired rows are returned too — the policy and
+        the reason it is refused live in ``auth/tokens.py``."""
+        ...
+
+    def list_access_tokens(self, user_id: AuthUserId) -> list[PersonalAccessToken]:
+        """The account's tokens that are not revoked (expired ones included,
+        until the sweep), newest first."""
+        ...
+
+    def touch_access_token(
+        self, token_id: str, *, at: datetime, stale_before: datetime
+    ) -> bool:
+        """Stamp ``last_used_at`` — a conditional write, only when the stored
+        stamp is absent or older than ``stale_before``. True when it wrote."""
+        ...
+
+    def revoke_access_token(
+        self, user_id: AuthUserId, token_id: str, *, at: datetime
+    ) -> bool:
+        """Revoke one of ``user_id``'s tokens. True when this call revoked it;
+        False for another account's token, an unknown one or one already
+        revoked — the caller cannot tell them apart."""
+        ...
+
+    def revoke_access_tokens_for_user(
+        self, user_id: AuthUserId, *, at: datetime
+    ) -> int:
+        """Revoke all of the account's live tokens (disable, password change,
+        recovery, deletion)."""
+        ...
+
+    def sweep_access_tokens(self, *, ended_before: datetime) -> int:
+        """Retention: drop tokens revoked or expired before ``ended_before``."""
         ...
 
     # -- OAuth accounts --------------------------------------------------

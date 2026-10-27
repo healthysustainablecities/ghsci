@@ -31,7 +31,7 @@
 
 | Tier | Cardinality | File | Holds |
 |---|---|---|---|
-| **Identity** — *new* | **exactly one, global** | `data/auth.sqlite` | users, invites, sessions, OAuth links |
+| **Identity** — *new* | **exactly one, global** | `data/auth.sqlite` | users, invites, sessions, OAuth links, personal access tokens |
 | Control plane | one, global | `data/global.sqlite` | workflow runs, phases, tasks, cache catalog |
 | Global tier | one, global | `data/global.duckdb` | project identity, config snapshots, layers manifest |
 | Project spatial | **one per project** | `data/projects/<uuid>/project.duckdb` | features, observations, indicator results |
@@ -125,7 +125,7 @@ Three traffic classes cannot carry a JS-held bearer token:
 | PMTiles range reads | MapLibre protocol handler, same constraint | `lib/components/explore/pmtilesProtocol.ts` |
 | CSV / GeoJSON export | plain `<a href=… download>` — browser navigation, no fetch, no headers | `lib/components/analysis/panels/DownloadPanel.svelte` |
 
-Cookies are sent on all three. This independently forecloses bearer tokens.
+Cookies are sent on all three. This independently forecloses bearer tokens *for the SPA*. Scripts and notebooks are the other way round — they hold no cookie jar a person signed in to — and get personal access tokens of their own (§4.10), which the SPA never sees or sends.
 
 ### 2.5 Why no Svelte authentication library
 
@@ -358,7 +358,9 @@ It is installed in **every** mode, `disabled` included. With no cookie to ride o
 
 One residual is named rather than hidden: `SameSite=Lax` still sends the cookie on cross-site **top-level GET navigations**, and §8.3 documents GET routes that write (the indicator-catalog sync on the SPA's polling endpoint, the layers-manifest build at `routes/layers.py:276`). A hostile page can trigger those writes by navigating to them. Accepted: they are server-derived cache refreshes carrying no attacker-controlled data — byte-identical to what any legitimate poll performs — and every request that changes *user* state uses a mutating method, which the `Origin`/`Sec-Fetch-Site` check covers. Say this in a comment where the check lives, so the next GET-that-writes route gets asked the question.
 
-**Change neither CORS nor `_ALLOW_HEADERS`.** `allow_origins` defaults to `[]`, the SPA is same-origin, and CORS governs cross-origin only. Same-origin `fetch` sends cookies regardless of `allow_credentials`. Adding `Authorization` to `_ALLOW_HEADERS` (`app.py:170-194`) is misleading in a cookie design. If a split-origin deployment ever happens, *that* is the moment to flip `allow_credentials` and pin an explicit origin list — and `tests/e2e/test_cors.py` should gain an assertion that `allow_credentials` and `"*"` are never both set.
+**Bearer tokens (§4.10) change none of this.** A bearer header is not ambient: a page on another site cannot read a token to send, and cannot add an `Authorization` header to a cross-site request without a CORS preflight, which `allow_origins = []` refuses. So the `Origin` / `Sec-Fetch-Site` check stays exactly as it is and applies to token requests too (a script sends neither header and passes; a cross-site page is refused either way), and a request carrying **both** a token and the session cookie is refused with `400 ambiguous_credentials` by every gate, whichever of the two is valid. Refusing is the unambiguous choice: acting on the cookie would put a token request under the browser's rules, and acting on the token would need the CSRF layer to make an exception for requests a browser's ambient cookie still rides. Neither is needed, because a script never sends the cookie.
+
+**Change neither CORS nor `_ALLOW_HEADERS`.** `allow_origins` defaults to `[]`, the SPA is same-origin, and CORS governs cross-origin only. Same-origin `fetch` sends cookies regardless of `allow_credentials`. Adding `Authorization` to `_ALLOW_HEADERS` (`app.py:170-194`) is misleading in a cookie design, and personal access tokens do not need it: they are for scripts, which CORS does not govern, and keeping it out is what keeps another origin's JavaScript from sending one. If a split-origin deployment ever happens, *that* is the moment to flip `allow_credentials` and pin an explicit origin list — and `tests/e2e/test_cors.py` should gain an assertion that `allow_credentials` and `"*"` are never both set.
 
 ### 4.4 OAuth without touching the CSP
 
@@ -444,7 +446,7 @@ Residual risk in "same email → same account" is a provider that lets an attack
 
 Five controls that are easy to leave out and expensive to retrofit.
 
-**A server secret is required — nothing in the rest of this design provides one.** `GHSCI_AUTH__SECRET_KEY`, ≥32 bytes, **startup fails if mode ≠ `disabled` and it is unset or shorter**. Generated once (`python -c "import secrets;print(secrets.token_urlsafe(48))"`) into the systemd `EnvironmentFile`. It is used for exactly four things, all via stdlib `hmac` + `secrets.compare_digest` — no `itsdangerous`, no new dependency:
+**A server secret is required — nothing in the rest of this design provides one.** `GHSCI_AUTH__SECRET_KEY`, ≥32 bytes, **startup fails if mode ≠ `disabled` and it is unset or shorter**. Generated once (`python -c "import secrets;print(secrets.token_urlsafe(48))"`) into the systemd `EnvironmentFile`. It is used for exactly five things, all via stdlib `hmac` + `secrets.compare_digest` — no `itsdangerous`, no new dependency:
 
 | Use | Why |
 |---|---|
@@ -452,10 +454,11 @@ Five controls that are easy to leave out and expensive to retrofit.
 | HMAC for `auth_invite_flow.flow_hmac` | same shape for the probe→OAuth invite handoff (§4.5) |
 | HMAC for `auth_session.ip_hash` | see below |
 | HMAC for `auth_session.user_agent_hash` | see below |
+| HMAC for `auth_personal_access_token.secret_hmac`, under a derived subkey | the at-rest form of a personal access token (§4.10): a copy of `auth.sqlite` alone verifies none |
 
 (TOTP secrets are **not** under this key — they use the separate `GHSCI_AUTH__TOTP_ENCRYPTION_KEYS` ring, §4.9, so the two rotate independently.)
 
-Rotating the secret invalidates in-flight OAuth flows (harmless — users retry) and makes existing `ip_hash`/`ua_hash` values incomparable (also harmless — they are diagnostics). It does **not** invalidate sessions, because session ids are random, not derived. Say so in the runbook so an operator is not afraid to rotate it.
+Rotating the secret invalidates in-flight OAuth flows (harmless — users retry) and makes existing `ip_hash`/`ua_hash` values incomparable (also harmless — they are diagnostics). It does **not** invalidate sessions, because session ids are random, not derived. It **does** end every personal access token (§4.10), whose stored MAC no longer matches — the kill switch for a leaked `auth.sqlite` plus secret, and a cost to every script, so say it in the runbook. Say so in the runbook so an operator is not afraid to rotate it.
 
 **`ip_hash` and `user_agent_hash` must be HMAC, not a bare hash.** A plain SHA-256 of an IPv4 address is not pseudonymisation: the input space is 2³², exhaustively invertible on a GPU in seconds, so the "hash" is a reversible encoding of the address. User-agent strings are worse — a few thousand common values cover almost all traffic. Both columns therefore store `HMAC-SHA256(secret, value)`. Without the secret the values are useless to anyone who reads the file, which is the property the schema is claiming.
 
@@ -492,6 +495,52 @@ Password-only login for an internet-facing administrator — who can disable use
 - **Recovery codes:** issued at enrollment — ten codes of 128 random bits, shown as eight groups of four hex digits and accepted however they are typed (hyphens, spaces, case). Single-use, stored hashed like invite tokens (SHA-256, `hash_token`: at 128 bits no hash speed makes a guess feasible, and a slow hash such as Argon2 would only make each attempt cost the server), redemption revokes the used code atomically. The 64-bit codes issued before SEC-8 still redeem until the administrator enrolls again. Losing the *last* administrator's device is the break-glass procedure (§12): offline, on the box, documented — never an API path.
 - **Transitions that revoke:** promotion to admin revokes existing sessions and forces enrollment at next login; demotion, disable, password change and account recovery revoke all sessions. Sensitive admin mutations — role/status changes, recovery invites and ownership transfer — additionally require **recent** MFA (a fresh TOTP verification within the configured ordinary window); ordinary read-only admin pages do not re-prompt. Every mutating `/system/*` operation uses the stricter `catastrophic_recent_mfa_window_s` window (10 min by default), and factory reset additionally validates the exact `DELETE EVERYTHING` acknowledgement at the API boundary.
 
+
+### 4.10 Personal access tokens — scripts and notebooks
+
+A browser session cannot be handed to a script: it lives in an `HttpOnly` cookie the person's browser holds, it is rotated at every privilege change, and an administrator's expires in 12 hours. So a script or a notebook calls the API with a **personal access token** instead, sent as `Authorization: Bearer ghsci_pat_…`. The SPA never holds one (§2.4).
+
+**Shape.** `ghsci_pat_<public id>_<secret>`: a fixed prefix so secret scanners (GitHub's, gitleaks, trufflehog) recognise a token in a commit or a paste; a 12-character base62 public id (71 bits) that locates the row; a 43-character base62 secret (256 bits, `secrets.choice`). Base62 throughout, so the separators are unambiguous and a double click selects the whole token. The public id is not a secret: the token list shows `ghsci_pat_<public id>`, so a leaked token can be matched to the row to revoke.
+
+**At rest.** `auth_personal_access_token` (§7), in `auth.sqlite` beside users and sessions, through the same `IdentityRepository` port. The row keeps `HMAC-SHA256(k, token)`, `k` a subkey of `GHSCI_AUTH__SECRET_KEY` (§4.8) — keyed where a session id is a bare SHA-256, because a token lives for months and is pasted into notebooks, so a copy of the file alone must verify nothing. The token itself is in the creation response and nowhere else, ever: not in the database, not in a log, not in an audit record (`test_personal_access_tokens.py` scans all three).
+
+**Resolution rule** (`auth/tokens.py`): parse → one indexed read by public id, joined to its owner → `hmac.compare_digest` of the MAC → reject if revoked, expired, older than the store's auth generation (a restore ends every token, as it ends every session, §12), or owned by a user whose `status != 'active'`. Every rejection is one `401 invalid_credentials` with `WWW-Authenticate: Bearer error="invalid_token"`; the reason (`malformed`, `unknown`, `mismatch`, `revoked`, `expired`, `superseded`, `inactive`) goes to the audit trail only, with the token's id and its owner's when the public id named a real row — so a guess against a known token shows to its owner and the operator, not to the guesser.
+
+**What a token may do: its user, narrowed by its scopes.**
+
+| Scope | Reaches | Policy classes (§5.1a) it may hold |
+|---|---|---|
+| `projects:read` | every project read — configuration, results, layers, tiles, PMTiles, exports, reports, snapshots, workflow state — the owner's project list, and the indirect reads (workflow run, run diagnostics and incidents, incident) | `project_read`, `indirect_owner`, `authenticated` (the list) |
+| `workflows:run` | `POST /projects/{id}/workflow-runs` and `POST /workflow-runs/{id}/cancel`, nothing else | `project_write`, `indirect_owner` |
+
+The map is a **closed list** in `api/token_scopes.py`, keyed like the route-policy registry by `(method, path template)`, and resolved onto the app's route objects once at construction. An operation it does not name answers `403 token_not_accepted` to every token, so **a route added later is cookie-only until someone classifies it.** `tests/unit/api/test_route_policy_coverage.py` holds the map to the registry, once per credential: no `public`, `optional_session`, `session_any`, `mfa_challenge`, `admin*` or `system*` class, nothing under `/auth`, `/admin` or `/system`, `projects:read` for `GET`s only, `workflows:run` pinned whole, and every project read either granted or in the reviewed `COOKIE_ONLY_PROJECT_READS` — the GTFS settings helpers, which fetch from third parties on the caller's behalf. A scope a token holds that its operation does not need is `403 insufficient_scope`, with `context.required_scope` and the RFC 6750 challenge.
+
+**Enforced in the dependency layer, not per route.** `require_session` is the one gate that resolves a token, and only for an operation the map grants. Every other session gate (`current_user`, `current_identity_any`, `current_identity_pending`, `require_admin` and its variants) authenticates a bearer header and then refuses it with `token_not_accepted` — so a token can never create, list or revoke tokens, change a password, enrol or verify TOTP, read `/me`, or touch administration, whatever a route's own code says. The optional gate (logout, and the session login and invite acceptance rotate) and the public routes ignore the header: they authenticate no one. A token acts as its user with no more than the user has: ownership is the same `owner_id` comparison (§5), so an administrator's token still 404s on someone else's project (D6).
+
+**Both credentials on one request** — refused, `400 ambiguous_credentials` (§4.3).
+
+**Creating one** needs a signed-in browser session (`CurrentUserDep`, which refuses a token) and the re-authentication this app already has, by account:
+
+| Account | Proof | On failure |
+|---|---|---|
+| administrator | a TOTP verification inside `recent_mfa_window_s` — the §4.9 rule every sensitive administration follows; the SPA's recent-MFA prompt re-verifies and retries | `403 recent_mfa_required` |
+| member with a password | the current password in the request, verified behind the login buckets (reserved before Argon2, a wrong one recorded) — the `POST /auth/password` rule | `401 invalid_credentials` |
+| member who signs in only with Google or GitHub | none exists: there is no recent re-authentication such an account can give, and a session's age is not one | `403 password_required`: ask an administrator for a recovery link to set a password |
+
+Creations are also counted per account (`access_token_create_max_per_hour`, before the password check), and one account holds at most 50 live tokens (`409 token_limit_reached`, checked inside the inserting transaction).
+
+**Lifetime.** Expiry is required: `access_token_default_ttl_days` (90) when none is asked for, at most `access_token_max_ttl_days` (365; lowerable, never higher); more is refused, not clamped. Revocation (`DELETE /auth/tokens/{id}`) is a conditional write and the next request is refused — no cache stands in between, as with sessions (§4.2). What else ends tokens: disabling the account (revoked, so re-enabling does not resurrect them), deleting it (revoked at freeze, cascaded at finalization), changing the password and redeeming an account-recovery invite (both revoke every token: they are what someone does after a takeover), a restore (the generation), and rotating the server secret. Signing out does **not** end a token — that is what one is for. Revoked and expired rows are swept 30 days after they end.
+
+**Last use** is stamped at most every 15 minutes, by a conditional update, so a busy script costs one write per interval rather than one per request (the §4.2 reasoning for sessions).
+
+**Rate limits and audit, keyed per token and per user.** Every token request is counted against the token (`access_token_rate_limit_per_minute`, 600) and against its user across all their tokens (`access_token_user_rate_limit_per_minute`, 1200), so a second token buys no second budget; `429` + `Retry-After`. Failed tokens are counted per source and back off like login (a separate bucket with the login source thresholds, so a script stuck on a revoked token does not lock its network out of signing in). Browser sessions are not counted: nothing about them changes. The audit trail (`auth/audit.py`) gains `auth.token.create`, `auth.token.revoke` and `auth.token.use`, each with `actor_id` and `token_id`, plus `operation` (`METHOD /path/{template}`) and `project_id` on use: every mutating use and the first read of each 15-minute interval as `success`, refusals of a valid token as `denied` (at most one a minute per token and reason, so a script ignoring its 429s cannot flood the journal), and invalid tokens as `failure`.
+
+**With auth `disabled`** there are no accounts, the token routes are not mounted, and an `Authorization` header is **ignored**, exactly as the session cookie is: the deployment trusts its caller, and a credential names nobody. `bootstrap` answers 503 on the project surface whatever the credential.
+
+**Contract.** `openapi.json` declares an `http` `bearer` scheme, `PersonalAccessToken`, on exactly the operations the map grants, with the scope each needs, beside the cookie scheme; generated from the same map the gate enforces, so the two cannot drift.
+
+**Problem codes:** `ambiguous_credentials` (400), `invalid_credentials` (401, the token variant), `token_not_accepted` (403), `insufficient_scope` (403), `password_required` (403), `token_not_found` (404), `token_limit_reached` (409).
+
 ---
 
 ## 5. Authorization
@@ -517,7 +566,7 @@ Every `/api/v1/*` route is classified in `tests/_support/route_policy.py`, keyed
 | `project_read` / `project_write` | owner via `AuthorizedProjectDep` | everything under `/projects/{id}` |
 | `system_admin` | admin | `/system/*` |
 
-A structural unit test walks `app.routes` and fails on: a route with **no** policy entry, a **duplicate** entry, a **stale** entry (registry names a route that no longer exists), or a **conflict** between the declared class and the dependencies actually attached. The comparison is against the routes present in that revision of the code — the registry never carries entries for routes that do not exist yet.
+A structural unit test walks `app.routes` and fails on: a route with **no** policy entry, a **duplicate** entry, a **stale** entry (registry names a route that no longer exists), or a **conflict** between the declared class and the dependencies actually attached. Every check runs once per credential — the session cookie, and a personal access token against the closed scope map (§4.10) — and a last test sends every operation each credential and asserts the gate let through exactly what the registry grants it. The comparison is against the routes present in that revision of the code — the registry never carries entries for routes that do not exist yet.
 
 **The authoritative `projects` table is DuckDB, not the SQLite control plane.** `get_project_config_repo` (`api/dependencies.py:37-39`) returns `request.app.state.backend.project_config`, and `app.state.backend` is the DuckDB `GlobalBackend`. The SQLite `projects` table is a one-directional mirror created lazily on a project's first workflow (`routes/workflow.py:430-452`). So `owner_id` is written to and read from the **DuckDB** row, while `auth_user` lives in `data/auth.sqlite` — making `projects.owner_id` a cross-store application-level reference with no FK, exactly the convention already documented at `migrations/v1/global/0001_orchestration.sql:12-19`. Carry `owner_id` through the mirror at `routes/workflow.py:443` too, so the two never disagree.
 
@@ -668,6 +717,7 @@ Conventions to match exactly (from `0001_control_plane.sql:12-21` and `storage/s
 | **`auth_totp_credential`** | `user_id` TEXT PK REFERENCES `auth_user(id)` ON DELETE CASCADE · `secret_ciphertext` BLOB NOT NULL · `key_version` TEXT NOT NULL · `confirmed_at` · `last_used_time_step` INTEGER · `created_at` | Secret must be recoverable for verification ⇒ AEAD-encrypted under the §4.9 key ring, never plaintext, never merely hashed. `last_used_time_step` is written transactionally — same-code replay inside the validity window is rejected. |
 | **`auth_recovery_code`** | `id` TEXT PK · `user_id` REFERENCES `auth_user(id)` ON DELETE CASCADE · `code_hash` TEXT NOT NULL UNIQUE · `created_at` · `used_at` | Single-use, hashed like invite tokens; redemption sets `used_at` atomically (§4.9). |
 | **`auth_invite_flow`** | `id` TEXT PK · `invite_id` REFERENCES `auth_invite(id)` ON DELETE CASCADE · `flow_hmac` TEXT NOT NULL · `created_at` · `expires_at` NOT NULL · `consumed_at` | The one-time probe→OAuth handoff (§4.5): probe creates it and sets the HttpOnly flow cookie; OAuth start consumes it. Short-lived (minutes), swept with sessions. |
+| **`auth_personal_access_token`** | `id` TEXT PK · `public_id` TEXT NOT NULL (UNIQUE index) · `secret_hmac` TEXT NOT NULL · `user_id` REFERENCES `auth_user(id)` ON DELETE CASCADE · `name` TEXT CHECK(1–100 chars) · `scopes` TEXT (canonical JSON) · `generation` INTEGER NOT NULL · `created_at` · `expires_at` NOT NULL · `last_used_at` · `revoked_at` | `0006_personal_access_tokens.sql`. §4.10: the token is never stored, only its keyed MAC; `generation` dies with a restore like a session's. No CHECK on `scopes`, for `0005`'s reason — an applied migration can never widen one. Indexes on `(user_id)`, `(expires_at)`. |
 | **`auth_meta`** | `key` TEXT PK · `value` TEXT NOT NULL · `updated_at` | Two rows matter: the mirrored activation marker (§4.0 — diagnostics; the filesystem sentinel is authoritative) and the store-wide **auth generation** the restore command bumps (§12). |
 
 **Deliberately absent: any `project_acl` table.** R3 is one owner, no sharing. `projects.owner_id` is the whole model; adding sharing later is a `CREATE TABLE` plus a widened permission resolver — strictly additive.
@@ -872,6 +922,9 @@ Errors are RFC 9457 problem+json everywhere (domain errors from `auth/`, transla
 | `POST /api/v1/auth/password` | session | `{current_password?, new_password}` — `current_password` required iff a hash exists (an OAuth-only user sets their first) | `204`; session rotated (new cookie), all others revoked | `401` wrong current · `400` bounds |
 | `GET /api/v1/auth/oauth/{provider}/start` | public | optional `next` (validated app-relative); consumes the invite-flow cookie when present (§4.5) | `302` to the provider; transaction row created; binding cookie set (§4.6a) | `404` unknown/unconfigured provider · rejected on cross-site `Sec-Fetch-Site` |
 | `GET /api/v1/auth/oauth/{provider}/callback` | public | provider params | `302` to validated `next` or `/` + `Set-Cookie` (admin → `pending_mfa`, §4.9) | `302` to `/login?error=<slug>` for every failure incl. §4.7 refusals and consumed/replayed transactions — a browser is mid-navigation here, JSON would strand it |
+| `GET /api/v1/auth/tokens` | session (never a token) | — | `200 {items, scopes, default_expires_in_days, max_expires_in_days, reauthentication}` — `items` are `{id, name, prefix, scopes, created_at, expires_at, last_used_at, expired}`, never the token; `reauthentication` is `authenticator` / `password` / `unavailable`, what creating one will ask for (§4.10) | `401` · `403 token_not_accepted` |
+| `POST /api/v1/auth/tokens` | session (never a token), re-authenticated | `{name, scopes, expires_in_days?, current_password?}` | `201` the listed fields + `token` — the raw value, once, `no-store` | `401` wrong password · `403 recent_mfa_required` · `403 password_required` · `400` expiry out of range · `409 token_limit_reached` · `429` |
+| `DELETE /api/v1/auth/tokens/{token_id}` | session (never a token) | — | `204`; the token's next request is refused | `404 token_not_found`, one shape for unknown, revoked and another account's |
 | `GET /api/v1/auth/providers` | public | — | `200` — only **fully configured** providers appear; drives the login page's buttons (§4.6a) | — |
 | `POST /api/v1/admin/invites` | admin, recent-MFA | `{email, role, purpose}` | `201 {id, invite_url, delivery, expires_at}` — the raw token appears here, once; `delivery` is `manual`/`sent`/`failed` and a failed send is still a `201` | `409` pending invite exists · `400` domain not allowed · `429` + `Retry-After` |
 | `POST /api/v1/admin/invites/{id}/resend` | admin, recent-MFA | — | `200 {id, invite_url, delivery, expires_at}` — rotates the token on the **same** row and returns the new URL, always: the previous link is already dead, so this response is the only place the working credential exists | `404` · `409` `invite_not_live` with `context.state` ∈ {`accepted`, `revoked`, `superseded`, `expired_beyond_extension`} · `429` + `Retry-After` |
@@ -968,10 +1021,10 @@ the account and its projects are gone.
 - **Rate limits are specified in §4.8**, not here — they are a control, not an operational nicety.
 - **Auth events are logged, structured** — each with an event name, actor id, target id, request correlation id and outcome, through the existing logging, no new sink: login success/failure (failure logs `email_normalized` and the bucket state, never a password), invite created/redeemed (with `purpose`), password changed, TOTP enrolled/verified/recovered, sessions revoked, role/status changed, ownership transfer started/completed, activation. Raw email appears only where necessary. This is the trail a brute-force post-mortem and GDPR accountability both read — and the log-hygiene test (§11) proves no secret material rides along.
 - **Access logs stay on the box** — good practice regardless, and since §4.5 moved invite tokens into URL fragments and OAuth state into POST-consumed transactions, no auth secret appears in an access log to begin with.
-- **`GHSCI_AUTH__SECRET_KEY`** goes in the systemd `EnvironmentFile` alongside the OAuth client secrets, never in the repo. Generate with `python -c "import secrets;print(secrets.token_urlsafe(48))"`. Rotating it invalidates in-flight OAuth flows and makes stored `ip_hash`/`ua_hash` incomparable — **it does not log anyone out**. Put that sentence in the runbook so nobody is afraid to rotate it.
+- **`GHSCI_AUTH__SECRET_KEY`** goes in the systemd `EnvironmentFile` alongside the OAuth client secrets, never in the repo. Generate with `python -c "import secrets;print(secrets.token_urlsafe(48))"`. Rotating it invalidates in-flight OAuth flows and makes stored `ip_hash`/`ua_hash` incomparable — **it does not log anyone out** of the browser. It does end every personal access token (§4.10); their owners create new ones. Put both sentences in the runbook so nobody is afraid to rotate it, and nobody is surprised by the scripts that stop.
 - **`GHSCI_AUTH__TOTP_ENCRYPTION_KEYS`** is a separate secret with its own rotation story (§4.9): add a new active key, keep the old one readable, re-encrypt on use, retire when no credential names it. Rotating the session secret must never touch TOTP credentials, and vice versa.
 - **Break-glass** — losing the last administrator's TOTP device, or recovering from a bad activation — is an offline, on-box, documented procedure (stop the API, operate on the store directly under the lifecycle lock, restart); it is deliberately not an API path.
-- **Disable a user:** `PATCH /admin/users/{id}` status → `disabled` + revoke all sessions. One call. **Prefer this to deletion** — ownership and run attribution stay intact, and `DELETE` refuses while the user owns projects (§5.1).
+- **Disable a user:** `PATCH /admin/users/{id}` status → `disabled` + revoke all sessions and personal access tokens. One call. **Prefer this to deletion** — ownership and run attribution stay intact, and `DELETE` refuses while the user owns projects (§5.1).
 - **Locked-out user (forgot password):** issue a fresh invite to the same address (§4.5); accepting it sets a new password and revokes every other session. Nothing new to operate.
 - **Session sweep** on the existing 900 s periodic loop (`app.py:503`).
 - **Provider registration (one-time):** Google Cloud Console + GitHub Developer Settings; callback URL `<public_base_url>/api/v1/auth/oauth/{provider}/callback`, registered byte-exact (§4.4). Scopes: Google `openid email profile` via OIDC discovery; GitHub `read:user user:email` (the `/user/emails` call in §4.7 needs the latter). Client ids and secrets go in the `EnvironmentFile` (§9.2).

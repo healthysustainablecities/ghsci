@@ -9,4 +9,6 @@
 
 <svelte:head><title>{m.preferences_page_title({ section: group.label })}</title></svelte:head>
 
-<group.component />
+{#await group.load() then { default: Section }}
+	<Section />
+{/await}

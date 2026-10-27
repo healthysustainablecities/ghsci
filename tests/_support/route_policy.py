@@ -13,6 +13,11 @@ route *name*, which can collide or drift silently in refactors.
 ``LEGACY_PUBLIC`` marks pre-auth routes that phase 2 reclassifies into their
 real classes; the phase 2 gate asserts the marker is extinct. ``PUBLIC`` is
 the closed, reviewed list of routes that stay unauthenticated forever.
+
+Every class is written for the browser session. A personal access token
+(§4.10) reaches only the operations ``ghsci.api.token_scopes`` names for its
+scopes; :data:`TOKEN_SCOPE_POLICIES` is the ceiling the coverage test holds
+that map to, once per :class:`Credential`.
 """
 
 from __future__ import annotations
@@ -60,6 +65,16 @@ class RoutePolicy(Enum):
 
 
 @unique
+class Credential(Enum):
+    """How a request authenticates. The coverage tests run once per credential."""
+
+    #: The browser session cookie, which every policy class is written for.
+    COOKIE = "cookie"
+    #: ``Authorization: Bearer ghsci_pat_…``: its user, narrowed by its scopes.
+    TOKEN = "token"
+
+
+@unique
 class MaintenancePolicy(Enum):
     """Whether a mutating route participates in project maintenance."""
 
@@ -102,6 +117,57 @@ _ALL_GATES: Final[frozenset[str]] = frozenset(
     name for names in POLICY_DEPENDENCIES.values() for name in names
 )
 
+#: The one gate that resolves a personal access token. Every other session
+#: gate refuses a bearer credential outright, so an operation a token may call
+#: carries this one and none of :data:`COOKIE_ONLY_GATES`.
+TOKEN_GATE: Final = "require_session"
+COOKIE_ONLY_GATES: Final[frozenset[str]] = frozenset(
+    {
+        "current_identity_any",
+        "current_identity_pending",
+        "current_user",
+        "require_admin",
+        "require_recent_admin",
+        "require_admin_gate",
+        "require_recent_admin_gate",
+    }
+)
+
+#: The most a scope may ever reach, by policy class. A token never holds an
+#: auth, admin, system, MFA or public class: creating or listing tokens,
+#: passwords, TOTP and administration stay with the browser session.
+TOKEN_SCOPE_POLICIES: Final[dict[str, frozenset[RoutePolicy]]] = {
+    "projects:read": frozenset(
+        {
+            RoutePolicy.PROJECT_READ,
+            RoutePolicy.INDIRECT_OWNER,
+            RoutePolicy.AUTHENTICATED,
+        }
+    ),
+    "workflows:run": frozenset({RoutePolicy.PROJECT_WRITE, RoutePolicy.INDIRECT_OWNER}),
+}
+
+#: Project reads no token reaches, reviewed one by one. Every other
+#: ``PROJECT_READ`` or ``INDIRECT_OWNER`` read is ``projects:read``, and a new
+#: one fails the coverage test until it joins the scope map or this list.
+#:
+#: The GTFS settings page's helpers: they fetch from third parties (the
+#: Mobility Database API, a publisher's server) on the caller's behalf, which
+#: reading a project does not need; and a download's status, when only a
+#: session can start one.
+COOKIE_ONLY_PROJECT_READS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("GET", "/api/v1/projects/{project_id}/gtfs/candidates"),
+        ("GET", "/api/v1/projects/{project_id}/gtfs/days"),
+        ("GET", "/api/v1/projects/{project_id}/gtfs/downloads/{download_id}"),
+        ("GET", "/api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}"),
+        (
+            "GET",
+            "/api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets",
+        ),
+    }
+)
+
 #: (method, path template) → policy. One entry per operation; the structural
 #: test fails on a missing, stale or duplicate entry and on a policy that
 #: conflicts with the dependencies actually attached to the route.
@@ -117,6 +183,10 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("POST", "/api/v1/auth/password", RoutePolicy.AUTHENTICATED),
     ("POST", "/api/v1/auth/totp/enroll", RoutePolicy.MFA_CHALLENGE),
     ("POST", "/api/v1/auth/totp/verify", RoutePolicy.MFA_CHALLENGE),
+    # Personal access tokens: a browser session manages them, never a token.
+    ("GET", "/api/v1/auth/tokens", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/auth/tokens", RoutePolicy.AUTHENTICATED),
+    ("DELETE", "/api/v1/auth/tokens/{token_id}", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/auth/providers", RoutePolicy.PUBLIC),
     # "May I have an account?" — public by necessity: the people who need it
     # have no account yet. It answers one generic 202 to every outcome, so it
@@ -321,6 +391,8 @@ NO_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
         ("PATCH", "/api/v1/auth/me/preferences"),
         ("POST", "/api/v1/auth/totp/enroll"),
         ("POST", "/api/v1/auth/totp/verify"),
+        ("POST", "/api/v1/auth/tokens"),
+        ("DELETE", "/api/v1/auth/tokens/{token_id}"),
         ("POST", "/api/v1/auth/access-requests"),
         ("POST", "/api/v1/admin/invites"),
         ("POST", "/api/v1/admin/invites/{invite_id}/resend"),

@@ -11,7 +11,8 @@ handler emits them as fields and a plain one still prints them.
 
 **What must never appear here**, and what ``test_audit_log_hygiene.py``
 asserts: passwords, raw or hashed session ids, invite tokens, OAuth ``state``
-or authorization codes, TOTP secrets or codes, recovery codes. Identifiers are
+or authorization codes, TOTP secrets or codes, recovery codes, personal access
+tokens or their MACs (``test_personal_access_tokens.py``). Identifiers are
 opaque UUIDs; an email appears only where the event is *about* an email
 (inviting one), because an invite audit that cannot say who was invited records
 nothing useful.
@@ -53,6 +54,12 @@ _ALLOWED_FIELDS = frozenset(
         # deployment sending nothing is a success that sent no mail, and one
         # word cannot carry both. The failure's error code rides on `reason`.
         "delivery",
+        # Personal access tokens (§4.10): which token acted — its row id, never
+        # the token — with what scopes, on which `METHOD /path/{template}`.
+        # With `actor_id`, every token event is keyed by token and by user.
+        "token_id",
+        "scopes",
+        "operation",
     }
 )
 

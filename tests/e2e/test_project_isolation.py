@@ -5,6 +5,11 @@ indirect-resource route answers **404, never 403** for the non-owner
 (existence must not leak), while the owner is served. The direct matrix is
 parameterized from ``openapi.json`` so a project route added later without an
 ownership gate fails here automatically.
+
+Every test runs twice: as A's browser session, and as A's personal access
+token (§4.10) with both scopes. The token is A narrowed — the same owner
+rules, and on an operation no scope names one refusal whatever the project,
+so a refusal cannot say whether B's project exists either.
 """
 
 from __future__ import annotations
@@ -19,21 +24,32 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api.docs_app import build_documentation_app
+from ghsci.api.token_scopes import TOKEN_ROUTE_SCOPES
 from ghsci.auth.passwords import PasswordService
 from ghsci.storage.ids import AuthUserId, ProjectId
 from tests._support.auth_http import DEFAULT_PASSWORD, enroll_and_verify_totp
+from tests._support.route_policy import Credential
 
 pytestmark = pytest.mark.e2e
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.fixture(params=list(Credential), ids=lambda c: c.value)
+def credential(request: pytest.FixtureRequest) -> Credential:
+    value: Credential = request.param
+    return value
+
+
 @pytest.fixture
-def app_client(tmp_path: Path) -> Iterator[tuple[TestClient, str, str]]:
+def app_client(
+    tmp_path: Path, credential: Credential
+) -> Iterator[tuple[TestClient, str, str]]:
     """An enforced app with two admins A and B, each owning one project.
 
-    Returns (client, project_a_id, project_b_id). The client is
-    authenticated as A (session cookie in its jar)."""
+    Returns (client, project_a_id, project_b_id). The client is A: its session
+    cookie in the jar, or — for the token run — no cookie at all and A's
+    access token on every request."""
 
     app = build_documentation_app(tmp_path)
     # raise_server_exceptions=False: the docs app is not wired with the full
@@ -88,8 +104,44 @@ def app_client(tmp_path: Path) -> Iterator[tuple[TestClient, str, str]]:
     assert login.status_code == 200 and login.json()["mfa_required"]
     enroll_and_verify_totp(client)
 
+    if credential is Credential.TOKEN:
+        created = client.post(
+            "/api/v1/auth/tokens",
+            json={"name": "isolation", "scopes": ["projects:read", "workflows:run"]},
+        )
+        assert created.status_code == 201, created.text
+        client = TestClient(
+            app,
+            raise_server_exceptions=False,
+            headers={"Authorization": f"Bearer {created.json()['token']}"},
+        )
+
     yield client, str(project_a), str(project_b)
     runtime.store.close()
+
+
+def _token_reaches(method: str, template: str) -> bool:
+    return (method, template) in TOKEN_ROUTE_SCOPES
+
+
+def _is_token(client: TestClient) -> bool:
+    return "authorization" in client.headers
+
+
+def _assert_refused_alike(
+    client: TestClient, method: str, mine: str, theirs: str
+) -> None:
+    """A token on an operation no scope names: one 403 for A's project and B's,
+    byte for byte, so the refusal says nothing about whether either exists."""
+
+    own = client.request(method, mine)
+    other = client.request(method, theirs)
+    assert own.status_code == other.status_code == 403
+    assert own.json()["code"] == other.json()["code"] == "token_not_accepted"
+    per_request = {"request_id", "trace_id"}
+    assert {k: v for k, v in own.json().items() if k not in per_request} == {
+        k: v for k, v in other.json().items() if k not in per_request
+    }
 
 
 def _project_get_templates() -> list[str]:
@@ -121,6 +173,10 @@ def test_owner_is_served_and_nonowner_404s_across_project_gets(
             path = path.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0")
             return path
 
+        if _is_token(client) and not _token_reaches("GET", template):
+            _assert_refused_alike(client, "GET", _fill(project_a), _fill(project_b))
+            checked += 1
+            continue
         # A does not own project_b: must be 404, never 403 (existence must not
         # leak). This is the isolation invariant, and it holds regardless of
         # whether the handler behind the gate is fully wired.
@@ -163,6 +219,16 @@ def test_create_stamps_the_authenticated_owner(
 ) -> None:
     client, project_a, _ = app_client
     new_id = str(uuid.uuid4())
+    if _is_token(client):
+        # No scope creates or edits a project: the same refusal for a new id
+        # as for A's own.
+        _assert_refused_alike(
+            client,
+            "PUT",
+            f"/api/v1/projects/{project_a}/draft",
+            f"/api/v1/projects/{new_id}/draft?create_if_absent=true",
+        )
+        return
     created = client.put(
         f"/api/v1/projects/{new_id}/draft?create_if_absent=true",
         json={"name": "A's second", "codename": "gamma"},
@@ -174,7 +240,15 @@ def test_create_stamps_the_authenticated_owner(
 
 
 def test_nonowner_cannot_delete(app_client: tuple[TestClient, str, str]) -> None:
-    client, _, project_b = app_client
+    client, project_a, project_b = app_client
+    if _is_token(client):
+        _assert_refused_alike(
+            client,
+            "DELETE",
+            f"/api/v1/projects/{project_a}",
+            f"/api/v1/projects/{project_b}",
+        )
+        return
     resp = client.delete(f"/api/v1/projects/{project_b}")
     assert resp.status_code == 404  # never 403
 
@@ -200,3 +274,23 @@ def test_run_diagnostics_take_a_failed_phase_id_and_stay_owner_scoped(
     assert own.json()["run_available"] is True
     assert client.get(f"/api/v1/runs/{phase_b.id}/diagnostics").status_code == 404
     assert client.get(f"/api/v1/runs/{uuid.uuid4()}/diagnostics").status_code == 404
+
+
+def test_a_run_on_another_owners_project_is_not_found(
+    app_client: tuple[TestClient, str, str], tmp_path: Path
+) -> None:
+    """Starting and cancelling work go through the same owner gate: B's
+    project and B's workflow run are 404 to A, whichever credential A holds."""
+    from tests._support.workflow_plane import (
+        attach_workflow_plane,
+        open_running_data_preparation,
+    )
+
+    client, _, project_b = app_client
+    plane = attach_workflow_plane(client.app, tmp_path).state.control_plane
+    phase_b = open_running_data_preparation(plane, ProjectId(uuid.UUID(project_b)))
+
+    started = client.post(f"/api/v1/projects/{project_b}/workflow-runs", json={})
+    assert started.status_code == 404, started.text
+    cancel = client.post(f"/api/v1/workflow-runs/{phase_b.workflow_run_id}/cancel")
+    assert cancel.status_code == 404, cancel.text

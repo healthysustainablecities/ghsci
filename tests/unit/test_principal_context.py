@@ -106,6 +106,8 @@ def test_the_identity_funnel_binds_the_principal() -> None:
     there rather than in each of them is what stops one route being scoped by
     nobody. Nothing reads the principal yet — the Postgres adapter does not exist
     — so this test is the only thing that would notice the call being removed.
+    (An access token's funnel binds it too:
+    ``tests/e2e/test_personal_access_tokens.py``.)
     """
     from ghsci.api.auth_dependencies import _resolve_identity
 
@@ -133,7 +135,9 @@ def test_the_identity_funnel_binds_the_principal() -> None:
         },
     )()
     request = type(
-        "Req", (), {"cookies": {"sid": "raw"}, "state": type("S", (), {})()}
+        "Req",
+        (),
+        {"cookies": {"sid": "raw"}, "headers": {}, "state": type("S", (), {})()},
     )()
 
     with acting_as(None):

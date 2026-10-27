@@ -42,3 +42,27 @@ class PasswordPolicyError(AuthError):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class InvalidAccessTokenError(AuthError):
+    """A personal access token that resolves to nothing usable (§4.10).
+
+    The caller always sees the one generic 401. ``reason`` and the ids are for
+    the audit trail only — they say which token and whose, when the public id
+    named a real row, so a guess against a known token is visible to its owner
+    and the operator without being visible to the guesser.
+    """
+
+    code = "invalid_credentials"
+
+    def __init__(
+        self,
+        reason: str,
+        *,
+        token_id: str | None = None,
+        user_id: str | None = None,
+    ) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.token_id = token_id
+        self.user_id = user_id

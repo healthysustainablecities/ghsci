@@ -580,7 +580,7 @@ section (see the mode table below).
 |---|---|---|---|
 | `mode` | `"disabled" \| "bootstrap" \| "enforced"` | `"disabled"` | Tristate, not a boolean. `disabled` = pre-auth shared behaviour; `bootstrap` = auth routes mounted, project APIs `503`, used only during the cutover window; `enforced` = owner-scoped. |
 | `allow_unauthenticated_network_access` | `bool` | `False` | Explicit opt-in for `disabled` serving other machines. Off, a request whose client address is not loopback gets `403 unauthenticated_network_access_refused`. `compose.yaml` sets it together with a loopback-only port, because inside a container every request comes from Docker's network. Ignored once auth is on. |
-| `secret_key` | `str \| None` | `None` | ≥32 bytes; required when `mode != "disabled"`. Rotating it invalidates every session. |
+| `secret_key` | `str \| None` | `None` | ≥32 bytes; required when `mode != "disabled"`. Rotating it signs nobody out of the browser, and ends every personal access token. |
 | `totp_encryption_keys` | `str \| None` | `None` | Key ring for the TOTP secret AEAD: `v1:<base64>,v2:<base64>`, first entry writes, the rest decrypt. Separate from `secret_key` so the two rotate independently. |
 | `sentinel_path` | `Path` | `/opt/ghsci/.auth-enforced` | The activation marker. **Outside `data_dir`**, so it survives a factory reset and a database restore — a restored pre-activation backup can never re-expose the deployment. |
 | `cookie_name` | `str` | `"ghsci_session"` | `__Host-`-prefixed in production. |
@@ -598,6 +598,11 @@ section (see the mode table below).
 | `login_rate_limit_source_attempts` | `int` | `50` | Per source address, per window. |
 | `login_rate_limit_window_s` | `int` | `900` | |
 | `argon2_max_concurrency` | `int` | `3` | Permits on the process-wide Argon2 semaphore; each verify costs ~46 MB. |
+| `access_token_default_ttl_days` | `int` | `90` | A personal access token's lifetime when none is asked for (`21_MULTI_USER.md` §4.10). Must not exceed the maximum. |
+| `access_token_max_ttl_days` | `int` (1–365) | `365` | The longest a token may be given. Every token expires; this can be lowered, not raised past a year. |
+| `access_token_rate_limit_per_minute` | `int` | `600` | Requests a minute for each token. |
+| `access_token_user_rate_limit_per_minute` | `int` | `1200` | Requests a minute for all of one account's tokens together, so another token buys no other budget. Browser sessions are not counted. |
+| `access_token_create_max_per_hour` | `int` | `20` | Tokens one account may create an hour, charged before the password check. |
 
 The mode and the sentinel are checked **against each other** at startup, in both
 directions:
@@ -984,7 +989,7 @@ chose. See `21_MULTI_USER.md` for the design these implement.
 |---|---|
 | `GHSCI_AUTH__MODE` | `auth.mode` (`disabled` \| `bootstrap` \| `enforced`) — **not** settable by hand alone: startup compares it against the activation sentinel in both directions |
 | `GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS` | `auth.allow_unauthenticated_network_access` — with `disabled`, serve other machines too (default: this machine only). Everyone who reaches it can then change and delete every project |
-| `GHSCI_AUTH__SECRET_KEY` | `auth.secret_key` — required when mode ≠ `disabled`; ≥32 bytes. Signs short-lived flow bindings, not the opaque sessions |
+| `GHSCI_AUTH__SECRET_KEY` | `auth.secret_key` — required when mode ≠ `disabled`; ≥32 bytes. Signs short-lived flow bindings, not the opaque sessions, and keys the stored hash of every personal access token, so rotating it ends them all |
 | `GHSCI_AUTH__TOTP_ENCRYPTION_KEYS` | `auth.totp_encryption_keys` — the AEAD key ring, `v1:<b64-32>,v2:…`; the FIRST entry encrypts, the rest only decrypt, which makes rotation a deploy rather than a migration |
 | `GHSCI_AUTH__SENTINEL_PATH` | `auth.sentinel_path` — the activation marker. Deliberately outside `data_dir`, so it survives a factory reset and a restore |
 | `GHSCI_AUTH__PUBLIC_BASE_URL` | `auth.public_base_url` — canonical browser ORIGIN, no path or query. Required for OAuth and for emailed invitations; HTTPS except on a loopback host |
@@ -1013,6 +1018,11 @@ chose. See `21_MULTI_USER.md` for the design these implement.
 | `GHSCI_AUTH__PUBLIC_AUTH_MAX_PER_IP_PER_HOUR` | `auth.public_auth_max_per_ip_per_hour` — counts REQUESTS on the unauthenticated invite and OAuth endpoints, which have no trustworthy failure signal |
 | `GHSCI_AUTH__PUBLIC_AUTH_MAX_PER_HOUR` | `auth.public_auth_max_per_hour` |
 | `GHSCI_AUTH__ARGON2_MAX_CONCURRENCY` | `auth.argon2_max_concurrency` — permits on the process-wide hashing semaphore. Each verify costs ~46 MiB, so this bounds hashing memory at ~140 MiB by default; benchmark on the production host before raising it |
+| `GHSCI_AUTH__ACCESS_TOKEN_DEFAULT_TTL_DAYS` | `auth.access_token_default_ttl_days` — a personal access token's lifetime when none is chosen |
+| `GHSCI_AUTH__ACCESS_TOKEN_MAX_TTL_DAYS` | `auth.access_token_max_ttl_days` — the ceiling, at most 365; a longer request is refused, not clamped |
+| `GHSCI_AUTH__ACCESS_TOKEN_RATE_LIMIT_PER_MINUTE` | `auth.access_token_rate_limit_per_minute` — counts REQUESTS per token |
+| `GHSCI_AUTH__ACCESS_TOKEN_USER_RATE_LIMIT_PER_MINUTE` | `auth.access_token_user_rate_limit_per_minute` — counts requests across all of one account's tokens |
+| `GHSCI_AUTH__ACCESS_TOKEN_CREATE_MAX_PER_HOUR` | `auth.access_token_create_max_per_hour` — creations per account, charged before the password check |
 | `GHSCI_AUTH__ACCESS_REQUESTS_ENABLED` | `auth.access_requests_enabled` — the public "request access" form |
 | `GHSCI_AUTH__ACCESS_REQUEST_MAX_PENDING` | `auth.access_request_max_pending` — queue capacity; over it, submissions are accepted and dropped rather than answered differently |
 | `GHSCI_AUTH__ACCESS_REQUEST_MAX_PER_IP_PER_HOUR` | `auth.access_request_max_per_ip_per_hour` |

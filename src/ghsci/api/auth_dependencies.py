@@ -14,32 +14,56 @@ Route classes (§5.1a) map onto dependencies:
 - ``admin``         → :func:`require_admin` (active + confirmed TOTP)
 - project classes   → :func:`require_session`, the mode-aware gate that
   phase 2 attaches to the protected routers.
+
+A personal access token (§4.10, ``Authorization: Bearer ghsci_pat_…``) is
+resolved by :func:`require_session` alone, and only on an operation
+``api/token_scopes.py`` grants its scopes. Every other gate here refuses one —
+after checking it, so a bad token always reads as a bad token — which is what
+keeps tokens off token management, passwords, TOTP and administration
+whatever any route's own code says. A request carrying a token and the
+session cookie is refused by every gate: neither may act under the other's
+rules. Only :func:`optional_identity` (logout, and the session login rotates)
+ignores the header, as the public routes do: it authenticates no one.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import Depends, Request
 from fastapi.security import APIKeyCookie
+from fastapi.security.utils import get_authorization_scheme_param
 
 from ghsci.api.auth_errors import (
+    AmbiguousCredentialsProblem,
     AuthRequiredProblem,
+    InsufficientScopeProblem,
     NotPermittedProblem,
     ProjectApisUnavailableProblem,
     RecentMfaRequiredProblem,
+    TokenNotAcceptedProblem,
+    translate_auth_errors,
 )
 from ghsci.api.openapi import answers
+from ghsci.api.token_scopes import required_scope
+from ghsci.auth.audit import Outcome, audit
+from ghsci.auth.errors import InvalidAccessTokenError, RateLimitedError
 from ghsci.auth.mail import InvitationDelivery, ManualInvitationDelivery
 from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
 from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
 from ghsci.auth.sessions import SessionService, utcnow
+from ghsci.auth.tokens import AccessTokenService
 from ghsci.auth.totp import TotpService
 from ghsci.principal import set_request_principal
 from ghsci.settings.deployment import AuthSettings
-from ghsci.storage.interfaces.identity import AuthSession, AuthUser
+from ghsci.storage.interfaces.identity import (
+    AuthSession,
+    AuthUser,
+    PersonalAccessToken,
+)
 from ghsci.storage.sqlite.auth_store import AuthStore
 
 # The OpenAPI security scheme (§2.6): auto_error=False so the 401 is our RFC
@@ -76,6 +100,18 @@ class AuthRuntime:
     #: limiter would never fire.
     limiter_invite_mint: RequestRateLimiter
     limiter_invite_mint_global: RequestRateLimiter
+    #: Personal access tokens (§4.10): the service, then requests counted per
+    #: token and per account (both, so a second token buys no second budget),
+    #: failed tokens per source (reserved before the lookup, backing off like
+    #: login), creations per account (charged before the password check), and
+    #: a one-a-minute budget per token and reason for auditing refusals, so a
+    #: script that ignores its 429s cannot flood the journal.
+    tokens: AccessTokenService
+    limiter_token: RequestRateLimiter
+    limiter_token_user: RequestRateLimiter
+    limiter_token_failures: LoginRateLimiter
+    limiter_token_create: RequestRateLimiter
+    limiter_token_denial_audit: RequestRateLimiter
     #: ``None`` when no provider is fully configured — the OAuth routes then
     #: answer 503 and /auth/providers reports an empty list (§4.6a).
     oauth: OAuthService | None = None
@@ -92,6 +128,21 @@ class Identity:
     user: AuthUser
     session: AuthSession
     raw_token: str
+
+
+@dataclass(frozen=True)
+class TokenIdentity:
+    """A caller resolved from a personal access token: its user, narrowed by
+    the token. Carries no session — nothing that rotates, revokes or
+    re-verifies a session can be handed one."""
+
+    user: AuthUser
+    token: PersonalAccessToken
+
+
+#: Who ``require_session`` resolved: a browser session or an access token.
+#: Code that only needs the user reads ``.user`` off either.
+Caller = Identity | TokenIdentity
 
 
 def get_auth_runtime(request: Request) -> AuthRuntime | None:
@@ -112,7 +163,177 @@ def _require_runtime(runtime: AuthRuntime | None) -> AuthRuntime:
     return runtime
 
 
+def bearer_token(request: Request) -> str | None:
+    """The credentials of an ``Authorization: Bearer`` header, else ``None``.
+
+    Only the Bearer scheme is a credential here (case-insensitive, RFC 9110):
+    a proxy's ``Basic`` header in front of a staging box is not this app's,
+    and must not turn a browser's requests into "two credentials"."""
+
+    scheme, credentials = get_authorization_scheme_param(
+        request.headers.get("authorization")
+    )
+    return credentials if scheme.lower() == "bearer" else None
+
+
+def _bind(request: Request, caller: Caller) -> None:
+    # Stash so the project loaders (api/dependencies.py) can enforce ownership
+    # without re-resolving the session on every project-scoped request.
+    request.state.identity = caller
+    # And bind the same id where code with no `Request` can reach it: a storage
+    # adapter scoping a transaction to a tenant runs far below anything that has
+    # seen HTTP (ADR 0007 P0 seam 5). Bound in the two funnels every session
+    # dependency passes through — binding it in each of them would be five
+    # chances for one route to be scoped by nobody.
+    set_request_principal(str(caller.user.id))
+
+
+def _client_source(request: Request) -> str:
+    return request.client.host if request.client is not None else "unknown"
+
+
+def _audit_token(
+    request: Request,
+    outcome: Outcome,
+    *,
+    reason: str | None = None,
+    token_id: str | None = None,
+    user_id: str | None = None,
+    operation: str | None = None,
+) -> None:
+    audit(
+        "auth.token.use",
+        outcome=outcome,
+        request=request,
+        actor_id=user_id,
+        token_id=token_id,
+        reason=reason,
+        operation=operation,
+        project_id=request.path_params.get("project_id"),
+    )
+
+
+def _audit_token_denial(
+    runtime: AuthRuntime,
+    request: Request,
+    reason: str,
+    *,
+    token: PersonalAccessToken,
+    operation: str | None = None,
+) -> None:
+    """Refusals of a valid token are audited once a minute per token and
+    reason: the first says what happened, the rest would only be volume."""
+
+    try:
+        runtime.limiter_token_denial_audit.record(f"{token.id}:{reason}", utcnow())
+    except RateLimitedError:
+        return
+    _audit_token(
+        request,
+        "denied",
+        reason=reason,
+        token_id=token.id,
+        user_id=str(token.user_id),
+        operation=operation,
+    )
+
+
+def _authenticate_token(
+    request: Request, runtime: AuthRuntime, raw: str, *, now: datetime
+) -> tuple[PersonalAccessToken, AuthUser]:
+    """Who the token is, or the generic 401 — never anything more specific.
+
+    A token arriving with the session cookie is refused before it is looked
+    at, so the answer does not depend on which of the two is valid. Failures
+    are charged to the source and audited with the token and its owner when
+    the public id named a real one, so a guess against a known token shows.
+    """
+
+    if runtime.settings.cookie_name in request.cookies:
+        raise AmbiguousCredentialsProblem()
+    source = _client_source(request)
+    with translate_auth_errors():
+        runtime.limiter_token_failures.reserve(source, now)
+        try:
+            with runtime.store.repository() as repo:
+                return runtime.tokens.resolve(repo, raw, now=now)
+        except InvalidAccessTokenError as exc:
+            runtime.limiter_token_failures.record_failure(source, now)
+            _audit_token(
+                request,
+                "failure",
+                reason=exc.reason,
+                token_id=exc.token_id,
+                user_id=exc.user_id,
+            )
+            raise
+
+
+def _refuse_bearer(request: Request, runtime: AuthRuntime) -> None:
+    """For every dependency but ``require_session``: a token is never accepted
+    here, whatever the route. Authenticated first, so a bad token is a 401 and
+    a good one is refused by name."""
+
+    raw = bearer_token(request)
+    if raw is None:
+        return
+    token, _ = _authenticate_token(request, runtime, raw, now=utcnow())
+    _audit_token_denial(runtime, request, "token_not_accepted", token=token)
+    raise TokenNotAcceptedProblem()
+
+
+def _resolve_token(request: Request, runtime: AuthRuntime, raw: str) -> TokenIdentity:
+    """``require_session``'s token path: authenticate, then the operation's
+    scope, then the per-token and per-account budgets, then the throttled
+    last-use stamp. Checked in that order, so a refusal never costs the token
+    budget it did not spend and a 429 is only ever said to the token's holder.
+    """
+
+    now = utcnow()
+    token, user = _authenticate_token(request, runtime, raw, now=now)
+    needed = required_scope(request)
+    if needed is None:
+        _audit_token_denial(runtime, request, "token_not_accepted", token=token)
+        raise TokenNotAcceptedProblem()
+    scope, operation = needed
+    if scope not in token.scopes:
+        _audit_token_denial(
+            runtime, request, "insufficient_scope", token=token, operation=operation
+        )
+        raise InsufficientScopeProblem(scope)
+    with translate_auth_errors():
+        try:
+            runtime.limiter_token.record(token.id, now)
+            runtime.limiter_token_user.record(str(user.id), now)
+        except RateLimitedError:
+            _audit_token_denial(
+                runtime, request, "rate_limited", token=token, operation=operation
+            )
+            raise
+        with runtime.store.repository() as repo:
+            first_in_interval = runtime.tokens.touch_if_stale(repo, token, now=now)
+    # Every use that changes something, and the first read of each interval —
+    # the moment `last_used_at` moves — so the trail shows a token at work
+    # without one line per tile.
+    if first_in_interval or request.method not in ("GET", "HEAD"):
+        _audit_token(
+            request,
+            "success",
+            token_id=token.id,
+            user_id=str(user.id),
+            operation=operation,
+        )
+    caller = TokenIdentity(user=user, token=token)
+    _bind(request, caller)
+    return caller
+
+
 def _resolve_identity(request: Request, runtime: AuthRuntime) -> Identity | None:
+    _refuse_bearer(request, runtime)
+    return _resolve_session(request, runtime)
+
+
+def _resolve_session(request: Request, runtime: AuthRuntime) -> Identity | None:
     raw = request.cookies.get(runtime.settings.cookie_name)
     if raw is None:
         return None
@@ -124,22 +345,15 @@ def _resolve_identity(request: Request, runtime: AuthRuntime) -> Identity | None
         session, user = pair
         runtime.sessions.touch_if_stale(repo, session, user, now=now)
     identity = Identity(user=user, session=session, raw_token=raw)
-    # Stash so the project loaders (api/dependencies.py) can enforce ownership
-    # without re-resolving the session on every project-scoped request.
-    request.state.identity = identity
-    # And bind the same id where code with no `Request` can reach it: a storage
-    # adapter scoping a transaction to a tenant runs far below anything that has
-    # seen HTTP (ADR 0007 P0 seam 5). Bound HERE because this is the one funnel
-    # every session dependency passes through — binding it in each of them would
-    # be five chances for one route to be scoped by nobody.
-    set_request_principal(str(user.id))
+    _bind(request, identity)
     return identity
 
 
-def request_identity(request: Request) -> Identity | None:
-    """The identity resolved earlier this request by ``require_session`` (or a
-    sibling session dependency), or ``None`` in ``disabled`` mode / before
-    resolution. The ownership guard reads this rather than re-resolving."""
+def request_identity(request: Request) -> Caller | None:
+    """The caller resolved earlier this request by ``require_session`` (or a
+    sibling session dependency) — a session or an access token — or ``None``
+    in ``disabled`` mode / before resolution. The ownership guard reads this
+    rather than re-resolving."""
 
     return getattr(request.state, "identity", None)
 
@@ -210,11 +424,14 @@ def optional_identity(
     runtime: AuthRuntimeDep,
     _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
 ) -> Identity | None:
-    """``optional_session`` — idempotent logout."""
+    """``optional_session`` — idempotent logout, and the old session login and
+    invite acceptance rotate. A bearer header is ignored here, as on the
+    public routes: these act on the browser session or on nothing, so a token
+    has nothing to authenticate (logging out never revokes one)."""
 
     if runtime is None:
         return None
-    return _resolve_identity(request, runtime)
+    return _resolve_session(request, runtime)
 
 
 @answers(401, 403)
@@ -313,20 +530,26 @@ def require_session(
     request: Request,
     runtime: AuthRuntimeDep,
     _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
-) -> Identity | None:
+) -> Caller | None:
     """The mode-aware project-surface gate (§4.0), attached per-router in
     phase 2:
 
-    - ``disabled`` (no runtime) → ``None``: legacy shared behaviour.
+    - ``disabled`` (no runtime) → ``None``: legacy shared behaviour. An
+      ``Authorization`` header is ignored, like the session cookie: there are
+      no accounts for a credential to name.
     - ``bootstrap`` → **503** for the whole project surface, reads and
       writes — nothing may be created unowned or edited mid-adoption.
-    - ``enforced`` → an active session or the generic 401.
+    - ``enforced`` → an active session, or an access token whose scopes
+      cover the operation (§4.10), or the generic 401.
     """
 
     if runtime is None:
         return None
     if runtime.settings.mode == "bootstrap":
         raise ProjectApisUnavailableProblem()
+    raw = bearer_token(request)
+    if raw is not None:
+        return _resolve_token(request, runtime, raw)
     identity = _resolve_identity(request, runtime)
     if identity is None or identity.session.state != "active":
         raise AuthRequiredProblem()
@@ -339,4 +562,4 @@ PendingIdentityDep = Annotated[Identity, Depends(current_identity_pending)]
 OptionalIdentityDep = Annotated[Identity | None, Depends(optional_identity)]
 AdminDep = Annotated[Identity, Depends(require_admin)]
 RecentAdminDep = Annotated[Identity, Depends(require_recent_admin)]
-SessionDep = Annotated[Identity | None, Depends(require_session)]
+SessionDep = Annotated[Caller | None, Depends(require_session)]
