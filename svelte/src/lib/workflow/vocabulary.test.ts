@@ -44,7 +44,8 @@ const ALL_REASONS: ReasonCode[] = [
 	'population_source_changed',
 	'indicator_settings_changed',
 	'upstream_output_changed',
-	'previous_run_failed'
+	'previous_run_failed',
+	'code_changed'
 ];
 
 describe('labels', () => {

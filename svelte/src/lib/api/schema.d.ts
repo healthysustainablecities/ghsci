@@ -2666,6 +2666,29 @@ export interface components {
             /** Marker Path */
             marker_path: string | null;
         };
+        /**
+         * AffectedNode
+         * @description One node a run would touch (``assets.impact``): a loader, an indicator or
+         *     the report. ``will_update``: it is asked for something else; ``will_check``:
+         *     something it reads will update, or other code built it, and its own reuse
+         *     key decides.
+         */
+        AffectedNode: {
+            /** Node */
+            node: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "loader" | "indicator" | "report";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "will_update" | "will_check";
+            /** Reason Codes */
+            reason_codes: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed" | "code_changed")[];
+        };
         /** AnalysisComponentState */
         AnalysisComponentState: {
             /**
@@ -2681,7 +2704,12 @@ export interface components {
              * Reason Codes
              * @default []
              */
-            reason_codes: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            reason_codes: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed" | "code_changed")[];
+            /**
+             * Affected
+             * @default []
+             */
+            affected: components["schemas"]["AffectedNode"][];
         };
         /** AnalysisState */
         AnalysisState: {
@@ -2700,7 +2728,7 @@ export interface components {
              * Reasons
              * @default []
              */
-            reasons: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            reasons: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed" | "code_changed")[];
             /** Active Run Id */
             active_run_id?: string | null;
             /** Last Failed Phase Run Id */
@@ -4596,7 +4624,7 @@ export interface components {
              */
             condition: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             /** Reason Codes */
-            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed" | "code_changed")[];
             /** Active Workflow Id */
             active_workflow_id?: string | null;
             /** Failed Phase Run Id */
@@ -5631,7 +5659,7 @@ export interface components {
              */
             status: "absent" | "available" | "updating" | "stale" | "failed";
             /** Reason Codes */
-            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed" | "code_changed")[];
             /** Items */
             items?: components["schemas"]["WorkspaceIndicatorDescriptor"][];
         };
@@ -5675,7 +5703,7 @@ export interface components {
             /** Generation */
             generation?: string | null;
             /** Reason Codes */
-            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed" | "code_changed")[];
             /** Items */
             items?: components["schemas"]["LayerManifestEntry"][];
         };

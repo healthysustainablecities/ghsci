@@ -205,7 +205,24 @@ def loader_settings_identities(
     Raises ``UnresolvableConfigError`` for a config no run could resolve either."""
     from ghsci.loaders._ingestion import params_for_key
 
-    args = _shape_apply_args(
+    args = _settings_only_args(project_config)
+    return {
+        role: params_for_key(cls, args.params_by_role[role], source=True)
+        for cls in args.loader_classes
+        for role in [cls.__loader_spec__.integration_role]  # type: ignore[attr-defined]
+    }
+
+
+def planned_loader_classes(project_config: ProjectConfig) -> list[type]:
+    """The loaders of the project's data preparation plan, in plan order: what
+    ``resolve_apply_args`` would run, without provisioning or staging. Raises
+    ``UnresolvableConfigError`` for a config no run could resolve either."""
+    return list(_settings_only_args(project_config).loader_classes)
+
+
+def _settings_only_args(project_config: ProjectConfig) -> ResolvedApplyArgs:
+    """``resolve_apply_args``' shaping over stand-in ids and cache paths: pure."""
+    return _shape_apply_args(
         project_config,
         _SETTINGS_ONLY_IDS,
         validate_static_apply_config(project_config),
@@ -214,11 +231,6 @@ def loader_settings_identities(
         transitland_api_key=None,
         network_builder_backend=None,
     )
-    return {
-        role: params_for_key(cls, args.params_by_role[role], source=True)
-        for cls in args.loader_classes
-        for role in [cls.__loader_spec__.integration_role]  # type: ignore[attr-defined]
-    }
 
 
 def _shape_apply_args(
@@ -788,4 +800,9 @@ def _shape_osm_chain(
     loader_classes.append(GtfsLoader)
 
 
-__all__ = ["ResolvedApplyArgs", "loader_settings_identities", "resolve_apply_args"]
+__all__ = [
+    "ResolvedApplyArgs",
+    "loader_settings_identities",
+    "planned_loader_classes",
+    "resolve_apply_args",
+]

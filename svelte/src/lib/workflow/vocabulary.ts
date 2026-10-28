@@ -239,7 +239,8 @@ export const REASONS: Record<ReasonCode, string> = {
 	population_source_changed: 'The population data was updated',
 	indicator_settings_changed: 'The indicator settings changed',
 	upstream_output_changed: 'An earlier step produced new output',
-	previous_run_failed: 'The previous run stopped before finishing'
+	previous_run_failed: 'The previous run stopped before finishing',
+	code_changed: 'The app was updated since this was built'
 };
 
 export function reasonText(code: string): string {
