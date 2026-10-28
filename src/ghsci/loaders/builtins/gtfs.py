@@ -840,6 +840,33 @@ class GtfsLoader:
             **({"feed_dates": feed_dates} if feed_dates else {}),
         }
 
+    @staticmethod
+    def key_params(params: dict[str, Any]) -> dict[str, Any]:
+        """What of ``params`` the reuse key reads (``KeyParamsHook``).
+
+        An upload is staged under a new random name on every apply; its bytes
+        are in ``source_fingerprint``, feed by feed in order, so the key takes
+        the feeds' positions, not their paths (and their own days by position).
+        A fetched feed is the copy ``_FETCH_IDENTITY`` names, which is all of its
+        spec the fetch reads: how long a download may take, whether to rebuild
+        the shared copy and why the copy is pinned read no other file."""
+        kept = dict(params)
+        paths = kept.get("feed_paths")
+        if isinstance(paths, list):
+            position = {path: str(i) for i, path in enumerate(paths)}
+            kept["feed_paths"] = len(paths)
+            if isinstance(kept.get("feed_dates"), dict):
+                kept["feed_dates"] = {
+                    position.get(path, path): days
+                    for path, days in kept["feed_dates"].items()
+                }
+        if isinstance(kept.get("fetch_feeds"), list):
+            kept["fetch_feeds"] = [
+                {k: v for k, v in entry.items() if k in _FETCH_IDENTITY}
+                for entry in kept["fetch_feeds"]
+            ]
+        return kept
+
     @classmethod
     def source_fingerprint(cls, params: dict[str, Any]) -> str:
         """SHA-256 over the bytes of every feed in ``feed_paths`` — the

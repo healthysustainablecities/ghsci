@@ -184,7 +184,13 @@ def _identities() -> dict[str, str]:
     _ingestion.loader_code_version.cache_clear()
     _input_fingerprint._shared_core_hash.cache_clear()  # noqa: SLF001
     _input_fingerprint._module_source_hash.cache_clear()  # noqa: SLF001
-    identities = {"loaders": _ingestion.loader_code_version()}
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+    from ghsci.loaders.builtins.region import RegionLoader
+
+    identities = {
+        f"loader:{cls.__name__}": _ingestion.loader_code_version(cls)
+        for cls in (RegionLoader, RasterGridLoader)
+    }
     for spec in indicator_registry.all_specs():
         identities[spec.slug] = _input_fingerprint.indicator_code_version(spec)
     assert len(identities) > 1, "no indicator is registered"
@@ -238,7 +244,25 @@ def test_a_code_edit_moves_the_identities_that_hash_it(
     after = _identities()
     # The family module is the per-module level of its own slugs only.
     assert after["population_per_sqkm"] != before["population_per_sqkm"]
-    assert after["loaders"] == before["loaders"]
+    loaders = {name for name in before if name.startswith("loader:")}
+    assert loaders and all(after[name] == before[name] for name in loaders)
     moved = {slug for slug in before if after[slug] != before[slug]}
-    assert moved and "loaders" not in moved
+    assert moved and not moved & loaders
     assert moved < set(before)
+
+
+@pytest.mark.usefixtures("clear_identity_caches")
+def test_the_rules_table_is_keyed_as_data_not_as_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``methodology.py`` is the table of every version's rules. Its rules reach
+    an indicator's key as the SHA-256 of the policy it runs under
+    (``methodology_policy``), so an edit to the table, another version's rules
+    among them, moves no code identity."""
+    before = _identities()
+    _serve_edited(
+        monkeypatch,
+        lambda data: data + b"\n_PROBE = 1\n",
+        ("ghsci/indicators/methodology.py",),
+    )
+    assert _identities() == before

@@ -30,6 +30,7 @@ from ghsci.loaders import (
     LoaderRunner,
     source_loader,
 )
+from ghsci.loaders._ingestion import loader_code_version
 from ghsci.loaders.decorator import LoaderDefinitionError
 from ghsci.loaders.registry import LoaderRegistryError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
@@ -235,7 +236,12 @@ def test_runner_persists_batch_details_on_success(
 
     row = backend.ingestion_run.get(results["run_details"].ingestion_run_id)
     assert row.status == "succeeded"
-    assert row.details_json == {"allocation_manifest": {"audit": {"passed": True}}}
+    # The batch's details, plus the code the rows were computed with, by the
+    # identity the reuse key hashed.
+    assert row.details_json == {
+        "allocation_manifest": {"audit": {"passed": True}},
+        "loader_code_version": loader_code_version(_Loader),
+    }
 
 
 def test_runner_persists_structured_failure_details(

@@ -52,6 +52,7 @@ from ghsci.indicators.methodology import (
     DEFAULT_METHODOLOGY,
     MethodologyPolicy,
     methodology_identity,
+    policy_sha256,
     resolve_methodology,
 )
 from ghsci.indicators.registry import IndicatorRegistry
@@ -200,14 +201,15 @@ class IndicatorWorker:
         result_set. A matching active result_set for ``(slug, fingerprint,
         scenario_id, network_mode)`` is reused without re-running the kernel.
 
-        ``methodology``: the project's science version. Non-default versions
-        are merged into ``params_json`` AFTER model validation (param models
-        are ``extra="forbid"``), which carries the version into the reuse key,
-        the input fingerprint, ``parameters_hash`` and the persisted
-        ``parameters_json`` in one move — a methodology change mints new
-        result sets. ``legacy_v0`` adds nothing, so pre-versioning result
-        sets, hashes and fingerprints stay byte-identical; the ABSENT key
-        means ``legacy_v0`` by definition.
+        ``methodology``: the project's science version. Its rules are merged
+        into ``params_json`` AFTER model validation (param models are
+        ``extra="forbid"``) as ``methodology_policy``, the SHA-256 of the
+        resolved policy, which carries them into the reuse key, the input
+        fingerprint, ``parameters_hash`` and the persisted ``parameters_json``
+        in one move: a change to the rules the project runs under mints new
+        result sets, and a change to another version's does not. A
+        non-default version is also named, as ``methodology``; its absence
+        means ``legacy_v0``.
 
         Every result set, ``legacy_v0``'s included, also records in its
         ``lineage_json`` the rules and the software it was computed with:
@@ -240,6 +242,10 @@ class IndicatorWorker:
             policy = resolve_methodology(methodology)
             if policy.version != DEFAULT_METHODOLOGY:
                 params_json["methodology"] = policy.version
+            # The rules themselves, not their name: a version's rules move under
+            # it (legacy_v4_16 gains one at every parity step), and
+            # ``methodology.py`` is out of the code identity because they are here.
+            params_json["methodology_policy"] = policy_sha256(policy)
             identity: dict[str, Any] = {
                 "methodology": methodology_identity(policy),
                 "software": (

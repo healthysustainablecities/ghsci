@@ -181,7 +181,7 @@ def test_prep_code_change_recomputes(
     assert first.status == "succeeded"
     assert len(applies) == 2
 
-    monkeypatch.setattr(_ingestion, "loader_code_version", lambda: "edited")
+    monkeypatch.setattr(_ingestion, "loader_code_version", lambda cls: "edited")
     second = _orchestrator(backends, tmp_path, "scratch-2").run()
     assert second.status == "succeeded"
     assert len(applies) == 4
