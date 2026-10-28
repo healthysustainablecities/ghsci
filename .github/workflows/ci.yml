@@ -23,7 +23,8 @@ name: CI
 #   runs, so a skipped job's files are always ones production already passed
 #   with, however many main runs were superseded or went red in between.
 # - PRs that touch the indicator execution path also run indicator-cert.yml
-#                      (city-scale correctness, both editions)
+#                      (city-scale correctness, embedded edition; both
+#                      editions nightly)
 # - main, then:        promote (fast-forwards `production`, which the box pulls and
 #                      deploys itself — ADR 0013), once every job the change
 #                      reaches passed

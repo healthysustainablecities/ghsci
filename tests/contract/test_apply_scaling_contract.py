@@ -33,8 +33,8 @@ from tests.contract.test_sample_point_loader_contract import (
 
 # Seeding 300,000 rows per backend took ~4 minutes of every push's contract tier
 # (243 s on Postgres alone) to guard a defect only a change to the write path can
-# reintroduce. It runs where that can happen: indicator-cert.yml, path-filtered
-# to the execution path (`make test-scaling`).
+# reintroduce. It runs nightly and by hand in indicator-cert.yml
+# (`make test-scaling`): a scaling regression is slow, not wrong.
 pytestmark = pytest.mark.scaling
 
 _POINTS_PER_CELL = 4

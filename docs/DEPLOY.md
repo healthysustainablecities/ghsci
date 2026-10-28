@@ -406,8 +406,8 @@ sudo systemctl start $SVCS
 getent passwd ghsci-ci   # the home field reads /mnt/work/ghsci-ci/home
 ```
 
-CI's Postgres legs — Tier 3's contract tests in the python job, and the
-PR-only indicator certification — exercise the adapter the server edition
+CI's Postgres legs — Tier 3's contract tests in the contract job, and the
+nightly indicator certification — exercise the adapter the server edition
 actually runs, so they need a live Postgres. Give CI its own role and database
 on the existing cluster (**not** Docker; see ADR 0010 on why a container runtime
 does not belong on this host):
