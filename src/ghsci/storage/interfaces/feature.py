@@ -184,6 +184,19 @@ class FeatureRepository(Protocol):
         forbidden — this method is the only legal write path.
         """
 
+    def apply_features(
+        self, features: Iterable[FeatureWrite]
+    ) -> tuple[list[FeatureRow], list[str]]:
+        """``bulk_insert_features``, also returning the ids of the features it
+        retired (a changed feature's previous row, and the orphans of a re-apply),
+        so the caller can retire what depends on exactly those."""
+
+    def retire_dependents_of(self, feature_ids: Sequence[str]) -> None:
+        """Retire the current observations and relationships whose feature, or
+        either endpoint, is one of ``feature_ids`` (features just retired), and
+        move the generations those retirements touch. Scoped to the ids, so its
+        cost follows the batch rather than the project's history."""
+
     def retire_current_features_of_type(self, feature_type_slug: str) -> int:
         """Retire every current feature of one type, with the current
         observations and relationships that depend on them, and move the

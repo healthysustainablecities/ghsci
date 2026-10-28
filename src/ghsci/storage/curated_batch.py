@@ -37,14 +37,16 @@ def apply_row_batch(backend: Any, batch: Any) -> dict[str, list[Any]]:
     ports. See the module docstring for why the ordering is load-bearing."""
     with backend.unit_of_work():
         feature_writes = list(batch.features)
-        features = backend.feature.bulk_insert_features(feature_writes)
+        features, retired = backend.feature.apply_features(feature_writes)
         ref_map = build_feature_reference_map(feature_writes, features)
-        # ponytail: full-database sweeps on the ROW path (the columnar apply
-        # scopes to its own retirements). Row batches are the small/legacy
-        # loaders; scope these too if a profile ever shows them hot — needs
-        # bulk_insert_features to surface which ids it retired.
-        backend.observation.retire_current_for_retired_features()
-        backend.feature_relationship.retire_current_for_retired_features()
+        # Scoped to what this batch retired, as the columnar apply is. The
+        # whole-database anti-joins this replaced read every current observation
+        # and edge of the project for each batch, however small: on Mexico City
+        # (6.5 M feature rows, 2.9 M current edges) about 16 s, against a few ms
+        # scoped (a second for a region, whose cells' containment edges it does
+        # retire). Earlier applies swept their own, and the startup reconcile
+        # audits any residue.
+        backend.feature.retire_dependents_of(retired)
         observations = backend.observation.bulk_upsert_current_observations(
             resolve_observation_writes(batch.observations, ref_map)
         )

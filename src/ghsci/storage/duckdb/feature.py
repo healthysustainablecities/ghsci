@@ -118,10 +118,15 @@ class DuckdbFeatureRepository:
     def bulk_insert_features(
         self, features: Iterable[FeatureWrite]
     ) -> list[FeatureRow]:
+        return self.apply_features(features)[0]
+
+    def apply_features(
+        self, features: Iterable[FeatureWrite]
+    ) -> tuple[list[FeatureRow], list[str]]:
         # Materialize once: the iterable may be a generator.
         writes = list(features)
         if not writes:
-            return []
+            return [], []
 
         # Caller-provided ids must be unique within a batch — DuckDB
         # rejects duplicate PKs with a ConstraintException, but the
@@ -246,6 +251,8 @@ class DuckdbFeatureRepository:
             # 3. existing identity, different content → retire + INSERT
             #    with fresh uuid4 (id reuse is unsafe per M6 fix #28)
             retire_identities: list[tuple[str, str, str]] = []
+            # Ids this batch retires, for the caller's dependents sweep.
+            retired_ids: list[str] = []
             inserts: list[tuple[str, FeatureWrite]] = []
             for write in writes:
                 key = (
@@ -272,6 +279,7 @@ class DuckdbFeatureRepository:
                     # old id see the retired row — documented M6
                     # limitation).
                     retire_identities.append(key)
+                    retired_ids.append(str(existing[3]))
                     new_id = str(new_row_id())
                 else:
                     # Branch 2: first apply with caller-provided id
@@ -343,11 +351,13 @@ class DuckdbFeatureRepository:
                         "AND source_record_ref NOT IN "
                         "(SELECT ref FROM _feat_keep_refs) "
                         "AND ingestion_run_id::VARCHAR NOT IN "
-                        "(SELECT run FROM _feat_keep_runs)",
+                        "(SELECT run FROM _feat_keep_runs) "
+                        "RETURNING id",
                         [now, ftype, src],
                     )
-                    updated = update_result.fetchone()
-                    if updated is not None and int(updated[0]) > 0:
+                    orphans = [str(row[0]) for row in update_result.fetchall()]
+                    retired_ids.extend(orphans)
+                    if orphans:
                         mutated_type_slugs.update(
                             w.type_slug
                             for w in writes
@@ -407,7 +417,7 @@ class DuckdbFeatureRepository:
             )
 
         if not new_ids:
-            return []
+            return [], retired_ids
         ph = placeholders(len(new_ids))
         dicts = fetch_all_dicts(
             self._con.execute(
@@ -417,7 +427,24 @@ class DuckdbFeatureRepository:
         )
         # Preserve insertion order.
         by_id = {str(d["id"]): d for d in dicts}
-        return [_row_from_dict(by_id[i]) for i in new_ids]
+        return [_row_from_dict(by_id[i]) for i in new_ids], retired_ids
+
+    def retire_dependents_of(self, feature_ids: Sequence[str]) -> None:
+        # The columnar apply's sweep: scoped to these ids, so its cost follows
+        # the batch, and it moves the generations of what it retires.
+        from ghsci.storage.duckdb.columnar_apply import (
+            _retire_dependents_of_retired_features,
+        )
+
+        if not feature_ids:
+            return
+        with atomic(self._con):
+            bump_generations(
+                self._con,
+                _retire_dependents_of_retired_features(
+                    self._con, list(feature_ids), datetime.now(UTC)
+                ),
+            )
 
     def get(
         self,
@@ -448,12 +475,6 @@ class DuckdbFeatureRepository:
         return resolved
 
     def retire_current_features_of_type(self, feature_type_slug: str) -> int:
-        # The columnar apply's dependents sweep, so a retired stop takes its
-        # observations and edges with it exactly as an orphaned one does.
-        from ghsci.storage.duckdb.columnar_apply import (
-            _retire_dependents_of_retired_features,
-        )
-
         now = datetime.now(UTC)
         with atomic(self._con):
             retired = [
@@ -465,15 +486,10 @@ class DuckdbFeatureRepository:
                 ).fetchall()
             ]
             if retired:
-                bump_generations(
-                    self._con,
-                    [
-                        feature_term(feature_type_slug),
-                        *_retire_dependents_of_retired_features(
-                            self._con, retired, now
-                        ),
-                    ],
-                )
+                bump_generations(self._con, [feature_term(feature_type_slug)])
+                # A retired stop takes its observations and edges with it, as
+                # an orphaned one does.
+                self.retire_dependents_of(retired)
         return len(retired)
 
     def exists_current_feature_type(self, feature_type_slug: str) -> bool:

@@ -52,7 +52,7 @@ from ghsci.loaders.filters import (
     apply_filters,
 )
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
-from ghsci.loaders.result import LoaderRunResult
+from ghsci.loaders.result import LazyApplied, LoaderRunResult
 from ghsci.loaders.types import (
     BuildFiltersHook,
     CuratedWriteBatch,
@@ -936,22 +936,39 @@ class LoaderRunner:
             # population ONLY as observations, so on every re-apply the
             # sample-point loader saw no population at all and dropped 100% of
             # origins. Attribute keys are not in the manifest, so list all
-            # observations of each produced type.
-            applied_features: list[Any] = []
-            applied_observations: list[Any] = []
-            for type_slug in manifest.produced_feature_types:
-                applied_features.extend(
-                    self._backend.feature.list_current_features(
-                        feature_type_slug=type_slug
-                    )
-                )
-                applied_observations.extend(
-                    self._backend.observation.list_current_observations(
-                        attribute_key=None, feature_type_slug=type_slug
-                    )
-                )
+            # observations of each produced type. Read only when a downstream
+            # loader asks (``LazyApplied``): the digests above already proved
+            # these rows are the ones the original run wrote.
+            produced = list(manifest.produced_feature_types)
+            features = self._backend.feature
+            observations = self._backend.observation
+            applied = LazyApplied(
+                {
+                    "features": lambda: [
+                        row
+                        for type_slug in produced
+                        for row in features.list_current_features(
+                            feature_type_slug=type_slug
+                        )
+                    ],
+                    "observations": lambda: [
+                        row
+                        for type_slug in produced
+                        for row in observations.list_current_observations(
+                            attribute_key=None, feature_type_slug=type_slug
+                        )
+                    ],
+                    # ponytail: relationships are still fabricated as empty. The
+                    # manifest records neither attribute keys nor relationship
+                    # kinds, and the relationship repository lists by kind only.
+                    # Record produced kinds in the manifest the day a downstream
+                    # loader reads upstream relationships from ``applied``.
+                    "relationships": list,
+                }
+            )
             batch_features: list[FeatureWrite] = []
-            if 0 < len(applied_features) <= self._BATCH_REHYDRATE_MAX_FEATURES:
+            # The count the digests just proved, so a 100k-row loader never lists.
+            if 0 < manifest.feature_count <= self._BATCH_REHYDRATE_MAX_FEATURES:
                 batch_features = [
                     FeatureWrite(
                         id=row.id,
@@ -965,7 +982,7 @@ class LoaderRunner:
                         attributes_json=dict(row.attributes_json),
                         valid_from=row.valid_from,
                     )
-                    for row in applied_features
+                    for row in applied["features"]
                 ]
             return LoaderRunResult(
                 loader_cls=cls,
@@ -975,16 +992,7 @@ class LoaderRunner:
                     features=batch_features,
                     details_json=dict(manifest.batch_details_json),
                 ),
-                applied={
-                    "features": applied_features,
-                    "observations": applied_observations,
-                    # ponytail: relationships are still fabricated as empty. The
-                    # manifest records neither attribute keys nor relationship
-                    # kinds, and the relationship repository lists by kind only.
-                    # Record produced kinds in the manifest the day a downstream
-                    # loader reads upstream relationships from ``applied``.
-                    "relationships": [],
-                },
+                applied=applied,
                 standardized_asset=std_asset,
                 raw_asset=raw_asset,
                 output_identity=_output_identity(
