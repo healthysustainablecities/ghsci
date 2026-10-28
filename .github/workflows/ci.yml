@@ -632,16 +632,16 @@ jobs:
       - name: Bundle profile (this change)
         run: node scripts/profile-bundle.mjs --output bundle-head.json
 
-      # The relative gate — no route's initial graph grows more than 5% Brotli
-      # without an approval (26_FRONTEND_PERFORMANCE.md) — needs the base built
-      # on the same runner and toolchain. Pull requests only: that is where
-      # growth is introduced and reviewed, and keeping the base build off the
-      # push to main keeps it off the merge-to-deploy path. HEAD^1 is the base
-      # branch tip for a pull request's merge commit. `prune` first: a run killed
-      # before the removal leaves a registration that would refuse the next add.
-      # Skipped when the PR does not touch svelte/: the base bundle is then the
-      # same bundle, growth is zero by construction, and the rebuild (~1.5 min,
-      # every backend-only PR) bought nothing. The absolute budgets still apply.
+      # The growth gate — no pull request grows a route's initial graph by more
+      # than 15 KiB Brotli without an approval (26_FRONTEND_PERFORMANCE.md) —
+      # needs the base built on the same runner and toolchain. Pull requests
+      # only: that is where growth is introduced and reviewed, and keeping the
+      # base build off the push to main keeps it off the merge-to-deploy path.
+      # HEAD^1 is the base branch tip for a pull request's merge commit. `prune`
+      # first: a run killed before the removal leaves a registration that would
+      # refuse the next add. Skipped when the PR does not touch svelte/: the base
+      # bundle is then the same bundle, growth is zero by construction, and the
+      # rebuild (~1.5 min, every backend-only PR) bought nothing.
       - name: Bundle profile (merge base)
         if: github.event_name == 'pull_request'
         run: |
@@ -656,8 +656,10 @@ jobs:
           node scripts/profile-bundle.mjs --root "$base/svelte" --output bundle-base.json
           git worktree remove --force "$base"
 
-      # Absolute budgets always; the relative check when there is a base.
-      - name: Bundle budgets (scripts/bundle-budgets.json)
+      # Every route's size, here and in the job summary; a failure only when a
+      # pull request grows a route past the limit. Without a base, as on a push
+      # to main, it fails nothing: bundle size never blocks a deploy.
+      - name: Bundle growth (scripts/bundle-budgets.json)
         run: |
           args=(--head bundle-head.json)
           if [ -f bundle-base.json ]; then args+=(--base bundle-base.json); fi

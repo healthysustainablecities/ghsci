@@ -152,6 +152,28 @@ origins (walked from the first vertex) agree, within 1e-8 m for coordinates. Tha
 comparison is the parity workspace's `harness/s1_3b_network.py`; the unit tests pin the
 semantics on small networks and a golden master on the bundled 2023 extract.
 
+### A columnar engine for the fold (in progress, not wired)
+
+The fold takes about 250 s and 12.7 GiB on Greater London in the OSMnx build above; a
+spike (`reports/benchmarks/legacy_fold_columnar_spike_20261027.md`) reproduced it bit for
+bit on NumPy arrays and one numba kernel in 17 s and 5.1 GiB. The engine is being built
+in pieces behind the OSMnx build, which stays the oracle and the fallback. So far:
+
+- `DuckDbOsmPbfNetworkReader.read_ways` returns the ways a profile selects and every
+  node they reference as flat arrays (`RawWayTables`: ids ascending, coordinates to
+  OSM's seven decimals, the two direction facts as booleans, the way kind as a code, the
+  node references in each way's order). It cuts nothing to the area: the engine does.
+  It builds the same `raw_osm` selection as `read`, so the selected ways are the same.
+- The order of the elements in the file does not matter: ways and nodes come back in id
+  order, which is the order of an Overpass response, the order the legacy build
+  followed. A file that repeats an element id among the objects the network uses (two
+  versions of one object) is refused with `osm_pbf_unsorted`, as the XML path refuses it.
+- `spatial/columnar_fold.build_arcs` turns the arrays into the arcs of OSMnx's directed
+  graph in the order OSMnx creates them, with the keys it gives them and the lengths it
+  measures (a vector call over all arcs; a scalar call does not give the same bits).
+  The tests compare it with `osmnx.graph._create_graph` on hand-built cases, on random
+  ways and on Las Palmas, down to the adjacency order and the last bit of every length.
+
 ## Extraction correctness and performance
 
 The legacy `osm_network_extract.py` path uses three streaming passes over the
