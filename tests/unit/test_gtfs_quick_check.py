@@ -136,6 +136,7 @@ def test_a_member_too_large_to_read_leaves_its_fact_empty(
 # --- The full check, on the downloaded file ----------------------------------------
 
 
+@pytest.mark.pipeline
 def test_the_full_check_counts_the_stops_the_run_will_measure() -> None:
     import hashlib
 

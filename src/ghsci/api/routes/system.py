@@ -306,9 +306,9 @@ async def clear_all_indicator_results(request: Request) -> Response:
         if plane is not None:
             now = datetime.now(UTC)
             for project in backend.project_config.list_projects():
-                plane.phase_output.invalidate_current(
+                maintenance_service.invalidate_from(
+                    plane,
                     str(project.id),
-                    "",
                     "indicator_computation",
                     now=now,
                     reason="results_deleted",

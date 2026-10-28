@@ -88,6 +88,7 @@ CASES = {
 
 @pytest.mark.parametrize("area", [REGION, SMALL], ids=["study area", "small area"])
 @pytest.mark.parametrize("case", list(CASES))
+@pytest.mark.pipeline
 def test_the_cut_feed_gives_every_stop_the_same_record(
     monkeypatch: pytest.MonkeyPatch, case: str, area: Any
 ) -> None:
@@ -98,6 +99,7 @@ def test_the_cut_feed_gives_every_stop_the_same_record(
 
 
 @pytest.mark.parametrize("case", list(CASES))
+@pytest.mark.pipeline
 def test_a_feed_with_no_stop_in_the_area_serves_none(
     monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
@@ -261,6 +263,7 @@ def _spaced_headers(src: Path, dest: Path) -> Path:
     return dest
 
 
+@pytest.mark.pipeline
 def test_header_names_with_spaces_are_read_as_gtfs_kit_reads_them(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -288,6 +291,7 @@ def test_header_names_with_spaces_are_read_as_gtfs_kit_reads_them(
         assert facts[0] == facts[1]
 
 
+@pytest.mark.pipeline
 def test_the_same_feed_twice_is_read_once(tmp_path: Path) -> None:
     """Review item 11: an upload also added from the catalogue (or two catalogue
     ids serving the same bytes) gave every stop twice, and the write refused the

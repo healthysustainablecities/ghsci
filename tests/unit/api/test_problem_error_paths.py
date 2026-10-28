@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api.db_gate import DbAdmissionError
 from ghsci.api.docs_app import build_documentation_app
+from ghsci.storage.interfaces.identity import AuthStoreUnavailableError
 
 pytestmark = pytest.mark.unit
 
@@ -44,6 +45,10 @@ def client(tmp_path: Path) -> TestClient:
     @app.get("/probe/http-exception", response_model=None)
     def _route_refusal() -> NoReturn:
         raise HTTPException(status_code=422, detail="minimum must be finite")
+
+    @app.get("/probe/auth-store", response_model=None)
+    def _store_down() -> NoReturn:
+        raise AuthStoreUnavailableError("identity store is closed")
 
     return TestClient(app)
 
@@ -65,6 +70,14 @@ def test_a_full_db_gate_answers_a_503_problem(client: TestClient) -> None:
     body = _problem(response, 503, "db_unavailable")
     assert body["context"] == {"reason": "gate_full"}
     assert response.headers["retry-after"] == "1"
+
+
+def test_an_identity_store_outage_answers_503_on_any_route(client: TestClient) -> None:
+    """Not only on the routes that translate it: an admin route reading the
+    store without a translator used to answer the 500 catch-all (§4.2)."""
+    response = client.get("/probe/auth-store")
+    _problem(response, 503, "auth_unavailable")
+    assert response.headers["retry-after"] == "10"
 
 
 def test_a_route_http_exception_answers_a_problem(client: TestClient) -> None:

@@ -20,6 +20,13 @@ import httpx
 
 from ghsci.storage.interfaces.workflow import TERMINAL_WORKFLOW_STATUSES
 
+# How long a test waits for a workflow before calling it wedged. It is a bound,
+# not a timing check: a stubbed workflow takes seconds alone, but on the shared CI
+# host (ADR 0010: four runners of eight pytest workers on 16 cores, below
+# production's CPU weight) the same workflows have run past 15 s. A green run
+# never waits this long.
+WORKFLOW_WAIT_S = 60.0
+
 
 def seed_draft(client: httpx.Client, project_id: str, config: dict[str, Any]) -> None:
     """Persist ``config`` as the project's draft.
@@ -47,7 +54,7 @@ def wait_for_workflow(
     client: httpx.Client,
     workflow_run_id: str,
     *,
-    timeout_s: float = 15.0,
+    timeout_s: float = WORKFLOW_WAIT_S,
     poll_interval_s: float = 0.02,
     on_state: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
