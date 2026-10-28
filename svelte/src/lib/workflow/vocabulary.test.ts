@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	PHASES,
 	REASONS,
+	affectedLine,
 	isDownloadStep,
 	loaderStepName,
 	freshnessLabel,
@@ -220,5 +221,43 @@ describe('projectStatus', () => {
 		expect(projectStatus('failed')).toEqual({ condition: 'error', label: 'Stopped' });
 		expect(projectStatus('missing')).toEqual({ condition: 'none', label: 'Not run' });
 		expect(projectStatus(null)).toEqual({ condition: 'none', label: 'Not run' });
+	});
+});
+
+describe('affectedLine', () => {
+	const node = (name: string, status: 'will_update' | 'will_check') => ({
+		node: name,
+		kind: name.split(':')[0] as 'loader' | 'indicator',
+		status,
+		reason_codes: []
+	});
+
+	// Removing a city's timetables: the stops are rebuilt and the report redrawn;
+	// the transit indicators only check, and are counted, not named.
+	it('says what a run updates, then what it checks', () => {
+		const transit = Array.from({ length: 26 }, (_, i) => node(`indicator:pt_${i}`, 'will_check'));
+		expect(
+			affectedLine([
+				node('loader:gtfs', 'will_update'),
+				...transit,
+				{ node: 'report', kind: 'report', status: 'will_update', reason_codes: [] }
+			])
+		).toBe('Updates: Transit stops, Report · Checks: 26 indicators');
+	});
+
+	it('names a step by the layer it makes, and one with no layer by its source', () => {
+		expect(
+			affectedLine([
+				node('loader:region', 'will_update'),
+				node('loader:osm', 'will_update'),
+				node('loader:raster_grid', 'will_check'),
+				node('indicator:walkability', 'will_check')
+			])
+		).toBe('Updates: Region, OpenStreetMap · Checks: Population, 1 indicator');
+		expect(affectedLine([node('loader:air_quality', 'will_check')])).toBe('Checks: Air quality');
+	});
+
+	it('is empty when nothing is named', () => {
+		expect(affectedLine([])).toBe('');
 	});
 });

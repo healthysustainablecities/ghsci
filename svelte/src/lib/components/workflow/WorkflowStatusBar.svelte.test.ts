@@ -76,6 +76,23 @@ test('a settled phase whose output was invalidated says so', async () => {
 	await expect.element(screen.getByText('Out of date')).toBeInTheDocument();
 });
 
+// Before Run, the bar says what the run would do, beside "Needs an update"; an
+// up-to-date bar says nothing of the kind, whatever it is handed.
+test('an out-of-date bar says what the next run would update', async () => {
+	const affected = 'Updates: Transit stops · Checks: 26 indicators';
+	const screen = await render(WorkflowStatusTestHarness, {
+		phases: [{ ...phases[0], freshness: 'stale' }],
+		affected
+	});
+	const bar = screen.getByTestId('workflow-status-bar');
+	await expect.element(bar.getByText('Needs an update')).toBeInTheDocument();
+	await expect.element(bar.getByText(affected)).toBeInTheDocument();
+
+	await screen.rerender({ phases: [phases[0]], affected });
+	await expect.element(bar.getByText('Results ready')).toBeInTheDocument();
+	expect(bar.getByText(affected).query()).toBeNull();
+});
+
 // Freshness is a verdict about an artefact and cannot describe a run that never
 // produced one; a stopped phase says stopped whatever its stale output claims.
 test('a stopped run outranks the freshness verdict', async () => {

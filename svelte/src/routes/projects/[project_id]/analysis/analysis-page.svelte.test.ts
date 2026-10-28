@@ -1,6 +1,7 @@
 import { render } from 'vitest-browser-svelte';
 import { TOPIC_KEYS } from '#lib/test/topics.js';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
 import { QueryClient } from '@tanstack/svelte-query';
 
 // Controllable GET/POST (hoisted so the mock factory can see it).
@@ -152,6 +153,8 @@ function wireGet(
 		/** GET /analysis/state fails. The run plan is chosen from that state, so an
 		 *  unreadable one must not be treated as any particular verdict. */
 		analysisStateError?: boolean;
+		/** `affected` on the indicators component of /analysis/state. */
+		indicatorsAffected?: Record<string, unknown>[];
 		/** The workspace's `reports`; none by default. */
 		reports?: { status: string; items: Record<string, unknown>[] };
 	} = {}
@@ -257,7 +260,7 @@ function wireGet(
 						opts.mapLayersStatus ??
 							(resultsStatus === 'current' || resultsStatus === 'running' ? 'current' : 'stale')
 					),
-					indicators: comp(resultsStatus),
+					indicators: { ...comp(resultsStatus), affected: opts.indicatorsAffected ?? [] },
 					results: { ...comp(resultsStatus), reason_codes: resultsReasonCodes },
 					overall_status: resultsStatus,
 					reasons: [],
@@ -511,6 +514,29 @@ test('invalidated results → workflow bar identifies the phase that must run ag
 	await expect.element(workflow.getByText('Out of date').first()).toBeInTheDocument();
 	await expect
 		.element(workflow.getByRole('button', { name: /update analysis/i }))
+		.toBeInTheDocument();
+});
+
+test('out-of-date results → the workflow bar says what the run would update', async () => {
+	// A desktop window: the phone's bar has no room for the line.
+	await page.viewport(1280, 800);
+	onTestFinished(() => page.viewport(414, 896));
+	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		resultsStatus: 'stale',
+		resultsReasonCodes: ['indicator_settings_changed'],
+		indicatorsAffected: [
+			{
+				node: 'indicator:population_density',
+				kind: 'indicator',
+				status: 'will_update',
+				reason_codes: ['indicator_settings_changed']
+			}
+		]
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByTestId('workflow-status-bar').getByText('Updates: 1 indicator'))
 		.toBeInTheDocument();
 });
 

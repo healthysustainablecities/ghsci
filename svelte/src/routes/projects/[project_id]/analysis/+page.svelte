@@ -174,6 +174,7 @@
 		phases={workflow.timeline}
 		running={workflow.workflowActive}
 		action={workflow.barAction}
+		affected={workflow.affected}
 		detailsOpen={workflow.inspectorOpen}
 		onDetailsToggle={workflow.toggleInspector}
 		onAction={workflow.handleBarAction}

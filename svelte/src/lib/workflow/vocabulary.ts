@@ -17,6 +17,7 @@
 // that can later stop being true).
 import type { components } from '#lib/api/schema.js';
 import { languageName } from '#lib/utils.js';
+import * as m from '#lib/paraglide/messages.js';
 
 export type Condition = 'none' | 'ok' | 'busy' | 'attention' | 'error';
 
@@ -245,4 +246,46 @@ export const REASONS: Record<ReasonCode, string> = {
 
 export function reasonText(code: string): string {
 	return REASONS[code as ReasonCode] ?? code;
+}
+
+type AffectedNode = components['schemas']['AffectedNode'];
+
+/** A data-preparation step by what it makes: the map layer's own name, so this
+ *  line and the layer list agree. */
+const LOADER_NOUNS: Record<string, () => string> = {
+	region: m.map_layer_region,
+	network: m.map_layer_network,
+	open_space: m.map_layer_open_space,
+	poi: m.map_layer_poi,
+	raster_grid: m.map_layer_population,
+	gtfs: m.map_layer_pt_stop,
+	sample_points: m.map_layer_sample_point
+};
+
+/** What a run would do, in one line: what it updates, then what it only checks
+ *  (each of those keeps its result unless what it reads came out different).
+ *  Indicators are counted, not named: there can be 70. '' when nothing is named. */
+export function affectedLine(nodes: ReadonlyArray<AffectedNode>): string {
+	const names = (status: AffectedNode['status']) => {
+		const own = nodes.filter((node) => node.status === status);
+		const indicators = own.filter((node) => node.kind === 'indicator').length;
+		return [
+			...own
+				.filter((node) => node.kind === 'loader')
+				.map((node) => {
+					const role = node.node.replace(/^loader:/, '');
+					return LOADER_NOUNS[role]?.() ?? sourceName(role);
+				}),
+			...(indicators ? [m.run_affected_indicators({ count: indicators })] : []),
+			...(own.some((node) => node.kind === 'report') ? [m.run_affected_report()] : [])
+		].join(', ');
+	};
+	const updates = names('will_update');
+	const checks = names('will_check');
+	return [
+		updates && m.run_affected_updates({ items: updates }),
+		checks && m.run_affected_checks({ items: checks })
+	]
+		.filter(Boolean)
+		.join(' · ');
 }

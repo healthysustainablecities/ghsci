@@ -861,6 +861,19 @@
 	"report_settings_text_language": "Idioma del texto",
 	"report_settings_title": "Informe",
 	"request_access_privacy": "Tu dirección y tu nota solo se usan para responder a esta solicitud: consulta el {notice}.",
+	"run_affected_checks": "Comprueba: {items}",
+	"run_affected_indicators": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} indicador",
+				"countPlural=other": "{count} indicadores"
+			}
+		}
+	],
+	"run_affected_report": "Informe",
+	"run_affected_updates": "Actualiza: {items}",
 	"run_all_steps": "Todos los pasos",
 	"run_away_ready": "Mientras no estabas, el análisis terminó en {time}.",
 	"run_away_stopped": "Mientras no estabas, el análisis se detuvo.",
