@@ -329,4 +329,7 @@ export type ProjectCreateInput = {
 	countryCode: string;
 	targetYear: number | string;
 	description?: string;
+	/** The study area, when the place was picked at creation (pinned, with its
+	 *  country). Without one the project starts with only its country. */
+	region?: ProjectDraftConfig['region'];
 };

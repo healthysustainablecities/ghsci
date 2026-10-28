@@ -20,7 +20,9 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from ghsci._hashing import canonical_digest, sha256_file
+from ghsci.spatial._publish import durable_link as _durable_link
 from ghsci.spatial._publish import durable_replace as _durable_replace
+from ghsci.spatial._publish import published_elsewhere
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow
 
@@ -324,32 +326,75 @@ def layer_log_extra(
 
 #: Bumped when the tile plan itself changes shape (zoom pyramid, budgets,
 #: encoding), or what a baked value means, in a way that must invalidate
-#: existing baked archives even though their input result sets are unchanged.
+#: existing archives even though their inputs are unchanged.
 #: 2: baked values stop at the reporting scope.
 #: 3: overview blocks smaller than a pixel stay in the archive.
 _BAKE_PLAN_VERSION = 3
 
 
-def _bake_inputs(
+def layer_inputs(
+    project_backend: Any, type_slug: str, include_observation: str | None
+) -> dict[str, Any]:
+    """The identity of one layer's exported rows: its features' input
+    generation and, when it carries one, its observation's. Each moves on every
+    write to those rows and on nothing else, so two data generations with equal
+    inputs export the same layer. Shared by the archives and the snapshot's
+    layer files."""
+    return {
+        "features": project_backend.feature.digest_current_features(
+            feature_type_slug=type_slug
+        ),
+        "observation": (
+            [
+                include_observation,
+                project_backend.observation.digest_current_observations(
+                    attribute_key=include_observation, feature_type_slug=type_slug
+                ),
+            ]
+            if include_observation is not None
+            else None
+        ),
+    }
+
+
+def _archive_inputs(
     project_backend: Any, spec: TileBuildSpec, baked: tuple[str, ...]
 ) -> dict[str, Any]:
-    """Everything a baked archive's contents depend on, as a comparable dict.
+    """Everything an archive's contents depend on, as a comparable dict. Its
+    digest is the archive's revision, so its name.
 
+    ``features`` and ``observation`` are the layer's rows (``layer_inputs``):
+    a new data generation whose layer did not change names the archive another
+    generation already built, and takes it (``published_elsewhere``).
     ``result_sets`` is the exact serving identity ``/values`` reads (current
     succeeded baseline sets per slug), so key equality proves an existing
     archive still agrees with ``/values`` — the guarantee the unconditional
     rebuild used to buy with a ~50 s tippecanoe pass per indicator-only rerun.
+    Baked values stop at the reporting scope, hence ``scope``: the analysis
+    region and the containment edges that put features inside it.
     """
-    return {
+    feature = project_backend.feature
+    inputs: dict[str, Any] = {
         "plan_version": _BAKE_PLAN_VERSION,
         "pyramid_native_z": PYRAMID_NATIVE_Z,
         "pyramid_divisor": PYRAMID_DIVISOR,
         "minzoom": spec.minzoom,
         "maxzoom": spec.maxzoom,
         "max_tile_bytes": spec.max_tile_bytes,
+        "feature_policy": spec.feature_policy,
+        **layer_inputs(project_backend, spec.type_slug, spec.include_observation),
         "baked_slugs": sorted(baked),
-        "result_sets": project_backend.feature.baked_result_set_ids(baked),
+        "result_sets": feature.baked_result_set_ids(baked),
     }
+    if baked:
+        inputs["scope"] = [
+            feature.digest_current_features(feature_type_slug="region"),
+            project_backend.feature_relationship.digest_current_relationship_lineage(
+                relationship_kind="spatial_containment",
+                child_type_slug=spec.type_slug,
+            ),
+        ]
+    return inputs
 
 
 REVISION_RE = re.compile(r"[0-9a-f]{12}")
@@ -359,12 +404,12 @@ REVISION_RE = re.compile(r"[0-9a-f]{12}")
 def archive_name(type_slug: str, revision: str | None) -> str:
     """The published file name of one layer's archive.
 
-    A geometry archive is ``<slug>.pmtiles`` and never changes within a
-    generation. A BAKED archive is derived data, so it is
-    ``<slug>.<revision>.pmtiles`` and, once published, is never rewritten: new
-    results are a new file. That is what keeps true the one-year ``immutable``
-    URL that names it (``?r=<revision>``) — the URL's bytes cannot change while
-    the file exists.
+    An archive is ``<slug>.<revision>.pmtiles``, the revision a digest of what
+    it was built from (``_archive_inputs``), and, once published, is never
+    rewritten: new inputs are a new file. That is what keeps true the one-year
+    ``immutable`` URL that names it (``?r=<revision>``) — the URL's bytes cannot
+    change while the file exists. A plain ``<slug>.pmtiles`` (``revision`` None)
+    is what generations built before revisions hold; it is still served.
     """
     if revision is None:
         return f"{type_slug}.pmtiles"
@@ -457,24 +502,11 @@ def _prune_old_generations(
     generations on one dev checkout is what that bought. Returns
     ``(dirs_pruned, bytes_pruned)``.
     """
-    if not tiles_root.is_dir():
-        return (0, 0)
-    generations = sorted(
-        (p for p in tiles_root.iterdir() if p.is_dir()),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    keep_set = {p for p in generations[:keep]}
-    keep_set |= {p for p in generations if p.name == current}
-    pruned_dirs = 0
-    pruned_bytes = 0
-    for gen in generations:
-        if gen in keep_set:
-            continue
-        size = sum(f.stat().st_size for f in gen.rglob("*") if f.is_file())
+    doomed = _doomed_generations(tiles_root, current=current, keep=keep)
+    pruned_dirs = len(doomed)
+    pruned_bytes = _freed_bytes(doomed)
+    for gen in doomed:
         shutil.rmtree(gen, ignore_errors=True)
-        pruned_dirs += 1
-        pruned_bytes += size
     if pruned_dirs:
         _log.info(
             "pruned %d stale tile generation(s), %.1f MiB",
@@ -502,8 +534,15 @@ def prune_tile_generations(
     ``keep`` directories by mtime plus, always, ``current``."""
     if not dry_run:
         return _prune_old_generations(tiles_root, current=current, keep=keep)
+    doomed = _doomed_generations(tiles_root, current=current, keep=keep)
+    return (len(doomed), _freed_bytes(doomed))
+
+
+def _doomed_generations(tiles_root: Path, *, current: str, keep: int) -> list[Path]:
+    """The generation directories the keep rule drops: all but the newest
+    ``keep`` by mtime, never ``current``."""
     if not tiles_root.is_dir():
-        return (0, 0)
+        return []
     generations = sorted(
         (p for p in tiles_root.iterdir() if p.is_dir()),
         key=lambda p: p.stat().st_mtime,
@@ -511,11 +550,17 @@ def prune_tile_generations(
     )
     keep_set = set(generations[:keep])
     keep_set |= {p for p in generations if p.name == current}
-    doomed = [p for p in generations if p not in keep_set]
-    return (
-        len(doomed),
-        sum(f.stat().st_size for p in doomed for f in p.rglob("*") if f.is_file()),
-    )
+    return [p for p in generations if p not in keep_set]
+
+
+def _freed_bytes(doomed: list[Path]) -> int:
+    """What deleting ``doomed`` frees. An archive a kept generation linked
+    (unchanged, so not built again) frees nothing until its last link goes."""
+    links: dict[tuple[int, int], list[os.stat_result]] = {}
+    for path in (f for p in doomed for f in p.rglob("*") if f.is_file()):
+        stat = path.stat()
+        links.setdefault((stat.st_dev, stat.st_ino), []).append(stat)
+    return sum(s[0].st_size for s in links.values() if len(s) == s[0].st_nlink)
 
 
 def _sweep_stale_temps(generation_dir: Path) -> None:
@@ -764,47 +809,58 @@ def materialize_pmtiles(
             baked = bakeable_slugs(project_backend, spec)
             forced = os.environ.get("GHSCI_TILES_FORCE_REBUILD") == "1"
             # Reusing an existing archive is only sound while its contents are
-            # provably unchanged. Geometry does not change within a generation,
-            # so an unbaked archive's existence is proof enough. A BAKED archive
-            # is derived data — the same generation can be re-run with different
-            # indicator results — so its name carries a digest of exactly what
-            # /values serves (current result_set ids per baked slug, plus the
-            # plan constants). The name is the key: the file exists only if it
-            # was built from these inputs, which keeps the tiles-never-disagree-
-            # with-/values guarantee WITHOUT the unconditional tippecanoe pass
-            # (~50 s on London) every indicator-only rerun used to pay — and a
-            # published archive is never rewritten, so the immutable URL that
-            # names it stays true. Any doubt about a baked archive — a key that
-            # cannot be computed, GHSCI_TILES_FORCE_REBUILD=1 — builds it under a
-            # name that is new, never over an existing one.
+            # provably unchanged, so its name carries a digest of exactly what
+            # it is built from: the layer's rows (their input generations) and,
+            # for a BAKED archive, what /values serves (current result_set ids
+            # per baked slug), plus the plan constants. The name is the key:
+            # the file exists only if it was built from these inputs, which
+            # keeps the tiles-never-disagree-with-/values guarantee WITHOUT the
+            # unconditional tippecanoe pass (~50 s on London) every
+            # indicator-only rerun used to pay — and a published archive is
+            # never rewritten, so the immutable URL that names it stays true.
+            # The same name in another generation is the same bytes, so a data
+            # preparation that left a layer alone links its archive rather than
+            # building it again. Any doubt — a key that cannot be computed,
+            # GHSCI_TILES_FORCE_REBUILD=1 — builds under a name that is new,
+            # never over an existing one.
+            #
+            # Key computed strictly BEFORE the export. If the inputs move
+            # DURING the build, the archive is named for the pre-build state,
+            # which no longer matches the serving state — so the next
+            # materialize builds again. Naming it for a post-build key would
+            # have the opposite (unsafe) failure: an archive newer than its
+            # name, silently reused forever.
             bake_inputs: dict[str, Any] | None = None
-            revision: str | None = None
-            if baked:
-                # Key computed strictly BEFORE the export. If results are
-                # superseded DURING the build, the archive is named for the
-                # pre-build ids, which no longer match the serving state — so
-                # the next materialize builds again. Naming it for a post-build
-                # key would have the opposite (unsafe) failure: an archive newer
-                # than its name, silently reused forever.
-                try:
-                    bake_inputs = _bake_inputs(project_backend, spec, baked)
-                except Exception:  # noqa: BLE001 - key failure must not skip
-                    _log.warning(
-                        "bake-key computation failed for %s; rebuilding",
-                        spec.type_slug,
-                        exc_info=True,
-                    )
-                revision = (
-                    canonical_digest(bake_inputs)[:12]
-                    if bake_inputs is not None and not forced
-                    else uuid4().hex[:12]
+            try:
+                bake_inputs = _archive_inputs(project_backend, spec, baked)
+            except Exception:  # noqa: BLE001 - key failure must not skip
+                _log.warning(
+                    "archive-key computation failed for %s; rebuilding",
+                    spec.type_slug,
+                    exc_info=True,
                 )
+            revision = (
+                canonical_digest(bake_inputs)[:12]
+                if bake_inputs is not None and not forced
+                else uuid4().hex[:12]
+            )
             destination = generation_dir / archive_name(spec.type_slug, revision)
             rebuild = forced or not destination.is_file()
-            if not rebuild and baked:
+            if rebuild and not forced:
+                built_before = published_elsewhere(generation_dir, destination.name)
+                if built_before is not None:
+                    try:
+                        _durable_link(built_before, destination)
+                        rebuild = False
+                    except OSError:
+                        _log.warning(
+                            "could not link %s from another generation; rebuilding",
+                            destination.name,
+                            exc_info=True,
+                        )
+            if not rebuild:
                 _log.info(
-                    "baked PMTiles layer %s is current (inputs unchanged); "
-                    "skipping rebuild",
+                    "PMTiles layer %s is current (inputs unchanged); skipping rebuild",
                     spec.type_slug,
                     extra={
                         "event": "pmtiles_bake_skip",
@@ -859,17 +915,13 @@ def materialize_pmtiles(
                     # attributes these tiles do not contain — and the layer
                     # would paint blank instead of falling back.
                     "baked_indicators": list(baked),
-                    **(
-                        {"revision": revision, "bake_inputs": bake_inputs}
-                        if revision is not None
-                        else {}
-                    ),
+                    "revision": revision,
+                    "bake_inputs": bake_inputs,
                 },
             )
-            if spec.bake_indicators:
-                # Last: readers move to this archive only once it is built AND
-                # registered. With nothing to bake the plain archive is current.
-                _publish_revision(generation_dir, spec.type_slug, revision)
+            # Last: readers move to this archive only once it is built AND
+            # registered.
+            _publish_revision(generation_dir, spec.type_slug, revision)
             return asset
         except Exception:
             _log.exception(
@@ -899,6 +951,7 @@ __all__ = [
     "TileBuildSpec",
     "TippecanoeUnavailableError",
     "archive_name",
+    "layer_inputs",
     "layer_log_extra",
     "materialize_pmtiles",
     "published_archives",

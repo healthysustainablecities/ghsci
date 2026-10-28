@@ -173,63 +173,36 @@ def build_reset_manifest(
             ResetTarget(key, Path(path), kind, online, offline, frozenset(actions))
         )
 
-    add(
+    def add_dir(key: str, path: Path | str, actions: set[CleanupAction]) -> None:
+        # Every directory target is emptied online and removed offline.
+        add(key, path, "directory", "clear_contents", "remove", actions)
+
+    add_dir(
         "downloads",
         deployment.cache.dir,
-        "directory",
-        "clear_contents",
-        "remove",
         {"individual_clear", "factory_reset", "offline_reset"},
     )
-    add(
+    add_dir(
         "scratch",
         data_dir / "scratch",
-        "directory",
-        "clear_contents",
-        "remove",
         {"individual_clear", "factory_reset", "offline_reset"},
     )
-    add(
-        "staging",
-        data_dir / "staging",
-        "directory",
-        "clear_contents",
-        "remove",
-        {"factory_reset", "offline_reset"},
-    )
-    add(
+    add_dir("staging", data_dir / "staging", {"factory_reset", "offline_reset"})
+    add_dir(
         "artifacts",
         data_dir / "artifacts",
-        "directory",
-        "clear_contents",
-        "remove",
         {"project_reset", "project_delete", "factory_reset", "offline_reset"},
     )
-    add(
+    add_dir(
         "project_dbs",
         storage.project_db_dir,
-        "directory",
-        "clear_contents",
-        "remove",
         {"project_reset", "project_delete", "factory_reset", "offline_reset"},
     )
     if storage.uploads_dir is not None:
-        add(
-            "uploads",
-            storage.uploads_dir,
-            "directory",
-            "clear_contents",
-            "remove",
-            {"factory_reset", "offline_reset"},
-        )
+        add_dir("uploads", storage.uploads_dir, {"factory_reset", "offline_reset"})
     if deployment.lineage.transport == "file" and deployment.lineage.file_path:
-        add(
-            "lineage",
-            deployment.lineage.file_path,
-            "directory",
-            "clear_contents",
-            "remove",
-            {"factory_reset", "offline_reset"},
+        add_dir(
+            "lineage", deployment.lineage.file_path, {"factory_reset", "offline_reset"}
         )
     # The global DB: logically purged online (rows gone, file + schema retained),
     # physically removed offline.
@@ -325,18 +298,12 @@ def remove_user_uploads_root(deployment: DeploymentConfig, owner_id: str) -> lis
         return [f"refused: {resolved} is not inside the uploads root"]
     if resolved in _protected_anchors(deployment):
         return [f"refused: {resolved} is a protected anchor"]
-    return _strict_remove(resolved, "directory")
+    return _strict_remove(resolved)
 
 
 def _is_ancestor(a: Path, b: Path) -> bool:
     """True if ``a`` is a strict ancestor of ``b`` (``b`` lives under ``a``)."""
-    if a == b:
-        return False
-    try:
-        b.relative_to(a)
-        return True
-    except ValueError:
-        return False
+    return a != b and b.is_relative_to(a)
 
 
 def _protected_anchors(deployment: DeploymentConfig) -> set[Path]:
@@ -434,7 +401,7 @@ def _strict_clear_dir(resolved: Path) -> list[str]:
     return failures
 
 
-def _strict_remove(resolved: Path, kind: Literal["file", "directory"]) -> list[str]:
+def _strict_remove(resolved: Path) -> list[str]:
     """Physically remove a target (offline). Returns failures. Missing ⇒ done.
     Never follows symlinks."""
     failures: list[str] = []
@@ -482,7 +449,7 @@ def remove_offline_targets(
     for target, resolved in resolved_targets:
         if target.offline_action != "remove":
             continue
-        if _strict_remove(resolved, target.target_kind):
+        if _strict_remove(resolved):
             failed.append(target.key)
     return failed
 
@@ -705,7 +672,6 @@ def reclaim_project_space(
     """
     from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
     from ghsci.spatial.pmtiles import prune_tile_generations
-    from ghsci.storage.ids import ProjectId
     from ghsci.storage.project_lifecycle import ProjectLifecycle
 
     pid = ProjectId(project_id)

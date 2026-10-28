@@ -21,9 +21,9 @@ be undone the first time a phase needed its own.
 from __future__ import annotations
 
 from ghsci.launch.fingerprints import AnalysisFingerprints
-from ghsci.storage.interfaces.workflow import PhaseOutputRepository
+from ghsci.storage.interfaces.workflow import Freshness, PhaseOutputRepository
 from ghsci.workflow.registry import PhaseRegistry
-from ghsci.workflow.scope import PhaseState
+from ghsci.workflow.scope import PhaseState, derive_freshness
 
 # Which fingerprint each phase is judged against.
 _FINGERPRINT_FIELD: dict[str, str] = {
@@ -31,6 +31,13 @@ _FINGERPRINT_FIELD: dict[str, str] = {
     "indicator_computation": "indicators",
     "report_generation": "reports",
 }
+
+
+def fingerprint_for(desired: AnalysisFingerprints, phase_key: str) -> str | None:
+    """The fingerprint ``phase_key`` is judged against; ``None`` for a phase
+    that is judged against none."""
+    field = _FINGERPRINT_FIELD.get(phase_key)
+    return getattr(desired, field) if field is not None else None
 
 
 def desired_fingerprints(
@@ -44,14 +51,7 @@ def desired_fingerprints(
     phase ends up judged against one fingerprint and publishing another.
     """
 
-    return {
-        phase.key: (
-            getattr(desired, _FINGERPRINT_FIELD[phase.key])
-            if phase.key in _FINGERPRINT_FIELD
-            else None
-        )
-        for phase in registry.phases
-    }
+    return {phase.key: fingerprint_for(desired, phase.key) for phase in registry.phases}
 
 
 def phase_states(
@@ -92,4 +92,31 @@ def phase_states(
     return states
 
 
-__all__ = ["desired_fingerprints", "phase_states"]
+def current_freshness(
+    *,
+    registry: PhaseRegistry,
+    outputs: PhaseOutputRepository,
+    project_id: str,
+    scenario_key: str,
+    desired: AnalysisFingerprints,
+) -> dict[str, Freshness]:
+    """Each phase's freshness against ``desired``: the stored publications read
+    by :func:`phase_states`, judged by ``derive_freshness``."""
+    return derive_freshness(
+        registry,
+        phase_states(
+            registry=registry,
+            outputs=outputs,
+            project_id=project_id,
+            scenario_key=scenario_key,
+            desired=desired,
+        ),
+    )
+
+
+__all__ = [
+    "current_freshness",
+    "desired_fingerprints",
+    "fingerprint_for",
+    "phase_states",
+]

@@ -135,6 +135,33 @@ def test_map_svg_is_deterministic_and_merges_colours() -> None:
     assert "<text" not in one
 
 
+def test_map_svg_paths_and_cells_that_do_not_tile() -> None:
+    """Rings close with "Z" and holes follow their shell, lines stay open, and
+    coordinates snap to the 0.1 pt grid. Cells that meet off each other's
+    vertices or overlap are no coverage: they take the general union."""
+    colour = F.batlow_hex(0, 0, 1)
+    shell = shapely.box(0, 0, 300, 200).difference(shapely.box(100, 50, 200, 150))
+    off_vertex = [(shell, colour), (shapely.box(300, 0, 330.04, 20.06), colour)]
+    svg = F.map_svg(
+        off_vertex,
+        extent=(0, 0, 330, 200),
+        width_pt=330,
+        boundary=shapely.box(0, 0, 300, 200),
+    )
+    assert 'd="M0 0L0 200L300 200L300 0L0 0"' in svg
+    assert (
+        'd="M0 0L0 200L300 200L330 200L330 179.9L300 179.9L300 0Z'
+        'M100 50L200 50L200 150L100 150Z"'
+    ) in svg
+    overlapping = [shapely.box(0, 0, 120, 100), shapely.box(80, 0, 200, 100)]
+    extent = (0.0, 0.0, 200.0, 100.0)
+    assert F.map_svg(
+        [(c, colour) for c in overlapping], extent=extent, width_pt=200
+    ) == F.map_svg(
+        [(shapely.union_all(overlapping), colour)], extent=extent, width_pt=200
+    )
+
+
 RADAR = json.loads(
     (Path(__file__).parent / "fixtures/report_figures/legacy_radar.json").read_text()
 )["languages"]

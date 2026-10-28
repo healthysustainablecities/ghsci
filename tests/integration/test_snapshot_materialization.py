@@ -29,7 +29,7 @@ from ghsci.spatial.snapshots import (
     prune_old_generations,
     snapshots_root,
 )
-from ghsci.storage.ids import ConfigSnapshotId, RunId
+from ghsci.storage.ids import ConfigSnapshotId, IndicatorResultGenerationId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -39,6 +39,7 @@ from tests._support.backends import (
     open_backend,
     open_project,
 )
+from tests._support.indicator_results import seed_grid_result_set
 
 _POLY_WKB_HEX = (
     "0103000000010000000500000000000000000000000000000000000000000000000000F03F"
@@ -326,32 +327,82 @@ def test_every_file_is_zstd_and_each_layer_is_geoparquet_2(
 
 
 @pytest.mark.integration
-def test_geometry_is_skipped_while_results_always_rebuild(
+def test_an_unchanged_file_is_kept_and_a_changed_one_rewritten(
     project_backend: Any, tmp_path: Path
 ) -> None:
-    """Geometry is fixed within a generation; values are not. Re-running an
-    indicator phase must not pay to rewrite geometry, and must not leave the
-    previous run's values in place."""
+    """Re-running a pass whose inputs did not move (the report phase after the
+    indicator run's own pass) writes nothing; new results, or a new grid, are
+    written, never left as the previous run's."""
     _seed(project_backend)
     root = tmp_path / "artifacts"
     _build(project_backend, root, "geometry")
     _build(project_backend, root, "results")
     directory = snapshots_root(root) / _GENERATION
-    geometry = directory / "grid_cell.parquet"
-    before_geometry = geometry.stat().st_mtime_ns
-    before_results = json.loads((directory / MANIFEST_NAME).read_text())["files"][
-        RESULTS_NAME
-    ]["sha256"]
+    kept = ("grid_cell.parquet", RESULTS_NAME)
 
+    def written() -> dict[str, int]:
+        return {name: (directory / name).stat().st_mtime_ns for name in kept}
+
+    def manifest() -> dict[str, Any]:
+        files = json.loads((directory / MANIFEST_NAME).read_text())["files"]
+        return {name: files[name] for name in kept}
+
+    before, files = written(), manifest()
     _build(project_backend, root, "geometry")
     _build(project_backend, root, "results")
+    assert written() == before
+    assert manifest() == files
 
-    assert geometry.stat().st_mtime_ns == before_geometry
-    after = json.loads((directory / MANIFEST_NAME).read_text())["files"]
-    # Rewritten, and identical because the data did not change — which is the
-    # deterministic-ordering promise, not an accident of skipping the write.
-    assert after[RESULTS_NAME]["sha256"] == before_results
-    assert set(after) >= {"grid_cell.parquet", OBSERVATIONS_NAME, RESULTS_NAME}
+    import pyarrow.parquet as pq
+
+    result_set, _ = seed_grid_result_set(project_backend, [1.0, 2.0])
+    # mode-less, like the sets of an indicator that reads no network
+    project_backend.indicator_result.publish_generation(
+        generation_id=IndicatorResultGenerationId(uuid4()),
+        scenario_id=None,
+        network_mode=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        result_set_ids=[result_set],
+        published_at=datetime.now(UTC),
+    )
+    _build(project_backend, root, "geometry")
+    _build(project_backend, root, "results")
+    after = manifest()
+    for name in kept:
+        assert after[name]["identity"] != files[name]["identity"], name
+        assert after[name]["sha256"] != files[name]["sha256"], name
+    assert pq.ParquetFile(directory / RESULTS_NAME).metadata.num_rows == 2
+
+
+@pytest.mark.integration
+def test_a_new_generation_links_the_files_whose_inputs_are_unchanged(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """Every data preparation opens a new generation directory. What it left
+    alone is the same file, so the new generation links it (one inode, no
+    export) and its manifest records the same identity."""
+    _seed(project_backend)
+    root = tmp_path / "artifacts"
+    for generation in (_GENERATION, "22222222-2222-2222-2222-222222222222"):
+        for phase in ("geometry", "results"):
+            materialize_generation_snapshots(
+                project_backend=project_backend,
+                artifact_root=root,
+                data_generation=generation,
+                phase=phase,
+                layers=_LAYERS,
+            )
+    first, second = (
+        snapshots_root(root) / generation
+        for generation in (_GENERATION, "22222222-2222-2222-2222-222222222222")
+    )
+    manifests = [
+        json.loads((d / MANIFEST_NAME).read_text())["files"] for d in (first, second)
+    ]
+    for name in ("grid_cell.parquet", RESULTS_NAME):
+        assert (second / name).stat().st_ino == (first / name).stat().st_ino, name
+        assert manifests[1][name]["identity"] == manifests[0][name]["identity"]
+        assert manifests[1][name]["sha256"] == manifests[0][name]["sha256"]
 
 
 @pytest.mark.integration

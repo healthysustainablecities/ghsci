@@ -26,6 +26,7 @@ decorator.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
@@ -77,6 +78,20 @@ REGION_BUFFERED_SOURCE_RECORD_REF = "project_region_buffered"
 """``source_record_ref`` of the buffered acquisition region (emitted only when
 ``buffer_m > 0``). Same ``feature_type`` as the analysis region; the two
 features coexist because they differ by ``source_record_ref``."""
+
+
+def analysis_region(region_rows: Iterable[Any]) -> Any | None:
+    """The analysis region among a project's ``region`` features: the one stamped
+    ``REGION_SOURCE_RECORD_REF``, never its buffered acquisition twin. ``None``
+    for a project that predates the explicit region feature."""
+    return next(
+        (
+            row
+            for row in region_rows
+            if row.source_record_ref == REGION_SOURCE_RECORD_REF
+        ),
+        None,
+    )
 
 
 _REGION_KINDS = ("bounds", "file", "place", "wkt", "geojson")
@@ -522,6 +537,7 @@ def _file_attributes(provenance: dict[str, Any]) -> dict[str, Any]:
 
 __all__ = [
     "RegionExpectations",
+    "analysis_region",
     "RegionLoader",
     "RegionLoaderParams",
 ]

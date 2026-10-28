@@ -39,6 +39,7 @@ from fastapi.security.utils import get_authorization_scheme_param
 from ghsci.api.auth_errors import (
     AmbiguousCredentialsProblem,
     AuthRequiredProblem,
+    AuthUnavailableProblem,
     InsufficientScopeProblem,
     NotPermittedProblem,
     ProjectApisUnavailableProblem,
@@ -50,7 +51,11 @@ from ghsci.api.openapi import answers
 from ghsci.api.token_scopes import required_scope
 from ghsci.auth.audit import Outcome, audit
 from ghsci.auth.errors import InvalidAccessTokenError, RateLimitedError
-from ghsci.auth.mail import InvitationDelivery, ManualInvitationDelivery
+from ghsci.auth.mail import (
+    InvitationDelivery,
+    ManualInvitationDelivery,
+    build_invitation_delivery,
+)
 from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
 from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
@@ -58,7 +63,7 @@ from ghsci.auth.sessions import SessionService, utcnow
 from ghsci.auth.tokens import AccessTokenService
 from ghsci.auth.totp import TotpService
 from ghsci.principal import set_request_principal
-from ghsci.settings.deployment import AuthSettings
+from ghsci.settings.deployment import AuthSettings, MailSettings
 from ghsci.storage.interfaces.identity import (
     AuthSession,
     AuthUser,
@@ -123,6 +128,90 @@ class AuthRuntime:
     #: answer, so there is no absent case for a caller to forget to handle.
     invitations: InvitationDelivery = field(default_factory=ManualInvitationDelivery)
 
+    def record_sign_in_failure(self, email: str, source: str, now: datetime) -> None:
+        """A failed password or code counts against the account's budget and the
+        source's. Each route reserves both first, in the order it answers 429."""
+        self.limiter_account.record_failure(email, now)
+        self.limiter_source.record_failure(source, now)
+
+
+def build_auth_runtime(
+    auth: AuthSettings, auth_store: AuthStore, mail: MailSettings | None = None
+) -> AuthRuntime:
+    """Every service the auth surface resolves off ``app.state.auth_runtime``.
+
+    Its own function so a test can stand up the auth routers over a bare app
+    without the rest of ``create_app`` — the DuckDB tier included — and still
+    get the limiters, TTLs and delivery the real app wires.
+    """
+    if auth.totp_encryption_keys is None:
+        raise ValueError("build_auth_runtime requires totp_encryption_keys")
+    # A provider needs BOTH credentials and public_base_url to be usable:
+    # redirect_uri comes from config and must match the registered value
+    # byte-for-byte (§4.4). A half-configured provider is treated as
+    # absent rather than offered and then failing at the callback.
+    oauth = OAuthService(auth) if auth.public_base_url else None
+    if oauth is not None and not oauth.configured_providers():
+        # Construction owns an httpx pool. A canonical base URL without a
+        # complete provider is valid configuration, but discarding the
+        # unusable service must not discard its open sockets with it.
+        oauth.close()
+        oauth = None
+
+    def per_hour(max_requests: int, *, one_key: bool = False) -> RequestRateLimiter:
+        # A global budget is one counter, so a one-key map is the whole map.
+        if one_key:
+            return RequestRateLimiter(
+                max_requests=max_requests, window_s=3600, max_keys=1
+            )
+        return RequestRateLimiter(max_requests=max_requests, window_s=3600)
+
+    def sign_in_failures(max_failures: int) -> LoginRateLimiter:
+        return LoginRateLimiter(
+            max_failures=max_failures, window_s=auth.login_rate_limit_window_s
+        )
+
+    return AuthRuntime(
+        settings=auth,
+        store=auth_store,
+        sessions=SessionService(auth),
+        totp=TotpService(auth.totp_encryption_keys),
+        passwords=PasswordService(max_concurrency=auth.argon2_max_concurrency),
+        limiter_account=sign_in_failures(auth.login_rate_limit_account_attempts),
+        limiter_source=sign_in_failures(auth.login_rate_limit_source_attempts),
+        limiter_public_auth=per_hour(auth.public_auth_max_per_ip_per_hour),
+        limiter_public_auth_global=per_hour(
+            auth.public_auth_max_per_hour, one_key=True
+        ),
+        limiter_access_requests=per_hour(auth.access_request_max_per_ip_per_hour),
+        limiter_access_requests_global=per_hour(
+            auth.access_request_max_per_hour, one_key=True
+        ),
+        limiter_invite_mint=per_hour(auth.invite_mint_max_per_address_per_hour),
+        limiter_invite_mint_global=per_hour(
+            auth.invite_mint_max_per_hour, one_key=True
+        ),
+        limiter_data_export=per_hour(auth.data_export_max_per_account_per_hour),
+        limiter_data_export_global=per_hour(
+            auth.data_export_max_per_hour, one_key=True
+        ),
+        tokens=AccessTokenService(auth),
+        limiter_token=RequestRateLimiter(
+            max_requests=auth.access_token_rate_limit_per_minute, window_s=60
+        ),
+        limiter_token_user=RequestRateLimiter(
+            max_requests=auth.access_token_user_rate_limit_per_minute, window_s=60
+        ),
+        # Same thresholds as the login source bucket, a bucket of its own:
+        # a script stuck on a revoked token must not back off its whole
+        # network's sign-ins.
+        limiter_token_failures=sign_in_failures(auth.login_rate_limit_source_attempts),
+        limiter_token_create=per_hour(auth.access_token_create_max_per_hour),
+        limiter_token_denial_audit=RequestRateLimiter(max_requests=1, window_s=60),
+        oauth=oauth,
+        invitations=build_invitation_delivery(mail or MailSettings()),
+    )
+
 
 @dataclass(frozen=True)
 class Identity:
@@ -159,6 +248,14 @@ def get_auth_runtime(request: Request) -> AuthRuntime | None:
 AuthRuntimeDep = Annotated[AuthRuntime | None, Depends(get_auth_runtime)]
 
 
+def require_auth_runtime(request: Request) -> AuthRuntime:
+    """The auth runtime, or a 503 (``AuthUnavailableProblem``) without one."""
+    runtime = get_auth_runtime(request)
+    if runtime is None:
+        raise AuthUnavailableProblem()
+    return runtime
+
+
 def _require_runtime(runtime: AuthRuntime | None) -> AuthRuntime:
     if runtime is None:
         # Auth routes are only mounted when mode != disabled, so reaching an
@@ -192,7 +289,8 @@ def _bind(request: Request, caller: Caller) -> None:
     set_request_principal(str(caller.user.id))
 
 
-def _client_source(request: Request) -> str:
+def client_source(request: Request) -> str:
+    """The peer address a rate limit or an audit record keys on."""
     return request.client.host if request.client is not None else "unknown"
 
 
@@ -255,7 +353,7 @@ def _authenticate_token(
 
     if runtime.settings.cookie_name in request.cookies:
         raise AmbiguousCredentialsProblem()
-    source = _client_source(request)
+    source = client_source(request)
     with translate_auth_errors():
         runtime.limiter_token_failures.reserve(source, now)
         try:

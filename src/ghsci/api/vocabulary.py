@@ -29,7 +29,7 @@ from babel.numbers import format_decimal
 from fastapi import Depends, Query, Request
 
 from ghsci.i18n import BASE_LOCALE, fallback_chain
-from ghsci.i18n.languages import negotiate, offered
+from ghsci.i18n.languages import UiLanguage, negotiate, offered
 
 if TYPE_CHECKING:
     from ghsci.indicators.metrics import PublishedGrain, PublishedMetric
@@ -37,13 +37,24 @@ if TYPE_CHECKING:
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
 
 
+def deployment_languages(deployment: Any | None) -> list[UiLanguage]:
+    """The languages this deployment offers: the stable and beta ones, plus the
+    preview ones it lists (``i18n.preview_languages``)."""
+    return offered(deployment.i18n.preview_languages if deployment is not None else [])
+
+
+@cache
+def _cldr(locale: str) -> Locale:
+    """The CLDR data of ``locale`` (a BCP 47 tag)."""
+    return Locale.parse(locale, sep="-")
+
+
 def request_locale(request: Request, lang: str | None = None) -> str:
     """The offered language this request is served in (see the module doc).
     Never raises: error handlers call it too."""
     app = request.scope.get("app")
     deployment = getattr(app.state, "deployment", None) if app is not None else None
-    previews = deployment.i18n.preview_languages if deployment is not None else []
-    tags = [language.tag for language in offered(previews)]
+    tags = [language.tag for language in deployment_languages(deployment)]
     # Stashed by the route's session dependency, which runs before this one
     # (``auth_dependencies.request_identity``, whose module imports this one's).
     identity = getattr(request.state, "identity", None)
@@ -103,7 +114,7 @@ def translate(
 def number(locale: str, value: float) -> str:
     """``value`` as ``locale`` writes numbers (CLDR): 1,234.5 in English,
     1234,5 and 12.345,5 in Spanish."""
-    return str(format_decimal(value, locale=Locale.parse(locale, sep="-")))
+    return str(format_decimal(value, locale=_cldr(locale)))
 
 
 #: The configuration sections Settings draws as a form from the schema
@@ -301,7 +312,7 @@ def localized_countries(
     """``/catalog/enums`` countries named and sorted for ``locale``, from CLDR."""
     if locale == BASE_LOCALE:
         return countries
-    names = Locale.parse(locale, sep="-").territories
+    names = _cldr(locale).territories
     named = [{**c, "name": names.get(c["code"], c["name"])} for c in countries]
     return sorted(named, key=lambda c: _collation_key(c["name"]))
 

@@ -121,6 +121,16 @@ _PROJECT_PORT_NAMES: tuple[str, ...] = (
     "report_run",
 )
 
+# Rows the source's unique index should have refused but did not. Measured on
+# real project files: ``ux_file_asset_storage_uri`` desynced from its table (a
+# point lookup on ``storage_uri`` sees one row, a scan sees two or five), so
+# ``register_file_asset``'s select-then-insert registered one file again on a
+# later run. The fresh file's index refuses that copy, so the rewrite keeps the
+# first registration per key — and the swapped-in file is repaired.
+_KEEP_FIRST_PER_KEY: dict[tuple[str, str], str] = {
+    ("catalog", "file_asset"): "PARTITION BY storage_uri ORDER BY created_at, id",
+}
+
 
 def copy_project_tables(con: duckdb.DuckDBPyConnection, source: Path) -> None:
     """Copy every table of the project database at ``source`` into ``con``,
@@ -177,9 +187,25 @@ def copy_project_tables(con: duckdb.DuckDBPyConnection, source: Path) -> None:
     for schema, table in ordered:
         name = f"{quote_identifier(schema)}.{quote_identifier(table)}"
         if (schema, table) in fresh_tables:
-            con.execute(
-                f"INSERT INTO {name} SELECT * FROM src.{name}"  # noqa: S608 - quoted
-            )
+            window = _KEEP_FIRST_PER_KEY.get((schema, table))
+            if window is None:
+                con.execute(
+                    f"INSERT INTO {name} SELECT * FROM src.{name}"  # noqa: S608 - quoted
+                )
+                continue
+            total = con.execute(f"SELECT count(*) FROM src.{name}").fetchone()  # noqa: S608 - quoted
+            kept = con.execute(
+                f"INSERT INTO {name} SELECT * FROM src.{name} "  # noqa: S608 - quoted
+                f"QUALIFY row_number() OVER ({window}) = 1"
+            ).fetchone()
+            assert total is not None and kept is not None
+            if total[0] != kept[0]:
+                _log.warning(
+                    "compaction dropped %d duplicate row(s) of %s.%s",
+                    total[0] - kept[0],
+                    schema,
+                    table,
+                )
         else:
             # Bookkeeping tables created at runtime with
             # CREATE TABLE IF NOT EXISTS (outside the migration
@@ -727,8 +753,13 @@ class DuckdbBackend(IncidentCompletionMixin):
                 MigrationRunner(con).apply_directory(_PROJECT_MIGRATIONS)
                 copy_project_tables(con, path)
                 con.execute("CHECKPOINT")
-            finally:
+            except BaseException:
+                # A half-built copy of a city is hundreds of MB; the original
+                # is untouched, so nothing of value is lost by removing it.
                 con.close()
+                fresh.unlink(missing_ok=True)
+                raise
+            con.close()
             path.rename(backup)
             try:
                 fresh.rename(path)

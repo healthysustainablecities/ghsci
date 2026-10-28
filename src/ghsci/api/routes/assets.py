@@ -19,7 +19,6 @@ source block is subject to the allocation-manifest precedence rule below.
 
 from __future__ import annotations
 
-import logging
 from datetime import UTC, date, datetime
 from pathlib import PurePath
 from typing import Annotated, Any, Literal
@@ -28,8 +27,9 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from ghsci._time import as_utc
 from ghsci.api.dependencies import ReadableProjectBackendDep, get_db_gate
-from ghsci.api.etag import etagged_json
+from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.loaders.builtins._population_dataset_registry import (
     population_certification,
 )
@@ -44,11 +44,6 @@ from ghsci.storage.interfaces.source_catalog import (
 
 router = APIRouter(prefix="/api/v1/projects", tags=["assets"])
 
-_log = logging.getLogger(__name__)
-
-# Project-scoped and invalidated by any apply, so revalidate every time but
-# still let a 304 skip the body. Matches the region/layers routes.
-_ASSETS_CACHE_CONTROL = "private, max-age=0, must-revalidate"
 
 AssetFreshness = Literal["current", "due", "upstream_changed", "unknown"]
 
@@ -218,8 +213,7 @@ def _freshness(
     period = _PERIOD_DAYS[frequency]
     if period is None:  # irregular: no cadence to be late against
         return "unknown"
-    # DuckDB may hand back a naive timestamp; every value we store is UTC.
-    age = now - retrieved_at.replace(tzinfo=retrieved_at.tzinfo or UTC)
+    age = now - as_utc(retrieved_at)
     return "due" if age.days > period else "current"
 
 
@@ -291,16 +285,11 @@ def _ingest_block(run: IngestionRunRow) -> AssetIngest:
     return AssetIngest.model_validate(run, from_attributes=True)
 
 
-def _aware(moment: datetime) -> datetime:
-    """DuckDB hands back naive timestamps, Postgres aware ones; both mean UTC."""
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-
-
 def _recency(run: IngestionRunRow | None) -> datetime:
     """When this run last settled; a run nobody can find sorts first."""
     if run is None:
         return datetime.min.replace(tzinfo=UTC)
-    return _aware(run.completed_at or run.started_at)
+    return as_utc(run.completed_at or run.started_at)
 
 
 def _current_rows(
@@ -439,7 +428,7 @@ async def list_assets(
 
     items = await get_db_gate(request).run(_build, label="assets:list")
     payload = AssetListResponse(items=items).model_dump(mode="json")
-    return etagged_json(payload, request, cache_control=_ASSETS_CACHE_CONTROL)
+    return etagged_json(payload, request, cache_control=PRIVATE_REVALIDATE)
 
 
 __all__ = ["router"]

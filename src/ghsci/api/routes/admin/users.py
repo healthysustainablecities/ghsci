@@ -32,18 +32,21 @@ from ghsci.api.admin_usage import (
     project_counts,
     select_ids,
 )
-from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep
-from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem
+from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep, require_auth_runtime
+from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem, no_store
 from ghsci.api.db_gate import DbAdmissionError
-from ghsci.api.dependencies import exclusive_maintenance_endpoint
+from ghsci.api.dependencies import (
+    exclusive_maintenance_endpoint,
+    get_control_plane,
+    get_deployment,
+)
+from ghsci.api.downloads import file_response
 from ghsci.api.errors import ProblemError
 from ghsci.api.openapi import content
 from ghsci.api.routes.admin._shared import (
-    AccountDeletionInProgressProblem,
     LastAdminProblem,
     UserNotFoundProblem,
-    no_store,
-    runtime_for,
+    translate_user_errors,
 )
 from ghsci.auth.audit import audit
 from ghsci.auth.emails import normalize_email
@@ -52,8 +55,6 @@ from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import (
     LastActiveAdminError,
-    UnknownUserError,
-    UserDeletingError,
     UserDeletionOperation,
     UserRole,
     UserStatus,
@@ -110,7 +111,19 @@ class NotResumableProblem(ProblemError):
 # --- wire models -----------------------------------------------------
 
 
-class UserUsage(BaseModel):
+class _AlwaysSerialized(BaseModel):
+    """Base of the admin user responses. Defaulted fields here are ALWAYS
+    serialized (FastAPI renders responses in serialization mode), so the OpenAPI
+    document must mark them required — otherwise every generated client treats
+    permanently-present fields as optional and forces hand-tightening downstream.
+    Field-less, so it adds nothing to the schema."""
+
+    model_config = ConfigDict(
+        extra="forbid", json_schema_serialization_defaults_required=True
+    )
+
+
+class UserUsage(_AlwaysSerialized):
     """What one account is HOLDING. Not a quota: there is no limit anywhere in
     this model, and nothing refuses anything on the strength of it.
 
@@ -118,14 +131,6 @@ class UserUsage(BaseModel):
     to 0, so a construction path that omits one cannot claim the account owns
     nothing.
     """
-
-    # Defaulted fields here are ALWAYS serialized (FastAPI renders responses in
-    # serialization mode), so the OpenAPI document must mark them required —
-    # otherwise every generated client treats permanently-present fields as
-    # optional and forces hand-tightening downstream.
-    model_config = ConfigDict(
-        extra="forbid", json_schema_serialization_defaults_required=True
-    )
 
     #: Null when the DuckDB gate rejected the scan, or when the page was
     #: truncated and the scan was skipped.
@@ -142,15 +147,7 @@ class UserUsage(BaseModel):
     storage_measured_at: datetime | None = None
 
 
-class UserOut(BaseModel):
-    # Defaulted fields here are ALWAYS serialized (FastAPI renders responses in
-    # serialization mode), so the OpenAPI document must mark them required —
-    # otherwise every generated client treats permanently-present fields as
-    # optional and forces hand-tightening downstream.
-    model_config = ConfigDict(
-        extra="forbid", json_schema_serialization_defaults_required=True
-    )
-
+class UserOut(_AlwaysSerialized):
     id: uuid.UUID
     email: str
     display_name: str | None
@@ -173,7 +170,7 @@ class UserOut(BaseModel):
     usage: UserUsage = Field(default_factory=UserUsage)
 
 
-class UserSummary(BaseModel):
+class UserSummary(_AlwaysSerialized):
     """ALWAYS global and unfiltered, and always over every account even when
     ``items`` was truncated.
 
@@ -186,14 +183,6 @@ class UserSummary(BaseModel):
     ``total == active + disabled + deleting + deletion_failed`` holds by
     construction, so the buckets visibly close.
     """
-
-    # Defaulted fields here are ALWAYS serialized (FastAPI renders responses in
-    # serialization mode), so the OpenAPI document must mark them required —
-    # otherwise every generated client treats permanently-present fields as
-    # optional and forces hand-tightening downstream.
-    model_config = ConfigDict(
-        extra="forbid", json_schema_serialization_defaults_required=True
-    )
 
     total: int
     total_new_30d: int
@@ -410,7 +399,7 @@ def _assert_no_inflight_transfer(request: Request, user_id: str) -> None:
     about, and it is nearly always zero.
     """
 
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
     if plane is None:
         return
     active = plane.isolation.active_transfer_for_owner(user_id)
@@ -481,7 +470,7 @@ def _read_auth(request: Request) -> AuthSnapshot:
     per row: the per-user TOTP read selects `secret_ciphertext` to answer a
     boolean, and asking it per account would pull every secret into memory."""
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     with runtime.store.repository() as repo:
         return AuthSnapshot(
             users=repo.list_users(),
@@ -500,7 +489,7 @@ def _read_activity(request: Request) -> dict[str, Any] | None:
     number is unknown, and reporting 0 for every account would be a lie.
     """
 
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
     if plane is None:
         return None
     return activity_by_actor(plane.workflow.list_actor_activity())
@@ -511,7 +500,7 @@ def _read_storage(request: Request) -> dict[str, Any]:
     control-plane table with one row per measured account. The WALK that fills
     it is the expensive part, and it happens in the background sweep."""
 
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
     if plane is None:
         return {}
     rows: dict[str, Any] = plane.user_usage.list_all()
@@ -632,7 +621,7 @@ async def list_users(request: Request, response: Response, admin: AdminDep) -> U
 
 def _sweep_state(request: Request) -> Any:
     state = getattr(request.app.state, "usage_sweep", None)
-    if state is None or getattr(request.app.state, "deployment", None) is None:
+    if state is None or get_deployment(request) is None:
         raise UsageUnavailableProblem()
     return state
 
@@ -691,7 +680,7 @@ def get_usage_refresh(
 
 
 def _oauth_providers(request: Request, user_id: uuid.UUID) -> list[str]:
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     with runtime.store.repository() as repo:
         accounts = repo.list_oauth_accounts_for_user(AuthUserId(user_id))
     return sorted(account.provider for account in accounts)
@@ -848,15 +837,13 @@ async def export_users(
     )
 
     stem = f"ghsci-users-{generated_at.strftime('%Y%m%dT%H%MZ')}"
-    return Response(
-        content=buf.getvalue(),
+    return file_response(
+        buf.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="{stem}.csv"',
-            # A directly-returned Response does not pick up the injected
-            # response's headers the way a model return does.
-            "Cache-Control": NO_STORE,
-        },
+        filename=f"{stem}.csv",
+        # A directly-returned Response does not pick up the injected
+        # response's headers the way a model return does.
+        headers={"Cache-Control": NO_STORE},
     )
 
 
@@ -867,17 +854,15 @@ async def list_user_projects(
     """What this account owns — what an administrator needs before choosing
     between transferring the projects out and deleting them with the account."""
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
 
     def _load() -> list[OwnedProject]:
         with runtime.store.repository() as repo:
             repo.get_user(AuthUserId(user_id))  # -> 404 if unknown
         return _owned_projects(request, str(user_id))
 
-    try:
+    with translate_user_errors():
         projects = await run_in_threadpool(_load)
-    except UnknownUserError as exc:
-        raise UserNotFoundProblem() from exc
     no_store(response)
     return projects
 
@@ -890,10 +875,10 @@ def patch_user(
     response: Response,
     admin: RecentAdminDep,
 ) -> UserOut:
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     uid = AuthUserId(user_id)
-    try:
+    with translate_user_errors():
         with runtime.store.repository() as repo:
             with repo.transaction():
                 user = repo.get_user(uid)
@@ -913,12 +898,6 @@ def patch_user(
                         # back with it (§4.10).
                         repo.revoke_access_tokens_for_user(uid, at=now)
             confirmed = _totp_confirmed(repo, uid)
-    except UnknownUserError as exc:
-        raise UserNotFoundProblem() from exc
-    except LastActiveAdminError as exc:
-        raise LastAdminProblem() from exc
-    except UserDeletingError as exc:
-        raise AccountDeletionInProgressProblem() from exc
     audit(
         "admin.user.update",
         request=request,
@@ -953,7 +932,7 @@ async def delete_user(
     user, which would hand them a project moments before their account goes.
     """
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     uid = AuthUserId(user_id)
     if uid == admin.user.id:
         raise SelfDeletionProblem()
@@ -966,10 +945,8 @@ async def delete_user(
         with runtime.store.repository() as repo:
             return repo.get_user(uid)
 
-    try:
+    with translate_user_errors():
         target = await run_in_threadpool(_load_target)
-    except UnknownUserError as exc:
-        raise UserNotFoundProblem() from exc
     if normalize_email(body.confirm_email) != target.email_normalized:
         raise ConfirmationMismatchProblem()
     operation = await freeze_account(request, target, actor_id=admin.user.id)
@@ -991,7 +968,7 @@ def get_user_deletion(
     """Follow an account deletion. Readable AFTER the user and their projects
     are gone — the operation outlives its target by design."""
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     with runtime.store.repository() as repo:
         operation = repo.get_user_deletion(operation_id)
     if operation is None:
@@ -1011,7 +988,7 @@ def resume_user_deletion(
     retrying it forever hides it.
     """
 
-    runtime = runtime_for(request)
+    runtime = require_auth_runtime(request)
     now = utcnow()
     with runtime.store.repository() as repo:
         operation = repo.get_user_deletion(operation_id)

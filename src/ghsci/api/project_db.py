@@ -46,7 +46,9 @@ from uuid import UUID
 
 from fastapi import Request
 
+from ghsci.api.errors import PipelineRunningError
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.workflow import IN_FLIGHT_PHASE_STATUSES
 
 
 def executing_phase(request: Request, project_id: UUID) -> Any:
@@ -67,7 +69,7 @@ def executing_phase(request: Request, project_id: UUID) -> Any:
         (
             phase
             for phase in plane.workflow.list_phases(active.id)
-            if phase.status in ("ready", "running", "cancelling")
+            if phase.status in IN_FLIGHT_PHASE_STATUSES
         ),
         None,
     )
@@ -98,6 +100,13 @@ def project_db_locked(request: Request, project_id: UUID) -> bool:
     deployment = getattr(request.app.state, "deployment", None)
     on_postgres = deployment is not None and deployment.storage.backend != "duckdb"
     return not (on_postgres and phase.phase_key == "indicator_computation")
+
+
+def ensure_project_readable(request: Request, project_id: UUID) -> None:
+    """``PipelineRunningError`` (409 ``pipeline_running``) while a subprocess
+    owns the project database against reads (:func:`project_db_locked`)."""
+    if project_db_locked(request, project_id):
+        raise PipelineRunningError(str(project_id))
 
 
 def open_project_backend_or_404(request: Request, project_id: UUID) -> Any:
@@ -145,7 +154,7 @@ def assert_not_busy(request: Request, project_id: UUID | None = None) -> None:
         (
             p
             for p in plane.workflow.list_phases(workflow.id)
-            if p.status in ("ready", "running", "cancelling")
+            if p.status in IN_FLIGHT_PHASE_STATUSES
         ),
         None,
     )

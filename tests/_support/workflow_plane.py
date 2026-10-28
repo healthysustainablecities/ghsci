@@ -183,3 +183,72 @@ def seed_completed_workflow(
         )
     con.commit()
     return ids
+
+
+def publish_data_preparation(
+    plane: Any, project_id: str, *, workflow_status: str = "succeeded"
+) -> str:
+    """A data-preparation output published for ``project_id`` (current in
+    ``project_phase_state``), under a workflow left in ``workflow_status``; its
+    output id."""
+    from ghsci.storage.ids import ProjectId
+    from ghsci.storage.interfaces.workflow import (
+        PhaseOutputRow,
+        PhaseRunRow,
+        WorkflowRunRow,
+    )
+
+    plane.project_config.save_draft(
+        ProjectId(project_id), name="x", codename="x", config={}, create_if_absent=True
+    )
+    workflow = plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(uuid4()),
+            project_id=project_id,
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase="data_preparation",
+            recompute_policy="if_changed",
+            stop_after_phase=False,
+            status=workflow_status,
+            config_snapshot_id=None,
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="t",
+            code_version="t",
+            trace_context=None,
+            created_at=NOW,
+        )
+    )
+    phase = PhaseRunRow(
+        id=str(uuid4()),
+        workflow_run_id=workflow.id,
+        phase_key="data_preparation",
+        phase_version=1,
+        position=100,
+        status="succeeded",
+        created_at=NOW,
+    )
+    plane.workflow.create_phases([phase])
+    output_id = str(uuid4())
+    plane.phase_output.publish(
+        PhaseOutputRow(
+            id=output_id,
+            project_id=project_id,
+            scenario_id=None,
+            scenario_key="",
+            phase_key="data_preparation",
+            phase_version=1,
+            generation=1,
+            phase_run_id=phase.id,
+            input_fingerprint="fp",
+            created_at=NOW,
+        ),
+        invalidates=[],
+        now=NOW,
+    )
+    return output_id

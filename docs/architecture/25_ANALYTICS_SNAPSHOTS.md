@@ -46,17 +46,27 @@ grid_cell.parquet          id, name, population_total, geometry
 sample_point.parquet       id, name, geometry
 observations.parquet       feature_id, attribute_key, value_*, unit, quality_flag
 indicator_results.parquet  feature_id, indicator_slug, network_mode, result_set_id, value_numeric
-manifest.json              schema version, generation, per-file sha256/size, network pointers
+manifest.json              schema version, generation, per-file sha256/size/identity, network pointers
 ```
 
 The layout answers to four facts about the data, not to convenience.
 
 **Geometry and values are separate files** because they have different
 lifetimes. A generation's geometry is fixed once data preparation published it,
-but the same generation can be recomputed with new indicator results — the same
-reason baked PMTiles archives must always rebuild. Splitting them makes the
-geometry files genuinely safe to skip when present, so an indicator-only rerun
-rewrites only values.
+but the same generation can be recomputed with new indicator results, so an
+indicator-only rerun rewrites only values.
+
+**Each file records what it was written from**, as `identity` in its manifest
+entry: a layer file, its rows' input generations (`digest_current_features`,
+and the observation it carries) and its credits; `indicator_results.parquet`,
+the ids of the current baseline result sets (a set's rows never change once it
+succeeded, and the file names them); `scope.parquet`, the region, grid and
+containment edges. A pass does not write a file whose identity is unchanged:
+this generation's copy is kept, and another generation's is hard-linked in. So
+a data preparation that left a layer alone exports nothing for it, and the
+report phase's pass after the indicator run's own one writes nothing new.
+`observations.parquet` carries no identity (the store has none across every
+attribute) and is rewritten by each results pass.
 
 **The long tables are long, not pivoted**, because attribute keys and indicator
 slugs are open-ended. A wide file would need columns discovered at write time

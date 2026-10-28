@@ -276,7 +276,7 @@ def test_a_doubtful_build_gets_a_new_name_instead_of_rewriting_one(
         def cannot_key(*_args: Any, **_kwargs: Any) -> None:
             raise RuntimeError("result sets unreadable")
 
-        monkeypatch.setattr(pmtiles_module, "_bake_inputs", cannot_key)
+        monkeypatch.setattr(pmtiles_module, "_archive_inputs", cannot_key)
     served.publish()
 
     assert served.grid()["pmtiles_url"] != before
@@ -294,10 +294,16 @@ def test_a_revision_is_never_taken_as_a_path(served: _Served) -> None:
         assert "immutable" not in response.headers.get("cache-control", "")
 
 
-def test_an_unbaked_layer_keeps_one_plain_archive(served: _Served) -> None:
-    """Geometry never changes within a generation: no revision, no new URL."""
+def test_an_unbaked_layer_is_named_by_its_geometry_and_keeps_its_name(
+    served: _Served,
+) -> None:
+    """With nothing baked the archive is named for its rows alone, so a
+    re-publish of the same rows is the same URL."""
     served.publish()
-    plain = served.grid()
-    assert "&r=" not in plain["pmtiles_url"]
-    assert plain["baked_result_sets"] == {}
-    assert served.client.get(plain["pmtiles_url"]).status_code == 200
+    unbaked = served.grid()
+    assert "&r=" in unbaked["pmtiles_url"]
+    assert unbaked["baked_result_sets"] == {}
+    assert served.client.get(unbaked["pmtiles_url"]).status_code == 200
+
+    served.publish()
+    assert served.grid()["pmtiles_url"] == unbaked["pmtiles_url"]

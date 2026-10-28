@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.test_switch_rolls_back import _darwin_gnu
+
 pytestmark = pytest.mark.unit
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +41,7 @@ class Box:
         self.tmp = tmp
         self.bin = tmp / "bin"
         self.bin.mkdir()
+        _darwin_gnu(self.bin)
         self.calls = tmp / "calls"
         self.calls.mkdir()
         self.backup_env = tmp / "etc" / "backup.env"

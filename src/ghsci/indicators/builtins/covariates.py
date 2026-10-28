@@ -90,7 +90,7 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
-from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+from ghsci.loaders.builtins.region import analysis_region
 from ghsci.roi._geometry import geodesic_area_km2
 from ghsci.spatial.network_io import (
     load_network_tables_from_feature,
@@ -121,16 +121,6 @@ class IntersectionCountParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     intersection_count_tolerance_m: PositiveFloat | None = 12.0
-
-
-def _unbuffered_region(region_rows: list[Any]) -> Any | None:
-    """The analysis-region feature (``source_record_ref == project_region``).
-    A buffered ``project_region_buffered`` feature of the same type coexists when
-    a buffer is configured; covariates always report against the unbuffered one."""
-    return next(
-        (f for f in region_rows if f.source_record_ref == REGION_SOURCE_RECORD_REF),
-        None,
-    )
 
 
 def _region_area_rule(ctx: IndicatorContext | None) -> str:
@@ -250,7 +240,7 @@ def compute_pop_per_sqkm(
     inputs: dict[str, Any],
     params: Any,
 ) -> Iterable[IndicatorResultRow]:
-    region_feat = _unbuffered_region(inputs["region"])
+    region_feat = analysis_region(inputs["region"])
     if region_feat is None:
         return
     polygon = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
@@ -356,7 +346,7 @@ def _count_region_intersections(
     in the outside portion of a boundary cell, and a cell with a sliver inside. The cells
     are the region's containment set (``cell_overlap``), each counted as the grid
     indicator counts it (:func:`cell_intersection_counts`, ``st_contains``)."""
-    region_feat = _unbuffered_region(inputs["region"])
+    region_feat = analysis_region(inputs["region"])
     if region_feat is None:
         return None
     polygon4326 = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
@@ -675,7 +665,7 @@ def compute_urban_sample_point_count(
     inputs: dict[str, Any],
     params: Any,
 ) -> Iterable[IndicatorResultRow]:
-    region_feat = _unbuffered_region(inputs["region"])
+    region_feat = analysis_region(inputs["region"])
     if region_feat is None:
         return
     grid_count = inputs.get("grid_count") or {}
@@ -745,7 +735,7 @@ def compute_region_area_sqkm(
     inputs: dict[str, Any],
     params: Any,
 ) -> Iterable[IndicatorResultRow]:
-    region_feat = _unbuffered_region(inputs["region"])
+    region_feat = analysis_region(inputs["region"])
     if region_feat is None:
         return
     polygon = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
@@ -802,7 +792,7 @@ def compute_region_population(
     inputs: dict[str, Any],
     params: Any,
 ) -> Iterable[IndicatorResultRow]:
-    region_feat = _unbuffered_region(inputs["region"])
+    region_feat = analysis_region(inputs["region"])
     if region_feat is None:
         return
     border_cells = ctx.methodology.population_border_cells

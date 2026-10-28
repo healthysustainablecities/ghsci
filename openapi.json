@@ -2725,6 +2725,60 @@
         ]
       }
     },
+    "/api/v1/projects/cards": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "List Project Cards",
+        "description": "The caller's projects as the home page shows them, each with its status\nand when it last ran. Most recent activity first: a project's last run, or\nits creation when it is newer, so a new project or a copy is not listed\nbelow every project that ran before it.\n\n``GET /api/v1/projects`` stays the bare identity list that the top bar and\nthe resume check read on every page.",
+        "operationId": "list_project_cards",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectCard"
+                  },
+                  "type": "array",
+                  "title": "Response List Project Cards"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/draft": {
       "put": {
         "tags": [
@@ -2854,6 +2908,76 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/duplicate": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Duplicate Project",
+        "description": "A new project with this project's settings under a new name, owned by the\ncaller. Settings only: no prepared data and no runs, as running it is its own\ndecision. Timetable link keys go with the settings.\n\nA retry with the same ``project_id`` returns the copy already made; an id\nthat names any other project is refused (``project_id_taken``).",
+        "operationId": "duplicate_project",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -6132,7 +6256,7 @@
           "layers"
         ],
         "summary": "Get Layer Pmtiles",
-        "description": "Serve one immutable PMTiles archive with HTTP range support.\n\nA SUPERSEDED generation is served here deliberately, unlike on the dynamic\nroute: the archive is a frozen artifact that already IS the bytes of the\ngeneration its path names, so a retained old archive can honour its own\nimmutable URL. Retention is the file's existence \u2014 no archive, no answer.\n\n``r`` names the revision of a BAKED archive. Results recomputed under the\nsame generation publish a new revision, never new bytes under an old URL; the\nprevious revision stays for a client still holding the old manifest.",
+        "description": "Serve one immutable PMTiles archive with HTTP range support.\n\nA SUPERSEDED generation is served here deliberately, unlike on the dynamic\nroute: the archive is a frozen artifact that already IS the bytes of the\ngeneration its path names, so a retained old archive can honour its own\nimmutable URL. Retention is the file's existence \u2014 no archive, no answer.\n\n``r`` names the archive's revision, a digest of what it was built from.\nResults recomputed under the same generation publish a new revision, never\nnew bytes under an old URL; the previous revision stays for a client still\nholding the old manifest.",
         "operationId": "get_layer_pmtiles",
         "security": [
           {
@@ -8875,6 +8999,27 @@
         ],
         "title": "DraftBody",
         "description": "Permissive validation for ``PUT \u2026/draft``. The draft is a\nwork-in-progress, possibly-incomplete config (see\n``04_CONFIGURATION_MANAGEMENT.md`` \"Draft vs snapshot\"), so the\nonly hard requirement is the identity needed for the ``projects``\nrow; every other section is optional and passes through via\n``extra=\"allow\"``. Full ``ProjectConfig`` validation is deferred\nto apply."
+      },
+      "DuplicateBody": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "title": "DuplicateBody"
       },
       "ExportAccessRequest": {
         "properties": {
@@ -12132,6 +12277,118 @@
         ],
         "title": "Problem",
         "type": "object"
+      },
+      "ProjectCard": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "codename": {
+            "type": "string",
+            "title": "Codename"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "origin_template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Template Id"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "target_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Year"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "current",
+              "stale",
+              "running",
+              "failed",
+              "incomplete"
+            ],
+            "title": "Status"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "area_km2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Km2"
+          },
+          "outline_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outline Path"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "codename",
+          "name",
+          "created_at",
+          "status"
+        ],
+        "title": "ProjectCard",
+        "description": "A project as the home page's card shows it: its identity, what it is\nabout, and how it stands. Country and year come from the draft and are\nabsent while the draft has none."
       },
       "ProjectDeletionOut": {
         "properties": {

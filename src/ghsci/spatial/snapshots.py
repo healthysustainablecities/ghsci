@@ -17,10 +17,17 @@ Shape, and the reasons for it:
 
 * **Geometry and values live in separate files.** A generation's geometry is
   fixed once its data-preparation phase published it, but the same generation
-  can be re-run with different indicator results — which is exactly why baked
-  PMTiles archives must always rebuild (see ``pmtiles.build_one``). Splitting
-  them means the geometry files are genuinely safe to skip when present, and
-  a values-only rerun rewrites only values.
+  can be re-run with different indicator results. Splitting them means a
+  values-only rerun rewrites only values.
+* **Each file records what it was written from** (``identity`` in its
+  manifest entry): a layer, its rows' input generations and its credits; the
+  results, the current result sets' ids (a set's rows never change once it
+  succeeded, and the file names them). A file whose identity is unchanged is
+  not written again — in this generation it is kept, and from another it is
+  hard-linked (``_publish.durable_link``), so a data preparation that left a
+  layer alone, or a report phase following the indicator run's own pass,
+  exports nothing. ``observations.parquet`` has no identity (the store keeps
+  none across every attribute) and is rewritten each results pass.
 * **The long tables are long, not pivoted.** Attribute keys and indicator
   slugs are open-ended, so a wide file would need columns discovered at write
   time and would change shape between generations of the same project.
@@ -32,8 +39,8 @@ Shape, and the reasons for it:
   public result surface reports on, ``indicators.reporting_scope``). The layers
   carry the buffer too, because indicators compute over it; a reader that
   reports, like the report phase, needs the scope without the database. It is
-  written with the results, since that pass always rewrites, and absent for a
-  project without an explicit analysis region.
+  written with the results, and absent for a project without an explicit
+  analysis region.
 * **Each layer file credits its data.** Beside ``geo``, its file metadata holds
   what the caller passes as ``layer_metadata``: the generation's credits
   (``catalog.attribution.credits_metadata``), so a layer file passed on carries
@@ -59,13 +66,14 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from ghsci._hashing import sha256_file
-from ghsci.spatial._publish import durable_replace
+from ghsci._hashing import sha256_file, tagged_digest
+from ghsci.spatial._publish import durable_link, durable_replace
 from ghsci.spatial.geoparquet import (
     PARQUET_COMPRESSION,
     PARQUET_COMPRESSION_LEVEL,
     PARQUET_ROW_GROUP_SIZE,
 )
+from ghsci.spatial.pmtiles import layer_inputs
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow
 
@@ -172,8 +180,11 @@ def _rmtree(directory: Path) -> None:
     directory.rmdir()
 
 
-def _write(directory: Path, name: str, export: Any) -> dict[str, Any]:
-    """Export to a staged temp, publish it atomically, describe what landed."""
+def _write(
+    directory: Path, name: str, export: Any, identity: str | None = None
+) -> dict[str, Any]:
+    """Export to a staged temp, publish it atomically, describe what landed
+    (with the ``identity`` it was written from, when it has one)."""
     staged = _stage_path(directory, name)
     started = time.perf_counter()
     try:
@@ -189,6 +200,7 @@ def _write(directory: Path, name: str, export: Any) -> dict[str, Any]:
         "sha256": digest,
         "size_bytes": size,
         "seconds": round(time.perf_counter() - started, 3),
+        **({"identity": identity} if identity is not None else {}),
     }
 
 
@@ -212,6 +224,65 @@ def _scope_table(project_backend: ProjectBackend) -> Any:
         ids += members
         grains += [grain] * len(members)
     return pa.table({"feature_id": ids, "type_slug": grains})
+
+
+def _results_identity(project_backend: ProjectBackend) -> str:
+    """What ``indicator_results.parquet`` is written from: the current baseline
+    result sets of every travel mode (the file holds them all). A set's rows
+    never change once it succeeded, and the file carries its id, so the ids
+    are the file."""
+    from typing import get_args
+
+    from ghsci.domain import NetworkProfile
+
+    sets = project_backend.indicator_result
+    ids = sorted(
+        str(result_set.id)
+        # mode-less sets too: the adapters match the mode IS NOT DISTINCT FROM
+        for mode in (*get_args(NetworkProfile), None)
+        for result_set in sets.current_succeeded_sets_by_slug(
+            network_mode=mode
+        ).values()
+    )
+    return tagged_digest("snapshot_results", SNAPSHOT_SCHEMA_VERSION, ids)
+
+
+def _scope_identity(project_backend: ProjectBackend) -> str:
+    """What ``scope.parquet`` is written from: the analysis region, the grid
+    and the containment edges that put cells inside it."""
+    feature = project_backend.feature
+    return tagged_digest(
+        "snapshot_scope",
+        SNAPSHOT_SCHEMA_VERSION,
+        feature.digest_current_features(feature_type_slug="region"),
+        feature.digest_current_features(feature_type_slug="grid_cell"),
+        project_backend.feature_relationship.digest_current_relationship_lineage(
+            relationship_kind="spatial_containment", child_type_slug="grid_cell"
+        ),
+    )
+
+
+def _link_from_another_generation(
+    generation_dir: Path, name: str, identity: str
+) -> dict[str, Any] | None:
+    """Link ``name`` here from a generation whose manifest lists it for
+    ``identity``; its manifest entry, or ``None`` when no generation has it."""
+    for directory in generation_dir.parent.iterdir():
+        if directory == generation_dir:
+            continue
+        try:
+            entry = json.loads((directory / MANIFEST_NAME).read_text())["files"][name]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if not isinstance(entry, dict) or entry.get("identity") != identity:
+            continue
+        started = time.perf_counter()
+        try:
+            durable_link(directory / name, generation_dir / name)
+        except OSError:
+            continue  # pruned meanwhile, or another filesystem: write it
+        return {**entry, "seconds": round(time.perf_counter() - started, 3)}
+    return None
 
 
 def _network_reference(project_backend: ProjectBackend) -> dict[str, Any] | None:
@@ -242,10 +313,10 @@ def materialize_generation_snapshots(
     """Write one phase of a generation's snapshot; publish the manifest.
 
     ``phase="geometry"`` writes the per-layer files, each with
-    ``layer_metadata`` beside its ``geo`` key, and skips any already present
-    (a generation's geometry does not change once published).
-    ``phase="results"`` rewrites the long tables unconditionally, because the
-    same generation can be recomputed with different values.
+    ``layer_metadata`` beside its ``geo`` key. ``phase="results"`` writes the
+    long tables and the reporting scope. Either skips a file whose identity is
+    unchanged (the module docstring), linking it from another generation when
+    that is where it is.
 
     All-or-nothing: an exception anywhere aborts before the manifest is
     written, so an incomplete directory is never mistaken for a snapshot. The
@@ -265,12 +336,33 @@ def materialize_generation_snapshots(
         except ValueError:
             files = {}
 
+    def reuse(name: str, identity: str) -> bool:
+        """Whether a generation, this one first, holds ``name`` for ``identity``."""
+        entry = files.get(name)
+        if (
+            isinstance(entry, dict)
+            and entry.get("identity") == identity
+            and (generation_dir / name).is_file()
+        ):
+            return True
+        linked = _link_from_another_generation(generation_dir, name, identity)
+        if linked is not None:
+            files[name] = linked
+        return linked is not None
+
     if phase == "geometry":
         for spec in layers:
             name = f"{spec.type_slug}.parquet"
-            if (generation_dir / name).is_file():
-                continue
             if not project_backend.feature.exists_current_feature_type(spec.type_slug):
+                continue
+            identity = tagged_digest(
+                "snapshot_layer",
+                SNAPSHOT_SCHEMA_VERSION,
+                spec.type_slug,
+                layer_inputs(project_backend, spec.type_slug, spec.include_observation),
+                dict(layer_metadata or {}),
+            )
+            if reuse(name, identity):
                 continue
             files[name] = _write(
                 generation_dir,
@@ -283,6 +375,7 @@ def materialize_generation_snapshots(
                         file_metadata=layer_metadata,
                     )
                 ),
+                identity,
             )
     else:
         files[OBSERVATIONS_NAME] = _write(
@@ -294,16 +387,20 @@ def materialize_generation_snapshots(
                 )
             ),
         )
-        files[RESULTS_NAME] = _write(
-            generation_dir,
-            RESULTS_NAME,
-            lambda staged: (
-                project_backend.indicator_result.export_current_results_parquet(
-                    output_path=staged
-                )
-            ),
-        )
-        scope = _scope_table(project_backend)
+        identity = _results_identity(project_backend)
+        if not reuse(RESULTS_NAME, identity):
+            files[RESULTS_NAME] = _write(
+                generation_dir,
+                RESULTS_NAME,
+                lambda staged: (
+                    project_backend.indicator_result.export_current_results_parquet(
+                        output_path=staged
+                    )
+                ),
+                identity,
+            )
+        identity = _scope_identity(project_backend)
+        scope = None if reuse(SCOPE_NAME, identity) else _scope_table(project_backend)
         if scope is not None:
             import pyarrow.parquet as pq
 
@@ -317,6 +414,7 @@ def materialize_generation_snapshots(
                     compression_level=PARQUET_COMPRESSION_LEVEL,
                     row_group_size=PARQUET_ROW_GROUP_SIZE,
                 ),
+                identity,
             )
 
     manifest = {

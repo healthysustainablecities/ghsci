@@ -80,6 +80,9 @@ TERMINAL_PHASE_STATUSES: frozenset[str] = frozenset(
 TERMINAL_TASK_STATUSES: frozenset[str] = frozenset(
     {"succeeded", "failed", "skipped", "cancelled"}
 )
+#: A phase in one of these is in flight: it holds its workflow (nothing after it
+#: is chosen until it settles), and it is what a cancel must reach.
+IN_FLIGHT_PHASE_STATUSES: frozenset[str] = frozenset({"ready", "running", "cancelling"})
 
 # Derived, never stored: ``ProjectPhaseState`` records what was published and
 # what invalidated it, and freshness is computed from that plus the desired
@@ -315,6 +318,15 @@ class WorkflowRepository(Protocol):
         ``projects``, so deleting a project takes its run history with it. This
         is activity on live projects, not a lifetime total, and the console
         labels the column that way.
+        """
+        ...
+
+    def last_completed_at_by_project(self, scenario_key: str) -> dict[str, datetime]:
+        """When each project's most recent finished workflow ended (succeeded,
+        failed or cancelled), keyed by project id: the project list's "last run".
+
+        One ``GROUP BY`` for the whole plane. A project that never finished a
+        workflow has no entry.
         """
         ...
 
@@ -628,6 +640,7 @@ class PhaseOutputRepository(Protocol):
 
 
 __all__ = [
+    "IN_FLIGHT_PHASE_STATUSES",
     "TERMINAL_PHASE_STATUSES",
     "TERMINAL_TASK_STATUSES",
     "TERMINAL_WORKFLOW_STATUSES",

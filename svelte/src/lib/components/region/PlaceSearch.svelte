@@ -20,6 +20,7 @@
 		id = 'region-search',
 		value = $bindable(''),
 		applied = '',
+		label = m.region_search_label(),
 		onselect
 	}: {
 		/** Names the field for a `<Label for>` and for anything that sends focus
@@ -31,6 +32,9 @@
 		/** The place name already applied to the project. Text that equals it is a
 		 *  name that has been chosen, not a search. */
 		applied?: string;
+		/** The field's accessible name: the visible label beside it, so a screen
+		 *  reader says what the page says. */
+		label?: string;
 		onselect: (candidate: PlaceCandidate) => void;
 	} = $props();
 
@@ -133,7 +137,7 @@
 <!-- `shouldFilter={false}`: the candidates are already ranked by the geocoder, and
 	 bits-ui's client-side filter would score them against the typed string and hide
 	 the ones that do not contain it — typing "turin" would drop "Torino". -->
-<Command.Root label={m.region_search_label()} shouldFilter={false} class="gap-0">
+<Command.Root {label} shouldFilter={false} class="gap-0">
 	<div
 		class="border-input bg-background focus-within:border-ring has-[:focus-visible]:ring-ring/50 flex h-9 items-center gap-2 rounded-lg border px-3 transition-colors has-[:focus-visible]:ring-3"
 	>

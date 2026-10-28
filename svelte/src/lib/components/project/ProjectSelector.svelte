@@ -1,188 +1,492 @@
 <script lang="ts">
-	import { catalogEnumsQuery, projectsQuery } from '#lib/api/queries.js';
-	import ProjectCreateForm from '#lib/components/project/ProjectCreateForm.svelte';
-	import ProjectList, { type ProjectRow } from '#lib/components/project/ProjectList.svelte';
-	import TemplateCatalog from '#lib/components/project/TemplateCatalog.svelte';
-	import { buttonVariants } from '#lib/components/ui/button/index.js';
-	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
-	import { type ProjectCreateInput } from '#lib/stores/project.svelte.js';
-	import { cn } from '#lib/utils.js';
-	import { RefreshCw, X } from '@lucide/svelte';
+	import { goto, pushState, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
+	import { Plus, Search } from '@lucide/svelte';
+	import { useQueryClient } from '@tanstack/svelte-query';
+	import { toast } from 'svelte-sonner';
+	import { catalogEnumsQuery, projectCardsQuery, templatesQuery } from '#lib/api/queries.js';
+	import { duplicateProject, renameProject } from '#lib/api/projectActions.js';
+	import { problemMessage } from '#lib/api/submit.js';
+	import ChoiceGroup from '#lib/components/settings/ChoiceGroup.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Segmented } from '#lib/components/ui/segmented/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { projectPath } from '#lib/nav/paths.js';
+	import * as m from '#lib/paraglide/messages.js';
+	import { onboardingStore } from '#lib/stores/onboarding.svelte.js';
+	import type { ProjectCreateInput } from '#lib/stores/project.svelte.js';
+	import { projectStatus, type Condition } from '#lib/workflow/vocabulary.js';
+	import ExampleCard, { type ExampleTemplate } from './ExampleCard.svelte';
+	import ProjectCard, { type ProjectCardData } from './ProjectCard.svelte';
+	import ProjectCreateForm from './ProjectCreateForm.svelte';
 
-	// ONE screen: what you own, then how to make a new one, then the catalog you
-	// can copy from instead. No tabs and no mode — the tabbed version hid your
-	// projects behind "Switch project" and the
-	// template that produces them behind "New project", so "do I already have a
-	// copy of this?" was a question the layout structurally could not answer, and
-	// the answer got attempted in policy (block the second instantiation) instead
-	// of in pixels. Templates instantiate without limit, as templates do; seeing
-	// your existing copies three lines above the catalog is the whole guard.
+	// The projects page (`/`): every project as a card, newest activity first (the
+	// server orders them), with a status filter and a search; the built-in example
+	// as a row above them; and New project. With no projects at all, the create
+	// form and the example take the whole page instead.
 	//
-	// Self-contained: fetches its own list (cached/deduped via the query layer)
-	// and emits the chosen action. The parent wires these to the project store.
+	// Self-contained: it reads its own queries and runs rename and duplicate
+	// itself. Creating, copying the example and deleting are reported to the page,
+	// which owns where each one navigates and the delete's template bookkeeping.
 
-	let {
-		currentId = '',
-		deletingTemplateIds = [],
-		error = null,
-		onOpenProject,
-		onCreateProject,
-		onInstantiateTemplate,
-		onDeleteProject
-	}: {
-		currentId?: string;
-		/** Templates whose previous project is still being deleted in the
-		 *  background. Their cards stay disabled until it lands: the server refuses
-		 *  instantiation during that window, so an enabled card would only produce
-		 *  an error the user can do nothing about. */
-		deletingTemplateIds?: string[];
-		/** A failed open/create reason from the parent — shown inline so the user
-		 *  stays in the selector instead of landing on a blank project. */
-		error?: string | null;
-		onOpenProject: (id: string, identity: { name: string; codename: string }) => void;
-		onCreateProject: (input: ProjectCreateInput) => void;
-		/** Confirmed instantiation of a catalog template into a private project.
-		 *  Awaited to drive the CTA's pending state. */
-		onInstantiateTemplate: (input: {
-			templateId: string;
-			templateVersion: string;
-			templateHash: string;
-			projectName: string;
-			idempotencyKey: string;
-		}) => void | Promise<void>;
-		/** May be async — awaited before the confirm dialog closes, so the
-		 *  target's name stays available to the dialog for the whole delete. */
-		onDeleteProject: (id: string, name: string) => void | Promise<void>;
-	} = $props();
-
-	const query = projectsQuery();
-	const enumsQuery = catalogEnumsQuery();
-	const projects = $derived((query.data ?? []) as ProjectRow[]);
-	const hasUserProjects = $derived(projects.length > 0);
-	const countries = $derived(
-		((enumsQuery.data as { countries?: { code: string; name: string }[] } | undefined)?.countries ??
-			[]) as { code: string; name: string }[]
-	);
-	const status = $derived(query.isLoading ? 'loading' : query.isError ? 'error' : 'ok');
-
-	// Template id -> the project this user already has from it. The server allows
-	// exactly one per owner, so the card can open it instead of offering a second
-	// and collecting a 409. The list is newest-first and later keys win, so a
-	// database still holding duplicates resolves to the OLDEST — the same one the
-	// server's own lookup picks.
-	const owned = $derived(
-		Object.fromEntries(
-			projects
-				.filter((p) => p.origin_template_id)
-				.map((p) => [
-					p.origin_template_id as string,
-					{ project_id: p.project_id, name: p.name, codename: p.codename }
-				])
-		)
-	);
-
-	// The parent owns the error text; dismissing is local. Keyed on the message
-	// rather than a boolean, so a NEW failure shows even if the last was
-	// dismissed, and no effect is needed to reset it.
-	let dismissed = $state<string | null>(null);
-	const visibleError = $derived(error && error !== dismissed ? error : null);
-
-	// Instantiation is the one place a template becomes a project, and it only
-	// happens after the user has seen the settings and estimates and pressed the
-	// button. Running it is a separate confirm, on the project they then own.
-	let instantiatePending = $state(false);
-	async function instantiate(input: {
+	type Filter = 'all' | 'ok' | 'busy' | 'attention' | 'none';
+	type InstantiateInput = {
 		templateId: string;
 		templateVersion: string;
 		templateHash: string;
 		projectName: string;
 		idempotencyKey: string;
-	}) {
-		if (instantiatePending) return;
-		instantiatePending = true;
-		try {
-			await onInstantiateTemplate(input);
-		} finally {
-			instantiatePending = false;
+	};
+
+	let {
+		deletingTemplateIds = [],
+		error = null,
+		onCreateProject,
+		onInstantiateTemplate,
+		onDeleteProject
+	}: {
+		/** Templates whose previous copy is still being deleted: the server refuses
+		 *  a new copy until that lands. */
+		deletingTemplateIds?: string[];
+		/** A failed create or copy, from the page. */
+		error?: string | null;
+		onCreateProject: (
+			input: ProjectCreateInput,
+			options: { drawBoundary: boolean }
+		) => void | Promise<void>;
+		onInstantiateTemplate: (input: InstantiateInput) => void | Promise<void>;
+		onDeleteProject: (id: string, name: string) => void | Promise<void>;
+	} = $props();
+
+	const queryClient = useQueryClient();
+	const cardsQuery = projectCardsQuery();
+	const enumsQuery = catalogEnumsQuery();
+	const templateQuery = templatesQuery();
+
+	const cards = $derived((cardsQuery.data ?? []) as ProjectCardData[]);
+	// The example row sits above the cards, so the page waits for both: the row
+	// arriving after the grid would push every card down.
+	const loading = $derived(cardsQuery.isLoading || templateQuery.isLoading);
+	const example = $derived(
+		((templateQuery.data ?? []) as ExampleTemplate[])[0] ?? (null as ExampleTemplate | null)
+	);
+	const countries = $derived(
+		((enumsQuery.data as { countries?: { code: string; name: string }[] } | undefined)?.countries ??
+			[]) as { code: string; name: string }[]
+	);
+	const countryNames = $derived(new Map(countries.map((c) => [c.code, c.name])));
+	const countryName = (code: string | null | undefined) =>
+		code ? (countryNames.get(code) ?? null) : null;
+
+	// The project this user already copied the example into: its card opens that
+	// copy instead of offering a second. Newest first, so a database still holding
+	// duplicates resolves to the oldest, as the server's own lookup does.
+	const ownedExample = $derived(
+		cards.findLast((card) => example && card.origin_template_id === example.id) ?? null
+	);
+
+	// --- Filter and search ------------------------------------------------------
+
+	let filter = $state<Filter>('all');
+	let query = $state('');
+	let searchInput = $state<HTMLInputElement | null>(null);
+
+	const BUCKET: Record<Condition, Exclude<Filter, 'all'>> = {
+		ok: 'ok',
+		busy: 'busy',
+		attention: 'attention',
+		error: 'attention',
+		none: 'none'
+	};
+	const fold = (text: string) =>
+		text
+			.normalize('NFD')
+			.replace(/\p{Diacritic}/gu, '')
+			.toLowerCase();
+	const searched = $derived.by(() => {
+		const needle = fold(query.trim());
+		if (!needle) return cards;
+		return cards.filter((card) =>
+			fold(`${card.name} ${countryName(card.country_code) ?? ''}`).includes(needle)
+		);
+	});
+	const bucketOf = (card: ProjectCardData) => BUCKET[projectStatus(card.status).condition];
+	const shown = $derived(
+		filter === 'all' ? searched : searched.filter((card) => bucketOf(card) === filter)
+	);
+	const filters = $derived.by(() => {
+		const count = (bucket: Filter) =>
+			bucket === 'all' ? searched.length : searched.filter((c) => bucketOf(c) === bucket).length;
+		return [
+			{ value: 'all', label: m.projects_filter_all(), count: count('all') },
+			{ value: 'ok', label: m.projects_filter_ok(), count: count('ok') },
+			{ value: 'busy', label: m.projects_filter_busy(), count: count('busy') },
+			{ value: 'attention', label: m.projects_filter_attention(), count: count('attention') },
+			{ value: 'none', label: m.projects_filter_none(), count: count('none') }
+		] as const;
+	});
+	const noMatchText = $derived(
+		query.trim()
+			? m.projects_no_match({ query: query.trim() })
+			: {
+					all: '',
+					ok: m.projects_none_ok(),
+					busy: m.projects_none_busy(),
+					attention: m.projects_none_attention(),
+					none: m.projects_none_none()
+				}[filter]
+	);
+
+	function clearFilters() {
+		query = '';
+		filter = 'all';
+	}
+
+	// "/" moves to the search, as on most sites with one; not while typing elsewhere.
+	function onKeydown(event: KeyboardEvent) {
+		if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+		const target = event.target as HTMLElement | null;
+		if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) {
+			return;
+		}
+		if (!searchInput) return;
+		event.preventDefault();
+		searchInput.focus();
+	}
+
+	// --- New project (shallow-routed, so Back closes it) --------------------------
+
+	let pushedNew = false;
+	const newOpen = $derived(page.state.newProject === true);
+	let start = $state<'own' | 'example'>('own');
+
+	function openNew(choice: 'own' | 'example' = 'own') {
+		start = choice;
+		pushedNew = true;
+		pushState('', { newProject: true });
+	}
+
+	function setNewOpen(open: boolean) {
+		if (open || !newOpen) return;
+		if (pushedNew) {
+			pushedNew = false;
+			history.back();
+		} else {
+			replaceState('', {});
 		}
 	}
+
+	// --- The example ------------------------------------------------------------
+
+	// One key per template, minted on first use and reused while this page lives, so
+	// a retry after a failed or timed-out request lands on the same copy rather than
+	// a second. Success navigates away, so a later deliberate copy gets a fresh key.
+	const keys: Record<string, string> = {};
+	let creatingExample = $state(false);
+
+	async function useExample() {
+		if (!example || creatingExample) return;
+		keys[example.id] ??= crypto.randomUUID();
+		creatingExample = true;
+		try {
+			await onInstantiateTemplate({
+				templateId: example.id,
+				templateVersion: example.version,
+				templateHash: example.config_hash,
+				projectName: example.name,
+				idempotencyKey: keys[example.id]
+			});
+		} catch {
+			// Reported by the page as `error`; caught only so it is not unhandled.
+		} finally {
+			creatingExample = false;
+		}
+	}
+
+	// --- Rename, duplicate, delete --------------------------------------------------
+
+	let renameTarget = $state<ProjectCardData | null>(null);
+	let renameName = $state('');
+	let renameError = $state<string | null>(null);
+	let renaming = $state(false);
+
+	function askRename(card: ProjectCardData) {
+		renameTarget = card;
+		renameName = card.name;
+		renameError = null;
+	}
+
+	async function submitRename(event: SubmitEvent) {
+		event.preventDefault();
+		const target = renameTarget;
+		const name = renameName.trim();
+		if (!target) return;
+		if (!name) {
+			renameError = m.create_name_required();
+			return;
+		}
+		renaming = true;
+		try {
+			await renameProject(target.project_id, name, queryClient);
+			renameTarget = null;
+		} catch (e) {
+			renameError = problemMessage(e, m.project_rename_failed());
+		} finally {
+			renaming = false;
+		}
+	}
+
+	async function duplicate(card: ProjectCardData) {
+		try {
+			const copyId = await duplicateProject(
+				card.project_id,
+				m.project_duplicate_name({ name: card.name }),
+				queryClient
+			);
+			toast.success(m.project_duplicated({ name: card.name }), {
+				action: { label: m.project_card_open(), onClick: () => goto(projectPath(copyId)) }
+			});
+		} catch (e) {
+			toast.error(problemMessage(e, m.project_duplicate_failed({ name: card.name })));
+		}
+	}
+
+	let deleteTarget = $state<ProjectCardData | null>(null);
+	let deleteOpen = $state(false);
+	$effect(() => {
+		if (!deleteOpen) deleteTarget = null;
+	});
+
+	// --- The page's own error (a failed create or copy) ---------------------------
+
+	let dismissed = $state<string | null>(null);
+	const visibleError = $derived(error && error !== dismissed ? error : null);
 </script>
 
-<main class="mx-auto max-w-2xl space-y-6 px-6 py-12">
-	<h1
-		class="bg-gradient-to-r from-emerald-400 via-teal-500 to-indigo-500 bg-clip-text text-3xl font-black tracking-tight text-transparent"
-	>
-		GHSCI
-	</h1>
+<svelte:window onkeydown={onKeydown} />
+
+<main class="mx-auto flex max-w-[77.5rem] flex-col gap-5 px-6 pt-8 pb-16">
+	<div class="flex flex-wrap items-center justify-between gap-3">
+		<div class="flex items-baseline gap-2.5">
+			<h1 class="text-2xl font-semibold tracking-tight">{m.projects_title()}</h1>
+			{#if cards.length > 0}
+				<span class="text-muted-foreground text-sm tabular-nums" aria-live="polite">
+					{shown.length === cards.length
+						? cards.length
+						: m.projects_count_filtered({ shown: shown.length, total: cards.length })}
+				</span>
+			{/if}
+		</div>
+		{#if cards.length > 0}
+			<Button onclick={() => openNew()}>
+				<Plus aria-hidden="true" />
+				{m.projects_new()}
+			</Button>
+		{/if}
+	</div>
 
 	{#if visibleError}
-		<div
-			role="alert"
-			class="border-destructive/40 bg-destructive/10 text-destructive flex items-start gap-3 rounded-lg border px-4 py-3 text-sm"
-		>
-			<span class="flex-1">{visibleError}</span>
-			<button
-				type="button"
-				class="text-destructive/70 hover:text-destructive shrink-0"
-				aria-label="Dismiss"
-				onclick={() => (dismissed = visibleError)}
-			>
-				<X class="size-4" />
-			</button>
-		</div>
-	{/if}
-
-	{#if status === 'loading'}
-		<LoadingState size="inline" message="Loading projects…" />
-	{:else if status === 'error'}
-		<div
-			role="alert"
-			class="border-destructive/40 bg-destructive/10 flex items-center justify-between gap-4 rounded-lg border px-4 py-3"
-		>
-			<div class="space-y-0.5">
-				<p class="text-destructive text-sm font-medium">Could not connect to the API</p>
-				<p class="text-muted-foreground text-xs">Check that the backend started successfully.</p>
-			</div>
-			<button
-				type="button"
-				class={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'shrink-0 gap-1.5')}
-				onclick={() => void query.refetch()}
-				disabled={query.isFetching}
-			>
-				<RefreshCw class={cn('size-3.5', query.isFetching && 'animate-spin')} />
-				Retry
-			</button>
-		</div>
-	{:else}
-		<!-- Every block on this screen is a heading naming a job, then the one
-			 component that does it — same markup, same order, so the three jobs read
-			 as three answers to "what now?" rather than as three unrelated cards.
-			 The catalog carries its own heading because it renders NOTHING when a
-			 deployment ships no templates, and a heading over nothing is a lie. -->
-		{#if hasUserProjects}
-			<section class="space-y-2" aria-labelledby="projects-heading">
-				<h2 id="projects-heading" class="text-sm font-semibold tracking-tight">
-					Continue a project
-				</h2>
-				<ProjectList {currentId} {projects} {onOpenProject} {onDeleteProject} />
-			</section>
-		{/if}
-
-		<!-- Defining your own area comes before the catalog: it is the tool's actual
-			 job, and the catalog is the demo of it. -->
-		<section class="space-y-2" aria-labelledby="scratch-heading">
-			<h2 id="scratch-heading" class="text-sm font-semibold tracking-tight">
-				Define your own study area
-			</h2>
-			<ProjectCreateForm {countries} {onCreateProject} />
-		</section>
-
-		<TemplateCatalog
-			pending={instantiatePending}
-			{owned}
-			{deletingTemplateIds}
-			onInstantiate={instantiate}
-			onOpen={onOpenProject}
+		<InlineMessage
+			variant="error"
+			title={visibleError}
+			onDismiss={() => (dismissed = visibleError)}
 		/>
 	{/if}
+
+	{#if loading}
+		<p class="sr-only" role="status">{m.projects_loading()}</p>
+		<ul
+			class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4"
+			aria-hidden="true"
+		>
+			{#each { length: 6 }, i (i)}
+				<li class="overflow-hidden rounded-2xl border">
+					<Skeleton class="aspect-[16/10] rounded-none" />
+					<div class="space-y-2 p-3.5">
+						<Skeleton class="h-4 w-2/3" />
+						<Skeleton class="h-3 w-1/2" />
+						<Skeleton class="h-3 w-1/3" />
+					</div>
+				</li>
+			{/each}
+		</ul>
+	{:else if cardsQuery.isError}
+		<InlineMessage
+			variant="error"
+			title={m.projects_load_failed_title()}
+			description={m.projects_load_failed_detail()}
+			actionLabel={m.projects_retry()}
+			actionDisabled={cardsQuery.isFetching}
+			onAction={() => void cardsQuery.refetch()}
+		/>
+	{:else if cards.length === 0}
+		<section aria-labelledby="first-project" class="mx-auto mt-4 w-full max-w-[57.5rem] space-y-5">
+			<div class="space-y-1">
+				<h2 id="first-project" class="text-xl font-semibold tracking-tight">
+					{m.projects_first_title()}
+				</h2>
+				<p class="text-muted-foreground text-sm">{m.projects_first_lede()}</p>
+			</div>
+			<div class="flex flex-wrap items-stretch gap-4">
+				<div class="min-w-0 flex-[3_1_26rem]">
+					<ProjectCreateForm chrome="card" {countries} {onCreateProject} />
+				</div>
+				{#if example}
+					<div class="flex min-w-0 flex-[2_1_18rem]">
+						<ExampleCard
+							variant="card"
+							template={example}
+							countryName={countryName(example.country_code)}
+							owned={ownedExample}
+							creating={creatingExample}
+							deleting={deletingTemplateIds.includes(example.id)}
+							oncreate={useExample}
+						/>
+					</div>
+				{/if}
+			</div>
+		</section>
+	{:else}
+		{#if example && !onboardingStore.exampleHidden}
+			<ExampleCard
+				variant="row"
+				template={example}
+				countryName={countryName(example.country_code)}
+				owned={ownedExample}
+				creating={creatingExample}
+				deleting={deletingTemplateIds.includes(example.id)}
+				oncreate={useExample}
+				onhide={() => (onboardingStore.exampleHidden = true)}
+			/>
+		{/if}
+
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<Segmented
+				value={filter}
+				onValueChange={(value) => (filter = value)}
+				options={filters}
+				label={m.projects_filter_label()}
+			/>
+			<div class="relative w-full sm:w-76">
+				<Search
+					class="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4"
+					aria-hidden="true"
+				/>
+				<Input
+					bind:ref={searchInput}
+					type="search"
+					bind:value={query}
+					placeholder={m.projects_search_placeholder()}
+					aria-label={m.projects_search_label()}
+					class="pl-8"
+				/>
+			</div>
+		</div>
+
+		{#if shown.length === 0}
+			<div class="flex flex-col items-center gap-3 px-4 py-14 text-center">
+				<p class="text-sm font-medium">{noMatchText}</p>
+				<Button variant="outline" onclick={clearFilters}>{m.projects_clear_filters()}</Button>
+			</div>
+		{:else}
+			<ul class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4">
+				{#each shown as card (card.project_id)}
+					<ProjectCard
+						{card}
+						countryName={countryName(card.country_code)}
+						onrename={askRename}
+						onduplicate={duplicate}
+						ondelete={(target) => {
+							deleteTarget = target;
+							deleteOpen = true;
+						}}
+					/>
+				{/each}
+			</ul>
+		{/if}
+	{/if}
 </main>
+
+<Dialog.Root open={newOpen} onOpenChange={setNewOpen}>
+	<Dialog.Content>
+		<Dialog.Title>{m.new_project_title()}</Dialog.Title>
+		<Dialog.Description>{m.new_project_description()}</Dialog.Description>
+		{#if example}
+			<p id="new-project-start" class="sr-only">{m.new_project_start()}</p>
+			<ChoiceGroup
+				value={start}
+				onValueChange={(value) => (start = value)}
+				labelledby="new-project-start"
+				choices={[
+					{ value: 'own', label: m.create_own_title(), description: m.new_project_own_detail() },
+					{
+						value: 'example',
+						label: m.new_project_example(),
+						description: m.new_project_example_detail({ name: example.name })
+					}
+				]}
+			/>
+		{/if}
+		{#if start === 'example' && example}
+			<ExampleCard
+				variant="summary"
+				template={example}
+				countryName={countryName(example.country_code)}
+				owned={ownedExample}
+				creating={creatingExample}
+				deleting={deletingTemplateIds.includes(example.id)}
+				oncreate={useExample}
+			/>
+		{:else}
+			<ProjectCreateForm chrome="plain" {countries} {onCreateProject} />
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root
+	open={renameTarget !== null}
+	onOpenChange={(open) => {
+		if (!open) renameTarget = null;
+	}}
+>
+	<Dialog.Content class="max-w-md">
+		<Dialog.Title>{m.project_rename_title()}</Dialog.Title>
+		<form class="space-y-5" onsubmit={submitRename} novalidate>
+			<div class="space-y-2">
+				<Label for="rename-project">{m.create_name_label()}</Label>
+				<Input
+					id="rename-project"
+					autocomplete="off"
+					bind:value={renameName}
+					aria-invalid={renameError ? true : undefined}
+					aria-describedby={renameError ? 'rename-project-error' : undefined}
+				/>
+				{#if renameError}
+					<p id="rename-project-error" class="text-destructive text-xs">{renameError}</p>
+				{/if}
+			</div>
+			<div class="flex justify-end gap-2">
+				<Button type="button" variant="outline" onclick={() => (renameTarget = null)}>
+					{m.confirm_cancel()}
+				</Button>
+				<Button type="submit" disabled={renaming} aria-busy={renaming}>
+					{m.project_rename_submit()}
+				</Button>
+			</div>
+		</form>
+	</Dialog.Content>
+</Dialog.Root>
+
+<ConfirmDialog
+	bind:open={deleteOpen}
+	title={m.project_delete_title({ name: deleteTarget?.name ?? '' })}
+	description={m.project_delete_description()}
+	onconfirm={async () => {
+		if (deleteTarget) await onDeleteProject(deleteTarget.project_id, deleteTarget.name);
+	}}
+/>

@@ -387,3 +387,30 @@ def test_the_link_ring_is_masked_in_every_dump() -> None:
     assert secret not in repr(config)
     assert config.gtfs.link_secret_key_ring() == _RING_V1
     assert DeploymentConfig().gtfs.link_secret_key_ring() is None
+
+
+# --- A duplicated project -------------------------------------------------------
+
+
+def test_a_copy_keeps_the_keys_of_the_links_it_was_copied_with(
+    plane: SqliteControlPlane,
+) -> None:
+    keys = _keys(plane)
+    source = ProjectId(uuid4())
+    stored = keys.keep(source, _draft(_link()), stored=lambda: None)
+    copy = ProjectId(uuid4())
+
+    keys.copy(source, copy, stored)
+
+    assert keys.query(copy, "link-1", _KEPT) == _QUERY
+    assert keys.query(source, "link-1", _KEPT) == _QUERY  # the original keeps its own
+
+
+def test_a_copy_gets_no_key_where_none_can_be_kept(plane: SqliteControlPlane) -> None:
+    source = ProjectId(uuid4())
+    stored = _keys(plane).keep(source, _draft(_link()), stored=lambda: None)
+    copy = ProjectId(uuid4())
+
+    _keys(plane, ring=None).copy(source, copy, stored)
+
+    assert plane.project_secret.names(copy) == []

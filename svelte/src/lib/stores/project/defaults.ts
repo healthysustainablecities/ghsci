@@ -82,7 +82,8 @@ export function normalizeCreateInput(input: ProjectCreateInput): ProjectCreateIn
 		name,
 		countryCode,
 		targetYear,
-		description: input.description?.trim() ?? ''
+		description: input.description?.trim() ?? '',
+		...(input.region ? { region: input.region } : {})
 	};
 }
 

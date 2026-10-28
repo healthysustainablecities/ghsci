@@ -15,18 +15,22 @@ from __future__ import annotations
 from functools import cache
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci._hashing import canonical_digest
 from ghsci.api.auth_dependencies import require_session
-from ghsci.api.dependencies import DbGateDep, require_shared_maintenance_lease
+from ghsci.api.dependencies import (
+    DbGateDep,
+    get_control_plane,
+    require_shared_maintenance_lease,
+)
 from ghsci.api.errors import (
     ApiRouteNotFoundError,
     InstantiationRequiresIdentityError,
 )
-from ghsci.api.etag import etag_matches
-from ghsci.api.idempotency import require_idempotency_key
+from ghsci.api.etag import not_modified
+from ghsci.api.idempotency import IdempotencyKeyHeader, require_idempotency_key
 from ghsci.api.openapi import content, problem_responses
 from ghsci.api.template_instantiation import TemplateInstantiationService
 from ghsci.templates import PROJECT_TEMPLATES, ProjectTemplate, get_template
@@ -220,38 +224,31 @@ def _catalog() -> tuple[tuple[TemplateSummary, ...], str]:
     return summaries, f'W/"catalog-{digest[:16]}"'
 
 
+def _template_or_404(template_id: str) -> ProjectTemplate:
+    """The catalog's template ``template_id``; 404 for one it does not list."""
+    template = get_template(template_id)
+    if template is None:
+        raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    return template
+
+
 @cache
 def _detail(template_id: str) -> TemplateDetail:
     """One template's public detail, built once. Keyed on the id, which is
     unique across ``PROJECT_TEMPLATES`` (enforced at import)."""
 
-    template = get_template(template_id)
-    if template is None:  # pragma: no cover - callers check first
-        raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    template = _template_or_404(template_id)
     return TemplateDetail(**_summary_fields(template), settings=_settings(template))
 
 
-def _unchanged(request: Request, etag: str) -> bool:
-    """Whether ``If-None-Match`` covers this ETag: a list, ``*``, compared
-    weakly, so a client that echoed back a bare ``"…"`` for our ``W/"…"``
-    still matches (``etag.etag_matches``)."""
+def _revalidated(request: Request, response: Response, etag: str) -> Response | None:
+    """Stamp the catalog validators on ``response``; the 304 that repeats them
+    when ``If-None-Match`` already names ``etag`` (compared weakly, so a client
+    that echoed a bare ``"…"`` for our ``W/"…"`` still matches), else ``None``."""
 
-    return etag_matches(request.headers.get("if-none-match"), etag)
-
-
-def _cacheable(response: Response, etag: str) -> None:
     response.headers["ETag"] = etag
     response.headers["Cache-Control"] = _REVALIDATE
-    response.headers["X-Content-Type-Options"] = "nosniff"
-
-
-def _not_modified(etag: str) -> Response:
-    """A 304 carries no body, but must repeat the validators."""
-
-    return Response(
-        status_code=status.HTTP_304_NOT_MODIFIED,
-        headers={"ETag": etag, "Cache-Control": _REVALIDATE},
-    )
+    return not_modified(request, response.headers)
 
 
 @router.get(
@@ -273,10 +270,7 @@ async def list_templates(
     """
 
     summaries, etag = _catalog()
-    if _unchanged(request, etag):
-        return _not_modified(etag)
-    _cacheable(response, etag)
-    return list(summaries)
+    return _revalidated(request, response, etag) or list(summaries)
 
 
 @router.get(
@@ -293,14 +287,8 @@ async def get_template_detail(
 ) -> TemplateDetail | Response:
     """PUBLIC. Inspecting a template creates nothing and computes nothing."""
 
-    template = get_template(template_id)
-    if template is None:
-        raise ApiRouteNotFoundError(f"no template {template_id!r}")
-    etag = _etag(template)
-    if _unchanged(request, etag):
-        return _not_modified(etag)
-    _cacheable(response, etag)
-    return _detail(template_id)
+    template = _template_or_404(template_id)
+    return _revalidated(request, response, _etag(template)) or _detail(template_id)
 
 
 @router.get(
@@ -322,9 +310,7 @@ async def get_template_preview(template_id: str, request: Request) -> Response:
     the manifest's config hash is what a regeneration changes.
     """
 
-    template = get_template(template_id)
-    if template is None:
-        raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    _template_or_404(template_id)
     manifest = load_manifest(template_id)
     svg = load_image(template_id)
     if svg is None or manifest is None:
@@ -338,24 +324,15 @@ async def get_template_preview(template_id: str, request: Request) -> Response:
         f'"{manifest.template_id}-{manifest.template_config_hash[:16]}'
         f'-r{manifest.renderer_version}-{manifest.bytes}"'
     )
-    cache_control = "public, max-age=86400, immutable"
-    if _unchanged(request, etag):
-        return Response(
-            status_code=status.HTTP_304_NOT_MODIFIED,
-            headers={"ETag": etag, "Cache-Control": cache_control},
-        )
-    return Response(
+    response = Response(
         content=svg,
         media_type="image/svg+xml",
         headers={
             "ETag": etag,
-            "Cache-Control": cache_control,
-            "X-Content-Type-Options": "nosniff",
-            # The image is inert (no script, no external refs), but it is served
-            # from the API origin, so say so rather than relying on that.
-            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+            "Cache-Control": "public, max-age=86400, immutable",
         },
     )
+    return not_modified(request, response.headers) or response
 
 
 @router.post(
@@ -377,9 +354,7 @@ async def instantiate_template(
     request: Request,
     gate: DbGateDep,
     identity: Annotated[Any, Depends(require_session)],
-    idempotency_key_header: Annotated[
-        str | None, Header(alias="Idempotency-Key")
-    ] = None,
+    idempotency_key_header: IdempotencyKeyHeader = None,
 ) -> InstantiateResponse:
     """AUTHENTICATED. Create a private project from a template.
 
@@ -387,9 +362,7 @@ async def instantiate_template(
     now own, and confirms again to run it.
     """
 
-    template = get_template(template_id)
-    if template is None:
-        raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    template = _template_or_404(template_id)
     if identity is None:
         # `require_session` yields None in `disabled` mode rather than 401.
         # There is no owner to stamp, and an unowned project is invisible to
@@ -399,7 +372,7 @@ async def instantiate_template(
     idempotency_key = require_idempotency_key(idempotency_key_header)
     service = TemplateInstantiationService(
         backend=request.app.state.backend,
-        control_plane=getattr(request.app.state, "control_plane", None),
+        control_plane=get_control_plane(request),
     )
 
     def _instantiate() -> InstantiateResponse:
