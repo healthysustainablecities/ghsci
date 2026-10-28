@@ -290,15 +290,32 @@ def test_only_ops_status_may_write_issues() -> None:
 
 def test_indicator_certification_runs_when_its_execution_path_changes() -> None:
     """Path-filtered, not removed: a PR that changes the indicators, the worker,
-    storage or this harness must still be certified at city scale before merge."""
+    storage or this harness is still certified at city scale before merge, on the
+    embedded edition. Both editions and the scaling contracts run nightly on
+    main, where a red run opens an ops alert."""
     body = (_WORKFLOWS / "indicator-cert.yml").read_text()
+    workflow = yaml.safe_load(body)
+    triggers = workflow[True]  # PyYAML reads the bare `on:` key as a boolean
+    paths = triggers["pull_request"]["paths"]
     for path in (
         "src/ghsci/indicators/**",
         "src/ghsci/orchestration/**",
         "src/ghsci/storage/**",
         "src/ghsci_server/**",
         "tests/perf/**",
-        "uv.lock",
     ):
-        assert f'"{path}"' in body, path
+        assert path in paths, path
+    # A dependency bump alone is certified overnight, not on its PR.
+    assert not {"uv.lock", "pyproject.toml", "*.lock.txt"} & set(paths)
+    assert "schedule" in triggers and "workflow_dispatch" in triggers
+    job = _job("indicator-cert.yml", "indicator-cert")
+    assert (
+        "github.event_name == 'pull_request' && '[\"duckdb\"]'"
+        ' || \'["duckdb", "postgres"]\''
+    ) in job
+    assert "if: github.event_name != 'pull_request'\n" in job  # scaling: nightly
+    # Only the postgres cell queues on the shared schema's lock.
+    assert job.count('if [ "$GHSCI_BENCH_BACKEND" = postgres ]; then') == 2
     assert "indicator-cert" not in _job("ci.yml", "python")
+    ops = (_WORKFLOWS / "ops-status.yml").read_text()
+    assert "Indicator certification]" in ops and '"indicator-cert.yml"]' in ops
