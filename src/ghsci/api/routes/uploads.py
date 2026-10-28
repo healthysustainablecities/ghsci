@@ -31,7 +31,6 @@ body in memory for the small-JSON API surface).
 
 from __future__ import annotations
 
-import os
 import shutil
 import uuid
 import zipfile
@@ -56,6 +55,7 @@ from ghsci.api.errors import (
     UploadRejectedError,
     UploadStorageFullError,
 )
+from ghsci.api.maintenance_service import dir_size
 from ghsci.api.multipart_stream import receive_file
 from ghsci.api.openapi import problem_responses
 from ghsci.api.upload_profiles import (
@@ -117,18 +117,6 @@ def list_profiles() -> dict[str, UploadProfileInfo]:
 
 def _free_bytes(path: Path) -> int:
     return shutil.disk_usage(path).free
-
-
-def _used_bytes(root: Path) -> int:
-    """What the files under ``root`` hold (symlinks not followed)."""
-    total = 0
-    for here, _, files in os.walk(root):
-        for name in files:
-            try:
-                total += os.lstat(os.path.join(here, name)).st_size
-            except FileNotFoundError:
-                continue  # removed while we walked
-    return total
 
 
 def _limiter(request: Request, per_hour: int) -> RequestRateLimiter:
@@ -266,7 +254,8 @@ async def upload(
     await run_in_threadpool(root.mkdir, parents=True, exist_ok=True)
 
     quota: int | None = storage.uploads_quota_bytes
-    used = 0 if quota is None else await run_in_threadpool(_used_bytes, root)
+    # The usage page's measure, so the quota enforced is the usage shown.
+    used = 0 if quota is None else await run_in_threadpool(dir_size, root)
     room = await run_in_threadpool(_free_bytes, root) - storage.uploads_reserve_bytes
     limits: list[tuple[int, Callable[[], ProblemError]]] = [
         (profile.max_size_bytes, lambda: PayloadTooLargeError(profile.max_size_bytes))
