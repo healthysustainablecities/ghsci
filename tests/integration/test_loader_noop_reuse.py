@@ -218,3 +218,59 @@ def test_corrupt_manifest_falls_back_to_full_recompute(
     assert manifests
     assert all("corrupt" not in str(row[0]) for row in manifests)
     assert after == before
+
+
+@pytest.mark.integration
+def test_a_reused_loader_reads_its_rows_only_when_a_consumer_asks(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reusing a loader used to list every row it had written (a city's grid and
+    its population), whether or not anything downstream was going to read them.
+    Now they are read on a consumer's first access: an identical re-apply, where
+    every consumer is reused too, reads none; a consumer that does derive gets
+    the same rows."""
+    from ghsci.loaders import _ingestion
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+    from ghsci.loaders.runner import LoaderRunner
+
+    _, project_backend, _ = backends
+    assert _orchestrator(backends, tmp_path, "scratch-1").run().status == "succeeded"
+    before = _canonical_ids(project_backend)
+
+    listed: list[tuple[str, str | None]] = []
+    features, observations = project_backend.feature, project_backend.observation
+    list_features = features.list_current_features
+    list_observations = observations.list_current_observations
+
+    def features_listed(**kwargs: Any) -> Any:
+        listed.append(("features", kwargs.get("feature_type_slug")))
+        return list_features(**kwargs)
+
+    def observations_listed(**kwargs: Any) -> Any:
+        listed.append(("observations", kwargs.get("feature_type_slug")))
+        return list_observations(**kwargs)
+
+    monkeypatch.setattr(features, "list_current_features", features_listed)
+    monkeypatch.setattr(observations, "list_current_observations", observations_listed)
+
+    # A batch of at most this many features is still rebuilt at once, for the
+    # region's helpers; this fixture's 16 cells would be too. Off, so that any
+    # read here is the lazy path reading early.
+    cap = LoaderRunner._BATCH_REHYDRATE_MAX_FEATURES
+    monkeypatch.setattr(LoaderRunner, "_BATCH_REHYDRATE_MAX_FEATURES", 0)
+    assert _orchestrator(backends, tmp_path, "scratch-2").run().status == "succeeded"
+    assert listed == [], "both loaders reused, so nothing downstream read a row"
+    monkeypatch.setattr(LoaderRunner, "_BATCH_REHYDRATE_MAX_FEATURES", cap)
+
+    # The grid derives again; the region it reads from is reused.
+    code_version = _ingestion.loader_code_version
+    monkeypatch.setattr(
+        _ingestion,
+        "loader_code_version",
+        lambda cls: "edited" if cls is RasterGridLoader else code_version(cls),
+    )
+    assert _orchestrator(backends, tmp_path, "scratch-3").run().status == "succeeded"
+    assert ("features", "region") in listed
+    assert _canonical_ids(project_backend) == before
