@@ -87,22 +87,37 @@ _EXECUTION_ONLY_PARAMS = frozenset(
 # the key as before.
 _SECRET_PARAMS = frozenset({"transitland_api_key", "link_queries"})
 
+# What names a loader's source (the file, the fetch, the country a fetch is
+# for): out of the reuse key, where the digest of the bytes it read stands for
+# it, but the only thing that can before a run.
+_SOURCE_PARAMS = frozenset({"source_path", "fetch", "fetch_country_alpha2"})
 
-def params_for_key(loader_cls: type, params: dict[str, Any]) -> dict[str, Any]:
+
+def params_for_key(
+    loader_cls: type, params: dict[str, Any], *, source: bool = False
+) -> dict[str, Any]:
     """The params that say WHAT a loader's output is: ``params`` without how the
     input was read (``_EXECUTION_ONLY_PARAMS``) or the credentials it was read
     with (``_SECRET_PARAMS``), then through the loader's own ``key_params`` when
     it declares one, for what only it knows: GTFS feeds staged under a new name
     on every apply, the parts of a feed's fetch that name no other file.
 
+    ``source=True`` is the same view compared before a run, with no bytes read
+    yet (the phase fingerprints): what names the source (``_SOURCE_PARAMS``)
+    stays, and so do the paths ``key_params`` takes out, which are an upload's
+    own until a run stages it under a new name. Dropping them there would leave
+    a re-uploaded file or a switched provider reading as no change at all.
+
     The one projection the reuse key and anything that compares a loader's
-    settings (the phase fingerprints, the impact preview) read, so the two can
-    never disagree about what counts as a change."""
+    settings read, so the two can never disagree about what counts as a change."""
+    dropped = (
+        _EXECUTION_ONLY_PARAMS - _SOURCE_PARAMS if source else _EXECUTION_ONLY_PARAMS
+    )
     kept = {
-        k: v
-        for k, v in params.items()
-        if k not in _EXECUTION_ONLY_PARAMS and k not in _SECRET_PARAMS
+        k: v for k, v in params.items() if k not in dropped and k not in _SECRET_PARAMS
     }
+    if source:
+        return kept
     key_params: KeyParamsHook | None = getattr(loader_cls, "key_params", None)
     return key_params(kept) if callable(key_params) else kept
 

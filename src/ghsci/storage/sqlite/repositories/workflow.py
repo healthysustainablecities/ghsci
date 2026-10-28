@@ -1032,6 +1032,41 @@ class SqlitePhaseOutputRepository:
         )
         return [_to_state(r) for r in rows]
 
+    def list_all_current(self) -> list[ProjectPhaseStateRow]:
+        rows = fetch_all(self._con, f"SELECT {_STATE_COLUMNS} FROM project_phase_state")
+        return [_to_state(r) for r in rows]
+
+    def restamp_input_fingerprint(
+        self,
+        project_id: str,
+        scenario_key: str,
+        phase_key: str,
+        *,
+        stored: str,
+        replacement: str,
+    ) -> bool:
+        with atomic(self._con):
+            moved = self._con.execute(
+                "UPDATE project_phase_state SET input_fingerprint = ? "
+                "WHERE project_id = ? AND scenario_key = ? AND phase_key = ? "
+                "AND input_fingerprint = ? RETURNING current_output_id",
+                (
+                    replacement,
+                    to_uuid_text(project_id),
+                    scenario_key,
+                    phase_key,
+                    stored,
+                ),
+            ).fetchone()
+            if moved is None:
+                return False
+            self._con.execute(
+                "UPDATE phase_outputs SET input_fingerprint = ? "
+                "WHERE id = ? AND input_fingerprint = ?",
+                (replacement, moved[0], stored),
+            )
+        return True
+
     def invalidate_current(
         self,
         project_id: str,

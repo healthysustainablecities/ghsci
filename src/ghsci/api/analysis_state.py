@@ -27,7 +27,11 @@ from ghsci.launch.fingerprints import AnalysisFingerprints
 from ghsci.settings import ProjectConfig
 from ghsci.settings.accessibility import AccessScoresConfig, OpenSpaceConfig
 from ghsci.settings.draft import project_config_from_stored_json
-from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
+from ghsci.storage.errors import (
+    DbConnectionClosedError,
+    DbLockedError,
+    UnresolvableConfigError,
+)
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.workflow import (
@@ -172,9 +176,86 @@ def _population_apportioning_revision(config: ProjectConfig) -> int | None:
 def compute_fingerprints(
     config: ProjectConfig, *, population_revisions: bool = True
 ) -> AnalysisFingerprints:
-    """The digests the freshness oracle compares. ``population_revisions=False``
-    leaves out the population revisions (the fetch's and the grid's apportioning),
-    to tell "only how the population is produced moved" from "a setting changed"."""
+    """The digests the freshness oracle compares: each phase's over what its own
+    nodes are asked to build, their settings identities, and nothing else.
+
+    - Data preparation: each loader's params (``loader_settings_identities``),
+      the same projection its reuse key takes, with the source's name kept since
+      no bytes are read yet; plus the methodology when it is not the default (a
+      switch re-runs every phase, by decision) and the population revisions.
+    - Indicators: each computed indicator's ``effective_params_json`` and the
+      travel mode.
+    - Report: the settings the report itself reads (its text, the datasets it
+      cites, how the analysis it describes was set up).
+
+    A phase reads the phases before it through their outputs, not their
+    settings: a change upstream reaches it as ``blocked`` and then
+    ``upstream_generation_changed``, so hashing upstream settings again only made
+    a setting that feeds none of a phase's nodes (a citation, the map's
+    population threshold) mark it out of date. Code is left out on purpose: a
+    deploy is not a settings change, and the runtime keys already notice it.
+
+    ``population_revisions=False`` leaves out the population revisions (the
+    fetch's and the grid's apportioning), to tell "only how the population is
+    produced moved" from "a setting changed"."""
+    from ghsci.indicators.config import indicator_settings_identities
+    from ghsci.orchestration.resolver.apply_resolution import (
+        loader_settings_identities,
+    )
+
+    def identities(of: Any) -> Any:
+        # A config no run could resolve has no node identities. The whole of it
+        # stands in, so it never reads as current; the run says what is wrong.
+        try:
+            return of(config)
+        except UnresolvableConfigError:
+            return {"unresolvable": _model_dict(config)}
+
+    map_payload: dict[str, Any] = {"loaders": identities(loader_settings_identities)}
+    if config.methodology != DEFAULT_METHODOLOGY:
+        map_payload["methodology"] = config.methodology
+    if population_revisions:
+        if revision := _population_fetch_revision(config):
+            map_payload["population_fetch_revision"] = revision
+        if apportioning := _population_apportioning_revision(config):
+            map_payload["population_apportioning_revision"] = apportioning
+    indicator_payload = {
+        "network_mode": config.street_network.profile,
+        "indicators": identities(indicator_settings_identities),
+    }
+    # What the report reads of the settings itself (``reports/build.py``,
+    # ``about.py``): its own text, the name and authors, the datasets it cites,
+    # and how the analysis it describes was set up. The results arrive as the
+    # indicator phase's output. ``version`` re-renders every project's report
+    # when the report itself changes.
+    report_payload = {
+        "reporting": _model_dict(config.reporting),
+        "name": config.name,
+        "authors": list(config.documentation.authors),
+        "sources": _model_dict(config.sources),
+        "country": _model_dict(config.country),
+        "target_year": config.target_year,
+        "metric_crs": _model_dict(config.metric_crs),
+        "methodology": config.methodology,
+        "travel_mode": config.street_network.profile,
+        "aggregation": _model_dict(config.aggregation),
+        "version": 1,
+    }
+    return AnalysisFingerprints(
+        map_layers=canonical_digest(map_payload),
+        indicators=canonical_digest(indicator_payload),
+        reports=canonical_digest(report_payload),
+    )
+
+
+def legacy_fingerprints(
+    config: ProjectConfig, *, population_revisions: bool = True
+) -> AnalysisFingerprints:
+    """The digests :func:`compute_fingerprints` replaced: hand-picked config
+    sections, each phase's including every section of the phases before it.
+    Frozen, for one reason: re-stamping a publication built under them
+    (``api.fingerprint_backfill``), only where they still reproduce the
+    digest it stored. Never compare a draft against them."""
     map_payload = {
         "region": _model_dict(config.region),
         "metric_crs": _model_dict(config.metric_crs),

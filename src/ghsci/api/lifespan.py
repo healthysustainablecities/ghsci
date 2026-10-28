@@ -36,6 +36,7 @@ _deletion_log = logging.getLogger("ghsci.deletion")
 _link_keys_log = logging.getLogger("ghsci.gtfs.link_keys")
 _recovery_log = logging.getLogger("ghsci.workflow.recovery")
 _thumbnail_log = logging.getLogger("ghsci.api.region_thumbnails")
+_fingerprint_log = logging.getLogger("ghsci.api.fingerprint_backfill")
 
 #: How often each loop wakes to check for a stop, and the period of cache
 #: retention. The auth store sweep runs every ``SESSION_SWEEP_INTERVAL_S``, which
@@ -317,6 +318,25 @@ async def _converge_at_startup(
                 "moved the timetable link keys of %d project draft(s) "
                 "out of their configuration",
                 moved,
+            )
+
+    # Publications stamped before the phase fingerprints followed node
+    # identities get the new encoding of the same build, so a project that was
+    # up to date stays so. Idempotent; fail-open: a publication left as it was
+    # reads as out of date, and its next run reuses what is unchanged.
+    if control is not None:
+        from ghsci.api.fingerprint_backfill import restamp_legacy_fingerprints
+
+        restamped = await _fail_open(
+            _fingerprint_log,
+            "re-stamping phase fingerprints failed; those publications read as "
+            "out of date until the next start",
+            restamp_legacy_fingerprints,
+            control,
+        )
+        if restamped:
+            _fingerprint_log.info(
+                "re-stamped the input fingerprint of %d publication(s)", restamped
             )
 
 

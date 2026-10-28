@@ -608,6 +608,25 @@ class PhaseOutputRepository(Protocol):
         self, project_id: str, scenario_key: str
     ) -> list[ProjectPhaseStateRow]: ...
 
+    def list_all_current(self) -> list[ProjectPhaseStateRow]:
+        """Every current-output pointer, of every project and scenario."""
+        ...
+
+    def restamp_input_fingerprint(
+        self,
+        project_id: str,
+        scenario_key: str,
+        phase_key: str,
+        *,
+        stored: str,
+        replacement: str,
+    ) -> bool:
+        """Re-encode a current publication's input fingerprint: the pointer's and
+        its output's, only while both still hold ``stored`` (a publication in
+        between keeps its own). For a change of how the digest is computed, never
+        of what it was computed over. Returns whether it rewrote."""
+        ...
+
     def invalidate_current(
         self,
         project_id: str,

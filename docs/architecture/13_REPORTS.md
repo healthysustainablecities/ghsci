@@ -312,8 +312,10 @@ phase with it. Chinese and Japanese render with the fonts a deployment installs
 (`reporting.fonts_dir`, set by each release; `deploy/install-report-fonts.sh`,
 `DEPLOY.md`); without them their task fails this way. With `reporting.templates: []` the phase has no tasks and
 succeeds having rendered none. The phase's fingerprint (`reports`) is the
-indicators' plus the report's own settings, the project's name and authors, so
-editing the report's text makes only the report out of date. It emits
+settings the report itself reads: its own text, the project's name and authors,
+the datasets it cites and how the analysis it describes was set up. Editing the
+report's text makes only the report out of date; new results reach it as the
+indicator phase's new output. It emits
 OpenLineage `START` and terminal events like the other phases.
 
 **Downloading reports (built).** `AnalysisState.reports` is the report phase's

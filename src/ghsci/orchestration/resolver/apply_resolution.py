@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
+from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import BaseModel, ConfigDict
 
@@ -38,7 +39,7 @@ from ghsci.roi._geometry import DEFAULT_BUFFER_QUAD_SEGS
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
-from ghsci.storage.ids import DataSourceId
+from ghsci.storage.ids import DataSourceId, FeatureTypeId
 from ghsci.storage.interfaces.backend import ProjectBackend
 
 if TYPE_CHECKING:
@@ -168,6 +169,56 @@ def resolve_apply_args(
         gtfs_link_deadline_s=gtfs_link_deadline_s,
         network_builder_backend=network_builder_backend,
     )
+
+
+# Stand-ins for the project-DB ids a run provisions: they name no setting, so the
+# settings identities below are the same whatever ids a project's database holds.
+_SETTINGS_ONLY_IDS = Provisioned(
+    feature_type_ids={
+        slug: FeatureTypeId(uuid5(NAMESPACE_URL, f"ghsci/settings/{slug}"))
+        for slug in (
+            "region",
+            "grid_cell",
+            "network",
+            "sample_point",
+            "poi",
+            "open_space",
+            "pt_stop",
+        )
+    },
+    sources={},
+)
+
+
+def loader_settings_identities(
+    project_config: ProjectConfig,
+) -> dict[str, dict[str, Any]]:
+    """What each loader of the data preparation plan is asked to build, by
+    integration role, from the settings alone: its params as
+    ``resolve_apply_args`` shapes them, through ``params_for_key(...,
+    source=True)``.
+
+    Pure, unlike ``resolve_apply_args``: nothing is provisioned or staged and no
+    backend is read, so the freshness oracle can ask on every poll. The project-DB
+    ids and cache paths are stand-ins, which name no setting. A setting that feeds
+    no loader (a citation, the map's population threshold) is in none of them.
+    Raises ``UnresolvableConfigError`` for a config no run could resolve either."""
+    from ghsci.loaders._ingestion import params_for_key
+
+    args = _shape_apply_args(
+        project_config,
+        _SETTINGS_ONLY_IDS,
+        validate_static_apply_config(project_config),
+        population_cache_dir="<cache>",
+        gtfs_cache_dir="<cache>",
+        transitland_api_key=None,
+        network_builder_backend=None,
+    )
+    return {
+        role: params_for_key(cls, args.params_by_role[role], source=True)
+        for cls in args.loader_classes
+        for role in [cls.__loader_spec__.integration_role]  # type: ignore[attr-defined]
+    }
 
 
 def _shape_apply_args(
@@ -737,4 +788,4 @@ def _shape_osm_chain(
     loader_classes.append(GtfsLoader)
 
 
-__all__ = ["ResolvedApplyArgs", "resolve_apply_args"]
+__all__ = ["ResolvedApplyArgs", "loader_settings_identities", "resolve_apply_args"]
