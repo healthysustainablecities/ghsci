@@ -549,6 +549,44 @@ def test_export_bad_format_rejected(backend: Any) -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("fmt", ["csv", "geojson"])
+def test_export_refuses_a_compute_intermediate(backend: Any, fmt: str) -> None:
+    """A rowless sample-grain intermediate exports as a 404, as ``/values``
+    reads it: an empty 200 would pass for an indicator that produced nothing."""
+    from ghsci.indicators._ephemeral import EPHEMERAL_LINEAGE_KEY
+
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    _seed_result_set(backend, pid)
+    results = backend.open_project_backend(pid).indicator_result
+    rs = results.open_result_set(
+        indicator_slug=_SLUG,
+        task_run_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-intermediate",
+        code_version="v1",
+    )
+    results.complete_result_set(
+        rs.id,
+        status="succeeded",
+        completed_at=_NOW,
+        lineage_json={EPHEMERAL_LINEAGE_KEY: "sample_point"},
+    )
+    client = TestClient(app)
+
+    resp = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rs.id}/export",
+        params={"format": fmt},
+    )
+
+    assert resp.status_code == 404, resp.text
+    assert "compute intermediate" in resp.json()["detail"]
+
+
+@pytest.mark.integration
 def test_export_geojson(tmp_path: Path) -> None:
     """GeoJSON export joins values onto feature geometry — DuckDB only
     (ST_AsGeoJSON is DuckDB-native; the memory double raises NotImplementedError)."""
