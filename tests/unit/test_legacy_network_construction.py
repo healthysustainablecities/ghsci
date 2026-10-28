@@ -683,6 +683,7 @@ def test_the_bundled_extract_builds_the_network_it_always_has(tmp_path: Path) ->
 
 
 @pytest.mark.unit
+@pytest.mark.pipeline
 def test_the_network_is_the_same_bytes_under_every_hash_seed(tmp_path: Path) -> None:
     """OSMnx lists merged way kinds in set order, which follows PYTHONHASHSEED, and
     networkx iterates sets when it folds. The artifact must not depend on either."""

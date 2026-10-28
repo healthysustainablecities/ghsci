@@ -13,9 +13,9 @@ The network built for the project names itself by a digest that is part of every
 cache's identity; it must also be the one the row-by-row digest gives.
 
 Each methodology runs the whole project twice: minutes and about 2 GB apiece.
-Every push runs the default methodology's; the other two are ``slow``, so they
-run nightly, not three at once beside every other job's tests on the shared CI
-host.
+A push that reaches the computation runs the default methodology's (``pipeline``,
+scripts/ci_changes.py); the other two are ``slow`` as well, so they run nightly,
+not three at once beside every other job's tests on the shared CI host.
 """
 
 from __future__ import annotations
@@ -49,6 +49,7 @@ from tests.unit.test_network_digests import (
 
 pytestmark = [
     pytest.mark.e2e,
+    pytest.mark.pipeline,
     # The global five minutes is for hangs; this waits up to 30 for each run
     # (_run), and on a loaded host one run alone can pass five.
     pytest.mark.timeout(1800),

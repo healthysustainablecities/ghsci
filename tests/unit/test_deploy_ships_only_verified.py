@@ -28,12 +28,50 @@ def _job(workflow: str, name: str) -> str:
     return match.group(1)
 
 
+def test_python_runs_on_every_push() -> None:
+    """It holds the tests that read svelte/ and the secrets scan, so no change
+    can skip it."""
+    assert "\n    if:" not in _job("ci.yml", "python")
+
+
 @pytest.mark.parametrize(
-    "name", ["python", "contract", "frontend-checks", "frontend-build"]
+    ("name", "verdict"),
+    [
+        ("contract", "backend"),
+        ("frontend-checks", "frontend"),
+        ("frontend-build", "frontend"),
+    ],
 )
-def test_every_gate_job_runs_on_every_push(name: str) -> None:
-    """A job-level `if:` would let a push to main be promoted without it."""
-    assert "\n    if:" not in _job("ci.yml", name)
+def test_a_gate_job_is_skipped_only_on_an_explicit_verdict(
+    name: str, verdict: str
+) -> None:
+    """A job-level `if:` lets a push be promoted without the job, so it is
+    allowed only as the changes job's explicit `false`: the job runs on anything
+    else, and promote accepts its absence on nothing else."""
+    assert f"\n    if: needs.changes.outputs.{verdict} != 'false'\n" in _job(
+        "ci.yml", name
+    )
+    promote = _job("ci.yml", "promote")
+    assert "!cancelled()" in promote
+    assert "needs.changes.result == 'success'" in promote
+    assert "needs.python.result == 'success'" in promote
+    accepted = (
+        f"(needs.{name}.result == 'success'"
+        f" || needs.changes.outputs.{verdict} == 'false')"
+    )
+    assert accepted in promote
+
+
+def test_main_is_compared_with_what_production_runs() -> None:
+    """Against the previous commit, a main run that replaced a pending one, or
+    followed a red one, would skip jobs for files production never passed with."""
+    changes = _job("ci.yml", "changes")
+    assert "git fetch --quiet --no-tags --depth=1 origin production" in changes
+    assert 'git diff --no-renames --name-only "$base" HEAD' in changes
+    assert "base=FETCH_HEAD" in changes
+    assert "set -euo pipefail" in changes  # a diff that fails, fails the run
+    assert "persist-credentials: false" in changes
+    assert "git -c" not in changes
 
 
 def test_the_report_and_deploy_checks_ride_in_gate_jobs() -> None:
@@ -52,14 +90,17 @@ def test_the_report_and_deploy_checks_ride_in_gate_jobs() -> None:
 
 
 def test_the_supply_chain_is_checked_before_promote() -> None:
-    """Known vulnerabilities in every lock, and secrets in the tree, ride in the
-    contract job, so promote waits for both (plan SEC-3)."""
-    contract = _job("ci.yml", "contract")
+    """Known vulnerabilities in every lock ride in the contract job, which every
+    lock change reaches; secrets in the tree in python, which every change
+    reaches. Promote waits for both (plan SEC-3)."""
+    contract, python = _job("ci.yml", "contract"), _job("ci.yml", "python")
     assert "run: make audit" in contract
-    assert '"$GITLEAKS" dir . --config .gitleaks.toml' in contract
+    assert '"$GITLEAKS" dir . --config .gitleaks.toml' in python
+    # On the checkout alone, before any test writes into the tree.
+    assert python.index("name: gitleaks") < python.index("name: Lint, type-check")
     # The scanner is fetched by its content digest and checked against it.
-    assert "sha256sum --check --quiet" in contract
-    assert "LAYER: sha256:" in contract
+    assert "sha256sum --check --quiet" in python
+    assert "LAYER: sha256:" in python
     frontend = _job("ci.yml", "frontend-checks")
     assert "npm audit --omit=dev --audit-level=high" in frontend
     assert "npm audit signatures" in frontend

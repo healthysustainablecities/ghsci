@@ -89,7 +89,7 @@ before merge.
 
 - `tests/integration/loaders/test_<provider>_<role>_e2e.py`.
 - Fixtures under `tests/integration/loaders/fixtures/` — content-addressed; small subsets of real data (≤ 10 MB each).
-- Marked `@pytest.mark.integration`; runs on every push and PR (`ci.yml`, the contract job) and again nightly on main at rest (`nightly.yml`).
+- Marked `@pytest.mark.integration`; runs on every push and PR that reaches the backend (`ci.yml`, the contract job) and again nightly on main at rest (`nightly.yml`).
 
 **Cost:** higher. Run locally (`make test-integration`) before pushing a loader change.
 
@@ -105,10 +105,10 @@ before merge.
 **Conventions:**
 
 - `tests/e2e/test_<slice>_apply.py`.
-- Marked `@pytest.mark.e2e`; runs on every push and PR with Tier 4, and again nightly.
+- Marked `@pytest.mark.e2e`; runs with Tier 4, and again nightly.
 - Uses real DuckDB project DB in a `tmpdir`; no external network (test fixtures are pre-fetched).
 
-**Cost:** highest. Tier 4 and 5 together take about three and a half minutes in CI, inside the contract job, which still ends before the frontend build.
+**Cost:** highest. Tier 4 and 5 together take about four minutes in CI without the `pipeline` tests and eight with them, inside the contract job.
 
 ### Tier 6: Data-quality / expectation tests
 
@@ -213,8 +213,8 @@ The architecture tier model defines six discrete bug classes; the **mandatory fl
 - **Tier 1 (decorator)** — every shipped `@indicator`, `@source_loader`, `@report` lands with its decorator/sync test. Trivial to write; catches the largest class of registration bugs at zero CI cost.
 - **Tier 2 (kernel-only unit)** — every shipped kernel lands with at least one happy-path + one edge-case test against fabricated typed `Inputs`. ≤ 100 ms each; runs on every commit.
 - **Tier 3 (repository contract)** — every new repository-port method lands with a contract test that runs against the ephemeral DuckDB backend. It passes before merge.
-- **Tier 4 (loader integration)** — runs on every push and PR against content-pinned fixtures, and `promote` waits for it. A loader that fetches external data lands with one.
-- **Tier 5 (apply smoke / E2E)** — runs on every push and PR with Tier 4. Catches DAG and orchestration regressions before they deploy, not the morning after.
+- **Tier 4 (loader integration)** — runs on every push and PR that reaches the backend, against content-pinned fixtures, and `promote` waits for it. A loader that fetches external data lands with one.
+- **Tier 5 (apply smoke / E2E)** — runs with Tier 4. Catches DAG and orchestration regressions before they deploy, not the morning after.
 
 **Recommended (run, but do not block individual PR merge):**
 
@@ -225,9 +225,9 @@ The architecture tier model defines six discrete bug classes; the **mandatory fl
 - **Tier 3 must pass on both DuckDB and PostgreSQL before any second-backend release.**
 - **Tier 5 (the marquee population apply test) must pass on every release-candidate** — the contract that the architecture's claims actually hold end-to-end.
 
-**Where each runs.** Every push and PR: `ci.yml` — `make lint type-check` and Tiers 1–2 in one job; Tiers 3–5, DuckDB and PostgreSQL, in another (Tier 4 + 5 on a Postgres cluster of the job's own); plus the frontend and deploy-config checks. It is the only gate before production: deploy ships nothing CI did not pass, and runs no tests of its own (ADR 0010). PRs that touch the indicator execution path add the city-scale indicator certification and the write-path scaling contract (`indicator-cert.yml`). Nightly: Tiers 4 and 5 again, on main at rest. Indicator timing is measured deliberately (`docs/architecture/BENCHMARKS.md`).
+**Where each runs.** Every push and PR: `ci.yml` — `make lint type-check` and Tiers 1–2 in one job, always; Tiers 3–5, DuckDB and PostgreSQL, in another (Tier 4 + 5 on a Postgres cluster of the job's own) with the deploy-config checks, when the change reaches the backend; the frontend checks when it reaches the web app. `scripts/ci_changes.py` decides from the files that differ — from the base on a PR, from `production` on main — and skips a job only when it can name why (a web-app-only change cannot reach Tier 3–5; a backend-only one cannot reach the frontend). It is the only gate before production: deploy ships nothing CI did not pass, and runs no tests of its own (ADR 0010). PRs that touch the indicator execution path add the city-scale indicator certification and the write-path scaling contract (`indicator-cert.yml`). Nightly: Tiers 4 and 5 again, on main at rest. Indicator timing is measured deliberately (`docs/architecture/BENCHMARKS.md`).
 
-Tiers 4 and 5 were nightly-only while they were thought too slow for every push. Measured, together they take about three and a half minutes, inside the contract job, which still ends before the frontend build. So a run takes no longer than before, and a change that breaks them no longer deploys first and goes red the morning after. The exception is a test marked `slow`, which only nightly runs (`make test-integration test-e2e SKIP_SLOW=1` in `ci.yml`). The one so far is the reference project's routing-layout parity under `legacy_v0` and `v1`: it runs the whole project twice per methodology, minutes and about 2 GB apiece, and three at once beside every other job's tests crashed CI workers on the shared host. Every push still runs it under the default methodology, `legacy_v4_16`. Tier 6 runs at apply time, by construction.
+Tiers 4 and 5 were nightly-only while they were thought too slow for every push. Measured, together they take about three and a half minutes, inside the contract job, which still ends before the frontend build. So a run takes no longer than before, and a change that breaks them no longer deploys first and goes red the morning after. The exception is a test marked `slow`, which only nightly runs (`make test-integration test-e2e SKIP_SLOW=1` in `ci.yml`). The one so far is the reference project's routing-layout parity under `legacy_v0` and `v1`: it runs the whole project twice per methodology, minutes and about 2 GB apiece, and three at once beside every other job's tests crashed CI workers on the shared host. Under the default methodology, `legacy_v4_16`, it is a `pipeline` test instead: CI runs it whenever the change reaches the computation (the package below its delivery layer, the server edition, the shared test support, the locks), with the real-feed GTFS and network-construction tests marked the same way, and leaves all of them out of a change that cannot move a computed value (the API, auth, reports, the web app). Nightly runs every one. Tier 6 runs at apply time, by construction.
 
 ## What is not addressed
 
