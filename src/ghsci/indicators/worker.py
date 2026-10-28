@@ -46,13 +46,13 @@ from ghsci.indicators._result_writer import (
 from ghsci.indicators._reuse_key import compute_reuse_key
 from ghsci.indicators._values_digest import VALUES_DIGEST_KEY, result_values_digest
 from ghsci.indicators._worker_errors import IndicatorWorkerError
+from ghsci.indicators.config import effective_params_json
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import IndicatorContext, IndicatorResultBatch
 from ghsci.indicators.methodology import (
     DEFAULT_METHODOLOGY,
     MethodologyPolicy,
     methodology_identity,
-    policy_sha256,
     resolve_methodology,
 )
 from ghsci.indicators.registry import IndicatorRegistry
@@ -234,18 +234,8 @@ class IndicatorWorker:
             # Persist + fingerprint use the JSON-serialisable form of the params; the
             # kernel receives the typed model instance (or plain dict when
             # spec.parameters_model is None).
-            params_json: dict[str, Any] = (
-                params.model_dump(mode="json")
-                if hasattr(params, "model_dump")
-                else dict(params)
-            )
             policy = resolve_methodology(methodology)
-            if policy.version != DEFAULT_METHODOLOGY:
-                params_json["methodology"] = policy.version
-            # The rules themselves, not their name: a version's rules move under
-            # it (legacy_v4_16 gains one at every parity step), and
-            # ``methodology.py`` is out of the code identity because they are here.
-            params_json["methodology_policy"] = policy_sha256(policy)
+            params_json = effective_params_json(params, policy)
             identity: dict[str, Any] = {
                 "methodology": methodology_identity(policy),
                 "software": (

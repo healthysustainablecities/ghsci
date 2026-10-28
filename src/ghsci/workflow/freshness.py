@@ -3,7 +3,8 @@
 Joins two halves that live in different places on purpose:
 
 * **what was published** — ``project_phase_state``, written once at publication
-  and never rewritten;
+  and never rewritten (but for a change of how the digest is encoded,
+  ``api.fingerprint_backfill``, which never changes what it names);
 * **what is wanted now** — the fingerprint of the current draft configuration.
 
 Freshness is the comparison, computed on read (ADR 0003 §11). The defect this
@@ -11,11 +12,11 @@ replaces stored neither: it re-derived a *historical* run's fingerprint from its
 config snapshot using whatever code happened to be reading, so editing the
 fingerprint function silently re-labelled every past run.
 
-The map from phase key to fingerprint is explicit rather than clever. There are
-two real phases and they answer to different config subsets — data preparation
-to region, sources and grid knobs; indicator computation to those *plus* the
-indicator selection — and a scheme that derived one from the other would have to
-be undone the first time a phase needed its own.
+The map from phase key to fingerprint is explicit rather than clever. Each phase
+answers to its own nodes' settings identities (``compute_fingerprints``): data
+preparation to its loaders' params, indicator computation to its indicators'
+effective params, the report to its own settings. None hashes another's; a change
+upstream reaches a phase as its upstream's new output.
 """
 
 from __future__ import annotations

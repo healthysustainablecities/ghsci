@@ -24,6 +24,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
 from tests.e2e.conftest import (
     run_workflow,
@@ -34,6 +35,8 @@ from tests.e2e.conftest import (
 )
 
 pytestmark = pytest.mark.e2e
+
+_LARGER_REGION = RegionFromBounds(bbox=(0.0, 0.0, 0.3, 0.3))
 
 _DATA_PREP = {
     "scope": "phase_only",
@@ -104,7 +107,9 @@ def test_stale_when_the_draft_diverges_from_what_was_built(
     assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
     assert _data_state(workflow_client, pid) == "current"
 
-    seed_draft(workflow_client, pid, workflow_config(tmp_path, target_year=2031))
+    # A setting the map's loaders are built from (the year would not do: with an
+    # uploaded raster it feeds none of them).
+    seed_draft(workflow_client, pid, workflow_config(tmp_path, region=_LARGER_REGION))
 
     assert _data_state(workflow_client, pid) == "stale"
 
@@ -170,7 +175,7 @@ def test_a_succeeded_indicator_phase_does_not_mask_a_stale_ingest(
     seed_draft(workflow_client, pid, workflow_config(tmp_path))
     assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
 
-    seed_draft(workflow_client, pid, workflow_config(tmp_path, target_year=2032))
+    seed_draft(workflow_client, pid, workflow_config(tmp_path, region=_LARGER_REGION))
     start_workflow(workflow_client, pid, **_INDICATORS)
     _settle(workflow_client, pid)
 

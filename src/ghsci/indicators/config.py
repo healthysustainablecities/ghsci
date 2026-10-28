@@ -15,7 +15,34 @@ from pydantic import ValidationError
 from ghsci.storage.errors import UnresolvableConfigError
 
 if TYPE_CHECKING:
+    from ghsci.indicators.methodology import MethodologyPolicy
     from ghsci.settings.project_config import ProjectConfig
+
+
+def effective_params_json(params: Any, policy: MethodologyPolicy) -> dict[str, Any]:
+    """An indicator's settings identity: its validated params (the model, or the
+    plain dict of a slug without one) as JSON, with the methodology merged in
+    AFTER validation (param models are ``extra="forbid"``).
+
+    ``methodology_policy`` is the SHA-256 of the rules themselves, not their
+    name: a version's rules move under it (legacy_v4_16 gains one at every
+    parity step), and ``methodology.py`` is out of the code identity because
+    they are here. A non-default version is also named, as ``methodology``; its
+    absence means ``legacy_v0``.
+
+    The worker persists and keys on this; the phase fingerprints hash the same
+    dict, so the two cannot disagree about what counts as a change."""
+    from ghsci.indicators.methodology import DEFAULT_METHODOLOGY, policy_sha256
+
+    params_json: dict[str, Any] = (
+        params.model_dump(mode="json")
+        if hasattr(params, "model_dump")
+        else dict(params)
+    )
+    if policy.version != DEFAULT_METHODOLOGY:
+        params_json["methodology"] = policy.version
+    params_json["methodology_policy"] = policy_sha256(policy)
+    return params_json
 
 
 def disabled_slugs(project_config: ProjectConfig) -> set[str]:
@@ -118,3 +145,42 @@ def indicator_params_by_slug(
                 f"indicators.overrides[{slug!r}] is invalid: {exc}"
             ) from exc
     return out
+
+
+def indicator_settings_identities(
+    project_config: ProjectConfig,
+) -> dict[str, dict[str, Any]]:
+    """What each indicator the project computes is asked to compute, by slug:
+    :func:`effective_params_json` of its project params (``indicator_params_by_slug``,
+    validated as the worker validates them) under the project's methodology.
+
+    Pure, against the catalog rather than the planner's schedulable set (which
+    reads the project database): a slug the data cannot satisfy has the settings
+    it would run with all the same. A disabled slug has none. Raises
+    ``UnresolvableConfigError`` for settings no run could resolve either."""
+    import ghsci.indicators.builtins  # noqa: F401 - the catalog the identities are over
+    from ghsci._params import validate_params
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.methodology import resolve_methodology
+    from ghsci.indicators.planner import catalog_execution_order
+
+    policy = resolve_methodology(project_config.methodology)
+    disabled = disabled_slugs(project_config)
+    slugs = [slug for slug in catalog_execution_order() if slug not in disabled]
+    params = indicator_params_by_slug(project_config, slugs)
+    identities: dict[str, dict[str, Any]] = {}
+    for slug in slugs:
+        spec = indicator_registry.get(slug).__indicator_spec__  # type: ignore[attr-defined]
+
+        def invalid(msg: str, slug: str = slug) -> Exception:
+            return UnresolvableConfigError(
+                f"indicator {slug!r} params failed validation: {msg}"
+            )
+
+        identities[slug] = effective_params_json(
+            validate_params(
+                spec.parameters_model, params.get(slug, {}), on_error=invalid
+            ),
+            policy,
+        )
+    return identities

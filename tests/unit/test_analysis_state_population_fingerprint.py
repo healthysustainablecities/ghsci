@@ -1,12 +1,14 @@
 """Tier 2 — the analysis-state fingerprint must see the aggregation lattice.
 
 ``AnalysisStateService.compute_fingerprints`` is what decides whether map
-layers and indicator results are reported ``current`` or ``stale``. It hashes a
-hand-listed set of config sections; the ``aggregation`` union (the lattice) and
-``population.round_value`` both feed ``apply_resolution.raster_grid_params``,
-so every one of those changes the built grid — a project switched onto a
-different lattice must not keep reporting ``current`` on cells built from the
-previous one.
+layers and indicator results are reported ``current`` or ``stale``. The map's
+digest is over the loaders' params as ``apply_resolution`` shapes them; the
+``aggregation`` union (the lattice) and, on a grid that is not legacy's,
+``population.round_value`` both feed ``raster_grid_params``, so every one of
+those changes the built grid — a project switched onto a different lattice must
+not keep reporting ``current`` on cells built from the previous one. The
+indicators' digest is over their own params: a lattice change reaches them as
+the map's new output, not as a settings change of theirs.
 
 The payload's rule is *what ingestion consumes*, which cuts both ways:
 ``population.threshold`` must stay out. It is a client-side map filter that
@@ -84,10 +86,11 @@ _FISHNET = {"aggregation": RegularGridAggregation()}
             _FISHNET,
             {"aggregation": RegularGridAggregation(grid_crs="EPSG:32628")},
         ),
-        # Rounding changes the stamped value, so it changes the data.
+        # Rounding changes the stamped value, so it changes the data. (Legacy's
+        # grid always rounds, so there the knob feeds nothing.)
         (
             "population.round_value=True",
-            {},
+            _FISHNET,
             {"population": PopulationConfig(round_value=True)},
         ),
     ],
@@ -103,8 +106,16 @@ def test_aggregation_or_value_change_invalidates_the_map(
         f"{label} changed but the map_layers fingerprint did not — the map "
         "would keep reporting 'current' while built on the old grid"
     )
-    # The indicator payload embeds the map payload, so it has to move too.
-    assert changed_indicators != baseline_indicators
+    # Not the indicators' own settings: they see the change as the map's new
+    # output (``upstream_generation_changed``), so their digest stays.
+    assert changed_indicators == baseline_indicators
+
+
+@pytest.mark.unit
+def test_rounding_on_legacys_grid_feeds_no_loader() -> None:
+    """Legacy's grid stores whole people whatever ``round_value`` says, so the
+    knob is in no loader's params and must not mark the map out of date."""
+    assert _digests(population=PopulationConfig(round_value=True)) == _digests()
 
 
 @pytest.mark.unit
@@ -141,11 +152,14 @@ def test_science_version_and_open_space_invalidate_what_they_change() -> None:
     assert (v1_map, v1_indicators) != (base_map, base_indicators)
     assert v1_map != base_map, "the science version rewrites the network"
 
+    assert v1_indicators != base_indicators, "and every indicator's rules"
+
     open_map, open_indicators = _digests(
         open_space=OpenSpaceConfig(threshold=Threshold(enabled=True, value=5000.0))
     )
     assert open_map != base_map
-    assert open_indicators != base_indicators
+    # The open-space loader's setting, not the indicators': they see its output.
+    assert open_indicators == base_indicators
 
 
 @pytest.mark.unit
@@ -368,3 +382,29 @@ def test_only_grids_whose_cells_hold_several_pixels_are_out_of_date_after_reappo
     with_revision = _SERVICE.compute_fingerprints(config)
     without = _SERVICE.compute_fingerprints(config, population_revisions=False)
     assert (with_revision.map_layers != without.map_layers) is moved
+
+
+@pytest.mark.unit
+def test_a_citation_edit_makes_only_the_report_out_of_date() -> None:
+    """No loader reads a dataset's citation, so the map and the results stay; the
+    report prints it, so the report does not."""
+    from ghsci.settings import DatasetMetadata
+
+    config = make_project_config()
+    osm = config.sources.osm.model_copy(
+        update={
+            "metadata": DatasetMetadata(
+                title="OSM, retitled", license="ODbL", citations=["OSM, retitled"]
+            )
+        }
+    )
+    retitled = config.model_copy(
+        update={"sources": config.sources.model_copy(update={"osm": osm})}
+    )
+    before, after = (_SERVICE.compute_fingerprints(c) for c in (config, retitled))
+
+    assert (after.map_layers, after.indicators) == (
+        before.map_layers,
+        before.indicators,
+    )
+    assert after.reports != before.reports
