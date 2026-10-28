@@ -29,6 +29,7 @@ from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.distributions import class_totals, percentile_sample
 from ghsci.api.downloads import file_response, geojson_file
 from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
+from ghsci.api.maintenance_service import invalidate_from
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.api.openapi import content, problem_responses
 from ghsci.api.pagination import (
@@ -106,17 +107,17 @@ async def delete_indicator_results(project_id: UUID, request: Request) -> Respon
 
     def _delete() -> None:
         assert_not_busy(request, project_id)
-        backend.delete_indicator_results(ProjectId(project_id))
         # The projection must not keep promising results the storage no longer
         # holds — freshness flips to stale so the next workflow recomputes.
         if plane is not None:
-            plane.phase_output.invalidate_current(
+            invalidate_from(
+                plane,
                 str(project_id),
-                "",
                 "indicator_computation",
                 now=datetime.now(UTC),
                 reason="results_deleted",
             )
+        backend.delete_indicator_results(ProjectId(project_id))
 
     await get_db_gate(request).run(_delete, label="indicator-results:delete")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

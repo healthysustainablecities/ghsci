@@ -44,7 +44,10 @@ async def parse_project_config(request: Request) -> ProjectConfig:
 
     content_type = _content_type(request)
     body = await request.body()
-    text = body.decode("utf-8") if body else ""
+    try:
+        text = body.decode("utf-8") if body else ""
+    except UnicodeDecodeError as exc:
+        raise JsonParseError("config body is not valid UTF-8") from exc
 
     if content_type in YAML_CONTENT_TYPES:
         return project_config_from_yaml(text)

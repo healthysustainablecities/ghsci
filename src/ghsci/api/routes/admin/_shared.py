@@ -16,6 +16,7 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from fastapi import Query, Request
 
+from ghsci.api.account_service import LastAdminProblem
 from ghsci.api.auth_dependencies import AuthRuntime
 from ghsci.api.auth_errors import AuthUnavailableProblem, translate_auth_errors
 from ghsci.api.errors import ProblemError
@@ -70,12 +71,6 @@ class DomainNotAllowedProblem(ProblemError):
     http_status = 400
     problem_code = "domain_not_allowed"
     problem_title = "Email domain is not permitted"
-
-
-class LastAdminProblem(ProblemError):
-    http_status = 409
-    problem_code = "last_active_admin"
-    problem_title = "Cannot remove the last active administrator"
 
 
 class AccountDeletionInProgressProblem(ProblemError):

@@ -13,6 +13,10 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 from ghsci.api.maintenance_service import invalidate_from, reset_project_data
 from ghsci.storage.ids import ProjectId
 
@@ -58,4 +62,54 @@ def test_clearing_indicator_results_stops_serving_the_reports_built_on_them() ->
     assert outputs.invalidated == [
         ("indicator_computation", "results_deleted"),
         ("report_generation", "results_deleted"),
+    ]
+
+
+@pytest.mark.parametrize("deletion_fails", [False, True])
+@pytest.mark.parametrize("scope", ["project", "system"])
+def test_project_http_clear_invalidates_descendants_before_deletion(
+    monkeypatch: pytest.MonkeyPatch, deletion_fails: bool, scope: str
+) -> None:
+    from ghsci.api.auth_dependencies import require_recent_admin_gate
+    from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
+    from ghsci.api.routes import indicator_results, system
+
+    outputs = _Outputs()
+
+    def delete(_pid: Any) -> None:
+        assert outputs.invalidated == [
+            ("indicator_computation", "results_deleted"),
+            ("report_generation", "results_deleted"),
+        ]
+        if deletion_fails:
+            raise RuntimeError("storage unavailable")
+
+    class Gate:
+        async def run(self, func: Any, **kwargs: Any) -> Any:
+            return func()
+
+    app = FastAPI()
+    app.include_router(
+        indicator_results.router if scope == "project" else system.router
+    )
+    app.dependency_overrides[require_recent_admin_gate] = lambda: None
+    app.state.maintenance = MaintenanceCoordinator()
+    app.state.backend = SimpleNamespace(
+        delete_indicator_results=delete,
+        delete_all_indicator_results=lambda: delete(None),
+        project_config=SimpleNamespace(
+            list_projects=lambda: [SimpleNamespace(id=uuid4())]
+        ),
+    )
+    app.state.control_plane = SimpleNamespace(phase_output=outputs)
+    app.state.db_gate = Gate()
+    monkeypatch.setattr(indicator_results, "assert_not_busy", lambda *args: None)
+    monkeypatch.setattr(system, "assert_not_busy", lambda *args: None)
+    client = TestClient(app, raise_server_exceptions=False)
+    path = f"projects/{uuid4()}" if scope == "project" else "system"
+    response = client.delete(f"/api/v1/{path}/indicator-results")
+    assert response.status_code == (500 if deletion_fails else 204)
+    assert [key for key, _ in outputs.invalidated] == [
+        "indicator_computation",
+        "report_generation",
     ]

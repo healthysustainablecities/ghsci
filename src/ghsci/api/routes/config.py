@@ -120,7 +120,7 @@ async def annotate_config(request: Request) -> Response:
     body = await request.body()
     try:
         data = json.loads(body) if body else {}
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise JsonParseError(str(exc)) from exc
     if not isinstance(data, dict):
         raise JsonParseError("config body must be a JSON object")

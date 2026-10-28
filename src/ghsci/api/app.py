@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import ExitStack
 from pathlib import Path
 from typing import NoReturn
 
@@ -53,7 +54,7 @@ from ghsci.api.errors import (
     unhandled_exception_handler,
     validation_handler,
 )
-from ghsci.api.lifespan import build_lifespan
+from ghsci.api.lifespan import build_lifespan, close_resource
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.middleware import (
     BodySizeLimitMiddleware,
@@ -186,6 +187,7 @@ def create_app(
     auth: AuthSettings | None = None,
     auth_store: AuthStore | None = None,
     mail: MailSettings | None = None,
+    _resources: ExitStack | None = None,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
 
@@ -391,6 +393,10 @@ def create_app(
                 "totp_encryption_keys"
             )
         app.state.auth_runtime = build_auth_runtime(auth, auth_store, mail)
+        if _resources is not None and app.state.auth_runtime.oauth is not None:
+            _resources.callback(
+                close_resource, "OAuth client", app.state.auth_runtime.oauth.close
+            )
         app.include_router(auth_router)
         app.include_router(tokens_router)
         # What the signed-in user can do about their own data: download it,
@@ -580,6 +586,19 @@ def build_app(
     *,
     cors: CorsSettings | None = None,
 ) -> FastAPI:
+    """Build the production app, unwinding acquisitions if construction fails."""
+    with ExitStack() as resources:
+        app = _build_app(deployment, cors=cors, resources=resources)
+        app.state.resources = resources.pop_all()
+        return app
+
+
+def _build_app(
+    deployment: DeploymentConfig | None,
+    *,
+    cors: CorsSettings | None,
+    resources: ExitStack,
+) -> FastAPI:
     """Production entry point — builds a StorageManager + lifespan-managed backend.
 
     The ``DeploymentConfig.storage.backend`` setting selects the
@@ -612,7 +631,11 @@ def build_app(
 
     manager = StorageManager(deployment=deployment)
     backend = manager.open_global_backend()
+    close_backend = getattr(backend, "close", None)
+    if callable(close_backend):
+        resources.callback(close_resource, "global backend", close_backend)
     auth_store = manager.open_auth_store() if auth_settings.mode != "disabled" else None
+    resources.callback(close_resource, "authentication store", manager.close_auth_store)
     if auth_store is not None and auth_settings.mode == "enforced":
         # Sentinel present + no database marker = a restored pre-activation
         # backup; fail closed with the repair instruction (§4.0).
@@ -660,12 +683,16 @@ def build_app(
         auth=auth_settings,
         auth_store=auth_store,
         mail=deployment.mail,
+        _resources=resources,
     )
     app.router.lifespan_context = build_lifespan(
-        deployment=deployment, manager=manager, backend=backend, auth_store=auth_store
+        deployment=deployment, backend=backend, auth_store=auth_store
     )
     app.state.deployment = deployment
     app.state.map_tile_cache = open_map_tile_cache(deployment)
+    close_tiles = getattr(app.state.map_tile_cache, "close", None)
+    if callable(close_tiles):
+        resources.callback(close_resource, "tile cache", close_tiles)
     # Production lineage emitter: strict — a transport the runtime can't honor
     # fails fast at startup (the apply worker, by contrast, builds it best-effort:
     # lineage must never stop an apply). Selection lives in
@@ -677,6 +704,14 @@ def build_app(
     # lineage emitter above.
     app.state.run_launcher = build_run_launcher(deployment.queue.backend)
 
+    # Register before installation, which can fail after opening the control plane.
+    resources.callback(close_resource, "control plane", manager.close_control_plane)
+    from ghsci.api.routes.gtfs import stop_downloads
+    from ghsci.cache import close_cache_services
+
+    resources.callback(close_resource, "cache services", close_cache_services)
+    resources.callback(close_resource, "GTFS downloads", stop_downloads)
+    resources.callback(close_resource, "workers", app.state.worker_supervisor.shutdown)
     install_workflow(
         app,
         deployment=deployment,

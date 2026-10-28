@@ -25,7 +25,6 @@ from ghsci.auth.sessions import SESSION_SWEEP_INTERVAL_S, utcnow
 from ghsci.auth.tokens import ENDED_TOKEN_RETENTION
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.interfaces.backend import GlobalBackend
-from ghsci.storage.manager import StorageManager
 from ghsci.storage.sqlite.auth_store import AuthStore
 
 # Module-level loggers only: see the NameError warning in ``ghsci.api.app`` —
@@ -110,7 +109,6 @@ def _sweep_auth_store(store: AuthStore, deployment: DeploymentConfig) -> None:
 def build_lifespan(
     *,
     deployment: DeploymentConfig,
-    manager: StorageManager,
     backend: GlobalBackend,
     auth_store: AuthStore | None,
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
@@ -213,9 +211,8 @@ def build_lifespan(
                     # down the API process.
                     _deletion_log.exception("deletion reconciliation pass failed")
 
-        await _converge_at_startup(app, backend=backend, auth_store=auth_store)
-
         try:
+            await _converge_at_startup(app, backend=backend, auth_store=auth_store)
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(
                     _reconcile_workflows(), name="workflow-reconciliation"
@@ -235,7 +232,7 @@ def build_lifespan(
                 finally:
                     stop.set()
         finally:
-            _teardown(app, manager=manager, backend=backend)
+            app.state.resources.close()
 
     return _lifespan
 
@@ -340,36 +337,9 @@ async def _converge_at_startup(
             )
 
 
-def _teardown(app: FastAPI, *, manager: StorageManager, backend: GlobalBackend) -> None:
-    """Stop the workers, then close every store, in dependency order."""
-
-    # Terminate — then kill — any live apply workers before releasing the
-    # backend. A worker also self-exits when the API dies (it watches a
-    # parent-liveness pipe, see worker_runner.spawn_worker), so this is the
-    # fast path for a graceful stop; the watchdog covers crashes/kill -9.
-    # The worker treats SIGTERM as a cooperative-cancel request and may not
-    # exit, so escalate to SIGKILL after a short grace.
-    app.state.worker_supervisor.shutdown()
-    from ghsci.api.routes.gtfs import stop_downloads
-
-    stop_downloads()
-    from ghsci.cache import close_cache_services
-
-    close_cache_services()
-    close_tile_cache = getattr(app.state.map_tile_cache, "close", None)
-    if callable(close_tile_cache):
-        close_tile_cache()
-    auth_runtime = getattr(app.state, "auth_runtime", None)
-    oauth = getattr(auth_runtime, "oauth", None)
-    if oauth is not None:
-        try:
-            oauth.close()
-        except Exception:  # noqa: BLE001 - continue closing local stores
-            _auth_log.exception("failed to close OAuth HTTP client")
-    control = getattr(app.state, "control_plane", None)
-    if control is not None:
-        control.close()
-    manager.close_auth_store()
-    close = getattr(backend, "close", None)
-    if callable(close):
+def close_resource(name: str, close: Callable[[], Any]) -> None:
+    """Attempt every cleanup without replacing the exception that caused it."""
+    try:
         close()
+    except Exception:  # noqa: BLE001 - other resources still need closing
+        _recovery_log.exception("failed to close %s", name)

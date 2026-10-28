@@ -35,6 +35,12 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
+from ghsci.api.account_service import (
+    ConfirmationMismatchProblem,
+    UserDeletionOut,
+    deletion_out,
+    freeze_account,
+)
 from ghsci.api.auth_dependencies import (
     AuthRuntime,
     CurrentUserDep,
@@ -53,12 +59,6 @@ from ghsci.api.dependencies import exclusive_maintenance_endpoint, get_deploymen
 from ghsci.api.downloads import file_response
 from ghsci.api.middleware.ratelimit import charge
 from ghsci.api.openapi import problem_responses, rate_limited
-from ghsci.api.routes.admin.users import (
-    ConfirmationMismatchProblem,
-    UserDeletionOut,
-    deletion_out,
-    freeze_account,
-)
 from ghsci.api.routes.auth import apply_cookie
 from ghsci.auth.audit import audit
 from ghsci.auth.cookies import clear_session_cookie

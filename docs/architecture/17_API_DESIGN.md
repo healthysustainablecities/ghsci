@@ -824,6 +824,20 @@ spoofable `Content-Length`) → `413` on exceed. The route is exempt from `BodyS
 file (uuid), so the client filename can't cause traversal. Disabled (`400`) when `uploads_dir` is
 unset.
 
+Multipart metadata is bounded independently of file data: at most 16 parts,
+32 headers totalling 16 KiB, 64 KiB of text fields, and a 200-byte boundary.
+The complete request is capped at the profile's file limit plus 128 KiB of
+multipart overhead, and must include its closing boundary. Refused or interrupted
+uploads remove their partial file.
+
+Within the single API process, uploads to the same account's directory serialize
+from usage measurement through completion or cleanup. Waiting more than two
+seconds returns the existing `429` problem with `Retry-After: 1`. Separate
+accounts may upload concurrently; disk-space checks and writes serialize in short
+sections and flush before the next check. This protects against competing API
+uploads, not unrelated processes consuming the volume; disk-full writes return
+the existing `507` problem and remove the partial file.
+
 ### Runs
 
 ADR 0003 replaced the per-run surface with a workflow one. The previously
