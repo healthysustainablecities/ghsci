@@ -76,6 +76,10 @@ class CacheGenerationRecord:
 
 
 class CacheCatalogRepository(Protocol):
+    def forget_payloads_under(self, root: str) -> None:
+        """Forget selections and artifacts removed by explicit cache cleanup."""
+        ...
+
     def get_source(
         self, provider: str, source_key: str
     ) -> CacheSourceRecord | None: ...

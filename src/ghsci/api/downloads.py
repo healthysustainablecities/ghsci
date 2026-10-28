@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import Response
 
@@ -23,13 +24,19 @@ def file_response(
     headers: dict[str, str] | None = None,
 ) -> Response:
     """``content`` as a file named ``filename``: saved (``attachment``) or shown
-    in the browser (``inline``). ``filename`` is built by the route from slugs,
-    ids and timestamps, never from free text, so it needs no escaping."""
+    in the browser (``inline``). Filenames use the same RFC 5987 encoding as
+    Starlette's disk downloads, including Unicode and header metacharacters."""
+    encoded = quote(filename)
+    content_disposition = (
+        f"{disposition}; filename*=utf-8''{encoded}"
+        if encoded != filename
+        else f'{disposition}; filename="{filename}"'
+    )
     return Response(
         content=content,
         media_type=media_type,
         headers={
-            "Content-Disposition": f'{disposition}; filename="{filename}"',
+            "Content-Disposition": content_disposition,
             **(headers or {}),
         },
     )

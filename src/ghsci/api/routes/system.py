@@ -258,15 +258,13 @@ async def clear_download_cache(request: Request) -> Response:
     # that never opens it.
     async with request.app.state.maintenance.exclusive():
         assert_not_busy(request)
-        await anyio.to_thread.run_sync(
-            maintenance_service.clear_downloads, get_deployment(request)
-        )
         plane = get_control_plane(request)
-        deployment = get_deployment(request)
-        if plane is not None and deployment is not None:
-            plane.cache_catalog.forget_payloads_under(
-                str(Path(deployment.cache.dir).resolve())
+        await anyio.to_thread.run_sync(
+            lambda: maintenance_service.clear_downloads(
+                get_deployment(request),
+                catalog=plane.cache_catalog if plane is not None else None,
             )
+        )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

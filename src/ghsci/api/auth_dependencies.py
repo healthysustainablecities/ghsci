@@ -1,9 +1,10 @@
 """Who is calling — session dependencies + the CSRF origin check.
 
 Authentication only (21_MULTI_USER.md §9.1): *what they may touch* stays in
-``api/dependencies.py``. Every dependency here is a plain ``def`` — FastAPI
-threadpools them, keeping SQLite reads and Argon2 off the event loop — and
-none goes anywhere near ``DbExecutionGate``, which exists to bound DuckDB.
+``api/dependencies.py``. Credential checks run in worker threads; identity
+dependencies bind the storage principal on the request task after those checks.
+Thread-local context changes cannot propagate back to that task. Authentication
+does not use ``DbExecutionGate``, which exists to bound project storage work.
 
 Route classes (§5.1a) map onto dependencies:
 
@@ -35,6 +36,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from fastapi.security import APIKeyCookie
 from fastapi.security.utils import get_authorization_scheme_param
+from starlette.concurrency import run_in_threadpool
 
 from ghsci.api.auth_errors import (
     AmbiguousCredentialsProblem,
@@ -281,12 +283,8 @@ def _bind(request: Request, caller: Caller) -> None:
     # Stash so the project loaders (api/dependencies.py) can enforce ownership
     # without re-resolving the session on every project-scoped request.
     request.state.identity = caller
-    # And bind the same id where code with no `Request` can reach it: a storage
-    # adapter scoping a transaction to a tenant runs far below anything that has
-    # seen HTTP (ADR 0007 P0 seam 5). Bound in the two funnels every session
-    # dependency passes through — binding it in each of them would be five
-    # chances for one route to be scoped by nobody.
-    set_request_principal(str(caller.user.id))
+    # Context variables are bound by the async dependency after this worker
+    # returns: setting one here would scope only the credential-check thread.
 
 
 def client_source(request: Request) -> str:
@@ -477,7 +475,7 @@ def request_owner_id(request: Request) -> str | None:
 
 
 @answers(401)
-def current_identity_any(
+async def current_identity_any(
     request: Request,
     runtime: AuthRuntimeDep,
     _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
@@ -485,14 +483,17 @@ def current_identity_any(
     """``session_any`` — ``/me``: active or pending, so a refresh mid-MFA
     can resume the challenge."""
 
-    identity = _resolve_identity(request, _require_runtime(runtime))
+    identity = await run_in_threadpool(
+        _resolve_identity, request, _require_runtime(runtime)
+    )
     if identity is None:
         raise AuthRequiredProblem()
+    set_request_principal(str(identity.user.id))
     return identity
 
 
 @answers(401)
-def current_user(
+async def current_user(
     request: Request,
     runtime: AuthRuntimeDep,
     _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
@@ -500,14 +501,14 @@ def current_user(
     """``authenticated`` — a fully active session; ``pending_mfa`` is not
     logged in (§4.9)."""
 
-    identity = _resolve_identity(request, _require_runtime(runtime))
-    if identity is None or identity.session.state != "active":
+    identity = await current_identity_any(request, runtime, _scheme)
+    if identity.session.state != "active":
         raise AuthRequiredProblem()
     return identity
 
 
 @answers(401)
-def current_identity_pending(
+async def current_identity_pending(
     request: Request,
     runtime: AuthRuntimeDep,
     _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
@@ -515,13 +516,10 @@ def current_identity_pending(
     """``mfa_challenge`` — the TOTP endpoints: a pending session mid-login,
     or an active one re-verifying for the recent-MFA window."""
 
-    identity = _resolve_identity(request, _require_runtime(runtime))
-    if identity is None:
-        raise AuthRequiredProblem()
-    return identity
+    return await current_identity_any(request, runtime, _scheme)
 
 
-def optional_identity(
+async def optional_identity(
     request: Request,
     runtime: AuthRuntimeDep,
     _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
@@ -533,11 +531,13 @@ def optional_identity(
 
     if runtime is None:
         return None
-    return _resolve_session(request, runtime)
+    identity = await run_in_threadpool(_resolve_session, request, runtime)
+    set_request_principal(str(identity.user.id) if identity is not None else None)
+    return identity
 
 
 @answers(401, 403)
-def require_admin(
+async def require_admin(
     request: Request,
     runtime: AuthRuntimeDep,
     _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
@@ -547,19 +547,21 @@ def require_admin(
     privileges, in every mode)."""
 
     checked = _require_runtime(runtime)
-    identity = _resolve_identity(request, checked)
-    if identity is None or identity.session.state != "active":
-        raise AuthRequiredProblem()
+    identity = await current_user(request, checked, _scheme)
     if identity.user.role != "admin":
         raise NotPermittedProblem()
-    with checked.store.repository() as repo:
-        if not checked.totp.is_confirmed(repo, identity.user.id):
-            raise NotPermittedProblem()
+
+    def confirmed() -> bool:
+        with checked.store.repository() as repo:
+            return checked.totp.is_confirmed(repo, identity.user.id)
+
+    if not await run_in_threadpool(confirmed):
+        raise NotPermittedProblem()
     return identity
 
 
 @answers(401, 403)
-def require_admin_gate(
+async def require_admin_gate(
     request: Request,
     runtime: AuthRuntimeDep,
     _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
@@ -573,7 +575,7 @@ def require_admin_gate(
 
     if runtime is None:
         return None
-    return require_admin(request, runtime, _scheme)
+    return await require_admin(request, runtime, _scheme)
 
 
 AdminGateDep = Annotated[Identity | None, Depends(require_admin_gate)]
@@ -601,7 +603,6 @@ def require_recent_admin(
 
 @answers(401, 403)
 def require_recent_admin_gate(
-    request: Request,
     admin: AdminGateDep,
     runtime: AuthRuntimeDep,
 ) -> Identity | None:
@@ -628,7 +629,7 @@ def require_recent_admin_gate(
 
 
 @answers(401, 503)
-def require_session(
+async def require_session(
     request: Request,
     runtime: AuthRuntimeDep,
     _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
@@ -651,11 +652,10 @@ def require_session(
         raise ProjectApisUnavailableProblem()
     raw = bearer_token(request)
     if raw is not None:
-        return _resolve_token(request, runtime, raw)
-    identity = _resolve_identity(request, runtime)
-    if identity is None or identity.session.state != "active":
-        raise AuthRequiredProblem()
-    return identity
+        caller = await run_in_threadpool(_resolve_token, request, runtime, raw)
+        set_request_principal(str(caller.user.id))
+        return caller
+    return await current_user(request, runtime, _scheme)
 
 
 IdentityAnyDep = Annotated[Identity, Depends(current_identity_any)]

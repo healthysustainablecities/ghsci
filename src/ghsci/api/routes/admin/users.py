@@ -347,8 +347,7 @@ def _owned_projects(request: Request, owner_id: str) -> list[OwnedProject]:
     backend = request.app.state.backend
     return [
         OwnedProject(id=str(record.id), codename=record.codename, name=record.name)
-        for record in backend.project_config.list_projects()
-        if getattr(record, "owner_id", None) == owner_id
+        for record in backend.project_config.list_projects_for_owner(owner_id)
     ]
 
 

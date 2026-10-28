@@ -78,13 +78,21 @@ def test_head_answers_what_get_answers_on_every_get_route(client: TestClient) ->
     assert not mismatched, "\n".join(mismatched)
 
 
-def test_head_carries_the_headers_get_sends(client: TestClient) -> None:
-    get = client.get("/api/v1/templates")
-    head = client.head("/api/v1/templates")
+@pytest.mark.parametrize("path", ["/api/v1/templates", "/openapi.json"])
+def test_head_carries_the_headers_get_sends(client: TestClient, path: str) -> None:
+    get = client.get(path)
+    head = client.head(path)
     assert head.status_code == 200
     assert head.content == b""
-    for name in ("etag", "cache-control", "content-type", "content-encoding", "vary"):
+    for name in ("content-type",):
         assert head.headers[name] == get.headers[name], name
+    for name in ("etag", "cache-control", "content-encoding", "vary"):
+        assert head.headers.get(name) == get.headers.get(name), name
+    if path == "/api/v1/templates":
+        assert get.headers["etag"]
+        assert get.headers["cache-control"]
+    if path == "/openapi.json":
+        assert get.headers["content-encoding"] == "gzip"
 
 
 def test_a_405_lists_head_beside_get(client: TestClient) -> None:

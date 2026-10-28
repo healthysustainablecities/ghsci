@@ -23,12 +23,8 @@ Three response classes get three different CSPs:
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
-from starlette.types import ASGIApp
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _BASE_HEADERS: tuple[tuple[str, str], ...] = (
     ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
@@ -98,34 +94,43 @@ def _csp_for(path: str, *, docs_enabled: bool) -> str:
     return _SPA_CSP
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+def apply_security_headers(
+    headers: MutableHeaders, *, path: str, status_code: int, docs_enabled: bool
+) -> None:
+    """One policy for normal responses, guard refusals, and the outer 500 handler."""
+    for name, value in _BASE_HEADERS:
+        headers[name] = value
+    headers["Content-Security-Policy"] = _csp_for(path, docs_enabled=docs_enabled)
+    if status_code >= 400:
+        headers.setdefault("Cache-Control", "no-store")
+    elif headers.get("content-type", "").startswith("text/html") and not _is_api_path(
+        path
+    ):
+        headers.setdefault("Cache-Control", "no-cache")
+    if "server" in headers:
+        del headers["server"]
+
+
+class SecurityHeadersMiddleware:
+    """Apply policy at response start without buffering files or opening a task."""
+
     def __init__(self, app: ASGIApp, *, docs_enabled: bool = True) -> None:
-        super().__init__(app)
+        self.app = app
         self.docs_enabled = docs_enabled
 
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: Callable[[Request], Awaitable[Response]],
-    ) -> Response:
-        path = request.url.path
-        response = await call_next(request)
-        for name, value in _BASE_HEADERS:
-            response.headers[name] = value
-        response.headers["Content-Security-Policy"] = _csp_for(
-            path, docs_enabled=self.docs_enabled
-        )
-        # HTML documents must revalidate: the SPA shell names hashed asset
-        # bundles that change every build, so a cached shell points at chunks
-        # that may no longer exist. Set explicitly rather than inheriting
-        # whatever FileResponse defaults to. Documents only — the hashed assets
-        # they reference are immutable and cached for a year by nginx. API
-        # responses are excluded; their routes own their own cache policy
-        # (e.g. ``no-store`` on /health).
-        is_html = response.headers.get("content-type", "").startswith("text/html")
-        if is_html and not _is_api_path(path):
-            response.headers.setdefault("Cache-Control", "no-cache")
-        # Don't advertise the framework stack.
-        if "server" in response.headers:
-            del response.headers["server"]
-        return response
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def secure(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                apply_security_headers(
+                    MutableHeaders(scope=message),
+                    path=scope["path"],
+                    status_code=message["status"],
+                    docs_enabled=self.docs_enabled,
+                )
+            await send(message)
+
+        await self.app(scope, receive, secure)

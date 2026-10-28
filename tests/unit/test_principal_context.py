@@ -101,14 +101,9 @@ async def test_a_spawned_task_inherits_the_spawning_principal() -> None:
     assert seen == ["dave"]
 
 
-def test_the_identity_funnel_binds_the_principal() -> None:
-    """Every session dependency resolves through `_resolve_identity`; binding
-    there rather than in each of them is what stops one route being scoped by
-    nobody. Nothing reads the principal yet — the Postgres adapter does not exist
-    — so this test is the only thing that would notice the call being removed.
-    (An access token's funnel binds it too:
-    ``tests/e2e/test_personal_access_tokens.py``.)
-    """
+def test_sync_identity_resolution_sets_state_without_rebinding_its_worker() -> None:
+    """The async dependency binds context after the credential worker returns.
+    A binding in the worker cannot reach subsequent route/storage execution."""
     from ghsci.api.auth_dependencies import _resolve_identity
 
     class _Repo:
@@ -143,4 +138,5 @@ def test_the_identity_funnel_binds_the_principal() -> None:
     with acting_as(None):
         identity = _resolve_identity(request, runtime)
         assert identity is not None
-        assert current_principal() == "user-42"
+        assert request.state.identity is identity
+        assert current_principal() is None

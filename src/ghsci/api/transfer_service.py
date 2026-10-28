@@ -33,17 +33,19 @@ import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from ghsci._hashing import sha256_file
 from ghsci.auth.audit import audit
 from ghsci.storage.errors import PreconditionFailedError
-from ghsci.storage.ids import new_row_id
+from ghsci.storage.ids import ProjectId, new_row_id
 from ghsci.storage.interfaces.isolation import (
     IsolationRepository,
     TransferAsset,
     TransferOperation,
     TransferState,
 )
+from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.uploads import iter_config_paths, user_uploads_root
 
 
@@ -79,10 +81,12 @@ class OwnershipTransferService:
     # -- preconditions -------------------------------------------------
 
     def _project(self, project_id: str) -> Any:
-        for record in self._backend.project_config.list_projects():
-            if str(record.id) == project_id:
-                return record
-        raise TransferRefused("project_not_found", f"no project {project_id}")
+        try:
+            return self._backend.project_config.get_project(ProjectId(UUID(project_id)))
+        except (UnknownProjectError, ValueError) as exc:
+            raise TransferRefused(
+                "project_not_found", f"no project {project_id}"
+            ) from exc
 
     def _assert_quiescent(self, project_id: str) -> None:
         active = [
@@ -99,12 +103,8 @@ class OwnershipTransferService:
 
     def _assert_destination_available(self, record: Any, dst_owner_id: str) -> None:
         for catalog in (self._backend.project_config, self._mirror):
-            for candidate in catalog.list_projects():
-                if (
-                    candidate.id != record.id
-                    and candidate.owner_id == dst_owner_id
-                    and candidate.codename == record.codename
-                ):
+            for candidate in catalog.list_projects_for_owner(dst_owner_id):
+                if candidate.id != record.id and candidate.codename == record.codename:
                     raise TransferRefused(
                         "destination_codename_conflict",
                         f"the destination already owns project codename "

@@ -23,6 +23,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from ghsci.observability import log_context, trace_id_from_traceparent
+from ghsci.principal import acting_as
 
 # 00-<32 hex>-<16 hex>-<2 hex>. Per W3C Trace Context.
 _TRACEPARENT_RE = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
@@ -71,7 +72,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
         # Bind the IDs so every log record emitted while handling this request
         # carries them (the contextvar is copied into the downstream task).
-        with log_context(request_id=request_id, trace_id=trace_id):
+        with acting_as(None), log_context(request_id=request_id, trace_id=trace_id):
             response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
         response.headers["traceparent"] = traceparent

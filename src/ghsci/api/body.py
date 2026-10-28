@@ -56,6 +56,6 @@ async def parse_project_config(request: Request) -> ProjectConfig:
     # produce a normal request_validation_failed error.
     try:
         raw: Any = json.loads(text) if text else {}
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise JsonParseError(str(exc)) from exc
     return ProjectConfig.model_validate(raw)

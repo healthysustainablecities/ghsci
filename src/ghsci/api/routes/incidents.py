@@ -34,7 +34,7 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._time import as_utc
-from ghsci.api.dependencies import get_control_plane, get_db_gate
+from ghsci.api.dependencies import get_backend, get_control_plane, get_db_gate
 from ghsci.api.pagination import (
     DEFAULT_PAGE_SIZE,
     InvalidCursorError,
@@ -160,10 +160,6 @@ class RunDiagnosticsResponse(BaseModel):
     incident_count: int
 
 
-def _backend(request: Request) -> Any:
-    return request.app.state.backend
-
-
 def _failed_steps(
     tasks: Iterable[Any], records: list[IncidentRecord], root: IncidentRecord | None
 ) -> list[FailedStep]:
@@ -216,7 +212,7 @@ def _failed_step(task: Any, incident: IncidentRecord | None) -> FailedStep:
 @incidents_router.get("/{incident_id}", status_code=status.HTTP_200_OK)
 async def get_incident(incident_id: UUID, request: Request) -> IncidentResponse:
     def _get() -> IncidentResponse:
-        record = _backend(request).incident.get(str(incident_id))
+        record = get_backend(request).incident.get(str(incident_id))
         return IncidentResponse.from_record(record)
 
     return await get_db_gate(request).run(_get, label="incidents:get")
@@ -241,7 +237,7 @@ async def list_run_incidents(
     before = _cursor_to_keyset(page_token) if page_token is not None else None
 
     def _list() -> PageEnvelope[IncidentResponse]:
-        records = _backend(request).incident.list_for_run(str(run_id))
+        records = get_backend(request).incident.list_for_run(str(run_id))
         if before is not None:
             records = [r for r in records if _keyset(r) < before]
         page = records[:limit]
@@ -268,7 +264,7 @@ async def get_run_diagnostics(run_id: UUID, request: Request) -> RunDiagnosticsR
     """
 
     def _get() -> RunDiagnosticsResponse:
-        backend = _backend(request)
+        backend = get_backend(request)
         rid = RunId(run_id)
         try:
             run = backend.run.get(rid)
@@ -371,7 +367,7 @@ async def list_project_incidents(
     before = _cursor_to_keyset(page_token) if page_token is not None else None
 
     def _list() -> PageEnvelope[IncidentResponse]:
-        backend = _backend(request)
+        backend = get_backend(request)
         pid = ProjectId(project_id)
         # 404 for an unknown project, matching the other project-scoped list
         # routes. Safe here: deleting a project deletes its incidents too, so

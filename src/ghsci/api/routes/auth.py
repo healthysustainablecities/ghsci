@@ -371,7 +371,7 @@ def logout(
 
 
 @router.get("/me", response_model=UserOut)
-def me(request: Request, response: Response, identity: IdentityAnyDep) -> UserOut:
+def me(response: Response, identity: IdentityAnyDep) -> UserOut:
     """The SPA's session probe — cheap, 401-never-redirect, and accepts a
     ``pending_mfa`` session so a refresh mid-challenge can resume (§9.4)."""
 

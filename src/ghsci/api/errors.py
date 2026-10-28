@@ -801,6 +801,9 @@ def _problem(
     headers: dict[str, str] = {}
     if request_id:
         headers["X-Request-ID"] = request_id
+    traceparent = getattr(request.state, "traceparent", None)
+    if traceparent:
+        headers["traceparent"] = traceparent
     if extra_headers:
         headers.update(extra_headers)
     return JSONResponse(
@@ -1000,7 +1003,12 @@ async def validation_handler(request: Request, exc: Exception) -> JSONResponse:
         # include_context=False drops the raw exception object that custom
         # validators put in ``ctx`` (e.g. a ValueError) — it isn't JSON
         # serializable and would otherwise 500. ``msg`` already carries the text.
-        context={"errors": exc.errors(include_url=False, include_context=False)},
+        # Raw configuration values can contain private URLs and credentials.
+        context={
+            "errors": exc.errors(
+                include_url=False, include_context=False, include_input=False
+            )
+        },
     )
 
 
@@ -1066,6 +1074,8 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Sanitized 500 — full traceback lands in the log only."""
+    from ghsci.api.middleware.security import apply_security_headers
+
     request_id = getattr(request.state, "request_id", "unknown")
     _log.exception(
         "unhandled exception in %s %s (request_id=%s)",
@@ -1073,11 +1083,23 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
         request.url.path,
         request_id,
         exc_info=exc,
+        extra={
+            "request_id": request_id,
+            "trace_id": getattr(request.state, "trace_id", None),
+        },
     )
-    return _problem(
+    response = _problem(
         request,
         status=500,
         code="internal_error",
         title="Internal server error",
         detail=f"An unexpected error occurred. Reference: {request_id}.",
     )
+    # Starlette's outer error handler runs outside user middleware.
+    apply_security_headers(
+        response.headers,
+        path=request.url.path,
+        status_code=500,
+        docs_enabled=request.app.docs_url is not None,
+    )
+    return response

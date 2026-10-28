@@ -31,9 +31,11 @@ from ghsci.api.project_db import (
 )
 from ghsci.geocoding import GeocodingService
 from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
+from ghsci.orchestration import OrchestrationEventBus
 from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
     UnknownProjectError,
@@ -71,12 +73,13 @@ ProjectConfigRepoDep = Annotated[
 ]
 
 
-def get_backend(request: Request) -> Any:
+def get_backend(request: Request) -> GlobalBackend:
     """The global ``StorageBackend`` off ``app.state``."""
-    return request.app.state.backend
+    backend: GlobalBackend = request.app.state.backend
+    return backend
 
 
-BackendDep = Annotated[Any, Depends(get_backend)]
+BackendDep = Annotated[GlobalBackend, Depends(get_backend)]
 
 
 def get_db_gate(request: Request) -> DbExecutionGate:
@@ -145,12 +148,13 @@ def get_geocoder(request: Request) -> GeocodingService:
     return geocoder
 
 
-def get_event_bus(request: Request) -> Any:
+def get_event_bus(request: Request) -> OrchestrationEventBus:
     """The orchestration ``OrchestrationEventBus`` off ``app.state``."""
-    return request.app.state.event_bus
+    bus: OrchestrationEventBus = request.app.state.event_bus
+    return bus
 
 
-EventBusDep = Annotated[Any, Depends(get_event_bus)]
+EventBusDep = Annotated[OrchestrationEventBus, Depends(get_event_bus)]
 
 
 def get_maintenance_coordinator(request: Request) -> MaintenanceCoordinator | None:
