@@ -7,11 +7,13 @@
 		phases,
 		onPhaseAction,
 		action = null,
+		affected = '',
 		onAction
 	}: {
 		phases: ReadonlyArray<WorkflowPhaseView>;
 		onPhaseAction?: (phaseKey: string) => void | Promise<void>;
 		action?: WorkflowBarAction | null;
+		affected?: string;
 		onAction?: () => void | Promise<void>;
 	} = $props();
 	let open = $state(false);
@@ -22,6 +24,7 @@
 		title="Project workflow"
 		{phases}
 		{action}
+		{affected}
 		{onAction}
 		{onPhaseAction}
 		detailsOpen={open}

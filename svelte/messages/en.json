@@ -966,6 +966,19 @@
 	"report_view": "View",
 	"report_view_label": "View the report in {language}",
 	"request_access_privacy": "Your address and note are used only to answer this request: see the {notice}.",
+	"run_affected_checks": "Checks: {items}",
+	"run_affected_indicators": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} indicator",
+				"countPlural=other": "{count} indicators"
+			}
+		}
+	],
+	"run_affected_report": "Report",
+	"run_affected_updates": "Updates: {items}",
 	"run_all_steps": "All steps",
 	"run_away_ready": "While you were away, the analysis finished in {time}.",
 	"run_away_stopped": "While you were away, the analysis stopped.",

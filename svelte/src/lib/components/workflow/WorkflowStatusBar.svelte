@@ -22,6 +22,7 @@
 		phases,
 		running,
 		action = null,
+		affected = '',
 		detailsOpen = false,
 		onDetailsToggle,
 		onAction,
@@ -35,6 +36,8 @@
 		/** Whether a run is going. Omitted, a phase executing says so. */
 		running?: boolean;
 		action?: WorkflowBarAction | null;
+		/** What the next run would update and check, said beside "Needs an update". */
+		affected?: string;
 		detailsOpen?: boolean;
 		onDetailsToggle: () => void;
 		onAction?: () => void | Promise<void>;
@@ -132,6 +135,11 @@
 	// The page's own breakpoint: the analysis rail moves to a bottom sheet at the
 	// same width. Below it the run opens in a sheet and buttons keep their icons.
 	const wide = new MediaQuery('min-width: 40rem', true);
+
+	// Beside the headline, never a row of its own, so the bar keeps its height. Too
+	// long for a phone's bar, where the buttons take the room.
+	const showAffected = $derived(wide.current && restCondition === 'attention' && !!affected);
+
 	let sheetOpen = $state(false);
 	$effect(() => {
 		if (!view) sheetOpen = false;
@@ -179,7 +187,13 @@
 		{/if}
 	{:else}
 		<span class="size-2 shrink-0 rounded-full {conditionDotClass(restCondition)}"></span>
-		<span class="truncate text-[15px] font-semibold">{restHeadline}</span>
+		<span class="truncate text-[15px] font-semibold" class:shrink-0={showAffected}>
+			{restHeadline}
+		</span>
+		{#if showAffected}
+			<span class="text-muted-foreground min-w-0 truncate text-sm" title={affected}>{affected}</span
+			>
+		{/if}
 	{/if}
 {/snippet}
 
