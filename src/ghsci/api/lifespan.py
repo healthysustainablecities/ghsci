@@ -19,6 +19,7 @@ from fastapi import FastAPI
 
 from ghsci.api.auth_dependencies import AuthRuntime
 from ghsci.api.errors import MaintenanceInProgressError
+from ghsci.api.region_thumbnails import fill_missing_region_thumbnails
 from ghsci.api.usage_sweep import sweep_forever
 from ghsci.auth.sessions import SESSION_SWEEP_INTERVAL_S, utcnow
 from ghsci.auth.tokens import ENDED_TOKEN_RETENTION
@@ -34,6 +35,7 @@ _cache_log = logging.getLogger("ghsci.cache")
 _deletion_log = logging.getLogger("ghsci.deletion")
 _link_keys_log = logging.getLogger("ghsci.gtfs.link_keys")
 _recovery_log = logging.getLogger("ghsci.workflow.recovery")
+_thumbnail_log = logging.getLogger("ghsci.api.region_thumbnails")
 
 #: How often each loop wakes to check for a stop, and the period of cache
 #: retention. The auth store sweep runs every ``SESSION_SWEEP_INTERVAL_S``, which
@@ -224,6 +226,9 @@ def build_lifespan(
                 # on its request event, because TaskGroup.__aexit__ awaits
                 # children and a task blocked forever would hang shutdown.
                 tasks.create_task(sweep_forever(app, stop), name="usage-sweep")
+                tasks.create_task(
+                    _fill_region_thumbnails(app, backend), name="region-thumbnails"
+                )
                 try:
                     yield
                 finally:
@@ -232,6 +237,23 @@ def build_lifespan(
             _teardown(app, manager=manager, backend=backend)
 
     return _lifespan
+
+
+async def _fill_region_thumbnails(app: FastAPI, backend: GlobalBackend) -> None:
+    """Thumbnails for projects prepared before they existed: one pass per start,
+    in the background, never blocking or failing it."""
+    control = getattr(app.state, "control_plane", None)
+    if control is None:
+        return
+    drawn = await _fail_open(
+        _thumbnail_log,
+        "filling missing region thumbnails failed",
+        fill_missing_region_thumbnails,
+        control,
+        backend.open_project_backend,
+    )
+    if drawn:
+        _thumbnail_log.info("drew the region thumbnails of %d project(s)", drawn)
 
 
 async def _converge_at_startup(

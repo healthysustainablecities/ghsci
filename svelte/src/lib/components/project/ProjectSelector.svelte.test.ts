@@ -1,371 +1,369 @@
 import { render } from 'vitest-browser-svelte';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { QueryClient } from '@tanstack/svelte-query';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+
+type Card = {
+	project_id: string;
+	codename: string;
+	name: string;
+	created_at: string;
+	origin_template_id?: string | null;
+	country_code: string | null;
+	target_year: number | null;
+	status: string;
+	last_run_at: string | null;
+	area_km2: number | null;
+	outline_path: string | null;
+};
+
+const card = (id: string, name: string, more: Partial<Card>): Card => ({
+	project_id: id,
+	codename: id,
+	name,
+	created_at: '2026-10-01T09:00:00Z',
+	origin_template_id: null,
+	country_code: 'IT',
+	target_year: 2026,
+	status: 'current',
+	last_run_at: '2026-10-13T09:00:00Z',
+	area_km2: 260.8,
+	outline_path: 'M0 0L10 0L10 10Z',
+	...more
+});
+
+// In the server's order (most recent activity first): the page keeps it.
+const SIX: Card[] = [
+	card('p-mex', 'Mexico City', { country_code: 'MX', status: 'running', last_run_at: null }),
+	card('p-par', 'Parma', {}),
+	card('p-flo', 'Florence', { status: 'failed' }),
+	card('p-rom', 'Rome', { status: 'stale' }),
+	card('p-tur', 'Turin', { status: 'incomplete', area_km2: null, outline_path: null }),
+	card('p-mal', 'Málaga', { country_code: 'ES', status: 'missing', last_run_at: null })
+];
 
 const mocks = vi.hoisted(() => ({
-	// Typed rather than inferred: without `origin_template_id` in the element
-	// type, every test that sets one is a type error, and inference from the
-	// first literal is what decides that.
-	projects: [
-		{
-			project_id: 'p1',
-			codename: 'las-palmas',
-			name: 'Las Palmas',
-			created_at: '2026-06-06T00:00:00Z'
-		}
-	] as {
-		project_id: string;
-		codename: string;
-		name: string;
-		created_at: string;
-		origin_template_id?: string | null;
-	}[],
-	enums: {
-		countries: [
-			{ code: 'IT', name: 'Italy' },
-			{ code: 'ES', name: 'Spain' }
-		]
-	},
+	cards: [] as unknown[],
+	loading: false,
+	error: false,
+	refetch: vi.fn(),
 	templates: [
 		{
 			id: 'las-palmas',
-			version: '1',
+			version: '7',
 			name: 'Las Palmas de Gran Canaria',
 			description: 'A complete worked example.',
 			config_hash: 'abc123',
 			country_code: 'ES',
-			target_year: 2026,
-			estimated_runtime_minutes: 45,
-			estimated_storage_gb: 3
+			target_year: 2026
 		}
 	],
-	queryLoading: false,
-	queryError: false,
-	queryFetching: false,
-	refetch: vi.fn()
+	renameProject: vi.fn(),
+	duplicateProject: vi.fn(),
+	pinPlace: vi.fn()
 }));
 
-// Feed the selector a static project list (no tanstack/network) so we can drive
-// the delete-confirm flow deterministically.
 vi.mock('#lib/api/queries.js', () => ({
-	projectsQuery: () => ({
-		data: mocks.projects,
-		isLoading: mocks.queryLoading,
-		isError: mocks.queryError,
-		isFetching: mocks.queryFetching,
+	projectCardsQuery: () => ({
+		get data() {
+			return mocks.cards;
+		},
+		get isLoading() {
+			return mocks.loading;
+		},
+		get isError() {
+			return mocks.error;
+		},
+		isFetching: false,
 		refetch: mocks.refetch
 	}),
 	catalogEnumsQuery: () => ({
-		data: mocks.enums,
-		isLoading: false,
-		isError: false
+		data: {
+			countries: [
+				{ code: 'IT', name: 'Italy' },
+				{ code: 'ES', name: 'Spain' },
+				{ code: 'US', name: 'United States' }
+			]
+		}
 	}),
-	templatesQuery: () => ({
-		data: mocks.templates,
-		isLoading: false,
-		isError: false
+	templatesQuery: () => ({ data: mocks.templates, isLoading: false }),
+	placeSearchQuery: () => ({
+		data: {
+			candidates: [
+				{
+					display_name: 'Parma, Emilia-Romagna, Italia',
+					osm_type: 'relation',
+					osm_id: 43452,
+					country_code: 'IT',
+					place_type: 'city',
+					area_sqkm: 261
+				}
+			],
+			filtered_out: 0
+		},
+		isFetching: false,
+		error: undefined
 	})
 }));
+vi.mock('#lib/api/projectActions.js', () => ({
+	renameProject: mocks.renameProject,
+	duplicateProject: mocks.duplicateProject
+}));
+vi.mock('#lib/region/place.js', () => ({
+	// A stand-in for the assembly, which `region/place.test.ts` covers.
+	placeRegion: (candidate: Record<string, unknown>, bufferM: number) => ({
+		kind: 'place',
+		query: candidate.display_name,
+		country_code: candidate.country_code,
+		osm_type: candidate.osm_type,
+		osm_id: candidate.osm_id,
+		buffer_m: bufferM
+	}),
+	pinPlace: mocks.pinPlace
+}));
+vi.mock('$app/state', () => ({
+	get page() {
+		return pageStateMock;
+	}
+}));
+vi.mock('$app/navigation', () => ({
+	goto: vi.fn(),
+	pushState: (url: string, state: App.PageState) => pushStateMock(url, state),
+	replaceState: (url: string, state: App.PageState) => replaceStateMock(url, state)
+}));
 
+import Harness from '#lib/test/EditorQueryHarness.svelte';
+import { onboardingStore } from '#lib/stores/onboarding.svelte.js';
+import { pageStateMock, pushStateMock, replaceStateMock } from '#lib/test/pageStateMock.svelte.js';
 import ProjectSelector from './ProjectSelector.svelte';
 
 beforeEach(() => {
-	mocks.queryLoading = false;
-	mocks.queryError = false;
-	mocks.queryFetching = false;
+	mocks.cards = SIX;
+	mocks.loading = false;
+	mocks.error = false;
 	mocks.refetch.mockReset();
+	mocks.renameProject.mockReset().mockResolvedValue(undefined);
+	mocks.duplicateProject.mockReset().mockResolvedValue('p-copy');
+	mocks.pinPlace.mockReset().mockResolvedValue({
+		region: { kind: 'place', query: 'Parma, Emilia-Romagna, Italia', country_code: 'IT' },
+		countryCode: 'IT',
+		resolved: {}
+	});
+	onboardingStore.reset();
+	pageStateMock.state = {};
+	// Closing the shallow-routed dialog goes Back; the test's own history must not.
+	vi.spyOn(history, 'back').mockImplementation(() => (pageStateMock.state = {}));
 });
 
-// No projects at all — the selector's first-run state. Signing up no longer
-// reaches it (every account starts with its own copy of the built-in example);
-// deleting that copy, or a factory reset, does.
-const NO_PROJECTS: typeof mocks.projects = [];
+afterEach(() => vi.restoreAllMocks());
 
-async function mount(onDeleteProject = vi.fn()) {
-	const onCreateProject = vi.fn();
-	const onInstantiateTemplate = vi.fn();
-	const onOpenProject = vi.fn();
-	const screen = await render(ProjectSelector, {
-		currentId: '',
-		onOpenProject,
-		onCreateProject,
-		onInstantiateTemplate,
-		onDeleteProject
+async function mount() {
+	const handlers = {
+		onCreateProject: vi.fn(),
+		onInstantiateTemplate: vi.fn(),
+		onDeleteProject: vi.fn()
+	};
+	const screen = await render(Harness, {
+		props: {
+			client: new QueryClient(),
+			editor: ProjectSelector as never,
+			props: handlers
+		}
 	});
-	return { screen, onDeleteProject, onCreateProject, onInstantiateTemplate, onOpenProject };
+	return { screen, ...handlers };
 }
 
-test('first run: the template catalog, and no tabs to find it behind', async () => {
-	mocks.projects = NO_PROJECTS;
+function cardNames(): string[] {
+	return [...document.querySelectorAll('main ul > li a')].map((a) => a.textContent?.trim() ?? '');
+}
+
+test('cards keep the server order and say each project state in the Overview’s words', async () => {
 	const { screen } = await mount();
+
+	expect(cardNames()).toEqual(['Mexico City', 'Parma', 'Florence', 'Rome', 'Turin', 'Málaga']);
 	await expect
-		.element(screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }))
-		.toBeInTheDocument();
+		.element(screen.getByRole('link', { name: 'Parma' }))
+		.toHaveAttribute('href', '/projects/p-par');
+	// A draft that is not yet a project is not set up, never "Out of date".
+	await expect.element(screen.getByText('Not set up')).toBeVisible();
+	await expect.element(screen.getByText('Italy · 2026 · 261 km²').first()).toBeVisible();
+});
+
+test('the status filter counts each bucket and keeps only its projects', async () => {
+	const { screen } = await mount();
+
+	await expect.element(screen.getByRole('radio', { name: /All\s*6/ })).toBeVisible();
+	await expect.element(screen.getByRole('radio', { name: /Up to date\s*1/ })).toBeVisible();
+	await expect.element(screen.getByRole('radio', { name: /Running\s*1/ })).toBeVisible();
+	await screen.getByRole('radio', { name: /Needs attention\s*2/ }).click();
+
+	expect(cardNames()).toEqual(['Florence', 'Rome']);
+	await expect.element(screen.getByText('2 of 6')).toBeVisible();
+});
+
+test('search matches the name and the country, accents aside; nothing found says so', async () => {
+	const { screen } = await mount();
+	const search = screen.getByRole('searchbox', { name: 'Search projects' });
+
+	await search.fill('malaga');
+	expect(cardNames()).toEqual(['Málaga']);
+	await search.fill('spain');
+	expect(cardNames()).toEqual(['Málaga']);
+
+	await search.fill('xyz');
+	await expect.element(screen.getByText('No projects match “xyz”')).toBeVisible();
+	await screen.getByRole('button', { name: 'Clear filters' }).click();
+	expect(cardNames()).toHaveLength(6);
+});
+
+test('the example row can be hidden, and stays hidden', async () => {
+	const { screen } = await mount();
+
+	await screen.getByRole('button', { name: 'Hide the example' }).click();
+
 	await expect
-		.element(screen.getByRole('radio', { name: 'Switch project' }))
+		.element(screen.getByRole('button', { name: 'Hide the example' }))
 		.not.toBeInTheDocument();
-	await expect.element(screen.getByRole('radio', { name: 'New project' })).not.toBeInTheDocument();
+	expect(onboardingStore.exampleHidden).toBe(true);
 });
 
-test('the catalog and the blank-project form are both on screen, no click needed', async () => {
-	// The regression this guards: choosing to create used to REPLACE the catalog
-	// (and, on a returning user, the project list), so "how many copies of this do
-	// I already have" became unanswerable exactly when it mattered. Neither is
-	// behind a tab or a disclosure now.
-	mocks.projects = NO_PROJECTS;
+test('an example already copied opens that copy instead of making another', async () => {
+	mocks.cards = [...SIX, card('p-mine', 'Las Palmas', { origin_template_id: 'las-palmas' })];
 	const { screen } = await mount();
-	await expect.element(screen.getByLabelText('Project name')).toBeInTheDocument();
+
 	await expect
-		.element(screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }))
-		.toBeInTheDocument();
+		.element(screen.getByRole('link', { name: 'Open your copy' }))
+		.toHaveAttribute('href', '/projects/p-mine');
 });
 
-test('clicking a template creates the copy — no confirm step in between', async () => {
-	// The confirm step was removed on purpose. It re-described a template the user
-	// had already picked, and it guarded the wrong cost: instantiating writes a
-	// project row and starts NO workflow. The 45 minutes and 3 GB are confirmed
-	// separately, on the project page.
-	mocks.projects = NO_PROJECTS;
+test('a retried copy of the example reuses its idempotency key', async () => {
 	const { screen, onInstantiateTemplate } = await mount();
-	await screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }).click();
-	expect(onInstantiateTemplate).toHaveBeenCalledTimes(1);
-	expect(onInstantiateTemplate.mock.calls[0][0]).toMatchObject({
+	onInstantiateTemplate.mockRejectedValueOnce(new Error('timeout'));
+
+	await screen.getByRole('button', { name: 'Use the example' }).click();
+	await expect.poll(() => onInstantiateTemplate.mock.calls.length).toBe(1);
+	await screen.getByRole('button', { name: 'Use the example' }).click();
+	await expect.poll(() => onInstantiateTemplate.mock.calls.length).toBe(2);
+
+	const [first, second] = onInstantiateTemplate.mock.calls.map(([input]) => input);
+	expect(first).toMatchObject({
 		templateId: 'las-palmas',
-		templateVersion: '1',
-		templateHash: 'abc123',
 		projectName: 'Las Palmas de Gran Canaria'
 	});
+	expect(second.idempotencyKey).toBe(first.idempotencyKey);
 });
 
-test('a retry after a failure reuses the idempotency key, not a fresh one', async () => {
-	// Otherwise a request that succeeded server-side but lost its response would
-	// produce a SECOND project on the user's retry — the exact failure the key
-	// exists to prevent. Minting it per click instead of per component life is the
-	// easy mistake once the confirm step (which minted it once) is gone.
-	mocks.projects = NO_PROJECTS;
-	const onInstantiateTemplate = vi.fn((_input: { idempotencyKey: string }) =>
-		Promise.reject(new Error('boom'))
-	);
-	const screen = await render(ProjectSelector, {
-		currentId: '',
-		onOpenProject: vi.fn(),
-		onCreateProject: vi.fn(),
-		onInstantiateTemplate,
-		onDeleteProject: vi.fn()
-	});
-	await screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }).click();
-	await screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }).click();
-	expect(onInstantiateTemplate).toHaveBeenCalledTimes(2);
-	expect(onInstantiateTemplate.mock.calls[0][0].idempotencyKey).toBe(
-		onInstantiateTemplate.mock.calls[1][0].idempotencyKey
-	);
-});
-
-test('a template you already own OPENS your copy instead of making a second', async () => {
-	// The server allows one project per template per owner. Before this, the card
-	// still said "create" and the only outcome was a 409 the user could do nothing
-	// with — and before THAT, two identically-named projects created the same day,
-	// which no project list can tell apart.
-	mocks.projects = [
-		{
-			project_id: 'p-existing',
-			codename: 'las-palmas',
-			name: 'Las Palmas de Gran Canaria',
-			created_at: '2026-06-06T00:00:00Z',
-			origin_template_id: 'las-palmas'
-		}
-	];
-	const { screen, onOpenProject, onInstantiateTemplate } = await mount();
-	await expect.element(screen.getByText('Open your copy')).toBeInTheDocument();
-	await screen.getByRole('button', { name: /Open your copy/ }).click();
-	expect(onInstantiateTemplate).not.toHaveBeenCalled();
-	expect(onOpenProject).toHaveBeenCalledWith('p-existing', {
-		name: 'Las Palmas de Gran Canaria',
-		codename: 'las-palmas'
-	});
-});
-
-test('a template whose copy is mid-deletion is disabled, with a spinner', async () => {
-	// Deletion answers 202 and drops the control-plane mirror row LAST. Clicking
-	// inside that window is refused server-side, so an enabled card would only
-	// ever produce an error the user can do nothing about.
-	mocks.projects = [];
-	const screen = await render(ProjectSelector, {
-		currentId: '',
-		deletingTemplateIds: ['las-palmas'],
-		onOpenProject: vi.fn(),
-		onCreateProject: vi.fn(),
-		onInstantiateTemplate: vi.fn(),
-		onDeleteProject: vi.fn()
-	});
-	await expect.element(screen.getByText('Deleting your copy…')).toBeInTheDocument();
-	await expect.element(screen.getByRole('button', { name: /Deleting your copy/ })).toBeDisabled();
-});
-
-test('a project created blank does not claim a template card', async () => {
-	// `origin_template_id` is null for hand-made projects. Keying "do I own this"
-	// on the NAME instead would have hijacked the card for any project a user
-	// happened to call the same thing.
-	mocks.projects = [
-		{
-			project_id: 'p-blank',
-			codename: 'las-palmas',
-			name: 'Las Palmas de Gran Canaria',
-			created_at: '2026-06-06T00:00:00Z',
-			origin_template_id: null
-		}
-	];
-	const { screen, onInstantiateTemplate } = await mount();
-	await expect.element(screen.getByText('Open your copy')).not.toBeInTheDocument();
-	// Matched on the action rather than the name: a blank project called the same
-	// thing puts "Delete Las Palmas…" on screen too.
-	await screen.getByRole('button', { name: /Create a copy/ }).click();
-	expect(onInstantiateTemplate).toHaveBeenCalledTimes(1);
-});
-
-test('the failure alert can be dismissed, and a NEW failure still shows', async () => {
-	mocks.projects = [];
-	const screen = await render(ProjectSelector, {
-		currentId: '',
-		error: 'You already have a project from this template.',
-		onOpenProject: vi.fn(),
-		onCreateProject: vi.fn(),
-		onInstantiateTemplate: vi.fn(),
-		onDeleteProject: vi.fn()
-	});
-	await screen.getByRole('button', { name: 'Dismiss' }).click();
-	await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
-});
-
-test('trash → confirm fires onDeleteProject with the project id + name', async () => {
-	mocks.projects = [
-		{
-			project_id: 'p1',
-			codename: 'las-palmas',
-			name: 'Las Palmas',
-			created_at: '2026-06-06T00:00:00Z'
-		}
-	];
-	const { screen, onDeleteProject } = await mount();
-	await screen.getByLabelText('Delete Las Palmas').click();
-	// The confirm dialog's destructive action (exact, to not match the trash's
-	// "Delete Las Palmas" aria-label).
-	await screen.getByRole('button', { name: 'Delete', exact: true }).click();
-	expect(onDeleteProject).toHaveBeenCalledWith('p1', 'Las Palmas');
-});
-
-test('shows an inline error when the parent reports a failed open/create', async () => {
-	mocks.projects = [];
-	const screen = await render(ProjectSelector, {
-		currentId: '',
-		error: 'Could not open the project.',
-		onOpenProject: vi.fn(),
-		onCreateProject: vi.fn(),
-		onInstantiateTemplate: vi.fn(),
-		onDeleteProject: vi.fn()
-	});
-	await expect.element(screen.getByRole('alert')).toHaveTextContent('Could not open the project.');
-});
-
-test('replaces a failed project request with an actionable retry state', async () => {
-	mocks.projects = [];
-	mocks.queryError = true;
+test('with no projects the form and the example are the page, usable without a click', async () => {
+	mocks.cards = [];
 	const { screen } = await mount();
 
 	await expect
-		.element(screen.getByRole('alert'))
-		.toMatchTextContent('Could not connect to the API');
-	await screen.getByRole('button', { name: 'Retry' }).click();
-	expect(mocks.refetch).toHaveBeenCalledOnce();
-});
-
-test('creates projects from required name, country and year details', async () => {
-	mocks.projects = [];
-	const { screen, onCreateProject } = await mount();
-	await screen.getByLabelText('Project name').fill('Turin Mobility');
-	await screen.getByLabelText('Country code').click();
-	await screen.getByPlaceholder('Search country or code...').fill('Italy');
-	await screen.getByText('Italy').click();
-	await screen.getByLabelText('Target year').fill('2026');
-	await screen.getByRole('button', { name: 'Create project' }).click();
-
-	expect(onCreateProject).toHaveBeenCalledWith({
-		name: 'Turin Mobility',
-		countryCode: 'IT',
-		targetYear: 2026
-	});
-});
-
-test('returning: your projects and the template that makes them, on one screen', async () => {
-	// THE point of the merge. Unlimited instantiation is correct template
-	// semantics, so the guard against an accidental second 3 GB copy is that the
-	// copy you already own is visible above the catalog — not a server rule, and
-	// not a CTA that changes shape depending on what you own.
-	mocks.projects = [
-		{
-			project_id: 'p1',
-			codename: 'las-palmas',
-			name: 'Las Palmas de Gran Canaria',
-			created_at: '2026-06-06T00:00:00Z'
-		}
-	];
-	const { screen } = await mount();
-	// The owned copy…
+		.element(screen.getByRole('heading', { name: 'Start your first project' }))
+		.toBeVisible();
+	await expect.element(screen.getByLabelText('City or area')).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Use the example' })).toBeVisible();
 	await expect
-		.element(screen.getByLabelText('Delete Las Palmas de Gran Canaria'))
-		.toBeInTheDocument();
-	// …and the template that produced it, on the same screen. Matched on the
-	// action, since the delete button's aria-label ("Delete Las Palmas…") carries
-	// the name too.
-	await expect.element(screen.getByRole('button', { name: /Create a copy/ })).toBeInTheDocument();
-	await expect
-		.element(screen.getByRole('radio', { name: 'Switch project' }))
+		.element(screen.getByRole('radiogroup', { name: 'Filter by status' }))
 		.not.toBeInTheDocument();
 });
 
-test('does not expose internal codenames in the creation flow', async () => {
-	mocks.projects = [];
-	const { screen } = await mount();
-	await expect.element(screen.getByText(/codename/i)).not.toBeInTheDocument();
-	await expect.element(screen.getByRole('button', { name: 'Review' })).not.toBeInTheDocument();
-});
+test('a picked place names the project and creates it with that study area', async () => {
+	mocks.cards = [];
+	const { screen, onCreateProject } = await mount();
 
-test('disables the create CTA while instantiation is in flight (one click only)', async () => {
-	// A second click would send a second request. The idempotency key makes the
-	// server return the same project, but the UI should not need rescuing.
-	mocks.projects = NO_PROJECTS;
-	let release: () => void = () => {};
-	const onInstantiateTemplate = vi.fn(
-		(): Promise<void> =>
-			new Promise((resolve) => {
-				release = () => resolve();
-			})
+	await screen.getByLabelText('City or area').fill('Parma');
+	await screen.getByRole('option', { name: /Parma/ }).click();
+	await expect.element(screen.getByLabelText('Project name')).toHaveValue('Parma');
+	await screen.getByRole('button', { name: 'Create project' }).click();
+
+	await expect.poll(() => onCreateProject.mock.calls.length).toBe(1);
+	expect(mocks.pinPlace).toHaveBeenCalledWith(
+		expect.objectContaining({ kind: 'place', osm_id: 43452, country_code: 'IT' })
 	);
-	const screen = await render(ProjectSelector, {
-		currentId: '',
-		onOpenProject: vi.fn(),
-		onCreateProject: vi.fn(),
-		onInstantiateTemplate,
-		onDeleteProject: vi.fn()
-	});
-	await screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }).click();
-	await expect
-		.element(screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }))
-		.toBeDisabled();
-	expect(onInstantiateTemplate).toHaveBeenCalledTimes(1);
-	release();
+	expect(onCreateProject).toHaveBeenCalledWith(
+		{
+			name: 'Parma',
+			targetYear: new Date().getFullYear(),
+			countryCode: 'IT',
+			region: expect.objectContaining({ kind: 'place' })
+		},
+		{ drawBoundary: false }
+	);
 });
 
-test('trash → cancel does NOT fire onDeleteProject', async () => {
-	mocks.projects = [
-		{
-			project_id: 'p1',
-			codename: 'las-palmas',
-			name: 'Las Palmas',
-			created_at: '2026-06-06T00:00:00Z'
-		}
-	];
+test('creating with nothing filled in says what is missing', async () => {
+	mocks.cards = [];
+	const { screen, onCreateProject } = await mount();
+
+	await screen.getByRole('button', { name: 'Create project' }).click();
+
+	await expect.element(screen.getByText('Choose a city or area from the list.')).toBeVisible();
+	await expect.element(screen.getByText('Enter a name for the project.')).toBeVisible();
+	expect(onCreateProject).not.toHaveBeenCalled();
+});
+
+test('drawing the boundary instead asks for a country and goes to Region settings', async () => {
+	mocks.cards = [];
+	const { screen, onCreateProject } = await mount();
+
+	await screen.getByRole('button', { name: 'Draw or upload a boundary instead' }).click();
+	await screen.getByLabelText('Project name').fill('Boston');
+	await screen.getByRole('button', { name: 'Create and draw the boundary' }).click();
+
+	await expect.poll(() => onCreateProject.mock.calls.length).toBe(1);
+	const [input, options] = onCreateProject.mock.calls[0];
+	expect(input).toMatchObject({ name: 'Boston' });
+	expect(input.region).toBeUndefined();
+	expect(options).toEqual({ drawBoundary: true });
+});
+
+test('New project opens the dialog, and the example is one of its choices', async () => {
+	const { screen } = await mount();
+
+	await screen.getByRole('button', { name: 'New project' }).click();
+
+	expect(pageStateMock.state.newProject).toBe(true);
+	const dialog = screen.getByRole('dialog', { name: 'New project' });
+	await expect.element(dialog.getByLabelText('City or area')).toBeVisible();
+	await dialog.getByRole('radio', { name: /The example/ }).click();
+	await expect.element(dialog.getByRole('button', { name: 'Use the example' })).toBeVisible();
+});
+
+test('rename, duplicate and delete run from a card’s menu', async () => {
 	const { screen, onDeleteProject } = await mount();
-	await screen.getByLabelText('Delete Las Palmas').click();
-	await screen.getByRole('button', { name: 'Cancel' }).click();
-	expect(onDeleteProject).not.toHaveBeenCalled();
+
+	await screen.getByRole('button', { name: 'Actions for Parma' }).click();
+	await screen.getByRole('menuitem', { name: 'Rename' }).click();
+	const name = screen
+		.getByRole('dialog', { name: 'Rename project' })
+		.getByLabelText('Project name');
+	await name.fill('Parma 2026');
+	await screen.getByRole('button', { name: 'Rename', exact: true }).click();
+	await expect
+		.poll(() => mocks.renameProject.mock.calls[0]?.slice(0, 2))
+		.toEqual(['p-par', 'Parma 2026']);
+
+	await screen.getByRole('button', { name: 'Actions for Rome' }).click();
+	await screen.getByRole('menuitem', { name: 'Duplicate' }).click();
+	await expect
+		.poll(() => mocks.duplicateProject.mock.calls[0]?.slice(0, 2))
+		.toEqual(['p-rom', 'Rome (copy)']);
+
+	await screen.getByRole('button', { name: 'Actions for Turin' }).click();
+	await screen.getByRole('menuitem', { name: 'Delete…' }).click();
+	await screen.getByRole('button', { name: 'Delete' }).click();
+	await expect.poll(() => onDeleteProject.mock.calls[0]).toEqual(['p-tur', 'Turin']);
+});
+
+test('while loading, a placeholder grid; when the server fails, a way to try again', async () => {
+	mocks.loading = true;
+	const loading = await mount();
+	await expect.element(loading.screen.getByRole('status')).toHaveTextContent('Loading projects');
+	loading.screen.unmount();
+
+	mocks.loading = false;
+	mocks.error = true;
+	const failed = await mount();
+	await expect.element(failed.screen.getByText('Could not load your projects')).toBeVisible();
+	await failed.screen.getByRole('button', { name: 'Try again' }).click();
+	expect(mocks.refetch).toHaveBeenCalled();
 });

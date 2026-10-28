@@ -14,6 +14,7 @@ existing run rather than starting a new one.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -22,9 +23,11 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci._time import as_utc
+from ghsci.api.analysis_state import AnalysisStatus
 from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import (
+    AnalysisStateDep,
     DbGateDep,
     GtfsLinkKeysDep,
     ProjectConfigRepoDep,
@@ -35,6 +38,7 @@ from ghsci.api.downloads import file_response
 from ghsci.api.errors import (
     DraftNotFoundError,
     GtfsLinkKeyUnkept,
+    ProjectIdTakenError,
     ProtectedProjectError,
 )
 from ghsci.api.maintenance_service import (
@@ -43,7 +47,7 @@ from ghsci.api.maintenance_service import (
     repair_curated_integrity,
     reset_project_data,
 )
-from ghsci.api.openapi import content
+from ghsci.api.openapi import content, problem_responses
 from ghsci.api.pagination import (
     DEFAULT_PAGE_SIZE,
     PageEnvelope,
@@ -58,16 +62,18 @@ from ghsci.api.routes.project_deletions import (
     ProjectDeletionOut,
     project_deletion_out,
 )
-from ghsci.launch.gtfs_link_keys import LinkKeysNotKept
+from ghsci.launch.gtfs_link_keys import GtfsLinkKeys, LinkKeysNotKept
 from ghsci.settings.examples import is_builtin_fixture
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
+    ProjectConfigRepository,
     ProjectRecord,
     UnknownProjectError,
     UnknownSnapshotError,
 )
+from ghsci.storage.sqlite.repositories.region_thumbnail import RegionThumbnail
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
@@ -160,14 +166,98 @@ async def list_projects(
     owner_id = request_owner_id(request)
 
     def _list() -> list[ProjectSummary]:
-        records = (
-            repo.list_projects()
-            if owner_id is None
-            else repo.list_projects_for_owner(owner_id)
-        )
-        return [ProjectSummary.from_record(r) for r in records]
+        return [ProjectSummary.from_record(r) for r in _listed(repo, owner_id)]
 
     return await gate.run(_list, label="projects:list")
+
+
+class ProjectCard(ProjectSummary):
+    """A project as the home page's card shows it: its identity, what it is
+    about, and how it stands. Country and year come from the draft and are
+    absent while the draft has none."""
+
+    country_code: str | None = None
+    target_year: int | None = None
+    #: The project's ``overall_status`` (``AnalysisStateService.overall_statuses``).
+    status: AnalysisStatus
+    #: When its latest workflow finished, whatever the outcome.
+    last_run_at: datetime | None = None
+    #: The study area its current prepared data covers: geodesic area, and an
+    #: SVG path in a 160 x 100 box. Absent until data preparation has run.
+    area_km2: float | None = None
+    outline_path: str | None = None
+
+
+@router.get("/cards", status_code=status.HTTP_200_OK)
+async def list_project_cards(
+    request: Request,
+    repo: ProjectConfigRepoDep,
+    analysis: AnalysisStateDep,
+    gate: DbGateDep,
+) -> list[ProjectCard]:
+    """The caller's projects as the home page shows them, each with its status
+    and when it last ran. Most recent activity first: a project's last run, or
+    its creation when it is newer, so a new project or a copy is not listed
+    below every project that ran before it.
+
+    ``GET /api/v1/projects`` stays the bare identity list that the top bar and
+    the resume check read on every page."""
+
+    owner_id = request_owner_id(request)
+    plane = get_control_plane(request)
+
+    def _cards() -> list[ProjectCard]:
+        records = _listed(repo, owner_id)
+        # ponytail: one draft read per project; one SELECT with the drafts if
+        # lists reach hundreds.
+        drafts = {record.id: repo.get_draft(record.id) for record in records}
+        statuses = analysis.overall_statuses(drafts)
+        last_runs = analysis.last_run_times()
+        thumbnails = plane.region_thumbnail.by_project("") if plane else {}
+        cards = [
+            ProjectCard(
+                **ProjectSummary.from_record(record).model_dump(),
+                country_code=_draft_country(drafts[record.id]),
+                target_year=_draft_year(drafts[record.id]),
+                status=statuses[record.id],
+                last_run_at=last_runs.get(str(record.id)),
+                **_thumbnail_fields(thumbnails.get(str(record.id))),
+            )
+            for record in records
+        ]
+        return sorted(cards, key=_latest_activity, reverse=True)
+
+    return await gate.run(_cards, label="projects:cards")
+
+
+def _listed(repo: ProjectConfigRepository, owner_id: str | None) -> list[ProjectRecord]:
+    """The caller's projects, newest first: owner-scoped in storage (§5.1), or
+    every project when there is no identity (``disabled`` mode)."""
+    if owner_id is None:
+        return repo.list_projects()
+    return repo.list_projects_for_owner(owner_id)
+
+
+def _draft_country(draft: Mapping[str, object] | None) -> str | None:
+    country = draft.get("country") if draft else None
+    code = country.get("code") if isinstance(country, dict) else None
+    return code if isinstance(code, str) else None
+
+
+def _draft_year(draft: Mapping[str, object] | None) -> int | None:
+    year = draft.get("target_year") if draft else None
+    return year if isinstance(year, int) and not isinstance(year, bool) else None
+
+
+def _thumbnail_fields(thumbnail: RegionThumbnail | None) -> dict[str, Any]:
+    if thumbnail is None:
+        return {}
+    return {"area_km2": thumbnail.area_km2, "outline_path": thumbnail.outline_path}
+
+
+def _latest_activity(card: ProjectCard) -> datetime:
+    created = as_utc(card.created_at)
+    return max(created, as_utc(card.last_run_at)) if card.last_run_at else created
 
 
 @router.put("/{project_id}/draft", status_code=status.HTTP_200_OK)
@@ -213,34 +303,122 @@ async def save_draft(
     owner_id = request_owner_id(request)
 
     def _save() -> ProjectSummary:
-        if owner_id is not None:
-            try:
-                existing = repo.get_project(ProjectId(project_id))
-            except UnknownProjectError:
-                existing = None
-            if existing is not None and existing.owner_id != owner_id:
-                # Editing a project the caller does not own — 404, never 403
-                # (§5.1). An absent project falls through to the create path.
-                raise UnknownProjectError(str(project_id))
-        pid = ProjectId(project_id)
-        try:
-            config = link_keys.keep(
-                pid, draft.model_dump(), stored=lambda: repo.get_draft(pid)
-            )
-        except LinkKeysNotKept as exc:
-            raise GtfsLinkKeyUnkept() from exc
-        record = repo.save_draft(
-            pid,
-            name=draft.name,
-            codename=draft.codename,
-            config=config,
-            create_if_absent=create_if_absent,
+        record = _store_draft(
+            repo,
+            link_keys,
+            ProjectId(project_id),
+            draft.model_dump(),
             owner_id=owner_id,
+            create_if_absent=create_if_absent,
         )
-        link_keys.forget_removed(pid, config)
         return ProjectSummary.from_record(record)
 
     return await gate.run(_save, label="projects:save-draft")
+
+
+class DuplicateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: The copy's id, chosen by the client: a retry after a timeout sends the
+    #: same one and gets the copy already made instead of a second.
+    project_id: UUID
+    name: str = Field(min_length=1)
+
+
+@router.post(
+    "/{project_id}/duplicate",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[_OWN],
+    responses=problem_responses(409),
+)
+async def duplicate_project(
+    project_id: UUID,
+    body: DuplicateBody,
+    request: Request,
+    repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
+    link_keys: GtfsLinkKeysDep,
+) -> ProjectSummary:
+    """A new project with this project's settings under a new name, owned by the
+    caller. Settings only: no prepared data and no runs, as running it is its own
+    decision. Timetable link keys go with the settings.
+
+    A retry with the same ``project_id`` returns the copy already made; an id
+    that names any other project is refused (``project_id_taken``)."""
+
+    owner_id = request_owner_id(request)
+
+    def _duplicate() -> ProjectSummary:
+        source = ProjectId(project_id)
+        target = ProjectId(body.project_id)
+        settings = {**(repo.get_draft(source) or {}), "name": body.name}
+        existing = _owned_or_absent(repo, target, owner_id)
+        if existing is None:
+            record = _store_draft(
+                repo,
+                link_keys,
+                target,
+                {**settings, "codename": repo.get_project(source).codename},
+                owner_id=owner_id,
+                create_if_absent=True,
+            )
+        elif _without_codename(repo.get_draft(target)) == _without_codename(settings):
+            record = existing
+        else:
+            raise ProjectIdTakenError()
+        link_keys.copy(source, target, settings)
+        return ProjectSummary.from_record(record)
+
+    return await gate.run(_duplicate, label="projects:duplicate")
+
+
+def _owned_or_absent(
+    repo: ProjectConfigRepository, project_id: ProjectId, owner_id: str | None
+) -> ProjectRecord | None:
+    """The caller's project ``project_id``, or ``None`` when there is none.
+    Someone else's is 404, never 403 (§5.1): its existence is not disclosed."""
+    try:
+        existing = repo.get_project(project_id)
+    except UnknownProjectError:
+        return None
+    if owner_id is not None and existing.owner_id != owner_id:
+        raise UnknownProjectError(str(project_id))
+    return existing
+
+
+def _store_draft(
+    repo: ProjectConfigRepository,
+    link_keys: GtfsLinkKeys,
+    project_id: ProjectId,
+    draft: dict[str, Any],
+    *,
+    owner_id: str | None,
+    create_if_absent: bool,
+) -> ProjectRecord:
+    """Save ``draft`` as the caller's project ``project_id``: each pasted link's
+    key sealed apart first, and the keys of links it no longer has dropped."""
+    _owned_or_absent(repo, project_id, owner_id)
+    try:
+        config = link_keys.keep(
+            project_id, draft, stored=lambda: repo.get_draft(project_id)
+        )
+    except LinkKeysNotKept as exc:
+        raise GtfsLinkKeyUnkept() from exc
+    record = repo.save_draft(
+        project_id,
+        name=draft["name"],
+        codename=draft["codename"],
+        config=config,
+        create_if_absent=create_if_absent,
+        owner_id=owner_id,
+    )
+    link_keys.forget_removed(project_id, config)
+    return record
+
+
+def _without_codename(draft: Mapping[str, object] | None) -> dict[str, object]:
+    """A draft compared as settings: the store assigns a copy its own codename."""
+    return {key: value for key, value in (draft or {}).items() if key != "codename"}
 
 
 @router.get("/{project_id}/draft", status_code=status.HTTP_200_OK, dependencies=[_OWN])

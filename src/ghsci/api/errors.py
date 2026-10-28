@@ -307,6 +307,19 @@ class SupersededGenerationError(ProblemError):
         }
 
 
+class ProjectIdTakenError(ProblemError):
+    """A copy was asked for under the id of a project that is not that copy.
+
+    The client chooses a copy's id so that a retry lands on the copy already
+    made rather than making a second. An id that names a different project
+    would overwrite it, so it is refused. Maps to RFC 9457 409."""
+
+    http_status = 409
+    problem_code = "project_id_taken"
+    problem_title = "That project id is already in use"
+    problem_detail = "Another project already has this id. Retry with a new one."
+
+
 class DraftNotFoundError(ProblemError):
     """``GET …/draft`` for a project that has no draft yet. Distinct from
     ``UnknownProjectError`` so the 404 body says "no draft" rather than the

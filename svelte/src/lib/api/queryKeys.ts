@@ -13,6 +13,9 @@ import type { RegionInput } from '#lib/api/queries.js';
 
 export const queryKeys = {
 	projects: () => ['projects'] as const,
+	// Under `projects` on purpose: every invalidation of the list refreshes the
+	// cards too, with no second call at each site.
+	projectCards: () => ['projects', 'cards'] as const,
 	adminUsers: () => ['admin', 'users'] as const,
 	adminSweep: () => ['admin', 'users', 'sweep'] as const,
 	templates: () => ['templates'] as const,

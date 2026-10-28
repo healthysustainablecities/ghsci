@@ -241,6 +241,19 @@ class SqliteWorkflowRepository:
             for row in rows
         ]
 
+    def last_completed_at_by_project(self, scenario_key: str) -> dict[str, datetime]:
+        rows = fetch_all(
+            self._con,
+            "SELECT project_id, MAX(completed_at) AS completed_at FROM workflow_runs "
+            "WHERE scenario_key = ? AND completed_at IS NOT NULL GROUP BY project_id",
+            (scenario_key,),
+        )
+        return {
+            row["project_id"]: completed
+            for row in rows
+            if (completed := from_timestamp_text(row["completed_at"])) is not None
+        }
+
     def get_latest_workflow(
         self, project_id: str, scenario_key: str
     ) -> WorkflowRunRow | None:

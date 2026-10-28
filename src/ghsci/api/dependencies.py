@@ -20,6 +20,7 @@ from uuid import UUID
 
 from fastapi import Depends, Request
 
+from ghsci.api.analysis_state import AnalysisStateService
 from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
@@ -84,6 +85,18 @@ def get_db_gate(request: Request) -> DbExecutionGate:
 
 
 DbGateDep = Annotated[DbExecutionGate, Depends(get_db_gate)]
+
+
+def get_analysis_state_service(request: Request) -> AnalysisStateService:
+    """The analysis read model, wired to ``app.state``'s workflow control plane."""
+    return AnalysisStateService.over(
+        request.app.state.backend,
+        get_control_plane(request),
+        getattr(request.app.state, "phase_registry", None),
+    )
+
+
+AnalysisStateDep = Annotated[AnalysisStateService, Depends(get_analysis_state_service)]
 
 
 _NO_LINK_KEYS = GtfsLinkKeys(None, None)

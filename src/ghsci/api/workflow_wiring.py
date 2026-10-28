@@ -18,6 +18,7 @@ from fastapi import FastAPI
 
 from ghsci.api.account_deletion import AccountDeletionService
 from ghsci.api.deletion_service import DeletionReconciler, ProjectDeletionService
+from ghsci.api.region_thumbnails import record_region_thumbnail
 from ghsci.auth.key_ring import KeyRing
 from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.launch.run_launcher import should_use_worker
@@ -226,21 +227,22 @@ def install_workflow(
     )
     app.state.phase_registry = registry
 
+    def _project_backend(project_id: str) -> Any:
+        # Resolved per call rather than cached: the data-preparation subprocess
+        # takes the project's exclusive writer lock, so a handle held across a
+        # phase would be the wrong one by the time publication needs it.
+        return manager.open_global_backend().open_project_backend(
+            ProjectId(UUID(project_id))
+        )
+
     publisher = PhasePublisher(
         workflows=control_plane.workflow,
         outputs=control_plane.phase_output,
         registry=registry,
         unit_of_work=control_plane.unit_of_work,
         # The marker lives in the project's own database, because that is where
-        # the analytical state it attests to lives. Resolved per call rather
-        # than cached: the data-preparation subprocess takes the project's
-        # exclusive writer lock, so a handle held across a phase would be the
-        # wrong one by the time publication needs it.
-        markers_for=lambda project_id: (
-            manager.open_global_backend()
-            .open_project_backend(ProjectId(UUID(project_id)))
-            .phase_output_marker
-        ),
+        # the analytical state it attests to lives.
+        markers_for=lambda project_id: _project_backend(project_id).phase_output_marker,
     )
 
     phase_failures = FailureEnvelopeFactory(
@@ -272,7 +274,7 @@ def install_workflow(
         assert implementation.output_validator is not None
         validation = implementation.output_validator(workflow=workflow, phase=phase)
         try:
-            publisher.publish(
+            output = publisher.publish(
                 phase,
                 project_id=workflow.project_id,
                 scenario_id=workflow.scenario_id,
@@ -294,6 +296,18 @@ def install_workflow(
                 workflow, phase, exc, operation=f"publish:{phase.phase_key}"
             )
             raise
+        if phase.phase_key == "data_preparation":
+            # The project's card shows the study area this preparation wrote.
+            # A convenience: it never fails the publication it follows.
+            try:
+                record_region_thumbnail(
+                    control_plane, _project_backend(workflow.project_id), output.id
+                )
+            except Exception:  # noqa: BLE001 - the card falls back to a placeholder
+                logging.getLogger("ghsci.api.region_thumbnails").exception(
+                    "could not draw the region thumbnail of project %s",
+                    workflow.project_id,
+                )
 
     def _recording_launch_failures(launch: Any) -> Any:
         """The engine's launcher, recording an incident for a phase refused at

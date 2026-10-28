@@ -118,6 +118,8 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "task_run_downloads",
             # 0010 — a project's sealed secrets (a timetable link's key)
             "project_secret",
+            # 0012 — a project's study area drawn small, for its card
+            "region_thumbnail",
         }
         # runs/tasks are superseded by phase_runs/task_runs (ADR D4), never
         # recreated for compatibility.

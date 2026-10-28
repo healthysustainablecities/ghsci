@@ -42,6 +42,7 @@ _PROJECT = "/api/v1/projects/{project_id}"
 #: from third parties on the caller's behalf.
 _PROJECTS_READ: Final[tuple[str, ...]] = (
     "/api/v1/projects",
+    "/api/v1/projects/cards",
     f"{_PROJECT}/analysis/state",
     f"{_PROJECT}/assets",
     f"{_PROJECT}/attribution",

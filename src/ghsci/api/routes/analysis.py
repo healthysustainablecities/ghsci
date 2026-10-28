@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, status
 
-from ghsci.api.analysis_state import AnalysisState, AnalysisStateService
-from ghsci.api.dependencies import BackendDep, DbGateDep, get_control_plane
+from ghsci.api.analysis_state import AnalysisState
+from ghsci.api.dependencies import AnalysisStateDep, DbGateDep
 from ghsci.storage.ids import ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["analysis"])
@@ -27,23 +27,10 @@ router = APIRouter(prefix="/api/v1/projects", tags=["analysis"])
     response_model=AnalysisState,
 )
 async def get_analysis_state(
-    project_id: UUID, request: Request, backend: BackendDep, gate: DbGateDep
+    project_id: UUID, state: AnalysisStateDep, gate: DbGateDep
 ) -> AnalysisState:
     return await gate.run(
-        lambda: _analysis_state_service(request, backend).get_state(
-            ProjectId(project_id)
-        ),
-        label="analysis:state",
-    )
-
-
-def _analysis_state_service(
-    request: Request, backend: BackendDep
-) -> AnalysisStateService:
-    return AnalysisStateService.over(
-        backend,
-        get_control_plane(request),
-        getattr(request.app.state, "phase_registry", None),
+        lambda: state.get_state(ProjectId(project_id)), label="analysis:state"
     )
 
 
