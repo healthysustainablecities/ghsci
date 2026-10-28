@@ -24,6 +24,12 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from ghsci.api.account_service import (
+    ConfirmationMismatchProblem,
+    UserDeletionOut,
+    deletion_out,
+    freeze_account,
+)
 from ghsci.api.admin_usage import (
     MAX_CONSOLE_ACCOUNTS,
     AuthSnapshot,
@@ -33,7 +39,7 @@ from ghsci.api.admin_usage import (
     select_ids,
 )
 from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep, require_auth_runtime
-from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem, no_store
+from ghsci.api.auth_errors import NO_STORE, no_store
 from ghsci.api.db_gate import DbAdmissionError
 from ghsci.api.dependencies import (
     exclusive_maintenance_endpoint,
@@ -44,7 +50,6 @@ from ghsci.api.downloads import file_response
 from ghsci.api.errors import ProblemError
 from ghsci.api.openapi import content
 from ghsci.api.routes.admin._shared import (
-    LastAdminProblem,
     UserNotFoundProblem,
     translate_user_errors,
 )
@@ -54,8 +59,6 @@ from ghsci.auth.sessions import utcnow
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import (
-    LastActiveAdminError,
-    UserDeletionOperation,
     UserRole,
     UserStatus,
 )
@@ -75,31 +78,6 @@ class SelfDeletionProblem(ProblemError):
     http_status = 409
     problem_code = "self_deletion"
     problem_title = "You cannot delete your own account"
-
-
-class ConfirmationMismatchProblem(ProblemError):
-    """The typed address did not match. A user id in a URL is not something an
-    administrator can sanity-check, and this action has no undo."""
-
-    http_status = 400
-    problem_code = "confirmation_mismatch"
-    problem_title = "The confirmation address does not match that account"
-
-
-class TransferInFlightProblem(ProblemError):
-    """An ownership transfer is mid-flight in EITHER direction. Deleting now
-    would race a multi-step operation that is copying files between owners."""
-
-    http_status = 409
-    problem_code = "transfer_in_flight"
-    problem_title = "An ownership transfer involving this account is in flight"
-
-    def __init__(self, operation_id: str) -> None:
-        self.operation_id = operation_id
-        super().__init__(f"transfer {operation_id} is still in flight")
-
-    def problem_context(self) -> dict[str, Any] | None:
-        return {"operation_id": self.operation_id}
 
 
 class NotResumableProblem(ProblemError):
@@ -335,22 +313,6 @@ class UserDeleteBody(BaseModel):
     confirm_email: str
 
 
-class UserDeletionOut(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    operation_id: str
-    status: str
-    #: Populated once the operation stops making progress. `blocked` means a
-    #: workflow is still running and it is WAITING, not failing.
-    error_category: str | None = None
-    detail: str | None = None
-    projects_total: int = 0
-    projects_deleted: int = 0
-    #: There is none. A half-deleted account cannot be un-deleted, so offering
-    #: a cancel would be a lie; the field exists to say so in the contract.
-    cancellable: bool = False
-
-
 # --- helpers ---------------------------------------------------------
 
 
@@ -388,78 +350,6 @@ def _owned_projects(request: Request, owner_id: str) -> list[OwnedProject]:
         for record in backend.project_config.list_projects()
         if getattr(record, "owner_id", None) == owner_id
     ]
-
-
-def _assert_no_inflight_transfer(request: Request, user_id: str) -> None:
-    """Either direction. A transfer INTO this user would hand them a project
-    moments before the account that owns it disappears.
-
-    One indexed query on the transfer ledger, not a scan of every project
-    asking whether it has one: the number of transfers is what this question is
-    about, and it is nearly always zero.
-    """
-
-    plane = get_control_plane(request)
-    if plane is None:
-        return
-    active = plane.isolation.active_transfer_for_owner(user_id)
-    if active is not None:
-        raise TransferInFlightProblem(active.id)
-
-
-def _account_deletion_service(request: Request) -> Any:
-    return getattr(request.app.state, "account_deletion_service", None)
-
-
-def deletion_out(runtime: Any, operation: Any) -> UserDeletionOut:
-    with runtime.store.repository() as repo:
-        captured = repo.captured_projects(operation.id)
-    return UserDeletionOut(
-        operation_id=operation.id,
-        status=operation.stage,
-        error_category=operation.error_category,
-        detail=operation.error_message,
-        projects_total=len(captured),
-        projects_deleted=sum(1 for entry in captured if entry.state == "deleted"),
-    )
-
-
-async def freeze_account(
-    request: Request, target: Any, *, actor_id: AuthUserId
-) -> UserDeletionOperation:
-    """Close an account: the ONE path, whoever asks.
-
-    ``DELETE /admin/users/{id}`` and the account's own ``DELETE /auth/me`` both
-    end here, so the refusals (a transfer in flight, the last active
-    administrator) and the freeze itself cannot differ between them. What each
-    caller checks first — typed confirmation, recent MFA, the account's own
-    re-authentication — is the caller's.
-
-    Async so it can hold the EXCLUSIVE lease across the enumeration and the
-    write. It drains project mutations already admitted, so no new project can
-    be created for this owner between reading the authoritative set and
-    capturing it. It does NOT make the two databases atomic, and nothing here
-    pretends it does: the auth.sqlite write is its own transaction, and the
-    credential paths are covered separately by `is_user_deleting`. Every
-    synchronous store call goes through the threadpool — a sync SQLite read on
-    the event loop blocks every other request (`test_no_sync_db_on_loop`).
-    """
-
-    await run_in_threadpool(_assert_no_inflight_transfer, request, str(target.id))
-    service = _account_deletion_service(request)
-    if service is None:
-        raise AuthUnavailableProblem()
-    try:
-        async with request.app.state.maintenance.exclusive():
-            operation: UserDeletionOperation = await run_in_threadpool(
-                service.freeze,
-                target.id,
-                email_hint=target.email_normalized,
-                actor_id=actor_id,
-            )
-    except LastActiveAdminError as exc:
-        raise LastAdminProblem() from exc
-    return operation
 
 
 # --- routes ----------------------------------------------------------

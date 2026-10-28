@@ -301,7 +301,6 @@ async def clear_all_indicator_results(request: Request) -> Response:
 
     def _clear() -> None:
         assert_not_busy(request)  # under the slot
-        backend.delete_all_indicator_results()
         plane = get_control_plane(request)
         if plane is not None:
             now = datetime.now(UTC)
@@ -313,6 +312,7 @@ async def clear_all_indicator_results(request: Request) -> Response:
                     now=now,
                     reason="results_deleted",
                 )
+        backend.delete_all_indicator_results()
 
     async with request.app.state.maintenance.exclusive():
         await get_db_gate(request).run(_clear, label="system:clear-indicator-results")

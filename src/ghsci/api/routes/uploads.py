@@ -31,14 +31,18 @@ body in memory for the small-JSON API surface).
 
 from __future__ import annotations
 
+import errno
 import shutil
+import threading
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO
 
+import anyio
 from fastapi import APIRouter, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
@@ -73,7 +77,7 @@ router = APIRouter(prefix="/api/v1/uploads", tags=["uploads"])
 
 #: What a form adds around its file: the boundaries and the part's headers. A
 #: declared length this much over a limit is refused before the body is read.
-_FORM_ENVELOPE_BYTES = 64 * 1024
+_FORM_ENVELOPE_BYTES = 128 * 1024
 
 #: The request body, as the browser's ``FormData`` sends it. Declared here
 #: because the route reads the stream itself rather than taking ``UploadFile``.
@@ -131,6 +135,35 @@ def _limiter(request: Request, per_hour: int) -> RequestRateLimiter:
     return limiter
 
 
+class _UploadAdmission:
+    """Single-process admission: one upload per owner, short serialized writes."""
+
+    def __init__(self) -> None:
+        self.owners: dict[Path, tuple[anyio.Lock, int]] = {}
+        self.disk = threading.Lock()
+
+    @asynccontextmanager
+    async def owner(self, root: Path) -> AsyncIterator[None]:
+        lock, users = self.owners.get(root, (anyio.Lock(), 0))
+        self.owners[root] = (lock, users + 1)
+        try:
+            try:
+                with anyio.fail_after(2):
+                    await lock.acquire()
+            except TimeoutError as exc:
+                raise RateLimitedProblem(1) from exc
+            try:
+                yield
+            finally:
+                lock.release()
+        finally:
+            _, users = self.owners[root]
+            if users == 1:
+                del self.owners[root]
+            else:
+                self.owners[root] = (lock, users - 1)
+
+
 class _Destination:
     """The file part, written to its final path as it arrives and held to the
     upload's limits: ``(bytes, refusal)`` pairs, checked in order."""
@@ -140,10 +173,14 @@ class _Destination:
         root: Path,
         profile: UploadProfile,
         limits: list[tuple[int, Callable[[], ProblemError]]],
+        disk_lock: threading.Lock,
+        reserve_bytes: int,
     ) -> None:
         self._root = root
         self._profile = profile
         self._limits = limits
+        self._disk_lock = disk_lock
+        self._reserve_bytes = reserve_bytes
         self._signature_bytes = max(map(len, profile.signatures), default=0)
         self._head = b""
         self._out: IO[bytes] | None = None
@@ -175,7 +212,12 @@ class _Destination:
             self._head += data[: self._signature_bytes - len(self._head)]
             if len(self._head) == self._signature_bytes:
                 self._check_signature()
-        self._out.write(data)
+        with self._disk_lock:
+            if len(data) > _free_bytes(self._root) - self._reserve_bytes:
+                raise UploadStorageFullError()
+            self._out.write(data)
+            # Make the next uploader's disk usage measurement see this write.
+            self._out.flush()
 
     def close(self) -> None:
         assert self._out is not None
@@ -190,7 +232,10 @@ class _Destination:
 
     def discard(self) -> None:
         if self._out is not None:
-            self._out.close()
+            # Closing a buffered stream can repeat the disk-full error that
+            # caused refusal. The rejected file must still be unlinked.
+            with suppress(OSError):
+                self._out.close()
         if self.path is not None:
             self.path.unlink(missing_ok=True)
 
@@ -251,6 +296,20 @@ async def upload(
     # user who learned a path could reference another user's file. In
     # `disabled` mode there is no identity and this stays the legacy flat root.
     root = Path(user_uploads_root(uploads_dir, owner)).resolve()
+    admission = getattr(request.app.state, "upload_admission", None)
+    if admission is None:
+        admission = _UploadAdmission()
+        request.app.state.upload_admission = admission
+    async with admission.owner(root):
+        return await _store_upload(request, root, profile, admission)
+
+
+async def _store_upload(
+    request: Request, root: Path, profile: UploadProfile, admission: _UploadAdmission
+) -> UploadResponse:
+    deployment = get_deployment(request)
+    assert deployment is not None
+    storage = deployment.storage
     await run_in_threadpool(root.mkdir, parents=True, exist_ok=True)
 
     quota: int | None = storage.uploads_quota_bytes
@@ -267,8 +326,8 @@ async def upload(
                 lambda: UploadQuotaExceededError(used_bytes=used, quota_bytes=quota),
             )
         )
-    # Two uploads at once each see the same room; each can take at most its
-    # own size of the reserve, and the next upload sees what is left.
+    # Keep the initial per-file ceiling as well as rechecking shared free space
+    # at each write; disk usage can increase but a request never expands its cap.
     limits.append((room, UploadStorageFullError))
 
     declared = _declared_length(request)
@@ -277,9 +336,13 @@ async def upload(
             if declared - _FORM_ENVELOPE_BYTES > limit:
                 raise refusal()
 
-    dest = _Destination(root, profile, limits)
+    dest = _Destination(
+        root, profile, limits, admission.disk, storage.uploads_reserve_bytes
+    )
     try:
-        await receive_file(request, dest)
+        await receive_file(
+            request, dest, max_body_bytes=profile.max_size_bytes + _FORM_ENVELOPE_BYTES
+        )
         if not dest.complete:
             raise UploadRejectedError("the upload ended before its file did")
         assert dest.path is not None
@@ -287,7 +350,10 @@ async def upload(
             await run_in_threadpool(_check_archive, dest.path)
     except BaseException as exc:
         # Never leave a partial, oversized or refused file behind.
-        await run_in_threadpool(dest.discard)
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(dest.discard)
+        if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise UploadStorageFullError() from exc
         if isinstance(exc, ClientDisconnect):
             # A closed tab, not a server fault: refused like any other upload
             # that ended early, not logged as an application error.
@@ -299,5 +365,5 @@ async def upload(
         path=str(dest.path),
         filename=dest.filename or dest.path.name,
         size_bytes=dest.size,
-        kind=kind,
+        kind=profile.kind,
     )

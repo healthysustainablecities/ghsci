@@ -118,7 +118,6 @@ def install_workflow(
     # fail clearly, which beats a router that silently is not there.
     from ghsci.code_version import code_version
     from ghsci.launch.run_launcher import LaunchContext
-    from ghsci.storage.sqlite.backend import SqliteControlPlane
     from ghsci.workflow.engine import WorkflowExecutionEngine
     from ghsci.workflow.launchers import make_launcher
     from ghsci.workflow.phase_thunks import (
@@ -132,7 +131,7 @@ def install_workflow(
     from ghsci.workflow.recovery import WorkflowReconciler
     from ghsci.workflow.registry import build_default_registry
 
-    control_plane = SqliteControlPlane.for_deployment(deployment)
+    control_plane = manager.open_control_plane()
     app.state.control_plane = control_plane
     from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
 
