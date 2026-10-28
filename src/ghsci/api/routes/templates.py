@@ -330,9 +330,6 @@ async def get_template_preview(template_id: str, request: Request) -> Response:
         headers={
             "ETag": etag,
             "Cache-Control": "public, max-age=86400, immutable",
-            # The image is inert (no script, no external refs), but it is served
-            # from the API origin, so say so rather than relying on that.
-            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
         },
     )
     return not_modified(request, response.headers) or response

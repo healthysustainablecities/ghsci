@@ -84,6 +84,11 @@ def test_the_preview_is_served_as_an_immutable_asset(client: TestClient) -> None
     assert response.headers["content-type"].startswith("image/svg+xml")
     assert "immutable" in response.headers["Cache-Control"]
     assert response.headers["X-Content-Type-Options"] == "nosniff"
+    # The API's strict policy: the image needs no inline style, script or
+    # external reference, so nothing here may relax it.
+    assert response.headers["Content-Security-Policy"] == (
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    )
     assert response.text.startswith("<svg")
     assert "<script" not in response.text
 
