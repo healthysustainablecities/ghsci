@@ -26,35 +26,24 @@ session cookie to ride on, a cross-site request there needs nothing at all, so
 that is the mode where this check is the whole defence against a web page
 driving the API through the local user's browser.
 
-Registered as pure ASGI middleware (not ``BaseHTTPMiddleware``) so the
-rejection path allocates nothing per request on the happy path.
+Registered as pure ASGI middleware; only refused requests build a problem response.
 """
 
 from __future__ import annotations
 
-import json
-from typing import Any, Final
+from typing import Final
 from urllib.parse import urlsplit
 
-from ghsci.api.problem_types import problem_type
+from starlette.requests import Request
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 #: The methods this guard refuses cross-origin. ``openapi`` documents its 403 on
 #: exactly these, so the contract and the guard read one set.
 MUTATING_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
 
-_REJECTION_BODY = json.dumps(
-    {
-        "type": problem_type("cross_origin_rejected"),
-        "title": "Cross-origin request rejected",
-        "status": 403,
-        "code": "cross_origin_rejected",
-        "detail": "Mutating requests must originate from this application.",
-    }
-).encode()
 
-
-def _header(scope: dict[str, Any], name: bytes) -> str | None:
+def _header(scope: Scope, name: bytes) -> str | None:
     for key, value in scope.get("headers", []):
         if key == name:
             decoded: str = value.decode("latin-1")
@@ -62,7 +51,7 @@ def _header(scope: dict[str, Any], name: bytes) -> str | None:
     return None
 
 
-def _expected_origin(scope: dict[str, Any], public_base_url: str | None) -> str | None:
+def _expected_origin(scope: Scope, public_base_url: str | None) -> str | None:
     if public_base_url is not None:
         parts = urlsplit(public_base_url)
         return f"{parts.scheme}://{parts.netloc}".lower()
@@ -73,7 +62,7 @@ def _expected_origin(scope: dict[str, Any], public_base_url: str | None) -> str 
     return f"{scheme}://{host}".lower()
 
 
-def _is_cross_origin(scope: dict[str, Any], public_base_url: str | None) -> bool:
+def _is_cross_origin(scope: Scope, public_base_url: str | None) -> bool:
     fetch_site = _header(scope, b"sec-fetch-site")
     if fetch_site is not None:
         return fetch_site.lower() not in _ALLOWED_FETCH_SITES
@@ -90,26 +79,25 @@ def _is_cross_origin(scope: dict[str, Any], public_base_url: str | None) -> bool
 class OriginGuardMiddleware:
     """ASGI wrapper rejecting cross-site mutating requests with 403."""
 
-    def __init__(self, app: Any, *, public_base_url: str | None) -> None:
+    def __init__(self, app: ASGIApp, *, public_base_url: str | None) -> None:
         self._app = app
         self._public_base_url = public_base_url
 
-    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if (
             scope["type"] == "http"
             and scope.get("method", "GET").upper() in MUTATING_METHODS
             and _is_cross_origin(scope, self._public_base_url)
         ):
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": 403,
-                    "headers": [
-                        (b"content-type", b"application/problem+json"),
-                        (b"content-length", str(len(_REJECTION_BODY)).encode()),
-                    ],
-                }
+            from ghsci.api.errors import _problem
+
+            response = _problem(
+                Request(scope),
+                status=403,
+                code="cross_origin_rejected",
+                title="Cross-origin request rejected",
+                detail="Mutating requests must originate from this application.",
             )
-            await send({"type": "http.response.body", "body": _REJECTION_BODY})
+            await response(scope, receive, send)
             return
         await self._app(scope, receive, send)

@@ -566,8 +566,23 @@ Operational rules for any production deployment of the API. Each applies in v1; 
 - Catches uncaught Python exceptions and converts them to a problem+json response with `status: 500`, `code: "internal_error"`, `title: "Internal server error"`, and `detail: "An unexpected error occurred. Reference: <request_id>."` — the full traceback and any internal paths are written to the structured server log only, keyed by `request_id` and `trace_id`.
 - For `4xx` errors, `detail` may include user-facing context (e.g. "field 'unit' is required") but never internal column names, database error text, or filesystem paths.
 - The `context` extension field carries structured data only; values must be safe to render in client UIs (no SQL fragments, no Python reprs).
+- Validation errors retain field locations, error types, and messages, but omit
+  raw input values and exception context. A malformed configuration may contain
+  private dataset URLs or credentials and must not echo those values.
+- Security headers also cover origin/network refusals, body-size rejections,
+  and the outer unexpected-error handler. Error responses default to `no-store`.
+- In-memory downloads use the same encoded filename convention as disk downloads;
+  Unicode, quotes, and control characters cannot become response header syntax.
 
-The lint rule that enforces this: any `raise HTTPException(detail=…)` call must use a constant string or a typed `ErrorContext` Pydantic model — no f-strings interpolating exception messages directly.
+Authentication checks execute off the event loop. After they complete, the async
+dependency binds the authenticated storage principal in the request task, so
+ownership checks, synchronous endpoints, and later database-gate calls inherit
+the same identity. Each request starts with no inherited principal, and concurrent
+requests cannot share a binding. Named session/MFA/admin gates retain their
+separate authorization policies even where they share identity-resolution code.
+
+Routes translate domain failures through typed problems and the central handlers.
+Do not interpolate raw internal exception messages into a client-facing detail.
 
 ### Path traversal protection on file-asset endpoints
 

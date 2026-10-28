@@ -84,8 +84,7 @@ class AccountDeletionService:
 
         return sorted(
             str(record.id)
-            for record in self._backend.project_config.list_projects()
-            if getattr(record, "owner_id", None) == owner_id
+            for record in self._backend.project_config.list_projects_for_owner(owner_id)
         )
 
     def freeze(

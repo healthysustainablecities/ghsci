@@ -68,21 +68,21 @@ class BodySizeLimitMiddleware:
         app: ASGIApp,
         *,
         max_body_bytes: int,
-        exempt_prefixes: tuple[str, ...] = (),
+        streaming_paths: tuple[str, ...] = (),
     ) -> None:
         self.app = app
         self._max_body_bytes = max_body_bytes
-        # Paths exempt from the buffer-and-count guard. The file-upload route
+        # POST paths exempt from the buffer-and-count guard. The file-upload route
         # streams to disk under its own per-profile size cap, so buffering its
         # (potentially large) body in memory here would defeat the purpose.
-        self._exempt_prefixes = exempt_prefixes
+        self._streaming_paths = frozenset(streaming_paths)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        if any(scope["path"].startswith(p) for p in self._exempt_prefixes):
+        if scope["method"] == "POST" and scope["path"] in self._streaming_paths:
             await self.app(scope, receive, send)
             return
 

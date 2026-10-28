@@ -630,7 +630,7 @@ async def _require_current_generation(
         current = resolve_current_map_generation(backend, plane, pid)
         if current == requested:
             return
-        if generation_was_built(backend, plane, pid, requested):
+        if generation_was_built(plane, pid, requested):
             raise SupersededGenerationError(
                 project_id=str(project_id),
                 requested=requested.version,

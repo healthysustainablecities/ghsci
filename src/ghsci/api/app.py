@@ -313,6 +313,7 @@ def create_app(
     #   RequestContextMiddleware  (request_id/traceparent — added LAST, further
     #                              down, so even the guards' own rejections
     #                              carry the ids and log with context)
+    #   SecurityHeadersMiddleware (all responses, including guard refusals)
     #   HeadMiddleware            (HEAD runs as GET without the content; outside
     #                              GZip, so HEAD's headers are the GET's)
     #   LocalCallersOnlyMiddleware (auth disabled, no opt-in: this machine only)
@@ -320,19 +321,17 @@ def create_app(
     #   GZipMiddleware            (compresses large JSON/MVT responses)
     #   CORSMiddleware            (preflight + CORS headers)
     #   BodySizeLimitMiddleware   (rejects oversized bodies before handlers)
-    #   SecurityHeadersMiddleware (adds HSTS, CSP, etc.)
     #   RateLimitHeadersMiddleware (RateLimit fields for the quotas a route
     #                              reported; innermost, on the scope it wrote)
     #   router
     cors_settings = cors if cors is not None else _DEFAULT_CORS
     app.add_middleware(RateLimitHeadersMiddleware)
-    app.add_middleware(SecurityHeadersMiddleware, docs_enabled=enable_docs)
     app.add_middleware(
         BodySizeLimitMiddleware,
         max_body_bytes=max_body_bytes,
         # File uploads stream to disk under their own per-profile size cap;
         # exempt them from the in-memory buffer-and-count guard.
-        exempt_prefixes=("/api/v1/uploads",),
+        streaming_paths=("/api/v1/uploads", "/api/v1/uploads/"),
     )
     app.add_middleware(
         CORSMiddleware,
@@ -444,6 +443,7 @@ def create_app(
 
     # Outside the origin guard and GZip, inside the request context.
     app.add_middleware(HeadMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, docs_enabled=enable_docs)
 
     # Added last ⇒ true outermost (see the stack comment above): a BodySize 413
     # or a guard's 403 must carry X-Request-ID/traceparent like every other

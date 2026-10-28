@@ -110,7 +110,7 @@ def resolve_current_map_generation(
 
 
 def generation_was_built(
-    backend: GlobalBackend, plane: Any, project_id: ProjectId, generation: MapGeneration
+    plane: Any, project_id: ProjectId, generation: MapGeneration
 ) -> bool:
     """Whether this project ever ran the phase the generation names.
 

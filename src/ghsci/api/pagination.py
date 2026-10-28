@@ -80,7 +80,7 @@ def decode_cursor(token: str) -> dict[str, Any]:
         raise InvalidCursorError("cursor payload not base64url") from exc
     try:
         decoded = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise InvalidCursorError("cursor payload not JSON") from exc
     if not isinstance(decoded, dict):
         raise InvalidCursorError("cursor payload must be a JSON object")

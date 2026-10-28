@@ -30,18 +30,16 @@ peer has no address and whose proxy's header uvicorn applies only when told to
 trust it. A socket is reachable only through the filesystem, which makes it a
 choice somebody made, not an accident of ``--host``.
 
-Pure ASGI, like ``origin_guard.py``: a refusal never builds a ``Request``, and
-the body is encoded once at import.
+Pure ASGI, like ``origin_guard.py``: only a refusal builds a problem response.
 """
 
 from __future__ import annotations
 
 import ipaddress
-import json
 import logging
-from typing import Any
 
-from ghsci.api.problem_types import problem_type
+from starlette.requests import Request
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 _log = logging.getLogger("ghsci.api.network_guard")
 
@@ -50,24 +48,16 @@ _OPT_IN = "GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS"
 #: Read by the person at the other machine, who is most often the operator's
 #: colleague or the operator in Docker — so it names both ways out, and the
 #: one setting to type, rather than a code to look up.
-_REJECTION_BODY = json.dumps(
-    {
-        "type": problem_type("unauthenticated_network_access_refused"),
-        "title": "Sign-in is off, so this server answers only its own machine",
-        "status": 403,
-        "code": "unauthenticated_network_access_refused",
-        "detail": (
-            "Authentication is disabled (GHSCI_AUTH__MODE=disabled), so anyone "
-            "who reaches this server could change or delete every project. It "
-            "therefore answers only requests made on the machine it runs on. To "
-            "use it from elsewhere, turn on accounts (docs/DEPLOY.md, 'Multi-user "
-            "cutover'), or, if everyone who can reach it may do all of that, set "
-            f"{_OPT_IN}=true and restart. In Docker every request arrives from "
-            "Docker's network: publish the port on 127.0.0.1 only and set that "
-            "variable, as compose.yaml does."
-        ),
-    }
-).encode()
+_REJECTION_DETAIL = (
+    "Authentication is disabled (GHSCI_AUTH__MODE=disabled), so anyone "
+    "who reaches this server could change or delete every project. It "
+    "therefore answers only requests made on the machine it runs on. To "
+    "use it from elsewhere, turn on accounts (docs/DEPLOY.md, 'Multi-user "
+    "cutover'), or, if everyone who can reach it may do all of that, set "
+    f"{_OPT_IN}=true and restart. In Docker every request arrives from "
+    "Docker's network: publish the port on 127.0.0.1 only and set that "
+    "variable, as compose.yaml does."
+)
 
 
 def is_remote_client(host: str | None) -> bool:
@@ -92,11 +82,11 @@ def is_remote_client(host: str | None) -> bool:
 class LocalCallersOnlyMiddleware:
     """ASGI wrapper refusing non-loopback clients with 403."""
 
-    def __init__(self, app: Any) -> None:
+    def __init__(self, app: ASGIApp) -> None:
         self._app = app
         self._reported = False
 
-    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # HTTP only, like the origin guard: the application has no websocket
         # route, and lifespan has no client.
         if scope["type"] == "http":
@@ -104,17 +94,16 @@ class LocalCallersOnlyMiddleware:
             host = client[0] if client else None
             if is_remote_client(host):
                 self._report(host)
-                await send(
-                    {
-                        "type": "http.response.start",
-                        "status": 403,
-                        "headers": [
-                            (b"content-type", b"application/problem+json"),
-                            (b"content-length", str(len(_REJECTION_BODY)).encode()),
-                        ],
-                    }
+                from ghsci.api.errors import _problem
+
+                response = _problem(
+                    Request(scope),
+                    status=403,
+                    code="unauthenticated_network_access_refused",
+                    title="Sign-in is off, so this server answers only its own machine",
+                    detail=_REJECTION_DETAIL,
                 )
-                await send({"type": "http.response.body", "body": _REJECTION_BODY})
+                await response(scope, receive, send)
                 return
         await self._app(scope, receive, send)
 

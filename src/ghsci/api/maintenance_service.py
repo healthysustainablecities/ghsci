@@ -36,6 +36,7 @@ from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
+from ghsci.storage.interfaces.cache_catalog import CacheCatalogRepository
 from ghsci.storage.sqlite.backend import default_control_db_path
 from ghsci.storage.sqlite.migrations import CONTROL_MIGRATIONS
 from ghsci.uploads import user_uploads_root
@@ -756,7 +757,11 @@ def _clear_dir_contents(root: Path) -> None:
     root.mkdir(parents=True, exist_ok=True)
 
 
-def clear_downloads(deployment: DeploymentConfig | None) -> None:
+def clear_downloads(
+    deployment: DeploymentConfig | None,
+    *,
+    catalog: CacheCatalogRepository | None = None,
+) -> None:
     """Empty the cross-project Tier-1 download cache (``cache.dir`` — OSM extracts,
     population rasters, GTFS, geocoding, and the managed osmnx cache). Fail-open: the
     next apply re-downloads. No-op without a deployment."""
@@ -764,6 +769,9 @@ def clear_downloads(deployment: DeploymentConfig | None) -> None:
         return
     cache_root = Path(deployment.cache.dir)
     _clear_dir_contents(cache_root)
+    if catalog is not None:
+        catalog.forget_payloads_under(str(cache_root.resolve()))
+        return
 
     # Keep the SQLite control plane consistent with the filesystem mutation.
     # Without this, ordinary reruns would retain stale source selections after
@@ -776,14 +784,16 @@ def clear_downloads(deployment: DeploymentConfig | None) -> None:
     from ghsci.storage.sqlite.transaction import forget_connection
 
     connection = open_connection(default_control_db_path(deployment))
-    MigrationRunner(connection).apply_directory(CONTROL_MIGRATIONS)
     try:
+        MigrationRunner(connection).apply_directory(CONTROL_MIGRATIONS)
         SqliteCacheCatalogRepository(connection).forget_payloads_under(
             str(cache_root.resolve())
         )
     finally:
-        connection.close()
-        forget_connection(connection)
+        try:
+            connection.close()
+        finally:
+            forget_connection(connection)
 
 
 def clear_scratch(deployment: DeploymentConfig | None) -> None:
