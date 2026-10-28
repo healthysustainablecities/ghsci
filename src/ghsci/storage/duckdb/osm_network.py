@@ -21,7 +21,9 @@ from ghsci.storage.interfaces.osm_network import (
     OsmNetworkReadSpec,
     OsmNetworkReadStats,
     OsmPbfNetworkReader,
+    OsmPbfWayReader,
     RawDirectedNetwork,
+    RawWayTables,
 )
 
 _SAFE_TAG_KEY = re.compile(r"^[A-Za-z0-9_.:-]+$")
@@ -141,7 +143,7 @@ def _temporary_spill_directory(parent: Path | None) -> Iterator[str]:
         ) from exc
 
 
-class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
+class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader, OsmPbfWayReader):
     """Decode/filter one PBF scan with a bounded DuckDB working set."""
 
     def __init__(
@@ -161,20 +163,15 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
             raise ValueError("minimum_temp_free_bytes cannot be negative")
         self._minimum_temp_free_bytes = minimum_temp_free_bytes
 
-    def read(
-        self,
-        *,
-        pbf_path: Path,
-        guarded_polygon: Any,
-        spec: OsmNetworkReadSpec,
-    ) -> RawDirectedNetwork:
+    @staticmethod
+    def _check_input(pbf_path: Path) -> None:
         if not pbf_path.is_file():
             raise OsmPbfNetworkReadError(
                 f"OSM PBF does not exist: {pbf_path!s}.",
                 error_code="osm_prepared_artifact_missing",
             )
-        predicate, predicate_params = _profile_predicate(spec)
-        bounds = tuple(float(value) for value in guarded_polygon.bounds)
+
+    def _ensure_temp_capacity(self, pbf_path: Path) -> None:
         if self._temp_parent is not None:
             try:
                 self._temp_parent.mkdir(parents=True, exist_ok=True)
@@ -203,96 +200,132 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
                 error_code="columnar_temp_storage_exhausted",
             )
 
+    def _load_selection(
+        self,
+        connection: duckdb.DuckDBPyConnection,
+        *,
+        pbf_path: Path,
+        bounds: tuple[float, ...],
+        predicate: str,
+        predicate_params: list[str],
+        spill_dir: str,
+    ) -> None:
+        """Decode the PBF into ``raw_osm`` and select the ways a profile keeps.
+
+        Leaves ``seed_nodes``, ``qualifying_ways``, ``selected_way_ids`` and
+        ``selected_node_ids`` in the session, after the check that every node a
+        selected way references is in the file. Shared by :meth:`read` (the network
+        tables) and :meth:`read_ways` (the fold's arrays)."""
+        try:
+            _configure_session(
+                connection,
+                memory_limit_mib=self._memory_limit_mib,
+                spill_dir=spill_dir,
+            )
+            # INSTALL is a no-op once cached. Without it, the first build
+            # after a DuckDB upgrade finds no extension for the new version.
+            connection.execute("INSTALL spatial")
+            connection.execute("LOAD spatial")
+        except (duckdb.IOException, duckdb.CatalogException) as exc:
+            raise OsmPbfNetworkReadError(
+                "DuckDB spatial support is unavailable for the columnar "
+                "network builder.",
+                error_code="columnar_backend_unavailable",
+            ) from exc
+        try:
+            connection.execute(
+                "CREATE TEMP TABLE raw_osm AS SELECT * FROM ST_ReadOSM(?)",
+                [str(pbf_path)],
+            )
+        except (
+            duckdb.IOException,
+            duckdb.InvalidInputException,
+            duckdb.ParserException,
+        ) as exc:
+            raise OsmPbfNetworkReadError(
+                f"OSM PBF cannot be decoded: {pbf_path!s}.",
+                error_code="osm_pbf_invalid",
+            ) from exc
+        connection.execute(
+            """
+            CREATE TEMP TABLE seed_nodes AS
+            SELECT id FROM raw_osm
+            WHERE kind = 'node'
+              AND lon BETWEEN ? AND ? AND lat BETWEEN ? AND ?
+            """,
+            [bounds[0], bounds[2], bounds[1], bounds[3]],
+        )
+        connection.execute(
+            f"""
+            CREATE TEMP TABLE qualifying_ways AS
+            SELECT
+                row_number() OVER (ORDER BY id) AS source_order,
+                id,
+                refs,
+                tags
+            FROM raw_osm
+            WHERE kind = 'way' AND {predicate}
+            """,  # noqa: S608 - tag keys pass _SAFE_TAG_KEY
+            predicate_params,
+        )
+        connection.execute(
+            """
+            CREATE TEMP TABLE selected_way_ids AS
+            SELECT DISTINCT way.id
+            FROM qualifying_ways AS way,
+                 UNNEST(way.refs) AS node_ref(id)
+            JOIN seed_nodes AS seed ON seed.id = node_ref.id
+            """
+        )
+        connection.execute(
+            """
+            CREATE TEMP TABLE selected_node_ids AS
+            SELECT DISTINCT node_ref.id
+            FROM qualifying_ways AS way
+            JOIN selected_way_ids AS selected ON selected.id = way.id,
+                 UNNEST(way.refs) AS node_ref(id)
+            """
+        )
+        missing_row = connection.execute(
+            """
+            SELECT count(*)
+            FROM selected_node_ids AS selected
+            LEFT JOIN raw_osm AS node
+              ON node.kind = 'node' AND node.id = selected.id
+            WHERE node.id IS NULL
+            """
+        ).fetchone()
+        assert missing_row is not None
+        missing_nodes = int(missing_row[0])
+        if missing_nodes:
+            raise OsmPbfNetworkReadError(
+                f"OSM network selection has {missing_nodes} missing node reference(s).",
+                error_code="osm_incomplete_way_references",
+            )
+
+    def read(
+        self,
+        *,
+        pbf_path: Path,
+        guarded_polygon: Any,
+        spec: OsmNetworkReadSpec,
+    ) -> RawDirectedNetwork:
+        self._check_input(pbf_path)
+        predicate, predicate_params = _profile_predicate(spec)
+        bounds = tuple(float(value) for value in guarded_polygon.bounds)
+        self._ensure_temp_capacity(pbf_path)
+
         with _temporary_spill_directory(self._temp_parent) as spill_dir:
             connection = duckdb.connect()
             try:
-                try:
-                    _configure_session(
-                        connection,
-                        memory_limit_mib=self._memory_limit_mib,
-                        spill_dir=spill_dir,
-                    )
-                    # INSTALL is a no-op once cached. Without it, the first build
-                    # after a DuckDB upgrade finds no extension for the new version.
-                    connection.execute("INSTALL spatial")
-                    connection.execute("LOAD spatial")
-                except (duckdb.IOException, duckdb.CatalogException) as exc:
-                    raise OsmPbfNetworkReadError(
-                        "DuckDB spatial support is unavailable for the columnar "
-                        "network builder.",
-                        error_code="columnar_backend_unavailable",
-                    ) from exc
-                try:
-                    connection.execute(
-                        "CREATE TEMP TABLE raw_osm AS SELECT * FROM ST_ReadOSM(?)",
-                        [str(pbf_path)],
-                    )
-                except (
-                    duckdb.IOException,
-                    duckdb.InvalidInputException,
-                    duckdb.ParserException,
-                ) as exc:
-                    raise OsmPbfNetworkReadError(
-                        f"OSM PBF cannot be decoded: {pbf_path!s}.",
-                        error_code="osm_pbf_invalid",
-                    ) from exc
-                connection.execute(
-                    """
-                    CREATE TEMP TABLE seed_nodes AS
-                    SELECT id FROM raw_osm
-                    WHERE kind = 'node'
-                      AND lon BETWEEN ? AND ? AND lat BETWEEN ? AND ?
-                    """,
-                    [bounds[0], bounds[2], bounds[1], bounds[3]],
+                self._load_selection(
+                    connection,
+                    pbf_path=pbf_path,
+                    bounds=bounds,
+                    predicate=predicate,
+                    predicate_params=predicate_params,
+                    spill_dir=spill_dir,
                 )
-                connection.execute(
-                    f"""
-                    CREATE TEMP TABLE qualifying_ways AS
-                    SELECT
-                        row_number() OVER (ORDER BY id) AS source_order,
-                        id,
-                        refs,
-                        tags
-                    FROM raw_osm
-                    WHERE kind = 'way' AND {predicate}
-                    """,  # noqa: S608 - tag keys pass _SAFE_TAG_KEY
-                    predicate_params,
-                )
-                connection.execute(
-                    """
-                    CREATE TEMP TABLE selected_way_ids AS
-                    SELECT DISTINCT way.id
-                    FROM qualifying_ways AS way,
-                         UNNEST(way.refs) AS node_ref(id)
-                    JOIN seed_nodes AS seed ON seed.id = node_ref.id
-                    """
-                )
-                connection.execute(
-                    """
-                    CREATE TEMP TABLE selected_node_ids AS
-                    SELECT DISTINCT node_ref.id
-                    FROM qualifying_ways AS way
-                    JOIN selected_way_ids AS selected ON selected.id = way.id,
-                         UNNEST(way.refs) AS node_ref(id)
-                    """
-                )
-                missing_row = connection.execute(
-                    """
-                    SELECT count(*)
-                    FROM selected_node_ids AS selected
-                    LEFT JOIN raw_osm AS node
-                      ON node.kind = 'node' AND node.id = selected.id
-                    WHERE node.id IS NULL
-                    """
-                ).fetchone()
-                assert missing_row is not None
-                missing_nodes = int(missing_row[0])
-                if missing_nodes:
-                    raise OsmPbfNetworkReadError(
-                        f"OSM network selection has {missing_nodes} missing node "
-                        "reference(s).",
-                        error_code="osm_incomplete_way_references",
-                    )
                 connection.execute(
                     """
                     CREATE TEMP TABLE guarded_nodes AS
@@ -444,6 +477,175 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
             spill_bytes=spill_bytes,
         )
         return RawDirectedNetwork(nodes=nodes, edges=edges, stats=stats)
+
+    def read_ways(
+        self,
+        *,
+        pbf_path: Path,
+        bounds: tuple[float, float, float, float],
+        spec: OsmNetworkReadSpec,
+    ) -> RawWayTables:
+        """The ways the profile selects, and the nodes they reference, as arrays.
+
+        A way is selected when the profile keeps it and one of its nodes lies in
+        ``bounds`` (the box around the area to build, guard included); its nodes are
+        all kept, wherever they lie, so no way is cut. Everything comes back in OSM
+        id order, whatever order the file holds its elements in, and no Python
+        object is built per way or node. Cutting to the area, and building the
+        arcs, is the engine's work (``spatial/columnar_fold.py``).
+
+        The file must not repeat an element id among the objects the network uses
+        (it would hold two versions of one object): that is refused, with the code
+        of the order check of the XML path, which refuses the same file.
+        """
+        self._check_input(pbf_path)
+        if "highway" not in spec.required_tags:
+            raise OsmPbfNetworkReadError(
+                "The fold reads a way's kind from its highway tag, which this "
+                "network profile does not require.",
+                error_code="osm_network_profile_invalid",
+            )
+        predicate, predicate_params = _profile_predicate(spec)
+        self._ensure_temp_capacity(pbf_path)
+        oneway_values = sorted(_ONEWAY_VALUES)
+        reversed_values = sorted(_REVERSED_ONEWAY_VALUES)
+
+        with _temporary_spill_directory(self._temp_parent) as spill_dir:
+            connection = duckdb.connect()
+            try:
+                self._load_selection(
+                    connection,
+                    pbf_path=pbf_path,
+                    bounds=bounds,
+                    predicate=predicate,
+                    predicate_params=predicate_params,
+                    spill_dir=spill_dir,
+                )
+                counts = connection.execute(
+                    """
+                    SELECT
+                        (SELECT count(*) FROM raw_osm),
+                        (SELECT count(*) FROM seed_nodes),
+                        (SELECT count(*) FROM selected_way_ids),
+                        (SELECT count(*) FROM selected_node_ids),
+                        (SELECT count(*) FROM qualifying_ways AS way
+                           JOIN selected_way_ids AS selected ON selected.id = way.id),
+                        (SELECT count(*) FROM raw_osm AS node
+                           JOIN selected_node_ids AS selected ON selected.id = node.id
+                           WHERE node.kind = 'node')
+                    """
+                ).fetchone()
+                assert counts is not None
+                (source_objects, seeds, way_ids, node_ids, way_rows, node_rows) = (
+                    int(value) for value in counts
+                )
+                if not seeds:
+                    raise OsmPbfNetworkReadError(
+                        "No OSM nodes exist inside the network acquisition area.",
+                        error_code="osm_network_filter_empty",
+                    )
+                if not way_ids:
+                    raise OsmPbfNetworkReadError(
+                        "No OSM ways match the selected network profile in the "
+                        "acquisition area.",
+                        error_code="osm_network_filter_empty",
+                    )
+                if way_rows != way_ids or node_rows != node_ids:
+                    raise OsmPbfNetworkReadError(
+                        "The OSM PBF repeats an element id among the objects the "
+                        "network uses: it holds more than one version of an object, "
+                        "which an Overpass response, whose order the legacy build "
+                        "follows, never does.",
+                        error_code="osm_pbf_unsorted",
+                    )
+                connection.execute(
+                    f"""
+                    CREATE TEMP TABLE fold_ways AS
+                    SELECT
+                        row_number() OVER (ORDER BY way.id) - 1 AS wi,
+                        way.id,
+                        way.refs,
+                        way.tags['highway'] AS highway,
+                        coalesce(
+                            way.tags['oneway'] IN ({", ".join("?" * len(oneway_values))}),
+                            false
+                        ) OR coalesce(way.tags['junction'] = 'roundabout', false)
+                            AS is_oneway,
+                        coalesce(
+                            way.tags['oneway'] IN ({", ".join("?" * len(reversed_values))}),
+                            false
+                        ) AS is_reversed,
+                        dense_rank() OVER (ORDER BY way.tags['highway']) - 1
+                            AS highway_code
+                    FROM qualifying_ways AS way
+                    JOIN selected_way_ids AS selected ON selected.id = way.id
+                    """,  # noqa: S608 - only placeholders are formatted in
+                    [*oneway_values, *reversed_values],
+                )
+                nodes = connection.execute(
+                    """
+                    SELECT node.id, round(node.lon, 7) AS lon, round(node.lat, 7) AS lat
+                    FROM raw_osm AS node
+                    JOIN selected_node_ids AS selected ON selected.id = node.id
+                    WHERE node.kind = 'node'
+                    ORDER BY node.id
+                    """
+                ).fetchnumpy()
+                ways = connection.execute(
+                    "SELECT id, is_oneway, is_reversed, highway_code "
+                    "FROM fold_ways ORDER BY wi"
+                ).fetchnumpy()
+                kinds = connection.execute(
+                    "SELECT DISTINCT highway_code, highway FROM fold_ways "
+                    "ORDER BY highway_code"
+                ).fetchall()
+                refs = connection.execute(
+                    """
+                    SELECT way.wi AS way, node_ref.id AS node
+                    FROM fold_ways AS way,
+                         UNNEST(way.refs) WITH ORDINALITY AS node_ref(id, ordinality)
+                    ORDER BY way.wi, node_ref.ordinality
+                    """
+                ).fetchnumpy()
+                spill_bytes = sum(
+                    path.stat().st_size
+                    for path in Path(spill_dir).rglob("*")
+                    if path.is_file()
+                )
+            except duckdb.OutOfMemoryException as exc:
+                raise OsmPbfNetworkReadError(
+                    "Columnar network extraction exceeded its DuckDB memory "
+                    f"limit of {self._memory_limit_mib} MiB.",
+                    error_code="columnar_resource_exhausted",
+                ) from exc
+            finally:
+                connection.close()
+
+        def column(table: dict[str, Any], name: str, dtype: Any) -> Any:
+            return np.ascontiguousarray(np.ma.getdata(table[name]), dtype=dtype)
+
+        return RawWayTables(
+            node_id=column(nodes, "id", np.int64),
+            lon=column(nodes, "lon", np.float64),
+            lat=column(nodes, "lat", np.float64),
+            way_id=column(ways, "id", np.int64),
+            way_oneway=column(ways, "is_oneway", np.bool_),
+            way_reversed=column(ways, "is_reversed", np.bool_),
+            way_highway=column(ways, "highway_code", np.int32),
+            highway_values=tuple(str(kind) for _, kind in kinds),
+            ref_way=column(refs, "way", np.int32),
+            ref_node=column(refs, "node", np.int64),
+            stats=OsmNetworkReadStats(
+                source_objects=source_objects,
+                selected_ways=way_ids,
+                selected_nodes=node_ids,
+                # The area is cut and the arcs are built later, by the engine.
+                guarded_nodes=0,
+                forward_segments=0,
+                directed_segments=0,
+                spill_bytes=spill_bytes,
+            ),
+        )
 
     @staticmethod
     def _osmnx_directed_street_counts(edges: Any) -> Any:

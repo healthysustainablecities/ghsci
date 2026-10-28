@@ -72,8 +72,10 @@ from ghsci.storage.interfaces.osm_network import (
     OsmNetworkReadSpec,
     OsmNetworkReadStats,
     OsmPbfNetworkReader,
+    OsmPbfWayReader,
     OsmTagExclusion,
     RawDirectedNetwork,
+    RawWayTables,
 )
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
@@ -147,6 +149,7 @@ __all__ = [
     "OsmNetworkReadSpec",
     "OsmNetworkReadStats",
     "OsmPbfNetworkReader",
+    "OsmPbfWayReader",
     "OsmTagExclusion",
     "ProjectBackend",
     "ProjectConfigRepository",
@@ -154,6 +157,7 @@ __all__ = [
     "ProjectRecord",
     "QualityFlag",
     "RawDirectedNetwork",
+    "RawWayTables",
     "RelationshipKind",
     "RelationshipMetric",
     "RelationshipRow",
