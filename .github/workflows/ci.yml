@@ -6,19 +6,27 @@ name: CI
 # release.sh runs no tests of its own — so nothing reaches production that this
 # file did not check.
 #
-# - Every push and PR, in parallel:
-#     python           make lint type-check, Tier 1+2; the report PDFs against
-#                      veraPDF (PDF/UA-1, PDF/A-2a)
-#     contract         Tier 3 contracts, DuckDB AND Postgres; Tier 4 + 5 (loader
-#                      integration, apply smoke) on a Postgres cluster of the
-#                      job's own; deploy config (shell scripts, workflows, nginx
-#                      config, systemd units)
-#     frontend-checks  svelte check, lint, vitest (browser mode)
-#     frontend-build   production build, deterministic journeys, build checks, bundle budgets
+# - Every push and PR: changes (scripts/ci_changes.py) reads which files differ,
+#   then, in parallel, the jobs those files can reach:
+#     python           ALWAYS. make lint type-check, Tier 1+2; the report PDFs
+#                      against veraPDF (PDF/UA-1, PDF/A-2a); secrets in the tree
+#     contract         backend changed: Tier 3 contracts, DuckDB AND Postgres;
+#                      Tier 4 + 5 (loader integration, apply smoke) on a Postgres
+#                      cluster of the job's own; deploy config (shell scripts,
+#                      workflows, nginx config, systemd units)
+#     frontend-checks  frontend changed: svelte check, lint, vitest (browser mode)
+#     frontend-build   frontend changed: production build, deterministic journeys,
+#                      build checks, bundle budgets
+#   The tests marked `pipeline` (the reference project and real feeds computed
+#   end to end, minutes each) run only when the computation changed.
+#   A PR compares with its base; main compares with `production`, what the box
+#   runs, so a skipped job's files are always ones production already passed
+#   with, however many main runs were superseded or went red in between.
 # - PRs that touch the indicator execution path also run indicator-cert.yml
 #                      (city-scale correctness, both editions)
 # - main, then:        promote (fast-forwards `production`, which the box pulls and
-#                      deploys itself — ADR 0013), once all four pass
+#                      deploys itself — ADR 0013), once every job the change
+#                      reaches passed
 # - Nightly:           Tier 4 + 5 again, on main at rest — see nightly.yml.
 #                      Indicator timing is measured deliberately, not nightly:
 #                      docs/architecture/BENCHMARKS.md.
@@ -68,6 +76,54 @@ env:
   LINT_IMPORTS: lint-imports
 
 jobs:
+  # Which jobs below this change can reach. Fails closed: a job is skipped only
+  # on an explicit `false`, a path the script cannot place runs the backend, a
+  # change to the gate runs everything, and a diff that cannot be taken fails
+  # this job, which skips every other and so promotes nothing.
+  #
+  # It runs on the light runner when there is one (deploy/install-ci-runner.sh,
+  # GHSCI_CI_RUNNER_LABEL): otherwise every run would queue twice for the shared
+  # pool, once for this and once for the jobs it gates. So does promote.
+  changes:
+    name: Which jobs the change reaches
+    runs-on: ${{ fromJSON(vars.CI_LIGHT_RUNNER_LABELS || vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.diff.outputs.backend }}
+      frontend: ${{ steps.diff.outputs.frontend }}
+      pipeline: ${{ steps.diff.outputs.pipeline }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A PR's merge commit and its base, HEAD^1.
+          fetch-depth: 2
+          persist-credentials: false
+
+      # main fetches `production` for the comparison. The token reaches git
+      # through its environment, as in promote: never .git/config, never a
+      # command line. Read-only here (the workflow's `contents: read`).
+      - name: Compare with the base (PR) or with production (main)
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            base=HEAD^1
+          else
+            basic="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+            echo "::add-mask::$basic"
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+            export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+            git fetch --quiet --no-tags --depth=1 origin production
+            base=FETCH_HEAD
+          fi
+          git diff --no-renames --name-only "$base" HEAD > "$RUNNER_TEMP/changed"
+          echo "$(wc -l < "$RUNNER_TEMP/changed") files differ from $(git rev-parse --short "$base")"
+          python3 scripts/ci_changes.py < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+
   # Python is two jobs side by side, as the frontend is: the contract tier (both
   # storage editions, the longest stretch of the old single job) runs beside
   # lint, type-check and the unit tier instead of after them. With uv, the second
@@ -78,11 +134,18 @@ jobs:
   # of their own: six jobs on four runners left one run's last jobs waiting up to
   # 15 minutes for a slot under load. Each job's main step runs whatever the
   # steps before it did, so one red check never hides another's verdict.
+  #
+  # python runs on every change, whatever it touches: its unit tier holds the
+  # tests that read svelte/ (vocabulary, translations, the release layout), and
+  # it is the job that scans the whole tree for secrets.
   python:
     name: Python — lint, type-check, Tier 1-2, report PDFs
+    needs: changes
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 15
     env:
+      # The Makefile leaves out the `pipeline` tests when this is set.
+      SKIP_PIPELINE: ${{ needs.changes.outputs.pipeline != 'true' && '1' || '' }}
       VERAPDF_VERSION: "1.30.3"
       VERAPDF_SHA256: b512bf24945503a33fc10738ecffc1f2dccaaf8593a448e94ee9ac86a9559a59
       # Tier 3's Postgres leg, and the unit tests that need a server backend,
@@ -104,6 +167,46 @@ jobs:
       # What ships, cold: see .github/actions/install-locked (#480).
       - name: Install the locked dependencies (fresh venv, empty HOME)
         uses: ./.github/actions/install-locked
+
+      # gitleaks' default rules over the checked-out tree, less the identifiers
+      # that look like keys (.gitleaks.toml). The binary is the official image's
+      # layer, fetched from Docker Hub's registry API by its content digest and
+      # checked against it: no docker, no daemon (ADR 0010). Kept in the tool
+      # cache, so a runner downloads each version once. First, while the tree
+      # is the checkout alone, before any test writes into it.
+      - name: Install gitleaks
+        env:
+          # zricethezav/gitleaks:v8.30.1, linux/amd64: the layer holding
+          # usr/bin/gitleaks. A new version is a new digest, read off the
+          # image's manifest (docs/DEPLOY.md, "Supply chain").
+          LAYER: sha256:61fdfd7c017596d0815635bb8ae7dff0221723c481f12f265c9a9c91a3fe03ad
+          VERSION: "8.30.1"
+          DEST: ${{ runner.tool_cache }}/gitleaks/8.30.1
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64 || {
+            echo "::error::the pinned gitleaks layer is linux/amd64; this runner is $(uname -m)"
+            exit 1
+          }
+          if [ ! -x "$DEST/gitleaks" ]; then
+            work=$(mktemp -d)
+            token=$(curl -sSf --retry 3 \
+              "https://auth.docker.io/token?service=registry.docker.io&scope=repository:zricethezav/gitleaks:pull" \
+              | python -c 'import json, sys; print(json.load(sys.stdin)["token"])')
+            curl -sSfL --retry 3 -H "Authorization: Bearer $token" -o "$work/layer.tgz" \
+              "https://registry-1.docker.io/v2/zricethezav/gitleaks/blobs/$LAYER"
+            echo "${LAYER#sha256:}  $work/layer.tgz" | sha256sum --check --quiet
+            tar -xzf "$work/layer.tgz" -C "$work" usr/bin/gitleaks
+            rm -rf "$DEST.partial" && mkdir -p "$DEST.partial"
+            mv "$work/usr/bin/gitleaks" "$DEST.partial/gitleaks"
+            mv "$DEST.partial" "$DEST"
+            rm -rf "$work"
+          fi
+          test "$("$DEST/gitleaks" version)" = "v$VERSION"
+          echo "GITLEAKS=$DEST/gitleaks" >> "$GITHUB_ENV"
+
+      - name: gitleaks (secrets in the tree)
+        run: '"$GITLEAKS" dir . --config .gitleaks.toml --redact --no-banner --exit-code 1'
 
       # The report PDFs against veraPDF, the reference validator for the two
       # standards they claim: PDF/UA-1 (accessible) and PDF/A-2a (archival). Java
@@ -169,12 +272,15 @@ jobs:
 
   contract:
     name: Python — Tier 3-5 (DuckDB + Postgres), deploy config
+    needs: changes
+    # Skipped only on an explicit `false`: a change to svelte/ or prose alone.
+    if: needs.changes.outputs.backend != 'false'
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    # Tier 3 takes about three minutes, Tier 4 + 5 about three and a half: this
-    # job still ends before frontend-build (about eight), so a run takes no
-    # longer than before.
+    # Tier 3 takes about four minutes, Tier 4 + 5 about four without the
+    # `pipeline` tests and eight with them.
     timeout-minutes: 25
     env:
+      SKIP_PIPELINE: ${{ needs.changes.outputs.pipeline != 'true' && '1' || '' }}
       # As in python: the Postgres leg fails the run without it.
       GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}
       GHSCI_REQUIRE_POSTGRES: "1"
@@ -197,6 +303,8 @@ jobs:
       # by design (CI executes whatever is on a branch), so nothing below may
       # `sudo` or `apt-get`. Tools come from uv.lock or from what the box already
       # has, and files are staged under the job's own temp dir rather than /etc.
+      # Secrets in the tree are python's: it runs on every change, this job does
+      # not.
       - name: Parse every script
         run: |
           for f in deploy/*.sh deploy/systemd/*.sh; do
@@ -228,46 +336,6 @@ jobs:
       - name: Known vulnerabilities in the Python locks (pip-audit)
         if: ${{ !cancelled() }}
         run: make audit
-
-      # gitleaks' default rules over the checked-out tree, less the identifiers
-      # that look like keys (.gitleaks.toml). The binary is the official image's
-      # layer, fetched from Docker Hub's registry API by its content digest and
-      # checked against it: no docker, no daemon (ADR 0010). Kept in the tool
-      # cache, so a runner downloads each version once.
-      - name: Install gitleaks
-        env:
-          # zricethezav/gitleaks:v8.30.1, linux/amd64: the layer holding
-          # usr/bin/gitleaks. A new version is a new digest, read off the
-          # image's manifest (docs/DEPLOY.md, "Supply chain").
-          LAYER: sha256:61fdfd7c017596d0815635bb8ae7dff0221723c481f12f265c9a9c91a3fe03ad
-          VERSION: "8.30.1"
-          DEST: ${{ runner.tool_cache }}/gitleaks/8.30.1
-        run: |
-          set -euo pipefail
-          test "$(uname -m)" = x86_64 || {
-            echo "::error::the pinned gitleaks layer is linux/amd64; this runner is $(uname -m)"
-            exit 1
-          }
-          if [ ! -x "$DEST/gitleaks" ]; then
-            work=$(mktemp -d)
-            token=$(curl -sSf --retry 3 \
-              "https://auth.docker.io/token?service=registry.docker.io&scope=repository:zricethezav/gitleaks:pull" \
-              | python -c 'import json, sys; print(json.load(sys.stdin)["token"])')
-            curl -sSfL --retry 3 -H "Authorization: Bearer $token" -o "$work/layer.tgz" \
-              "https://registry-1.docker.io/v2/zricethezav/gitleaks/blobs/$LAYER"
-            echo "${LAYER#sha256:}  $work/layer.tgz" | sha256sum --check --quiet
-            tar -xzf "$work/layer.tgz" -C "$work" usr/bin/gitleaks
-            rm -rf "$DEST.partial" && mkdir -p "$DEST.partial"
-            mv "$work/usr/bin/gitleaks" "$DEST.partial/gitleaks"
-            mv "$DEST.partial" "$DEST"
-            rm -rf "$work"
-          fi
-          test "$("$DEST/gitleaks" version)" = "v$VERSION"
-          echo "GITLEAKS=$DEST/gitleaks" >> "$GITHUB_ENV"
-
-      - name: gitleaks (secrets in the tree)
-        if: ${{ !cancelled() }}
-        run: '"$GITLEAKS" dir . --config .gitleaks.toml --redact --no-banner --exit-code 1'
 
       # The self-hosted runner lives on the deployment box, so the nginx under
       # test is the very binary that will serve this file — a better oracle than
@@ -409,6 +477,9 @@ jobs:
   # queue behind one host-wide lock.
   frontend-checks:
     name: Frontend — type-check, lint, unit tests
+    needs: changes
+    # Skipped only on an explicit `false`: nothing the web app reads changed.
+    if: needs.changes.outputs.frontend != 'false'
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 15
     defaults:
@@ -468,6 +539,8 @@ jobs:
 
   frontend-build:
     name: Frontend — production build, journeys, bundle budgets
+    needs: changes
+    if: needs.changes.outputs.frontend != 'false'
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 15
     defaults:
@@ -607,11 +680,23 @@ jobs:
   # .git/config, and never on a command line, where any user of this shared box
   # could read it in /proc. And the box deploys only signed commits
   # (deploy.sh, verify_signature), so even this token cannot ship code on its own.
+  #
+  # A skipped job is not a failed one, and without a status function a job that
+  # needs a skipped one is skipped too. So the condition names each gate: it
+  # passed, or `changes` said, in so many words, that this change cannot reach
+  # it. An empty or missing verdict promotes nothing.
   promote:
     name: Promote to production
-    needs: [python, contract, frontend-checks, frontend-build]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    needs: [changes, python, contract, frontend-checks, frontend-build]
+    if: >-
+      !cancelled()
+      && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      && needs.changes.result == 'success'
+      && needs.python.result == 'success'
+      && (needs.contract.result == 'success' || needs.changes.outputs.backend == 'false')
+      && (needs.frontend-checks.result == 'success' || needs.changes.outputs.frontend == 'false')
+      && (needs.frontend-build.result == 'success' || needs.changes.outputs.frontend == 'false')
+    runs-on: ${{ fromJSON(vars.CI_LIGHT_RUNNER_LABELS || vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     permissions:
       contents: write # to fast-forward the production branch; nothing else

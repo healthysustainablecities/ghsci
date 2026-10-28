@@ -674,6 +674,7 @@ def test_the_loader_counts_only_the_standard_route_types_under_the_corrected_mod
     assert _loader_headways(path, "legacy_corrected") == {"A": 20.0, "B": None}
 
 
+@pytest.mark.pipeline
 def test_the_corrected_counter_gives_a_headway_to_every_stop_of_a_real_feed() -> None:
     """The bundled Las Palmas feed: its columns are gtfs-kit's nullable ones (``pickup_type`` is an
     integer with missing values), which an empty-looking boardable set once hid. Padded times and a
@@ -704,6 +705,7 @@ def test_the_corrected_counter_gives_a_headway_to_every_stop_of_a_real_feed() ->
     )  # direction_id on every trip
 
 
+@pytest.mark.pipeline
 def test_the_real_feed_without_its_direction_ids_is_pooled_and_every_stop_says_so(
     tmp_path: Path,
 ) -> None:

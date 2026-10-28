@@ -42,6 +42,10 @@ PYTEST_TIMEOUT ?= --timeout=300 --timeout-method=thread
 # SKIP_SLOW=1 leaves out the tests marked `slow` (pyproject.toml), which only the
 # nightly run takes. The every-push gate sets it; a bare `make test-e2e` runs all.
 SLOW_FILTER = $(if $(SKIP_SLOW), and not slow,)
+# SKIP_PIPELINE=1 leaves out the tests marked `pipeline` (pyproject.toml): the
+# reference project and real feeds computed end to end. ci.yml sets it unless
+# the change reaches the computation (scripts/ci_changes.py); nightly runs them.
+PIPELINE_FILTER = $(if $(SKIP_PIPELINE), and not pipeline,)
 
 help:
 	@echo "GHSCI test targets (see docs/architecture/15_TESTING.md):"
@@ -124,10 +128,10 @@ test-decorator:
 # only by test-perf: loading it under xdist emits warnings and adds no coverage.
 # test-decorator stays serial because it is too small to beat worker startup.
 test-unit:
-	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m unit tests/unit $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "unit$(PIPELINE_FILTER)" tests/unit $(PYTEST_ARGS)
 
 test-contract:
-	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "contract and not scaling" tests/contract $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "contract and not scaling$(PIPELINE_FILTER)" tests/contract $(PYTEST_ARGS)
 
 # Write-path scaling contracts: minutes each, so not on every push — indicator-cert.yml
 # runs them on the PRs that touch the execution path.
@@ -135,7 +139,7 @@ test-scaling:
 	$(PY) -m pytest -q -m scaling tests/contract $(PYTEST_ARGS)
 
 test-integration:
-	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "integration and not network$(SLOW_FILTER)" tests/integration $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "integration and not network$(SLOW_FILTER)$(PIPELINE_FILTER)" tests/integration $(PYTEST_ARGS)
 
 # Live upstream availability is not a deterministic code-correctness gate. Keep
 # it explicit and serial to avoid multiplying large downloads or load against
@@ -144,7 +148,7 @@ test-network:
 	GHSCI_NET_TESTS=1 $(PY) -m pytest -q -p no:benchmark -m network tests/integration $(PYTEST_ARGS)
 
 test-e2e:
-	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "e2e$(SLOW_FILTER)" tests/e2e $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "e2e$(SLOW_FILTER)$(PIPELINE_FILTER)" tests/e2e $(PYTEST_ARGS)
 
 test-perf:
 	@mkdir -p reports/benchmarks
