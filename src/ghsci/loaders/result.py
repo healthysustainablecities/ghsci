@@ -60,5 +60,10 @@ class LoaderRunResult(BaseModel):
     ``Any`` for the same reason as ``standardized_asset`` — runtime
     is always a ``ghsci.loaders.types.RawAsset``."""
 
+    output_identity: str | None = None
+    """What this loader stored, as its consumers' reuse keys read it (the
+    runner's ``_output_identity``): the digests of its output manifest. ``None``
+    when it has none, and its consumers key on ``ingestion_run_id``."""
+
 
 __all__ = ["LoaderRunResult"]

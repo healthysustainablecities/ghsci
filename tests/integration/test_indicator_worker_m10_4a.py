@@ -24,6 +24,7 @@ from uuid import uuid4
 
 import pytest
 
+from ghsci import _code_identity
 from ghsci.indicators import IndicatorWorker, _input_fingerprint, indicator_registry
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
@@ -1410,7 +1411,7 @@ def test_library_versions_move_code_identity(monkeypatch: pytest.MonkeyPatch) ->
     spec = _reg.get_spec("population_per_sqkm")
     before = _input_fingerprint.indicator_code_version(spec)
     _input_fingerprint._shared_core_hash.cache_clear()  # noqa: SLF001
-    monkeypatch.setattr(_input_fingerprint, "library_versions", lambda: "numpy=999")
+    monkeypatch.setattr(_code_identity, "library_versions", lambda: "numpy=999")
     try:
         assert _input_fingerprint.indicator_code_version(spec) != before
     finally:

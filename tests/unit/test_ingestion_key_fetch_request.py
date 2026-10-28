@@ -14,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 from ghsci.loaders._ingestion import ingestion_idempotency_key
+from ghsci.loaders.builtins.gtfs import GtfsLoader
 from ghsci.loaders.decorator import LoaderSpec
 
 _SPEC = LoaderSpec(
@@ -22,6 +23,7 @@ _SPEC = LoaderSpec(
     transformation_steps=["derive"],
     standardized_contract="vector_v1",
 )
+_LOADER = type("_Raster", (), {"__loader_spec__": _SPEC})
 _PROJECT, _SOURCE = uuid4(), uuid4()
 _RESOLVED = {"provider": "ghsl", "variant": None, "year": 2025, "release": "R2023A"}
 
@@ -30,9 +32,9 @@ def _key(**params: Any) -> str:
     return ingestion_idempotency_key(
         project_id=_PROJECT,
         source_id=_SOURCE,
-        spec=_SPEC,
+        loader_cls=_LOADER,
         params={"grid_method": "canonical", "fetch_resolved": _RESOLVED, **params},
-        upstream_ingestion_run_ids=["r1"],
+        upstream_identities=["r1"],
         source_content_sha256="abc",
     )
 
@@ -73,14 +75,14 @@ def _gtfs_key(
     return ingestion_idempotency_key(
         project_id=_PROJECT,
         source_id=_SOURCE,
-        spec=_SPEC,
+        loader_cls=GtfsLoader,
         params={
             "feed_paths": feed_paths,
             **({"feed_dates": feed_dates} if feed_dates else {}),
             "representative_date": "20260914",
             **params,
         },
-        upstream_ingestion_run_ids=["r1"],
+        upstream_identities=["r1"],
         source_content_sha256="the bytes, in order",
     )
 
@@ -112,3 +114,23 @@ def test_what_changes_the_result_still_changes_the_key() -> None:
         {"/b.zip": {"representative_date": "20260915"}},
         headway_model="legacy",
     )
+
+
+_FEED = {"provider": "mobilitydatabase", "feed_id": "mdb-2865", "dataset_id": None}
+
+
+def test_a_fetched_feed_is_keyed_on_the_copy_it_names() -> None:
+    """How long the download may take, whether the shared copy is rebuilt and why
+    the copy is pinned read no other file, so they leave the key as it was; which
+    feed and which copy do not."""
+    base = _gtfs_key([], fetch_feeds=[_FEED])
+    assert base == _gtfs_key(
+        [],
+        fetch_feeds=[
+            {**_FEED, "timeout_s": 5.0, "force_refetch": True, "pinned_for": "latest"}
+        ],
+    )
+    assert base != _gtfs_key(
+        [], fetch_feeds=[{**_FEED, "dataset_id": "mdb-2865-202610140100"}]
+    )
+    assert base != _gtfs_key([], fetch_feeds=[{**_FEED, "feed_id": "mdb-1"}])

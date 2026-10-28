@@ -288,9 +288,11 @@ def test_impl_version_bumped_and_rekeys() -> None:
         return ingestion_idempotency_key(
             project_id=project,
             source_id=source,
-            spec=s,
+            loader_cls=type(
+                "_SamplePoint", (SamplePointLoader,), {"__loader_spec__": s}
+            ),
             params={},
-            upstream_ingestion_run_ids=[],
+            upstream_identities=[],
             source_content_sha256=None,
         )
 

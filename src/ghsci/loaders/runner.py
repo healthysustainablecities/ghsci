@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+from ghsci._hashing import tagged_digest
 from ghsci._params import validate_params
 from ghsci.cache.artifacts import artifact_cache_for
 from ghsci.cache.sources import source_catalog_for
@@ -41,6 +42,7 @@ from ghsci.loaders._ingestion import (
     IngestionRunLifecycle,
     RawAssetRecorder,
     ingestion_idempotency_key,
+    loader_code_version,
 )
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderDefinitionError, LoaderSpec
@@ -144,10 +146,32 @@ def _describe_filters(filters: list[Any]) -> str:
 class _ComposedIdentity:
     """One loader invocation's full input identity (see ``_compose_identity``)."""
 
-    upstream_ingestion_run_ids: list[str]
+    upstream_identities: list[str]
     resolved_source: Any | None
     source_content_sha256: str | None
     input_fingerprint: str
+
+
+def _output_identity(
+    digests: dict[str, str] | None, *, std_asset: Any, raw_asset: Any
+) -> str | None:
+    """What a loader stored, as its consumers' reuse keys read it: the digests
+    of its output manifest (one per produced feature type, observation and
+    relationship scope), which move only when its stored rows do.
+
+    ``None`` when there is no such answer, and its consumers key on its run:
+    nothing was digested (no rows, or the manifest write failed), or it also
+    wrote files its consumers read by path (osm's PBF and GeoParquet), which no
+    digest describes."""
+    if not digests or std_asset is not None or raw_asset is not None:
+        return None
+    return tagged_digest("loader_output", digests)
+
+
+def _upstream_identity(role: str, result: LoaderRunResult) -> str:
+    """One upstream's term in a consumer's reuse key: what it stored
+    (:func:`_output_identity`), else the run that stored it."""
+    return f"{role}={result.output_identity or result.ingestion_run_id}"
 
 
 class LoaderRunner:
@@ -405,7 +429,13 @@ class LoaderRunner:
             t0 = time.perf_counter()
             p0 = _primitive_seconds()
             batch, std_asset, raw_asset = self._invoke_loader(cls, spec, ctx, results)
-            run_details = dict(batch.details_json)
+            # The code the rows were computed with, by the identity the reuse key
+            # hashed: what a later comparison of this run against the deployed
+            # code reads, since ``code_version`` is the deployed commit.
+            run_details = {
+                **batch.details_json,
+                "loader_code_version": loader_code_version(cls),
+            }
             from ghsci.loaders.columnar import batch_counts as _batch_counts
 
             # Filter phase: drop features the layer's configured filters reject
@@ -471,7 +501,7 @@ class LoaderRunner:
             # otherwise never populate one and never reach the no-op path.
             # Best-effort: a write failure only costs the next identical
             # apply the old full-recompute path.
-            self._write_output_manifest(
+            digests = self._write_output_manifest(
                 spec=spec,
                 ingestion_run_id=ingestion_run.id,
                 batch=batch,
@@ -541,6 +571,9 @@ class LoaderRunner:
                 applied=applied,
                 standardized_asset=std_asset,
                 raw_asset=raw_asset,
+                output_identity=_output_identity(
+                    digests, std_asset=std_asset, raw_asset=raw_asset
+                ),
             ),
         }
 
@@ -584,8 +617,9 @@ class LoaderRunner:
         batch: CuratedWriteBatch | ColumnarCuratedBatch,
         std_asset: Any,
         raw_asset: Any,
-    ) -> None:
-        """Persist what this succeeded run produced (see migration 0011).
+    ) -> dict[str, str] | None:
+        """Persist what this succeeded run produced (see migration 0011), and
+        return its digests (``None`` when the write failed).
 
         The per-type feature digests and the per-(type, attribute) observation
         digests are computed AFTER persist, so they describe exactly the
@@ -664,6 +698,8 @@ class LoaderRunner:
                 spec.integration_role,
                 exc_info=True,
             )
+            return None
+        return digests
 
     # Sole ``batch.features`` consumer downstream is the region bbox helper
     # (_upstreams._selected_region_feature); rehydrating the staged batch is
@@ -686,14 +722,16 @@ class LoaderRunner:
         This is the subtlest correctness surface in the runner and used to be
         inline in ``run_one`` where it could not be exercised in isolation.
 
-        Upstream identity: without threading upstream ``ingestion_run_id``
-        values into the idempotency key, a downstream loader (e.g.
-        ``grid_cells`` whose own params are constant) would reuse its prior
-        ingestion_run even when its UPSTREAM ``region`` produced different
-        output — bbox change → fresh region ingestion_run → same grid params →
-        grid silently reuses the OLD grid ingestion_run while writing a
-        different tessellation under that old lineage. The Codex M6
-        adversarial review caught this.
+        Upstream identity: without threading each upstream's identity into the
+        idempotency key, a downstream loader (e.g. ``grid_cells`` whose own
+        params are constant) would reuse its prior ingestion_run even when its
+        UPSTREAM ``region`` produced different output — bbox change → same
+        grid params → grid silently reuses the OLD grid ingestion_run while
+        writing a different tessellation under that old lineage. The Codex M6
+        adversarial review caught this. The identity is what the upstream
+        stored (:func:`_upstream_identity`), so an upstream that re-derives
+        the same rows leaves its consumers' keys, and their output, as they
+        were.
 
         Source content: loaders that read files / fetch URLs declare
         ``source_fingerprint(params) -> str``. The method must return a
@@ -711,8 +749,8 @@ class LoaderRunner:
         applies; the refresh bust is handled by
         ``get_or_build(force=ctx.force_refresh)``.
         """
-        upstream_ingestion_run_ids = sorted(
-            str(results[role].ingestion_run_id)
+        upstream_identities = sorted(
+            _upstream_identity(role, results[role])
             for role in spec.upstream_loaders
             if role in results
         )
@@ -740,15 +778,15 @@ class LoaderRunner:
         record_span("resolve_source")
 
         return _ComposedIdentity(
-            upstream_ingestion_run_ids=upstream_ingestion_run_ids,
+            upstream_identities=upstream_identities,
             resolved_source=resolved_source,
             source_content_sha256=source_content_sha256,
             input_fingerprint=ingestion_idempotency_key(
                 project_id=self._project_id,
                 source_id=source_id,
-                spec=spec,
+                loader_cls=cls,
                 params=params,
-                upstream_ingestion_run_ids=upstream_ingestion_run_ids,
+                upstream_identities=upstream_identities,
                 source_content_sha256=source_content_sha256,
             ),
         )
@@ -792,10 +830,10 @@ class LoaderRunner:
         apply lineage; recreate the scenario after a re-apply.
         """
         ingestion_run, reused = self._ingestion.open_or_reuse(
-            spec=spec,
+            loader_cls=cls,
             source_id=source_id,
             params=params,
-            upstream_ingestion_run_ids=identity.upstream_ingestion_run_ids,
+            upstream_identities=identity.upstream_identities,
             source_content_sha256=identity.source_content_sha256,
             force_fresh=self._force_refresh,
         )
@@ -949,6 +987,9 @@ class LoaderRunner:
                 },
                 standardized_asset=std_asset,
                 raw_asset=raw_asset,
+                output_identity=_output_identity(
+                    manifest.feature_digests, std_asset=std_asset, raw_asset=raw_asset
+                ),
             )
         except Exception:  # noqa: BLE001
             _log.warning(
