@@ -308,6 +308,26 @@ def test_an_account_s_uploads_stop_at_its_quota(tmp_path: Path) -> None:
     assert small.status == 200, small.body
 
 
+def test_the_quota_counts_what_the_usage_page_shows(tmp_path: Path) -> None:
+    """One measure for the quota enforced and the usage displayed: symlinks
+    count for nothing in either."""
+    from ghsci.api.maintenance_service import dir_size
+
+    app = _app(tmp_path, uploads_quota_bytes=6 * _MIB)
+    first = _post(app, "region_boundary", [_form("a.geojson", bytes(4 * _MIB))])
+    assert first.status == 200, first.body
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(bytes(_MIB))
+    (tmp_path / "uploads" / "link").symlink_to(outside)
+
+    body = [_head("b.geojson"), *_zeros(4 * _MIB), _TAIL]
+    refused = _post(app, "region_boundary", body, declared=sum(len(c) for c in body))
+
+    assert refused.status == 413
+    used = refused.json()["context"]["used_bytes"]
+    assert used == dir_size(tmp_path / "uploads") == 4 * _MIB
+
+
 def test_an_upload_never_takes_the_volume_s_last_free_space(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

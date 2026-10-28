@@ -463,10 +463,10 @@ def dir_size(path: Path) -> int:
     unreadable entries contribute 0 — sizing is best-effort and must never raise (it
     powers a GET). Symlinks are not followed (avoid double counting / escaping).
 
-    Two callers: ``storage_usage`` below, and the administration console's
-    per-account sweep in ``api.admin_usage``. Public for the second one — an
-    underscore-private name imported across modules is a worse signal than a
-    plain one."""
+    One measure for every size the app shows or enforces: ``storage_usage``
+    below, the administration console's per-account sweep in
+    ``api.admin_usage``, an account's own usage, and the upload quota, which
+    must count what the console shows."""
     if not path.exists():
         return 0
     if path.is_file():
