@@ -16,7 +16,7 @@ compare it to what they wrote.
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -99,9 +99,14 @@ class PostgresFeatureRepository:
     def bulk_insert_features(
         self, features: Iterable[FeatureWrite]
     ) -> list[FeatureRow]:
+        return self.apply_features(features)[0]
+
+    def apply_features(
+        self, features: Iterable[FeatureWrite]
+    ) -> tuple[list[FeatureRow], list[str]]:
         writes = list(features)
         if not writes:
-            return []
+            return [], []
         self._reject_duplicate_batch_keys(writes)
 
         with self._connections.connection() as conn, conn.transaction():
@@ -109,6 +114,8 @@ class PostgresFeatureRepository:
             taken = self._taken_ids(conn, writes)
 
             retire: list[tuple[str, str, str]] = []
+            # Ids this batch retires, for the caller's dependents sweep.
+            retired_ids: list[str] = []
             inserts: list[tuple[str, FeatureWrite]] = []
             new_ids: list[str] = []
             mutated: set[str] = set()
@@ -129,6 +136,7 @@ class PostgresFeatureRepository:
                     # deterministic one would put two rows under it, and an
                     # id-keyed check would read the retired twin.
                     retire.append(key)
+                    retired_ids.append(str(prior["id"]))
                     new_id = str(new_row_id())
                 else:
                     # Branch 2: first apply by IDENTITY — which does not make a
@@ -149,7 +157,9 @@ class PostgresFeatureRepository:
                     if (str(w.feature_type_id), str(w.source_id), w.source_record_ref)
                     in set(retire)
                 )
-            mutated.update(self._retire_orphans(conn, writes))
+            orphan_slugs, orphan_ids = self._retire_orphans(conn, writes)
+            mutated.update(orphan_slugs)
+            retired_ids.extend(orphan_ids)
             if inserts:
                 mutated.update(w.type_slug for _, w in inserts)
                 self._insert(conn, inserts)
@@ -164,7 +174,30 @@ class PostgresFeatureRepository:
                     (new_ids,),
                 )
                 by_id = {str(d["id"]): d for d in cur.fetchall()}
-        return [_row(by_id[i]) for i in new_ids]
+        return [_row(by_id[i]) for i in new_ids], retired_ids
+
+    def retire_dependents_of(self, feature_ids: Sequence[str]) -> None:
+        if not feature_ids:
+            return
+        with self._connections.connection() as conn, conn.transaction():
+            bump_generations(
+                conn,
+                self._project_id,
+                self._retire_dependents(conn, list(feature_ids), datetime.now(UTC)),
+            )
+
+    def _retire_dependents(
+        self, conn: Any, feature_ids: list[str], now: datetime
+    ) -> list[Any]:
+        """The columnar apply's sweep, as in the DuckDB edition: scoped to these
+        ids; returns the generation terms it moved."""
+        from ghsci_server.storage_postgres.columnar_apply import (
+            _retire_dependents_of_retired_features,
+        )
+
+        return _retire_dependents_of_retired_features(
+            conn, self._project_id, feature_ids, now
+        )
 
     # -- reads -------------------------------------------------------
 
@@ -195,11 +228,6 @@ class PostgresFeatureRepository:
         return resolved
 
     def retire_current_features_of_type(self, feature_type_slug: str) -> int:
-        # The columnar apply's dependents sweep, as in the DuckDB edition.
-        from ghsci_server.storage_postgres.columnar_apply import (
-            _retire_dependents_of_retired_features,
-        )
-
         now = datetime.now(UTC)
         with self._connections.connection() as conn, conn.transaction():
             retired = [
@@ -217,9 +245,7 @@ class PostgresFeatureRepository:
                     self._project_id,
                     [
                         feature_term(feature_type_slug),
-                        *_retire_dependents_of_retired_features(
-                            conn, self._project_id, retired, now
-                        ),
+                        *self._retire_dependents(conn, retired, now),
                     ],
                 )
         return len(retired)
@@ -672,7 +698,9 @@ class PostgresFeatureRepository:
                 (self._project_id, ftype, source, refs),
             )
 
-    def _retire_orphans(self, conn: Any, writes: list[FeatureWrite]) -> set[str]:
+    def _retire_orphans(
+        self, conn: Any, writes: list[FeatureWrite]
+    ) -> tuple[set[str], list[str]]:
         """Retire current rows this batch's ingestion run has superseded.
 
         The rule is the baseline's, unchanged, and it is subtle enough to restate:
@@ -699,24 +727,29 @@ class PostgresFeatureRepository:
             slugs[key].add(w.type_slug)
 
         mutated: set[str] = set()
+        retired: list[str] = []
         for key, keep_refs in refs.items():
             ftype, source = key
-            cur = conn.execute(
-                "UPDATE feature SET valid_to = now(), is_current = false "
-                "WHERE project_id = %s AND is_current AND feature_type_id = %s "
-                "AND source_id = %s AND source_record_ref <> ALL(%s) "
-                "AND ingestion_run_id <> ALL(%s)",
-                (
-                    self._project_id,
-                    ftype,
-                    source,
-                    list(keep_refs),
-                    list(runs[key]),
-                ),
-            )
-            if cur.rowcount:
+            ids = [
+                str(row[0])
+                for row in conn.execute(
+                    "UPDATE feature SET valid_to = now(), is_current = false "
+                    "WHERE project_id = %s AND is_current AND feature_type_id = %s "
+                    "AND source_id = %s AND source_record_ref <> ALL(%s) "
+                    "AND ingestion_run_id <> ALL(%s) RETURNING id",
+                    (
+                        self._project_id,
+                        ftype,
+                        source,
+                        list(keep_refs),
+                        list(runs[key]),
+                    ),
+                ).fetchall()
+            ]
+            if ids:
                 mutated.update(slugs[key])
-        return mutated
+                retired.extend(ids)
+        return mutated, retired
 
     def _insert(self, conn: Any, inserts: list[tuple[str, FeatureWrite]]) -> None:
         """One statement for the whole batch, over unnested arrays.

@@ -90,6 +90,7 @@ def _rehydrate(
 
     manifest = SimpleNamespace(
         feature_digests=digests,
+        feature_count=1,
         observation_count=observation_count,
         standardized_asset_json=None,
         raw_asset_json=None,
@@ -123,6 +124,7 @@ def test_rehydrated_result_carries_upstream_observations() -> None:
     result, calls = _rehydrate(cell, pop, digests={"grid_cell": "f", _OBS_KEY: "o"})
 
     assert result is not None
+    assert calls == [], "observations are read when a consumer asks, not at reuse"
     assert result.applied["features"] == [cell]
     assert result.applied["observations"] == [pop]
     # Listed WITHOUT an attribute key: the manifest does not record them.
