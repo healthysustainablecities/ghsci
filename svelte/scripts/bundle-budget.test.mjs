@@ -1,101 +1,80 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { budgetFailures, ratchetDue, ratcheted } from './bundle-budget.mjs';
+import { growthFailures, sizeRows, summary } from './bundle-budget.mjs';
 
+const KIB = 1024;
 const report = (routes) => ({
 	routes: Object.fromEntries(
 		Object.entries(routes).map(([route, brotli]) => [route, { initial: { brotli } }])
 	)
 });
-const budgets = {
-	maxGrowthPercent: 5,
-	ratchet: { headroomPercent: 5, everyMonths: 3, last: '2026-10-26' },
-	routes: {
-		'/a': { brotliBytes: 1000 },
-		'/b': { brotliBytes: 1000 }
-	},
-	approvals: []
-};
+const budget = { maxGrowthKiB: 15, approvals: [] };
 
-test('growth within the limit passes', () => {
-	const base = report({ '/a': 200, '/b': 200 });
-	assert.deepEqual(budgetFailures(base, report({ '/a': 200, '/b': 210 }), budgets), []);
+test('growth up to the limit passes, and shrinking does', () => {
+	const base = report({ '/a': 160 * KIB, '/b': 160 * KIB });
+	const head = report({ '/a': 175 * KIB, '/b': 150 * KIB });
+	assert.deepEqual(growthFailures(base, head, budget), []);
 });
 
-test('growth over the limit fails', () => {
-	const failures = budgetFailures(
-		report({ '/a': 200, '/b': 200 }),
-		report({ '/a': 200, '/b': 211 }),
-		budgets
-	);
-	assert.equal(failures.length, 1);
-	assert.match(failures[0], /\/b grew 5\.5%/);
+test('growth over the limit fails, naming the route and the bytes', () => {
+	const base = report({ '/a': 160 * KIB, '/b': 160 * KIB });
+	const head = report({ '/a': 160 * KIB, '/b': 176 * KIB });
+	assert.deepEqual(growthFailures(base, head, budget), [
+		`/b grew 16.0 KiB Brotli (${160 * KIB} → ${176 * KIB} B), over its 15 KiB limit`
+	]);
 });
 
 test('an approval raises the limit for its route only', () => {
 	const approved = {
-		...budgets,
-		approvals: [{ route: '/b', maxGrowthPercent: 20, reason: 'r', pr: 1 }]
+		...budget,
+		approvals: [{ route: '/b', maxGrowthKiB: 100, reason: 'r', pr: 1 }]
 	};
-	const base = report({ '/a': 200, '/b': 200 });
-	const head = report({ '/a': 230, '/b': 230 });
+	const base = report({ '/a': 160 * KIB, '/b': 160 * KIB });
+	const head = report({ '/a': 220 * KIB, '/b': 220 * KIB });
 	assert.deepEqual(
-		budgetFailures(base, head, approved).map((failure) => failure.split(' ')[0]),
+		growthFailures(base, head, approved).map((failure) => failure.split(' ')[0]),
 		['/a']
 	);
 });
 
-test('every route is held to its budget', () => {
-	const failures = budgetFailures(null, report({ '/a': 1001, '/b': 1000 }), budgets);
-	assert.deepEqual(failures, ['/a is 1001 B Brotli, over its budget of 1000 B']);
+test('without a base nothing fails, however large the build', () => {
+	assert.deepEqual(growthFailures(null, report({ '/a': 900 * KIB }), budget), []);
 });
 
-test('a route without a budget fails, and says what its budget would be', () => {
-	const failures = budgetFailures(null, report({ '/a': 900, '/b': 900, '/c': 200 }), budgets);
-	assert.deepEqual(failures, ['/c has no budget: add one at its size plus 5%, 210 B']);
+test('a route the base does not have is reported as new, not failed', () => {
+	const base = report({ '/a': 160 * KIB });
+	const head = report({ '/a': 160 * KIB, '/c': 400 * KIB });
+	assert.deepEqual(growthFailures(base, head, budget), []);
+	assert.deepEqual(sizeRows(base, head), [
+		{ route: '/a', 'brotli KiB': '160.0', 'change KiB': '+0.0' },
+		{ route: '/c', 'brotli KiB': '400.0', 'change KiB': 'new' }
+	]);
 });
 
-test('a budget for a route the build no longer has fails', () => {
-	const failures = budgetFailures(null, report({ '/a': 900 }), budgets);
-	assert.deepEqual(failures, ['/b has a budget but no page: remove it']);
-});
-
-test('the ratchet is due a quarter after the last one', () => {
-	assert.equal(ratchetDue(budgets, new Date('2027-01-25T23:59:59Z')), false);
-	assert.equal(ratchetDue(budgets, new Date('2027-01-26T00:00:00Z')), true);
-});
-
-test('the ratchet lowers each budget to its size plus 5%, and never raises one', () => {
-	const next = ratcheted(
-		budgets,
-		report({ '/a': 800, '/b': 990, '/c': 100 }),
-		new Date('2027-01-27T10:00:00Z')
+test('the rows give each change signed, and none without a base', () => {
+	const head = report({ '/a': 170 * KIB, '/b': 150 * KIB });
+	assert.deepEqual(
+		sizeRows(report({ '/a': 160 * KIB, '/b': 155 * KIB }), head).map((row) => row['change KiB']),
+		['+10.0', '−5.0']
 	);
-	assert.deepEqual(next.routes, {
-		'/a': { brotliBytes: 840 },
-		'/b': { brotliBytes: 1000 },
-		'/c': { brotliBytes: 105 }
-	});
-	assert.equal(next.ratchet.last, '2027-01-27');
-	assert.equal(ratchetDue(next, new Date('2027-01-27T10:00:00Z')), false);
+	assert.deepEqual(
+		sizeRows(null, head).map((row) => row['change KiB']),
+		['', '']
+	);
 });
 
-test('the ratchet drops the budget of a route that is gone', () => {
-	const next = ratcheted(budgets, report({ '/a': 800 }), new Date('2027-01-27T10:00:00Z'));
-	assert.deepEqual(Object.keys(next.routes), ['/a']);
+test('the summary is a Markdown table, one line per route', () => {
+	const text = summary(sizeRows(null, report({ '/a': 160 * KIB })));
+	assert.match(text, /^\| Route \| KiB \| Change over the base \|$/m);
+	assert.match(text, /^\| `\/a` \| 160\.0 \| {2}\|$/m);
 });
 
-test('the committed budgets are whole bytes, one per route, with a ratchet date', () => {
+test('the committed file is the growth limit and reviewed approvals, nothing else', () => {
 	const committed = JSON.parse(readFileSync(new URL('./bundle-budgets.json', import.meta.url)));
-	assert.equal(committed.maxGrowthPercent, 5);
-	assert.deepEqual(Object.keys(committed.ratchet), ['headroomPercent', 'everyMonths', 'last']);
-	assert.equal(committed.ratchet.headroomPercent, 5);
-	assert.equal(committed.ratchet.everyMonths, 3);
-	assert.match(committed.ratchet.last, /^\d{4}-\d{2}-\d{2}$/);
-	assert.ok(Object.keys(committed.routes).length > 0);
-	for (const [route, budget] of Object.entries(committed.routes)) {
-		assert.deepEqual(Object.keys(budget), ['brotliBytes'], route);
-		assert.ok(Number.isInteger(budget.brotliBytes) && budget.brotliBytes > 0, route);
+	assert.deepEqual(Object.keys(committed), ['maxGrowthKiB', 'approvals']);
+	assert.equal(committed.maxGrowthKiB, 15);
+	for (const approval of committed.approvals) {
+		assert.deepEqual(Object.keys(approval).sort(), ['maxGrowthKiB', 'pr', 'reason', 'route']);
 	}
 });
