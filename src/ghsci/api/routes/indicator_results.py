@@ -70,9 +70,10 @@ def _reject_compute_intermediate(rs: Any) -> None:
 
     Sample-grain result sets are compute intermediates: consumed in memory by
     the grid rollup that follows them, never persisted (see
-    ``indicators/_ephemeral.py``). Serving one through this route would return
-    ``count: 0`` and a healthy 200 — indistinguishable from an indicator that
-    genuinely produced nothing, and the caller would plot the emptiness. The
+    ``indicators/_ephemeral.py``). Serving one through ``/values`` or
+    ``/export`` would return no rows and a healthy 200 — indistinguishable from
+    an indicator that genuinely produced nothing, and the caller would plot the
+    emptiness. The
     portal never asks (its catalog indexes ``PORTAL_GRAINS`` only), so this is
     a guard for direct API use, not a path the UI takes.
     """
@@ -463,6 +464,7 @@ async def export_indicator_result(
         project_backend = open_project_backend_or_404(request, project_id)
         rsid = IndicatorResultSetId(result_set_id)
         rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
+        _reject_compute_intermediate(rs)
         # include_nulls: an export is a faithful dump within the reporting scope —
         # keep NULL-valued analysis-region features.
         values = project_backend.indicator_result.list_values_for_set(
