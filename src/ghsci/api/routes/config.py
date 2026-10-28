@@ -18,7 +18,7 @@ from fastapi.responses import Response
 
 from ghsci.api.body import JsonParseError, parse_project_config
 from ghsci.api.dependencies import get_gtfs_link_keys
-from ghsci.api.etag import etagged_json
+from ghsci.api.etag import PUBLIC_SHORT, etagged_json
 from ghsci.api.openapi import content
 from ghsci.api.vocabulary import LocaleDep, localized_schema
 from ghsci.settings.gtfs_links import without_link_keys
@@ -29,10 +29,6 @@ from ghsci.settings.serialization import (
 )
 
 router = APIRouter(prefix="/api/v1/config", tags=["config"])
-
-# Like the catalog surface: the schema changes only on app release, so a short
-# public cache + ETag is generous (per 17_API_DESIGN.md).
-_SCHEMA_CACHE_CONTROL = "public, max-age=300, must-revalidate"
 
 
 @lru_cache(maxsize=1)
@@ -147,6 +143,6 @@ def config_schema(request: Request, locale: LocaleDep) -> Response:
     return etagged_json(
         localized_schema(_project_config_schema(), locale),
         request,
-        cache_control=_SCHEMA_CACHE_CONTROL,
+        cache_control=PUBLIC_SHORT,
         language=locale,
     )

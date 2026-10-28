@@ -364,7 +364,7 @@ Cache-Control directives per endpoint class:
 | Catalog reads (`/indicators`, `/indicators/{slug}`, `/feature-types`, `/data-sources`, `/loaders`, `/reports`) | `public, max-age=300, must-revalidate` (5 min) |
 | Run / task state during a run (`/runs/{run_id}`, `/runs/{id}/tasks`) | `private, no-cache` (always revalidate; running state is volatile) |
 | Run / task state after terminal status | `private, max-age=86400, immutable` (24 h, immutable once succeeded/failed/cancelled) |
-| Indicator results | `private, max-age=86400, must-revalidate` |
+| Indicator results (`/values`), and project reads any apply can change (layers manifest, assets, attribution, current region, workspace) | `private, max-age=0, must-revalidate` (the ETag still lets a 304 skip the body; `/values` is filtered through the current reporting scope, which is not yet part of its URL) |
 | File-asset downloads | `private, max-age=2592000, immutable` (30 d, content-addressed so immutable) |
 | Map tiles and archives addressed by the current generation (`?v=`) | `private, max-age=31536000, immutable` (the URL names the bytes) |
 | SSE streams (`/events`) | `no-store` (real-time; no caching meaningful) |

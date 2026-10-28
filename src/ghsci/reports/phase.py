@@ -3,17 +3,20 @@
 Runs in the API process (``workflow.phase_thunks.report_thunks``) after the
 indicator phase, against the current data generation:
 
-1. the generation snapshot is (re)written from the published results, so the
-   report reads exactly what the map and the results pages show;
+1. the generation snapshot is brought up to date with the published results
+   (a file whose inputs are unchanged is kept), so the report reads exactly
+   what the map and the results pages show;
 2. the context is built from it (``build.build_context``), the maps' imagery
-   frozen once per generation and window (``basemap.freeze``, cached beside the
-   PDFs; a failed fetch draws the maps on white, and the run's other windows
-   don't try the source again), and its "About these figures" page from what
-   the results and the generation's ingestion runs record (``about``);
+   frozen once per window (``basemap.freeze``, cached beside the PDFs and
+   linked into each later generation's; a failed fetch draws the maps on
+   white, and the run's other windows don't try the source again), and its
+   "About these figures" page from what the results and the generation's
+   ingestion runs record (``about``);
 3. one task per language renders a PDF in a subprocess
    (``render.render_in_subprocess``), named by its inputs
    (``reports/<generation>/spatial.<language>.<revision>.pdf``; an unchanged
-   report is not rendered again), registered as a ``report`` file asset and
+   report is not rendered again, and one an earlier generation rendered is
+   linked from it), registered as a ``report`` file asset and
    recorded as a ``report_run``, dated by the results it prints (so a report
    whose results are unchanged keeps its name);
 4. retention, after a run that succeeded: a generation's reports go when its
@@ -44,7 +47,7 @@ from ghsci._hashing import sha256_file, tagged_digest
 from ghsci.reports.context import ReportBasemap, ReportContext
 from ghsci.settings import ProjectConfig
 from ghsci.settings.deployment import ReportingSettings
-from ghsci.spatial._publish import durable_replace
+from ghsci.spatial._publish import durable_link, durable_replace, published_elsewhere
 from ghsci.storage.ids import IndicatorResultSetId, ReportRunId, RunId, TaskId
 from ghsci.storage.interfaces.report_run import ReportRun
 from ghsci.storage.interfaces.task import TaskWrite
@@ -298,8 +301,9 @@ class ReportPhase:
     def _imagery(
         self, extent: tuple[float, float, float, float], crs: str, greyscale: bool
     ) -> ReportBasemap | None:
-        """The window's imagery, frozen once per generation beside the PDFs
-        with its STAC Item (which carries its credit and the day it shows)."""
+        """The window's imagery, frozen once beside the PDFs with its STAC Item
+        (which carries its credit and the day it shows), and linked from there
+        into a later generation that draws the same window."""
         from ghsci.reports.basemap import BasemapUnavailable, freeze
 
         source = self._settings.basemap
@@ -313,6 +317,16 @@ class ReportPhase:
             directory / f"basemap-{key}.jpg",
             directory / f"basemap-{key}.json",
         )
+        frozen_before = (
+            None if image.is_file() else published_elsewhere(directory, image.name)
+        )
+        if frozen_before is not None:
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+                durable_link(frozen_before.with_name(item.name), item)
+                durable_link(frozen_before, image)
+            except OSError:
+                pass  # fetched again below
         if image.is_file() and item.is_file():
             stac = json.loads(item.read_bytes())
             frozen: ReportBasemap | None = ReportBasemap(
@@ -390,6 +404,14 @@ class ReportPhase:
                 f"{TEMPLATE}.{language}.{revision}.pdf"
             )
             out.parent.mkdir(parents=True, exist_ok=True)
+            rendered_before = (
+                None if out.is_file() else published_elsewhere(out.parent, out.name)
+            )
+            if rendered_before is not None:
+                try:
+                    durable_link(rendered_before, out)
+                except OSError:
+                    pass  # rendered again below
             if out.is_file():  # named by its inputs: unchanged, not re-rendered
                 out.touch()  # its age is its last use, which retention keeps
             else:

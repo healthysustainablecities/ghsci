@@ -64,6 +64,11 @@ def _seed_one_cell(project: Any, geometry_wkb_hex: str = _POLYGON) -> None:
     )
 
 
+def _published(generation: Path, slug: str = "grid_cell") -> Path:
+    """The archive a generation currently serves for ``slug``."""
+    return generation / archive_name(slug, published_archives(generation)[slug])
+
+
 @pytest.mark.integration
 def test_pmtiles_build_is_atomic_and_catalogued(tmp_path: Path) -> None:
     if shutil.which("tippecanoe") is None:
@@ -81,7 +86,7 @@ def test_pmtiles_build_is_atomic_and_catalogued(tmp_path: Path) -> None:
         )
 
         assert len(assets) == 1
-        archive = tmp_path / "artifacts" / "tiles" / "generation-1/grid_cell.pmtiles"
+        archive = _published(tmp_path / "artifacts" / "tiles" / "generation-1")
         assert archive.read_bytes().startswith(b"PMTiles\x03")
         assert not list(archive.parent.glob(".*.fgb"))
         assert not list(archive.parent.glob(".*.pmtiles"))
@@ -115,7 +120,7 @@ def test_a_pyramid_archive_joins_every_overview_zoom_and_native(
             ),
         )
 
-    archive = tmp_path / "artifacts" / "tiles" / "generation-1" / "grid_cell.pmtiles"
+    archive = _published(tmp_path / "artifacts" / "tiles" / "generation-1")
     header = archive.read_bytes()[:127]
     assert header.startswith(b"PMTiles\x03")
     assert (header[100], header[101]) == (0, 13)  # min and max zoom
@@ -149,7 +154,7 @@ def test_a_block_smaller_than_a_pixel_stays_in_its_tile(tmp_path: Path) -> None:
             ),
         )
 
-    archive = tmp_path / "artifacts" / "tiles" / "generation-1" / "grid_cell.pmtiles"
+    archive = _published(tmp_path / "artifacts" / "tiles" / "generation-1")
     for z in (7, 8, 9, 10):
         n = 2**z
         lat = math.radians(cell.centroid.y)
@@ -171,15 +176,15 @@ def test_a_block_smaller_than_a_pixel_stays_in_its_tile(tmp_path: Path) -> None:
 def test_a_baked_layer_is_published_apart_while_a_geometry_layer_is_reused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reusing an existing archive is only sound while it is pure GEOMETRY.
+    """Reusing an existing archive is only sound while its inputs are unchanged.
 
-    Geometry does not change within a generation, so skipping the rebuild keeps
-    an indicator-only rerun cheap. A BAKED archive is derived data: the same
-    generation can be re-run against different indicator results, and a file's
-    existence says nothing about which values it holds. Reusing it published last
-    run's numbers under breaks the client computed from this run's — wrong colours,
-    no error, no blank. So a baked archive is a file of its own, named for what it
-    was built from, and the geometry archive beside it is left alone.
+    Unchanged geometry is not built again, which keeps an indicator-only rerun
+    cheap. A BAKED archive is derived data: the same generation can be re-run
+    against different indicator results, and a file's existence says nothing
+    about which values it holds. Reusing it published last run's numbers under
+    breaks the client computed from this run's — wrong colours, no error, no
+    blank. So every archive is named for what it was built from, the baked one
+    is a file of its own, and the geometry archive beside it is left alone.
     """
     if shutil.which("tippecanoe") is None:
         pytest.skip("tippecanoe is not installed")
@@ -254,3 +259,54 @@ def test_a_baked_layer_is_published_apart_while_a_geometry_layer_is_reused(
         baked = build(bake=True)
         assert baked != first
         assert first.stat().st_mtime_ns == built
+
+
+@pytest.mark.integration
+def test_a_new_generation_links_an_unchanged_layer_and_builds_a_changed_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every data preparation opens a new generation directory. A layer whose
+    rows it did not touch names the archive an earlier generation built, so it
+    takes that file (a hard link: same bytes, no tippecanoe) instead of building
+    it again; a layer whose rows changed names a new archive and is built."""
+    if shutil.which("tippecanoe") is None:
+        pytest.skip("tippecanoe is not installed")
+    import ghsci.spatial.pmtiles as pmtiles_module
+
+    built: list[str] = []
+    build_archive = pmtiles_module._build_archive
+
+    def counted(**kwargs: Any) -> tuple[float, float]:
+        built.append(kwargs["spec"].type_slug)
+        return build_archive(**kwargs)
+
+    monkeypatch.setattr(pmtiles_module, "_build_archive", counted)
+    tiles = tmp_path / "artifacts" / "tiles"
+    spec = TileBuildSpec("grid_cell", minzoom=0, maxzoom=1)
+
+    with duckdb_backend(tmp_path) as backend:
+        project = backend.open_project_backend(ProjectId(uuid4()))
+        _seed_one_cell(project)
+
+        def publish(generation: str) -> Path:
+            materialize_pmtiles(
+                project_backend=project,
+                artifact_root=tmp_path / "artifacts",
+                data_generation=generation,
+                specs=(spec,),
+            )
+            return _published(tiles / generation)
+
+        first = publish("generation-1")
+        second = publish("generation-2")
+        assert built == ["grid_cell"]
+        assert second.name == first.name
+        assert second.stat().st_ino == first.stat().st_ino
+        assert second.read_bytes() == first.read_bytes()
+
+        _seed_one_cell(
+            project, shapely.wkb.dumps(shapely.geometry.box(2, 2, 3, 3)).hex()
+        )
+        third = publish("generation-3")
+        assert built == ["grid_cell", "grid_cell"]
+        assert third.name != first.name

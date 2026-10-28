@@ -294,12 +294,9 @@ def build_workspace_manifest(
 
     ``artifact_root`` is the project's serving-artifact directory, read only to
     check which tile archives are published; ``None`` skips that check."""
-    state = AnalysisStateService(
-        backend,
-        workflow_outputs=control_plane.phase_output,
-        workflow_repository=control_plane.workflow,
-        phase_registry=registry,
-    ).get_state(project_id)
+    state = AnalysisStateService.over(backend, control_plane, registry).get_state(
+        project_id
+    )
     readiness = _readiness(backend, project_id, registry)
     indicators = build_indicator_list(
         project_id=project_id,

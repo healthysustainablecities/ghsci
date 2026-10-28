@@ -47,6 +47,7 @@ from starlette.requests import ClientDisconnect
 
 from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.auth_errors import RateLimitedProblem
+from ghsci.api.dependencies import get_deployment
 from ghsci.api.errors import (
     PayloadTooLargeError,
     ProblemError,
@@ -234,7 +235,7 @@ async def upload(
     request: Request,
     kind: str = Query(..., description="Upload profile (e.g. region_boundary)"),
 ) -> UploadResponse:
-    deployment = getattr(request.app.state, "deployment", None)
+    deployment = get_deployment(request)
     storage = getattr(deployment, "storage", None)
     uploads_dir = getattr(storage, "uploads_dir", None)
     if storage is None or uploads_dir is None:

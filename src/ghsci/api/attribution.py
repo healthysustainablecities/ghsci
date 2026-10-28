@@ -16,11 +16,13 @@ from uuid import UUID
 
 from fastapi import Request
 
+from ghsci.api.dependencies import get_control_plane
 from ghsci.catalog.attribution import Credit, read_credits
 from ghsci.settings import ProjectConfig
 from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ConfigSnapshotId
+from ghsci.workflow.publication import current_publication
 
 
 def published_generation(
@@ -28,22 +30,23 @@ def published_generation(
 ) -> tuple[str, ProjectConfig] | None:
     """The current data generation and the settings it was computed with, or
     None before one is published."""
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
     if plane is None:
         return None
-    state = plane.phase_output.get_current(str(project_id), "", "data_preparation")
-    output = plane.phase_output.get_output(state.current_output_id) if state else None
-    phase = plane.workflow.get_phase(output.phase_run_id) if output else None
-    workflow = plane.workflow.get_workflow(phase.workflow_run_id) if phase else None
-    if output is None or workflow is None or workflow.config_snapshot_id is None:
+    published = current_publication(
+        plane.phase_output, plane.workflow, str(project_id), "data_preparation"
+    )
+    if published is None or published.workflow.config_snapshot_id is None:
         return None
     try:
         snapshot = request.app.state.backend.project_config.get_snapshot(
-            ConfigSnapshotId(UUID(workflow.config_snapshot_id))
+            ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
         )
     except NotFoundError:
         return None
-    return output.phase_run_id, project_config_from_stored_json(snapshot.config_json)
+    return published.output.phase_run_id, project_config_from_stored_json(
+        snapshot.config_json
+    )
 
 
 def published_credits(

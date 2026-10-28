@@ -550,7 +550,8 @@ PMTiles archives for the map, and GeoParquet snapshots for the analytics lane.
 
 ### 4.12 `ReportingSettings`
 
-The imagery under the report's maps. It is fetched once per data generation,
+The imagery under the report's maps. It is fetched once per map window (a
+later generation drawing the same window links it rather than fetching again),
 warped to the project's CRS over each map's window and frozen with the report
 (`ghsci.reports.basemap`); rendering never touches the network.
 

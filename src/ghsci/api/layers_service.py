@@ -242,8 +242,8 @@ def _pmtiles_url(
     project_id: ProjectId, slug: str, version: str | None, revision: str | None
 ) -> str:
     """The immutable archive URL. ``v`` names the generation; ``r`` names the
-    revision of a BAKED archive, so a rebuild under the same generation is a new
-    URL rather than new bytes under an old one."""
+    archive's revision (a digest of what it was built from), so a rebuild under
+    the same generation is a new URL rather than new bytes under an old one."""
     url = f"/api/v1/projects/{project_id}/tile-archives/{slug}.pmtiles?v={version}"
     return url if revision is None else f"{url}&r={revision}"
 

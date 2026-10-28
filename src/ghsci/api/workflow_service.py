@@ -39,7 +39,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from ghsci.api.analysis_state import AnalysisStateService
+from ghsci.api.analysis_state import compute_fingerprints
 from ghsci.code_version import code_version
 from ghsci.domain import RecomputePolicy, SourceUpdateMode
 from ghsci.settings import ProjectConfig
@@ -54,8 +54,10 @@ from ghsci.workflow.creation import (
     WorkflowRequest,
     create_workflow,
 )
-from ghsci.workflow.freshness import desired_fingerprints, phase_states
-from ghsci.workflow.scope import derive_freshness
+from ghsci.workflow.freshness import (
+    current_freshness,
+    desired_fingerprints,
+)
 
 __all__ = ["WorkflowCommand", "WorkflowCommandService", "WorkflowCreated"]
 
@@ -106,7 +108,6 @@ class WorkflowCommandService:
     def create(self, command: WorkflowCommand) -> WorkflowCreated:
         plane = self._plane
         registry = self._registry
-        analysis_state = AnalysisStateService(self._backend)
         project_id = command.project_id
 
         # Phase-selection validity is request-shape validation and stays in
@@ -133,15 +134,14 @@ class WorkflowCommandService:
             config=draft,
             create_if_absent=True,
         )
-        desired = analysis_state.compute_fingerprints(config)
-        freshness_states = phase_states(
+        desired = compute_fingerprints(config)
+        freshness = current_freshness(
             registry=registry,
             outputs=plane.phase_output,
             project_id=project_id,
             scenario_key=command.scenario_id or "",
             desired=desired,
         )
-        freshness = derive_freshness(registry, freshness_states)
         # Stamped onto the phase rows so publication records the fingerprint
         # the phase was planned against — what the next run compares to.
         fingerprints = desired_fingerprints(registry=registry, desired=desired)

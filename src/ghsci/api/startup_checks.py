@@ -1,0 +1,84 @@
+"""Startup invariants of a production deployment, checked before anything opens.
+
+Each is a startup failure rather than a silent downgrade: a configuration that
+would serve in a weaker mode than the operator believes stops the process with
+the instruction that fixes it. ``create_app`` deliberately trusts its inputs so
+tests can compose freely; the production composition root (``build_app``) runs
+these first.
+"""
+
+from __future__ import annotations
+
+from ghsci.auth.activation import check_startup_invariants
+from ghsci.auth.deployment_security import validate_auth_deployment
+from ghsci.settings.deployment import DeploymentConfig
+
+
+def validate_deployment(deployment: DeploymentConfig) -> None:
+    """Raise ``ValueError`` naming the fix for any unsafe or incomplete setting."""
+
+    # Production safety: require ``uploads_dir`` unless the operator
+    # has explicitly opted into unrestricted source paths
+    # (``allow_unrestricted_uploads=True``). Codex M6 review #15
+    # caught the prior default — None ``uploads_dir`` silently
+    # disabled the path sandbox at runtime, so a default-config
+    # deployment was a server-side file read + DoS surface.
+    if (
+        deployment.storage.uploads_dir is None
+        and not deployment.storage.allow_unrestricted_uploads
+    ):
+        raise ValueError(
+            "DeploymentConfig.storage.uploads_dir is required for "
+            "production API deployments. Set it to the operator-"
+            "controlled directory under which client source paths "
+            "must resolve, OR set "
+            "DeploymentConfig.storage.allow_unrestricted_uploads=True "
+            "to explicitly opt in to unsandboxed paths (dev only)."
+        )
+    # Production safety: ``frontend_dir`` is optional so tests and API-only
+    # deployments can skip it, but that makes a dropped environment variable
+    # indistinguishable from a healthy API — /health passes either way and the
+    # UI is simply gone. ``serve_frontend`` turns that into a startup failure.
+    frontend_dir = deployment.server.frontend_dir
+    if deployment.server.serve_frontend:
+        if frontend_dir is None:
+            raise ValueError(
+                "DeploymentConfig.server.serve_frontend is True but "
+                "server.frontend_dir is unset. Point it at the built SPA "
+                "(adapter-static output), or set serve_frontend=False for an "
+                "API-only deployment."
+            )
+        if not (frontend_dir / "index.html").is_file():
+            raise ValueError(
+                f"DeploymentConfig.server.frontend_dir ({frontend_dir}) has no "
+                "readable index.html. Expected the adapter-static build output; "
+                "run `npm run build` in svelte/ or correct the path."
+            )
+    # ---- Multi-user auth startup invariants (21_MULTI_USER.md §4.0) -----
+    #
+    # The symmetric sentinel check runs in EVERY mode — `disabled` after the
+    # cutover must refuse just as `enforced` before it does — and the
+    # cross-field requirements (secret ≥32 bytes, TOTP key ring) are
+    # startup failures, not silent downgrades.
+    auth_settings = deployment.auth
+    check_startup_invariants(auth_settings)
+    validate_auth_deployment(auth_settings, deployment.mail)
+    if auth_settings.mode != "disabled":
+        if (
+            auth_settings.secret_key is None
+            or len(auth_settings.secret_key.get_secret_value().encode("utf-8")) < 32
+        ):
+            raise ValueError(
+                "GHSCI_AUTH__SECRET_KEY must be set (>=32 bytes) whenever "
+                "GHSCI_AUTH__MODE is not 'disabled'. Generate one with: "
+                'python -c "import secrets;print(secrets.token_urlsafe(48))"'
+            )
+        if auth_settings.totp_encryption_keys is None:
+            raise ValueError(
+                "GHSCI_AUTH__TOTP_ENCRYPTION_KEYS must be set whenever "
+                "GHSCI_AUTH__MODE is not 'disabled' (format: "
+                "'v1:<urlsafe-b64 32-byte key>[,older...]'). Generate one "
+                'with: python -c "import base64,secrets;'
+                "print('v1:'+base64.urlsafe_b64encode(secrets.token_bytes(32))"
+                '.decode())"'
+            )

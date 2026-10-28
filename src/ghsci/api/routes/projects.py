@@ -14,21 +14,24 @@ existing run rather than starting a new one.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ghsci.api.auth_dependencies import request_identity
+from ghsci._time import as_utc
+from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import (
     DbGateDep,
     GtfsLinkKeysDep,
     ProjectConfigRepoDep,
+    get_control_plane,
     require_project,
 )
+from ghsci.api.downloads import file_response
 from ghsci.api.errors import (
     DraftNotFoundError,
     GtfsLinkKeyUnkept,
@@ -134,6 +137,16 @@ class DraftBody(BaseModel):
         return self
 
 
+def _open_idle_project(request: Request, project_id: UUID) -> Any:
+    """The project's backend, once it is known (404) and nothing runs on it
+    (``ProjectInUseError``, 409)."""
+    pid = ProjectId(project_id)
+    backend = request.app.state.backend
+    backend.project_config.get_project(pid)
+    assert_not_busy(request, project_id)
+    return backend.open_project_backend(pid)
+
+
 @router.get("", status_code=status.HTTP_200_OK)
 async def list_projects(
     request: Request, repo: ProjectConfigRepoDep, gate: DbGateDep
@@ -144,13 +157,13 @@ async def list_projects(
     user's projects never reach this handler. In ``disabled`` mode there is
     no identity and the legacy full list is returned."""
 
-    identity = request_identity(request)
+    owner_id = request_owner_id(request)
 
     def _list() -> list[ProjectSummary]:
         records = (
             repo.list_projects()
-            if identity is None
-            else repo.list_projects_for_owner(str(identity.user.id))
+            if owner_id is None
+            else repo.list_projects_for_owner(owner_id)
         )
         return [ProjectSummary.from_record(r) for r in records]
 
@@ -197,11 +210,10 @@ async def save_draft(
     has are dropped once it is saved. Without a ring to seal it with, a new
     link with a query string is refused (``gtfs_link_key_unkept``)."""
 
-    identity = request_identity(request)
-    owner_id = None if identity is None else str(identity.user.id)
+    owner_id = request_owner_id(request)
 
     def _save() -> ProjectSummary:
-        if identity is not None:
+        if owner_id is not None:
             try:
                 existing = repo.get_project(ProjectId(project_id))
             except UnknownProjectError:
@@ -287,8 +299,7 @@ async def delete_project(
     reset path calls the backend directly and MUST still be able to remove it.
     """
 
-    identity = request_identity(request)
-    requested_by = None if identity is None else str(identity.user.id)
+    requested_by = request_owner_id(request)
 
     def _start() -> ProjectDeletionOut:
         # Before anything is mutated, and before an operation is opened: a
@@ -342,7 +353,7 @@ async def reset_project(project_id: UUID, request: Request) -> Response:
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
     is running or another process owns the project's database. The backend
     orchestrates the cross-tier + filesystem wipe."""
-    plane = getattr(request.app.state, "control_plane", None)
+    plane = get_control_plane(request)
 
     def _reset() -> None:
         assert_not_busy(request, project_id)
@@ -367,14 +378,9 @@ async def audit_project_curated_integrity(
     observations on retired features, current relationships with retired
     endpoints, and choropleth layers whose current features lack current values.
     """
-    backend = request.app.state.backend
-    pid = ProjectId(project_id)
 
     def _audit() -> CuratedIntegrityAudit:
-        backend.project_config.get_project(pid)
-        assert_not_busy(request, project_id)
-        project_backend = backend.open_project_backend(pid)
-        return audit_curated_integrity(project_backend)
+        return audit_curated_integrity(_open_idle_project(request, project_id))
 
     return await gate.run(_audit, label="curated-integrity:audit")
 
@@ -394,15 +400,10 @@ async def repair_project_curated_integrity(
     Affected projects should be re-applied afterwards so loaders re-emit
     authoritative observations against current feature row IDs.
     """
-    backend = request.app.state.backend
-    pid = ProjectId(project_id)
 
     def _repair() -> CuratedIntegrityAudit:
-        backend.project_config.get_project(pid)
-        assert_not_busy(request, project_id)
-        project_backend = backend.open_project_backend(pid)
-        audit = repair_curated_integrity(project_backend)
-        backend.project_layers_manifest.delete(pid)
+        audit = repair_curated_integrity(_open_idle_project(request, project_id))
+        request.app.state.backend.project_layers_manifest.delete(ProjectId(project_id))
         return audit
 
     return await gate.run(_repair, label="curated-integrity:repair")
@@ -433,13 +434,9 @@ class SnapshotSummary(BaseModel):
             source=snapshot.source,
             code_version=snapshot.code_version,
             created_by=snapshot.created_by,
-            # DuckDB hands back a naive timestamp, which serializes without an
-            # offset and is no RFC 3339 date-time; it is UTC.
-            created_at=(
-                created_at
-                if created_at.tzinfo is not None
-                else created_at.replace(tzinfo=UTC)
-            ),
+            # A naive timestamp serializes without an offset and is no RFC 3339
+            # date-time.
+            created_at=as_utc(created_at),
         )
 
 
@@ -514,14 +511,10 @@ async def get_snapshot(
         raise UnknownSnapshotError(str(snapshot_id))
 
     if "yaml" in request.headers.get("accept", ""):
-        return Response(
-            content=project_config_json_to_yaml(snapshot.config_json),
+        return file_response(
+            project_config_json_to_yaml(snapshot.config_json),
             media_type="application/yaml",
-            headers={
-                "Content-Disposition": (
-                    f'attachment; filename="snapshot-{snapshot.id}.yaml"'
-                ),
-            },
+            filename=f"snapshot-{snapshot.id}.yaml",
         )
     return Response(
         content=snapshot.model_dump_json(),

@@ -19,9 +19,8 @@ from ghsci.settings.serialization import project_config_from_yaml
 
 
 class JsonParseError(ValueError):
-    """Raised when a request claims JSON but the body isn't decodable."""
-
-    code = "json_parse_error"
+    """Raised when a request claims JSON but the body isn't decodable. Answered
+    as ``request_validation_failed`` (``errors._STATIC_PROBLEMS``)."""
 
 
 YAML_CONTENT_TYPES = frozenset(
