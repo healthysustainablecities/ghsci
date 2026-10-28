@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
+from itertools import chain, repeat
 from pathlib import Path
 from typing import Any
 
@@ -83,8 +84,11 @@ def colour_index(value: float, vmin: float, vmax: float) -> int | None:
 def batlow_hex(value: float, vmin: float, vmax: float) -> str | None:
     """``value``'s colour as matplotlib's ``to_hex`` writes it ("#rrggbb")."""
     index = colour_index(value, vmin, vmax)
-    if index is None:
-        return None
+    return None if index is None else _batlow_hex(index)
+
+
+@cache
+def _batlow_hex(index: int) -> str:
     return "#" + "".join(f"{round(c * 255):02x}" for c in batlow()[index])
 
 
@@ -262,7 +266,7 @@ def map_svg(
     # seam, and the overlap is composited before the group's opacity applies.
     parts.append("<g>" if fill_opacity == 1 else f'<g opacity="{fill_opacity:g}">')
     for colour in sorted(by_colour):
-        shape = to_svg(shapely.union_all(by_colour[colour]))
+        shape = to_svg(_merge(by_colour[colour]))
         parts.append(
             f'<path fill="{colour}" stroke="{colour}" stroke-width="{_SEAM:g}" '
             f'fill-rule="evenodd" d="{_path(shape)}"/>'
@@ -270,6 +274,19 @@ def map_svg(
     parts.append("</g>")
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
+
+
+def _merge(geometries: list[Any]) -> Any:
+    """``geometries`` as one shape. Grid cells meet edge to edge, vertex on
+    vertex (a polygonal coverage), and GEOS merges a coverage by dropping the
+    edges two cells share: the same shape as a general union, an order of
+    magnitude faster. Cells that overlap or meet off each other's vertices make
+    the coverage union raise or come back invalid, and take the general union."""
+    try:
+        merged = shapely.coverage_union_all(geometries)
+    except shapely.errors.GEOSException:
+        return shapely.union_all(geometries)
+    return merged if merged.is_valid else shapely.union_all(geometries)
 
 
 #: Points per millimetre. Legacy sizes each figure at twice its millimetre
@@ -856,25 +873,41 @@ def map_file(name: str) -> str:
 
 def _n(value: float) -> str:
     """A coordinate on the 0.1 grid, without a trailing ".0"."""
-    text = f"{round(value / SVG_GRID) * SVG_GRID:.1f}"
+    return _tenths(round(value / SVG_GRID))
+
+
+def _tenths(steps: int) -> str:
+    """``steps`` grid steps, as ``_n`` writes them."""
+    text = f"{steps * SVG_GRID:.1f}"
     return text[:-2] if text.endswith(".0") else text
 
 
 def _path(geometry: Any) -> str:
-    """SVG path data for polygons (closed rings) or lines."""
-    commands: list[str] = []
-    for part in getattr(geometry, "geoms", [geometry]):
-        if part.is_empty:
-            continue
-        if part.geom_type == "Polygon":
-            rings = [part.exterior, *part.interiors]
-            for ring in rings:
-                xy = list(ring.coords)[:-1]
-                commands.append("M" + "L".join(f"{_n(x)} {_n(y)}" for x, y in xy) + "Z")
-        else:
-            xy = list(part.coords)
-            commands.append("M" + "L".join(f"{_n(x)} {_n(y)}" for x, y in xy))
-    return "".join(commands)
+    """SVG path data for polygons (closed rings) or lines, each coordinate as
+    ``_n`` writes it. A map's paths hold millions of coordinates on a few
+    thousand grid lines, so each distinct value is written once."""
+    parts = shapely.get_parts(geometry)
+    parts = parts[~shapely.is_empty(parts)]
+    closed = len(parts) > 0 and bool(
+        (shapely.get_type_id(parts) == shapely.GeometryType.POLYGON).all()
+    )
+    lines = shapely.get_rings(parts) if closed else parts
+    counts = shapely.get_num_coordinates(lines)
+    xy = shapely.get_coordinates(lines)
+    if closed:  # a ring's last point repeats its first: "Z" closes it instead
+        xy = np.delete(xy, np.cumsum(counts) - 1, axis=0)
+        counts = counts - 1
+    steps = np.round(xy / SVG_GRID)  # half to even, as round() in _n
+    values, index = np.unique(steps, return_inverse=True)
+    words = np.array([_tenths(int(v)) for v in values], dtype=object)
+    x, y = words[index.reshape(steps.shape)].T
+    starts = np.cumsum(counts) - counts
+    lead = np.full(len(xy), "L", dtype=object)
+    lead[starts] = "M"
+    tail = np.full(len(xy), "", dtype=object)
+    if closed:
+        tail[starts + counts - 1] = "Z"
+    return "".join(chain.from_iterable(zip(lead, x, repeat(" "), y, tail)))
 
 
 __all__ = [

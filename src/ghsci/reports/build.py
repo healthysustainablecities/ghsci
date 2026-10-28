@@ -103,9 +103,14 @@ def build_context(
         region_values.get("pop_pct_access_500m_pt_gtfs_freq_20_score") is not None
     )
     maps: dict[MapName, ReportMap] = {}
-    cells = {
-        feature_id: to_metric(geometry) for feature_id, geometry in cells_wgs84.items()
-    }
+    # every cell in one PROJ call, not one call per cell
+    cells = dict(
+        zip(
+            cells_wgs84,
+            to_metric(np.array(list(cells_wgs84.values()), dtype=object)),
+            strict=True,
+        )
+    )
     for name, slug in MAPS.items():
         if name == "public_transport" and not frequent:
             slug = _PT_ANY
@@ -239,12 +244,16 @@ def _read(
             )
         region_id = str(rows[0][0])
         region = shapely.from_wkb(bytes(rows[0][1]))
-        cells = {
-            str(i): shapely.from_wkb(bytes(g))
-            for i, g in con.execute(
-                f"SELECT id, ST_AsWKB(geometry) FROM grid_cell WHERE {ids('grid_cell')}"  # noqa: S608
-            ).fetchall()
-        }
+        grid = con.execute(
+            f"SELECT id, ST_AsWKB(geometry) FROM grid_cell WHERE {ids('grid_cell')}"  # noqa: S608
+        ).fetchall()
+        cells = dict(
+            zip(
+                (str(i) for i, _ in grid),
+                shapely.from_wkb([bytes(g) for _, g in grid]),
+                strict=True,
+            )
+        )
         found = con.execute(
             "SELECT feature_id, indicator_slug, value_numeric FROM indicator_results "  # noqa: S608
             f"WHERE indicator_slug IN ({', '.join('?' for _ in slugs)}) "
