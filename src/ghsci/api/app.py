@@ -32,6 +32,7 @@ from ghsci.api.auth_dependencies import (
     require_admin_gate,
     require_session,
 )
+from ghsci.api.auth_errors import auth_store_unavailable_handler
 from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.dependencies import (
     require_incident_owner,
@@ -122,6 +123,7 @@ from ghsci.settings.deployment import (
 )
 from ghsci.storage.errors import StorageError
 from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.storage.interfaces.identity import AuthStoreUnavailableError
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
 )
@@ -350,6 +352,8 @@ def create_app(
     # (the specific handlers above + the StorageError/Exception nets below still
     # win for their own types).
     app.add_exception_handler(ProblemError, problem_error_handler)
+    # The identity store down is 503 auth_unavailable wherever it surfaces (§4.2).
+    app.add_exception_handler(AuthStoreUnavailableError, auth_store_unavailable_handler)
     app.add_exception_handler(ValidationError, validation_handler)
     app.add_exception_handler(RequestValidationError, request_validation_handler)
     # Starlette's own 404/405 and any HTTPException a route raises, which
