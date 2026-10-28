@@ -19,6 +19,7 @@ _SPEC = LoaderSpec(
     transformation_steps=["derive"],
     standardized_contract="gtfs_v1",
 )
+_LOADER = type("_Gtfs", (), {"__loader_spec__": _SPEC})
 _PARAMS = {"feed_paths": ["/cache/f.zip"], "representative_date": "20240117"}
 
 
@@ -29,9 +30,9 @@ def _key(**params: Any) -> str:
     return ingestion_idempotency_key(
         project_id=_PROJECT,
         source_id=_SOURCE,
-        spec=_SPEC,
+        loader_cls=_LOADER,
         params={**_PARAMS, **params},
-        upstream_ingestion_run_ids=["r1"],
+        upstream_identities=["r1"],
         source_content_sha256="abc",
     )
 
@@ -61,10 +62,10 @@ def test_the_key_is_not_stored_with_the_ingestion_run() -> None:
         config_snapshot_id=uuid4(),
     )
     lifecycle.open_or_reuse(
-        spec=_SPEC,
+        loader_cls=_LOADER,
         source_id=_SOURCE,
         params={**_PARAMS, "transitland_api_key": "secret"},
-        upstream_ingestion_run_ids=[],
+        upstream_identities=[],
         source_content_sha256="abc",
     )
     assert stored["parameters_json"] == _PARAMS
@@ -105,10 +106,10 @@ def test_a_link_key_never_changes_the_reuse_key_nor_is_stored() -> None:
         phase_run_id=uuid4(),
         config_snapshot_id=uuid4(),
     ).open_or_reuse(
-        spec=_SPEC,
+        loader_cls=_LOADER,
         source_id=_SOURCE,
         params={**_PARAMS, "link_queries": {"link-1": "api_key=s3cr3t"}},
-        upstream_ingestion_run_ids=[],
+        upstream_identities=[],
         source_content_sha256="abc",
     )
     assert "s3cr3t" not in str(stored["parameters_json"])

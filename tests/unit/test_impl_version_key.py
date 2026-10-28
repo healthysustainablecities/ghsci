@@ -29,13 +29,17 @@ def _spec(impl_version: str = "1") -> LoaderSpec:
     )
 
 
+def _loader(spec: LoaderSpec) -> type:
+    return type("_Loader", (), {"__loader_spec__": spec})
+
+
 def _key(spec: LoaderSpec) -> str:
     return ingestion_idempotency_key(
         project_id=_PROJECT,
         source_id=_SOURCE,
-        spec=spec,
+        loader_cls=_loader(spec),
         params={"a": 1},
-        upstream_ingestion_run_ids=["r1"],
+        upstream_identities=["r1"],
         source_content_sha256=None,
     )
 
@@ -57,7 +61,7 @@ def test_default_impl_version_leaves_key_unchanged() -> None:
         str(_SOURCE),
         spec.integration_role,
         spec.transformation_steps,
-        loader_code_version(),
+        loader_code_version(_loader(spec)),
         {"a": 1},
         ["r1"],
         "",
