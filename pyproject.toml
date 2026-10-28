@@ -213,7 +213,7 @@ markers = [
     "reports: the report PDFs against veraPDF (PDF/UA-1, PDF/A-2a); needs Java and veraPDF (make test-reports).",
     "slow: long-running test; run only in nightly CI.",
     "pipeline: computes the reference project or a real feed end to end (tens of seconds to minutes); ci.yml runs it only when the change reaches the computation (scripts/ci_changes.py), nightly always.",
-    "scaling: write-path scaling contract (minutes); run by indicator-cert.yml when the execution path changes, not on every push.",
+    "scaling: write-path scaling contract (minutes); run by indicator-cert.yml nightly and by hand, not on every push.",
     "asyncio: asyncio test (for pytest-asyncio).",
 ]
 

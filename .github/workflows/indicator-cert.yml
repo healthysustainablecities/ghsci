@@ -3,17 +3,24 @@ name: Indicator certification
 # Correctness of the production IndicatorWorker path at city scale (melbourne,
 # 1.38M fixture rows): its canonical results asserted against an independently
 # recomputed SQL aggregate, in every trial, so one trial is enough. A wrong
-# answer fails here however busy the runner is. Both editions (ADR 0007
-# invariant 5: the server edition carries its OWN certification).
+# answer fails here however busy the runner is.
 #
-# Only for pull requests that change what it certifies. It was the most
-# expensive check CI ran (~585 runner-minutes a week) and in ~80 runs it never
-# failed: on the other ~60% of PRs it could not have. The paths are what its
-# execution depends on — the indicators, the worker that runs them, storage and
-# its migrations, the spatial kernel, the catalog and settings that parametrise
-# them, the server-edition adapter, this harness, the dependency locks — not
-# everything it happens to import. Correctness of each indicator is covered on
-# every push by the fast suite (ci.yml, python).
+# Two cadences, because it was a fifth of everything the four shared runners
+# did (~1,080 runner-minutes on a busy day) and failed in none of ~280 runs:
+#
+# - Pull requests that change what it certifies: the embedded edition only
+#   (~2.5 minutes). The indicator math is the same in both editions, so a
+#   formula regression fails here before merge. The paths are what its
+#   execution depends on — the indicators, the worker that runs them, storage
+#   and its migrations, the spatial kernel, the catalog and settings that
+#   parametrise them, the server-edition adapter, this harness — not the
+#   dependency locks: a version bump alone is certified overnight.
+# - Nightly on main, and by hand (Actions > Indicator certification > Run
+#   workflow, on any branch): both editions (ADR 0007 invariant 5: the server
+#   edition carries its OWN certification) and the write-path scaling
+#   contracts. A red run on main opens an ops alert (ops-status.yml). Adapter
+#   bugs in the server edition also fail Tier 3's Postgres legs on every
+#   backend change (ci.yml, contract).
 #
 # Timing is not judged automatically anywhere: a ratio taken on a box shared with
 # production and the other runners measures them, not the code. It is measured
@@ -36,19 +43,21 @@ on:
       - "src/ghsci/loaders/columnar.py"
       - "src/ghsci_server/**"
       - "tests/perf/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - "*.lock.txt"
       - ".github/actions/install-locked/**"
       - ".github/workflows/indicator-cert.yml"
+  schedule:
+    # 03:30 UTC, when nobody is pushing: its two jobs and nightly.yml's two fit
+    # the four runners.
+    - cron: "30 3 * * *"
+  workflow_dispatch:
 
 # Read-only: nothing here writes to the repository.
 permissions:
   contents: read
 
 concurrency:
-  group: indicator-cert-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: indicator-cert-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   PYTHON_VERSION: "3.12"
@@ -62,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [duckdb, postgres]
+        backend: ${{ fromJSON(github.event_name == 'pull_request' && '["duckdb"]' || '["duckdb", "postgres"]') }}
     env:
       # Explicitly EMPTY on the duckdb cell, which tests/conftest.py treats as
       # "skip the Postgres legs" rather than probing for a local cluster.
@@ -82,11 +91,15 @@ jobs:
         uses: ./.github/actions/install-locked
 
       # The postgres fixture is a schema with a FIXED name in the shared CI
-      # database, so two PRs certifying at once would seed over each other: one
-      # host-wide lock, taken by both steps that touch it.
+      # database, so two runs certifying it at once would seed over each other:
+      # one host-wide lock, taken by both steps that touch it. Only the postgres
+      # cell takes it — the duckdb fixture is a file in the job's own workspace,
+      # and a duckdb job queued on the lock held a runner doing nothing.
       - name: Certify (both relational classes)
         run: |
-          exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
+          if [ "$GHSCI_BENCH_BACKEND" = postgres ]; then
+            exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
+          fi
           make test-perf-certify CERT_BACKEND="$GHSCI_BENCH_BACKEND" \
             CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=local_walkability \
             CERT_OUTPUT="reports/certification/$GHSCI_BENCH_BACKEND-mean.json"
@@ -96,13 +109,17 @@ jobs:
 
       - name: Whole indicator pipeline correctness and reuse smoke
         run: |
-          exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
+          if [ "$GHSCI_BENCH_BACKEND" = postgres ]; then
+            exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
+          fi
           python -m pytest -q tests/perf/test_indicator_pipeline.py \
             --benchmark-json="reports/certification/pipeline-$GHSCI_BENCH_BACKEND.json"
 
       # The curated write path must stay linear on a re-run (London's grid write
-      # went quadratic twice). Each matrix cell takes its own backend.
+      # went quadratic twice). Each matrix cell takes its own backend. Minutes on
+      # postgres, and a scaling regression is slow, not wrong: nightly.
       - name: Write-path scaling contract
+        if: github.event_name != 'pull_request'
         run: make test-scaling PYTEST_ARGS="-k $GHSCI_BENCH_BACKEND"
 
       - name: Upload certification reports

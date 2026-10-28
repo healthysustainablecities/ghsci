@@ -10,8 +10,8 @@ name: Nightly
 # No timing gate here any more. One compared indicator wall time against the
 # previous night on a box shared with production and the CI runners, so it
 # measured them: it failed at 2.26x on contention alone and kept this workflow
-# red. Correctness at city scale is certified on every PR (ci.yml,
-# indicator-cert); timing is measured deliberately when a change means to move
+# red. Correctness at city scale is certified by indicator-cert.yml (the
+# embedded edition on the PRs that change it, both editions nightly); timing is measured deliberately when a change means to move
 # it — `make test-perf-certify-compare`, docs/architecture/BENCHMARKS.md.
 
 on:

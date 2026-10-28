@@ -134,7 +134,7 @@ test-contract:
 	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "contract and not scaling$(PIPELINE_FILTER)" tests/contract $(PYTEST_ARGS)
 
 # Write-path scaling contracts: minutes each, so not on every push — indicator-cert.yml
-# runs them on the PRs that touch the execution path.
+# runs them nightly and by hand.
 test-scaling:
 	$(PY) -m pytest -q -m scaling tests/contract $(PYTEST_ARGS)
 

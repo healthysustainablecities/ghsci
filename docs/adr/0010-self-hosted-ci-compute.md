@@ -242,3 +242,22 @@ one busy):
 - the root disk stayed at 10–12 GB free;
 - the load average peaked at 67 on 16 cores. Production kept its share; CI's own jobs slow
   down under that contention (a frontend job took 12 minutes instead of 9).
+
+## Amendment — 2026-10-28: certification by cadence
+
+The four runners were 94% busy over a day (5,393 runner-minutes), and indicator
+certification was a fifth of it (~1,080): two cells on every push to a PR that
+touched its paths, the Postgres one 9–12 minutes, and both queued on one
+host-wide lock, so a DuckDB job held a runner idle while another PR certified
+Postgres. It failed in none of about 280 runs. It now runs at two cadences:
+
+- **Pull requests** that change its execution path certify the embedded edition
+  (about 2.5 minutes). The indicator math is the same in both editions, so a
+  formula regression still fails before merge. A dependency bump alone no longer
+  triggers it.
+- **Nightly on main, and by hand on any branch**, both editions and the
+  write-path scaling contracts. A red run on main opens an ops alert. Adapter bugs
+  in the server edition also fail Tier 3's Postgres legs on every backend change.
+
+Only the Postgres cell takes the lock: the DuckDB fixture is a file in the job's
+own workspace.

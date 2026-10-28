@@ -24,7 +24,7 @@ on:
   # Safe as a workflow_run: nothing here checks out code or reads the triggering
   # run's artifacts, it only reads run conclusions through the API.
   workflow_run:
-    workflows: [CI, Nightly, Network smoke, Frontend qualification]
+    workflows: [CI, Nightly, Network smoke, Frontend qualification, Indicator certification]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -83,7 +83,7 @@ jobs:
             // Scheduled or started by hand, as long as it ran main: a manual
             // re-run that proves a fix closes the alert without waiting a week
             // for the next schedule.
-            for (const workflow of ["nightly.yml", "network-smoke.yml", "frontend-qualification.yml"]) {
+            for (const workflow of ["nightly.yml", "network-smoke.yml", "frontend-qualification.yml", "indicator-cert.yml"]) {
               const runs = await verdicts(workflow, { branch: "main" });
               const needed = redAfter[workflow] ?? 1;
               const run = runs[0];
