@@ -12,9 +12,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from fastapi import Response
+from fastapi import Request, Response
+from fastapi.responses import JSONResponse
 
-from ghsci.api.errors import ProblemError
+from ghsci.api.errors import ProblemError, problem_error_handler
 from ghsci.auth.errors import (
     InvalidAccessTokenError,
     InvalidCredentialsError,
@@ -246,6 +247,15 @@ class AuthUnavailableProblem(ProblemError):
     problem_title = "Authentication temporarily unavailable"
     problem_detail = "The identity store cannot be reached; retry shortly."
     retry_after_s = 10
+
+
+async def auth_store_unavailable_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    """The same 503 on every route, not only those that translate the error:
+    an admin route reading the store without a translator answered the 500
+    catch-all."""
+    return await problem_error_handler(request, AuthUnavailableProblem())
 
 
 class ProjectApisUnavailableProblem(ProblemError):
