@@ -566,9 +566,10 @@ async def get_layer_pmtiles(
     generation its path names, so a retained old archive can honour its own
     immutable URL. Retention is the file's existence — no archive, no answer.
 
-    ``r`` names the revision of a BAKED archive. Results recomputed under the
-    same generation publish a new revision, never new bytes under an old URL; the
-    previous revision stays for a client still holding the old manifest.
+    ``r`` names the archive's revision, a digest of what it was built from.
+    Results recomputed under the same generation publish a new revision, never
+    new bytes under an old URL; the previous revision stays for a client still
+    holding the old manifest.
     """
     _layer_or_404(type_slug, project_id)
     requested = MapGeneration.parse(version)

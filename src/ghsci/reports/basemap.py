@@ -2,7 +2,7 @@
 
 Legacy GHSCI draws its maps over Esri World Imagery, fetched by contextily each
 time a figure is drawn (``_utils.py`` :1061-1086, :3840-3866). The report
-freezes its imagery instead (R-16): fetched once per data generation from the
+freezes its imagery instead (R-16): fetched once per window from the
 deployment's source (``reporting.basemap``; by default Copernicus Sentinel-2
 from Earth Search, one clear day), at legacy's tile level, warped into the
 project's CRS over exactly a map's window, and kept as a JPEG with a STAC Item
