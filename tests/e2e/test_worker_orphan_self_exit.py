@@ -35,14 +35,16 @@ def _alive(pid: int) -> bool:
 @pytest.mark.e2e
 def test_orphaned_worker_self_terminates(tmp_path) -> None:
     child_pid_file = tmp_path / "child.pid"
+    watching_file = tmp_path / "child.watching"
 
     # C: install the REAL watchdog (reads the inherited liveness fd named by the
-    # env var) then sleep long. Only the watchdog can make it exit.
+    # env var), say so, then sleep long. Only the watchdog can make it exit.
     child_py = tmp_path / "child.py"
     child_py.write_text(
         "import time\n"
         "import ghsci.orchestration.worker as w\n"
         "w._install_parent_death_watch()\n"
+        f"open({str(watching_file)!r}, 'w').close()\n"
         "for _ in range(600):\n"
         "    time.sleep(0.1)\n"
     )
@@ -70,15 +72,23 @@ def test_orphaned_worker_self_terminates(tmp_path) -> None:
         assert child_pid_file.exists(), "child process never started"
         child_pid = int(child_pid_file.read_text())
 
-        time.sleep(0.6)  # let the watchdog thread block on the pipe read
+        # The child imports the worker module before it watches, which on a
+        # loaded CI host can take longer than any fixed pause: wait until it
+        # says it is watching. A parent killed earlier would test nothing.
+        deadline = time.time() + 60
+        while not watching_file.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        assert watching_file.exists(), "the child never installed its watchdog"
+        time.sleep(0.2)  # let the watchdog thread block on the pipe read
         assert _alive(child_pid), "child should be alive while its parent lives"
 
         # Orphan it: hard-kill the parent (no cleanup runs — the failure mode).
         parent.kill()
         parent.wait(timeout=5)
 
-        # The watchdog must see EOF and os._exit essentially immediately.
-        deadline = time.time() + 6
+        # The watchdog must see EOF and os._exit. A passing run exits at once;
+        # the deadline only bounds a scheduler starved by the other runners.
+        deadline = time.time() + 30
         while _alive(child_pid) and time.time() < deadline:
             time.sleep(0.1)
         assert not _alive(child_pid), (
