@@ -47,7 +47,9 @@ PREVIEW_PACKAGE = "ghsci.templates.previews"
 #: 2: transparent background and theme-neutral stroke, so the asset works on
 #: both light and dark pages instead of punching a white slab through a dark
 #: one.
-RENDERER_VERSION = "2"
+#: 3: the app's region colour (sky, `AOI_COLOR` in the frontend) instead of
+#: emerald, so the example's outline matches the project cards beside it.
+RENDERER_VERSION = "3"
 
 #: Budgets, asserted at build time and in the test. A preview is the first
 #: thing a logged-out visitor downloads.
@@ -167,10 +169,10 @@ def render_region_svg(
     # No background rect, and one colour that carries on both themes. A baked
     # light background is a white slab on a dark page; `currentColor` would be
     # better still, but the asset is served as an <img>, which does not inherit
-    # the page's colour. Emerald at low alpha reads on either.
+    # the page's colour. The app's region colour at low alpha reads on either.
     body = "".join(
-        f'<path d="{path}" fill="#10b98133" stroke="#10b981" stroke-width="1.4" '
-        'stroke-linejoin="round"/>'
+        f'<path d="{path}" fill="#0ea5e9" fill-opacity="0.14" stroke="#0ea5e9" '
+        'stroke-width="1.4" stroke-linejoin="round"/>'
         for path in paths
     )
     return (
