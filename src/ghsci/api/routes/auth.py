@@ -586,10 +586,18 @@ def change_password(
     with translate_auth_errors():
         user = identity_any.user
         if user.password_hash is not None:
+            # A password oracle like a login: it spends the same failure
+            # budgets, reserved before the Argon2 work (§4.8).
+            email = user.email_normalized
+            source = client_source(request)
+            runtime.limiter_account.reserve(email, now)
+            runtime.limiter_source.reserve(source, now)
             if body.current_password is None or not runtime.passwords.verify(
                 user.password_hash, body.current_password
             ):
+                runtime.record_sign_in_failure(email, source, now)
                 raise InvalidCredentialsError()
+            runtime.limiter_account.record_success(email)
         password = validate_new_password(body.new_password)
         new_hash = runtime.passwords.hash(password)
         with runtime.store.repository() as repo:
