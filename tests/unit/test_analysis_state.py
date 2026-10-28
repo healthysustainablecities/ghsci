@@ -703,3 +703,41 @@ def test_last_run_times_count_finished_runs_of_any_outcome(plane: Any) -> None:
     _workflow(plane, status="running")  # still going: not a finished run
 
     assert service.last_run_times() == {str(PROJECT_ID): NOW.replace(hour=11)}
+
+
+def test_a_stale_map_lists_what_a_run_would_redo_and_a_current_one_nothing(
+    plane: Any,
+) -> None:
+    """The impact preview rides on the components that are not current: the
+    node whose settings moved will update, and what reads it will be checked."""
+    from ghsci.settings import RegionFromBounds
+
+    snapshot = plane.project_config.create_snapshot(
+        PROJECT_ID, CONFIG, source="api", code_version="v1"
+    )
+    built = _service(plane, stored_results={"walkability"})
+    desired = _desired(built)
+    workflow = plane.workflow.create_workflow(
+        _workflow(plane).model_copy(
+            update={"id": str(uuid4()), "config_snapshot_id": str(snapshot.id)}
+        )
+    )
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+    assert built.get_state(PROJECT_ID).map_layers.affected == []
+
+    moved = CONFIG.model_copy(
+        update={"region": RegionFromBounds(bbox=(0.1, 0.1, 0.6, 0.6), buffer_m=0.0)}
+    )
+    state = _service(
+        plane, stored_results={"walkability"}, draft=moved.model_dump(mode="json")
+    ).get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "stale"
+    first = state.map_layers.affected[0]
+    assert (first.node, first.status, first.reason_codes) == (
+        "loader:region",
+        "will_update",
+        ["region_changed"],
+    )
+    assert {a.status for a in state.map_layers.affected[1:]} == {"will_check"}

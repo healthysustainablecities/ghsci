@@ -478,6 +478,7 @@ source_modules = [
     "ghsci._params",
     "ghsci._time",
     "ghsci.analytics",
+    "ghsci.assets",
     "ghsci.auth",
     "ghsci.bundled_data",
     "ghsci.cache",
@@ -512,6 +513,52 @@ source_modules = [
     "ghsci.workflow",
 ]
 forbidden_modules = ["ghsci.api"]
+
+# The asset graph and the impact preview are a read model over the runtime keys
+# (ADR 0016): the delivery layer reads them, nothing they describe may. A module
+# below that imported them could start deciding what runs from a preview.
+[[tool.importlinter.contracts]]
+name = "the asset read model is not imported below the delivery layer"
+type = "forbidden"
+source_modules = [
+    "ghsci._code_identity",
+    "ghsci._hashing",
+    "ghsci._params",
+    "ghsci._time",
+    "ghsci.analytics",
+    "ghsci.auth",
+    "ghsci.bundled_data",
+    "ghsci.cache",
+    "ghsci.caching",
+    "ghsci.catalog",
+    "ghsci.code_version",
+    "ghsci.diagnostics",
+    "ghsci.diagnostics_log",
+    "ghsci.domain",
+    "ghsci.editions",
+    "ghsci.geocoding",
+    "ghsci.i18n",
+    "ghsci.indicators",
+    "ghsci.launch",
+    "ghsci.loaders",
+    "ghsci.observability",
+    "ghsci.orchestration",
+    "ghsci.performance",
+    "ghsci.principal",
+    "ghsci.redaction",
+    "ghsci.reports",
+    "ghsci.retrying",
+    "ghsci.roi",
+    "ghsci.scenarios",
+    "ghsci.settings",
+    "ghsci.spatial",
+    "ghsci.storage",
+    "ghsci.templates",
+    "ghsci.testing",
+    "ghsci.tools",
+    "ghsci.workflow",
+]
+forbidden_modules = ["ghsci.assets"]
 
 # ghsci/retrying.py's docstring stated this rule as prose ("storage may not
 # import ghsci.workflow"); now it is a contract.

@@ -74,6 +74,10 @@ _SHARES = (
     "pop_pct_nh_population_density_meets_threshold",
     "pop_pct_nh_intersection_density_meets_threshold",
 )
+#: Every indicator the report draws: its lineage, and its edges in the asset graph.
+REPORT_SLUGS: frozenset[str] = frozenset(
+    {*MAPS.values(), _PT_ANY, *_SHARES, *(slug for _, slug in ACCESS)}
+)
 
 
 def build_context(
@@ -224,7 +228,7 @@ def _read(
     (a snapshot carries every mode the project computed): grid values by cell
     id, and the region's under ``_REGION_KEY``. Cells and the region are the
     snapshot's reporting scope when it has one."""
-    slugs = sorted({*MAPS.values(), _PT_ANY, *_SHARES, *(slug for _, slug in ACCESS)})
+    slugs = sorted(REPORT_SLUGS)
     with snapshot.session() as con:
         scoped = "scope" in {r[0] for r in con.execute("SHOW TABLES").fetchall()}
 
@@ -283,9 +287,35 @@ def _projector(crs: str) -> Callable[[Any], Any]:
     return project
 
 
+def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
+    """What the report reads of the settings itself (here and in ``about.py``):
+    its own text, the name and authors, the datasets it cites, and how the
+    analysis it describes was set up. The results arrive as the indicator
+    phase's output. ``version`` re-renders every project's report when the report
+    itself changes. The report phase's fingerprint, and the impact preview's
+    report node, are over this."""
+
+    def dump(value: Any) -> Any:
+        return None if value is None else value.model_dump(mode="json", by_alias=True)
+
+    return {
+        "reporting": dump(project.reporting),
+        "name": project.name,
+        "authors": list(project.documentation.authors),
+        "sources": dump(project.sources),
+        "country": dump(project.country),
+        "target_year": project.target_year,
+        "metric_crs": dump(project.metric_crs),
+        "methodology": project.methodology,
+        "travel_mode": project.street_network.profile,
+        "aggregation": dump(project.aggregation),
+        "version": 1,
+    }
+
+
 def result_set_ids(snapshot: GenerationSnapshot, mode: str) -> list[str]:
     """The indicator result sets the report's values come from (lineage)."""
-    slugs = sorted({*MAPS.values(), _PT_ANY, *_SHARES, *(slug for _, slug in ACCESS)})
+    slugs = sorted(REPORT_SLUGS)
     with snapshot.session() as con:
         rows = con.execute(
             "SELECT DISTINCT result_set_id FROM indicator_results "  # noqa: S608

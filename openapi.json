@@ -7328,6 +7328,60 @@
         "title": "AdmissionState",
         "description": "``GET /system/admission`` \u2014 the deploy drain's view of this process."
       },
+      "AffectedNode": {
+        "properties": {
+          "node": {
+            "type": "string",
+            "title": "Node"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "loader",
+              "indicator",
+              "report"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "will_update",
+              "will_check"
+            ],
+            "title": "Status"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "missing_map_layers",
+                "missing_indicator_results",
+                "missing_report",
+                "settings_changed",
+                "region_changed",
+                "population_source_changed",
+                "indicator_settings_changed",
+                "upstream_output_changed",
+                "previous_run_failed",
+                "code_changed"
+              ]
+            },
+            "type": "array",
+            "title": "Reason Codes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node",
+          "kind",
+          "status",
+          "reason_codes"
+        ],
+        "title": "AffectedNode",
+        "description": "One node a run would touch (``assets.impact``): a loader, an indicator or\nthe report. ``will_update``: it is asked for something else; ``will_check``:\nsomething it reads will update, or other code built it, and its own reuse\nkey decides."
+      },
       "AnalysisComponentState": {
         "properties": {
           "status": {
@@ -7377,11 +7431,20 @@
                 "population_source_changed",
                 "indicator_settings_changed",
                 "upstream_output_changed",
-                "previous_run_failed"
+                "previous_run_failed",
+                "code_changed"
               ]
             },
             "type": "array",
             "title": "Reason Codes",
+            "default": []
+          },
+          "affected": {
+            "items": {
+              "$ref": "#/components/schemas/AffectedNode"
+            },
+            "type": "array",
+            "title": "Affected",
             "default": []
           }
         },
@@ -7434,7 +7497,8 @@
                 "population_source_changed",
                 "indicator_settings_changed",
                 "upstream_output_changed",
-                "previous_run_failed"
+                "previous_run_failed",
+                "code_changed"
               ]
             },
             "type": "array",
@@ -12580,7 +12644,8 @@
                 "population_source_changed",
                 "indicator_settings_changed",
                 "upstream_output_changed",
-                "previous_run_failed"
+                "previous_run_failed",
+                "code_changed"
               ]
             },
             "type": "array",
@@ -15195,7 +15260,8 @@
                 "population_source_changed",
                 "indicator_settings_changed",
                 "upstream_output_changed",
-                "previous_run_failed"
+                "previous_run_failed",
+                "code_changed"
               ]
             },
             "type": "array",
@@ -15353,7 +15419,8 @@
                 "population_source_changed",
                 "indicator_settings_changed",
                 "upstream_output_changed",
-                "previous_run_failed"
+                "previous_run_failed",
+                "code_changed"
               ]
             },
             "type": "array",

@@ -13,6 +13,7 @@ state/status terms.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal
@@ -48,6 +49,8 @@ from ghsci.workflow.freshness import (
 from ghsci.workflow.publication import current_publication
 from ghsci.workflow.registry import PhaseRegistry
 
+_log = logging.getLogger("ghsci.api.analysis_state")
+
 AnalysisStatus = Literal[
     "missing", "current", "stale", "running", "failed", "incomplete"
 ]
@@ -62,7 +65,22 @@ AnalysisReasonCode = Literal[
     "indicator_settings_changed",
     "upstream_output_changed",
     "previous_run_failed",
+    "code_changed",
 ]
+
+
+class AffectedNode(BaseModel):
+    """One node a run would touch (``assets.impact``): a loader, an indicator or
+    the report. ``will_update``: it is asked for something else; ``will_check``:
+    something it reads will update, or other code built it, and its own reuse
+    key decides."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    node: str
+    kind: Literal["loader", "indicator", "report"]
+    status: Literal["will_update", "will_check"]
+    reason_codes: list[AnalysisReasonCode]
 
 
 class AnalysisComponentState(BaseModel):
@@ -75,6 +93,9 @@ class AnalysisComponentState(BaseModel):
     #: second round-trip.
     completed_at: datetime | None = None
     reason_codes: list[AnalysisReasonCode] = []
+    #: What a run would do for this component, when it is not current: its
+    #: nodes that will update or be checked, in run order. Empty when current.
+    affected: list[AffectedNode] = []
 
 
 def _component(
@@ -223,24 +244,9 @@ def compute_fingerprints(
         "network_mode": config.street_network.profile,
         "indicators": identities(indicator_settings_identities),
     }
-    # What the report reads of the settings itself (``reports/build.py``,
-    # ``about.py``): its own text, the name and authors, the datasets it cites,
-    # and how the analysis it describes was set up. The results arrive as the
-    # indicator phase's output. ``version`` re-renders every project's report
-    # when the report itself changes.
-    report_payload = {
-        "reporting": _model_dict(config.reporting),
-        "name": config.name,
-        "authors": list(config.documentation.authors),
-        "sources": _model_dict(config.sources),
-        "country": _model_dict(config.country),
-        "target_year": config.target_year,
-        "metric_crs": _model_dict(config.metric_crs),
-        "methodology": config.methodology,
-        "travel_mode": config.street_network.profile,
-        "aggregation": _model_dict(config.aggregation),
-        "version": 1,
-    }
+    from ghsci.reports.build import report_settings_identity
+
+    report_payload = report_settings_identity(config)
     return AnalysisFingerprints(
         map_layers=canonical_digest(map_payload),
         indicators=canonical_digest(indicator_payload),
@@ -606,6 +612,10 @@ class AnalysisStateService:
                     if report_state.status != "current":
                         report_state = failed
 
+        map_state, indicator_state, report_state = self._with_affected(
+            project_key, config, map_state, indicator_state, report_state
+        )
+
         # --- Results: what the view can paint RIGHT NOW ----------------
         # Presence is checked against the BUILT configuration's travel mode,
         # not the draft's: switching walking→cycling must read as "out of
@@ -682,6 +692,71 @@ class AnalysisStateService:
             completed_at=indicator_state.completed_at,
             reason_codes=indicator_state.reason_codes or ["settings_changed"],
         )
+
+    def _with_affected(
+        self,
+        project_key: str,
+        config: ProjectConfig,
+        *components: AnalysisComponentState,
+    ) -> tuple[AnalysisComponentState, ...]:
+        """The components, each not current one with what a run would do for it
+        (``assets.impact``). A read model: a failure here leaves the list empty
+        and changes no verdict."""
+        from ghsci.assets.impact import Built, impact
+        from ghsci.code_version import code_version
+
+        phases = (_MAP_PHASE, _INDICATOR_PHASE, _REPORT_PHASE)
+        if all(c.status in ("current", "running", "incomplete") for c in components):
+            return components
+        try:
+            by_phase = impact(
+                config,
+                {phase: Built(*self._built(project_key, phase)) for phase in phases},
+                code_version=code_version(),
+            )
+        except Exception:  # noqa: BLE001 - the preview never fails the state
+            _log.warning("impact preview failed for %s", project_key, exc_info=True)
+            return components
+        return tuple(
+            component
+            if component.status in ("current", "running", "incomplete")
+            else component.model_copy(
+                update={
+                    "affected": [
+                        AffectedNode(
+                            node=a.node,
+                            kind=a.kind,
+                            status=a.status,
+                            reason_codes=list(a.reason_codes),  # type: ignore[arg-type]
+                        )
+                        for a in by_phase[phase]
+                    ]
+                }
+            )
+            for component, phase in zip(components, phases, strict=True)
+        )
+
+    def _built(
+        self, project_key: str, phase_key: str
+    ) -> tuple[ProjectConfig | None, str | None]:
+        """The settings and the deployed code a phase's current output was built
+        with; ``(None, None)`` when it has none or its snapshot cannot be read."""
+        outputs = self._workflow_outputs
+        workflows = self._workflow_repository
+        assert outputs is not None and workflows is not None
+        published = current_publication(outputs, workflows, project_key, phase_key)
+        if published is None or published.workflow.config_snapshot_id is None:
+            return None, None
+        try:
+            snapshot = self._backend.project_config.get_snapshot(
+                ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
+            )
+            return (
+                project_config_from_stored_json(snapshot.config_json),
+                published.workflow.code_version,
+            )
+        except Exception:  # noqa: BLE001 - an unreadable snapshot has no build to compare
+            return None, None
 
     def _built_config(self, project_key: str) -> ProjectConfig | None:
         """The configuration the current indicator results were produced under.

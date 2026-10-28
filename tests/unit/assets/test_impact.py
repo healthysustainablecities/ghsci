@@ -1,0 +1,155 @@
+"""Tier 2 — the impact preview lists what a run would redo, and nothing else.
+
+The property, over drawn pairs of settings that differ in one section: every
+loader a run would key differently (its params as the reuse key takes them, or
+what names its source) and every indicator whose effective params or travel
+mode moved is listed ``will_update``; everything downstream of those is listed;
+and a node that is neither is not listed at all. Then the cases a user meets.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from hypothesis import assume, given
+
+from ghsci.assets.graph import REPORT, indicator_node, loader_node, project_graph
+from ghsci.assets.impact import Built, impact
+from ghsci.indicators.config import indicator_settings_identities
+from ghsci.settings import (
+    DatasetMetadata,
+    ProjectConfig,
+    RegionFromBounds,
+    SourceSelection,
+)
+from ghsci.settings.indicators import IndicatorSettings
+from ghsci.storage.errors import UnresolvableConfigError
+from ghsci.testing import make_population_source, make_project_config
+from tests.unit.test_phase_fingerprints_follow_node_identities import _pairs, _run_keys
+
+pytestmark = pytest.mark.unit
+
+_PHASES = ("data_preparation", "indicator_computation", "report_generation")
+_FEED = SourceSelection(
+    loader="gtfs_loader",
+    metadata=DatasetMetadata(
+        title="Feed", attribution="Agency", license="CC-BY-4.0", citations=["Feed"]
+    ),
+    params={"source_path": "feed.zip"},
+)
+
+
+def _built(config: ProjectConfig, code: str = "v1") -> dict[str, Built]:
+    return {phase: Built(config, code) for phase in _PHASES}
+
+
+def _listed(result: dict[str, list[Any]]) -> dict[str, Any]:
+    return {a.node: a for items in result.values() for a in items}
+
+
+@given(_pairs())
+def test_the_preview_lists_exactly_what_a_run_would_redo(
+    pair: tuple[ProjectConfig, ProjectConfig],
+) -> None:
+    built, draft = pair
+    try:
+        before_keys, after_keys = _run_keys(built), _run_keys(draft)
+        graph = project_graph(draft)
+    except UnresolvableConfigError:
+        assume(False)
+    listed = _listed(impact(draft, _built(built), code_version="v1"))
+
+    redo = {
+        loader_node(role)
+        for role in before_keys.keys() | after_keys.keys()
+        if before_keys.get(role) != after_keys.get(role)
+    }
+    before, after = (
+        indicator_settings_identities(built),
+        indicator_settings_identities(draft),
+    )
+    moved = built.street_network.profile != draft.street_network.profile
+    redo |= {indicator_node(s) for s in after if moved or before.get(s) != after[s]}
+    for node in redo & set(graph.parents):
+        assert listed[node].status == "will_update", node
+    downstream = graph.descendants(redo)
+    assert downstream <= set(listed)
+    report_moved = (
+        listed.get(REPORT) is not None and listed[REPORT].status == "will_update"
+    )
+    assert set(listed) <= redo | downstream | ({REPORT} if report_moved else set())
+
+
+def test_nothing_changed_lists_nothing() -> None:
+    config = make_project_config()
+    assert _listed(impact(config, _built(config), code_version="v1")) == {}
+
+
+def test_adding_a_feed_updates_its_loader_and_checks_what_reads_stops() -> None:
+    built, draft = make_project_config(), make_project_config(gtfs=[_FEED])
+    listed = _listed(impact(draft, _built(built), code_version="v1"))
+    assert listed[loader_node("gtfs")].status == "will_update"
+    assert [n for n in listed if n.startswith("loader:")] == [loader_node("gtfs")]
+    checked = {n for n, a in listed.items() if a.status == "will_check"}
+    assert checked == project_graph(draft).descendants([loader_node("gtfs")]) - {REPORT}
+    # The report cites the feed, so it updates in its own right.
+    assert listed[REPORT].status == "will_update"
+
+
+def test_removing_every_feed_updates_what_read_the_stops() -> None:
+    built, draft = make_project_config(gtfs=[_FEED]), make_project_config()
+    listed = _listed(impact(draft, _built(built), code_version="v1"))
+    assert listed[loader_node("gtfs")].status == "will_update"
+    readers = project_graph(built).descendants([loader_node("gtfs")]) - {REPORT}
+    assert readers <= set(listed)
+
+
+def test_reasons_name_the_region_and_the_population_source() -> None:
+    built = make_project_config()
+    region = make_project_config(region=RegionFromBounds(bbox=(0.1, 0.1, 0.6, 0.6)))
+    assert _listed(impact(region, _built(built), code_version="v1"))[
+        loader_node("region")
+    ].reason_codes == ("region_changed",)
+    population = make_project_config(
+        population=make_population_source(params={"source_path": "other.tif"})
+    )
+    assert _listed(impact(population, _built(built), code_version="v1"))[
+        loader_node("raster_grid")
+    ].reason_codes == ("population_source_changed",)
+
+
+def test_one_indicator_override_updates_that_indicator_only() -> None:
+    built = make_project_config()
+    draft = built.model_copy(
+        update={
+            "indicators": IndicatorSettings(
+                overrides={"sp_access_convenience_score": {"threshold_m": 800}}
+            )
+        }
+    )
+    listed = _listed(impact(draft, _built(built), code_version="v1"))
+    updated = {n for n, a in listed.items() if a.status == "will_update"}
+    assert updated == {indicator_node("sp_access_convenience_score")}
+    assert listed[indicator_node("sp_access_convenience_score")].reason_codes == (
+        "indicator_settings_changed",
+    )
+
+
+def test_a_phase_never_built_updates_all_its_nodes() -> None:
+    config = make_project_config()
+    built = {**_built(config), "indicator_computation": Built(None, None)}
+    result = impact(config, built, code_version="v1")
+    assert result["data_preparation"] == []
+    assert {a.status for a in result["indicator_computation"]} == {"will_update"}
+    assert {a.reason_codes for a in result["indicator_computation"]} == {
+        ("missing_indicator_results",)
+    }
+
+
+def test_other_deployed_code_is_checked_never_called_unchanged() -> None:
+    config = make_project_config()
+    listed = _listed(impact(config, _built(config, code="v1"), code_version="v2"))
+    assert set(listed) == set(project_graph(config).parents)
+    assert {a.status for a in listed.values()} == {"will_check"}
+    assert {a.reason_codes for a in listed.values()} == {("code_changed",)}
