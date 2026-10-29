@@ -656,8 +656,10 @@ def test_poi_source_fingerprint_tracks_operator_files(tmp_path: Path) -> None:
     assert fp1 != fp2
     # id_presets_dir files are hashed too.
     presets = tmp_path / "presets"
-    presets.mkdir()
-    (presets / "a.yml").write_bytes(b"preset a")
+    category = presets / "presets" / "amenity"
+    category.mkdir(parents=True)
+    (presets / "presets_version.txt").write_text("v1")
+    (category / "school.json").write_text('{"tags":{"amenity":"school"}}')
     fp3 = PoiLoader.source_fingerprint(
         {"who_destinations_path": str(who), "id_presets_dir": str(presets)}
     )
@@ -665,7 +667,7 @@ def test_poi_source_fingerprint_tracks_operator_files(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_poi_source_fingerprint_stable_constant_without_paths() -> None:
+def test_poi_source_fingerprint_defaults_to_packaged_bytes() -> None:
     from ghsci.loaders.builtins.poi import PoiLoader
 
     fp = PoiLoader.source_fingerprint({})

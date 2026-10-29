@@ -18,7 +18,8 @@ loader. Three entry points:
   loaders with no bespoke message requirements (Region).
 - ``sha256_files_or_constant`` — ``sha256_files`` when optional operator
   override paths are present, else a stable per-loader constant digest
-  (Poi / OpenSpace, whose primary input arrives via upstream lineage).
+  (OpenSpace, whose primary input arrives via upstream lineage). Packaged POI
+  taxonomy bytes are explicit inputs and must not use that constant fallback.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Sequence
 from pathlib import Path
+
+from ghsci._hashing import tagged_digest
 
 # 64 KiB read buffer. The buffer size only affects I/O batching, not the
 # resulting digest, so loaders that previously used a different chunk size
@@ -52,19 +55,19 @@ def sha256_files(
     error_prefix: str = "source_fingerprint",
     separator: bytes = b"|",
 ) -> str:
-    """SHA-256 over the bytes of every path in ``paths``, in order.
+    """Versioned digest of an ordered sequence of individual file digests.
 
-    ``separator`` is written after each file so ordering is unambiguous and a
-    single-file fingerprint can never collide with a multi-file one. Order
-    matters: reordering ``paths`` changes the digest (which is correct when the
-    order carries meaning, e.g. per-feed namespacing).
+    File boundaries are encoded by canonical JSON, never by a delimiter that
+    could also occur in file bytes. ``separator`` remains an identity-domain
+    argument for existing callers; it no longer frames raw content. Paths are
+    deliberately excluded: staged copies of identical bytes have one identity.
 
     Raises ``FileNotFoundError`` for a missing path, ``ValueError`` for a
     symlink (when ``reject_symlinks``) or a non-file path — never returns a
     "missing content" sentinel, so the apply fails loud rather than reusing a
     stale ingestion_run under the wrong lineage.
     """
-    digest = hashlib.sha256()
+    members: list[str] = []
     for path in paths:
         p = Path(path)
         if reject_symlinks and p.is_symlink():
@@ -77,9 +80,10 @@ def sha256_files(
             raise FileNotFoundError(f"{error_prefix}: {p!s} not found")
         if not p.is_file():
             raise ValueError(f"{error_prefix}: {p!s} is not a file")
+        digest = hashlib.sha256()
         stream_file_into(digest, p)
-        digest.update(separator)
-    return digest.hexdigest()
+        members.append(digest.hexdigest())
+    return tagged_digest("file_set_v2", separator.hex(), members)
 
 
 def sha256_files_or_constant(

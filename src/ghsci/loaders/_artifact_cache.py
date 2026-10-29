@@ -39,9 +39,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
-from ghsci._hashing import canonical_digest
+from ghsci._hashing import canonical_digest, sha256_file
 from ghsci.cache.artifacts import artifact_cache_for, stage_members
 from ghsci.domain import CacheAccessOutcome
+from ghsci.storage.interfaces.cache_catalog import CacheArtifactMember
+from ghsci.storage.interfaces.loader_manifest import RequiredArtifact
 
 if TYPE_CHECKING:
     from ghsci.loaders.types import LoaderContext
@@ -56,6 +58,60 @@ class CacheBuildResult:
     root_path: Path
     outcome: CacheAccessOutcome
     member_sha256: dict[str, str] | None = None
+    catalog_key: str | None = None
+
+
+def required_artifact(
+    cached: CacheBuildResult, members: Sequence[str]
+) -> RequiredArtifact:
+    """Record the member proof already established by artifact publication."""
+    digests = cached.member_sha256 or {}
+    return RequiredArtifact(
+        root_path=cached.root_path,
+        catalog_key=cached.catalog_key,
+        members=tuple(
+            CacheArtifactMember(
+                member_name=name,
+                content_sha256=digests.get(name)
+                or sha256_file(cached.root_path / name),
+                size_bytes=(cached.root_path / name).stat().st_size,
+            )
+            for name in members
+        ),
+    )
+
+
+def required_artifacts_available(
+    artifacts: Sequence[RequiredArtifact], catalog_path: Path | None
+) -> bool:
+    """Verify and touch leased generations; fully hash uncatalogued artifacts.
+
+    The catalog owns its periodic full-hash policy. Direct/unbound callers have
+    no verification ledger, so must prove their bytes on every reuse.
+    """
+    for artifact in artifacts:
+        if artifact.catalog_key is not None and catalog_path is not None:
+            cached = artifact_cache_for(str(catalog_path.resolve())).lookup(
+                artifact.root_path.parent, artifact_key=artifact.catalog_key
+            )
+            if cached is None or cached.root_path != artifact.root_path:
+                return False
+            if {m.member_name: m for m in cached.members} != {
+                m.member_name: m for m in artifact.members
+            }:
+                return False
+            continue
+        for member in artifact.members:
+            path = artifact.root_path / member.member_name
+            if (
+                path.is_symlink()
+                or not path.resolve().is_relative_to(artifact.root_path.resolve())
+                or not path.is_file()
+                or path.stat().st_size != member.size_bytes
+                or sha256_file(path) != member.content_sha256
+            ):
+                return False
+    return True
 
 
 def fingerprint(*parts: Any) -> str:
@@ -294,6 +350,7 @@ def get_or_build_cached_at(
         return CacheBuildResult(
             root_path=artifact.root_path,
             outcome=artifact.outcome,
+            catalog_key=artifact_key,
             member_sha256={
                 member.member_name: member.content_sha256 for member in artifact.members
             },

@@ -40,7 +40,8 @@ def _loader(role: str, upstreams: list[str]) -> type:
         standardized_contract="vector_v1",
     )
     class _L:
-        pass
+        def derive(self, ctx: object, upstreams: object) -> object:
+            raise NotImplementedError
 
     _L.__name__ = f"L_{role}"
     return _L

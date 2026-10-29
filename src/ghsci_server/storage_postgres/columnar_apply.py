@@ -23,7 +23,12 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from ghsci.loaders.columnar import ColumnarCuratedBatch, LiteRow
+from ghsci.loaders.columnar import (
+    ColumnarCuratedBatch,
+    LiteRow,
+    applied_feature_rows,
+    applied_observation_rows,
+)
 from ghsci.performance import task_performance_phase
 from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
 from ghsci.storage.ids import new_row_id
@@ -390,22 +395,7 @@ def _apply_features(
 
     applied_rows: list[LiteRow] = []
     if batch.materialize_applied_rows:
-        applied_rows = [
-            LiteRow(
-                id=applied_ids[i],
-                feature_type_id=f.feature_type_id,
-                type_slug=f.type_slug,
-                source_id=f.source_id,
-                ingestion_run_id=f.ingestion_run_id,
-                geometry_wkb_hex=f.geometry_wkb[i].hex().upper(),
-                name=f.name,
-                source_record_ref=refs[i],
-                attributes_json=f.attributes_json[i],
-                valid_from=f.valid_from,
-                created_at=now,
-            )
-            for i in range(n)
-        ]
+        applied_rows = applied_feature_rows(f, applied_ids, now)
     return applied_ids, applied_rows, bool(insert_pos) or orphan_changed, retired_ids
 
 
@@ -489,24 +479,7 @@ def _apply_observations(
                     [Jsonb(payload) for _, payload in window_lineage],
                 ),
             )
-    rows = []
-    for i in range(m):
-        stored = kept.get(i)
-        rows.append(
-            LiteRow(
-                id=stored[0] if stored else new_ids[i],
-                feature_id=feature_ids[i],
-                source_id=o.source_id,
-                ingestion_run_id=stored[1] if stored else o.ingestion_run_id,
-                attribute_key=o.attribute_key,
-                value_numeric=o.value_numeric[i],
-                quality_flag=o.quality_flag[i],
-                unit=o.unit,
-                valid_from=stored[2] if stored else o.valid_from,
-                created_at=stored[3] if stored else now,
-            )
-        )
-    return rows, bool(changed)
+    return applied_observation_rows(o, feature_ids, new_ids, kept, now), bool(changed)
 
 
 def _current_identical_observations(

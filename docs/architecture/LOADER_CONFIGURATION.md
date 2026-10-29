@@ -1,5 +1,8 @@
 # Loader configuration reference
 
+Execution and cache/source policy: [loader runtime contract](LOADER_RUNTIME.md).
+Use the checked per-loader specs below for exact parameter fields and defaults.
+
 Single-page reference for the loaders' configurable knobs and the trade-offs
 each knob expresses. If a loader gains a new knob, document it here.
 

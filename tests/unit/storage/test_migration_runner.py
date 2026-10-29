@@ -115,7 +115,7 @@ _REWRITE = (
 #: stay forbidden, as do the four rewrites, because destroying data in a store
 #: somebody is using is precisely what this test exists to prevent.
 _FORBIDDEN_FORWARD_ONLY = re.compile(
-    rf"\b(?:ALTER\s+TABLE(?!\s+\w+\s+ADD\s+COLUMN)|{_REWRITE})\b",
+    rf"\b(?:ALTER\s+TABLE(?!\s+\w+(?:\.\w+)?\s+ADD\s+COLUMN)|{_REWRITE})\b",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -201,9 +201,16 @@ def test_the_forward_only_carve_out_is_only_for_adding_columns() -> None:
         _FORBIDDEN_FORWARD_ONLY.search("ALTER TABLE auth_invite\n  ADD COLUMN x TEXT")
         is None
     )
+    assert (
+        _FORBIDDEN_FORWARD_ONLY.search(
+            "ALTER TABLE catalog.loader_output_manifest ADD COLUMN manifest_version INTEGER"
+        )
+        is None
+    )
     for destructive in (
         "ALTER TABLE auth_invite RENAME TO auth_invitation",
         "ALTER TABLE auth_invite DROP COLUMN purpose",
+        "ALTER TABLE catalog.loader_output_manifest DROP COLUMN feature_count",
         "DROP TABLE auth_invite",
         "UPDATE auth_invite SET purpose = 'invite'",
     ):

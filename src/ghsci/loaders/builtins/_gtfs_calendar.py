@@ -253,6 +253,7 @@ def in_window_stop_times(
     *,
     start_hhmmss: str,
     end_hhmmss: str,
+    effective_seconds: pd.Series | None = None,
 ) -> pd.DataFrame:
     """The subset of ``stop_times`` whose ``trip_id`` is in ``active_trip_ids`` and
     whose effective time falls in the window — **``[start, end]``, both ends inclusive.**
@@ -285,10 +286,16 @@ def in_window_stop_times(
 
     if not active_trip_ids or stop_times.empty:
         return stop_times.iloc[0:0].copy()
-    st = stop_times[stop_times["trip_id"].astype(str).isin(active_trip_ids)].copy()
+    active = stop_times["trip_id"].astype(str).isin(active_trip_ids)
+    st = stop_times[active].copy()
     if st.empty:
         return st
-    secs = _effective_seconds(st)
+    if effective_seconds is None:
+        secs = _effective_seconds(st)
+    else:
+        if not effective_seconds.index.equals(stop_times.index):
+            raise ValueError("prepared times must align with stop_times")
+        secs = effective_seconds[active]
     # float(): timestr_to_seconds is untyped (int | nan). An unparseable bound becomes
     # NaN, every comparison is False, and the window matches nothing — the same answer
     # the engine gives, which is the point.

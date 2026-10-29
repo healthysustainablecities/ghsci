@@ -33,7 +33,8 @@ def _derived(role: str, upstreams: list[str]) -> type:
         standardized_contract="vector_v1",
     )
     class _L:
-        pass
+        def derive(self, ctx: object, upstreams: object) -> object:
+            raise NotImplementedError
 
     _L.__name__ = f"L_{role}"
     return _L
@@ -135,7 +136,16 @@ def test_topological_order_ambiguous_upstream() -> None:
         standardized_contract="raster_v1",
     )
     class _Ghs:
-        pass
+        def fetch_raw(self, ctx: object) -> object:
+            raise NotImplementedError
+
+        def standardize(self, ctx: object, raw: object) -> object:
+            raise NotImplementedError
+
+        def to_curated(
+            self, ctx: object, standardized: object, upstreams: object
+        ) -> object:
+            raise NotImplementedError
 
     @source_loader(
         provider="user",
@@ -144,7 +154,16 @@ def test_topological_order_ambiguous_upstream() -> None:
         standardized_contract="raster_v1",
     )
     class _Custom:
-        pass
+        def fetch_raw(self, ctx: object) -> object:
+            raise NotImplementedError
+
+        def standardize(self, ctx: object, raw: object) -> object:
+            raise NotImplementedError
+
+        def to_curated(
+            self, ctx: object, standardized: object, upstreams: object
+        ) -> object:
+            raise NotImplementedError
 
     _ = _Ghs, _Custom
 
@@ -176,7 +195,8 @@ def test_topological_order_isolated_registry() -> None:
         standardized_contract="vector_v1",
     )
     class _A:
-        pass
+        def derive(self, ctx: object, upstreams: object) -> object:
+            raise NotImplementedError
 
     @source_loader(
         provider="derived",
@@ -186,7 +206,8 @@ def test_topological_order_isolated_registry() -> None:
         standardized_contract="vector_v1",
     )
     class _B:
-        pass
+        def derive(self, ctx: object, upstreams: object) -> object:
+            raise NotImplementedError
 
     # The decorator already wrote into the global registry; transplant
     # to the isolated one.

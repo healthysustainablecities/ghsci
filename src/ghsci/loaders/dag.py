@@ -45,9 +45,17 @@ def topological_order(
     order. (The resolver owns which optional sources a project includes;
     a loader that doesn't need an upstream simply doesn't declare it.)
     """
+    loaders = list(loaders)  # Iterable includes generators consumed only once.
     selected: dict[str, type] = {}  # integration_role → loader class
     for cls in loaders:
         spec = _spec_of(cls)
+        if (
+            spec.integration_role in selected
+            and selected[spec.integration_role] is not cls
+        ):
+            raise LoaderRegistryError(
+                f"multiple selected loaders fill role {spec.integration_role!r}"
+            )
         selected[spec.integration_role] = cls
 
     # Walk the required-upstream closure.

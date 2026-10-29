@@ -6,10 +6,13 @@ what a production re-run after a deploy does. It records per-loader timings and
 the rows the run inserted and retired in each curated table, so a candidate's
 speed and churn can be compared with a baseline's on identical inputs.
 
-    python -m tests.perf.prep_replay run --template ghsci_london_seed \
-        --db ghsci_london_b1 --catalog bench/catalog.sqlite \
+    python -m tests.perf.prep_replay --data-root /isolated/fixture run \
+        --template ghsci_london_seed \
+        --fixture-manifest /isolated/fixture/manifest.json \
+        --db ghsci_loader_bench_b1 --catalog bench/catalog.sqlite \
         --code-version baseline-1 --output reports/prep/b1.json
-    python -m tests.perf.prep_replay parity --a ghsci_london_b1 --b ghsci_london_c1
+    python -m tests.perf.prep_replay parity \
+        --a ghsci_loader_bench_b1 --b ghsci_loader_bench_c1
 
 The seed is made the same way: one run on a fresh fixture clone, after which
 that database serves as the template. The catalog persists across runs, so the
@@ -19,9 +22,10 @@ first run's OSM pin and cached artifacts serve every later one.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
-import shutil
+import re
 import sqlite3  # noqa: TID251 - seeding a benchmark catalog file, not domain code
 import time
 from datetime import UTC, datetime
@@ -30,6 +34,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import psycopg
+from psycopg import sql
 
 _REPO = Path(__file__).resolve().parents[2]
 _LONDON = "3d6cb464-c489-4326-b239-0e5c32e159eb"
@@ -41,9 +46,36 @@ def _dsn(host_dsn: str, db: str) -> str:
 
 
 def _clone(host_dsn: str, template: str, db: str) -> None:
+    if not re.fullmatch(r"ghsci_loader_bench_[a-z0-9_]+", db) or db == template:
+        raise ValueError("target must be a new ghsci_loader_bench_* database")
     with psycopg.connect(_dsn(host_dsn, "postgres"), autocommit=True) as conn:
-        conn.execute(f'DROP DATABASE IF EXISTS "{db}"')
-        conn.execute(f'CREATE DATABASE "{db}" TEMPLATE "{template}"')
+        # CREATE-only: even an existing benchmark database is never overwritten.
+        conn.execute(
+            sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+                sql.Identifier(db), sql.Identifier(template)
+            )
+        )
+
+
+def _preflight_fixture(data_root: Path, manifest_path: Path, project: str) -> None:
+    """Validate frozen payloads before creating a database or writing a catalog."""
+    manifest = json.loads(manifest_path.read_text())
+    if manifest.get("project_id") != project or not manifest.get("files"):
+        raise ValueError("fixture manifest must identify the project and payloads")
+    for member in manifest["files"]:
+        path = data_root / member["path"]
+        if (
+            Path(member["path"]).is_absolute()
+            or not path.resolve().is_relative_to(data_root.resolve())
+            or path.is_symlink()
+        ):
+            raise ValueError("fixture payload escapes its isolated root")
+        if not path.is_file() or path.stat().st_size != member["size_bytes"]:
+            raise ValueError(f"missing or size-mismatched fixture payload: {path}")
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != member["sha256"]:
+            raise ValueError(f"fixture payload checksum mismatch: {path}")
 
 
 def _catalog(path: Path, project: str, data_root: Path) -> None:
@@ -51,7 +83,13 @@ def _catalog(path: Path, project: str, data_root: Path) -> None:
     resolve: a project that lives only in Postgres needs a row here."""
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(data_root / "global.sqlite", path)
+        with (
+            sqlite3.connect(
+                (data_root / "global.sqlite").as_uri() + "?mode=ro", uri=True
+            ) as source,
+            sqlite3.connect(path) as destination,
+        ):
+            source.backup(destination)
     with sqlite3.connect(path) as conn:
         conn.execute(
             "INSERT OR IGNORE INTO projects (id, codename, name, created_at) "
@@ -84,9 +122,20 @@ def _churn(conn: Any, curated: str, project: str, since: datetime) -> dict[str, 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
     project = UUID(args.project)
-    _clone(args.host_dsn, args.template, args.db)
+    if not args.data_root:
+        raise ValueError("run requires an explicit isolated --data-root")
     catalog = Path(args.catalog).resolve()
     data_root = Path(args.data_root).resolve()
+    if catalog.is_relative_to(_REPO):
+        raise ValueError(
+            "catalog must be an isolated benchmark file outside the checkout"
+        )
+    if data_root == (_REPO / "data").resolve() or data_root.is_relative_to(_REPO):
+        raise ValueError("data-root must be an isolated fixture outside the checkout")
+    if not (data_root / "global.sqlite").is_file():
+        raise ValueError("fixture needs a SQLite catalog snapshot")
+    _preflight_fixture(data_root, Path(args.fixture_manifest), str(project))
+    _clone(args.host_dsn, args.template, args.db)
     _catalog(catalog, str(project), data_root)
     work = Path(args.output).resolve().with_suffix("")
     dsn = _dsn(args.host_dsn, args.db)
@@ -96,6 +145,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "GHSCI_STORAGE__DSN": dsn,
             "GHSCI_STORAGE__DATA_DIR": str(work / "data"),
             "GHSCI_EDITION": "server",
+            "GHSCI_CACHE__DIR": str(data_root / "cache"),
         }
     )
     from ghsci.editions import load_edition_overlay
@@ -265,12 +315,12 @@ def main() -> None:
     parser.add_argument("--project", default=_LONDON)
     parser.add_argument(
         "--data-root",
-        default=str(_REPO / "data"),
         help="holds global.sqlite and the artifact cache (a worktree has neither)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     r = sub.add_parser("run")
     r.add_argument("--template", required=True)
+    r.add_argument("--fixture-manifest", required=True)
     r.add_argument("--db", required=True)
     r.add_argument("--catalog", required=True)
     r.add_argument("--code-version", required=True)

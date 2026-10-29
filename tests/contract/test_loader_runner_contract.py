@@ -175,6 +175,105 @@ def _make_runner(backend: Any, project_id: ProjectId, tmp_path: Path) -> LoaderR
 
 
 @pytest.mark.contract
+@pytest.mark.parametrize("fingerprint", [None, "", "  "])
+def test_invalid_fingerprint_fails_before_ingestion(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fingerprint: str | None,
+) -> None:
+    backend, project_id = project_backend
+    feature_type, source = _seed_feature_type_and_source(
+        backend, type_slug="region", slot_name="region", integration_role="region"
+    )
+    loader = _make_region_loader(feature_type.id, source.id)
+    monkeypatch.setattr(
+        loader,
+        "source_fingerprint",
+        staticmethod(lambda params: fingerprint),
+        raising=False,
+    )
+    runner = _make_runner(backend, project_id, tmp_path)
+
+    def forbidden(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("invalid fingerprint must not open an ingestion")
+
+    monkeypatch.setattr(runner._ingestion, "open_or_reuse", forbidden)
+    with pytest.raises(LoaderRegistryError, match="fingerprint"):
+        runner.run([loader], sources={"region": source.id})
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize("policy", ["disabled", "missing", "checksum", "legacy"])
+def test_reuse_executes_when_disabled_or_output_proof_fails(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    policy: str,
+) -> None:
+    from ghsci.loaders import _artifact_cache as artifacts
+
+    backend, project_id = project_backend
+    feature_type, source = _seed_feature_type_and_source(
+        backend, type_slug="region", slot_name="region", integration_role="region"
+    )
+    loader = _make_region_loader(feature_type.id, source.id)
+    original = loader.derive
+    calls = []
+    member = tmp_path / "output" / "nodes.parquet"
+
+    def derive(self: Any, ctx: LoaderContext, upstreams: Any) -> CuratedWriteBatch:
+        calls.append(ctx.force_refresh)
+
+        def build(path: Path) -> None:
+            (path / member.name).write_bytes(b"complete")
+
+        cached = artifacts.get_or_build_cached(
+            ctx,
+            member.parent,
+            [member.name],
+            build,
+            artifact_key="test-network",
+            artifact_kind="network",
+            producer="test",
+            producer_version="1",
+            force=ctx.force_refresh,
+        )
+        batch = original(self, ctx, upstreams)
+        return batch.model_copy(
+            update={
+                "required_artifacts": [
+                    artifacts.required_artifact(cached, [member.name])
+                ]
+            }
+        )
+
+    monkeypatch.setattr(loader, "derive", derive)
+    runner = _make_runner(backend, project_id, tmp_path)
+    sources = {"region": source.id}
+    first = runner.run([loader], sources=sources)["region"]
+    second = runner.run([loader], sources=sources)["region"]
+    assert second.ingestion_run_id == first.ingestion_run_id
+    assert len(calls) == 1  # actual writer/build bypass on a proved hit
+    if policy == "disabled":
+        runner._cache_enabled = False
+    elif policy == "missing":
+        member.unlink()
+    elif policy == "checksum":
+        member.write_bytes(b"corrupt!")
+    else:
+        manifest = backend.loader_manifest.get_manifest(str(first.ingestion_run_id))
+        backend.loader_manifest.commit_manifest(
+            manifest.model_copy(update={"manifest_version": 1})
+        )
+    third = runner.run([loader], sources=sources)["region"]
+    assert third.ingestion_run_id == first.ingestion_run_id
+    assert len(calls) == 2
+    assert member.read_bytes() == b"complete"  # a downstream file reader succeeds
+    assert len(backend.feature.list_current_features(feature_type_slug="region")) == 1
+
+
+@pytest.mark.contract
 def test_runner_writes_features_in_topo_order(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
@@ -298,34 +397,17 @@ def test_runner_writes_relationships_atomically(
 
 
 @pytest.mark.contract
-def test_runner_rejects_external_loader(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """External-fetch loaders without the required methods (fetch_raw,
-    standardize, to_curated) raise LoaderRegistryError. Slice 5 wired
-    the multi-step external dispatch path; this test guards the
-    structural requirement."""
-    backend, project_id = project_backend
+def test_runner_rejects_external_loader() -> None:
+    """Malformed stages fail before registration or database side effects."""
+    from ghsci.loaders.decorator import LoaderDefinitionError
 
-    @source_loader(
-        provider="GHS-POP",
-        integration_role="population_raster",
-        transformation_steps=["raw_fetch", "standardize_to_cog"],
-        standardized_contract="raster_v1",
-    )
-    class _GhsPop:
-        # No fetch_raw / standardize / to_curated methods declared.
-        pass
+    with pytest.raises(LoaderDefinitionError, match="fetch_raw"):
 
-    region_ft, region_src = _seed_feature_type_and_source(
-        backend, type_slug="region", slot_name="region", integration_role="region"
-    )
-    runner = _make_runner(backend, project_id, tmp_path)
-    with pytest.raises(LoaderRegistryError, match="must expose"):
-        runner.run(
-            [_GhsPop],
-            sources={"population_raster": region_src.id},
+        @source_loader(
+            provider="GHS-POP",
+            integration_role="population_raster",
+            transformation_steps=["raw_fetch", "standardize_to_cog"],
+            standardized_contract="raster_v1",
         )
-
-    # Mark used to satisfy lint
-    _ = region_ft
+        class _GhsPop:
+            pass

@@ -1647,6 +1647,11 @@ def _in_window_counts_and_days(
     no ``direction_id`` is in none, as gtfs-kit's split leaves it out); else ``{}``."""
     import pandas as pd
 
+    from ghsci.loaders.builtins._gtfs_calendar import _effective_seconds
+
+    # Feed-local, after preparation: no cache survives mutations or another feed.
+    prepared_times = _effective_seconds(feed.stop_times) if dates else None
+
     folded: dict[str, int] = {}
     served: dict[str, int] = {}
     served_by_direction: dict[tuple[str, int], int] = {}
@@ -1663,7 +1668,11 @@ def _in_window_counts_and_days(
         )
     for date in dates:
         in_window = _in_window_stop_times_on_date(
-            feed=feed, date=date, time_start=time_start, time_end=time_end
+            feed=feed,
+            date=date,
+            time_start=time_start,
+            time_end=time_end,
+            effective_seconds=prepared_times,
         )
         if in_window.empty:
             continue
@@ -1813,6 +1822,7 @@ def _in_window_stop_times_on_date(
     date: str,
     time_start: str,
     time_end: str,
+    effective_seconds: Any = None,
 ) -> Any:
     """Single-date in-window stop times (one row per trip and stop). See the caller."""
     try:
@@ -1834,6 +1844,7 @@ def _in_window_stop_times_on_date(
         set(trips_today["trip_id"].astype(str)),
         start_hhmmss=time_start,
         end_hhmmss=time_end,
+        effective_seconds=effective_seconds,
     )
 
 

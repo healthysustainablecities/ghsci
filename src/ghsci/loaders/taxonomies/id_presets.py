@@ -128,13 +128,10 @@ def _preset_tags_to_expression(tags: dict[str, str]) -> MatchExpression:
     return And(clauses=clauses)
 
 
-def load_preset_registry(release_dir: Path) -> PresetRegistry:
-    """Load a vendored release into a ``PresetRegistry``.
+def preset_files(release_dir: Path) -> list[Path]:
+    """The validated, ordered version file and definitions the registry reads.
 
-    ``release_dir`` is a directory containing ``presets_version.txt``
-    + a ``presets/`` subdirectory. The walk is non-recursive on the
-    expected ``presets/<category>/<id>.json`` layout — invalid
-    layouts raise ``FileNotFoundError`` / ``ValueError`` loud.
+    Source identity uses this same discovery rule; filenames define preset IDs.
     """
     if not release_dir.is_dir():
         raise FileNotFoundError(
@@ -149,36 +146,43 @@ def load_preset_registry(release_dir: Path) -> PresetRegistry:
         raise FileNotFoundError(
             f"PresetRegistry: missing {version_file!s} — vendoring is incomplete."
         )
-    version = version_file.read_text(encoding="utf-8").strip()
-
     presets_dir = release_dir / "presets"
     if not presets_dir.is_dir():
         raise FileNotFoundError(
             f"PresetRegistry: missing {presets_dir!s}/ subdirectory."
         )
 
+    return [
+        version_file,
+        *(
+            path
+            for category in sorted(p for p in presets_dir.iterdir() if p.is_dir())
+            for path in sorted(category.glob("*.json"))
+        ),
+    ]
+
+
+def load_preset_registry(release_dir: Path) -> PresetRegistry:
+    """Load the versioned ``presets/<category>/<id>.json`` release layout."""
+    files = preset_files(release_dir)
+    version = files[0].read_text(encoding="utf-8").strip()
     presets: dict[str, PresetEntry] = {}
-    for category_dir in sorted(p for p in presets_dir.iterdir() if p.is_dir()):
-        category = category_dir.name
-        for preset_file in sorted(category_dir.glob("*.json")):
-            preset_id = f"{category}/{preset_file.stem}"
-            try:
-                raw = json.loads(preset_file.read_text(encoding="utf-8"))
-            except json.JSONDecodeError as exc:
-                raise ValueError(
-                    f"PresetRegistry: invalid JSON in {preset_file!s}: {exc}"
-                ) from exc
-            tags = raw.get("tags", {})
-            if not isinstance(tags, dict) or not tags:
-                # Skip presets without a tag predicate (some upstream
-                # categories are pure UI groupings).
-                continue
-            entry = PresetEntry(
-                preset_id=preset_id,
-                name=raw.get("name", preset_id),
-                tags={str(k): str(v) for k, v in tags.items()},
-            )
-            presets[preset_id] = entry
+    for preset_file in files[1:]:
+        preset_id = f"{preset_file.parent.name}/{preset_file.stem}"
+        try:
+            raw = json.loads(preset_file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"PresetRegistry: invalid JSON in {preset_file!s}: {exc}"
+            ) from exc
+        tags = raw.get("tags", {})
+        if not isinstance(tags, dict) or not tags:
+            continue  # Upstream UI groupings are not tag predicates.
+        presets[preset_id] = PresetEntry(
+            preset_id=preset_id,
+            name=raw.get("name", preset_id),
+            tags={str(k): str(v) for k, v in tags.items()},
+        )
 
     return PresetRegistry(version=version, presets=presets)
 

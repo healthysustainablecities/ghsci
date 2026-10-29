@@ -1714,14 +1714,14 @@ def test_derive_rejects_a_batch_mixing_lattices(
     retires neither, and every population rollup double-counts."""
     import ghsci.loaders.builtins.raster_grid as raster_grid
 
-    real = raster_grid.emit_canonical_grid
+    real = raster_grid.emit_canonical_grid_columnar
 
     def corrupt(*args: Any, **kwargs: Any) -> Any:
-        cells, observations, relationships = real(*args, **kwargs)
-        cells[0].attributes_json["grid_id"] = "0" * 64
-        return cells, observations, relationships
+        batch = real(*args, **kwargs)
+        batch.features.attributes_json[0]["grid_id"] = "0" * 64
+        return batch
 
-    monkeypatch.setattr(raster_grid, "emit_canonical_grid", corrupt)
+    monkeypatch.setattr(raster_grid, "emit_canonical_grid_columnar", corrupt)
     with pytest.raises(ValueError, match="distinct grid_id value"):
         RasterGridLoader().derive(
             _ctx(tmp_path, _canonical_params()),

@@ -31,7 +31,8 @@ def test_source_loader_stamps_spec_on_class() -> None:
         produces_feature_types=["region"],
     )
     class _Loader:
-        pass
+        def derive(self, ctx: object, upstreams: object) -> object:
+            raise NotImplementedError
 
     spec = _Loader.__loader_spec__
     assert spec.provider == "derived"
@@ -53,7 +54,16 @@ def test_source_loader_external_requires_raw_fetch() -> None:
             standardized_contract="raster_v1",
         )
         class _Loader:
-            pass
+            def fetch_raw(self, ctx: object) -> object:
+                raise NotImplementedError
+
+            def standardize(self, ctx: object, raw: object) -> object:
+                raise NotImplementedError
+
+            def to_curated(
+                self, ctx: object, standardized: object, upstreams: object
+            ) -> object:
+                raise NotImplementedError
 
 
 @pytest.mark.decorator
@@ -69,7 +79,8 @@ def test_source_loader_derived_allows_no_upstreams() -> None:
         standardized_contract="vector_v1",
     )
     class _Loader:
-        pass
+        def derive(self, ctx: object, upstreams: object) -> object:
+            raise NotImplementedError
 
     assert _Loader.__loader_spec__.upstream_loaders == []
 
@@ -85,7 +96,16 @@ def test_source_loader_rejects_invalid_contract() -> None:
             standardized_contract="not_a_contract",  # type: ignore[arg-type]
         )
         class _Loader:
-            pass
+            def fetch_raw(self, ctx: object) -> object:
+                raise NotImplementedError
+
+            def standardize(self, ctx: object, raw: object) -> object:
+                raise NotImplementedError
+
+            def to_curated(
+                self, ctx: object, standardized: object, upstreams: object
+            ) -> object:
+                raise NotImplementedError
 
 
 @pytest.mark.decorator
@@ -103,7 +123,16 @@ def test_source_loader_expectation_set_must_subclass() -> None:
             expectation_set=_NotAnExpectationSet,  # type: ignore[arg-type]
         )
         class _Loader:
-            pass
+            def fetch_raw(self, ctx: object) -> object:
+                raise NotImplementedError
+
+            def standardize(self, ctx: object, raw: object) -> object:
+                raise NotImplementedError
+
+            def to_curated(
+                self, ctx: object, standardized: object, upstreams: object
+            ) -> object:
+                raise NotImplementedError
 
 
 @pytest.mark.decorator
@@ -119,7 +148,8 @@ def test_loader_registry_round_trip() -> None:
         standardized_contract="vector_v1",
     )
     class LoaderA:
-        pass
+        def derive(self, ctx: object, upstreams: object) -> object:
+            raise NotImplementedError
 
     reg = LoaderRegistry()
     reg.register(LoaderA)
@@ -143,7 +173,8 @@ def test_loader_registry_rejects_duplicate() -> None:
         standardized_contract="vector_v1",
     )
     class LoaderB1:
-        pass
+        def derive(self, ctx: object, upstreams: object) -> object:
+            raise NotImplementedError
 
     with pytest.raises(LoaderRegistryError, match="already registered"):
 
@@ -155,7 +186,8 @@ def test_loader_registry_rejects_duplicate() -> None:
             standardized_contract="vector_v1",
         )
         class LoaderB2:
-            pass
+            def derive(self, ctx: object, upstreams: object) -> object:
+                raise NotImplementedError
 
     # silence "unused class" lint
     _ = LoaderB1
@@ -170,7 +202,16 @@ def test_loader_registry_by_integration_role() -> None:
         standardized_contract="raster_v1",
     )
     class GhsPop:
-        pass
+        def fetch_raw(self, ctx: object) -> object:
+            raise NotImplementedError
+
+        def standardize(self, ctx: object, raw: object) -> object:
+            raise NotImplementedError
+
+        def to_curated(
+            self, ctx: object, standardized: object, upstreams: object
+        ) -> object:
+            raise NotImplementedError
 
     @source_loader(
         provider="user",
@@ -179,7 +220,16 @@ def test_loader_registry_by_integration_role() -> None:
         standardized_contract="raster_v1",
     )
     class UserRaster:
-        pass
+        def fetch_raw(self, ctx: object) -> object:
+            raise NotImplementedError
+
+        def standardize(self, ctx: object, raw: object) -> object:
+            raise NotImplementedError
+
+        def to_curated(
+            self, ctx: object, standardized: object, upstreams: object
+        ) -> object:
+            raise NotImplementedError
 
     reg = LoaderRegistry()
     reg.register(GhsPop)

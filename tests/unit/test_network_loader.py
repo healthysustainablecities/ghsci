@@ -962,8 +962,9 @@ def test_identical_projects_share_one_prepared_network_build(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("damage", ["missing", "size", "checksum"])
 def test_shared_network_cache_rebuilds_a_corrupt_generation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
 ) -> None:
     calls = 0
 
@@ -991,14 +992,37 @@ def test_shared_network_cache_rebuilds_a_corrupt_generation(
             {"region": region_upstream, "osm": osm_upstream},
         )
 
-    first = _derive("project-a").features[0].attributes_json
+    from ghsci.cache.artifacts import artifact_cache_for
+    from ghsci.loaders._artifact_cache import required_artifacts_available
+    from ghsci.spatial.network_io import network_tables_from_sentinel_attrs
+
+    first_batch = _derive("project-a")
+    first = first_batch.features[0].attributes_json
+    assert required_artifacts_available(first_batch.required_artifacts, catalog)
     nodes_path = Path(first["nodes_path"])
-    nodes_path.write_bytes(nodes_path.read_bytes() + b"corrupt")
-    second = _derive("project-b").features[0].attributes_json
+    if damage == "missing":
+        nodes_path.unlink()
+    elif damage == "size":
+        nodes_path.write_bytes(nodes_path.read_bytes() + b"corrupt")
+    else:
+        original = nodes_path.read_bytes()
+        nodes_path.write_bytes(b"FAIL" + original[4:])
+        # Same-size corruption is checked at the existing periodic hash deadline.
+        cache = artifact_cache_for(str(catalog.resolve()))
+        cache._repo.mark_artifact_verified(  # noqa: SLF001 - integrity deadline probe
+            first_batch.required_artifacts[0].catalog_key,
+            now=datetime(2000, 1, 1, tzinfo=UTC),
+        )
+    assert not required_artifacts_available(first_batch.required_artifacts, catalog)
+    second_batch = _derive("project-b")
+    second = second_batch.features[0].attributes_json
 
     assert calls == 2
     assert Path(second["nodes_path"]) != nodes_path
     assert Path(second["nodes_path"]).is_file()
+    assert required_artifacts_available(second_batch.required_artifacts, catalog)
+    tables = network_tables_from_sentinel_attrs(second)
+    assert len(tables.nodes) > 0 and len(tables.edges) > 0
 
 
 @pytest.mark.unit

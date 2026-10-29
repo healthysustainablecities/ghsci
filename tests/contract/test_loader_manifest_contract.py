@@ -17,7 +17,11 @@ from typing import Any
 
 import pytest
 
-from ghsci.storage.duckdb.loader_manifest import LoaderOutputManifest
+from ghsci.storage.interfaces.cache_catalog import CacheArtifactMember
+from ghsci.storage.interfaces.loader_manifest import (
+    LoaderOutputManifest,
+    RequiredArtifact,
+)
 from tests._support.backends import ingestion_run, open_backend, open_project
 
 
@@ -51,12 +55,27 @@ def test_absent_manifest_is_none_not_an_error(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_manifest_round_trips_exactly(project_backend: Any) -> None:
+def test_manifest_round_trips_exactly(project_backend: Any, tmp_path: Path) -> None:
     """The model is frozen pydantic, so one equality covers every field —
     container types included, which is where an engine difference would hide
     (JSONB hands back parsed values, DuckDB hands back text to parse)."""
     run_id = ingestion_run(project_backend)
-    written = _manifest(str(run_id))
+    written = _manifest(
+        str(run_id),
+        required_artifacts=[
+            RequiredArtifact(
+                root_path=tmp_path / "generation",
+                catalog_key="project:network:123",
+                members=(
+                    CacheArtifactMember(
+                        member_name="nodes.parquet",
+                        content_sha256="a" * 64,
+                        size_bytes=123,
+                    ),
+                ),
+            )
+        ],
+    )
 
     project_backend.loader_manifest.commit_manifest(written)
 

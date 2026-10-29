@@ -939,7 +939,14 @@ class NetworkLoader:
             },
             valid_from=ctx.started_at,
         )
-        return CuratedWriteBatch(features=[feature])
+        return CuratedWriteBatch(
+            features=[feature],
+            required_artifacts=[
+                ac.required_artifact(
+                    cached, ["nodes.parquet", "edges.parquet", "meta.json"]
+                )
+            ],
+        )
 
     @classmethod
     def _expectations(cls) -> NetworkExpectations:
