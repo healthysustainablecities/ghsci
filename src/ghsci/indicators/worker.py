@@ -199,6 +199,11 @@ class IndicatorWorker:
             ephemeral_results=self._ephemeral,
         )
 
+    @property
+    def persist_intermediates(self) -> bool:
+        """Phase-frozen research override, shared with post-publication retention."""
+        return self._persist_intermediates
+
     def run_indicator(
         self,
         slug: str,

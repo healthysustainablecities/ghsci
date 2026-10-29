@@ -858,7 +858,9 @@ class Orchestrator:
         # the full loader chain — an indicator-only run touches no loader
         # artifacts, so pruning on it would read the whole tree as stale.
         if not indicators_failed and not cancelled and indicator_result_sets:
-            self._prune_superseded_results()
+            self._prune_superseded_results(
+                persist_intermediates=worker.persist_intermediates
+            )
         if not cancelled and plan.loader_classes:
             self._prune_stale_project_artifacts(accessed_before=dispatch_started)
 
@@ -873,7 +875,7 @@ class Orchestrator:
             return "partial_success"
         return "succeeded"
 
-    def _prune_superseded_results(self) -> None:
+    def _prune_superseded_results(self, *, persist_intermediates: bool) -> None:
         """Drop result history no reader can reach, now that this run published.
 
         The publish a moment ago is the exact event that makes older sets dead
@@ -889,17 +891,12 @@ class Orchestrator:
         run kept on purpose stay: only superseded history goes. The explicit
         reclaim still purges them.
         """
-        from ghsci.indicators._ephemeral import (
-            ephemeral_slugs_to_grain,
-            persist_sample_grain_override,
-        )
+        from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
 
         try:
             report = self._project.indicator_result.prune_result_history(
                 ephemeral_slugs_to_grain=(
-                    {}
-                    if persist_sample_grain_override()
-                    else ephemeral_slugs_to_grain()
+                    {} if persist_intermediates else ephemeral_slugs_to_grain()
                 ),
                 dry_run=False,
             )
