@@ -145,6 +145,26 @@ def apply_feature_overlay(
     feature_type_slug: str | None = None,
 ) -> list[FeatureRow]:
     """Apply scenario deltas to a baseline list of feature rows."""
+    removed, added = feature_overlay_changes(
+        scenarios=scenarios,
+        scenario_id=scenario_id,
+        feature_type_slug=feature_type_slug,
+    )
+    return [r for r in baseline if r.id not in removed] + added
+
+
+def feature_overlay_changes(
+    *,
+    scenarios: ScenarioRepository,
+    scenario_id: ScenarioId,
+    feature_type_slug: str | None = None,
+) -> tuple[set[FeatureId], list[FeatureRow]]:
+    """Resolve the existing list-overlay rules without loading baseline rows.
+
+    SQL adapters can exclude removed IDs before spatial filtering/pagination.
+    Additions retain root-to-leaf append order; removals suppress both baseline
+    and added rows, exactly as the full-list overlay does.
+    """
     chain = _resolved_chain_root_to_leaf(scenarios, scenario_id)
 
     removed: set[FeatureId] = set()
@@ -159,9 +179,7 @@ def apply_feature_overlay(
                 if feature_type_slug is None or row.type_slug == feature_type_slug:
                     added.append(row)
 
-    out = [r for r in baseline if r.id not in removed]
-    out.extend(r for r in added if r.id not in removed)
-    return out
+    return removed, [r for r in added if r.id not in removed]
 
 
 def apply_feature_get_overlay(

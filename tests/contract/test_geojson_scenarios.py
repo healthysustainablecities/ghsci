@@ -243,3 +243,79 @@ def test_scenario_added_feature_receives_its_observation(project_backend: Any) -
     )
     assert len(rows) == 1 and rows[0].id == fid
     assert rows[0].properties["population_total"] == 42
+
+
+def test_scenario_does_not_materialize_postgres_baseline(
+    project_backend: Any, backend_kind: str, monkeypatch: Any
+) -> None:
+    if backend_kind != "postgres":
+        pytest.skip("PostgreSQL-native viewport pushdown")
+    b = project_backend
+    ft, src, run = _seed_types_only(b)
+    cells = b.feature.bulk_insert_features(
+        [
+            _feature_write_at(
+                ftype_id=ft, src_id=src, run_id=run, record_ref=str(x), x0=x
+            )
+            for x in (0.0, 10.0)
+        ]
+    )
+    sid = _scenario(b)
+    b.scenario.add_delta(
+        sid,
+        ScenarioDelta(
+            id=ScenarioDeltaId(uuid4()),
+            scenario_id=sid,
+            delta_kind="feature_remove",
+            target_feature_id=cells[0].id,
+            created_at=datetime.now(UTC),
+        ),
+    )
+
+    def forbidden(**kwargs: Any) -> Any:
+        pytest.fail("scenario viewport loaded the entire baseline")
+
+    monkeypatch.setattr(b.feature, "list_current_features", forbidden)
+    rows = b.feature.list_current_features_geojson(
+        feature_type_slug="grid_cell", scenario_id=sid, limit=1
+    )
+    assert [r.id for r in rows] == [cells[1].id]
+
+
+def test_scenario_retains_fractional_coordinate_precision(project_backend: Any) -> None:
+    b = project_backend
+    ft, src, run = _seed_types_only(b)
+    write = _feature_write_at(
+        ftype_id=ft, src_id=src, run_id=run, record_ref="fractional", x0=0
+    )
+    b.feature.bulk_insert_features(
+        [
+            write.model_copy(
+                update={
+                    "geometry_wkb_hex": shapely.to_wkb(
+                        shapely.box(0, 0, 1 / 70, 1 / 70), hex=True
+                    ),
+                }
+            )
+        ]
+    )
+    sid = _scenario(b)
+    from ghsci.storage._geojson import scenario_geojson
+
+    expected = scenario_geojson(
+        b.feature.list_current_features(
+            feature_type_slug="grid_cell",
+            scenario_id=sid,
+        ),
+        src_crs="EPSG:4326",
+        bbox=None,
+        limit=1,
+    )
+    assert (
+        b.feature.list_current_features_geojson(
+            feature_type_slug="grid_cell",
+            scenario_id=sid,
+            limit=1,
+        )
+        == expected
+    )

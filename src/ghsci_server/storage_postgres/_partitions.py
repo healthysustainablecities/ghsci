@@ -83,41 +83,11 @@ def _parent_schema(conn: Any) -> str:
 
 
 def create_project_partitions(conn: Any, project_id: ProjectId) -> None:
-    """Give one project its partition of every curated fact table.
+    """Authorized, idempotent DDL without granting runtime schema privileges.
 
-    Idempotent: a project created twice (a retried request, a re-seeded
-    example) must not fail here, and ``IF NOT EXISTS`` is cheaper than asking
-    the catalog first.
+    Migration 0023 owns partition names, grants and autovacuum settings.
     """
-    schema = _parent_schema(conn)
-    for table in PARTITIONED_TABLES:
-        partition = sql.Identifier(schema, partition_name(table, project_id))
-        conn.execute(
-            sql.SQL(
-                "CREATE TABLE IF NOT EXISTS {partition} "
-                "PARTITION OF {parent} FOR VALUES IN ({project})"
-            ).format(
-                partition=partition,
-                parent=sql.Identifier(schema, table),
-                project=sql.Literal(str(project_id)),
-            )
-        )
-        # Autovacuum thresholds belong on the PARTITION: reloptions are
-        # per-relation and a partition inherits none from its parent, so
-        # anything set on the parent in a migration would apply to nothing that
-        # holds rows. The defaults vacuum at 20% dead, which suits a table
-        # updated continuously; an apply rewrites a project's rows in bulk and
-        # the data is then read, so a fifth of the partition would sit dead —
-        # and stay dead — until the next large write. 2% / 5% keeps the
-        # visibility map and the planner's statistics current for the read
-        # traffic that follows an apply, which is nearly all of it.
-        conn.execute(
-            sql.SQL(
-                "ALTER TABLE {partition} SET ("
-                "autovacuum_vacuum_scale_factor = 0.02, "
-                "autovacuum_analyze_scale_factor = 0.05)"
-            ).format(partition=partition)
-        )
+    conn.execute("SELECT ensure_project_partitions(%s)", (project_id,))
 
 
 def analyze_project_partition(conn: Any, project_id: ProjectId, table: str) -> None:
