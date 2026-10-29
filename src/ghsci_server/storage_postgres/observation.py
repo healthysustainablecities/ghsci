@@ -13,7 +13,7 @@ features.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -66,7 +66,10 @@ _BASE_COLUMNS = (
 #: An absent satellite row and an empty object are the same value to every
 #: reader, which is what lets 0010 store only non-empty provenance.
 _LINEAGE_SELECT = "COALESCE(ol.lineage_json, '{}'::jsonb) AS lineage_json"
-_LINEAGE_JOIN = "LEFT JOIN observation_lineage ol ON ol.observation_id = o.id"
+_LINEAGE_JOIN = (
+    "LEFT JOIN observation_lineage ol "
+    "ON ol.project_id = o.project_id AND ol.observation_id = o.id"
+)
 
 _COLUMNS = (
     ", ".join(f"o.{c}" for c in _BASE_COLUMNS.split(", ")) + f", {_LINEAGE_SELECT}"
@@ -153,8 +156,9 @@ class PostgresObservationRepository:
             ids = [kept.get(i) or new_ids[i] for i in range(len(writes))]
             with dict_cursor(conn) as cur:
                 cur.execute(
-                    f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} WHERE o.id = ANY(%s)",  # noqa: S608 - constant columns
-                    (ids,),
+                    f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} "  # noqa: S608 - constant columns
+                    "WHERE o.project_id = %s AND o.id = ANY(%s)",
+                    (self._project_id, ids),
                 )
                 by_id = {str(d["id"]): d for d in cur.fetchall()}
         return [_row(by_id[i]) for i in ids]
@@ -253,12 +257,15 @@ class PostgresObservationRepository:
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
+        feature_ids: Collection[FeatureId] | None = None,
     ) -> list[ObservationRow]:
         if attribute_key is None and scenario_id is not None:
             raise ValueError(
                 "attribute_key=None is baseline-only: a scenario overlay is "
                 "defined per attribute"
             )
+        if feature_ids is not None and not feature_ids:
+            return []
         params: list[Any] = [self._project_id, feature_type_slug]
         sql = (
             f"SELECT {_O_COLUMNS} FROM observation o "  # noqa: S608 - constant columns
@@ -270,6 +277,9 @@ class PostgresObservationRepository:
         if attribute_key is not None:
             sql += " AND o.attribute_key = %s"
             params.append(attribute_key)
+        if feature_ids is not None:
+            sql += " AND o.feature_id = ANY(%s::uuid[])"
+            params.append(list(feature_ids))
         if scenario_id is None and cursor is not None:
             sql += (
                 " AND (o.created_at, o.id) > (SELECT created_at, id FROM observation "
@@ -291,6 +301,7 @@ class PostgresObservationRepository:
                 scenarios=self._scenarios,
                 scenario_id=scenario_id,
                 attribute_key=attribute_key,
+                feature_ids=feature_ids,
             )
             rows = paginate_overlaid_rows(rows, cursor=cursor, limit=limit)
         return rows

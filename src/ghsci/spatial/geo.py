@@ -52,11 +52,13 @@ def reproject_many(geometries: Any, *, src_crs: str, dst_crs: str) -> np.ndarray
     if src_crs == dst_crs or result.size == 0:
         return result
     result = result.copy()
-    coordinates = shapely.get_coordinates(result)
+    # Preserve Z as an ordinate, not a vertical-datum conversion. Supplying
+    # NaN Z for 2D members lets set_coordinates retain mixed 2D/3D arrays.
+    coordinates = shapely.get_coordinates(result, include_z=True)
     if coordinates.size == 0:
         return result
     x, y = _transformer(src_crs, dst_crs).transform(
         coordinates[:, 0], coordinates[:, 1]
     )
-    transformed = np.column_stack((x, y))
+    transformed = np.column_stack((x, y, coordinates[:, 2]))
     return shapely.set_coordinates(result, transformed)

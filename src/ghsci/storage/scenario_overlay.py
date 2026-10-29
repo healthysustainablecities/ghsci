@@ -22,6 +22,7 @@ would too).
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -209,6 +210,7 @@ def apply_observation_overlay(
     scenarios: ScenarioRepository,
     scenario_id: ScenarioId,
     attribute_key: str | None = None,
+    feature_ids: Collection[FeatureId] | None = None,
 ) -> list[ObservationRow]:
     """Apply scenario deltas to a baseline list of observation rows.
 
@@ -216,9 +218,12 @@ def apply_observation_overlay(
     query already filtered.
     """
     chain = _resolved_chain_root_to_leaf(scenarios, scenario_id)
+    selected = set(feature_ids) if feature_ids is not None else None
 
     baseline_by_key: dict[tuple[FeatureId, str], ObservationRow] = {
-        (r.feature_id, r.attribute_key): r for r in baseline
+        (r.feature_id, r.attribute_key): r
+        for r in baseline
+        if selected is None or r.feature_id in selected
     }
 
     # Apply each scenario in order; later scenarios supersede earlier.
@@ -227,6 +232,8 @@ def apply_observation_overlay(
             target_fid = delta.target_feature_id
             target_attr = delta.target_attribute_key
             if target_fid is None or target_attr is None:
+                continue
+            if selected is not None and target_fid not in selected:
                 continue
             if attribute_key is not None and target_attr != attribute_key:
                 continue
