@@ -17,9 +17,8 @@ Decorator-time validation (per ``09_INDICATOR_LIFECYCLE.md``'s
   declare an empty list — that's the "root" derived loader pattern
   (e.g. ``RegionLoader``), which derives from project configuration
   with no upstream loader.
-* ``produces_feature_types`` / ``produces_relationship_kinds`` /
-  ``produces_observation_keys`` declare what the loader writes;
-  used by the DAG runner for plan-time consistency checks.
+* Produced-type/key/kind declarations are authoring/catalog metadata, not
+  universal batch validators. Produced feature types also scope reuse proofs.
 * ``expectation_set`` must be a subclass of
   ``ghsci.loaders.types.ExpectationSet``.
 

@@ -50,8 +50,10 @@ compatibility collection is not a general relationship-reading API.
 and an optional cache-catalog key. Network declares nodes, edges and metadata
 through this shared contract. SQLite owns catalog retention touches and periodic
 full-hash checks. Uncatalogued callers hash members on every reuse. Missing or
-corrupt proof rebuilds; old manifests rebuild once. A fallback bypasses file-cache
-hits too, without advancing the already resolved source.
+corrupt proof rebuilds; old manifests rebuild once. Damaged declared outputs
+bypass file-cache hits too. Other fallbacks retain source-cache policy, including
+recovery from a pinned clip after raw-extract eviction, without advancing the
+already resolved source.
 Repair can publish a new immutable generation path and therefore version the
 network sentinel and invalidate its consumers; it must not reuse a retired row ID
 or mutate an old generation to conceal that legitimate bookkeeping change.

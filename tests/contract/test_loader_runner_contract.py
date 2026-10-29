@@ -204,7 +204,9 @@ def test_invalid_fingerprint_fails_before_ingestion(
 
 
 @pytest.mark.contract
-@pytest.mark.parametrize("policy", ["disabled", "missing", "checksum", "legacy"])
+@pytest.mark.parametrize(
+    "policy", ["disabled", "missing", "checksum", "legacy", "canonical"]
+)
 def test_reuse_executes_when_disabled_or_output_proof_fails(
     project_backend: tuple[Any, ProjectId],
     tmp_path: Path,
@@ -261,14 +263,20 @@ def test_reuse_executes_when_disabled_or_output_proof_fails(
         member.unlink()
     elif policy == "checksum":
         member.write_bytes(b"corrupt!")
-    else:
+    elif policy == "legacy":
         manifest = backend.loader_manifest.get_manifest(str(first.ingestion_run_id))
         backend.loader_manifest.commit_manifest(
             manifest.model_copy(update={"manifest_version": 1})
         )
+    else:
+        manifest = backend.loader_manifest.get_manifest(str(first.ingestion_run_id))
+        backend.loader_manifest.commit_manifest(
+            manifest.model_copy(update={"feature_digests": {"region": "stale"}})
+        )
     third = runner.run([loader], sources=sources)["region"]
     assert third.ingestion_run_id == first.ingestion_run_id
     assert len(calls) == 2
+    assert calls[-1] is (policy in {"missing", "checksum"})
     assert member.read_bytes() == b"complete"  # a downstream file reader succeeds
     assert len(backend.feature.list_current_features(feature_type_slug="region")) == 1
 

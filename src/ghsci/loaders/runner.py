@@ -368,10 +368,10 @@ class LoaderRunner:
             source_content_sha256=source_content_sha256,
             resolved_source=resolved_source,
         )
-        if reused:
-            # An identity hit that failed its output proof must repair artifacts
-            # too, not let a filesystem-only cache return the same broken files.
-            # The resolved source remains pinned: this is not an update request.
+        if reused and self._requires_artifact_repair(ingestion_run.id):
+            # Only damaged declared outputs require bypassing file-cache hits.
+            # Canonical drift or an evicted raw extract must not bypass a usable
+            # pinned clip: a rebuild is not a request to advance source data.
             ctx = ctx.model_copy(update={"force_refresh": True})
 
         _record_span("build_context")
@@ -897,13 +897,10 @@ class LoaderRunner:
         files — falls back to the full recompute path, which is always
         correct.
 
-        Known limitation (Codex M6 review #27, finding 2) when the fallback
-        recomputes: ``bulk_insert_features`` allocates a fresh ``feature_id``
-        for every retire-then-insert pair, so a re-apply that cannot
-        rehydrate retires the old current rows and produces replacements with
-        NEW feature_ids; scenarios that reference baseline features by id
-        stop matching. v1 callers should treat scenarios as bound to one
-        apply lineage; recreate the scenario after a re-apply.
+        Fallback uses ordinary change-aware persistence: identical rows keep
+        their IDs; changed rows receive new temporal versions. Scenario
+        references stay bound to their original rows, never silently rebound
+        to replacements.
         """
         ingestion_run, reused = self._ingestion.open_or_reuse(
             loader_cls=cls,
@@ -932,6 +929,30 @@ class LoaderRunner:
                     {**results, spec.integration_role: rehydrated},
                 )
         return ingestion_run, reused, None
+
+    def _requires_artifact_repair(self, ingestion_run_id: Any) -> bool:
+        """A failed rehydrate is not necessarily a failed file generation.
+
+        Recheck only declared output proof on the fallback path. Source assets
+        have their own pinned-source recovery policy; never force those merely
+        because a manifest is old, missing or disagrees with canonical rows.
+        """
+        from ghsci.loaders._artifact_cache import required_artifacts_available
+
+        if not self._cache_enabled:
+            return False
+        try:
+            manifest = self._backend.loader_manifest.get_manifest(str(ingestion_run_id))
+            artifacts = getattr(manifest, "required_artifacts", [])
+            return bool(artifacts) and not required_artifacts_available(
+                artifacts, self._cache_catalog_path
+            )
+        except Exception:  # noqa: BLE001 - manifest availability is best-effort
+            _log.warning(
+                "could not inspect output artifact proof; retaining source-cache policy",
+                exc_info=True,
+            )
+            return False
 
     def _rehydrate_reused_result(
         self, cls: type, *, spec: LoaderSpec, ingestion_run_id: Any
