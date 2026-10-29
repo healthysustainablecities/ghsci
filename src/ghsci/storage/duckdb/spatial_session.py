@@ -32,14 +32,24 @@ from __future__ import annotations
 import functools
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import MappingProxyType
 from typing import Any
 
 import duckdb
 
+from ghsci.settings import DeploymentConfig
+from ghsci.storage.duckdb._session import configure_scan_session
+from ghsci.storage.duckdb.transactions import serialization_lock
+
 
 @contextmanager
-def spatial_session() -> Iterator[Any]:
+def spatial_session(
+    *,
+    deployment: DeploymentConfig | None = None,
+    scratch_dir: Path | None = None,
+) -> Iterator[Any]:
     """In-memory DuckDB connection with the spatial extension loaded.
 
     Cheap to open (millisecond-class for a fresh in-memory DB +
@@ -54,17 +64,50 @@ def spatial_session() -> Iterator[Any]:
     concurrently with a spatial query on the project connection (e.g. an
     Explore ``/geojson`` read during an apply) would otherwise corrupt the
     shared native heap. See the ``transactions.py`` module docstring.
-    Closes the underlying connection on exit even on exception."""
+    Closes the underlying connection on exit even on exception.
+
+    Engine memory is capped at 4 GiB or a quarter of the worker RSS budget,
+    whichever is smaller; DuckDB's limit is not an RSS limit. Scratch has a
+    per-session quota and is removed after close. Pass ``scratch_dir`` to keep
+    it under a worker's monitored root. Normal opens LOAD cached spatial; a
+    missing binary retains standalone first-use installation. Production must
+    preinstall in its service account before accepting work.
+    """
     # Imported here to avoid import-order coupling with the wrapper module.
+    from ghsci.storage.duckdb.connection import _load_spatial
     from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 
-    raw = duckdb.connect(":memory:")
-    raw.execute("INSTALL spatial; LOAD spatial;")
-    con = ThreadSafeConnection(raw)
-    try:
-        yield con
-    finally:
-        con.close()
+    settings = deployment or DeploymentConfig()
+    budget = settings.executor.worker_memory_limit_bytes
+    memory_mib = min(4096, max(1, budget // (4 * 1024**2))) if budget else 4096
+    # Each session owns its spill directory, and removes it after the native
+    # connection has closed. Callers may place it in the worker's scratch root.
+    with TemporaryDirectory(prefix="ghsci-spatial-", dir=scratch_dir) as spill:
+        with serialization_lock():
+            raw = duckdb.connect(":memory:")
+            con = ThreadSafeConnection(raw)
+            try:
+                _load_spatial(con)
+                configure_scan_session(
+                    con,
+                    memory_limit_mib=memory_mib,
+                    threads=settings.executor.cpu_workers,
+                    spill_dir=spill,
+                    scratch_limit_bytes=settings.executor.worker_scratch_limit_bytes,
+                )
+                con.execute(
+                    "SET geometry_minimum_shredding_size = ?",
+                    [
+                        settings.storage.geometry_shredding_min_rows,
+                    ],
+                )
+            except BaseException:
+                con.close()
+                raise
+        try:
+            yield con
+        finally:
+            con.close()
 
 
 #: What a result records of the spatial extension. DuckDB 1.5's extension reports
@@ -113,12 +156,13 @@ def _load_spatial_probe() -> Any:
     version must not download an extension (``preinstall_spatial`` does that)."""
     from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 
-    con = ThreadSafeConnection(duckdb.connect(":memory:"))
-    try:
-        con.execute("LOAD spatial")
-    except BaseException:
-        con.close()
-        raise
+    with serialization_lock():
+        con = ThreadSafeConnection(duckdb.connect(":memory:"))
+        try:
+            con.execute("LOAD spatial")
+        except BaseException:
+            con.close()
+            raise
     return con
 
 

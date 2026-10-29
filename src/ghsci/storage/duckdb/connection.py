@@ -9,9 +9,9 @@ requirements (v1)": every freshly-opened DuckDB connection must:
   ``DeploymentConfig.executor`` so DuckDB's internal parallelism
   and per-query memory use match the deployment's executor budget.
 
-The functions here are the *only* place that touches
-``duckdb.connect``; backends + adapters consume the resulting
-connection.
+Canonical database connections are opened here; backends consume the resulting
+connection. Temporary analytical sessions live in ``spatial_session`` and the
+bounded OSM reader, using the same native serialization/resource policy.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from typing import Any, Literal
 import duckdb
 
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.duckdb.transactions import serialization_lock
 from ghsci.storage.errors import (
     DatabaseInvalidatedError,
     DbConnectionClosedError,
@@ -217,8 +218,8 @@ def _parse_lock_holder(message: str) -> dict[str, Any]:
 def preinstall_spatial() -> None:
     """Fetch the spatial extension once, before any database is held.
 
-    ``_load_spatial`` runs ``INSTALL spatial`` on every open. Locally cached that
-    costs nothing, but the FIRST install is an HTTP download bounded by DuckDB's
+    ``_load_spatial`` LOADs a cached binary, installing only when missing.
+    The FIRST install is an HTTP download bounded by DuckDB's
     ``http_timeout`` (30s by default) — and it happens *inside* the ownership
     lease, since the extension is loaded on the connection we just opened. Thirty
     seconds of holding a project database while waiting on a network fetch would
@@ -232,11 +233,12 @@ def preinstall_spatial() -> None:
     working cache makes a no-op.
     """
     try:
-        con = duckdb.connect(":memory:")
-        try:
-            con.execute("INSTALL spatial;")
-        finally:
-            con.close()
+        with serialization_lock():
+            con = duckdb.connect(":memory:")
+            try:
+                con.execute("INSTALL spatial;")
+            finally:
+                con.close()
     except Exception:  # noqa: BLE001 - a warm cache is an optimisation, not a gate
         _log.warning(
             "could not pre-install the DuckDB spatial extension; the first "
@@ -292,10 +294,19 @@ def _apply_pragmas(
     )
 
 
-def _load_spatial(con: duckdb.DuckDBPyConnection) -> None:
-    """Install + load the spatial extension on every fresh connection."""
-    con.execute("INSTALL spatial;")
-    con.execute("LOAD spatial;")
+def _load_spatial(con: Any) -> None:
+    """Load cached spatial; retain first-use installation for standalone users.
+
+    Production should preinstall before opening workers. Only a missing binary
+    triggers installation: ABI, configuration and other load errors propagate.
+    """
+    try:
+        con.execute("LOAD spatial;")
+    except duckdb.IOException as exc:
+        if "not found" not in str(exc).lower():
+            raise
+        con.execute("INSTALL spatial;")
+        con.execute("LOAD spatial;")
 
 
 def open_connection(

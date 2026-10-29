@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
+from ghsci.storage.duckdb._session import configure_scan_session
 from ghsci.storage.interfaces.osm_network import (
     OsmNetworkReadSpec,
     OsmNetworkReadStats,
@@ -41,7 +42,6 @@ be configured into, with headroom for peak over final on-disk size.
 _MEMORY_FLOOR_MIB = 768
 _MEMORY_CEILING_MIB = 4096
 _MIB_PER_THREAD = 128
-_MIN_MIB_PER_THREAD = 64
 
 
 def _host_memory_limit_mib() -> int:
@@ -74,19 +74,19 @@ def _configure_session(
 ) -> None:
     """Bound the working set, the fan-out, and where the overflow goes."""
 
-    connection.execute(f"SET memory_limit = '{memory_limit_mib} MiB'")
     # A thread whose share of the limit is too small cannot even allocate its
     # partition of a hash join, and DuckDB reports that as running out of
     # memory rather than as over-parallelism. Bound the fan-out by the budget.
-    connection.execute(
-        "SET threads = ?", [max(1, memory_limit_mib // _MIN_MIB_PER_THREAD)]
+    configure_scan_session(
+        connection,
+        memory_limit_mib=memory_limit_mib,
+        spill_dir=spill_dir,
     )
     # Every result this reader takes back to Python carries an explicit total
     # ORDER BY (``id``; ``source_order, position``), so nothing depends on scan
     # order — and preserving it is what makes the large intermediates
     # unspillable. Without this the metro-scale AOIs run out of memory.
     connection.execute("SET preserve_insertion_order = false")
-    connection.execute("SET temp_directory = ?", [spill_dir])
 
 
 class OsmPbfNetworkReadError(ValueError):
