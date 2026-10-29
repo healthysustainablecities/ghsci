@@ -109,10 +109,10 @@ def _shared_core_hash() -> str:
 def _module_source_hash(module_name: str) -> str:
     """The defining module and its transitive builtin dependencies.
 
-    Stop at the engine/package facade: those files already belong to the
-    shared hash, and traversing the registration imports would reach unrelated
-    families. Ordinary and function-local imports, relative imports and cycles
-    are handled by the existing import-closure walker.
+    Stop at the shared engine. An explicit import of a function from the builtin
+    package facade conservatively includes its registration imports; skipping
+    that facade would hide the function's defining module. Ordinary submodule
+    imports remain scoped by the existing import-closure walker.
     """
     spec = importlib.util.find_spec(module_name)
     if spec is None or spec.origin is None or not Path(spec.origin).is_file():
@@ -126,7 +126,7 @@ def _module_source_hash(module_name: str) -> str:
     return files_digest(
         import_closure(
             [Path(spec.origin)],
-            within=lambda p: p.is_relative_to(builtins) and p.name != "__init__.py",
+            within=lambda p: p.is_relative_to(builtins),
         )
     )
 

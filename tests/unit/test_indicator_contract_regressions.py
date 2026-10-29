@@ -173,6 +173,39 @@ def test_cross_family_dependency_changes_identity(monkeypatch):
         fingerprints._shared_core_hash.cache_clear()
 
 
+def test_builtin_facade_import_does_not_hide_the_defining_family(monkeypatch):
+    root = Path(fingerprints.__file__).parent / "builtins"
+    consumer = root / "access_scores.py"
+    producer = root / "population_per_sqkm.py"
+    read = Path.read_bytes
+    changed = False
+
+    def source(path):
+        data = read(path)
+        if path == consumer:
+            return (
+                data
+                + b"\nfrom ghsci.indicators.builtins import compute_population_per_sqkm\n"
+            )
+        if path == producer and changed:
+            return data + b"\n_probe = 1\n"
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", source)
+    spec = indicator_registry.get_spec("sp_access_convenience_score")
+    fingerprints._module_source_hash.cache_clear()
+    fingerprints._shared_core_hash.cache_clear()
+    try:
+        before = fingerprints.indicator_code_version(spec)
+        changed = True
+        fingerprints._module_source_hash.cache_clear()
+        fingerprints._shared_core_hash.cache_clear()
+        assert fingerprints.indicator_code_version(spec) != before
+    finally:
+        fingerprints._module_source_hash.cache_clear()
+        fingerprints._shared_core_hash.cache_clear()
+
+
 @pytest.mark.parametrize(
     "option", [{"filters": {"name": "selected"}}, {"cardinality": "one"}]
 )
