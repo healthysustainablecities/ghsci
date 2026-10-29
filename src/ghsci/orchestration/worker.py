@@ -29,6 +29,8 @@ from types import FrameType
 from typing import Any
 
 from ghsci.orchestration.lineage import build_lineage_emitter
+from ghsci.orchestration.worker_ipc import WorkerJob
+from ghsci.principal import acting_as
 from ghsci.storage.interfaces.backend import ProjectBackend
 
 # Exit code when the worker self-terminates after being orphaned (the API parent
@@ -247,17 +249,21 @@ def main() -> int:
     # pg_stat_activity tells an apply worker's load apart from the API's.
     os.environ.setdefault("GHSCI_PROCESS_ROLE", "worker")
 
+    job = WorkerJob.model_validate_json(sys.stdin.read())
+    with acting_as(job.principal_id):
+        return _run_job(job)
+
+
+def _run_job(job: WorkerJob) -> int:
+    """Execute one job under its explicit, restored-on-exit acting principal."""
     import traceback
 
     from ghsci.orchestration.worker_ipc import (
         Heartbeat,
         LogEvent,
         RunComplete,
-        WorkerJob,
         emit,
     )
-
-    job = WorkerJob.model_validate_json(sys.stdin.read())
 
     # The protocol channel is a dedicated inherited pipe whose fd number the
     # parent passes via env (default 3) — kept off stdout/stderr so the native

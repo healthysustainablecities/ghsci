@@ -118,7 +118,9 @@ async def run_sweep(app: Any, stop: asyncio.Event) -> None:
     status = state.status
     deployment = getattr(app.state, "deployment", None)
     plane = getattr(app.state, "control_plane", None)
-    backend = getattr(app.state, "backend", None)
+    backend = getattr(
+        app.state, "maintenance_backend", getattr(app.state, "backend", None)
+    )
     runtime = getattr(app.state, "auth_runtime", None)
     coordinator = getattr(app.state, "maintenance", None)
 

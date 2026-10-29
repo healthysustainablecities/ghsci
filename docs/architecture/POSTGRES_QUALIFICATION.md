@@ -187,11 +187,12 @@ backup encryption/off-host retention or the service RPO/RTO. Those gates remain.
    was restored from the surviving local analytical archive for viewport tests.
    This does not recover those external artifacts. Revalidate the untracked
    fixture/report utilities before adopting them.
-2. Complete worker/system-principal propagation, stale-writer fencing, lifecycle
-   maintenance and bootstrap/runtime credential separation. Do NOT enable app_dsn
-   across workers/deletion/reconciliation before those paths are covered. Project
-   creation support alone does not resolve them. Preserve private/shared-project
-   ownership semantics explicitly; do not silently reassign unowned data.
+2. Qualify activation of [explicit runtime roles](POSTGRES_RUNTIME_ROLES.md), which
+   adds worker identity propagation, lifecycle maintenance and offline schema
+   migration. Existing owner deployments are not switched automatically. Preserve
+   private/shared-project ownership semantics; do not silently reassign unowned
+   data. Cross-store stale-writer fencing and already-running-job revocation
+   remain separate gates, not effects of database role separation.
 3. Qualify the actual release workload, scientific parity, map boundary behavior,
    concurrency, RSS/temp/WAL costs and cancellation on the chosen engine stack.
    PostgreSQL 18 AIO is a candidate, not a promise of gains for warm point queries.

@@ -82,6 +82,18 @@ def get_backend(request: Request) -> GlobalBackend:
 BackendDep = Annotated[GlobalBackend, Depends(get_backend)]
 
 
+def get_maintenance_backend(request: Request) -> GlobalBackend:
+    """Only for already-authorized admin services and durable background work.
+
+    Not an authorization dependency: callers must retain their existing guards.
+    Bare test/embedded apps have a single backend.
+    """
+    backend: GlobalBackend = getattr(
+        request.app.state, "maintenance_backend", request.app.state.backend
+    )
+    return backend
+
+
 def get_db_gate(request: Request) -> DbExecutionGate:
     """The per-app DuckDB execution gate off ``app.state`` (ghsci.api.db_gate)."""
     return request.app.state.db_gate  # type: ignore[no-any-return]

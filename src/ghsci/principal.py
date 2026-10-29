@@ -32,11 +32,12 @@ id, and nothing about it looks wrong afterwards. ``contextvars`` propagate on
   belongs to the request that started it, wrong for anything outliving it: the
   task keeps a principal whose session may since have ended. Long-lived background
   work must bind its own with :func:`acting_as` rather than inherit.
-- **A separate OS process — inherits nothing, by definition.** Applies run in
-  their own process and their ``WorkerJob`` payload carries no user identity at
-  all, so a worker's canonical writes have no principal to read here. That is a
-  real gap, not an oversight of this module; v2 §11.G owns it and budgets it for a
-  later phase. Nothing here should be read as covering it.
+- **A separate OS process — explicit identity.** The trusted launcher resolves
+  the current project owner, carries it in ``WorkerJob.principal_id`` and binds
+  it for job execution. Dedicated download/indicator thread pools bind the same
+  principal in their initializers; no database unit-of-work context is copied
+  across threads. Server-wide maintenance uses a separate backend/login, never
+  a special user id or an RLS-bypass flag.
 """
 
 from __future__ import annotations
@@ -57,8 +58,9 @@ def current_principal() -> str | None:
 
     ``None`` is the normal, correct answer in the single-machine edition, which
     runs with authentication disabled and has exactly one user. A reader must
-    therefore treat ``None`` as "unscoped", never as "not yet resolved" — the two
-    are indistinguishable here and only one of them is real.
+    therefore treat ``None`` as "no authenticated caller", not as administrative
+    authority. A restricted PostgreSQL login fails closed in that case; the
+    compatibility owner edition intentionally has no row-level restriction.
     """
     return _CURRENT_PRINCIPAL.get()
 

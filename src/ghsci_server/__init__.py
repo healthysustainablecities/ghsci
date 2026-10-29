@@ -83,8 +83,24 @@ def open_postgres_backend(deployment: DeploymentConfig) -> GlobalBackend:
     return PostgresBackend(
         dsn=storage.dsn.get_secret_value(),
         schema=storage.schema_name,
-        min_size=storage.pool.min_size,
-        max_size=storage.pool.max_size,
+        migrate_on_start=storage.migrate_on_start,
+        runtime_role=(
+            "ghsci_app"
+            if storage.app_dsn is not None
+            else {
+                "owner": None,
+                "application": "ghsci_app",
+                "maintenance": "ghsci_maintenance",
+            }[storage.runtime_role]
+        ),
+        # Background/admin work has a deliberately small separate pool. It
+        # must not silently double the request pool's connection budget.
+        min_size=min(storage.pool.min_size, 1)
+        if storage.runtime_role == "maintenance"
+        else storage.pool.min_size,
+        max_size=min(storage.pool.max_size, 2)
+        if storage.runtime_role == "maintenance"
+        else storage.pool.max_size,
         # Edition plus process ROLE: an API process and an apply worker share
         # a pool configuration but are worth telling apart in
         # `pg_stat_activity`, which is the whole reason the field is set at

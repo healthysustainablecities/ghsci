@@ -30,6 +30,11 @@ migrations or enable new production roles/versions without qualification.
 
 ## Explicit limits
 
+Implementation follow-up: [ADR 0018](0018-explicit-postgres-runtime-roles.md)
+adds explicit maintenance dependencies, worker identity propagation and offline
+migration credentials. The limits below record this ADR's original scope;
+cross-store fencing and full operational recovery qualification remain open.
+
 This does NOT complete worker/system-principal authorization, privilege-separated
 bootstrap, privileged project deletion/reset, ownership/adoption policy changes or
 cross-store recovery/fencing. `storage.app_dsn` remains unsupported for deployments

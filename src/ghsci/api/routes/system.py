@@ -32,6 +32,7 @@ from ghsci.api.dependencies import (
     get_control_plane,
     get_db_gate,
     get_deployment,
+    get_maintenance_backend,
 )
 from ghsci.api.maintenance_service import StorageUsage
 from ghsci.api.project_db import assert_not_busy
@@ -295,7 +296,7 @@ async def clear_all_indicator_results(request: Request) -> Response:
     """Delete ALL indicator results across every project (features + config kept).
     Lets you recompute indicators system-wide without re-ingesting. ``204`` on
     success, ``409`` if any workflow is live."""
-    backend = request.app.state.backend
+    backend = get_maintenance_backend(request)
 
     def _clear() -> None:
         assert_not_busy(request)  # under the slot
@@ -334,7 +335,7 @@ async def reclaim_project_space(
     delete stale tile generations, and — unless ``dry_run`` — compact the
     database file. The dry run (the default) returns identical counts while
     touching nothing. ``409`` while any workflow is live."""
-    backend = request.app.state.backend
+    backend = get_maintenance_backend(request)
     plane = get_control_plane(request)
 
     def _reclaim(*, dry: bool) -> maintenance_service.ProjectReclaimReport:
@@ -400,7 +401,7 @@ async def factory_reset(body: FactoryResetRequest, request: Request) -> Response
     The exact confirmation phrase is validated by this API, not only by the SPA:
     direct HTTP clients face the same irreversible-action boundary."""
     del body  # validation is the control; the phrase must never enter logs
-    backend = request.app.state.backend
+    backend = get_maintenance_backend(request)
     deployment = get_deployment(request)
     gate = get_db_gate(request)
     coordinator = request.app.state.maintenance

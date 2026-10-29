@@ -205,8 +205,10 @@ class WorkerHandle:
         timeout_s: float | None = None,
         resource_budget: WorkerResourceBudget | None = None,
         scratch_root: Path | None = None,
+        principal_id: str | None = None,
     ) -> None:
         self.run_id = run_id
+        self._principal_id = principal_id
         # Wall-clock ceiling. Without one, a loader wedged on a socket with
         # no read deadline hangs its run forever and only an API restart
         # recovers it — the run stays 'running' and nothing surfaces why.
@@ -454,6 +456,12 @@ class WorkerHandle:
         return self.completed.wait(timeout=timeout)
 
     def _run(self) -> None:
+        from ghsci.principal import acting_as
+
+        with acting_as(self._principal_id):
+            self._read_until_eof()
+
+    def _read_until_eof(self) -> None:
         try:
             with os.fdopen(self._read_fd, "r") as stream:
                 for event in read_events(stream):
@@ -694,13 +702,63 @@ def spawn_worker(
 
     ``_argv`` overrides the worker command (tests use a fake worker process).
     """
+    # The worker gets runtime credentials only, even when the parent still
+    # uses compatibility bootstrap. Do this before allocating process resources.
+    from ghsci.principal import current_principal
+    from ghsci.settings.deployment import DeploymentConfig
+
+    deployment = DeploymentConfig.model_validate_json(job.deployment_json)
+    storage = deployment.storage
+    if storage.backend != "duckdb" and storage.runtime_role == "maintenance":
+        raise ValueError("Computation workers cannot use the maintenance role")
+    if storage.backend != "duckdb":
+        storage = storage.model_copy(
+            update={
+                "dsn": storage.app_dsn or storage.dsn,
+                "runtime_role": "application"
+                if storage.app_dsn is not None
+                else storage.runtime_role,
+                "app_dsn": None,
+                "maintenance_dsn": None,
+                "migrate_on_start": False,
+            }
+        )
+        deployment = deployment.model_copy(update={"storage": storage})
+    else:
+        # These fields are inert for embedded storage, but stale environment
+        # configuration must not smuggle server credentials into its workers.
+        deployment = deployment.model_copy(
+            update={
+                "storage": storage.model_copy(
+                    update={
+                        "dsn": None,
+                        "app_dsn": None,
+                        "maintenance_dsn": None,
+                        "runtime_role": "owner",
+                    }
+                )
+            }
+        )
+    job = job.model_copy(
+        update={
+            "principal_id": job.principal_id or current_principal(),
+            "deployment_json": deployment.model_dump_json(
+                context={"reveal_secrets": True}
+            ),
+        }
+    )
     read_fd, write_fd = os.pipe()
     # Liveness pipe: the API parent holds the WRITE end for this worker's lifetime;
     # the worker watches the READ end and exits the instant it sees EOF (the parent
     # died — kill -9, --reload restart, crash), so an orphan can never keep the
     # project-DB lock. See worker._watch_liveness_and_exit.
     life_r, life_w = os.pipe()
-    env = dict(os.environ)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.upper().startswith("GHSCI_STORAGE")
+        and key.upper() != "GHSCI_MIGRATION_DSN"
+    }
     env["GHSCI_WORKER_IPC_FD"] = str(write_fd)
     env["GHSCI_PARENT_LIVENESS_FD"] = str(life_r)
     # Dump a native (C) stack on a fatal signal (e.g. a DuckDB FATAL escalating
@@ -772,6 +830,7 @@ def spawn_worker(
         scratch_root=Path(job.scratch_dir),
         run_id=job.run_id,
         project_id=job.project_id,
+        principal_id=job.principal_id,
         proc=proc,
         read_fd=read_fd,
         backend=backend,

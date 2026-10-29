@@ -48,6 +48,60 @@ def test_open_global_backend_is_singleton(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_maintenance_dependency_is_distinct_and_reuses_the_factory(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from ghsci.storage.manager import _BACKEND_FACTORIES
+
+    opened = []
+
+    def factory(config):
+        handle = SimpleNamespace(deployment=config)
+        opened.append(handle)
+        return handle
+
+    monkeypatch.setitem(_BACKEND_FACTORIES, "role_probe", factory)
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "backend": "role_probe",
+                "dsn": "runtime-secret",
+                "maintenance_dsn": "maintenance-secret",
+                "runtime_role": "application",
+                "migrate_on_start": False,
+            }
+        }
+    )
+    manager = StorageManager(deployment=deployment)
+    application = manager.open_global_backend()
+    maintenance = manager.open_maintenance_backend()
+    assert application is not maintenance
+    assert manager.open_maintenance_backend() is maintenance
+    assert len(opened) == 2
+    assert application.deployment.storage.runtime_role == "application"
+    assert maintenance.deployment.storage.runtime_role == "maintenance"
+    assert maintenance.deployment.storage.dsn.get_secret_value() == "maintenance-secret"
+    assert maintenance.deployment.storage.app_dsn is None
+    assert not maintenance.deployment.storage.migrate_on_start
+
+
+@pytest.mark.unit
+def test_restricted_maintenance_has_no_implicit_owner_fallback() -> None:
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "backend": "postgres",
+                "dsn": "runtime-secret",
+                "runtime_role": "application",
+                "migrate_on_start": False,
+            }
+        }
+    )
+    with pytest.raises(ValueError, match="maintenance_dsn"):
+        StorageManager(deployment=deployment).open_maintenance_backend()
+
+
+@pytest.mark.unit
 def test_open_project_backend_returns_project_scoped_handle(tmp_path: Path) -> None:
     manager = _manager(tmp_path)
     global_backend = manager.open_global_backend()

@@ -187,6 +187,7 @@ def create_app(
     auth: AuthSettings | None = None,
     auth_store: AuthStore | None = None,
     mail: MailSettings | None = None,
+    maintenance_backend: GlobalBackend | None = None,
     _resources: ExitStack | None = None,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
@@ -222,6 +223,9 @@ def create_app(
         # calls below.
     )
     app.state.backend = backend
+    app.state.maintenance_backend = (
+        maintenance_backend if maintenance_backend is not None else backend
+    )
     app.state.event_bus = OrchestrationEventBus()
     # Shared/exclusive coordinator gating mutations against an in-flight factory reset
     # (the DB gate does not serialize filesystem writers or the gate-free FS phase),
@@ -297,8 +301,9 @@ def create_app(
     # reconcile is safe with concurrent replicas, and running it at
     # startup everywhere is correct rather than merely conventional.
     if reconcile_at_startup:
-        run_count = backend.run.reconcile_orphaned()
-        task_count = backend.task.reconcile_orphaned()
+        upkeep = app.state.maintenance_backend
+        run_count = upkeep.run.reconcile_orphaned()
+        task_count = upkeep.task.reconcile_orphaned()
         if run_count or task_count:
             logging.getLogger("ghsci.api").warning(
                 "startup reconciliation marked %d runs and %d tasks "
@@ -617,6 +622,11 @@ def _build_app(
     # so even the startup validation below emits correlated records.
     configure_logging(deployment)
     validate_deployment(deployment)
+    if (
+        deployment.storage.backend == "postgres"
+        and deployment.storage.runtime_role == "maintenance"
+    ):
+        raise ValueError("The API request backend cannot use the maintenance role")
     auth_settings = deployment.auth
 
     # The pasted links' key ring is read before anything opens: one that cannot
@@ -634,6 +644,11 @@ def _build_app(
     close_backend = getattr(backend, "close", None)
     if callable(close_backend):
         resources.callback(close_resource, "global backend", close_backend)
+    maintenance_backend = manager.open_maintenance_backend()
+    if maintenance_backend is not backend:
+        close_maintenance = getattr(maintenance_backend, "close", None)
+        if callable(close_maintenance):
+            resources.callback(close_resource, "maintenance backend", close_maintenance)
     auth_store = manager.open_auth_store() if auth_settings.mode != "disabled" else None
     resources.callback(close_resource, "authentication store", manager.close_auth_store)
     if auth_store is not None and auth_settings.mode == "enforced":
@@ -658,6 +673,7 @@ def _build_app(
     # deployments must set it False until v1.x adds leases).
     app = create_app(
         backend,
+        maintenance_backend=maintenance_backend,
         cors=cors_settings,
         reconcile_at_startup=deployment.executor.reconcile_orphaned_at_startup,
         max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
@@ -686,7 +702,7 @@ def _build_app(
         _resources=resources,
     )
     app.router.lifespan_context = build_lifespan(
-        deployment=deployment, backend=backend, auth_store=auth_store
+        deployment=deployment, backend=maintenance_backend, auth_store=auth_store
     )
     app.state.deployment = deployment
     app.state.map_tile_cache = open_map_tile_cache(deployment)
@@ -716,7 +732,7 @@ def _build_app(
         app,
         deployment=deployment,
         manager=manager,
-        backend=backend,
+        backend=maintenance_backend,
         auth_store=auth_store,
         link_ring=link_ring,
     )

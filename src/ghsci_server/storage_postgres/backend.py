@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 
-from psycopg import sql
+from psycopg.errors import NoDataFound
 
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage._incident_completion import IncidentCompletionMixin
@@ -40,11 +40,6 @@ from ghsci.storage.interfaces.run import RunRepository
 from ghsci.storage.interfaces.task import TaskRepository
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres._partitions import (
-    PARTITIONED_TABLES,
-    create_project_partitions,
-    drop_project_partitions,
-)
 from ghsci_server.storage_postgres.incident import PostgresIncidentRepository
 from ghsci_server.storage_postgres.project_backend import PostgresProjectBackend
 from ghsci_server.storage_postgres.project_config import (
@@ -96,10 +91,6 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
     "project_config_snapshot",
 )
 
-#: Kept by ``reset_project``: the project's identity and the history that
-#: explains why it was reset. Everything else is data and goes.
-_IDENTITY_TABLES = frozenset({"project_config_snapshot", "incidents"})
-
 
 class PostgresBackend(IncidentCompletionMixin):
     """Global handle over one Postgres deployment.
@@ -122,6 +113,8 @@ class PostgresBackend(IncidentCompletionMixin):
         tile_statement_timeout_s: float = 0.0,
         timeout_s: float = 30.0,
         app_dsn: str | None = None,
+        migrate_on_start: bool = True,
+        runtime_role: str | None = None,
         deployment: DeploymentConfig | None = None,
     ) -> None:
         self._connections = PostgresConnections(
@@ -135,6 +128,8 @@ class PostgresBackend(IncidentCompletionMixin):
             tile_statement_timeout_s=tile_statement_timeout_s,
             timeout_s=timeout_s,
             app_dsn=app_dsn,
+            migrate_on_start=migrate_on_start,
+            runtime_role=runtime_role,
         )
         # open() bootstraps on a direct connection BEFORE the pool exists, so
         # a migration failure leaks nothing and the first pooled connection is
@@ -262,21 +257,9 @@ class PostgresBackend(IncidentCompletionMixin):
         partitions are truncated in one statement; ``CASCADE`` reaches any
         referencing table not named here.
         """
-        from ghsci_server.storage_postgres._partitions import (
-            drop_all_project_partitions,
-        )
-
         self.close_all_project_backends()
         with self.unit_of_work(), self._connections.connection() as conn:
-            drop_all_project_partitions(conn)
-            conn.execute(
-                sql.SQL("TRUNCATE {} CASCADE").format(
-                    sql.SQL(", ").join(
-                        sql.Identifier(table)
-                        for table in (*_PROJECT_TABLES_CHILD_FIRST, "projects")
-                    )
-                )
-            )
+            conn.execute("SELECT purge_project_data()")
 
     def delete_indicator_results(self, project_id: ProjectId) -> int:
         """Every indicator result for one project; features and config kept."""
@@ -406,47 +389,21 @@ class PostgresBackend(IncidentCompletionMixin):
         because it does not carry one — it is reached by its run. Returns
         whether the authoritative row existed (meaningful under `if_present`).
         """
-        # `task.delete_for_project` and `project_config.delete_project*` check
-        # out their own connections; only the unit-of-work context variable
-        # makes those the SAME connection as `conn` below. Every caller wraps
-        # one — this makes the requirement explicit instead of conventional.
+        # The narrow database operation owns DDL and fixed-table deletes; the
+        # adapter's unit of work preserves rollback with surrounding work.
         assert self._connections.in_unit_of_work, (
             "_delete_project_rows must run inside unit_of_work()"
         )
         with self._connections.connection() as conn:
-            self.task.delete_for_project(project_id)
-            # The five partitioned tables go as a catalog operation (0011):
-            # `DROP TABLE` on this project's partitions, instead of visiting
-            # every row, checking every foreign key and maintaining fourteen
-            # indexes. That path was measured at 78.5 s for one project's
-            # features alone.
-            drop_project_partitions(conn, project_id)
-            for table in _PROJECT_TABLES_CHILD_FIRST:
-                if keep_identity and table in _IDENTITY_TABLES:
-                    continue
-                if table in PARTITIONED_TABLES:
-                    # Its rows left with the partition. The DELETE would be a
-                    # no-op against the DEFAULT partition, and issuing it would
-                    # only re-teach the planner a scan we just made unnecessary.
-                    continue
-                conn.execute(
-                    sql.SQL("DELETE FROM {} WHERE project_id = %s").format(
-                        sql.Identifier(table)
-                    ),
-                    (project_id,),
-                )
-            if keep_identity:
-                # A reset keeps the project, so it keeps its partitions: the
-                # next apply must have somewhere to write, and a row that
-                # reached the DEFAULT partition first would make them
-                # un-creatable.
-                create_project_partitions(conn, project_id)
-        if keep_identity:
-            return True
-        if if_present:
-            return self.project_config.delete_project_if_present(project_id)
-        self.project_config.delete_project(project_id)
-        return True
+            try:
+                row = conn.execute(
+                    "SELECT delete_project_data(%s, %s, %s)",
+                    (project_id, keep_identity, if_present),
+                ).fetchone()
+            except NoDataFound as exc:
+                raise UnknownProjectError(str(project_id)) from exc
+        assert row is not None
+        return bool(row[0])
 
     # -- lifecycle ----------------------------------------------------
 

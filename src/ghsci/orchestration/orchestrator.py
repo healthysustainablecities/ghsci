@@ -53,6 +53,7 @@ from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders._download import bind_download_progress
+from ghsci.principal import current_principal, set_request_principal
 
 if TYPE_CHECKING:
     pass
@@ -534,6 +535,8 @@ class Orchestrator:
             _cf.ThreadPoolExecutor(
                 max_workers=min(3, len(plan.download_task_ids)),
                 thread_name_prefix="download",
+                initializer=set_request_principal,
+                initargs=(current_principal(),),
             )
             if plan.download_task_ids
             else None
@@ -1260,7 +1263,10 @@ class Orchestrator:
             sorter.done(slug)
 
         with _cf.ThreadPoolExecutor(
-            max_workers=max_workers, thread_name_prefix="indicator"
+            max_workers=max_workers,
+            thread_name_prefix="indicator",
+            initializer=set_request_principal,
+            initargs=(current_principal(),),
         ) as pool:
             while sorter.is_active() or ready or in_flight:
                 if self._is_cancelled(run_id):

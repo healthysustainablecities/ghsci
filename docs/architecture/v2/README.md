@@ -244,10 +244,11 @@ feature; this section is entirely a cloud/Postgres concern.
   Every other tenant table scopes by `project_id IN (SELECT id FROM projects)` — policy subqueries run as
   the querying role, so the `projects` policy is the whole tenancy decision; `tasks` (no `project_id`)
   scopes through `runs`.
-- **System principals are unresolved (§11.G):** the deletion reconciler, orphan sweeps, and workers act
-  across tenants with no request principal; under `app_dsn` fail-closed RLS makes their reads/deletes
-  silently match zero rows. Until the system-principal design lands, `app_dsn` is unsupported for any
-  deployment that deletes projects, and workers stay on the privileged DSN.
+- **Background authority is explicit (ADR 0018):** trusted reconciliation/deletion uses a separate
+  maintenance backend/login; workers receive the actual project owner's principal and runtime-only
+  credentials. Restricted startup verifies migration history without DDL; schema migration runs
+  offline. See [the activation contract](../POSTGRES_RUNTIME_ROLES.md). Owner compatibility mode
+  remains available. Cross-store fencing and active-job revocation are still separate work.
 - **Core repositories stay tenancy-agnostic:** they never look up "the current user"; the overlay resolves the
   user and sets the GUC; the SQL is unchanged; RLS does the filtering. This is why the *same* core ports run in
   both editions and RLS is an overlay concern the core is oblivious to.
