@@ -19,7 +19,10 @@ from ghsci.api.auth_dependencies import (
     require_recent_admin,
 )
 from ghsci.api.auth_errors import no_store
-from ghsci.api.dependencies import require_shared_maintenance_lease
+from ghsci.api.dependencies import (
+    get_maintenance_backend,
+    require_shared_maintenance_lease,
+)
 from ghsci.api.errors import IdempotencyKeyConflictError, ProblemError
 from ghsci.api.idempotency import IdempotencyKeyHeader, require_idempotency_key
 from ghsci.api.openapi import problem_responses
@@ -119,7 +122,7 @@ def transfer_project(
     deployment = request.app.state.deployment
     control = request.app.state.control_plane
     service = OwnershipTransferService(
-        backend=request.app.state.backend,
+        backend=get_maintenance_backend(request),
         isolation=control.isolation,
         mirror=control.project_config,
         workflows=control.workflow,

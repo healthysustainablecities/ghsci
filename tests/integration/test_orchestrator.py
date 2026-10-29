@@ -1008,6 +1008,7 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
         IndicatorResultInput,
         IndicatorResultRow,
     )
+    from ghsci.principal import acting_as, current_principal
     from ghsci.storage.ids import IngestionRunId
     from ghsci.storage.interfaces.feature import FeatureWrite
 
@@ -1051,6 +1052,7 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
 
     started_a = threading.Event()
     started_b = threading.Event()
+    principal = str(_uuid4())
 
     def _producer_kernel(
         my_event: threading.Event, other_event: threading.Event, value: float
@@ -1058,6 +1060,7 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
         def _k(
             ctx: IndicatorContext, inputs: dict, params: Any
         ) -> _Iterator[IndicatorResultRow]:
+            assert current_principal() == principal
             my_event.set()
             # Concurrency proof: block until the sibling producer has ALSO
             # started. Sequential dispatch never starts the sibling → timeout.
@@ -1102,6 +1105,7 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
     def _composite(
         ctx: IndicatorContext, inputs: dict, params: Any
     ) -> _Iterator[IndicatorResultRow]:
+        assert current_principal() == principal
         total = sum(r.value_numeric for r in inputs["a"]) + sum(
             r.value_numeric for r in inputs["b"]
         )
@@ -1126,7 +1130,8 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
             params_by_role={},
             indicator_max_workers=2,
         )
-        final = orch.run()
+        with acting_as(principal):
+            final = orch.run()
     finally:
         for slug in (
             "orchpar_producer_a",

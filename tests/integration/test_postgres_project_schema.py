@@ -132,6 +132,12 @@ def database() -> Iterator[str]:
                 conn.execute("CREATE EXTENSION IF NOT EXISTS postgis")
             except psycopg.Error as exc:  # pragma: no cover - environment gate
                 pytest.skip(f"PostGIS is not available on this cluster: {exc}")
+            # This fixture executes raw DDL rather than the migration runner.
+            # Supply the runner-owned ledger so runtime privilege revocation
+            # is tested against the same object inventory as a real bootstrap.
+            conn.execute(
+                "CREATE TABLE _migration (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP, checksum text)"
+            )
             for migration in _ALL_MIGRATIONS:
                 conn.execute(_render(migration.read_text()))
         yield target

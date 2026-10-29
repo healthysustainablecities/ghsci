@@ -154,6 +154,35 @@ def test_the_launcher_delegates_to_the_shared_launch_run(
     assert calls[0]["build_job"]() == "job"
 
 
+def test_launch_binds_resolved_owner_not_request_actor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ghsci.launch.run_launcher as run_launcher
+    import ghsci.workflow.launchers as launchers
+    from ghsci.principal import acting_as, current_principal
+
+    owner, actor = str(uuid4()), str(uuid4())
+    observed = []
+    monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: "paths")
+    monkeypatch.setattr(launchers, "should_use_worker", lambda *a, **k: True)
+
+    def start(**kwargs: Any) -> Any:
+        observed.append(kwargs["build_job"]())
+        return None, "worker", None
+
+    monkeypatch.setattr(run_launcher, "launch_run", start)
+    launch = make_launcher(
+        context=LaunchContext(worker_supervisor=None),
+        backend=object(),
+        principal_for=lambda pid: owner,
+        thunks_for={DATA: lambda **kwargs: (current_principal, lambda: (None, None))},
+    )
+    with acting_as(actor):
+        launch(_request())
+        assert current_principal() == actor
+    assert observed == [owner]
+
+
 def test_the_worker_decision_comes_from_the_phase_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -45,6 +45,7 @@ from ghsci.api.dependencies import (
     exclusive_maintenance_endpoint,
     get_control_plane,
     get_deployment,
+    get_maintenance_backend,
 )
 from ghsci.api.downloads import file_response
 from ghsci.api.errors import ProblemError
@@ -344,7 +345,7 @@ def _owned_projects(request: Request, owner_id: str) -> list[OwnedProject]:
     project that never ran a workflow has no control-plane row, and omitting it
     here would tell an administrator an account is empty when it is not."""
 
-    backend = request.app.state.backend
+    backend = get_maintenance_backend(request)
     return [
         OwnedProject(id=str(record.id), codename=record.codename, name=record.name)
         for record in backend.project_config.list_projects_for_owner(owner_id)
@@ -401,10 +402,11 @@ def _scan_projects(request: Request) -> tuple[Counter[str], int]:
     a project that never ran a workflow has no control-plane row, and omitting
     it would tell an administrator an account is empty when it is not."""
 
-    backend = getattr(request.app.state, "backend", None)
-    if backend is None:
+    if getattr(request.app.state, "backend", None) is None:
         return Counter(), 0
-    return project_counts(list(backend.project_config.list_projects()))
+    return project_counts(
+        list(get_maintenance_backend(request).project_config.list_projects())
+    )
 
 
 @dataclass(frozen=True, slots=True)

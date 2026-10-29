@@ -149,6 +149,7 @@ def test_opening_a_backend_twice_does_not_reapply_the_migrations(backend: Any) -
         "0021_loader_artifact_proof.sql",
         "0022_partition_access.sql",
         "0023_scoped_partition_creation.sql",
+        "0024_runtime_maintenance.sql",
     ]
 
 

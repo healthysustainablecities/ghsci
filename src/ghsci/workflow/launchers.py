@@ -30,6 +30,7 @@ from ghsci.launch.run_launcher import (
     resolve_paths,
     should_use_worker,
 )
+from ghsci.principal import acting_as, current_principal
 from ghsci.storage.ids import ProjectId
 from ghsci.workflow.engine import LaunchRequest
 
@@ -56,6 +57,7 @@ def make_launcher(
     backend: Any,
     thunks_for: dict[str, ThunkFactory],
     progress_for: Callable[[Any, Any, bool], Any] | None = None,
+    principal_for: Callable[[ProjectId], str | None] | None = None,
 ) -> Callable[[LaunchRequest], None]:
     """Build the ``PhaseLauncherFn`` the engine calls.
 
@@ -66,6 +68,16 @@ def make_launcher(
     """
 
     def launch(request: LaunchRequest) -> None:
+        project_id = ProjectId(UUID(request.workflow.project_id))
+        owner = (
+            principal_for(project_id)
+            if principal_for is not None
+            else current_principal()
+        )
+        with acting_as(owner):
+            _launch(request)
+
+    def _launch(request: LaunchRequest) -> None:
         factory = thunks_for.get(request.phase.phase_key)
         if factory is None:
             raise PhaseLaunchError(
@@ -84,7 +96,9 @@ def make_launcher(
         # "api"/"workflow", which is not an owner id: `owner_id_or_none`
         # returns None for those and the legacy flat root is used.
         paths = resolve_paths(
-            context, project_id, owner_id_or_none(request.workflow.created_by)
+            context,
+            project_id,
+            current_principal() or owner_id_or_none(request.workflow.created_by),
         )
         use_worker = should_use_worker(
             context.deployment, run_kind=request.phase.phase_key
@@ -157,7 +171,8 @@ def _dispatch_in_background(supervisor: Any, orch: Any, request: LaunchRequest) 
 
     def run() -> None:
         try:
-            orch.dispatch()
+            with acting_as(principal):
+                orch.dispatch()
         except Exception:
             # The orchestrator finalizes its own run on the way out, so the
             # phase is already terminal and the workflow already advanced.
@@ -169,6 +184,7 @@ def _dispatch_in_background(supervisor: Any, orch: Any, request: LaunchRequest) 
                 request.workflow.id,
             )
 
+    principal = current_principal()
     supervisor.submit_in_process(
         request.phase.id,
         run,

@@ -230,9 +230,7 @@ def install_workflow(
         # Resolved per call rather than cached: the data-preparation subprocess
         # takes the project's exclusive writer lock, so a handle held across a
         # phase would be the wrong one by the time publication needs it.
-        return manager.open_global_backend().open_project_backend(
-            ProjectId(UUID(project_id))
-        )
+        return backend.open_project_backend(ProjectId(UUID(project_id)))
 
     publisher = PhasePublisher(
         workflows=control_plane.workflow,
@@ -370,6 +368,9 @@ def install_workflow(
             make_launcher(
                 context=LaunchContext.from_app_state(app.state),
                 backend=manager.open_global_backend(),
+                principal_for=lambda project_id: (
+                    backend.project_config.get_project(project_id).owner_id
+                ),
                 progress_for=lambda workflow, phase, use_worker: (
                     WorkflowProgressBackend(
                         workflows=control_plane.workflow,

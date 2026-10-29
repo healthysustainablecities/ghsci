@@ -55,6 +55,8 @@ class WorkerJob(BaseModel):
     run_id: RunId
     project_id: ProjectId
     config_snapshot_id: ConfigSnapshotId
+    principal_id: str | None = None
+    """Acting project owner, resolved by the trusted parent, not attribution."""
 
     # Which workflow phase this execution belongs to, when one owns it.
     #

@@ -219,18 +219,30 @@ class StorageSettings(BaseModel):
     untouched): it carries a password, and the secret type makes "never logged"
     a property of an accidental ``repr`` rather than a discipline."""
     app_dsn: TransportableSecret | None = None
-    """Runtime-pool connection string for the least-privilege role
-    (``ghsci_app``, migration 0006). ``None`` — the default, and the right
-    value for every single-tenant deployment — keeps the pool on ``dsn``.
+    """Compatibility bootstrap/runtime split: ``dsn`` bootstraps and this
+    restricted login serves requests. Requires ``maintenance_dsn`` on the API.
+    Workers receive only this runtime credential and their acting principal.
 
-    When set, the pool and the liveness connection use it while schema
-    bootstrap stays on the privileged ``dsn`` (migrator/runtime role
-    separation). Set it on the API process only: workers, the deletion
-    reconciler and orphan sweeps act across tenants with no request
-    principal, and under fail-closed RLS their reads silently match zero
-    rows — deletion stages would false-pass to ``done`` with rows retained.
-    Until the system-principal design lands (v2 README §11.G), ``app_dsn``
-    is unsupported for any deployment that deletes projects."""
+    Prefer ``dsn`` as the application login, ``runtime_role='application'``
+    and ``migrate_on_start=False`` so the runtime has no migration credential.
+    """
+    maintenance_dsn: TransportableSecret | None = None
+    """Separate trusted-maintenance login. Never sent to computation workers.
+
+    Used by server-owned recovery and explicitly authorized administrative
+    operations, not request reads. The PostgreSQL role has deployment-wide DML
+    but no ownership, BYPASSRLS or arbitrary DDL.
+    """
+    runtime_role: Literal["owner", "application", "maintenance"] = "owner"
+    """Explicit PostgreSQL login contract. ``owner`` preserves compatibility;
+    restricted APIs use ``application``. Maintenance handles are composed by
+    the server, not selected for request reads. A mismatched login fails startup.
+    """
+    migrate_on_start: bool = True
+    """Compatibility mode for local/owner deployments. Restricted deployments
+    set False and apply migrations offline with a separately supplied credential.
+    In that mode startup verifies the complete migration ledger without DDL.
+    """
     schema_name: str = "ghsci"
     """Namespace a server-backed adapter owns, for adapters that have one.
 
@@ -329,6 +341,18 @@ class StorageSettings(BaseModel):
             self.project_db_dir = self.data_dir / "projects"
         if "auth_db_path" not in self.model_fields_set:
             self.auth_db_path = self.data_dir / "auth.sqlite"
+        return self
+
+    @model_validator(mode="after")
+    def _restricted_roles_do_not_migrate(self) -> "StorageSettings":
+        if (
+            self.backend == "postgres"
+            and self.runtime_role != "owner"
+            and self.migrate_on_start
+        ):
+            raise ValueError(
+                "Restricted PostgreSQL roles require migrate_on_start=False; run migrations offline"
+            )
         return self
 
 

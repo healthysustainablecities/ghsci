@@ -151,7 +151,9 @@ def test_spawn_worker_wires_liveness_pipe_and_own_session(
     captured: dict[str, Any] = {}
 
     class _StdIn:
-        def write(self, _b: bytes) -> None: ...
+        def write(self, _b: bytes) -> None:
+            captured["payload"] = WorkerJob.model_validate_json(_b)
+
         def close(self) -> None: ...
 
     class _PopenStub:
@@ -167,18 +169,47 @@ def test_spawn_worker_wires_liveness_pipe_and_own_session(
     monkeypatch.setattr(worker_runner.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(WorkerHandle, "start", lambda self: None)  # no reader thread
 
+    from ghsci.principal import acting_as
+    from ghsci.settings.deployment import DeploymentConfig
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "backend": "postgres",
+                "dsn": "postgresql://owner-secret",
+                "app_dsn": "postgresql://runtime-secret",
+                "maintenance_dsn": "postgresql://maintenance-secret",
+            }
+        }
+    )
+    for key in ("DSN", "APP_DSN", "MAINTENANCE_DSN"):
+        monkeypatch.setenv("GHSCI_STORAGE__" + key, "must-not-be-inherited")
+    monkeypatch.setenv("GHSCI_MIGRATION_DSN", "must-not-be-inherited")
     job = WorkerJob(
         run_id=RunId(uuid4()),
         project_id=ProjectId(uuid4()),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         config_json="{}",
-        deployment_json="{}",
+        deployment_json=deployment.model_dump_json(context={"reveal_secrets": True}),
         scratch_dir=str(tmp_path / "scratch"),
         code_version="test",
     )
-    handle = spawn_worker(job, backend=None, bus=None)
+    principal = str(uuid4())
+    with acting_as(principal):
+        handle = spawn_worker(job, backend=None, bus=None)
     try:
         kw = captured["kwargs"]
+        payload = captured["payload"]
+        assert payload.principal_id == principal
+        assert handle._principal_id == principal
+        assert "owner-secret" not in payload.deployment_json
+        assert "maintenance-secret" not in payload.deployment_json
+        runtime = DeploymentConfig.model_validate_json(payload.deployment_json).storage
+        assert runtime.dsn.get_secret_value() == "postgresql://runtime-secret"
+        assert runtime.runtime_role == "application"
+        assert not runtime.migrate_on_start
+        assert runtime.maintenance_dsn is None and runtime.app_dsn is None
+        assert "must-not-be-inherited" not in kw["env"].values()
         assert kw["start_new_session"] is True
         assert "GHSCI_PARENT_LIVENESS_FD" in kw["env"]
         assert "GHSCI_WORKER_IPC_FD" in kw["env"]

@@ -89,8 +89,16 @@ class StorageManager:
     ) -> None:
         self._deployment: DeploymentConfig = deployment or DeploymentConfig()
         self._settings: StorageSettings = self._deployment.storage
+        if (
+            self._settings.backend != "duckdb"
+            and self._settings.maintenance_dsn is not None
+            and self._settings.maintenance_dsn
+            == (self._settings.app_dsn or self._settings.dsn)
+        ):
+            raise ValueError("Application and maintenance credentials must be distinct")
         self._backend_kind: str = backend_kind or self._settings.backend
         self._global_backend: GlobalBackend | None = None
+        self._maintenance_backend: GlobalBackend | None = None
         self._control_plane: SqliteControlPlane | None = None
         self._auth_store: AuthStore | None = None
 
@@ -123,6 +131,38 @@ class StorageManager:
             self._global_backend = factory(self._deployment)
         assert self._global_backend is not None  # assigned just above when None
         return self._global_backend
+
+    def open_maintenance_backend(self) -> GlobalBackend:
+        """Explicit dependency for trusted background/admin services.
+
+        Embedded and compatibility owner deployments reuse their sole handle.
+        No implicit fallback from a configured restricted pool to owner access.
+        """
+        if self._backend_kind == "duckdb":
+            return self.open_global_backend()
+        if self._settings.maintenance_dsn is None:
+            if (
+                self._settings.app_dsn is not None
+                or self._settings.runtime_role != "owner"
+            ):
+                raise ValueError(
+                    "Restricted server deployments require storage.maintenance_dsn"
+                )
+            return self.open_global_backend()
+        if self._maintenance_backend is None:
+            storage = self._settings.model_copy(
+                update={
+                    "dsn": self._settings.maintenance_dsn,
+                    "app_dsn": None,
+                    "runtime_role": "maintenance",
+                    "migrate_on_start": False,
+                }
+            )
+            deployment = self._deployment.model_copy(update={"storage": storage})
+            self._maintenance_backend = _BACKEND_FACTORIES[self._backend_kind](
+                deployment
+            )
+        return self._maintenance_backend
 
     def open_control_plane(self) -> SqliteControlPlane:
         """Return the SQLite control-plane handle (process-singleton).

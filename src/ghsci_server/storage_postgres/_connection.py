@@ -63,6 +63,7 @@ _MIGRATIONS = (
     "0021_loader_artifact_proof.sql",
     "0022_partition_access.sql",
     "0023_scoped_partition_creation.sql",
+    "0024_runtime_maintenance.sql",
 )
 
 
@@ -231,11 +232,19 @@ class PostgresConnections:
         tile_statement_timeout_s: float = 0.0,
         timeout_s: float = 30.0,
         app_dsn: str | None = None,
+        migrate_on_start: bool = True,
+        runtime_role: str | None = None,
     ) -> None:
         # The privileged DSN bootstraps (DDL needs ownership); the pool and
         # the liveness connection use the runtime DSN when one is set —
         # migrator/runtime role separation (migration 0006's ghsci_app).
         self._dsn = dsn
+        self._migrate_on_start = migrate_on_start
+        self._runtime_role = runtime_role or (
+            "ghsci_app" if app_dsn is not None else None
+        )
+        if self._runtime_role not in (None, "ghsci_app", "ghsci_maintenance"):
+            raise ValueError("Unknown PostgreSQL runtime role")
         # A transaction belongs to this pool AND this execution context. A
         # module-global ContextVar would lend another backend our connection.
         self._active: ContextVar[psycopg.Connection[Any] | None] = ContextVar(
@@ -293,15 +302,25 @@ class PostgresConnections:
         # (the loaders must know them). Only then does the pool open, so the
         # very first pooled connection is fully configured — there is no
         # "reconfigure the early ones" step to get wrong.
-        with psycopg.connect(self._dsn) as setup:
+        setup_dsn = self._dsn if self._migrate_on_start else self._app_dsn
+        with psycopg.connect(setup_dsn) as setup:
             found = setup.execute(
                 "SELECT extnamespace::regnamespace::text FROM pg_extension "
                 "WHERE extname = 'postgis'"
             ).fetchone()
             if found is not None:
                 self._extension_schema = str(found[0])
-            self._bootstrap(setup)
+            if self._migrate_on_start:
+                self._bootstrap(setup)
+            else:
+                setup.commit()
+                self._verify_migrations(setup)
             self._load_enum_oids(setup)
+            if setup_dsn == self._app_dsn:
+                self._check_runtime_role(setup)
+        if setup_dsn != self._app_dsn:
+            with psycopg.connect(self._app_dsn) as runtime:
+                self._check_runtime_role(runtime)
         self._pool.open(wait=True, timeout=self._timeout_s)
         # The process's liveness token: a random 64-bit key locked as a SESSION
         # advisory lock on a connection of its own, held for the process's
@@ -436,6 +455,88 @@ class PostgresConnections:
         self._enum_oids = tuple(int(r[0]) for r in rows)
 
     # -- schema bootstrap --------------------------------------------
+
+    def _check_runtime_role(self, conn: psycopg.Connection[Any]) -> None:
+        """Refuse privileged substitutes and accidental maintenance API logins."""
+        if self._runtime_role is None:
+            return
+        row = conn.execute(
+            "SELECT rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole "
+            "OR has_database_privilege(current_database(),'CREATE') "
+            "OR EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() "
+            "AND pg_has_role(current_user,datdba,'MEMBER')) OR EXISTS ("
+            "SELECT 1 FROM pg_roles elevated WHERE pg_has_role(current_user,elevated.oid,'MEMBER') "
+            "AND (elevated.rolsuper OR elevated.rolbypassrls OR elevated.rolcreatedb OR elevated.rolcreaterole "
+            "OR elevated.rolname IN ('pg_read_server_files','pg_write_server_files','pg_execute_server_program',"
+            "'pg_read_all_data','pg_write_all_data','pg_signal_backend','pg_checkpoint','pg_maintain',"
+            "'pg_monitor','pg_read_all_stats','pg_read_all_settings','pg_stat_scan_tables','pg_create_subscription'))), "
+            "pg_has_role(current_user, %s, 'MEMBER'), "
+            "pg_has_role(current_user, 'ghsci_maintenance', 'MEMBER'), "
+            "EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+            "WHERE n.nspname=ANY(%s) AND c.relkind IN ('r','p') "
+            "AND (pg_has_role(current_user,c.relowner,'MEMBER') "
+            "OR (c.relispartition AND has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE')) "
+            "OR (c.relname='_migration' AND has_table_privilege(c.oid,'INSERT,UPDATE,DELETE')))), "
+            "EXISTS(SELECT 1 FROM pg_namespace WHERE nspname=ANY(%s) "
+            "AND has_schema_privilege(oid,'CREATE')) "
+            "FROM pg_roles WHERE rolname=current_user",
+            (
+                self._runtime_role,
+                list(self._names.values()),
+                list(self._names.values()),
+            ),
+        ).fetchone()
+        if row is None:
+            raise MigrationError("PostgreSQL runtime login is unavailable")
+        privileged, member, maintenance_member, protected_access, schema_create = row
+        if (
+            privileged
+            or not member
+            or protected_access
+            or schema_create
+            or (self._runtime_role == "ghsci_app" and maintenance_member)
+        ):
+            raise MigrationError(
+                "PostgreSQL runtime login does not satisfy its restricted role"
+            )
+
+    def _verify_migrations(self, conn: psycopg.Connection[Any]) -> None:
+        """Runtime startup is read-only, including on an empty/old deployment."""
+        with conn.transaction():
+            conn.execute("SET TRANSACTION READ ONLY")
+            try:
+                recorded = dict(
+                    conn.execute(
+                        sql.SQL("SELECT name, checksum FROM {}._migration").format(
+                            sql.Identifier(self._names["global"])
+                        )
+                    ).fetchall()
+                )
+            except psycopg.errors.UndefinedTable as exc:
+                raise MigrationError(
+                    "Database is not initialized; run the offline PostgreSQL migrator"
+                ) from exc
+            with resources.as_file(
+                resources.files("ghsci_server.storage_postgres.migrations")
+            ) as directory:
+                migrations = discover_migrations(Path(directory))
+            if [m.id for m in migrations] != list(_MIGRATIONS) or set(recorded) != set(
+                _MIGRATIONS
+            ):
+                raise MigrationError(
+                    "Database migration set differs from this release; run the offline migrator"
+                )
+            for migration in migrations:
+                if recorded[migration.id] is None:
+                    raise MigrationError(
+                        "Migration ledger has unverified entries; run the offline migrator"
+                    )
+                if recorded[migration.id] != migration.checksum:
+                    raise MigrationChecksumMismatch(
+                        migration_id=migration.id,
+                        applied_checksum=recorded[migration.id],
+                        file_checksum=migration.checksum,
+                    )
 
     def _bootstrap(self, conn: psycopg.Connection[Any]) -> None:
         """Create the schemas and apply the migrations, once — with the same
@@ -652,9 +753,9 @@ class PostgresConnections:
         principal bound for the session.
 
         `SET LOCAL` needs a transaction, and psycopg opens one lazily on first
-        execute, so the binding happens inside an explicit transaction block. It
-        is a no-op today — nothing reads `ghsci.principal` in SQL yet — and it is
-        wired because row-level security reads it from exactly this seam.
+        execute, so the RLS principal is bound inside an explicit transaction
+        block and cannot survive pool return. An absent principal grants no
+        project access to a restricted login; maintenance uses its own role.
         """
         active = self._active.get()
         if active is not None:

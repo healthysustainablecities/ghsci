@@ -13,8 +13,9 @@ The DEFAULT partition is a correctness net, not a destination. Rows for a
 project with no partition land there and work perfectly — but once they do, that
 project can never be given a partition, because PostgreSQL must prove no default
 row belongs in the new one and refuses when some does. So partitions are created
-with the project, before any curated row can exist, and this module is the only
-place that knows their names.
+with the project, before any curated row can exist. Versioned database functions
+own lifecycle DDL; these client helpers share the partition naming and statistics
+contract used by repositories and qualification tests.
 """
 
 from __future__ import annotations
@@ -124,83 +125,3 @@ def analyze_project_partition(conn: Any, project_id: ProjectId, table: str) -> N
     if exists is None or exists[0] is None:
         return
     conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(schema, name)))
-
-
-def drop_all_project_partitions(conn: Any) -> None:
-    """Every project partition of every curated fact table, read from the catalog.
-
-    For the factory reset, which must reach partitions whose ``projects`` row is
-    already gone — the shape a deployment is left in when a reset purges
-    PostgreSQL and then fails on the control plane. Child-first across the
-    tables for the reason ``drop_project_partitions`` gives; the DEFAULT
-    partitions stay, and the TRUNCATE that follows empties them.
-    """
-    schema = _parent_schema(conn)
-    for table in PARTITIONED_TABLES:
-        partitions = [
-            row[0]
-            for row in conn.execute(
-                "SELECT c.relname FROM pg_inherits i "
-                "JOIN pg_class c ON c.oid = i.inhrelid "
-                "WHERE i.inhparent = %s::regclass "
-                "AND pg_get_expr(c.relpartbound, c.oid) <> 'DEFAULT' "
-                "ORDER BY c.relname",
-                (f"{schema}.{table}",),
-            ).fetchall()
-        ]
-        for partition in partitions:
-            conn.execute(
-                sql.SQL("ALTER TABLE {} DETACH PARTITION {}").format(
-                    sql.Identifier(schema, table), sql.Identifier(schema, partition)
-                )
-            )
-            conn.execute(
-                sql.SQL("DROP TABLE {}").format(sql.Identifier(schema, partition))
-            )
-
-
-def drop_project_partitions(conn: Any, project_id: ProjectId) -> None:
-    """Remove one project's curated data as a catalog operation.
-
-    ``IF EXISTS`` because a project whose rows predate 0011's partition set — or
-    which never had one — is deleted by the ordinary row deletes that follow
-    this call. Dropping nothing is then the correct outcome, not an error.
-    """
-    # Qualified for the same reason the create path is: an unqualified name
-    # here resolves along ``search_path``, which reaches the curated schema
-    # only after the global one — so the drop must name the schema its
-    # partitions were actually created in.
-    schema = _parent_schema(conn)
-    for table in PARTITIONED_TABLES:
-        partition = partition_name(table, project_id)
-        # DETACH first, then DROP. A partition of a REFERENCED table cannot be
-        # dropped while a foreign key on another partitioned table depends on
-        # it — `observation_lineage -> observation` is exactly that — and
-        # `DROP ... CASCADE` would take the constraint itself, disabling the
-        # check for every other project. Detaching removes the dependency for
-        # this partition alone; the rows that referenced it left with the
-        # child partition dropped one step earlier, and no other project can
-        # reference it because the key is composite on `project_id`.
-        #
-        # Plain DETACH, not CONCURRENTLY: this runs inside the deletion's unit
-        # of work, and CONCURRENTLY cannot run in a transaction block.
-        conn.execute(
-            sql.SQL(
-                "DO $$ BEGIN "
-                "IF to_regclass({name}) IS NOT NULL THEN "
-                "EXECUTE format('ALTER TABLE %I.%I DETACH PARTITION %I.%I', "
-                "{schema_literal}, {parent_literal}, "
-                "{schema_literal}, {partition_literal}); "
-                "END IF; END $$"
-            ).format(
-                name=sql.Literal(f"{schema}.{partition}"),
-                schema_literal=sql.Literal(schema),
-                parent_literal=sql.Literal(table),
-                partition_literal=sql.Literal(partition),
-            )
-        )
-        conn.execute(
-            sql.SQL("DROP TABLE IF EXISTS {partition}").format(
-                partition=sql.Identifier(schema, partition)
-            )
-        )
