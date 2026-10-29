@@ -19,7 +19,8 @@ programme. Open gates must be resolved before claiming that broader outcome.
   function. Runtime callers are authorized by the existing principal/project rule;
   owner calls preserve managed single-tenant operation. It uses explicit schemas,
   a fixed table inventory, a project row lock and non-public EXECUTE. Newly created
-  partitions are not granted direct runtime DML. No API schema CREATE is granted.
+  partitions are not granted direct runtime DML. Creation keeps the lifecycle's
+  child-first lock order. No API schema CREATE is granted.
 - CI provisions an actual restricted login on its private Unix-socket cluster.
   `GHSCI_REQUIRE_POSTGRES_APP_DSN=1` makes absent/nonfunctional/administrative
   substitute logins fail instead of silently skipping the dual-DSN tests.
@@ -58,7 +59,9 @@ the local development cluster or change its role based only on this command.
 Native local PostgreSQL 17.10/PostGIS 3.5.6, same medium synthetic fixture and
 current code for both paths. Fixture: 4,900 cells, 29,400 sample points. Each query
 returns one cell with its population observation. Ten warm rounds per case, three
-fresh-process trials. Fixture setup is not timed. No remote-I/O or whole-city claim.
+fresh-process trials. The scenario has no deltas; addition/removal semantics are
+covered separately by contract tests, not by this speedup claim. Fixture setup
+is not timed. No remote-I/O or whole-city claim.
 
 | Path | Per-process median milliseconds | Median of medians |
 | --- | --- | --- |
@@ -82,6 +85,37 @@ GHSCI_BENCH_BACKEND=postgres GHSCI_BENCH_SCALE=medium \
 
 Declare GHSCI_TEST_POSTGRES_DSN for an isolated test database. Repeat with fresh
 processes. This benchmark is not authorization to tune a production cluster.
+
+### Approved replacement London viewport fixture
+
+The old filesystem fixture was missing, but the local archived analytical database
+survived. After user approval, a consistent `pg_dump` copy was restored into a new
+isolated database, `ghsci_pgqual_replacement_20261029`. The archive was never opened
+through application bootstrap or modified. Current counts match: 195,992 grid
+cells, 1,611,778 sample points, 64,186 POIs, 9,379 open spaces and 1,772,602
+relationships. The source/clone ordered grid-ID/WKB hash matches.
+
+The immutable custom-format dump, runner, manifest and trial JSON files live under
+`.benchmarks/postgres-qualification-20261029/` (ignored, local-only). Dump SHA-256:
+`c2ecc8d23f34c8c364184aac10be2cca39fa670baa717b1c501210accaad3ee9`.
+It excludes ownership/grants and is not a tenant-isolation or disaster-recovery
+fixture. External network Parquet and raw ingestion artifacts remain absent.
+
+All 48 clone tables were analyzed before the accepted trials. Initial unrestored-
+statistics diagnostics are excluded. Trials 4–6 each use a fresh Python process,
+ten alternating warm reads per path, an empty-delta scenario, a fixed grid viewport
+and population enrichment. Each returns the same 15 features with exact equality
+against the old materialized path; the output hash also matches across processes.
+
+| Path | Per-process median milliseconds | Median of medians |
+| --- | --- | --- |
+| SQL-bounded scenario | 5.348, 5.377, 5.477 | 5.377 |
+| Materialized scenario reference | 3133.426, 3133.407, 3150.418 | 3133.426 |
+
+This is approximately 583x faster for this particular warm viewport query on the
+archived city data. It is not an end-to-end speedup, an edited-scenario benchmark,
+a new-engine comparison, a cold-cache result or a concurrency/memory certificate.
+The runner is deliberately clone-specific and does not bootstrap the source.
 
 ## Engine candidates
 
@@ -125,6 +159,16 @@ Keep the deployed major until the remaining workload and operational gates pass.
 - Native PostgreSQL/embedded fast tiers passed 6,386 tests with 15 expected skips
   and 110 passing subtests. Ruff, formatting, strict mypy (482 source files), all
   eight import-boundary contracts and migration safety checks passed.
+- Native integration/E2E tiers passed 1,101 tests with one expected skip after
+  updating the migration-ledger expectation for the two additive migrations.
+  Nine final diagnostic/required-login unit tests also passed. Live-network,
+  slow, pipeline and scaling selections were excluded from these routine runs;
+  they are not represented as complete release-workload qualification.
+- After aligning partition creation with lifecycle lock order, 59 focused
+  migration/global-backend/RLS/restricted-login/statistics tests passed with
+  five expected embedded-only skips. The function's inventory/order is checked
+  against the lifecycle inventory. Earlier version qualification preceded this
+  lock-order-only correction; no viewport or scientific code changed afterward.
 - A PostgreSQL 17.11 custom-format logical dump of an isolated test deployment
   restored successfully into PostgreSQL 18.6. All three seeded feature rows and
   their ordered WKB hash matched (`01098e5e6200083d3595335d2589c6de`). After restore,
@@ -137,9 +181,12 @@ backup encryption/off-host retention or the service RPO/RTO. Those gates remain.
 
 ## Remaining release gates (not silently implemented)
 
-1. Obtain a current sanitized production inventory and a verified immutable city
-   fixture. The London path recorded in the local experiment notes is absent.
-   Revalidate the untracked fixture/report utilities before adopting them.
+1. Obtain a current sanitized production inventory and a complete immutable city
+   workflow fixture, including external network files and raw ingestion inputs.
+   The old London filesystem directory is absent; an approved isolated replacement
+   was restored from the surviving local analytical archive for viewport tests.
+   This does not recover those external artifacts. Revalidate the untracked
+   fixture/report utilities before adopting them.
 2. Complete worker/system-principal propagation, stale-writer fencing, lifecycle
    maintenance and bootstrap/runtime credential separation. Do NOT enable app_dsn
    across workers/deletion/reconciliation before those paths are covered. Project

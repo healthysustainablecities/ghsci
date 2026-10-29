@@ -17,7 +17,8 @@ migrations or enable new production roles/versions without qualification.
 2. Partition creation is one schema-qualified, fixed-inventory database operation.
    The owner retains the managed-server path. Restricted callers need the existing
    principal/project authorization, cannot supply SQL/table names, and receive no
-   schema CREATE or table ownership. Serialize creation on the project row.
+   schema CREATE or table ownership. Serialize creation on the project row and
+   retain the lifecycle's child-first table lock order.
 3. Baseline scenario viewport selection belongs in PostgreSQL, including removals,
    additions, bbox and total ordering before LIMIT. Reuse existing overlay rules.
    Decode only selected WKB and retain the existing full coordinate precision and

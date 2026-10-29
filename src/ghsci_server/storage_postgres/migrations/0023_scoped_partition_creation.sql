@@ -23,9 +23,11 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'partition creation access denied' USING ERRCODE = '42501';
     END IF;
+    -- Match the lifecycle's child-first lock order, including concurrent
+    -- creation/deletion of different projects sharing these parents.
     FOREACH tbl IN ARRAY ARRAY[
-        'feature', 'observation', 'observation_lineage', 'feature_relationship',
-        'indicator_result', 'grid_block', 'grid_cell_block'
+        'indicator_result', 'grid_cell_block', 'grid_block', 'observation_lineage',
+        'observation', 'feature_relationship', 'feature'
     ] LOOP
         target := tbl || '_p' || replace(requested_project::text, '-', '');
         EXECUTE format(

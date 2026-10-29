@@ -1,5 +1,6 @@
 """Read-only preflight and backfill of historical partition grants."""
 
+import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,6 +15,17 @@ from ghsci_server.storage_postgres._connection import _render  # noqa: E402
 from ghsci_server.storage_postgres._partitions import PARTITIONED_TABLES, partition_name  # noqa: E402
 from ghsci_server.tools.postgres_qualification import failures, inspect_database  # noqa: E402
 from tests._support.backends import open_backend, open_project  # noqa: E402
+
+
+def test_partition_creation_preserves_lifecycle_lock_order(tmp_path: Path) -> None:
+    with open_backend("postgres", tmp_path) as backend:
+        with backend._connections.connection() as conn:
+            definition = conn.execute(
+                "SELECT pg_get_functiondef('ensure_project_partitions(uuid)'::regprocedure)"
+            ).fetchone()[0]
+        inventory = re.search(r"FOREACH tbl IN ARRAY ARRAY\[(.*?)\]", definition, re.S)
+        assert inventory is not None
+        assert tuple(re.findall(r"'([^']+)'", inventory[1])) == PARTITIONED_TABLES
 
 
 def test_preflight_rejects_owner_and_accepts_restricted_catalog_access(
