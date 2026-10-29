@@ -472,6 +472,63 @@ def test_processes_singleflight_through_sqlite_lease(tmp_path: Path) -> None:
     assert Path(marker).read_text().splitlines() == ["built"]
 
 
+def test_killed_builder_keeps_complete_generation_and_recovers_expired_lease(
+    tmp_path: Path,
+) -> None:
+    """A real process death cannot publish staging over the last complete output."""
+    ctx = get_context("spawn")
+    catalog = tmp_path / "global.sqlite"
+    landing = tmp_path / "objects" / "artifact"
+    key = "d" * 64
+    cache = ArtifactCache(catalog)
+
+    def build(staging: Path) -> None:
+        (staging / "data.bin").write_bytes(b"complete")
+
+    kwargs = dict(
+        artifact_key=key, artifact_kind="test", producer="test", producer_version="1"
+    )
+    first = cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+    entered, release, calling = ctx.Event(), ctx.Event(), ctx.Event()
+    errors = ctx.Queue()
+    child = ctx.Process(
+        target=_process_cache_build,
+        args=(
+            str(catalog),
+            str(landing),
+            str(tmp_path / "marker"),
+            entered,
+            release,
+            errors,
+            True,
+            calling,
+        ),
+    )
+    try:
+        child.start()
+        assert entered.wait(10)
+        child.kill()
+        child.join(10)
+        assert child.exitcode is not None and child.exitcode != 0
+        assert cache.lookup(landing, artifact_key=key).root_path == first.root_path
+        assert (first.root_path / "data.bin").read_bytes() == b"complete"
+        # Exercise the real lease-expiry predicate without a 90-second sleep.
+        future = datetime.now(UTC) + timedelta(minutes=3)
+        assert cache._repo.acquire_lease(
+            key, "recovery", now=future, expires_at=future + timedelta(seconds=90)
+        )  # noqa: SLF001
+        cache._repo.release_lease(key, "recovery")  # noqa: SLF001
+        rebuilt = cache.get_or_build(landing, ["data.bin"], build, force=True, **kwargs)
+        assert rebuilt.root_path != first.root_path
+        assert (rebuilt.root_path / "data.bin").read_bytes() == b"complete"
+    finally:
+        if child.is_alive():
+            child.kill()
+            child.join(10)
+        cache.close()
+        errors.close()
+
+
 def test_concurrent_forced_processes_still_coalesce(tmp_path: Path) -> None:
     ctx = get_context("spawn")
     catalog = str(tmp_path / "global.sqlite")

@@ -593,6 +593,26 @@ type = "forbidden"
 source_modules = ["ghsci.loaders"]
 forbidden_modules = ["ghsci.indicators"]
 
+[[tool.importlinter.contracts]]
+name = "loader runner does not depend on DuckDB manifest implementation"
+type = "forbidden"
+source_modules = ["ghsci.loaders.runner"]
+forbidden_modules = ["ghsci.storage.duckdb.loader_manifest"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Postgres manifest does not depend on DuckDB manifest implementation"
+type = "forbidden"
+source_modules = ["ghsci_server.storage_postgres.loader_manifest"]
+forbidden_modules = ["ghsci.storage.duckdb.loader_manifest"]
+
+[[tool.importlinter.contracts]]
+name = "builtin loaders do not depend on orchestration"
+type = "forbidden"
+source_modules = ["ghsci.loaders.builtins"]
+forbidden_modules = ["ghsci.orchestration"]
+allow_indirect_imports = true
+
 [tool.mypy]
 python_version = "3.12"
 strict = true

@@ -17,9 +17,8 @@ Decorator-time validation (per ``09_INDICATOR_LIFECYCLE.md``'s
   declare an empty list — that's the "root" derived loader pattern
   (e.g. ``RegionLoader``), which derives from project configuration
   with no upstream loader.
-* ``produces_feature_types`` / ``produces_relationship_kinds`` /
-  ``produces_observation_keys`` declare what the loader writes;
-  used by the DAG runner for plan-time consistency checks.
+* Produced-type/key/kind declarations are authoring/catalog metadata, not
+  universal batch validators. Produced feature types also scope reuse proofs.
 * ``expectation_set`` must be a subclass of
   ``ghsci.loaders.types.ExpectationSet``.
 
@@ -29,6 +28,7 @@ Anything that fails decorator-time validation raises
 
 from __future__ import annotations
 
+import inspect
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
@@ -80,8 +80,7 @@ class LoaderSpec(BaseModel):
     JSON Schema is generated from this and frozen on
     ``catalog.data_source.parameters_json`` at first apply."""
     expectation_set: type[ExpectationSet] | None = None
-    """Validation suite class; sync evaluates against the
-    Standardized asset before any Curated row is written."""
+    """Validation suite evaluated against the curated batch before persistence."""
 
     impl_version: str = "1"
     """Implementation-semantics version of this loader's OUTPUT identity.
@@ -146,6 +145,55 @@ class LoaderSpec(BaseModel):
         return value
 
 
+def _validate_methods(cls: type, spec: LoaderSpec) -> None:
+    """Check supported call shapes without constructing or executing a loader."""
+    required = (
+        ("derive", "derive_columnar")
+        if spec.provider == "derived"
+        else ("fetch_raw", "standardize", "to_curated")
+    )
+    present = [callable(getattr(cls, name, None)) for name in required]
+    if not (any(present) if spec.provider == "derived" else all(present)):
+        raise LoaderDefinitionError(f"{cls.__name__} must implement {required!r}")
+    calls: dict[str, tuple[int, dict[str, Any], bool]] = {
+        "derive": (2, {}, True),
+        "derive_columnar": (2, {}, True),
+        "fetch_raw": (1, {}, True),
+        "standardize": (2, {}, True),
+        "to_curated": (3, {}, True),
+        "resolve_runtime_params": (2, {"force_refresh": False}, False),
+        "source_fingerprint": (1, {}, False),
+        "key_params": (1, {}, False),
+        "external_file_reports": (1, {}, False),
+        "build_filters": (1, {}, False),
+        "resolve_source_with_context": (
+            1,
+            {
+                "cache_catalog_path": None,
+                "cache_enabled": True,
+                "source_update_mode": "use_available",
+            },
+            False,
+        ),
+    }
+    for name, (arity, kwargs, instance_method) in calls.items():
+        if not hasattr(cls, name):
+            continue
+        method = getattr(cls, name)
+        descriptor = inspect.getattr_static(cls, name)
+        receiver = instance_method and not isinstance(
+            descriptor, (staticmethod, classmethod)
+        )
+        try:
+            inspect.signature(method).bind(
+                *([None] * (arity + int(receiver))), **kwargs
+            )
+        except (TypeError, ValueError) as exc:
+            raise LoaderDefinitionError(
+                f"{cls.__name__}.{name} has an unsupported loader hook signature"
+            ) from exc
+
+
 def source_loader(
     *,
     provider: str,
@@ -198,6 +246,7 @@ def source_loader(
             raise LoaderDefinitionError(
                 f"@source_loader must decorate a class, not {type(cls).__name__}"
             )
+        _validate_methods(cls, spec)
         cls.__loader_spec__ = spec  # type: ignore[attr-defined]
 
         # Late import to avoid a module-level cycle (registry imports

@@ -60,7 +60,10 @@ from ghsci.loaders.builtins._raster_grid_core import (
     open_region_window,
     representative_cells,
 )
-from ghsci.loaders.builtins._raster_grid_emit import emit_grid_cells_columnar
+from ghsci.loaders.builtins._raster_grid_emit import (
+    emit_grid_cells_columnar,
+    empty_grid_batch,
+)
 from ghsci.loaders.builtins._raster_preflight import (
     RasterSourceProfile,
     decoded_band_sha256,
@@ -318,21 +321,11 @@ def emit_canonical_grid_columnar(
             grid, rows, cols, region_grid
         )
         if not candidates:
-            return emit_grid_cells_columnar(
+            return empty_grid_batch(
                 ctx,
                 params,
                 feature_type_id=feature_type_id,
                 analysis_region_id=analysis_id,
-                record_refs=[],
-                geometries_4326=[],
-                values=[],
-                rows=[],
-                cols=[],
-                acquisition_overlap_fractions=[],
-                analysis_overlap_fractions=[],
-                areas_km2=[],
-                extra_attributes=[],
-                lineage_extras=[],
                 stamp_value_attr=False,
                 details_json=details_out,
             )

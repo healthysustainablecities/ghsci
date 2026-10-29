@@ -114,15 +114,12 @@ The single `derive` step:
    multilingual names, flattened address, and quality flags.
 7. Return a `CuratedWriteBatch` with the collected features.
 
-`source_fingerprint` (shipped) SHA-256-hashes the operator-supplied
-taxonomy files this loader reads — `who_destinations_path`,
-`layer2_overlay_path`, and every file under `id_presets_dir` (recursively,
-in sorted order) — via the shared `ghsci.loaders._fingerprint.sha256_files`
-helper, so a change to one at the same path forces a fresh ingestion run.
-The OSM features themselves arrive via the `osm` upstream (its
-ingestion_run_id is already in the idempotency key). When no operator paths
-are set, the loader uses the packaged immutable taxonomies and returns a
-stable constant (never `None`, per the runner contract).
+`source_fingerprint` hashes the effective packaged/override base YAML and optional
+overlay bytes. For a configured preset release, it hashes the version file and
+the relative names/bytes of the category JSON files consumed by the registry.
+Renames/category moves invalidate identity; identical path relocation does not.
+A missing configured tree fails before reuse. The shared ordered-file hash uses
+versioned, unambiguous framing. OSM arrives through its upstream output identity.
 
 ## 5. Validation & expectations
 

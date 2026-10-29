@@ -97,9 +97,10 @@ test, and checks that no cache call runs on the loop thread.
 ## Durable artifact cache — loader downloads + derived computations
 
 Separate from the `cachelib` KV layer (small memoizations), loaders cache **expensive files**
-through one shared primitive, `src/ghsci/loaders/_artifact_cache.py`. The runner re-runs each
-loader's data path on every apply (reuse only governs ingestion-run *status*), so a cache check
-must gate the expensive op **inside** the loader. The key insight: cache keys are **input
+through one shared primitive, `src/ghsci/loaders/_artifact_cache.py`. A proved output
+manifest can skip a loader entirely. On a miss, a cache check still gates the
+expensive operation **inside** the loader. See [the runtime contract](LOADER_RUNTIME.md)
+for output-file recovery and cache-disable policy. Cache keys are **input
 fingerprints**, so a changed input → a different key → a miss → a rebuild. Invalidation is correct
 by construction; no per-loader hand-enumeration of params (the bug that made the old network cache
 output-addressed and rebuild-every-time).

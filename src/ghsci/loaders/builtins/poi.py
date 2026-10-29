@@ -463,34 +463,26 @@ class PoiLoader:
 
     @classmethod
     def source_fingerprint(cls, params: dict[str, Any]) -> str:
-        """Content fingerprint of the operator-supplied taxonomy files.
+        """Identify effective rules, including packaged bytes and preset names."""
+        from ghsci._hashing import tagged_digest
+        from ghsci.loaders._fingerprint import sha256_files
+        from ghsci.loaders.taxonomies.id_presets import preset_files
 
-        The primary input (OSM features) arrives via the ``osm`` upstream,
-        whose ingestion_run_id the runner already folds into the
-        idempotency key. The params-supplied files this loader reads —
-        ``who_destinations_path``, ``layer2_overlay_path`` and every file
-        under ``id_presets_dir`` — are NOT covered by upstream lineage, so
-        a change to one at the same path must move the fingerprint (runner
-        contract). When none are set the loader uses packaged, immutable
-        taxonomies (tracked by code_version); return a stable constant so
-        the key is deterministic and never ``None``.
-        """
-        from ghsci.loaders._fingerprint import sha256_files_or_constant
-
-        paths: list[str] = []
-        for key in ("who_destinations_path", "layer2_overlay_path"):
-            value = params.get(key)
-            if value:
-                paths.append(value)
+        paths = [Path(params.get("who_destinations_path") or _DEFAULT_WHO_YAML)]
+        if params.get("layer2_overlay_path"):
+            paths.append(Path(params["layer2_overlay_path"]))
+        presets: list[tuple[str, str]] = []
         presets_dir = params.get("id_presets_dir")
         if presets_dir:
-            paths.extend(
-                str(f) for f in sorted(Path(presets_dir).rglob("*")) if f.is_file()
-            )
-        return sha256_files_or_constant(
-            paths,
-            fallback_material=b"PoiLoader:packaged-defaults",
-            error_prefix="PoiLoader.source_fingerprint",
+            root = Path(presets_dir)
+            presets = [
+                (p.relative_to(root).as_posix(), sha256_files([p]))
+                for p in preset_files(root)
+            ]
+        return tagged_digest(
+            "poi_rules_v2",
+            sha256_files(paths, error_prefix="PoiLoader.source_fingerprint"),
+            presets,
         )
 
     def derive(

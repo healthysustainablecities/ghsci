@@ -44,6 +44,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci._abort import raise_if_aborted
 from ghsci._hashing import tagged_digest
 from ghsci.loaders._download import (
     DownloadHTTPError,
@@ -725,7 +726,14 @@ def _download_extract_ghsl_tile(
         if not members:
             raise RuntimeError(f"GHSL tile {zip_path.name} contains no GeoTIFF")
         with zf.open(members[0]) as member:
-            atomic_write(tif, lambda part: part.write_bytes(member.read()))
+
+            def copy_tile(part: Path) -> None:
+                with part.open("wb") as output:
+                    while chunk := member.read(1024 * 1024):
+                        raise_if_aborted()
+                        output.write(chunk)
+
+            atomic_write(tif, copy_tile)
     return tif
 
 

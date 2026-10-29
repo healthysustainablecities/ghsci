@@ -34,17 +34,14 @@ from ghsci.loaders.builtins._population_dataset_registry import (
 from ghsci.loaders.builtins._population_fetch import PopulationFetchSpec
 from ghsci.loaders.builtins._raster_grid_canonical import (
     certification_mismatch,
-    emit_canonical_grid,
     emit_canonical_grid_columnar,
 )
-from ghsci.loaders.builtins._raster_grid_core import iterate_pixels_vectorized
 from ghsci.loaders.builtins._raster_grid_membership import (
     lattice_cell_area_km2,
     stamp_planar_fractions,
 )
 from ghsci.loaders.builtins._raster_grid_resample import resampled_source
 from ghsci.loaders.builtins._raster_grid_strategies import (
-    emit_metric_regular_grid,
     emit_metric_regular_grid_columnar,
 )
 from ghsci.loaders.columnar import ColumnarCuratedBatch
@@ -59,7 +56,6 @@ from ghsci.loaders.types import (
 )
 from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import FeatureId, FeatureTypeId
-from ghsci.storage.interfaces.feature import FeatureWrite
 
 _LOG = logging.getLogger("ghsci.loaders.raster_grid")
 
@@ -919,79 +915,8 @@ class RasterGridLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        params = RasterGridLoaderParams.model_validate(ctx.params)
-        (
-            feature_type_id,
-            region_polygon_4326,
-            region_id,
-            analysis_region_polygon_4326,
-            analysis_region_id,
-        ) = self._validated_region_inputs(ctx, params, upstreams)
-        details_json: dict[str, Any] = {}
-
-        if params.grid_method == "canonical":
-            cells, observations, relationships = emit_canonical_grid(
-                ctx,
-                params,
-                region_polygon_4326,
-                feature_type_id,
-                region_id,
-                analysis_region_polygon_4326=analysis_region_polygon_4326,
-                analysis_region_id=analysis_region_id,
-                details_out=details_json,
-            )
-            self._assert_one_active_grid(params, cells)
-        elif params.grid_method == "metric_regular":
-            cells, observations, relationships = emit_metric_regular_grid(
-                ctx,
-                params,
-                region_polygon_4326,
-                feature_type_id,
-                region_id,
-                analysis_region_polygon_4326=analysis_region_polygon_4326,
-                analysis_region_id=analysis_region_id,
-            )
-        else:
-            with resampled_source(
-                params, region_polygon_4326, analysis_region_polygon_4326
-            ) as (pixel_params, resample_audit):
-                cells, observations, relationships = iterate_pixels_vectorized(
-                    ctx,
-                    pixel_params,
-                    region_polygon_4326,
-                    feature_type_id,
-                    region_id,
-                    analysis_region_polygon_4326=analysis_region_polygon_4326,
-                    analysis_region_id=analysis_region_id,
-                )
-            if resample_audit is not None:
-                details_json["resample"] = resample_audit
-        if params.analysis_planar_fraction:
-            stamp_planar_fractions(
-                [cell.attributes_json for cell in cells],
-                [bytes.fromhex(cell.geometry_wkb_hex) for cell in cells],
-                analysis_region_polygon_4326,
-                self._lattice_crs(params, analysis_region_polygon_4326),
-            )
-        if params.planar_cell_area:
-            self._stamp_planar_cell_area(
-                [cell.attributes_json for cell in cells], params
-            )
-        if params.exact_cell_bounds:
-            self._stamp_cell_bounds(
-                [cell.attributes_json for cell in cells],
-                params,
-                details_json.get("resample"),
-            )
-        details_json["population_source"] = self._population_source(
-            params, ctx.source_content_sha256
-        )
-        return CuratedWriteBatch(
-            features=cells,
-            observations=observations,
-            relationships=relationships,
-            details_json=details_json,
-        )
+        """Compatibility row view of the authoritative columnar recipe."""
+        return self.derive_columnar(ctx, upstreams).materialize()
 
     @staticmethod
     def _certified(
@@ -1326,24 +1251,6 @@ class RasterGridLoader:
             region_feat.id,
             analysis_region_polygon_4326,
             analysis_region_feat.id,
-        )
-
-    @staticmethod
-    def _assert_one_active_grid(
-        params: RasterGridLoaderParams, cells: list[FeatureWrite]
-    ) -> None:
-        """Every canonical cell must carry the requested lattice's ``grid_id``.
-
-        This lives here rather than in ``RasterGridExpectations`` because the generic
-        expectation machinery is handed only ``(spec, batch, run_id)`` and holds count
-        floors — it has no way to know which grid was asked for. ``derive`` does, so
-        ``derive`` checks, before anything reaches storage.
-
-        The failure it guards against is not hypothetical: mixed ``grid_id`` values in
-        one batch means two lattices are current for one project, and the source-scoped
-        orphan sweep retires neither. Every population rollup then double-counts."""
-        RasterGridLoader._assert_one_active_grid_attributes(
-            params, [cell.attributes_json for cell in cells]
         )
 
     @staticmethod

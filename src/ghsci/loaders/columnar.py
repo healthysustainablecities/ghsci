@@ -26,7 +26,7 @@ which is precisely the metro-scale shape. Everything else keeps rows.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -40,6 +40,7 @@ from ghsci.storage.interfaces.feature_relationship import (
     RelationshipKind,
     RelationshipWrite,
 )
+from ghsci.storage.interfaces.loader_manifest import RequiredArtifact
 from ghsci.storage.interfaces.observation import (
     ObservationWrite,
     QualityFlag,
@@ -186,6 +187,7 @@ class ColumnarCuratedBatch:
     """
     preapplied_filter_identities: frozenset[FilterIdentity] = frozenset()
     """Exact, versioned filter policies already applied before row encoding."""
+    required_artifacts: list[RequiredArtifact] = field(default_factory=list)
 
     @property
     def n_features(self) -> int:
@@ -215,6 +217,7 @@ class ColumnarCuratedBatch:
                 else self.relationships.to_writes(self.features)
             ),
             details_json=self.details_json,
+            required_artifacts=self.required_artifacts,
         )
 
 
@@ -314,6 +317,7 @@ def apply_filters_columnar(
         details_json=batch.details_json,
         materialize_applied_rows=batch.materialize_applied_rows,
         preapplied_filter_identities=batch.preapplied_filter_identities,
+        required_artifacts=batch.required_artifacts,
     )
 
 
@@ -363,3 +367,53 @@ class LiteRow:
     child_feature_id: Any = None
     relationship_kind: str | None = None
     derived_from_ingestion_run_id: Any = None
+
+
+def applied_feature_rows(
+    features: ColumnarFeatures, applied_ids: list[str], now: datetime
+) -> list[LiteRow]:
+    """The shared compatibility shape; adapters own reconciliation and writes."""
+    return [
+        LiteRow(
+            id=applied_ids[i],
+            feature_type_id=features.feature_type_id,
+            type_slug=features.type_slug,
+            source_id=features.source_id,
+            ingestion_run_id=features.ingestion_run_id,
+            geometry_wkb_hex=features.geometry_wkb[i].hex().upper(),
+            name=features.name,
+            source_record_ref=features.source_record_ref[i],
+            attributes_json=features.attributes_json[i],
+            valid_from=features.valid_from,
+            created_at=now,
+        )
+        for i in range(len(features))
+    ]
+
+
+def applied_observation_rows(
+    observations: ColumnarObservations,
+    feature_ids: list[str],
+    new_ids: Sequence[str] | Mapping[int, str],
+    kept: dict[int, tuple[str, Any, Any, Any]],
+    now: datetime,
+) -> list[LiteRow]:
+    """Preserve stored temporal metadata on unchanged observations."""
+    rows = []
+    for i in range(len(observations)):
+        stored = kept.get(i)
+        rows.append(
+            LiteRow(
+                id=stored[0] if stored else new_ids[i],
+                feature_id=feature_ids[i],
+                source_id=observations.source_id,
+                ingestion_run_id=stored[1] if stored else observations.ingestion_run_id,
+                attribute_key=observations.attribute_key,
+                value_numeric=observations.value_numeric[i],
+                quality_flag=observations.quality_flag[i],
+                unit=observations.unit,
+                valid_from=stored[2] if stored else observations.valid_from,
+                created_at=stored[3] if stored else now,
+            )
+        )
+    return rows

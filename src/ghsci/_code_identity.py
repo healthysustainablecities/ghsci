@@ -52,6 +52,7 @@ _LIBRARIES = (
     "rustworkx",
     "networkx",
     "duckdb",
+    "gtfs-kit",
 )
 
 
@@ -159,6 +160,7 @@ def code_identity(files: Iterable[Path]) -> str:
     return digest.hexdigest()
 
 
+@functools.lru_cache(maxsize=256)
 def source_digest(source: bytes) -> str:
     """SHA-256 of one module's :func:`canonical_source`. Source that does not
     parse hashes its bytes instead, under a ``bytes:`` prefix, so it can never

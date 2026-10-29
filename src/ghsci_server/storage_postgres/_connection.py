@@ -60,6 +60,7 @@ _MIGRATIONS = (
     "0018_pin_implicit_draft_defaults.sql",
     "0019_grid_pyramid.sql",
     "0020_scrub_gtfs_secret.sql",
+    "0021_loader_artifact_proof.sql",
 )
 
 

@@ -3,8 +3,7 @@
 Same contract as the DuckDB adapter it mirrors: written once per SUCCEEDED
 ingestion run, read when a later apply reuses that run's identity, best-effort
 on the write side and re-validated by the caller on the read side. The model
-is the baseline's own — a second definition of the same eleven fields would
-be a parity bug waiting for a field to drift.
+is shared in storage.interfaces.loader_manifest; neither adapter owns it.
 
 [D1] differences from the mirror: every row carries ``project_id`` (stamped
 here, filtered here), and ``ingestion_run_id`` is a real foreign key — a
@@ -18,8 +17,8 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from ghsci.storage.duckdb.loader_manifest import LoaderOutputManifest
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.loader_manifest import LoaderOutputManifest
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor
 
@@ -27,7 +26,7 @@ _COLUMNS = (
     "ingestion_run_id, integration_role, produced_feature_types, "
     "feature_digests_json, feature_count, observation_count, "
     "relationship_count, batch_details_json, standardized_asset_json, "
-    "raw_asset_json"
+    "raw_asset_json, manifest_version, required_artifacts_json"
 )
 
 
@@ -43,7 +42,7 @@ class PostgresLoaderManifestRepository:
         with self._connections.connection() as conn:
             conn.execute(
                 f"INSERT INTO loader_output_manifest (project_id, {_COLUMNS}) "  # noqa: S608 - constant columns
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (ingestion_run_id) DO UPDATE SET "
                 "integration_role = EXCLUDED.integration_role, "
                 "produced_feature_types = EXCLUDED.produced_feature_types, "
@@ -53,7 +52,9 @@ class PostgresLoaderManifestRepository:
                 "relationship_count = EXCLUDED.relationship_count, "
                 "batch_details_json = EXCLUDED.batch_details_json, "
                 "standardized_asset_json = EXCLUDED.standardized_asset_json, "
-                "raw_asset_json = EXCLUDED.raw_asset_json",
+                "raw_asset_json = EXCLUDED.raw_asset_json, "
+                "manifest_version = EXCLUDED.manifest_version, "
+                "required_artifacts_json = EXCLUDED.required_artifacts_json",
                 (
                     self._project_id,
                     UUID(manifest.ingestion_run_id),
@@ -74,6 +75,8 @@ class PostgresLoaderManifestRepository:
                         if manifest.raw_asset_json is None
                         else Jsonb(manifest.raw_asset_json)
                     ),
+                    manifest.manifest_version,
+                    Jsonb(manifest.model_dump(mode="json")["required_artifacts"]),
                 ),
             )
 
@@ -92,6 +95,8 @@ class PostgresLoaderManifestRepository:
         # the ``or`` fallbacks unreachable rather than load-bearing.
         return LoaderOutputManifest(
             ingestion_run_id=str(row["ingestion_run_id"]),
+            manifest_version=row["manifest_version"],
+            required_artifacts=row["required_artifacts_json"],
             integration_role=row["integration_role"],
             produced_feature_types=row["produced_feature_types"],
             feature_digests=row["feature_digests_json"],

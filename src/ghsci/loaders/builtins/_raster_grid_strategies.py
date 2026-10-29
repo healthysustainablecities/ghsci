@@ -26,7 +26,10 @@ from ghsci.loaders.builtins._grid_allocation import (
 from ghsci.loaders.builtins._grid_candidates import intersecting_grid_cells
 from ghsci.loaders.builtins._grid_registry import GridDefinition
 from ghsci.loaders.builtins._raster_grid_core import representative_cells
-from ghsci.loaders.builtins._raster_grid_emit import emit_grid_cells_columnar
+from ghsci.loaders.builtins._raster_grid_emit import (
+    emit_grid_cells_columnar,
+    empty_grid_batch,
+)
 from ghsci.loaders.builtins._raster_preflight import validate_raster_source
 from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.types import LoaderContext
@@ -150,21 +153,11 @@ def emit_metric_regular_grid_columnar(
     )
 
     if not candidate_cells:
-        return emit_grid_cells_columnar(
+        return empty_grid_batch(
             ctx,
             params,
             feature_type_id=feature_type_id,
             analysis_region_id=analysis_id,
-            record_refs=[],
-            geometries_4326=[],
-            values=[],
-            rows=[],
-            cols=[],
-            acquisition_overlap_fractions=[],
-            analysis_overlap_fractions=[],
-            areas_km2=[],
-            extra_attributes=[],
-            lineage_extras=[],
         )
 
     # A fishnet cell is a square in `grid_crs`; in EPSG:4326 its edges curve. Decide the

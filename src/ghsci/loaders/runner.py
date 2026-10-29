@@ -1,8 +1,8 @@
 """Loader runner.
 
 Per ``docs/architecture/05_DATA_PIPELINE.md`` "Loader contract": the
-runner instantiates a loader, invokes its declared transformation
-steps in order, and applies any ``CuratedWriteBatch`` atomically to
+runner dispatches by provider (derived or external-fetch), and applies any
+``CuratedWriteBatch`` atomically to
 the project's per-project DB via ``apply_curated_write_batch``.
 
 The runner drives both loader providers. A ``provider="derived"`` loader
@@ -208,25 +208,9 @@ class LoaderRunner:
         self._cache_dir = cache_dir
         self._cache_catalog_path = cache_catalog_path
         self._cache_enabled = cache_enabled
-        """``DeploymentConfig.cache.enabled`` — threaded into
-        ``LoaderContext.cache_enabled`` (the osmnx cache kill switch)."""
-        """Durable CROSS-PROJECT cache root (``DeploymentConfig.cache.dir``),
-        threaded into ``LoaderContext.cache_dir`` for Tier-1 source downloads
-        (OSM extract, population raster). ``None`` → loaders fall back to
-        per-run scratch (re-download each run)."""
+        # Cache policy and source freshness are independent operational inputs.
         self._force_refresh = force_refresh
         self._source_update_mode = source_update_mode
-        """Per-apply 'refresh sources' intent (operational, never snapshotted).
-        When True, source-fetch loaders open a fresh ingestion_run and the
-        artifact cache rebuilds every artifact — see ``LoaderContext.force_refresh``."""
-        """Durable per-project artifact root (default ``None``).
-        Threaded into ``LoaderContext.artifact_dir`` so loaders that
-        emit durable side-artifacts referenced from canonical rows
-        (e.g. ``NetworkLoader``'s pickled graph) write outside
-        ``scratch_dir``. The orchestrator typically passes
-        ``deployment.storage.data_dir / "artifacts" / <project_id>``;
-        leaving ``None`` means loaders that need a durable root
-        will raise loud rather than silently fall back to scratch."""
         self._code_version = code_version
         self._registry = registry
         self._ingestion = IngestionRunLifecycle(
@@ -347,33 +331,7 @@ class LoaderRunner:
         # injected-key typo fails loud here rather than passing
         # through silently. No-op for the loaders that don't declare
         # it.
-        resolve_runtime: ResolveRuntimeParamsHook | None = getattr(
-            cls, "resolve_runtime_params", None
-        )
-        if callable(resolve_runtime):
-            upstreams_for_hook = {
-                role: results[role] for role in spec.upstream_loaders if role in results
-            }
-            # ``force_refresh`` lets a fetch hook bypass its own cache (e.g.
-            # population's ``force_refetch``) so a 'refresh sources' apply pulls
-            # the latest upstream. Hooks that don't fetch ignore the kwarg.
-            params = self._validate_params(
-                spec,
-                resolve_runtime(
-                    params,
-                    upstreams_for_hook,
-                    # OSM performs cheap validator checks through its contextual
-                    # fingerprint. GTFS/population providers do not consistently
-                    # expose validators, so an explicit update check must fetch
-                    # their candidate payload and let the content hash decide
-                    # whether downstream work is actually stale.
-                    force_refresh=(
-                        self._force_refresh
-                        or self._source_update_mode == "check_for_updates"
-                        or not self._cache_enabled
-                    ),
-                ),
-            )
+        params = self._resolve_runtime_params(cls, spec, params, results)
         _record_span("resolve_params")
 
         identity = self._compose_identity(
@@ -410,6 +368,11 @@ class LoaderRunner:
             source_content_sha256=source_content_sha256,
             resolved_source=resolved_source,
         )
+        if reused and self._requires_artifact_repair(ingestion_run.id):
+            # Only damaged declared outputs require bypassing file-cache hits.
+            # Canonical drift or an evicted raw extract must not bypass a usable
+            # pinned clip: a rebuild is not a request to advance source data.
+            ctx = ctx.model_copy(update={"force_refresh": True})
 
         _record_span("build_context")
 
@@ -426,121 +389,31 @@ class LoaderRunner:
             # perf pattern for bulk-construction workloads.
             gc_was_enabled = gc.isenabled()
             gc.disable()
-            t0 = time.perf_counter()
-            p0 = _primitive_seconds()
-            batch, std_asset, raw_asset = self._invoke_loader(cls, spec, ctx, results)
-            # The code the rows were computed with, by the identity the reuse key
-            # hashed: what a later comparison of this run against the deployed
-            # code reads, since ``code_version`` is the deployed commit.
-            run_details = {
-                **batch.details_json,
-                "loader_code_version": loader_code_version(cls),
-            }
-            from ghsci.loaders.columnar import batch_counts as _batch_counts
-
-            # Filter phase: drop features the layer's configured filters reject
-            # (cascading their observations + relationships), before Validate +
-            # Persist. No-op for loaders that declare no ``build_filters`` hook.
-            batch = self._apply_filter_phase(cls, ctx, batch)
-            t1 = time.perf_counter()
-            p1 = _primitive_seconds()
-            self._evaluate_expectations(spec, batch, ingestion_run.id)
-            t2 = time.perf_counter()
-            applied = self._backend.apply_curated_write_batch(batch)
-            t3 = time.perf_counter()
-            n_feat, n_obs, n_rel = _batch_counts(batch)
-            if recorder is not None:
-                recorder.add_phase("derive_and_filter", max(0.0, (t1 - t0) - (p1 - p0)))
-                recorder.add_phase("validate", t2 - t1)
-                recorder.add_phase("persist_curated", t3 - t2)
-                recorder.increment("features", n_feat)
-                recorder.increment("observations", n_obs)
-                recorder.increment("relationships", n_rel)
-                recorder.increment("reused_ingestion", int(reused))
-            if os.environ.get("GHSCI_LOADER_TIMING"):
-                print(  # noqa: T201 — env-gated dev diagnostic
-                    f"  loader {spec.integration_role:>16s} "
-                    f"derive={(t1 - t0):.1f}s "
-                    f"expect={(t2 - t1):.2f}s "
-                    f"apply={(t3 - t2):.1f}s "
-                    f"feats={n_feat:,} "
-                    f"obs={n_obs:,} "
-                    f"rels={n_rel:,}",
-                    flush=True,
-                )
-            if not reused:
-                # Raw-zone inventory: record the external files this loader
-                # read/fetched, so the Data page can show provenance. Skipped
-                # on reuse — an identical re-apply already has its rows
-                # (registration is idempotent on storage_uri anyway).
-                self._asset_recorder.record(
-                    cls,
-                    params=params,
-                    source_id=source_id,
-                    ingestion_run_id=ingestion_run.id,
-                    raw_asset=raw_asset,
-                )
-            # A REUSED run reaches here only when the store had diverged from it (the
-            # manifest check failed: A -> B -> A) and the batch was derived and written
-            # again, so this run is once more the one that produced what is in the store.
-            # Its ``completed_at`` and details say so; left as they were, B stays the
-            # newest settled run and everything that asks "which run is current" (the
-            # Data page) keeps describing B. A no-op reuse never gets here and rewrites
-            # nothing.
-            self._ingestion.complete(
+            batch, applied, std_asset, raw_asset, t3 = self._build_and_persist(
+                cls,
+                spec,
+                ctx,
+                results,
                 ingestion_run.id,
-                status="succeeded",
-                details_json=run_details,
+                reused,
+                recorder,
+                _primitive_seconds,
+                run_details,
             )
-            if reused:
-                self._ingestion.record_reuse(ingestion_run.id)
-            # Durable output manifest — the reuse no-op path's rehydration
-            # source. Written after EVERY successful persist (idempotent
-            # replace), including reused-identity full-path runs: a project
-            # whose ingestion identity predates the manifest table would
-            # otherwise never populate one and never reach the no-op path.
-            # Best-effort: a write failure only costs the next identical
-            # apply the old full-recompute path.
-            digests = self._write_output_manifest(
-                spec=spec,
-                ingestion_run_id=ingestion_run.id,
-                batch=batch,
-                std_asset=std_asset,
-                raw_asset=raw_asset,
+            digests = self._complete_output(
+                cls,
+                spec,
+                params,
+                source_id,
+                ingestion_run.id,
+                reused,
+                batch,
+                std_asset,
+                raw_asset,
+                run_details,
             )
         except Exception as exc:
-            # Recording WHY a loader failed must never replace the failure
-            # itself, and must never be attempted on a database the failure just
-            # killed — this write targets ``catalog.ingestion_run`` in the
-            # project DB, i.e. the very connection a fatal invalidates.
-            #
-            # ``reused`` is deliberately still honoured: a reused ingestion_run
-            # is a previously SUCCESSFUL logical input, and a later attempt
-            # failing while reapplying it must not rewrite that row.
-            if not reused:
-                if getattr(self._backend, "is_database_invalidated", False):
-                    # Explicit property, zero native calls. Asking a poisoned
-                    # connection anything through the normal surface would raise
-                    # here — inside the handler for the original failure.
-                    exc.add_note(
-                        "ingestion_run completion skipped: project database "
-                        "was invalidated by a fatal error"
-                    )
-                else:
-                    try:
-                        self._ingestion.complete(
-                            ingestion_run.id,
-                            status="failed",
-                            details_json=getattr(exc, "details_json", run_details),
-                            error=str(exc),
-                        )
-                    except Exception:  # noqa: BLE001
-                        # Secondary failures are evidence, not the headline: log
-                        # and attach, then re-raise the original below. A bare
-                        # `pass` here would protect the original but destroy the
-                        # only record of why bookkeeping also failed.
-                        _log.exception("failed to record ingestion_run failure")
-                        exc.add_note("recording the ingestion_run failure also failed")
+            self._record_failure(exc, ingestion_run.id, reused, run_details)
             raise
         finally:
             if gc_was_enabled:
@@ -578,6 +451,201 @@ class LoaderRunner:
         }
 
     # ---- internals --------------------------------------------------
+
+    def _resolve_runtime_params(
+        self,
+        cls: type,
+        spec: LoaderSpec,
+        params: dict[str, Any],
+        results: dict[str, LoaderRunResult],
+    ) -> dict[str, Any]:
+        """Resolve dynamic inputs before composing any ingestion identity."""
+        resolve_runtime: ResolveRuntimeParamsHook | None = getattr(
+            cls, "resolve_runtime_params", None
+        )
+        if callable(resolve_runtime):
+            upstreams_for_hook = {
+                role: results[role] for role in spec.upstream_loaders if role in results
+            }
+            # ``force_refresh`` lets a fetch hook bypass its own cache (e.g.
+            # population's ``force_refetch``) so a 'refresh sources' apply pulls
+            # the latest upstream. Hooks that don't fetch ignore the kwarg.
+            params = self._validate_params(
+                spec,
+                resolve_runtime(
+                    params,
+                    upstreams_for_hook,
+                    # OSM performs cheap validator checks through its contextual
+                    # fingerprint. GTFS/population providers do not consistently
+                    # expose validators, so an explicit update check must fetch
+                    # their candidate payload and let the content hash decide
+                    # whether downstream work is actually stale.
+                    force_refresh=(
+                        self._force_refresh
+                        or self._source_update_mode == "check_for_updates"
+                        or not self._cache_enabled
+                    ),
+                ),
+            )
+        return params
+
+    def _build_and_persist(
+        self,
+        cls: type,
+        spec: LoaderSpec,
+        ctx: LoaderContext,
+        results: dict[str, LoaderRunResult],
+        ingestion_run_id: Any,
+        reused: bool,
+        recorder: Any,
+        primitive_seconds: Callable[[], float],
+        run_details: dict[str, Any],
+    ) -> tuple[Any, Any, Any, Any, float]:
+        """Build, filter, validate, then atomically publish canonical rows."""
+
+        t0 = time.perf_counter()
+        p0 = primitive_seconds()
+        batch, std_asset, raw_asset = self._invoke_loader(cls, spec, ctx, results)
+        # The code the rows were computed with, by the identity the reuse key
+        # hashed: what a later comparison of this run against the deployed
+        # code reads, since ``code_version`` is the deployed commit.
+        run_details.update(
+            {
+                **batch.details_json,
+                "loader_code_version": loader_code_version(cls),
+            }
+        )
+        from ghsci.loaders.columnar import batch_counts as _batch_counts
+
+        # Filter phase: drop features the layer's configured filters reject
+        # (cascading their observations + relationships), before Validate +
+        # Persist. No-op for loaders that declare no ``build_filters`` hook.
+        batch = self._apply_filter_phase(cls, ctx, batch)
+        t1 = time.perf_counter()
+        p1 = primitive_seconds()
+        self._evaluate_expectations(spec, batch, ingestion_run_id)
+        t2 = time.perf_counter()
+        applied = self._backend.apply_curated_write_batch(batch)
+        t3 = time.perf_counter()
+        n_feat, n_obs, n_rel = _batch_counts(batch)
+        if recorder is not None:
+            recorder.add_phase("derive_and_filter", max(0.0, (t1 - t0) - (p1 - p0)))
+            recorder.add_phase("validate", t2 - t1)
+            recorder.add_phase("persist_curated", t3 - t2)
+            recorder.increment("features", n_feat)
+            recorder.increment("observations", n_obs)
+            recorder.increment("relationships", n_rel)
+            recorder.increment("reused_ingestion", int(reused))
+        if os.environ.get("GHSCI_LOADER_TIMING"):
+            print(  # noqa: T201 — env-gated dev diagnostic
+                f"  loader {spec.integration_role:>16s} "
+                f"derive={(t1 - t0):.1f}s "
+                f"expect={(t2 - t1):.2f}s "
+                f"apply={(t3 - t2):.1f}s "
+                f"feats={n_feat:,} "
+                f"obs={n_obs:,} "
+                f"rels={n_rel:,}",
+                flush=True,
+            )
+        return batch, applied, std_asset, raw_asset, t3
+
+    def _complete_output(
+        self,
+        cls: type,
+        spec: LoaderSpec,
+        params: dict[str, Any],
+        source_id: DataSourceId,
+        ingestion_run_id: Any,
+        reused: bool,
+        batch: Any,
+        std_asset: Any,
+        raw_asset: Any,
+        run_details: dict[str, Any],
+    ) -> dict[str, str] | None:
+        """Inventory and completion precede best-effort manifest publication."""
+
+        if not reused:
+            # Raw-zone inventory: record the external files this loader
+            # read/fetched, so the Data page can show provenance. Skipped
+            # on reuse — an identical re-apply already has its rows
+            # (registration is idempotent on storage_uri anyway).
+            self._asset_recorder.record(
+                cls,
+                params=params,
+                source_id=source_id,
+                ingestion_run_id=ingestion_run_id,
+                raw_asset=raw_asset,
+            )
+        # A REUSED run reaches here only when the store had diverged from it (the
+        # manifest check failed: A -> B -> A) and the batch was derived and written
+        # again, so this run is once more the one that produced what is in the store.
+        # Its ``completed_at`` and details say so; left as they were, B stays the
+        # newest settled run and everything that asks "which run is current" (the
+        # Data page) keeps describing B. A no-op reuse never gets here and rewrites
+        # nothing.
+        self._ingestion.complete(
+            ingestion_run_id,
+            status="succeeded",
+            details_json=run_details,
+        )
+        if reused:
+            self._ingestion.record_reuse(ingestion_run_id)
+        # Durable output manifest — the reuse no-op path's rehydration
+        # source. Written after EVERY successful persist (idempotent
+        # replace), including reused-identity full-path runs: a project
+        # whose ingestion identity predates the manifest table would
+        # otherwise never populate one and never reach the no-op path.
+        # Best-effort: a write failure only costs the next identical
+        # apply the old full-recompute path.
+        return self._write_output_manifest(
+            spec=spec,
+            ingestion_run_id=ingestion_run_id,
+            batch=batch,
+            std_asset=std_asset,
+            raw_asset=raw_asset,
+        )
+
+    def _record_failure(
+        self,
+        exc: Exception,
+        ingestion_run_id: Any,
+        reused: bool,
+        run_details: dict[str, Any],
+    ) -> None:
+        """A secondary bookkeeping failure must not replace the original."""
+
+        # Recording WHY a loader failed must never replace the failure
+        # itself, and must never be attempted on a database the failure just
+        # killed — this write targets ``catalog.ingestion_run`` in the
+        # project DB, i.e. the very connection a fatal invalidates.
+        #
+        # ``reused`` is deliberately still honoured: a reused ingestion_run
+        # is a previously SUCCESSFUL logical input, and a later attempt
+        # failing while reapplying it must not rewrite that row.
+        if not reused:
+            if getattr(self._backend, "is_database_invalidated", False):
+                # Explicit property, zero native calls. Asking a poisoned
+                # connection anything through the normal surface would raise
+                # here — inside the handler for the original failure.
+                exc.add_note(
+                    "ingestion_run completion skipped: project database "
+                    "was invalidated by a fatal error"
+                )
+            else:
+                try:
+                    self._ingestion.complete(
+                        ingestion_run_id,
+                        status="failed",
+                        details_json=getattr(exc, "details_json", run_details),
+                        error=str(exc),
+                    )
+                except Exception:  # noqa: BLE001
+                    # Secondary failures are evidence, not the headline: log
+                    # and attach, then re-raise the original below. A bare
+                    # `pass` here would protect the original but destroy the
+                    # only record of why bookkeeping also failed.
+                    _log.exception("failed to record ingestion_run failure")
+                    exc.add_note("recording the ingestion_run failure also failed")
 
     def _pin_source(
         self, resolved_source: Any, spec: LoaderSpec, raw_asset: Any | None
@@ -627,7 +695,7 @@ class LoaderRunner:
         manifest."""
         try:
             from ghsci.loaders.columnar import ColumnarCuratedBatch as _Col
-            from ghsci.storage.duckdb.loader_manifest import LoaderOutputManifest
+            from ghsci.storage.interfaces.loader_manifest import LoaderOutputManifest
 
             if isinstance(batch, _Col):
                 # Columnar batches are single-type by construction: `type_slug`
@@ -679,6 +747,7 @@ class LoaderRunner:
                     observation_count=n_observations,
                     relationship_count=n_relationships,
                     batch_details_json=dict(batch.details_json),
+                    required_artifacts=batch.required_artifacts,
                     standardized_asset_json=(
                         std_asset.model_dump(mode="json")
                         if std_asset is not None
@@ -775,6 +844,13 @@ class LoaderRunner:
             source_content_sha256 = (
                 fingerprint_fn(params) if callable(fingerprint_fn) else None
             )
+        if (callable(resolve_source) or callable(fingerprint_fn)) and (
+            not isinstance(source_content_sha256, str)
+            or not source_content_sha256.strip()
+        ):
+            raise LoaderRegistryError(
+                f"{cls.__name__}.source_fingerprint must return a non-empty string"
+            )
         record_span("resolve_source")
 
         return _ComposedIdentity(
@@ -821,13 +897,10 @@ class LoaderRunner:
         files — falls back to the full recompute path, which is always
         correct.
 
-        Known limitation (Codex M6 review #27, finding 2) when the fallback
-        recomputes: ``bulk_insert_features`` allocates a fresh ``feature_id``
-        for every retire-then-insert pair, so a re-apply that cannot
-        rehydrate retires the old current rows and produces replacements with
-        NEW feature_ids; scenarios that reference baseline features by id
-        stop matching. v1 callers should treat scenarios as bound to one
-        apply lineage; recreate the scenario after a re-apply.
+        Fallback uses ordinary change-aware persistence: identical rows keep
+        their IDs; changed rows receive new temporal versions. Scenario
+        references stay bound to their original rows, never silently rebound
+        to replacements.
         """
         ingestion_run, reused = self._ingestion.open_or_reuse(
             loader_cls=cls,
@@ -839,7 +912,7 @@ class LoaderRunner:
         )
         record_span("cache_lookup")
 
-        if reused:
+        if reused and self._cache_enabled:
             rehydrated = self._rehydrate_reused_result(
                 cls, spec=spec, ingestion_run_id=ingestion_run.id
             )
@@ -857,6 +930,30 @@ class LoaderRunner:
                 )
         return ingestion_run, reused, None
 
+    def _requires_artifact_repair(self, ingestion_run_id: Any) -> bool:
+        """A failed rehydrate is not necessarily a failed file generation.
+
+        Recheck only declared output proof on the fallback path. Source assets
+        have their own pinned-source recovery policy; never force those merely
+        because a manifest is old, missing or disagrees with canonical rows.
+        """
+        from ghsci.loaders._artifact_cache import required_artifacts_available
+
+        if not self._cache_enabled:
+            return False
+        try:
+            manifest = self._backend.loader_manifest.get_manifest(str(ingestion_run_id))
+            artifacts = getattr(manifest, "required_artifacts", [])
+            return bool(artifacts) and not required_artifacts_available(
+                artifacts, self._cache_catalog_path
+            )
+        except Exception:  # noqa: BLE001 - manifest availability is best-effort
+            _log.warning(
+                "could not inspect output artifact proof; retaining source-cache policy",
+                exc_info=True,
+            )
+            return False
+
     def _rehydrate_reused_result(
         self, cls: type, *, spec: LoaderSpec, ingestion_run_id: Any
     ) -> LoaderRunResult | None:
@@ -868,46 +965,16 @@ class LoaderRunner:
 
         try:
             manifest = self._backend.loader_manifest.get_manifest(str(ingestion_run_id))
-            if manifest is None:
+            if manifest is None or getattr(manifest, "manifest_version", 2) != 2:
                 return None
-            # Content-level validation: canonical state must match what the
-            # original run persisted, per produced type.
-            for key, stored_digest in manifest.feature_digests.items():
-                if key.startswith(_OBSERVATION_DIGEST_PREFIX):
-                    _, type_slug, attribute_key = key.split(":", 2)
-                    current = self._backend.observation.digest_current_observations(
-                        attribute_key=attribute_key, feature_type_slug=type_slug
-                    )
-                elif key.startswith(_RELATIONSHIP_DIGEST_PREFIX):
-                    _, type_slug, kind = key.split(":", 2)
-                    current = self._backend.feature_relationship.digest_current_relationship_lineage(
-                        relationship_kind=cast(Any, kind), child_type_slug=type_slug
-                    )
-                else:
-                    type_slug = key
-                    current = self._backend.feature.digest_current_features(
-                        feature_type_slug=type_slug
-                    )
-                if current != stored_digest:
-                    _log.info(
-                        "loader manifest for %r stale (%r digest drift); recomputing",
-                        spec.integration_role,
-                        key,
-                    )
-                    return None
-            if manifest.observation_count and not any(
-                key.startswith(_OBSERVATION_DIGEST_PREFIX)
-                for key in manifest.feature_digests
+            from ghsci.loaders._artifact_cache import required_artifacts_available
+
+            artifacts = getattr(manifest, "required_artifacts", [])
+            if not required_artifacts_available(
+                artifacts, getattr(self, "_cache_catalog_path", None)
             ):
-                # Written before observations were digested (or their feature
-                # types could not be resolved): nothing proves the stored values
-                # are still the current ones. Recompute once; that rewrites the
-                # manifest with digests.
-                _log.info(
-                    "loader manifest for %r has observations but no observation "
-                    "digest; recomputing",
-                    spec.integration_role,
-                )
+                return None
+            if not self._manifest_matches(manifest, spec):
                 return None
             std_asset = raw_asset = None
             if manifest.standardized_asset_json is not None:
@@ -991,6 +1058,7 @@ class LoaderRunner:
                 batch=CuratedWriteBatch(
                     features=batch_features,
                     details_json=dict(manifest.batch_details_json),
+                    required_artifacts=artifacts,
                 ),
                 applied=applied,
                 standardized_asset=std_asset,
@@ -1006,6 +1074,50 @@ class LoaderRunner:
                 exc_info=True,
             )
             return None
+
+    def _manifest_matches(self, manifest: Any, spec: LoaderSpec) -> bool:
+        """Prove that current canonical content still matches this generation."""
+
+        # Content-level validation: canonical state must match what the
+        # original run persisted, per produced type.
+        for key, stored_digest in manifest.feature_digests.items():
+            if key.startswith(_OBSERVATION_DIGEST_PREFIX):
+                _, type_slug, attribute_key = key.split(":", 2)
+                current = self._backend.observation.digest_current_observations(
+                    attribute_key=attribute_key, feature_type_slug=type_slug
+                )
+            elif key.startswith(_RELATIONSHIP_DIGEST_PREFIX):
+                _, type_slug, kind = key.split(":", 2)
+                current = self._backend.feature_relationship.digest_current_relationship_lineage(
+                    relationship_kind=cast(Any, kind), child_type_slug=type_slug
+                )
+            else:
+                type_slug = key
+                current = self._backend.feature.digest_current_features(
+                    feature_type_slug=type_slug
+                )
+            if current != stored_digest:
+                _log.info(
+                    "loader manifest for %r stale (%r digest drift); recomputing",
+                    spec.integration_role,
+                    key,
+                )
+                return False
+        if manifest.observation_count and not any(
+            key.startswith(_OBSERVATION_DIGEST_PREFIX)
+            for key in manifest.feature_digests
+        ):
+            # Written before observations were digested (or their feature
+            # types could not be resolved): nothing proves the stored values
+            # are still the current ones. Recompute once; that rewrites the
+            # manifest with digests.
+            _log.info(
+                "loader manifest for %r has observations but no observation "
+                "digest; recomputing",
+                spec.integration_role,
+            )
+            return False
+        return True
 
     def _touch_rehydrated_assets(self, asset_paths: list[Path]) -> None:
         """Stamp catalog access for reused durable assets (best-effort).

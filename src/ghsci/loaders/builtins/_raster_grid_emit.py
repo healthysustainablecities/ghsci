@@ -30,6 +30,36 @@ if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 
 
+def empty_grid_batch(
+    ctx: LoaderContext,
+    params: RasterGridLoaderParams,
+    *,
+    feature_type_id: FeatureTypeId,
+    analysis_region_id: FeatureId,
+    stamp_value_attr: bool = True,
+    details_json: dict[str, Any] | None = None,
+) -> ColumnarCuratedBatch:
+    """Encode the same empty-grid contract for every grid strategy."""
+    return emit_grid_cells_columnar(
+        ctx,
+        params,
+        feature_type_id=feature_type_id,
+        analysis_region_id=analysis_region_id,
+        record_refs=[],
+        geometries_4326=[],
+        values=[],
+        rows=[],
+        cols=[],
+        acquisition_overlap_fractions=[],
+        analysis_overlap_fractions=[],
+        areas_km2=[],
+        extra_attributes=[],
+        lineage_extras=[],
+        stamp_value_attr=stamp_value_attr,
+        details_json=details_json,
+    )
+
+
 def emit_grid_cells_columnar(
     ctx: LoaderContext,
     params: RasterGridLoaderParams,

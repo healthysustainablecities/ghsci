@@ -1,5 +1,9 @@
 # Data Pipeline
 
+For shipped dispatch, identity, reuse, artifact recovery and error ordering, see
+the normative [loader runtime contract](LOADER_RUNTIME.md). The zone model below
+does not mean every derived loader implements external-fetch stages.
+
 The data pipeline converts validated project intent and raw sources into canonical project state. Configuration can come from YAML, web forms, CLI, or API calls, but every path must produce the same normalized config model before ingestion starts.
 
 ## Quick reference

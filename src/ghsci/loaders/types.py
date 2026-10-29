@@ -23,6 +23,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
+from ghsci.storage.interfaces.loader_manifest import RequiredArtifact
 from ghsci.storage.interfaces.observation import ObservationWrite
 
 
@@ -121,6 +122,7 @@ class CuratedWriteBatch(BaseModel):
     # Run-level diagnostics/provenance. Persisted on ingestion_run, never copied
     # into every feature or observation.
     details_json: dict[str, Any] = Field(default_factory=dict)
+    required_artifacts: list[RequiredArtifact] = Field(default_factory=list)
 
 
 class LoaderContext(BaseModel):
@@ -181,9 +183,8 @@ class LoaderContext(BaseModel):
     # ``DeploymentConfig.cache.enabled`` — the global caching kill switch. Threaded
     # here so a loader that manages a process-global cache (the NetworkLoader's osmnx
     # HTTP cache) can honour it independently of ``cache_dir`` being set (production
-    # passes a cache root regardless). ``True`` (default) preserves current behaviour;
-    # population/GTFS ignore this field, so their shared ``cache_dir`` contract is
-    # unchanged.
+    # passes a cache root regardless). All shared file-cache primitives and the
+    # runner's output-manifest reuse honor this switch.
     cache_enabled: bool = True
 
     # SHA-256 of the external source bytes when the loader declares a source
@@ -202,11 +203,9 @@ class LoaderContext(BaseModel):
     # without the runner (rare; such loaders supply their own key).
     input_fingerprint: str | None = None
 
-    # Per-apply operational "refresh sources" intent (NOT config — never
-    # snapshotted). When True, the artifact cache treats every hit as a
-    # miss (re-download / re-compute) and source-fetch loaders bypass
-    # their own reuse (e.g. population ``force_refetch``), so a rebuild
-    # pulls the latest upstream snapshot. Default False.
+    # Operational rebuild intent, also used to repair failed output proof.
+    # Bypasses artifact hits without changing an already resolved source.
+    # Source freshness is separately governed by source_update_mode.
     force_refresh: bool = False
     source_update_mode: SourceUpdateMode = "use_available"
 
