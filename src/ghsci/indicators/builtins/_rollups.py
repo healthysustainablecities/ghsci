@@ -24,6 +24,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.indicators._metric_labels import MetricLabel
 from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
     population_boundary_lineage,
@@ -89,6 +90,7 @@ class Rollup(BaseModel):
     slug: str
     name: str
     unit: str
+    publication: MetricLabel | None = None
     category: str = "aggregation"
     valid_min: float | None = 0.0
     valid_max: float | None = None
@@ -106,6 +108,7 @@ class Rollup(BaseModel):
 def _build(r: Rollup) -> tuple[dict[str, Any], KernelBody]:
     common: dict[str, Any] = dict(
         slug=r.slug,
+        publication=r.publication,
         name=r.name,
         category=r.category,
         version="1",
@@ -320,6 +323,12 @@ _OTHER: tuple[Rollup, ...] = (
         valid_min=None,
     ),
     Rollup(
+        publication=MetricLabel(
+            label="Neighbourhood population density",
+            summary="People per km² in the surrounding walkable neighbourhood.",
+            unit_label="people per km²",
+            topic="density",
+        ),
         base_slug="sp_local_nh_avg_pop_density",
         to_grain="grid_cell",
         slug="local_nh_population_density",
@@ -336,6 +345,12 @@ _OTHER: tuple[Rollup, ...] = (
         unit="people_per_km2",
     ),
     Rollup(
+        publication=MetricLabel(
+            label="Neighbourhood street connectivity",
+            summary="Street intersections per km² in the surrounding walkable neighbourhood.",
+            unit_label="intersections per km²",
+            topic="density",
+        ),
         base_slug="sp_local_nh_avg_intersection_density",
         to_grain="grid_cell",
         slug="local_nh_intersection_density",
@@ -356,6 +371,12 @@ _OTHER: tuple[Rollup, ...] = (
     # ghsci slugs are unique across grains, so they are named like the weighted
     # figures (``pop_*``) with ``mean_`` for ``pop_``.
     Rollup(
+        publication=MetricLabel(
+            label="Neighbourhood population density, simple average",
+            summary="The plain average over the city's map squares, whether or not anyone lives there.",
+            unit_label="people per km²",
+            topic="density",
+        ),
         base_slug="local_nh_population_density",
         to_grain="region",
         slug="mean_nh_pop_density",
@@ -364,6 +385,12 @@ _OTHER: tuple[Rollup, ...] = (
         weighting="none",
     ),
     Rollup(
+        publication=MetricLabel(
+            label="Neighbourhood street connectivity, simple average",
+            summary="The plain average over the city's map squares, whether or not anyone lives there.",
+            unit_label="intersections per km²",
+            topic="density",
+        ),
         base_slug="local_nh_intersection_density",
         to_grain="region",
         slug="mean_nh_intersection_density",
@@ -372,6 +399,12 @@ _OTHER: tuple[Rollup, ...] = (
         weighting="none",
     ),
     Rollup(
+        publication=MetricLabel(
+            label="Daily living amenities nearby, simple average",
+            summary="The plain average over the city's map squares, whether or not anyone lives there.",
+            unit_label="amenities nearby (0 to 3)",
+            topic="access",
+        ),
         base_slug="local_daily_living",
         to_grain="region",
         slug="mean_daily_living",
@@ -381,6 +414,12 @@ _OTHER: tuple[Rollup, ...] = (
         weighting="none",
     ),
     Rollup(
+        publication=MetricLabel(
+            label="Walkability, simple average",
+            summary="The plain average over the city's map squares, whether or not anyone lives there.",
+            unit_label="relative score",
+            topic="walkability",
+        ),
         base_slug="local_walkability",
         to_grain="region",
         slug="mean_walkability",

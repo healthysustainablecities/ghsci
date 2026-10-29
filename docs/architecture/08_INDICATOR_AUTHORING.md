@@ -20,7 +20,52 @@ src/ghsci/indicators/builtins/<your_slug>.py
       yield IndicatorResultRow(feature_id=..., value=..., ...)
 ```
 
-No database migration. No manual catalog insert. No backend-specific SQL. Catalog sync picks up the registered indicator at the next server start (see [`09_INDICATOR_LIFECYCLE.md`](09_INDICATOR_LIFECYCLE.md)).
+Add one explicit import in `builtins/__init__.py` and a test module. No database migration, manual catalog insert, API route, worker change, or backend-specific SQL is needed for an ordinary formula using existing inputs and grains. Catalog sync projects registered definitions when the workflow starts.
+
+### Working examples and tests
+
+The executable examples in `tests/fixtures/indicators/authoring_direct.py` and
+`authoring_composite.py` demonstrate a parameterized direct formula and a composite.
+`tests/integration/test_indicator_authoring.py` verifies registration, scheduling,
+computation, publication metadata and reuse without any engine changes. Copy the
+appropriate definition, replace the example formula and metadata, and import it
+explicitly from `builtins/__init__.py`.
+
+Import supported authoring types from `ghsci.indicators`, including
+`FeatureAttributeInput`, `IndicatorResultBatch`, and `MetricPublication`.
+Use `ghsci.testing.indicators.evaluate_indicator(kernel, context=..., inputs=...,
+parameters=...)` to test a formula with supplied resolved inputs and production
+parameter/value validation, without a database. Feature integrity and persistence
+remain integration-test responsibilities.
+
+### Explicit lifecycle declarations
+
+- `result_storage="persisted"` is the default, at **every** grain. Use
+  `"intermediate"` explicitly for numeric/integer values consumed inside the phase.
+  Intermediates have durable result-set lineage but no stored value rows; consumers
+  reconstruct historical rowless sets on demand. Portal visibility never decides
+  storage. `GHSCI_PERSIST_SAMPLE_GRAIN` is the retained research override; a worker
+  freezes it at construction for the phase. Enabling it does not backfill historical
+  rowless sets.
+- `scientific_resources=("package:relative/path.yaml",)` declares bundled reference
+  data read by the formula. Resource **bytes** enter both reuse identities; missing
+  resources fail closed. No absolute or parent-relative paths are accepted. Normal
+  feature, observation and upstream-result dependencies belong in `inputs`, not here.
+- `publication=MetricPublication(label=..., summary=..., unit_label=...,
+  topic=...)` opts a family into publication at supported portal grains. Declare it
+  on exactly **one** family member; rollups and independently computed siblings
+  sharing `metric_family` inherit the metadata by family key. Topics are `access`,
+  `walkability`, `density`, and `city_profile`. A family with no declaration is
+  deliberately unpublished but remains computable. Conflicting owners fail catalog
+  validation, not a later HTTP request. Human labels and unit phrases are editorial
+  information, not mechanical copies of technical slugs.
+
+The engine fingerprints transitive builtin code dependencies, not just the defining
+family file. Edits to shared engine code conservatively invalidate all indicators;
+family edits invalidate their dependent families. Editing publication metadata in a
+definition may also cause conservative recomputation. Neither changes scientific
+formulas. Deploy code consistently to API and worker processes and restart them
+together; source and loaded code must not diverge during a running phase.
 
 ## Indicator IDL: Pydantic v2 is the single source of truth
 
@@ -152,8 +197,8 @@ classDiagram
 Common fields on every input:
 
 - `required: bool = True` — when `False`, the kernel must handle the alias being absent.
-- `cardinality: "one" | "many" = "many"` — `"one"` enforces a single resolved row at plan-time.
-- `filters: dict | None` — declarative filter (e.g. `{"is_current": true}`); applied by the worker via the repository port.
+- `cardinality: "one" | "many" = "many"` — only `"many"` is implemented; `"one"` is rejected when the indicator is defined.
+- `filters: dict = {}` — nonempty filters are not implemented and are rejected when the indicator is defined. Declare supported projections/aggregations explicitly; do not rely on a silently ignored filter.
 - `grouped_by: feature_type_slug | None` (only meaningful on `IndicatorResultInput` and `ObservationInput`) — declares cross-grain aggregation. The worker resolves the input by joining the underlying child rows to the parent specified by `grouped_by`: - **Direct parent** (one level): if `grouped_by` matches the child's `feature_type.parent_type_slug`, the worker reads `feature_relationship` rows of kind `spatial_containment` directly. - **Transitive ancestor** (multi-level, e.g. `grouped_by="region"` on `sample_point` inputs, where `sample_point → grid_cell → region`): **not supported** — the resolver rejects a `grouped_by` that is not the child type's direct parent. The result handed to the kernel is `dict[parent_feature_id, list[ChildRow]]`. Used by the entire class of grid-cell and city-grain aggregation indicators (~30% of the GHSCI indicator catalog). See worked example below; see [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md), "`curated.feature_relationship`" and "Transitive containment reads" for the underlying model.
 
 **Scope of `grouped_by` (containment-style only).** The field walks *transitive containment-style* relationships only — currently `spatial_containment`. It does **not** walk `network_proximity` or `euclidean_proximity` — those are non-transitive and many-to-many, with parameters (distance threshold, metric) that don't fit the grouping shape. Future transitive kinds added to the enum (e.g. an administrative-hierarchy kind) extend `grouped_by`'s scope automatically.

@@ -28,6 +28,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from ghsci.indicators._metric_labels import MetricLabel
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.idl import (
@@ -100,57 +101,114 @@ def score_array(d: Any, params: AccessScoreParams) -> Any:
 # decorator metadata in a list (rather than 8 hand-copied blocks)
 # makes the family's structure obvious at a glance and a new
 # indicator is one row. (slug, name, upstream distance-producer slug).
-_FAMILY_1: tuple[tuple[str, str, str], ...] = (
+_FAMILY_1: tuple[tuple[str, str, str, MetricLabel], ...] = (
     (
         "sp_access_fresh_food_market_score",
         "Sample-point access to fresh food market",
         "sp_distance_fresh_food_market_m",
+        MetricLabel(
+            label="Access to a fresh food market",
+            summary="A fresh food market or supermarket within a 500 m walk.",
+            unit_label="% with access",
+            grid_unit_label="access score (0–100)",
+            topic="access",
+        ),
     ),
     (
         "sp_access_convenience_score",
         "Sample-point access to convenience store",
         "sp_distance_convenience_m",
+        MetricLabel(
+            label="Access to a convenience store",
+            summary="A convenience store within a 500 m walk.",
+            unit_label="% with access",
+            grid_unit_label="access score (0–100)",
+            topic="access",
+        ),
     ),
     (
         "sp_access_pt_osm_any_score",
         "Sample-point access to public transport (OSM)",
         "sp_distance_public_transport_osm_m",
+        MetricLabel(
+            label="Access to public transport (mapped stops)",
+            summary="Any mapped public transport stop within a 500 m walk.",
+            unit_label="% with access",
+            grid_unit_label="access score (0–100)",
+            topic="access",
+        ),
     ),
     (
         "sp_access_public_open_space_any_score",
         "Sample-point access to public open space (any size)",
         "sp_distance_public_open_space_any_m",
+        MetricLabel(
+            label="Access to public open space",
+            summary="A public open space of any size within a 500 m walk.",
+            unit_label="% with access",
+            grid_unit_label="access score (0–100)",
+            topic="access",
+        ),
     ),
     (
         "sp_access_pt_gtfs_any_score",
         "Sample-point access to public transport (GTFS, any frequency)",
         "sp_distance_pt_stop_m",
+        MetricLabel(
+            label="Access to timetabled public transport",
+            summary="A timetabled public transport stop within a 500 m walk.",
+            unit_label="% with access",
+            grid_unit_label="access score (0–100)",
+            topic="access",
+        ),
     ),
     (
         "sp_access_public_open_space_large_score",
         "Sample-point access to large public open space",
         "sp_distance_public_open_space_large_m",
+        MetricLabel(
+            label="Access to a large public open space",
+            summary="A public open space larger than 1.5 hectares within a 500 m walk.",
+            unit_label="% with access",
+            grid_unit_label="access score (0–100)",
+            topic="access",
+        ),
     ),
     (
         "sp_access_pt_gtfs_freq_30_score",
         "Sample-point access to public transport (GTFS, headway <=30min)",
         "sp_distance_pt_stop_headway_le_30_m",
+        MetricLabel(
+            label="Public transport every 30 minutes or better",
+            summary="A stop with service every 30 minutes or better, within a 500 m walk.",
+            unit_label="% with access",
+            grid_unit_label="access score (0–100)",
+            topic="access",
+        ),
     ),
     (
         "sp_access_pt_gtfs_freq_20_score",
         "Sample-point access to public transport (GTFS, headway <=20min)",
         "sp_distance_pt_stop_headway_le_20_m",
+        MetricLabel(
+            label="Public transport every 20 minutes or better",
+            summary="A stop with service every 20 minutes or better, within a 500 m walk.",
+            unit_label="% with access",
+            grid_unit_label="access score (0–100)",
+            topic="access",
+        ),
     ),
 )
 
 
-def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
+def _build(row: tuple[str, str, str, MetricLabel]) -> tuple[dict[str, Any], KernelBody]:
     """The ``indicator(...)`` kwargs + shared kernel body for one Family-1 entry.
     The per-slug importable-attribute install is handled by
     ``register_from_table``."""
-    slug, name, dependency_slug = row
+    slug, name, dependency_slug, publication = row
     kwargs = dict(
         slug=slug,
+        publication=publication,
         name=name,
         description=(
             "Accessibility score computed from the upstream distance producer "
@@ -163,6 +221,7 @@ def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
         version="1",
         computation_kind="composite",
         result_grain="sample_point",
+        result_storage="intermediate",
         value_type="numeric",
         unit="score_0_1",
         valid_min=0.0,

@@ -500,6 +500,7 @@ def test_fingerprint_is_identical_with_and_without_the_cache() -> None:
         spec, scenario_id=None
     )  # type: ignore[arg-type]
 
+    spec.scientific_resources = ()
     digest_cached = compute_input_fingerprint(spec, {}, cached, None, None)  # type: ignore[arg-type]
     digest_uncached = compute_input_fingerprint(spec, {}, uncached, None, None)  # type: ignore[arg-type]
     assert digest_cached == digest_uncached

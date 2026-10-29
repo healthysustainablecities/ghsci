@@ -14,11 +14,13 @@ import functools
 import hashlib
 import importlib.util
 from collections.abc import Iterator
+from importlib import resources
 from pathlib import Path
 from typing import Any, Protocol
 
 from ghsci._code_identity import (
     code_identity,
+    files_digest,
     import_closure,
     source_digest,
     storage_code_files,
@@ -45,7 +47,7 @@ def _shared_core_files() -> list[Path]:
 
     Convention (load-bearing): a **public** module in ``builtins/`` (e.g.
     ``accessibility.py``, ``covariates.py``) is a *family* module — its edits
-    bust only the slugs it defines (the per-module level). An **underscore**
+    bust the slugs it defines and dependent families (the per-module level). An **underscore**
     module in ``builtins/`` is shared plumbing — its edits bust everything.
     ``_rollups.py`` defines slugs AND sits in the shared bucket; its edits are
     table-wide by nature, so bust-all is the correct grain there.
@@ -105,22 +107,28 @@ def _shared_core_hash() -> str:
 
 @functools.lru_cache(maxsize=256)
 def _module_source_hash(module_name: str) -> str:
-    """SHA-256 of one module's syntax tree without its docstrings
-    (:func:`~ghsci._code_identity.source_digest`, the per-module level). A module
-    without a resolvable source file (dynamically exec'd code) hashes to a
-    constant sentinel — for such kernels only the manual ``version`` label and
-    the shared level govern code identity.
+    """The defining module and its transitive builtin dependencies.
 
-    Deployment constraint (Codex review of d70f4f4): the sentinel makes the
-    fingerprint deployment-format dependent — a bytecode-only / zipapp install
-    would hash ``"no-source"`` while a source install hashes real bytes, so
-    API-vs-worker processes MUST run from the same install format. v1 always
-    does (one venv, source install; the worker subprocess spawns from it), and
-    the failure mode is a benign cache miss (recompute), never stale reuse."""
+    Stop at the engine/package facade: those files already belong to the
+    shared hash, and traversing the registration imports would reach unrelated
+    families. Ordinary and function-local imports, relative imports and cycles
+    are handled by the existing import-closure walker.
+    """
     spec = importlib.util.find_spec(module_name)
     if spec is None or spec.origin is None or not Path(spec.origin).is_file():
         return "no-source"
-    return source_digest(Path(spec.origin).read_bytes())
+    builtins = Path(__file__).resolve().parent / "builtins"
+    path = Path(spec.origin).resolve()
+    if not path.is_relative_to(builtins):
+        # External definitions (including standalone test kernels) need no
+        # source-tree-relative path; retain their defining-module identity.
+        return source_digest(path.read_bytes())
+    return files_digest(
+        import_closure(
+            [Path(spec.origin)],
+            within=lambda p: p.is_relative_to(builtins) and p.name != "__init__.py",
+        )
+    )
 
 
 def indicator_code_version(spec: IndicatorSpec) -> str:
@@ -140,12 +148,9 @@ def indicator_code_version(spec: IndicatorSpec) -> str:
       ``covariates.py`` no longer forces the ~13-minute accessibility Dijkstras
       to recompute.
 
-    Residual (accepted): a family module importing another *family* module
-    would not see the importee's edits at this level — keep cross-family
-    imports out of ``builtins/`` (shared code goes in underscore modules; the
-    convention is stated in ``_shared_core_files``). Within one process both
-    levels are cached, so "same code + same inputs ⇒ same fingerprint ⇒ reuse"
-    holds inside a run.
+    The family level includes imported builtin helpers and families. Scientific
+    resources are explicit, byte-addressed dependencies; absent resources fail
+    closed instead of silently allowing reuse.
     """
     module_name = spec.implementation_ref.split(":", 1)[0]
     digest = hashlib.sha256()
@@ -154,6 +159,16 @@ def indicator_code_version(spec: IndicatorSpec) -> str:
     digest.update(module_name.encode())
     digest.update(b"\0")
     digest.update(_module_source_hash(module_name).encode())
+    for resource in sorted(spec.scientific_resources):
+        package, name = resource.split(":", 1)
+        digest.update(b"\0")
+        digest.update(resource.encode())
+        digest.update(b"\0")
+        digest.update(
+            hashlib.sha256(
+                resources.files(package).joinpath(name).read_bytes()
+            ).digest()
+        )
     return digest.hexdigest()
 
 

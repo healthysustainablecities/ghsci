@@ -83,6 +83,7 @@ def _register_chain() -> None:
         name="sample point metric",
         computation_kind="direct",
         result_grain="sample_point",
+        result_storage="intermediate",
         value_type="numeric",
         unit="x",
         valid_min=0.0,
@@ -196,6 +197,52 @@ def _values(backend: Any, rs: Any) -> dict[Any, float | None]:
 
 
 # ---- the intermediate itself -------------------------------------------
+
+
+@pytest.mark.parametrize("storage", ["persisted", "intermediate"])
+@pytest.mark.parametrize("transport", ["rows", "batch"])
+@pytest.mark.parametrize("fault", ["duplicate", "missing"])
+def test_invalid_feature_outputs_never_complete_successfully(
+    project_backend,
+    monkeypatch,
+    storage,
+    transport,
+    fault,
+):
+    from ghsci.indicators import IndicatorResultBatch, IndicatorWorkerError
+    from ghsci.storage.errors import NotFoundError, PreconditionFailedError
+
+    monkeypatch.delenv("GHSCI_PERSIST_SAMPLE_GRAIN", raising=False)
+    backend, project_id, snapshot_id = project_backend
+    _, points, _ = _seed(backend)
+    spec = indicator_registry.get_spec(_SP_SLUG).model_copy(
+        update={"result_storage": storage}
+    )
+    ids = [points[0].id, points[0].id if fault == "duplicate" else uuid4()]
+
+    def bad_kernel(ctx, inputs, params):
+        if transport == "batch":
+            return IndicatorResultBatch(feature_ids=ids, values=[1, 2])
+        return [
+            IndicatorResultRow(feature_id=fid, value=value)
+            for fid, value in zip(ids, [1, 2], strict=True)
+        ]
+
+    bad_kernel.__indicator_spec__ = spec
+    monkeypatch.setitem(indicator_registry._kernels, _SP_SLUG, bad_kernel)
+    expected = (
+        NotFoundError
+        if fault == "missing"
+        else (PreconditionFailedError, IndicatorWorkerError)
+    )
+    with pytest.raises(expected):
+        _worker(backend, project_id, snapshot_id).run_indicator(_SP_SLUG)
+    assert (
+        backend.indicator_result.find_latest_succeeded_result_set(
+            indicator_slug=_SP_SLUG, scenario_id=None, network_mode=None
+        )
+        is None
+    )
 
 
 def test_sample_grain_result_set_succeeds_while_writing_no_rows(

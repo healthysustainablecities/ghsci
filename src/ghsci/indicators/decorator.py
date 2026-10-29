@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+from ghsci.indicators._metric_labels import MetricLabel
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
     IndicatorContext,
@@ -70,6 +71,11 @@ class IndicatorSpec(BaseModel):
     leave this ``None``. Consumed by the metric-family projection backing ``GET
     /catalog/metrics``; deliberately NOT written to the catalog manifest."""
     version: str = "1"
+    publication: MetricLabel | None = None
+    """Editorial metadata, declared once per published metric family."""
+    scientific_resources: tuple[str, ...] = ()
+    """Bundled scientific inputs as ``package:relative/path``; bytes enter reuse identity."""
+    result_storage: Literal["persisted", "intermediate"] = "persisted"
     status: IndicatorStatus = "active"
 
     # Computation
@@ -99,6 +105,44 @@ class IndicatorSpec(BaseModel):
     catalog sync writes it to
     ``curated.indicator_definition.parameters_json``."""
     materializations: list[Literal["geojson", "mvt", "cog", "geoparquet", "csv"]] = []
+
+    @field_validator("scientific_resources")
+    @classmethod
+    def _resource_identifiers(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        for value in values:
+            package, separator, name = value.partition(":")
+            if (
+                not separator
+                or not package
+                or not name
+                or name.startswith("/")
+                or "\\" in name
+                or any(p in {"", ".", ".."} for p in name.split("/"))
+            ):
+                raise IndicatorDefinitionError(
+                    "scientific_resources requires package:relative/path identifiers"
+                )
+        return values
+
+    @model_validator(mode="after")
+    def _supported_execution_contract(self) -> IndicatorSpec:
+        for alias, inp in self.inputs.items():
+            if inp.filters:
+                raise IndicatorDefinitionError(
+                    f"input {alias!r}: filters are not implemented"
+                )
+            if inp.cardinality != "many":
+                raise IndicatorDefinitionError(
+                    f"input {alias!r}: cardinality='one' is not implemented"
+                )
+        if self.result_storage == "intermediate" and self.value_type not in {
+            "numeric",
+            "integer",
+        }:
+            raise IndicatorDefinitionError(
+                "result_storage='intermediate' requires numeric/integer values"
+            )
+        return self
 
     @field_validator("slug")
     @classmethod
@@ -265,6 +309,9 @@ def indicator(
     description: str | None = None,
     category: str | None = None,
     metric_family: str | None = None,
+    publication: MetricLabel | None = None,
+    scientific_resources: tuple[str, ...] = (),
+    result_storage: Literal["persisted", "intermediate"] = "persisted",
     version: str = "1",
     status: IndicatorStatus = "active",
     applies_to: list[str] | None = None,
@@ -303,6 +350,9 @@ def indicator(
                 description=description,
                 category=category,
                 metric_family=metric_family,
+                publication=publication,
+                scientific_resources=scientific_resources,
+                result_storage=result_storage,
                 version=version,
                 status=status,
                 computation_kind=computation_kind,

@@ -29,18 +29,18 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.indicators._metric_labels import (
     BASIS_NOTES,
     GRAIN_LABELS,
-    METRIC_LABELS,
     TOPICS,
+    MetricLabel,
 )
-from ghsci.indicators.decorator import IndicatorSpec
+from ghsci.indicators.decorator import IndicatorDefinitionError, IndicatorSpec
 from ghsci.indicators.idl import IndicatorResultInput
-from ghsci.indicators.registry import indicator_registry
+from ghsci.indicators.registry import IndicatorRegistry, indicator_registry
 
 # Finest → coarsest. ``sample_point`` ⊂ ``grid_cell`` ⊂ ``region``.
 _GRAIN_ORDER = {"sample_point": 0, "grid_cell": 1, "region": 2}
 
 PORTAL_GRAINS: tuple[str, ...] = ("grid_cell", "region")
-"""The grains the portal exposes, and the whole of the publication rule.
+"""The grains eligible for portal publication.
 
 ``grid_cell`` paints the choropleth; ``region`` is the city figure. They are
 different *roles*, not competing options — which is why nothing here picks a
@@ -48,8 +48,8 @@ different *roles*, not competing options — which is why nothing here picks a
 tool's published data dictionary reports at city and grid scale only, and never
 reports a distance at all.
 
-A family with no member at either grain is not a portal object. That single
-predicate is what drops the distance producers — there is no slug list anywhere.
+A family also needs an explicit publication declaration. Storage policy is
+independent: non-portal grains are persisted unless explicitly intermediate.
 """
 
 
@@ -111,9 +111,10 @@ def _basis(spec: IndicatorSpec) -> str:
     return "direct"
 
 
-def metric_families() -> list[MetricFamily]:
+def metric_families(registry: IndicatorRegistry | None = None) -> list[MetricFamily]:
     """Project the registry into metric families, sorted by ``key``."""
-    specs = {s.slug: s for s in indicator_registry.all_specs()}
+    registry = indicator_registry if registry is None else registry
+    specs = {s.slug: s for s in registry.all_specs()}
 
     def root(slug: str) -> str:
         seen: set[str] = set()
@@ -206,27 +207,54 @@ class PublishedMetricsResponse(BaseModel):
     items: list[PublishedMetric]
 
 
+def metric_publications(
+    registry: IndicatorRegistry | None = None,
+) -> dict[str, MetricLabel]:
+    """Family metadata derived from definitions; no parallel registration table.
+
+    A family may have multiple direct roots. Metadata belongs to exactly one
+    member, not necessarily its root or a member at a portal grain.
+    """
+    registry = indicator_registry if registry is None else registry
+    specs = {s.slug: s for s in registry.all_specs()}
+    publications: dict[str, MetricLabel] = {}
+    for family in metric_families(registry):
+        owners = [
+            specs[g.slug]
+            for g in family.grains
+            if specs[g.slug].publication is not None
+        ]
+        if len(owners) > 1:
+            raise IndicatorDefinitionError(
+                f"metric family {family.key!r}: publication must have one owner, got {[s.slug for s in owners]}"
+            )
+        if owners:
+            publication = owners[0].publication
+            assert publication is not None
+            publications[family.key] = publication
+    return publications
+
+
 def published_metrics() -> list[PublishedMetric]:
     """The portal projection: metric families narrowed to :data:`PORTAL_GRAINS` and
     dressed in editorial copy.
 
-    A family with no portal grain is dropped — which is exactly, and only, the
-    sample-point distance producers. Their results are still computed, stored and
-    exportable; they simply are not something the portal indexes.
+    A family needs both a portal grain and a publication declaration. Its
+    computation and storage policy do not depend on whether it is published.
 
-    ``METRIC_LABELS`` is subscripted directly: a published family without copy is a
-    loud ``KeyError`` here and a failing completeness test long before that, so a
-    ``.get()`` fallback would be an unreachable branch."""
+    Families opt into publication with one metadata owner. Unpublished research
+    definitions remain computable without breaking the catalog endpoint."""
     specs = {s.slug: s for s in indicator_registry.all_specs()}
+    publications = metric_publications()
     topic_label = dict(TOPICS)
     topic_rank = {key: i for i, (key, _) in enumerate(TOPICS)}
 
     published: list[PublishedMetric] = []
     for family in metric_families():
         grains = [g for g in family.grains if g.grain in PORTAL_GRAINS]
-        if not grains:
+        if not grains or family.key not in publications:
             continue
-        copy = METRIC_LABELS[family.key]
+        copy = publications[family.key]
         published.append(
             PublishedMetric(
                 key=family.key,
@@ -261,5 +289,7 @@ __all__ = [
     "PublishedGrain",
     "PublishedMetric",
     "PublishedMetricsResponse",
+    "metric_families",
+    "metric_publications",
     "published_metrics",
 ]

@@ -84,6 +84,33 @@ def to_persisted_batch(
             f"indicator {spec.slug!r}: columnar batches currently support "
             "numeric/integer value types"
         )
+    # Inspect Python/object values before float64 destroys boolean identity.
+    # Native numeric arrays keep their vectorized path and incur no row scan.
+    dtype = getattr(batch.values, "dtype", None)
+    kind = getattr(dtype, "kind", None)
+    has_values = batch.nulls is None or not all(batch.nulls)
+    if kind == "b" and has_values:
+        raise IndicatorWorkerError(
+            f"indicator {spec.slug!r}: boolean value in numeric batch"
+        )
+    if kind in {"c", "M", "m", "V"} and has_values:
+        raise IndicatorWorkerError(
+            f"indicator {spec.slug!r}: columnar values must be real numbers"
+        )
+    if kind not in {"f", "i", "u", "b"}:
+        for i, value in enumerate(batch.values):
+            if batch.nulls is not None and batch.nulls[i]:
+                continue
+            if isinstance(value, bool | np.bool_):
+                raise IndicatorWorkerError(
+                    f"indicator {spec.slug!r}: boolean value in numeric batch"
+                )
+            if isinstance(
+                value, complex | np.complexfloating | np.datetime64 | np.timedelta64
+            ):
+                raise IndicatorWorkerError(
+                    f"indicator {spec.slug!r}: columnar values must be real numbers"
+                )
     try:
         values = np.asarray(batch.values, dtype=np.float64)
     except (TypeError, ValueError) as exc:
@@ -269,6 +296,10 @@ def intermediate_values(
     values: dict[FeatureId, float | None] = {}
     out_of_bounds = 0
     for row in kernel_rows:
+        if row.feature_id in values:
+            raise IndicatorWorkerError(
+                f"indicator {spec.slug!r}: duplicate feature_id={row.feature_id}"
+            )
         validate_kernel_row_value(spec, row)
         value = map_value_to_columns(row.value, spec.value_type)["value_numeric"]
         if is_out_of_bounds(value, spec):

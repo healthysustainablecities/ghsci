@@ -19,6 +19,7 @@ import json
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID
@@ -101,6 +102,13 @@ def _result_from_dict(d: dict[str, Any]) -> IndicatorResultRow:
 class DuckdbIndicatorResultRepository:
     def __init__(self, connection: duckdb.DuckDBPyConnection) -> None:
         self._con = connection
+
+    def validate_feature_ids(self, feature_ids: Iterable[FeatureId]) -> None:
+        with atomic(self._con):
+            for chunk in batched(feature_ids, _RESULT_WRITE_CHUNK_SIZE):
+                validate_feature_ids_exist(
+                    self._con, {str(fid) for fid in chunk}, entity="indicator_result"
+                )
 
     def open_result_set(
         self,

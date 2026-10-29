@@ -22,6 +22,7 @@ from typing import Any
 
 import shapely.wkb
 
+from ghsci.indicators._metric_labels import MetricLabel
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     FeatureInput,
@@ -55,6 +56,12 @@ def cell_area_km2(cell: Any) -> float:
 
 
 @indicator(
+    publication=MetricLabel(
+        label="Population density",
+        summary="People per km² in each place itself, not its surroundings.",
+        unit_label="people per km²",
+        topic="density",
+    ),
     slug="population_per_sqkm",
     name="Population per square km",
     description=(

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ghsci.indicators._metric_labels import MetricLabel
 from ghsci.indicators.builtins._kernels import (
     element_wise_max,
     element_wise_weighted_mean,
@@ -54,6 +55,13 @@ from ghsci.indicators.idl import (
 
 
 @indicator(
+    publication=MetricLabel(
+        label="Access to any public transport",
+        summary="Any public transport stop within a 500 m walk.",
+        unit_label="% with access",
+        grid_unit_label="access score (0–100)",
+        topic="access",
+    ),
     slug="sp_access_pt_any_score",
     name="Sample-point access to public transport (any source)",
     description=(
@@ -66,6 +74,7 @@ from ghsci.indicators.idl import (
     version="1",
     computation_kind="composite",
     result_grain="sample_point",
+    result_storage="intermediate",
     value_type="numeric",
     unit="score_0_1",
     valid_min=0.0,
@@ -106,6 +115,12 @@ def sp_access_pt_any_score(
 
 
 @indicator(
+    publication=MetricLabel(
+        label="Daily living amenities nearby",
+        summary="How many of food, convenience and transport are within a 500 m walk.",
+        unit_label="amenities nearby (0 to 3)",
+        topic="access",
+    ),
     slug="sp_daily_living_score",
     name="Sample-point daily living score",
     description=(
@@ -119,6 +134,7 @@ def sp_access_pt_any_score(
     version="1",
     computation_kind="composite",
     result_grain="sample_point",
+    result_storage="intermediate",
     value_type="numeric",
     # Metadata reflects the published default (``sum`` → 3 binary components,
     # range 0–3); under ``weighted_mean`` (opt-in) values land in [0, 1].
@@ -180,6 +196,12 @@ def sp_daily_living_score(
 
 
 @indicator(
+    publication=MetricLabel(
+        label="Walkability",
+        summary="Density, street connectivity and daily living combined. 0 is this city's average.",
+        unit_label="relative score",
+        topic="walkability",
+    ),
     slug="sp_walkability_index",
     name="Sample-point walkability index (z-score sum)",
     description=(
@@ -194,6 +216,7 @@ def sp_daily_living_score(
     version="1",
     computation_kind="composite",
     result_grain="sample_point",
+    result_storage="intermediate",
     value_type="numeric",
     aggregation_method="mean",
     inputs={
@@ -256,6 +279,12 @@ _ALL_CITIES_COMPONENTS = {
 
 
 @indicator(
+    publication=MetricLabel(
+        label="Walkability relative to 25 cities",
+        summary="Density, street connectivity and daily living combined. 0 is the average of 25 cities worldwide.",
+        unit_label="relative score",
+        topic="walkability",
+    ),
     slug="all_cities_walkability",
     name="Grid-cell walkability relative to 25 cities",
     description=(
@@ -317,6 +346,7 @@ def _meets_threshold(inputs: dict[str, Any], base_slug: str) -> IndicatorResultB
 
 def _threshold_flag_spec(base_slug: str, what: str) -> dict[str, Any]:
     return dict(
+        scientific_resources=("ghsci.loaders.data:walkability_benchmark_25city.yaml",),
         slug=f"{base_slug}_meets_threshold",
         name=f"Grid-cell {what} meets the walking threshold",
         description=(
@@ -343,7 +373,16 @@ def _threshold_flag_spec(base_slug: str, what: str) -> dict[str, Any]:
     )
 
 
-@indicator(**_threshold_flag_spec("local_nh_population_density", "population density"))
+@indicator(
+    **_threshold_flag_spec("local_nh_population_density", "population density"),
+    publication=MetricLabel(
+        label="Dense enough for walking",
+        summary="At least 5,700 people per km² nearby: dense enough to support walking for transport.",
+        unit_label="% of people",
+        grid_unit_label="meets the threshold (100) or not (0)",
+        topic="walkability",
+    ),
+)
 def local_nh_population_density_meets_threshold(
     _ctx: IndicatorContext,
     inputs: dict[str, Any],
@@ -353,7 +392,14 @@ def local_nh_population_density_meets_threshold(
 
 
 @indicator(
-    **_threshold_flag_spec("local_nh_intersection_density", "intersection density")
+    **_threshold_flag_spec("local_nh_intersection_density", "intersection density"),
+    publication=MetricLabel(
+        label="Connected enough for walking",
+        summary="At least 100 street intersections per km² nearby: enough to support walking for transport.",
+        unit_label="% of people",
+        grid_unit_label="meets the threshold (100) or not (0)",
+        topic="walkability",
+    ),
 )
 def local_nh_intersection_density_meets_threshold(
     _ctx: IndicatorContext,
@@ -367,7 +413,15 @@ def local_nh_intersection_density_meets_threshold(
 
 
 @indicator(
+    publication=MetricLabel(
+        label="Walkability above the 25-city median",
+        summary="Walkability higher than the median of 25 cities worldwide.",
+        unit_label="% of people",
+        grid_unit_label="above the median (100) or not (0)",
+        topic="walkability",
+    ),
     slug="all_cities_walkability_above_median",
+    scientific_resources=("ghsci.loaders.data:walkability_benchmark_25city.yaml",),
     name="Grid-cell walkability above the 25-city median",
     description=(
         "100 where the cell's all_cities_walkability is above the median of "

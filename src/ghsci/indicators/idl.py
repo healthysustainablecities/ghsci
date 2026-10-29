@@ -14,7 +14,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 from pydantic.json_schema import SkipJsonSchema
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
@@ -34,6 +41,9 @@ from ghsci.storage.ids import (
 from ghsci.storage.interfaces.observation import QualityFlag, ValueType
 
 # ---- Input discriminated union --------------------------------------
+
+_QUALITY_FLAG: TypeAdapter[QualityFlag] = TypeAdapter(QualityFlag)
+_CONFIDENCE: TypeAdapter[float | None] = TypeAdapter(float | None)
 
 
 class _InputCommon(BaseModel):
@@ -371,6 +381,21 @@ class IndicatorResultRow(BaseModel):
     confidence: float | None = None
     lineage_json: dict[str, Any] = {}
 
+    @field_validator("value", mode="before")
+    @classmethod
+    def _preserve_scalar_types(cls, value: Any) -> Any:
+        # Pydantic otherwise coerces numpy bools to 0.0/1.0 before the worker
+        # can enforce a numeric indicator's no-booleans contract.
+        import numpy as np
+
+        if isinstance(
+            value, complex | np.complexfloating | np.datetime64 | np.timedelta64
+        ):
+            raise ValueError(
+                "indicator values must not coerce complex numbers or dates to numeric values"
+            )
+        return bool(value) if isinstance(value, np.bool_) else value
+
     @model_validator(mode="after")
     def _value_or_null_quality(self) -> IndicatorResultRow:
         """Quality flag ``null`` is the only path that allows
@@ -416,6 +441,18 @@ class IndicatorResultBatch:
             raise ValueError("nulls and values must have identical lengths")
         if self.quality_flag == "null":
             raise ValueError("columnar batches do not encode null values")
+        object.__setattr__(
+            self, "quality_flag", _QUALITY_FLAG.validate_python(self.quality_flag)
+        )
+        object.__setattr__(
+            self, "confidence", _CONFIDENCE.validate_python(self.confidence)
+        )
+        if self.nulls is not None:
+            import numpy as np
+
+            mask = np.asarray(self.nulls)
+            if mask.ndim != 1 or (len(mask) and mask.dtype.kind != "b"):
+                raise ValueError("nulls must be a one-dimensional boolean mask")
 
     def __len__(self) -> int:
         return len(self.feature_ids)

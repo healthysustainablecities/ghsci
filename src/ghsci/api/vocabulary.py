@@ -193,13 +193,13 @@ def english() -> dict[str, str]:
     from ghsci.indicators._metric_labels import (
         BASIS_NOTES,
         GRAIN_LABELS,
-        METRIC_LABELS,
         TOPICS,
     )
+    from ghsci.indicators.metrics import metric_publications
     from ghsci.settings.project_config import ProjectConfig
 
     words: dict[str, str] = {}
-    for key, copy in METRIC_LABELS.items():
+    for key, copy in metric_publications().items():
         words[f"metric.{key}.label"] = copy.label
         words[f"metric.{key}.summary"] = copy.summary
         words[f"metric.{key}.unit_label"] = copy.unit_label
@@ -253,8 +253,10 @@ def localized_metrics(
     labels within each topic, as English is."""
     if locale == BASE_LOCALE:
         return items
-    from ghsci.indicators._metric_labels import BASIS_NOTES, METRIC_LABELS, TOPICS
+    from ghsci.indicators._metric_labels import BASIS_NOTES, TOPICS
+    from ghsci.indicators.metrics import metric_publications
 
+    publications = metric_publications()
     basis_of = {note: kind for kind, note in BASIS_NOTES.items()}
     topic_rank = {key: rank for rank, (key, _) in enumerate(TOPICS)}
 
@@ -263,7 +265,7 @@ def localized_metrics(
 
     def grain(metric: str, g: PublishedGrain) -> PublishedGrain:
         unit = "unit_label"
-        if g.grain == "grid_cell" and METRIC_LABELS[metric].grid_unit_label:
+        if g.grain == "grid_cell" and publications[metric].grid_unit_label:
             unit = "grid_unit_label"
         return g.model_copy(
             update={

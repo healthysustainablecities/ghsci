@@ -68,7 +68,7 @@ Bad indicators must fail at the earliest possible surface so the failure is chea
 |---|---|---|---|
 | 1 | Decorator-time | Python import of the indicator module | Type errors on decorator arguments; `@indicator` invariants the decorator checks at registration (e.g. `slug` is non-empty snake_case; `value_type` ∈ allowed set; `inputs` is a dict of typed input objects). |
 | 2 | Sync-time | Catalog sync algorithm | Indicator-metadata JSON Schema violations; dependency cycles; `result_grain` referencing an unregistered `feature_type`; parameter JSON Schema is itself invalid; slug collisions; required fields missing; `computation_kind` consistency rules (see below); typed-IDL coherence (see below). |
-| 3 | Plan-time | Planner builds the DAG for a request | Required input is unavailable in the project (no current observations, no current features of the required type, missing upstream `indicator_result_set`); `cardinality` constraint cannot be satisfied; explicit parameter override fails parameter JSON Schema. |
+| 3 | Plan-time | Planner builds the DAG for a request | Required input is unavailable in the project (no current observations, no current features of the required type, missing upstream `indicator_result_set`); explicit parameter override fails parameter JSON Schema. Unsupported cardinality/filter declarations are rejected at definition time. |
 | 4 | Run-time | Worker / kernel execution | Repository-port preconditions not met (e.g. unexpected null geometry); kernel-raised exceptions; backend errors. |
 
 Each surface has a documented error contract:
@@ -175,9 +175,15 @@ Composition:
 
 The hash is **not** the same as `input_fingerprint`. The manifest fingerprints the registry; `input_fingerprint` (defined in `06_CANONICAL_DATA_MODEL.md`) fingerprints a single execution.
 
+Code identity includes transitive builtin dependencies and explicitly declared
+scientific-resource bytes. Deploy the API and worker from the same source build
+and restart them together. This identity correction requires no database reset or
+migration: historical results remain intact, and the next computation may produce
+fresh result sets rather than reuse entries created under the old identity rules.
+
 ## Compute intermediates (which results are kept at all)
 
-Not every result set keeps rows. An indicator whose `result_grain` is outside `PORTAL_GRAINS` (`grid_cell`, `region`) is a **compute intermediate**: it runs, validates every value against its declared contract, opens and completes a result set with full lineage — and holds its values in a run-scoped store instead of writing them to `curated.indicator_result`.
+Not every result set keeps rows. An indicator explicitly declaring `result_storage="intermediate"` is a **compute intermediate**: it runs, validates values and feature references against its declared contract, opens and completes a result set with full lineage — and holds its values in a run-scoped store instead of writing them to `curated.indicator_result`. Storage defaults to `"persisted"` at every grain and is independent of portal visibility. Intermediate value types are currently numeric/integer only; invalid definitions fail before execution.
 
 Today that is the fifteen `sample_point` indicators — five distance producers, five access scores, two neighbourhood densities, three composites. They are 85–93 % of every persisted indicator row on a metro-scale project (London: 66.5 M of 74.3 M), no baked tile carries a sample-grain attribute, and the published data dictionary reports at city and grid scale only. Each exists to feed one of the four grid rollups that terminate its chain.
 

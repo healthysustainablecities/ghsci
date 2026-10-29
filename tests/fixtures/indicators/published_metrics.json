@@ -1,0 +1,615 @@
+[
+  {
+    "key": "sp_access_convenience_score",
+    "label": "Access to a convenience store",
+    "summary": "A convenience store within a 500 m walk.",
+    "unit_label": "% with access",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_access_500m_convenience_score",
+        "label": "Map grid",
+        "unit_label": "access score (0\u2013100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_access_500m_convenience_score",
+        "label": "Whole city",
+        "unit_label": "% with access",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "sp_access_fresh_food_market_score",
+    "label": "Access to a fresh food market",
+    "summary": "A fresh food market or supermarket within a 500 m walk.",
+    "unit_label": "% with access",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_access_500m_fresh_food_market_score",
+        "label": "Map grid",
+        "unit_label": "access score (0\u2013100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_access_500m_fresh_food_market_score",
+        "label": "Whole city",
+        "unit_label": "% with access",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "sp_access_public_open_space_large_score",
+    "label": "Access to a large public open space",
+    "summary": "A public open space larger than 1.5 hectares within a 500 m walk.",
+    "unit_label": "% with access",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_access_500m_public_open_space_large_score",
+        "label": "Map grid",
+        "unit_label": "access score (0\u2013100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_access_500m_public_open_space_large_score",
+        "label": "Whole city",
+        "unit_label": "% with access",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "sp_access_pt_any_score",
+    "label": "Access to any public transport",
+    "summary": "Any public transport stop within a 500 m walk.",
+    "unit_label": "% with access",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_access_500m_pt_any_score",
+        "label": "Map grid",
+        "unit_label": "access score (0\u2013100)",
+        "basis_note": "Averaged across the sample points inside each map square."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_access_500m_pt_any_score",
+        "label": "Whole city",
+        "unit_label": "% with access",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "sp_access_public_open_space_any_score",
+    "label": "Access to public open space",
+    "summary": "A public open space of any size within a 500 m walk.",
+    "unit_label": "% with access",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_access_500m_public_open_space_any_score",
+        "label": "Map grid",
+        "unit_label": "access score (0\u2013100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_access_500m_public_open_space_any_score",
+        "label": "Whole city",
+        "unit_label": "% with access",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "sp_access_pt_osm_any_score",
+    "label": "Access to public transport (mapped stops)",
+    "summary": "Any mapped public transport stop within a 500 m walk.",
+    "unit_label": "% with access",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_access_500m_pt_osm_any_score",
+        "label": "Map grid",
+        "unit_label": "access score (0\u2013100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_access_500m_pt_osm_any_score",
+        "label": "Whole city",
+        "unit_label": "% with access",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "sp_access_pt_gtfs_any_score",
+    "label": "Access to timetabled public transport",
+    "summary": "A timetabled public transport stop within a 500 m walk.",
+    "unit_label": "% with access",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_access_500m_pt_gtfs_any_score",
+        "label": "Map grid",
+        "unit_label": "access score (0\u2013100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_access_500m_pt_gtfs_any_score",
+        "label": "Whole city",
+        "unit_label": "% with access",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "sp_daily_living_score",
+    "label": "Daily living amenities nearby",
+    "summary": "How many of food, convenience and transport are within a 500 m walk.",
+    "unit_label": "amenities nearby (0 to 3)",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "local_daily_living",
+        "label": "Map grid",
+        "unit_label": "amenities nearby (0 to 3)",
+        "basis_note": "Averaged across the sample points inside each map square."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_daily_living",
+        "label": "Whole city",
+        "unit_label": "amenities nearby (0 to 3)",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "mean_daily_living",
+    "label": "Daily living amenities nearby, simple average",
+    "summary": "The plain average over the city's map squares, whether or not anyone lives there.",
+    "unit_label": "amenities nearby (0 to 3)",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "mean_daily_living",
+        "label": "Whole city",
+        "unit_label": "amenities nearby (0 to 3)",
+        "basis_note": "Averaged across the map squares of the city, each counted once however many people live in it."
+      }
+    ]
+  },
+  {
+    "key": "sp_access_pt_gtfs_freq_20_score",
+    "label": "Public transport every 20 minutes or better",
+    "summary": "A stop with service every 20 minutes or better, within a 500 m walk.",
+    "unit_label": "% with access",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_access_500m_pt_gtfs_freq_20_score",
+        "label": "Map grid",
+        "unit_label": "access score (0\u2013100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_access_500m_pt_gtfs_freq_20_score",
+        "label": "Whole city",
+        "unit_label": "% with access",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "sp_access_pt_gtfs_freq_30_score",
+    "label": "Public transport every 30 minutes or better",
+    "summary": "A stop with service every 30 minutes or better, within a 500 m walk.",
+    "unit_label": "% with access",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_access_500m_pt_gtfs_freq_30_score",
+        "label": "Map grid",
+        "unit_label": "access score (0\u2013100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_access_500m_pt_gtfs_freq_30_score",
+        "label": "Whole city",
+        "unit_label": "% with access",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "local_nh_intersection_density_meets_threshold",
+    "label": "Connected enough for walking",
+    "summary": "At least 100 street intersections per km\u00b2 nearby: enough to support walking for transport.",
+    "unit_label": "% of people",
+    "topic": "walkability",
+    "topic_label": "Walkability",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "local_nh_intersection_density_meets_threshold",
+        "label": "Map grid",
+        "unit_label": "meets the threshold (100) or not (0)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_nh_intersection_density_meets_threshold",
+        "label": "Whole city",
+        "unit_label": "% of people",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "local_nh_population_density_meets_threshold",
+    "label": "Dense enough for walking",
+    "summary": "At least 5,700 people per km\u00b2 nearby: dense enough to support walking for transport.",
+    "unit_label": "% of people",
+    "topic": "walkability",
+    "topic_label": "Walkability",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "local_nh_population_density_meets_threshold",
+        "label": "Map grid",
+        "unit_label": "meets the threshold (100) or not (0)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_nh_population_density_meets_threshold",
+        "label": "Whole city",
+        "unit_label": "% of people",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "sp_walkability_index",
+    "label": "Walkability",
+    "summary": "Density, street connectivity and daily living combined. 0 is this city's average.",
+    "unit_label": "relative score",
+    "topic": "walkability",
+    "topic_label": "Walkability",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "local_walkability",
+        "label": "Map grid",
+        "unit_label": "relative score",
+        "basis_note": "Averaged across the sample points inside each map square."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_walkability",
+        "label": "Whole city",
+        "unit_label": "relative score",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "all_cities_walkability_above_median",
+    "label": "Walkability above the 25-city median",
+    "summary": "Walkability higher than the median of 25 cities worldwide.",
+    "unit_label": "% of people",
+    "topic": "walkability",
+    "topic_label": "Walkability",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "all_cities_walkability_above_median",
+        "label": "Map grid",
+        "unit_label": "above the median (100) or not (0)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_all_cities_walkability_above_median",
+        "label": "Whole city",
+        "unit_label": "% of people",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "all_cities_walkability",
+    "label": "Walkability relative to 25 cities",
+    "summary": "Density, street connectivity and daily living combined. 0 is the average of 25 cities worldwide.",
+    "unit_label": "relative score",
+    "topic": "walkability",
+    "topic_label": "Walkability",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "all_cities_walkability",
+        "label": "Map grid",
+        "unit_label": "relative score",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "mean_walkability",
+    "label": "Walkability, simple average",
+    "summary": "The plain average over the city's map squares, whether or not anyone lives there.",
+    "unit_label": "relative score",
+    "topic": "walkability",
+    "topic_label": "Walkability",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "mean_walkability",
+        "label": "Whole city",
+        "unit_label": "relative score",
+        "basis_note": "Averaged across the map squares of the city, each counted once however many people live in it."
+      }
+    ]
+  },
+  {
+    "key": "neighbourhood_population_density",
+    "label": "Neighbourhood population density",
+    "summary": "People per km\u00b2 in the surrounding walkable neighbourhood.",
+    "unit_label": "people per km\u00b2",
+    "topic": "density",
+    "topic_label": "Density and street connectivity",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "local_nh_population_density",
+        "label": "Map grid",
+        "unit_label": "people per km\u00b2",
+        "basis_note": "Averaged across the sample points inside each map square."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_nh_pop_density",
+        "label": "Whole city",
+        "unit_label": "people per km\u00b2",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "mean_nh_pop_density",
+    "label": "Neighbourhood population density, simple average",
+    "summary": "The plain average over the city's map squares, whether or not anyone lives there.",
+    "unit_label": "people per km\u00b2",
+    "topic": "density",
+    "topic_label": "Density and street connectivity",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "mean_nh_pop_density",
+        "label": "Whole city",
+        "unit_label": "people per km\u00b2",
+        "basis_note": "Averaged across the map squares of the city, each counted once however many people live in it."
+      }
+    ]
+  },
+  {
+    "key": "neighbourhood_intersection_density",
+    "label": "Neighbourhood street connectivity",
+    "summary": "Street intersections per km\u00b2 in the surrounding walkable neighbourhood.",
+    "unit_label": "intersections per km\u00b2",
+    "topic": "density",
+    "topic_label": "Density and street connectivity",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "local_nh_intersection_density",
+        "label": "Map grid",
+        "unit_label": "intersections per km\u00b2",
+        "basis_note": "Averaged across the sample points inside each map square."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_nh_intersection_density",
+        "label": "Whole city",
+        "unit_label": "intersections per km\u00b2",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "mean_nh_intersection_density",
+    "label": "Neighbourhood street connectivity, simple average",
+    "summary": "The plain average over the city's map squares, whether or not anyone lives there.",
+    "unit_label": "intersections per km\u00b2",
+    "topic": "density",
+    "topic_label": "Density and street connectivity",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "mean_nh_intersection_density",
+        "label": "Whole city",
+        "unit_label": "intersections per km\u00b2",
+        "basis_note": "Averaged across the map squares of the city, each counted once however many people live in it."
+      }
+    ]
+  },
+  {
+    "key": "population_density",
+    "label": "Population density",
+    "summary": "People per km\u00b2 in each place itself, not its surroundings.",
+    "unit_label": "people per km\u00b2",
+    "topic": "density",
+    "topic_label": "Density and street connectivity",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "population_per_sqkm",
+        "label": "Map grid",
+        "unit_label": "people per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_per_sqkm",
+        "label": "Whole city",
+        "unit_label": "people per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "sample_point_count",
+    "label": "Analysis sample points",
+    "summary": "Points the analysis measures from.",
+    "unit_label": "sample points",
+    "topic": "city_profile",
+    "topic_label": "City profile",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_sample_point_count",
+        "label": "Map grid",
+        "unit_label": "sample points",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "urban_sample_point_count",
+        "label": "Whole city",
+        "unit_label": "sample points",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "region_area_sqkm",
+    "label": "City area",
+    "summary": "Area of the study-area polygon, including any water inside it.",
+    "unit_label": "km\u00b2",
+    "topic": "city_profile",
+    "topic_label": "City profile",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_area_sqkm",
+        "label": "Map grid",
+        "unit_label": "km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "region_area_sqkm",
+        "label": "Whole city",
+        "unit_label": "km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "region_population",
+    "label": "City population",
+    "summary": "People living inside the study area.",
+    "unit_label": "people",
+    "topic": "city_profile",
+    "topic_label": "City profile",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_population",
+        "label": "Map grid",
+        "unit_label": "people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "region_population",
+        "label": "Whole city",
+        "unit_label": "people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "intersections_per_sqkm",
+    "label": "Street intersection density",
+    "summary": "Street intersections per km\u00b2 citywide.",
+    "unit_label": "intersections per km\u00b2",
+    "topic": "city_profile",
+    "topic_label": "City profile",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_intersections_per_sqkm",
+        "label": "Map grid",
+        "unit_label": "intersections per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "intersections_per_sqkm",
+        "label": "Whole city",
+        "unit_label": "intersections per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "intersection_count",
+    "label": "Street intersections",
+    "summary": "Street intersections in the study area.",
+    "unit_label": "intersections",
+    "topic": "city_profile",
+    "topic_label": "City profile",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_intersection_count",
+        "label": "Map grid",
+        "unit_label": "intersections",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "intersection_count",
+        "label": "Whole city",
+        "unit_label": "intersections",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  }
+]
