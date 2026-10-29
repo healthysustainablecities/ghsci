@@ -149,6 +149,11 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         unmet = postgres_requirement_unmet()
         if unmet:
             pytest.exit(unmet, returncode=pytest.ExitCode.USAGE_ERROR)
+    from tests._support.backends import postgres_app_requirement_unmet
+
+    unmet = postgres_app_requirement_unmet()
+    if unmet:
+        pytest.exit(unmet, returncode=pytest.ExitCode.USAGE_ERROR)
     dsn = os.environ.get("GHSCI_TEST_POSTGRES_DSN")
     if not dsn:
         return

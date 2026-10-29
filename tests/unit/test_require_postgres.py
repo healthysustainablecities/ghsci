@@ -20,6 +20,7 @@ import pytest
 from tests._support.backends import (
     POSTGRES_DSN_ENV,
     REQUIRE_POSTGRES_ENV,
+    postgres_app_requirement_unmet,
     postgres_requirement_unmet,
 )
 
@@ -38,6 +39,16 @@ def test_not_required_unless_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(REQUIRE_POSTGRES_ENV, raising=False)
     monkeypatch.setenv(POSTGRES_DSN_ENV, "")
     assert postgres_requirement_unmet() is None
+
+
+def test_application_role_gate_requires_an_explicit_dsn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GHSCI_REQUIRE_POSTGRES_APP_DSN", "1")
+    monkeypatch.delenv("GHSCI_TEST_POSTGRES_APP_DSN", raising=False)
+    assert "not set" in str(postgres_app_requirement_unmet())
+    monkeypatch.delenv("GHSCI_REQUIRE_POSTGRES_APP_DSN")
+    assert postgres_app_requirement_unmet() is None
 
 
 def test_required_without_a_dsn(monkeypatch: pytest.MonkeyPatch) -> None:

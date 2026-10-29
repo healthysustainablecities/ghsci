@@ -457,13 +457,17 @@ jobs:
             -o "-c listen_addresses='' -c unix_socket_directories=$sock"
           "$bin/psql" -h "$sock" -U postgres -qc "CREATE DATABASE ghsci_test"
           "$bin/psql" -h "$sock" -U postgres -d ghsci_test -qc "CREATE EXTENSION postgis"
+          "$bin/psql" -h "$sock" -U postgres -qc "CREATE ROLE ghsci_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
           echo "PG_BIN=$bin" >> "$GITHUB_ENV"
           echo "dsn=postgresql://postgres@/ghsci_test?host=$sock" >> "$GITHUB_OUTPUT"
+          echo "app_dsn=postgresql://ghsci_app@/ghsci_test?host=$sock" >> "$GITHUB_OUTPUT"
 
       - name: Tier 4 + 5 (loader integration, apply smoke / E2E)
         if: ${{ !cancelled() }}
         env:
           GHSCI_TEST_POSTGRES_DSN: ${{ steps.pg.outputs.dsn }}
+          GHSCI_TEST_POSTGRES_APP_DSN: ${{ steps.pg.outputs.app_dsn }}
+          GHSCI_REQUIRE_POSTGRES_APP_DSN: "1"
         # The `slow` tests are nightly's (nightly.yml runs every one).
         run: make test-integration test-e2e SKIP_SLOW=1 PYTEST_ARGS="--durations=30"
 

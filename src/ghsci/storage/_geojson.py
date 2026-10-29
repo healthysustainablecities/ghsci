@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Sequence
+from typing import Any
 
 import shapely
 
@@ -9,6 +10,12 @@ from ghsci.spatial.geo import reproject, reproject_many
 from ghsci.storage.ids import ScenarioId
 from ghsci.storage.interfaces.feature import FeatureGeoJSONRow, FeatureRow
 from ghsci.storage.interfaces.observation import ObservationRepository
+
+
+def geojson_geometries(geometries: Any, *, src_crs: str) -> list[dict[str, Any]]:
+    """Preserve the scenario path's full coordinate precision and XY transform."""
+    projected = reproject_many(geometries, src_crs=src_crs, dst_crs="EPSG:4326")
+    return [json.loads(json.dumps(shapely.geometry.mapping(g))) for g in projected]
 
 
 def scenario_geojson(
@@ -34,17 +41,16 @@ def scenario_geojson(
     if limit is not None:
         rows = rows[:limit]
         geometries = geometries[:limit]
-    geometries = reproject_many(geometries, src_crs=src_crs, dst_crs="EPSG:4326")
-    # mapping() uses tuples; the baseline SQL returns JSON arrays.
+    converted = geojson_geometries(geometries, src_crs=src_crs)
     return [
         FeatureGeoJSONRow(
             id=r.id,
             type_slug=r.type_slug,
             name=r.name,
-            geometry=json.loads(json.dumps(shapely.geometry.mapping(g))),
+            geometry=g,
             properties=dict(r.attributes_json),
         )
-        for r, g in zip(rows, geometries, strict=True)
+        for r, g in zip(rows, converted, strict=True)
     ]
 
 

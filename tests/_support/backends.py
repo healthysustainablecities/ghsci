@@ -79,6 +79,32 @@ def postgres_requirement_unmet() -> str | None:
     return None
 
 
+def postgres_app_requirement_unmet() -> str | None:
+    """The restricted-role leg must not silently disappear from deployment CI."""
+    if os.environ.get("GHSCI_REQUIRE_POSTGRES_APP_DSN") != "1":
+        return None
+    dsn = os.environ.get("GHSCI_TEST_POSTGRES_APP_DSN")
+    if not dsn:
+        return "GHSCI_REQUIRE_POSTGRES_APP_DSN=1 but GHSCI_TEST_POSTGRES_APP_DSN is not set"
+    try:
+        import psycopg
+
+        with psycopg.connect(dsn, connect_timeout=5) as conn:
+            privileged = conn.execute(
+                "SELECT rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole "
+                "FROM pg_roles WHERE rolname = current_user"
+            ).fetchone()
+            if not privileged or privileged[0]:
+                return (
+                    "the application-role test DSN must use a restricted runtime login"
+                )
+    except ImportError:
+        return "the application-role test requires psycopg"
+    except psycopg.Error:
+        return "the application-role test DSN cannot connect"
+    return None
+
+
 @contextmanager
 def open_backend(kind: str, tmp_path: Path | Any) -> Iterator[Any]:
     """Yield a fresh, function-scoped backend of ``kind``, closed on exit.

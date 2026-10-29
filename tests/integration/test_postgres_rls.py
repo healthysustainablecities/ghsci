@@ -94,6 +94,52 @@ ALICE = str(uuid4())
 BOB = str(uuid4())
 
 
+@pytest.mark.parametrize(
+    "table",
+    [
+        "feature",
+        "observation",
+        "observation_lineage",
+        "feature_relationship",
+        "indicator_result",
+        "grid_block",
+        "grid_cell_block",
+    ],
+)
+def test_runtime_cannot_bypass_parent_policy_through_a_partition(
+    rig: Any, table: str
+) -> None:
+    from psycopg import sql
+
+    from ghsci_server.storage_postgres._partitions import partition_name
+
+    backend, raw, schema = rig
+    alice_pid = _seed_project(backend, raw, ALICE)
+    with raw.transaction():
+        raw.execute("SET LOCAL ROLE ghsci_app")
+        _as_principal(raw, BOB)
+        assert (
+            _count(
+                raw,
+                sql.SQL("SELECT count(*) FROM {}").format(
+                    sql.Identifier(schema + "_curated", table)
+                ),
+            )
+            == 0
+        )
+        # Child tables do not inherit the parent's RLS policy when queried
+        # directly. Runtime SQL must go through the protected parent.
+        with pytest.raises(InsufficientPrivilege):
+            with raw.transaction():
+                raw.execute(
+                    sql.SQL("SELECT * FROM {}").format(
+                        sql.Identifier(
+                            schema + "_curated", partition_name(table, alice_pid)
+                        )
+                    )
+                ).fetchall()
+
+
 def test_the_app_role_with_no_principal_sees_nothing(rig: Any) -> None:
     backend, raw, _ = rig
     _seed_project(backend, raw, ALICE)

@@ -61,6 +61,8 @@ _MIGRATIONS = (
     "0019_grid_pyramid.sql",
     "0020_scrub_gtfs_secret.sql",
     "0021_loader_artifact_proof.sql",
+    "0022_partition_access.sql",
+    "0023_scoped_partition_creation.sql",
 )
 
 

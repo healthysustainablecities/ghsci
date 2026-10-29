@@ -22,7 +22,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from ghsci.storage._geojson import enrich_geojson, scenario_geojson
+from ghsci.storage._geojson import enrich_geojson, geojson_geometries
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
     FeatureId,
@@ -46,6 +46,7 @@ from ghsci.storage.row_mapping import feature_row
 from ghsci.storage.scenario_overlay import (
     apply_feature_get_overlay,
     apply_feature_overlay,
+    feature_overlay_changes,
     paginate_overlaid_rows,
 )
 from ghsci_server.storage_postgres._connection import PostgresConnections
@@ -508,19 +509,14 @@ class PostgresFeatureRepository:
                 attribute_keys=include_observations,
             )
 
+        removed: set[FeatureId] = set()
+        added: list[FeatureRow] = []
         if scenario_id is not None:
-            with self._connections.connection() as conn:
-                src_crs = layer_geometry_crs(conn, self._project_id, feature_type_slug)
-            return enriched(
-                scenario_geojson(
-                    self.list_current_features(
-                        feature_type_slug=feature_type_slug,
-                        scenario_id=scenario_id,
-                    ),
-                    src_crs=src_crs,
-                    bbox=bbox,
-                    limit=limit,
-                )
+            assert self._scenarios is not None, "scenario repo not bound"
+            removed, added = feature_overlay_changes(
+                scenarios=self._scenarios,
+                scenario_id=scenario_id,
+                feature_type_slug=feature_type_slug,
             )
 
         # Stored CRS is EPSG:4326 for every layer except sample_point, which
@@ -529,11 +525,46 @@ class PostgresFeatureRepository:
         # forms. The intersect runs in the layer's own CRS either way, so the
         # partial GiST index serves it.
         with self._connections.connection() as conn:
-            src_srid = self._layer_srid(conn, feature_type_slug)
+            src_crs = layer_geometry_crs(conn, self._project_id, feature_type_slug)
+            src_srid = crs_srid(src_crs)
         is_4326 = src_srid == 4326
         params: list[Any] = [self._project_id, feature_type_slug]
         geom_out = "geometry" if is_4326 else "ST_Transform(geometry, 4326)"
+        geometry_select = (
+            "upper(encode(ST_AsBinary(geometry), 'hex'))"
+            if scenario_id is not None
+            else f"ST_AsGeoJSON({geom_out})"
+        )
         clauses = ["project_id = %s", "is_current", "type_slug = %s"]
+        if removed:
+            clauses.append("id <> ALL(%s::uuid[])")
+            params.append(list(removed))
+        relation = "feature"
+        if added:
+            # UNION ALL keeps the baseline branch indexable. Push bbox/order/
+            # limit into PostgreSQL for BOTH sources, preserving the overlay's
+            # total created_at/id ordering even if clocks differ across hosts.
+            relation = (
+                "(SELECT id, type_slug, geometry, name, attributes_json, created_at "
+                f"FROM feature WHERE {' AND '.join(clauses)} UNION ALL "
+                "SELECT a.id, %s, ST_GeomFromWKB(decode(a.geometry_hex, 'hex'), %s), "
+                "a.name, a.attributes_json, a.created_at "
+                "FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::jsonb[], "
+                "%s::timestamptz[]) AS a(id, geometry_hex, name, attributes_json, created_at)) "
+                "AS effective"
+            )
+            params.extend(
+                [
+                    feature_type_slug,
+                    src_srid,
+                    [r.id for r in added],
+                    [r.geometry_wkb_hex for r in added],
+                    [r.name for r in added],
+                    [Jsonb(r.attributes_json) for r in added],
+                    [r.created_at for r in added],
+                ]
+            )
+            clauses = []
         if bbox is not None:
             if is_4326:
                 clauses.append(
@@ -548,8 +579,8 @@ class PostgresFeatureRepository:
                 params.extend(float(b) for b in bbox)
                 params.append(src_srid)
         sql = (
-            f"SELECT id, type_slug, ST_AsGeoJSON({geom_out}) AS geom_json, name, "
-            f"attributes_json FROM feature WHERE {' AND '.join(clauses)} "
+            f"SELECT id, type_slug, {geometry_select} AS geom_json, name, "
+            f"attributes_json FROM {relation} WHERE {' AND '.join(clauses) or 'TRUE'} "
             "ORDER BY created_at, id"
         )
         if limit is not None:
@@ -557,18 +588,26 @@ class PostgresFeatureRepository:
             params.append(int(limit))
         with self._connections.connection() as conn:
             projected = conn.execute(sql, params).fetchall()
-        return enriched(
-            [
-                FeatureGeoJSONRow(
-                    id=FeatureId(r[0]),
-                    type_slug=r[1],
-                    geometry=json.loads(r[2]),
-                    name=r[3],
-                    properties=r[4] or {},
-                )
-                for r in projected
-            ]
-        )
+        if scenario_id is not None:
+            import shapely
+
+            geometries = geojson_geometries(
+                shapely.from_wkb([bytes.fromhex(r[2]) for r in projected]),
+                src_crs=src_crs,
+            )
+        else:
+            geometries = [json.loads(r[2]) for r in projected]
+        rows = [
+            FeatureGeoJSONRow(
+                id=FeatureId(r[0]),
+                type_slug=r[1],
+                geometry=geometry,
+                name=r[3],
+                properties=r[4] or {},
+            )
+            for r, geometry in zip(projected, geometries, strict=True)
+        ]
+        return enriched(rows)
 
     # -- MVT tiles (delegated, as on the baseline) --------------------
 
