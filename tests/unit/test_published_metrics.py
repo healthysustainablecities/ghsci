@@ -1,33 +1,84 @@
-"""Tier 2 — the portal projection: which metrics are published, and their copy.
+"""Publication is opt-in family metadata, inherited across supported grains.
 
-Two things are guarded here, and they fail in opposite directions.
-
-**The rule.** Publication is a predicate — a family with a member at a portal grain
-— not a list. Asserting the *rule* rather than today's 19 keys is what keeps the
-projection self-maintaining: a new indicator is published or not by construction,
-and nobody has to remember to edit a filter.
-
-**The copy.** ``METRIC_LABELS`` is the one editorial artifact in the catalog, so
-unlike derived data it can go stale silently. The completeness check below runs in
-both directions (a published family with no copy, and copy for a family that no
-longer publishes), which is the whole reason ``published_metrics()`` may subscript
-the table directly instead of carrying an unreachable fallback branch.
+Pin existing API copy and ordering, ensure the builtin roster stays published,
+and reject ambiguous family ownership before catalog synchronization.
 """
 
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
 import pytest
 
 from ghsci.indicators import builtins  # noqa: F401  (side-effect: registers builtins)
-from ghsci.indicators._metric_labels import BASIS_NOTES, METRIC_LABELS, TOPICS
+from ghsci.indicators._metric_labels import BASIS_NOTES, TOPICS
 from ghsci.indicators.metrics import (
     PORTAL_GRAINS,
     metric_families,
+    metric_publications,
     published_metrics,
 )
 from ghsci.indicators.registry import indicator_registry
+
+
+@pytest.mark.unit
+def test_published_catalog_is_unchanged_by_metadata_consolidation() -> None:
+    expected = json.loads(
+        (
+            Path(__file__).parents[1] / "fixtures/indicators/published_metrics.json"
+        ).read_text()
+    )
+    assert [m.model_dump(mode="json") for m in published_metrics()] == expected
+
+
+@pytest.mark.unit
+def test_multiple_direct_grains_share_one_publication_owner() -> None:
+    from ghsci.indicators import IndicatorRegistry, MetricPublication
+    from tests.unit.test_indicator_contract_regressions import numeric_spec
+
+    local = IndicatorRegistry()
+    publication = MetricPublication(
+        label="Example",
+        summary="Example quantity.",
+        unit_label="people",
+        topic="city_profile",
+    )
+    for slug, grain, copy in [
+        ("example_grid", "grid_cell", publication),
+        ("example_region", "region", None),
+    ]:
+
+        def kernel(*args):
+            return []
+
+        kernel.__indicator_spec__ = numeric_spec(
+            slug=slug,
+            result_grain=grain,
+            metric_family="example_family",
+            publication=copy,
+        )
+        local.register(kernel)
+    assert metric_publications(local) == {"example_family": publication}
+    local.to_manifest()
+
+    # Declaring even identical metadata twice makes ownership ambiguous.
+    local.get("example_region").__indicator_spec__ = local.get_spec(
+        "example_region"
+    ).model_copy(update={"publication": publication})
+    with pytest.raises(ValueError, match="one owner"):
+        local.to_manifest()
+
+
+@pytest.mark.unit
+def test_publication_rejects_unknown_topic() -> None:
+    from ghsci.indicators import MetricPublication
+
+    with pytest.raises(ValueError, match="topic"):
+        MetricPublication(
+            label="Example", summary="Example", unit_label="people", topic="unknown"
+        )
 
 
 @pytest.mark.unit
@@ -37,14 +88,14 @@ def test_label_table_matches_published_families_exactly() -> None:
     This is the anti-staleness gate. A one-directional check would let orphaned rows
     accumulate after a family is renamed or retired."""
     published = {m.key for m in published_metrics()}
-    documented = set(METRIC_LABELS)
+    documented = set(metric_publications())
 
     assert not (published - documented), (
-        "published families with no entry in METRIC_LABELS: "
+        "published families without a publication declaration: "
         f"{sorted(published - documented)}"
     )
     assert not (documented - published), (
-        "METRIC_LABELS entries for families that are not published (renamed or "
+        "Declarations for families that are not published (renamed or "
         f"retired?): {sorted(documented - published)}"
     )
 
@@ -193,7 +244,7 @@ _JARGON = re.compile(
 @pytest.mark.unit
 def test_published_copy_has_no_jargon() -> None:
     offenders: list[str] = []
-    for key, copy in METRIC_LABELS.items():
+    for key, copy in metric_publications().items():
         for field, text in (
             ("label", copy.label),
             ("summary", copy.summary),
@@ -218,7 +269,7 @@ def test_labels_are_grain_neutral() -> None:
     grainy = re.compile(r"\bgrid[- ]cell|\bregional\b|\bper grid\b", re.I)
     offenders = [
         f"{key}: {copy.label!r}"
-        for key, copy in METRIC_LABELS.items()
+        for key, copy in metric_publications().items()
         if grainy.search(copy.label)
     ]
     assert not offenders, "labels name a grain:\n  " + "\n  ".join(offenders)
@@ -232,7 +283,7 @@ def test_summaries_are_one_short_sentence() -> None:
     A hard ceiling is the only part of "keep it short" a test can hold; the cap is
     set just above the longest current entry so drift is caught while it is still
     one sentence long."""
-    for key, copy in METRIC_LABELS.items():
+    for key, copy in metric_publications().items():
         assert copy.summary.endswith("."), f"{key} summary is not a sentence"
         assert len(copy.summary) <= 100, (
             f"{key} summary is {len(copy.summary)} chars; keep it to one short sentence"

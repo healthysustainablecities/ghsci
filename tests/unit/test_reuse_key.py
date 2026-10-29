@@ -108,6 +108,7 @@ def _spec(inputs: dict[str, Any]) -> Any:
     class _Spec:
         slug = "reuse-test"
         version = "1"
+        scientific_resources = ()
         implementation_ref = "ghsci.indicators.builtins.covariates:intersection_count"
 
     spec = _Spec()

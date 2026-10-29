@@ -61,6 +61,7 @@ import shapely.wkb
 from pydantic import BaseModel, ConfigDict, PositiveFloat
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
+from ghsci.indicators._metric_labels import MetricLabel
 from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
     effective_population_weight,
@@ -413,6 +414,12 @@ def _count_for(
 
 
 @indicator(
+    publication=MetricLabel(
+        label="Street intersections",
+        summary="Street intersections in the study area.",
+        unit_label="intersections",
+        topic="city_profile",
+    ),
     slug="intersection_count",
     name="Regional intersection count",
     description=(
@@ -456,6 +463,12 @@ def compute_intersection_count(
 
 
 @indicator(
+    publication=MetricLabel(
+        label="Street intersection density",
+        summary="Street intersections per km² citywide.",
+        unit_label="intersections per km²",
+        topic="city_profile",
+    ),
     slug="intersections_per_sqkm",
     name="Regional intersection density",
     description=(
@@ -711,6 +724,12 @@ def compute_urban_sample_point_count(
 
 
 @indicator(
+    publication=MetricLabel(
+        label="City area",
+        summary="Area of the study-area polygon, including any water inside it.",
+        unit_label="km²",
+        topic="city_profile",
+    ),
     slug="region_area_sqkm",
     name="Regional area",
     description=(
@@ -754,6 +773,12 @@ def compute_region_area_sqkm(
 
 
 @indicator(
+    publication=MetricLabel(
+        label="City population",
+        summary="People living inside the study area.",
+        unit_label="people",
+        topic="city_profile",
+    ),
     slug="region_population",
     name="Regional population estimate",
     description=(
@@ -811,6 +836,12 @@ def compute_region_population(
 
 
 @indicator(
+    publication=MetricLabel(
+        label="Analysis sample points",
+        summary="Points the analysis measures from.",
+        unit_label="sample points",
+        topic="city_profile",
+    ),
     slug="grid_sample_point_count",
     name="Sample point count per grid cell",
     description=(

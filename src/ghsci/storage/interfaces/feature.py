@@ -99,11 +99,11 @@ class PointFeatures:
     value (``->>``; ``"null"`` for a JSON null, ``None`` where the key is
     absent)."""
 
-    ids: list[FeatureId]
-    ingestion_run_ids: list[IngestionRunId]
+    ids: Sequence[FeatureId]
+    ingestion_run_ids: Sequence[IngestionRunId]
     x: Any
     y: Any
-    attributes: Mapping[str, list[str | None]]
+    attributes: Mapping[str, Sequence[str | None]]
 
     def __len__(self) -> int:
         return len(self.ids)

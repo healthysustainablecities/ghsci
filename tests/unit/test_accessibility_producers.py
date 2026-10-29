@@ -161,7 +161,9 @@ def test_each_score_reads_its_own_distance_and_each_distance_its_own_destination
         "sp_distance_pt_stop_headway_le_30_m": ("pt_stop", "headway_le", "30"),
         "sp_distance_pt_stop_headway_le_20_m": ("pt_stop", "headway_le", "20"),
     }
-    assert {slug: dependency for slug, _name, dependency in _FAMILY_1} == {
+    assert {
+        slug: dependency for slug, _name, dependency, _publication in _FAMILY_1
+    } == {
         "sp_access_fresh_food_market_score": "sp_distance_fresh_food_market_m",
         "sp_access_convenience_score": "sp_distance_convenience_m",
         "sp_access_pt_osm_any_score": "sp_distance_public_transport_osm_m",

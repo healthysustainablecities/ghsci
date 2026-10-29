@@ -97,6 +97,20 @@ def _manifest(
 
 
 @pytest.mark.contract
+def test_intermediate_feature_validation_uses_persisted_existence_contract(
+    project_backend: Any,
+) -> None:
+    repo = project_backend.indicator_result
+    fid, _, _, _ = _seed_feature(project_backend)
+    repo.validate_feature_ids(iter([fid]))
+    repo.validate_feature_ids(iter([]))
+    missing = FeatureId(uuid4())
+    # Cross the bounded-chunk boundary without needing thousands of fixture rows.
+    with pytest.raises(NotFoundError, match="unknown feature_id"):
+        repo.validate_feature_ids(iter([fid] * 10_001 + [missing]))
+
+
+@pytest.mark.contract
 def test_indicator_sync_round_trips(project_backend: Any) -> None:
     m = _manifest(defs=[_def("pop_per_sqkm"), _def("walkability")])
     project_backend.indicator_catalog.sync(m)

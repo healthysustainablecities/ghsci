@@ -25,6 +25,7 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from typing import Any, Literal
 
@@ -106,6 +107,11 @@ class PostgresIndicatorResultRepository:
     def __init__(self, connections: PostgresConnections, project_id: ProjectId) -> None:
         self._connections = connections
         self._project_id = project_id
+
+    def validate_feature_ids(self, feature_ids: Iterable[FeatureId]) -> None:
+        with self._connections.connection() as conn:
+            for chunk in batched(feature_ids, _RESULT_WRITE_CHUNK_SIZE):
+                self._validate_features_exist(conn, {str(fid) for fid in chunk})
 
     # -- result-set lifecycle ----------------------------------------
 

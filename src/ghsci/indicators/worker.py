@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from ghsci._abort import IndicatorAbortedError
 from ghsci._code_identity import software_versions
@@ -33,6 +34,7 @@ from ghsci.indicators._ephemeral import (
     EPHEMERAL_LINEAGE_KEY,
     RunScopedEphemeralResults,
     is_ephemeral_spec,
+    persist_sample_grain_override,
 )
 from ghsci.indicators._input_fingerprint import compute_input_fingerprint
 from ghsci.indicators._input_resolver import InputResolver
@@ -116,7 +118,17 @@ def _values_from_kernel_output(
                 None if null else value
                 for null, value in zip(kernel_rows.nulls, values, strict=True)
             ]
-        return dict(zip(map(FeatureId, persisted.feature_ids), values, strict=True))
+        result: dict[Any, float | None] = {}
+        for feature_id, value in zip(persisted.feature_ids, values, strict=True):
+            fid = FeatureId(
+                feature_id if isinstance(feature_id, UUID) else UUID(str(feature_id))
+            )
+            if fid in result:
+                raise IndicatorWorkerError(
+                    f"indicator {spec.slug!r}: duplicate feature_id={fid}"
+                )
+            result[fid] = value
+        return result
     return intermediate_values(spec, kernel_rows)
 
 
@@ -170,7 +182,10 @@ class IndicatorWorker:
         # reuse-key digests share the same cache so each distinct digest runs
         # once per phase.
         self._input_cache = input_cache
-        self._artifact_cache = artifact_cache or RunScopedArtifactCache()
+        self._artifact_cache = (
+            artifact_cache if artifact_cache is not None else RunScopedArtifactCache()
+        )
+        self._persist_intermediates = persist_sample_grain_override()
         # Compute intermediates (sample-grain results) live here for the run
         # instead of on disk; the resolver reads the same store when a consumer
         # asks for one. Owned by the worker rather than the orchestrator
@@ -183,6 +198,11 @@ class IndicatorWorker:
             input_cache=input_cache,
             ephemeral_results=self._ephemeral,
         )
+
+    @property
+    def persist_intermediates(self) -> bool:
+        """Phase-frozen research override, shared with post-publication retention."""
+        return self._persist_intermediates
 
     def run_indicator(
         self,
@@ -292,7 +312,9 @@ class IndicatorWorker:
                 scenario_id=scenario_id,
                 network_mode=network_mode,
             )
-        ephemeral = is_ephemeral_spec(spec)
+        ephemeral = is_ephemeral_spec(
+            spec, persist_intermediates=self._persist_intermediates
+        )
         if existing is not None:
             if existing.status == "succeeded":
                 recorder = current_task_performance()
@@ -441,20 +463,20 @@ class IndicatorWorker:
                         rs.id,
                         kernel_rows,
                         completion_lineage=completion_lineage,
+                        scenario_id=scenario_id,
                     )
-                if isinstance(kernel_rows, IndicatorResultBatch) and (
-                    kernel_rows.nulls is None or not any(kernel_rows.nulls)
-                ):
+                if isinstance(kernel_rows, IndicatorResultBatch):
                     # Mapped first, so its contract checks raise before
                     # anything is digested.
                     batch = to_persisted_batch(spec, rs.id, kernel_rows)
-                    _record_values_digest(spec, kernel_rows, completion_lineage)
-                    return self._backend.indicator_result.write_batch_and_complete(
-                        rs.id,
-                        batch,
-                        completed_at=datetime.now(UTC),
-                        lineage_json=completion_lineage,
-                    )
+                    if kernel_rows.nulls is None or not any(kernel_rows.nulls):
+                        _record_values_digest(spec, kernel_rows, completion_lineage)
+                        return self._backend.indicator_result.write_batch_and_complete(
+                            rs.id,
+                            batch,
+                            completed_at=datetime.now(UTC),
+                            lineage_json=completion_lineage,
+                        )
                 _record_values_digest(spec, kernel_rows, completion_lineage)
                 if isinstance(kernel_rows, IndicatorResultBatch):
                     # Nulls are rows of their own (flag and lineage), which
@@ -526,6 +548,7 @@ class IndicatorWorker:
         kernel_rows: IndicatorResultBatch | list[Any],
         *,
         completion_lineage: dict[str, Any] | None,
+        scenario_id: ScenarioId | None = None,
     ) -> Any:
         """Complete a compute intermediate: values to the run store, no rows.
 
@@ -535,6 +558,7 @@ class IndicatorWorker:
         stays empty, and the lineage says so.
         """
         values = _values_from_kernel_output(spec, result_set_id, kernel_rows)
+        self._validate_intermediate_features(spec, values, scenario_id=scenario_id)
         self._ephemeral.put(result_set_id, values)
         recorder = current_task_performance()
         if recorder is not None:
@@ -606,7 +630,50 @@ class IndicatorWorker:
                 params,
             ),
         )
-        return _values_from_kernel_output(spec, result_set_id, kernel_rows)
+        values = _values_from_kernel_output(spec, result_set_id, kernel_rows)
+        self._validate_intermediate_features(spec, values, scenario_id=scenario_id)
+        return values
+
+    def _validate_intermediate_features(
+        self,
+        spec: IndicatorSpec,
+        values: dict[Any, float | None],
+        *,
+        scenario_id: ScenarioId | None,
+    ) -> None:
+        if scenario_id is None and self._input_cache is None:
+            self._backend.indicator_result.validate_feature_ids(values)
+            return
+
+        # Canonical inputs are phase-stable. Share one narrow ID projection
+        # rather than repeating the same FK query for every sample producer.
+        # Scenario additions must use the effective overlay, not baseline IDs.
+        def load() -> frozenset[FeatureId]:
+            return frozenset(
+                self._backend.feature.list_current_feature_ids(
+                    feature_type_slug=spec.result_grain, scenario_id=scenario_id
+                )
+            )
+
+        known = (
+            load()
+            if self._input_cache is None
+            else self._input_cache.get_or_load(
+                ("result_feature_ids", spec.result_grain, scenario_id), load
+            )
+        )
+        missing = values.keys() - known
+        if not missing:
+            return
+        if scenario_id is None:
+            # Persisted FK checks allow historical features and do not require
+            # the declared grain. Preserve that contract for IDs not proved by
+            # the current-grain snapshot; never silently accept an unknown ID.
+            self._backend.indicator_result.validate_feature_ids(missing)
+        else:
+            from ghsci.storage._fk import unknown_feature_ids_error
+
+            raise unknown_feature_ids_error("indicator_result", missing)
 
     # ---- internals --------------------------------------------------
 

@@ -1,36 +1,13 @@
-"""Compute-intermediate result sets: computed, consumed, never persisted.
+"""Explicit compute intermediates: durable lineage, phase-scoped values.
 
-Fifteen of the catalog's indicators report at ``sample_point`` grain — the five
-distance producers, their five access scores, the two neighbourhood densities,
-and the three composites. On a metro-scale project they are 85–93 % of every
-row in ``curated.indicator_result`` (London: 66.5 M of 74.3 M) and **not one of
-them is a portal object**: :data:`~ghsci.indicators.metrics.PORTAL_GRAINS` is
-``(grid_cell, region)``, no baked tile carries a sample-grain attribute, and the
-published data dictionary reports at city and grid scale only. They exist to
-feed the four grid rollups that terminate their chains.
+Definitions opt into result_storage="intermediate" independently of publication
+and grain. Numeric values are validated without writing per-feature rows; the
+worker also validates feature identities before completion. A missing value store
+fails closed. Reused historical rowless sets install lazy reconstruction hooks,
+so downstream consumers recompute only when they actually need the values.
 
-So the rows are written, read once by the rollup that consumes them, and never
-looked at again. This module makes that lifecycle explicit: a sample-grain
-indicator still runs, still validates every value against its declared contract,
-still opens and completes a result_set with a full lineage — it just holds its
-values in this run-scoped store instead of writing 4.4 M rows to disk for a
-single downstream reader.
-
-**What is deliberately unchanged**: every kernel, every declared dependency
-edge, every value. This is a persistence decision, not a science one, so it
-needs no methodology version and applies identically under ``legacy_v0`` and
-``v1``.
-
-Two properties make it safe:
-
-- *Fail-closed.* A consumer that asks for values this store does not hold gets
-  an exception, never an empty container. An empty upstream would silently
-  produce a plausible-looking wrong number.
-- *Lazy recompute.* A repeat run reuses the whole DAG through the worker's
-  duplicate guard, so the values are never asked for. When only a *downstream*
-  changed (new grid geometry, re-derived containment), the guard still short-
-  circuits the producer — the store then holds a thunk that recomputes the
-  kernel on demand. Nothing recomputes unless a real consumer needs it.
+This is storage policy, not a scientific-methodology switch. The research
+persistence override is frozen by the worker for its whole phase.
 """
 
 from __future__ import annotations
@@ -41,7 +18,6 @@ from collections.abc import Callable
 from typing import Any
 
 from ghsci.indicators.decorator import IndicatorSpec
-from ghsci.indicators.metrics import PORTAL_GRAINS
 from ghsci.storage.interfaces.indicator_result import EPHEMERAL_GRAIN_LINEAGE_KEY
 
 EPHEMERAL_LINEAGE_KEY = EPHEMERAL_GRAIN_LINEAGE_KEY
@@ -65,10 +41,8 @@ def persist_sample_grain_override() -> bool:
     var rather than a config field: it changes nothing about the project's
     identity or its results, only how much of the working set is kept.
 
-    Read fresh on every call, and deliberately NOT part of any fingerprint —
-    which means it must not be changed while a run is in flight, or two
-    indicators of the same phase will disagree about whether their grain is
-    durable. Turning it on between runs is fine: a set already written rowless
+    The worker reads this once at construction for its entire phase. It is
+    deliberately NOT part of any fingerprint. A set already written rowless
     stays rowless, and its consumers still get the rebuild hook (see the
     duplicate-guard branch in ``worker.py``).
     """
@@ -76,10 +50,10 @@ def persist_sample_grain_override() -> bool:
 
 
 def ephemeral_slugs_to_grain() -> dict[str, str]:
-    """slug → grain for every compute-intermediate (non-portal-grain) indicator.
+    """slug → grain for every explicitly declared compute intermediate.
 
     The retention prune's input (``prune_result_history``). Computed from the
-    publication rule directly — deliberately NOT via :func:`is_ephemeral_spec` —
+    definition directly — deliberately NOT via :func:`is_ephemeral_spec` —
     because the ``GHSCI_PERSIST_SAMPLE_GRAIN`` research override changes what
     new runs *write* and must not change what an explicit reclaim *removes*.
     The automatic post-publish prune is the one caller that honours the
@@ -91,21 +65,24 @@ def ephemeral_slugs_to_grain() -> dict[str, str]:
     return {
         spec.slug: spec.result_grain
         for spec in indicator_registry.all_specs()
-        if spec.result_grain not in PORTAL_GRAINS
+        if spec.result_storage == "intermediate"
     }
 
 
-def is_ephemeral_spec(spec: IndicatorSpec) -> bool:
-    """Whether this indicator's results are a compute intermediate.
+def is_ephemeral_spec(
+    spec: IndicatorSpec, *, persist_intermediates: bool | None = None
+) -> bool:
+    """Explicit computation storage policy, independent of portal visibility.
 
-    The predicate is the publication rule itself — a grain the portal does not
-    expose — not a slug list. A new sample-grain indicator is ephemeral the day
-    it is authored, and promoting a grain to the portal makes its results
-    durable with no edit here.
+    Workers pass their phase's frozen override; standalone callers may use the
+    current operator setting. History pruning deliberately ignores the override.
     """
-    if persist_sample_grain_override():
-        return False
-    return spec.result_grain not in PORTAL_GRAINS
+    override = (
+        persist_sample_grain_override()
+        if persist_intermediates is None
+        else persist_intermediates
+    )
+    return spec.result_storage == "intermediate" and not override
 
 
 class EphemeralValuesUnavailableError(RuntimeError):

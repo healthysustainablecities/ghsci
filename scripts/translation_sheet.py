@@ -147,6 +147,10 @@ def import_(tag: str, source: TextIO, root: Path = _REPO) -> list[str]:
     if problems:
         return problems
     for path, data in writes.items():
+        # Definition-derived vocabulary may be discovered in a different order.
+        # Preserve the catalogue's own order; append only genuinely new keys.
+        existing = _load(path)
+        data = {**{key: data[key] for key in existing if key in data}, **data}
         path.write_text(_dumps(data), encoding="utf-8")
     return []
 

@@ -141,6 +141,9 @@ class IndicatorRegistry:
             directly)
           * a deterministic ``manifest_hash``
         """
+        from ghsci.indicators.metrics import metric_publications
+
+        metric_publications(self)  # Fail invalid family ownership before catalog I/O.
         now = datetime.now(UTC)
         defs: list[IndicatorDefinitionRow] = []
         inputs: list[IndicatorInputRow] = []

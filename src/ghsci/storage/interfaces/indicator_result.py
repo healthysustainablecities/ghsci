@@ -138,6 +138,13 @@ class ResultRetentionReport:
 class IndicatorResultRepository(Protocol):
     """Result-set lifecycle + bulk write of result rows."""
 
+    def validate_feature_ids(self, feature_ids: Iterable[FeatureId]) -> None:
+        """Validate references without writing rows (compute intermediates).
+
+        Uses the same existence rule as persisted results, in bounded chunks.
+        Duplicate detection belongs to the intermediate dictionary builder.
+        """
+
     def open_result_set(
         self,
         *,

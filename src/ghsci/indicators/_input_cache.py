@@ -17,7 +17,7 @@ Safety model:
   rows never change. The *lookup* of which set an upstream input binds to
   (``bound_upstream_result_set``) is never cached — sets are created during
   the phase.
-- Values are stored as immutable containers (tuples; ``MappingProxyType`` for
+- Values are stored as immutable containers (tuples; dict-compatible ``FrozenDict`` for
   dict payloads) so concurrent kernels cannot mutate a shared copy; a kernel
   that tries fails loudly instead of corrupting a sibling's input.
 
@@ -30,9 +30,15 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from typing import Any
+from dataclasses import replace
+from typing import Any, cast
+from uuid import UUID
+
+import numpy as np
+from pydantic import BaseModel
 
 from ghsci.performance import current_task_performance
+from ghsci.storage.interfaces.feature import PointFeatures
 
 
 class FrozenDict(dict[str, Any]):
@@ -58,16 +64,51 @@ class FrozenDict(dict[str, Any]):
     popitem = _refuse
     setdefault = _refuse
     update = _refuse
+    __ior__ = _refuse
 
 
 def freeze(value: Any) -> Any:
-    """Immutable view of a resolved payload: lists → tuples, dicts →
-    write-refusing dict subclasses (still ``isinstance(..., dict)``). Row
-    objects themselves are frozen Pydantic models."""
-    if isinstance(value, list):
-        return tuple(value)
+    """Protect supported payloads once, at the phase-cache sharing boundary.
+
+    Preserve row/projection types and dict compatibility; freezing only the
+    outer container would leave nested JSON and point columns writable.
+    """
+    if value is None or isinstance(value, (str, int, float, UUID)):
+        return value
     if isinstance(value, dict):
-        return FrozenDict(value)
+        return FrozenDict({k: freeze(v) for k, v in value.items()})
+    if isinstance(value, tuple) and hasattr(value, "_fields"):
+        # Compact spatial/relationship projections are named tuples. Do not
+        # erase their attribute API when traversing an outer list/tuple.
+        updates = {
+            name: freeze(v)
+            for name, v in zip(value._fields, value, strict=True)
+            if isinstance(v, dict | list | tuple | set | np.ndarray)
+        }
+        return cast(Any, value)._replace(**updates) if updates else value
+    if isinstance(value, list | tuple):
+        return tuple(freeze(v) for v in value)
+    if isinstance(value, set):
+        return frozenset(value)
+    if isinstance(value, np.ndarray):
+        value.flags.writeable = False
+        return value
+    if isinstance(value, PointFeatures):
+        return replace(
+            value,
+            ids=tuple(value.ids),
+            ingestion_run_ids=tuple(value.ingestion_run_ids),
+            x=freeze(value.x),
+            y=freeze(value.y),
+            attributes=freeze(value.attributes),
+        )
+    if isinstance(value, BaseModel):
+        updates = {
+            k: freeze(v)
+            for k, v in value.__dict__.items()
+            if isinstance(v, dict | list | set | np.ndarray)
+        }
+        return value.model_copy(update=updates) if updates else value
     return value
 
 
