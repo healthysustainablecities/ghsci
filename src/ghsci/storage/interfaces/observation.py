@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -134,6 +134,7 @@ class ObservationRepository(Protocol):
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
+        feature_ids: Collection[FeatureId] | None = None,
     ) -> list[ObservationRow]:
         """Paginated, scenario-aware read of current observations.
 
@@ -144,6 +145,8 @@ class ObservationRepository(Protocol):
         since the manifest records produced types but not attribute keys. That
         form is baseline-only: a scenario overlay is defined per attribute, so
         combining it with ``scenario_id`` is an error.
+        ``feature_ids`` restricts both baseline and scenario deltas before
+        pagination. An empty collection returns no rows.
         """
 
     def list_current_values(

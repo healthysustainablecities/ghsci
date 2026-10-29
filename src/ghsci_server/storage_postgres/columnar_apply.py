@@ -104,21 +104,10 @@ def apply_columnar_batch(
 
 
 def _layer_srid(conn: Any, project_id: Any, type_slug: str) -> int:
-    """The layer's storage SRID, for stamping at insert — canonical 4326,
-    except `sample_point`, which lives in the network sentinel's metric CRS
-    (same resolution as `PostgresFeatureRepository._layer_crs`)."""
-    from ghsci_server.storage_postgres.tile import _srid
+    """Stamp the same storage SRID the row writer and serving paths resolve."""
+    from ghsci_server.storage_postgres._layer_crs import crs_srid, layer_geometry_crs
 
-    if type_slug != "sample_point":
-        return 4326
-    row = conn.execute(
-        "SELECT attributes_json ->> 'target_crs' FROM feature "
-        "WHERE project_id = %s AND is_current AND type_slug = 'network' LIMIT 1",
-        (project_id,),
-    ).fetchone()
-    if row is None or not row[0]:
-        return 4326
-    return _srid(str(row[0]))
+    return crs_srid(layer_geometry_crs(conn, project_id, type_slug))
 
 
 def _retire_dependents_of_retired_features(

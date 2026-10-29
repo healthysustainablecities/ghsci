@@ -39,10 +39,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
 import tempfile
+import time
 import venv
 from pathlib import Path
 from typing import Any
@@ -204,6 +206,7 @@ def run_cell(
     """One matrix cell, in a throwaway database. Returns a JSON-ready verdict."""
     import pyarrow as pa  # noqa: PLC0415
 
+    started = time.perf_counter()
     tmp = tempfile.mkdtemp(prefix="ghsci-duckdb-probe-")
     path = os.path.join(tmp, "project.duckdb")
     try:
@@ -306,7 +309,11 @@ def run_cell(
             ).fetchall()
             for part in row
         )
-        rtree_used = "RTREE_INDEX_SCAN" in plan
+        # 2.0 renders human-readable operator names; do not mistake a display
+        # change for an index regression. Still require the spatial operator.
+        rtree_used = (
+            re.search(r"RTREE[ _]+INDEX[ _]+SCAN", plan, re.IGNORECASE) is not None
+        )
         # Recorded so the next person can see WHY the plan went the way it did.
         # A verdict of `rtree_unused` next to a match count near `total` means
         # the envelope has drifted wide again, not that the index broke.
@@ -328,9 +335,11 @@ def run_cell(
             "expected_current": expected_current,
         }
         base = {
+            "elapsed_seconds": time.perf_counter() - started,
             "counts": counts,
             "rtree_used": rtree_used,
             "rtree_match_rows": rtree_match_rows,
+            "rtree_plan": plan,
             "shredded": shredded,
             "geometry_segments": segments,
         }

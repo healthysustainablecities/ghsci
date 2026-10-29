@@ -316,7 +316,7 @@ def test_session_trades_scan_order_for_spillable_intermediates() -> None:
     assert ("SET preserve_insertion_order = false", []) in issued
     # 1024 MiB / 64 MiB per thread.
     assert ("SET threads = ?", [16]) in issued
-    assert ("SET memory_limit = '1024 MiB'", []) in issued
+    assert ("SET memory_limit = ?", ["1024 MiB"]) in issued
     assert ("SET temp_directory = ?", ["/spill"]) in issued
 
 

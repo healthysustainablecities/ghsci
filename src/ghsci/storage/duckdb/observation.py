@@ -10,7 +10,7 @@ with no current row.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -354,12 +354,15 @@ class DuckdbObservationRepository:
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
+        feature_ids: Collection[FeatureId] | None = None,
     ) -> list[ObservationRow]:
         if attribute_key is None and scenario_id is not None:
             raise ValueError(
                 "attribute_key=None is baseline-only: a scenario overlay is "
                 "defined per attribute"
             )
+        if feature_ids is not None and not feature_ids:
+            return []
         clauses = [
             "o.is_current = TRUE",
             # Gate on the FEATURE's currency too: an observation can be
@@ -373,6 +376,9 @@ class DuckdbObservationRepository:
         if attribute_key is not None:
             clauses.append("o.attribute_key = ?")
             params.append(attribute_key)
+        if feature_ids is not None:
+            clauses.append("o.feature_id IN (SELECT unnest(?::UUID[]))")
+            params.append(list(feature_ids))
         # Baseline keyset pagination is evaluated by DuckDB. Scenario overlays
         # require the complete baseline and retain their compatibility path.
         if scenario_id is None and cursor is not None:
@@ -405,6 +411,7 @@ class DuckdbObservationRepository:
                 scenarios=self._scenarios,
                 scenario_id=scenario_id,
                 attribute_key=attribute_key,
+                feature_ids=feature_ids,
             )
             rows = paginate_overlaid_rows(rows, cursor=cursor, limit=limit)
         return rows

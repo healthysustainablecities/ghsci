@@ -178,8 +178,9 @@ class PostgresFeatureRelationshipRepository:
                 return []
             with dict_cursor(conn) as cur:
                 cur.execute(
-                    f"SELECT {_COLUMNS} FROM feature_relationship WHERE id = ANY(%s)",
-                    (ids,),
+                    f"SELECT {_COLUMNS} FROM feature_relationship "
+                    "WHERE project_id = %s AND id = ANY(%s)",
+                    (self._project_id, ids),
                 )
                 by_id = {str(r["id"]): r for r in cur.fetchall()}
         return [_row(by_id[i]) for i in ids]

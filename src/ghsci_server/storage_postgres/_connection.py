@@ -116,23 +116,6 @@ class _RecordingCursor(psycopg.Cursor[Any]):
 # name unquoted.
 _SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]{0,48}\Z")
 
-# The connection a unit of work has claimed, if one is open on this context.
-#
-# Each repository method normally borrows a connection from the pool and returns
-# it, which is right for a single statement and wrong for a Unit of Work: the
-# whole point of `apply_curated_write_batch` is that features, observations and
-# relationships from one loader step land together or not at all, and three
-# repository calls on three pooled connections are three transactions.
-#
-# A contextvar rather than a parameter threaded through every port method, for
-# the reason `ghsci.principal` gives: it would change every signature to serve
-# one caller. Per-context, so a unit of work opened while serving one request is
-# invisible to every other — the isolation that makes this safe is the same
-# isolation Starlette already gives each request its own task for.
-_ACTIVE: ContextVar[psycopg.Connection[Any] | None] = ContextVar(
-    "ghsci_postgres_unit_of_work", default=None
-)
-
 
 def validate_schema_name(schema: str) -> str:
     if not _SCHEMA_RE.match(schema):
@@ -251,6 +234,11 @@ class PostgresConnections:
         # the liveness connection use the runtime DSN when one is set —
         # migrator/runtime role separation (migration 0006's ghsci_app).
         self._dsn = dsn
+        # A transaction belongs to this pool AND this execution context. A
+        # module-global ContextVar would lend another backend our connection.
+        self._active: ContextVar[psycopg.Connection[Any] | None] = ContextVar(
+            "ghsci_postgres_unit_of_work", default=None
+        )
         self._app_dsn = app_dsn or dsn
         self._names = schema_names(schema)
         self._application_name = application_name
@@ -554,7 +542,7 @@ class PostgresConnections:
         sharing these deployment-wide tables. The outermost apply owns the
         transaction and runs this after its commit.
         """
-        if _ACTIVE.get() is not None:
+        if self._active.get() is not None:
             return
         with self._checked_out() as conn:
             conn.execute(
@@ -596,7 +584,7 @@ class PostgresConnections:
     @property
     def in_unit_of_work(self) -> bool:
         """Whether this context is inside an open unit of work."""
-        return _ACTIVE.get() is not None
+        return self._active.get() is not None
 
     @contextmanager
     def _checked_out(self) -> Iterator[psycopg.Connection[Any]]:
@@ -666,7 +654,7 @@ class PostgresConnections:
         is a no-op today — nothing reads `ghsci.principal` in SQL yet — and it is
         wired because row-level security reads it from exactly this seam.
         """
-        active = _ACTIVE.get()
+        active = self._active.get()
         if active is not None:
             yield active
             return
@@ -692,14 +680,14 @@ class PostgresConnections:
         issue BEGIN/COMMIT exactly once on the outermost, because it holds a
         process-wide reentrant lock and DuckDB has no savepoints to lean on.
         """
-        active = _ACTIVE.get()
+        active = self._active.get()
         if active is not None:
             with active.transaction():
                 yield
             return
         with self._checked_out() as conn:
             principal = current_principal()
-            token = _ACTIVE.set(conn)
+            token = self._active.set(conn)
             try:
                 with conn.transaction():
                     if principal is not None:
@@ -709,4 +697,4 @@ class PostgresConnections:
                         )
                     yield
             finally:
-                _ACTIVE.reset(token)
+                self._active.reset(token)

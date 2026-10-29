@@ -16,13 +16,14 @@ on insert and ``ST_AsHEXWKB`` on read so the Pydantic surface
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import duckdb
 
+from ghsci.storage._geojson import enrich_geojson, scenario_geojson
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
@@ -40,6 +41,7 @@ from ghsci.storage.duckdb.input_generation import (
     feature_term,
     read_generation,
 )
+from ghsci.storage.duckdb.observation import DuckdbObservationRepository
 from ghsci.storage.duckdb.tile import DuckdbTileReader
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
@@ -758,19 +760,14 @@ class DuckdbFeatureRepository:
         limit: int | None = None,
         include_observations: list[str] | None = None,
     ) -> list[FeatureGeoJSONRow]:
-        # Choropleth support: resolve each requested observation attribute's
-        # current numeric value per feature, once, up front — then merge into
-        # each row's properties as it's built (both the SQL and scenario-overlay
-        # branches). Empty/None ⇒ no-op (the common, flat-fill case).
-        obs_by_feature = (
-            self._observation_values_by_feature(include_observations)
-            if include_observations
-            else {}
-        )
-
-        def _merge_obs(fid: FeatureId, base: dict[str, Any]) -> dict[str, Any]:
-            extra = obs_by_feature.get(str(fid))
-            return {**base, **extra} if extra else base
+        def enriched(rows: list[FeatureGeoJSONRow]) -> list[FeatureGeoJSONRow]:
+            return enrich_geojson(
+                rows,
+                observations=DuckdbObservationRepository(self._con, self._scenarios),
+                feature_type_slug=feature_type_slug,
+                scenario_id=scenario_id,
+                attribute_keys=include_observations,
+            )
 
         if scenario_id is None:
             # Stored CRS: EPSG:4326 for every layer except sample_point (network
@@ -830,94 +827,22 @@ class DuckdbFeatureRepository:
                         type_slug=r[1],
                         geometry=json.loads(geom_json),
                         name=r[3],
-                        properties=_merge_obs(fid, base_props),
+                        properties=base_props,
                     )
                 )
-            return out
+            return enriched(out)
 
-        # Scenario overlay: resolve via the WKB read path, then convert
-        # geometry with shapely (overlay-added features are rare).
-        import shapely.geometry
-        import shapely.wkb
-        from shapely.geometry import box
-
-        # Same CRS contract as the non-scenario branch: stored geometry is
-        # EPSG:4326 except sample_point (network metric CRS). GeoJSON output AND
-        # the WGS84 bbox filter both need 4326, so reproject the WKB geometry up
-        # front for a non-4326 layer. Without this, a sample_point geojson under
-        # a scenario would emit raw UTM coords and a bbox filter would compare
-        # UTM metres against a lon/lat box and drop every feature.
-        src_crs = layer_geometry_crs(self._con, feature_type_slug)
-        reproject: Callable[[Any], Any] | None = None
-        if src_crs != "EPSG:4326":
-            from functools import partial
-
-            from shapely.ops import (
-                transform as _shapely_transform,
+        return enriched(
+            scenario_geojson(
+                self.list_current_features(
+                    feature_type_slug=feature_type_slug,
+                    scenario_id=scenario_id,
+                ),
+                src_crs=layer_geometry_crs(self._con, feature_type_slug),
+                bbox=bbox,
+                limit=limit,
             )
-
-            from ghsci.spatial.geo import _transformer
-
-            _to_4326 = _transformer(src_crs, "EPSG:4326").transform
-            reproject = partial(_shapely_transform, _to_4326)
-
-        feature_rows = self.list_current_features(
-            feature_type_slug=feature_type_slug,
-            scenario_id=scenario_id,
-            limit=limit,
         )
-        bbox_geom = box(*bbox) if bbox is not None else None
-        resolved: list[FeatureGeoJSONRow] = []
-        for row in feature_rows:
-            geom = shapely.wkb.loads(bytes.fromhex(row.geometry_wkb_hex))
-            if reproject is not None:
-                geom = reproject(geom)  # now EPSG:4326, like the stored-4326 layers
-            if bbox_geom is not None and not geom.intersects(bbox_geom):
-                continue
-            resolved.append(
-                FeatureGeoJSONRow(
-                    id=row.id,
-                    type_slug=row.type_slug,
-                    # Round-tripped through JSON so this branch hands back
-                    # the same container types as the baseline branch above
-                    # (lists, not shapely's tuples). Identical once
-                    # serialised either way, but a caller that compares the
-                    # two reads in Python — or indexes into `coordinates` —
-                    # should not have to care which one produced the row.
-                    # `json.dumps` writes each float with `repr`, so the
-                    # values survive the trip exactly.
-                    geometry=json.loads(json.dumps(shapely.geometry.mapping(geom))),
-                    name=row.name,
-                    properties=_merge_obs(row.id, dict(row.attributes_json)),
-                )
-            )
-        return resolved
-
-    def _observation_values_by_feature(
-        self, attribute_keys: list[str]
-    ) -> dict[str, dict[str, float]]:
-        """``{str(feature_id): {attribute_key: value_numeric}}`` for the current,
-        non-null numeric observations of the given ``attribute_keys``.
-
-        One query (no per-feature scan); merged into geojson ``properties`` to
-        drive choropleth layers. ``attribute_key`` is the only filter — values
-        are keyed by ``feature_id``, so an attribute that lives on one feature
-        type (e.g. ``population_total`` on grid cells) only matches those
-        features when merged. Bound params (never interpolated)."""
-        if not attribute_keys:
-            return {}
-        ph = placeholders(len(attribute_keys))
-        sql = (
-            "SELECT feature_id, attribute_key, value_numeric "
-            "FROM curated.observation "
-            f"WHERE is_current = TRUE AND quality_flag != 'null' "
-            f"AND value_numeric IS NOT NULL AND attribute_key IN ({ph})"
-        )
-        rows = self._fetchall(sql, list(attribute_keys))
-        out: dict[str, dict[str, float]] = {}
-        for fid, key, value in rows:
-            out.setdefault(str(fid), {})[key] = float(value)
-        return out
 
     def read_layer_tile(
         self,

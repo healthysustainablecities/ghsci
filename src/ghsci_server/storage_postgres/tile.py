@@ -41,6 +41,8 @@ from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import FeatureId, ProjectId, ScenarioId
 from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild, TileIndicator
 from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres._layer_crs import crs_srid as _srid
+from ghsci_server.storage_postgres._layer_crs import layer_geometry_crs
 from ghsci_server.storage_postgres._parquet_stream import FETCH_BATCH
 from ghsci_server.storage_postgres._partitions import analyze_project_partition
 
@@ -76,15 +78,6 @@ def _scratch_duckdb() -> Any:
 # registry constants, but they are interpolated as column aliases. ``\Z``, not
 # ``$``: ``$`` also matches before a trailing newline.
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*\Z")
-
-
-def _srid(crs: str) -> int:
-    """``'EPSG:4326'`` → ``4326``. The CRS strings come from the network
-    sentinel's ``target_crs`` or the canonical default, both EPSG-authority."""
-    match = re.fullmatch(r"EPSG:(\d+)", crs.strip(), flags=re.IGNORECASE)
-    if match is None:
-        raise ValueError(f"unsupported CRS for tiling: {crs!r}")
-    return int(match.group(1))
 
 
 def _record_batches(cur: Any, schema: pa.Schema) -> Iterator[pa.RecordBatch]:
@@ -1229,15 +1222,10 @@ class PostgresTileReader:
     # -- layer CRS ----------------------------------------------------
 
     def _layer_crs(self, type_slug: str) -> str:
-        """Postgres port of ``_layer_crs.layer_geometry_crs``: canonical
-        geometry is EPSG:4326; ``sample_point`` alone is stored in the
-        network's metric ``target_crs``, read from the sentinel."""
         if type_slug != "sample_point":
             return "EPSG:4326"
-        attrs = self._network_sentinel_attrs()
-        if attrs is None:
-            return "EPSG:4326"
-        return str(attrs.get("target_crs") or "EPSG:4326")
+        with self._connections.connection() as conn:
+            return layer_geometry_crs(conn, self._project_id, type_slug)
 
     # -- network tiles ------------------------------------------------
 

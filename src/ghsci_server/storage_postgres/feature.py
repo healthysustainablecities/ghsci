@@ -22,6 +22,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from ghsci.storage._geojson import enrich_geojson, scenario_geojson
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
     FeatureId,
@@ -48,6 +49,7 @@ from ghsci.storage.scenario_overlay import (
     paginate_overlaid_rows,
 )
 from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres._layer_crs import crs_srid, layer_geometry_crs
 from ghsci_server.storage_postgres._partitions import analyze_project_partition
 from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 from ghsci_server.storage_postgres.input_generation import (
@@ -55,6 +57,7 @@ from ghsci_server.storage_postgres.input_generation import (
     feature_term,
     read_generation,
 )
+from ghsci_server.storage_postgres.observation import PostgresObservationRepository
 
 _GEOM_OUT = "upper(encode(ST_AsBinary(geometry), 'hex')) AS geometry_hex"
 
@@ -170,8 +173,9 @@ class PostgresFeatureRepository:
 
             with dict_cursor(conn) as cur:
                 cur.execute(
-                    f"SELECT {_READ_COLUMNS} FROM feature WHERE id = ANY(%s)",
-                    (new_ids,),
+                    f"SELECT {_READ_COLUMNS} FROM feature "
+                    "WHERE project_id = %s AND id = ANY(%s)",
+                    (self._project_id, new_ids),
                 )
                 by_id = {str(d["id"]): d for d in cur.fetchall()}
         return [_row(by_id[i]) for i in new_ids], retired_ids
@@ -491,38 +495,33 @@ class PostgresFeatureRepository:
         limit: int | None = None,
         include_observations: list[str] | None = None,
     ) -> list[FeatureGeoJSONRow]:
-        observations = (
-            self._observation_values(include_observations)
-            if include_observations
-            else {}
-        )
-
-        def merged(fid: FeatureId, base: dict[str, Any]) -> dict[str, Any]:
-            extra = observations.get(str(fid))
-            return {**base, **extra} if extra else base
+        def enriched(rows: list[FeatureGeoJSONRow]) -> list[FeatureGeoJSONRow]:
+            return enrich_geojson(
+                rows,
+                observations=PostgresObservationRepository(
+                    self._connections,
+                    self._project_id,
+                    self._scenarios,
+                ),
+                feature_type_slug=feature_type_slug,
+                scenario_id=scenario_id,
+                attribute_keys=include_observations,
+            )
 
         if scenario_id is not None:
-            rows = self.list_current_features(
-                feature_type_slug=feature_type_slug, scenario_id=scenario_id
-            )
-            if limit is not None:
-                rows = rows[: int(limit)]
-            # One statement for the page, not one per feature. The overlay
-            # runs in Python and a scenario-added feature exists only after
-            # it, so the geometry cannot be converted in the main query the
-            # way the baseline branch below does it — but it can still be
-            # converted in ONE round trip instead of len(rows).
-            geometries = self._geojson_of_many([r.geometry_wkb_hex for r in rows])
-            return [
-                FeatureGeoJSONRow(
-                    id=r.id,
-                    type_slug=r.type_slug,
-                    geometry=geometry,
-                    name=r.name,
-                    properties=merged(r.id, r.attributes_json),
+            with self._connections.connection() as conn:
+                src_crs = layer_geometry_crs(conn, self._project_id, feature_type_slug)
+            return enriched(
+                scenario_geojson(
+                    self.list_current_features(
+                        feature_type_slug=feature_type_slug,
+                        scenario_id=scenario_id,
+                    ),
+                    src_crs=src_crs,
+                    bbox=bbox,
+                    limit=limit,
                 )
-                for r, geometry in zip(rows, geometries, strict=True)
-            ]
+            )
 
         # Stored CRS is EPSG:4326 for every layer except sample_point, which
         # holds the network's metric CRS — and every value carries its SRID,
@@ -558,16 +557,18 @@ class PostgresFeatureRepository:
             params.append(int(limit))
         with self._connections.connection() as conn:
             projected = conn.execute(sql, params).fetchall()
-        return [
-            FeatureGeoJSONRow(
-                id=FeatureId(r[0]),
-                type_slug=r[1],
-                geometry=json.loads(r[2]),
-                name=r[3],
-                properties=merged(FeatureId(r[0]), r[4] or {}),
-            )
-            for r in projected
-        ]
+        return enriched(
+            [
+                FeatureGeoJSONRow(
+                    id=FeatureId(r[0]),
+                    type_slug=r[1],
+                    geometry=json.loads(r[2]),
+                    name=r[3],
+                    properties=r[4] or {},
+                )
+                for r in projected
+            ]
+        )
 
     # -- MVT tiles (delegated, as on the baseline) --------------------
 
@@ -797,76 +798,8 @@ class PostgresFeatureRepository:
             ),
         )
 
-    def _observation_values(
-        self, attribute_keys: list[str]
-    ) -> dict[str, dict[str, float]]:
-        """`{feature_id: {attribute_key: value}}` for current numeric
-        observations of the given keys — one query, merged into geojson
-        properties to drive choropleth layers."""
-        if not attribute_keys:
-            return {}
-        with self._connections.connection() as conn:
-            rows = conn.execute(
-                "SELECT feature_id, attribute_key, value_numeric FROM observation "
-                "WHERE project_id = %s AND is_current AND quality_flag <> 'null' "
-                "AND value_numeric IS NOT NULL AND attribute_key = ANY(%s)",
-                (self._project_id, list(attribute_keys)),
-            ).fetchall()
-        out: dict[str, dict[str, float]] = {}
-        for fid, key, value in rows:
-            out.setdefault(str(fid), {})[key] = float(value)
-        return out
-
-    def _layer_crs(self, conn: Any, type_slug: str) -> str:
-        """The CRS this layer's geometry is stored in.
-
-        `sample_point` is the documented exception to canonical 4326: the points
-        are generated by walking the projected network and are consumed by the
-        accessibility indicators in that same metric space. Read from the network
-        sentinel, exactly as `storage/duckdb/_layer_crs.py` does.
-
-        Takes the caller's connection rather than borrowing one: `_insert`
-        reaches here while already holding a pooled connection inside a write
-        transaction, and a second checkout there deadlocks a `max_size=1` pool
-        (and reads a different snapshot besides).
-        """
-        if type_slug != "sample_point":
-            return "EPSG:4326"
-        row = conn.execute(
-            "SELECT attributes_json FROM feature WHERE project_id = %s "
-            "AND is_current AND type_slug = 'network' LIMIT 1",
-            (self._project_id,),
-        ).fetchone()
-        if row is None or not row[0]:
-            return "EPSG:4326"
-        crs = (row[0] or {}).get("target_crs")
-        return str(crs) if crs else "EPSG:4326"
-
     def _layer_srid(self, conn: Any, type_slug: str) -> int:
-        from ghsci_server.storage_postgres.tile import _srid
-
-        return _srid(self._layer_crs(conn, type_slug))
-
-    def _geojson_of_many(self, wkb_hexes: list[str]) -> list[dict[str, Any]]:
-        """Convert a page of WKB hex geometries in one statement.
-
-        `WITH ORDINALITY` is what makes this a drop-in for the per-row loop it
-        replaces: `unnest` alone does not promise input order, so pairing the
-        results back to their features by position would be relying on an
-        implementation detail. Ordering by the ordinality column makes the
-        correspondence explicit, and the caller's `zip(..., strict=True)`
-        fails loudly rather than silently misaligning if it ever stops holding.
-        """
-        if not wkb_hexes:
-            return []
-        with self._connections.connection() as conn:
-            rows = conn.execute(
-                "SELECT ST_AsGeoJSON(ST_GeomFromWKB(decode(h, 'hex'))) "
-                "FROM unnest(%s::text[]) WITH ORDINALITY AS t(h, ord) "
-                "ORDER BY ord",
-                (wkb_hexes,),
-            ).fetchall()
-        return [json.loads(row[0]) for row in rows]
+        return crs_srid(layer_geometry_crs(conn, self._project_id, type_slug))
 
 
 def _unchanged(prior: dict[str, Any], write: FeatureWrite) -> bool:

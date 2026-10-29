@@ -95,6 +95,9 @@ def write_arrow_geoparquet(
     column is WKB in longitude/latitude. A reader is consumed once, in bounded
     batches, but the in-memory DuckDB holds the whole layer before the first
     row is written, for the reason ``write_geoparquet`` gives.
+    The temporary session applies memory/thread/spill quotas. Blocking
+    materialization and sorting can spill, but Arrow/native allocations are
+    not all covered by DuckDB's buffer limit; this is not an RSS guarantee.
     """
     from ghsci.storage.duckdb.spatial_session import spatial_session
 
