@@ -37,9 +37,12 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from ghsci.principal import acting_as, current_principal
 
 if TYPE_CHECKING:
     from ghsci.spatial.pmtiles import TileBuildSpec
@@ -195,6 +198,22 @@ class RunArtifactPublisher:
 
     # -- internals ------------------------------------------------------
 
+    def _start_thread(
+        self, *, target: Callable[[], None], name: str
+    ) -> threading.Thread:
+        # Raw threads do not inherit the worker's project principal. Propagate
+        # only identity, not its context: a copied database unit of work would
+        # share a transaction/connection across the publisher's threads.
+        principal = current_principal()
+
+        def run() -> None:
+            with acting_as(principal):
+                target()
+
+        thread = threading.Thread(target=run, name=name, daemon=True)
+        thread.start()
+        return thread
+
     def _start_pyramid(self) -> threading.Thread:
         """Build the grid block pyramid on a background thread, overlapped with
         the indicator phase like the geometry tiles. A failure is logged and
@@ -213,9 +232,7 @@ class RunArtifactPublisher:
                     extra={"event": "grid_pyramid_failed", "component": "orchestrator"},
                 )
 
-        thread = threading.Thread(target=_build, name="grid-pyramid", daemon=True)
-        thread.start()
-        return thread
+        return self._start_thread(target=_build, name="grid-pyramid")
 
     def _start_tiles(
         self,
@@ -270,11 +287,7 @@ class RunArtifactPublisher:
                     },
                 )
 
-        thread = threading.Thread(
-            target=_materialize, name="pmtiles-materialize", daemon=True
-        )
-        thread.start()
-        return thread
+        return self._start_thread(target=_materialize, name="pmtiles-materialize")
 
     def _start_snapshot(
         self,
@@ -330,11 +343,7 @@ class RunArtifactPublisher:
                     },
                 )
 
-        thread = threading.Thread(
-            target=_materialize, name=f"snapshot-{phase}", daemon=True
-        )
-        thread.start()
-        return thread
+        return self._start_thread(target=_materialize, name=f"snapshot-{phase}")
 
     def _join(self, thread: threading.Thread | None) -> None:
         """Wait for a build before the run reports terminal status.

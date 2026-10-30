@@ -20,6 +20,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from ghsci._hashing import canonical_digest, sha256_file
+from ghsci.principal import current_principal, set_request_principal
 from ghsci.spatial._publish import durable_link as _durable_link
 from ghsci.spatial._publish import durable_replace as _durable_replace
 from ghsci.spatial._publish import published_elsewhere
@@ -935,6 +936,10 @@ def materialize_pmtiles(
     with ThreadPoolExecutor(
         max_workers=max(1, min(MAX_CONCURRENT_LAYER_BUILDS, len(specs))),
         thread_name_prefix="pmtiles-build",
+        # Layer exports use the database too; this private pool must retain
+        # the publisher's identity without copying its active connection.
+        initializer=set_request_principal,
+        initargs=(current_principal(),),
     ) as pool:
         results = list(pool.map(build_one, specs))
     _prune_old_generations(artifact_root / "tiles", current=data_generation)
