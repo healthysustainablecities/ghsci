@@ -386,7 +386,11 @@ def _run_job(job: WorkerJob) -> int:
             trace_context=job.trace_context,
             created_at=datetime.now(UTC),
         )
-        global_backend = WorkerGlobalBackend(run_row=run_row, emit=stream_emitter(fd3))
+        global_backend = WorkerGlobalBackend(
+            run_row=run_row,
+            emit=stream_emitter(fd3),
+            completed_tasks=job.completed_tasks,
+        )
 
         from ghsci.orchestration import Orchestrator
         from ghsci.orchestration.publication import ServingArtifactConfig

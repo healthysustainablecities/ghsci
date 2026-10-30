@@ -248,6 +248,13 @@ class WorkflowProgressBackend:
         )
 
     def _as_task_row(self, task: TaskRunRow) -> TaskRow:
+        # Completion stores one canonical reference; recover its typed port
+        # field on reads too, so a relaunched executor can adopt finished work.
+        reference = (
+            _uuid(task.canonical_output_reference)
+            if task.canonical_output_reference is not None
+            else None
+        )
         return TaskRow(
             id=TaskId(_uuid(task.id)),
             run_id=RunId(_uuid(self._phase.id)),
@@ -255,6 +262,21 @@ class WorkflowProgressBackend:
             node_ref=task.node_ref,
             depends_on_task_ids=[],
             status=task.status,  # type: ignore[arg-type]
+            ingestion_run_id=(
+                IngestionRunId(reference)
+                if reference is not None and task.task_kind == "loader_step"
+                else None
+            ),
+            indicator_result_set_id=(
+                IndicatorResultSetId(reference)
+                if reference is not None and task.task_kind == "indicator_compute"
+                else None
+            ),
+            report_run_id=(
+                ReportRunId(reference)
+                if reference is not None and task.task_kind == "materialize"
+                else None
+            ),
             started_at=task.started_at,
             completed_at=task.completed_at,
             error=task.error,

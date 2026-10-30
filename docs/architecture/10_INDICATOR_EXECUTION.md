@@ -117,6 +117,17 @@ once. Value-carrying tiles and snapshots are built only after this commit. Any
 task failure, cancellation, or publication validation error leaves the previous
 generation serving unchanged.
 
+**Crash recovery.** Durable workflow task rows retain their typed output
+references when projected into executor progress and serialized to a replacement
+worker. Replanning preserves those completed rows, including their attempts and
+result-set identities. The orchestrator validates and adopts each completed
+indicator result instead of dispatching its task again. For a rowless compute
+intermediate, adoption installs the same lazy reconstruction hook used by the
+duplicate-run guard: values are rebuilt only if an unfinished consumer needs
+them, without task transitions or result-set writes. Reconstruction uses that
+producer's frozen parameters, methodology, and in-run upstream result bindings;
+it does not select a newer upstream result set.
+
 If any step after the result-set insert fails, the worker:
 
 - catches the exception,

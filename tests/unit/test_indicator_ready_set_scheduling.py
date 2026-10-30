@@ -114,6 +114,10 @@ class _FakeWorker:
 
     def __init__(self) -> None:
         self.ran: list[str] = []
+        self.adopted: list[tuple[Any, dict[str, Any]]] = []
+
+    def adopt_completed_result(self, result: Any, **kwargs: Any) -> None:
+        self.adopted.append((result, kwargs))
 
     def run_indicator(self, slug: str, **kwargs: Any) -> Any:
         self.ran.append(slug)
@@ -191,6 +195,11 @@ def test_a_fully_resumed_generation_still_releases_its_dependents() -> None:
     succeeded, any_failed, cancelled = orch._dispatch_indicators(RUN, plan, worker)
 
     assert worker.ran == ["sp_access_x_score"]
+    [(adopted, context)] = worker.adopted
+    assert adopted.id == succeeded["sp_distance_x_m"]
+    assert context["task_id"] == producer.id
+    assert context["upstream_result_sets"] == {}
+    assert context["unavailable_upstreams"] == set()
     assert repo.statuses["sp_access_x_score"] == "succeeded"
     assert (len(succeeded), any_failed, cancelled) == (2, False, False)
 

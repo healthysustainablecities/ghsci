@@ -33,6 +33,7 @@ from ghsci.settings import ProjectConfig
 from ghsci.settings.draft import normalize_draft, project_config_from_stored_json
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.project_config import UnknownProjectError
+from ghsci.storage.interfaces.task import TaskRow
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRepository
 from ghsci.uploads import rewrite_legacy_upload_paths
 from ghsci.workflow.progress import WorkflowProgressBackend
@@ -124,6 +125,7 @@ def indicator_thunks(
                 raise NoSchedulableWorkError(
                     "the subprocess path needs a bound deployment to serialize"
                 )
+            completed = _completed_tasks(workflows, workflow, phase)
             return WorkerJob(
                 run_id=_uuid(phase.id),
                 workflow_run_id=workflow.id,
@@ -150,7 +152,8 @@ def indicator_thunks(
                     if paths.cache_catalog_path is not None
                     else None
                 ),
-                completed_task_keys=sorted(_completed_keys(workflows, phase)),
+                completed_task_keys=sorted(t.node_ref for t in completed),
+                completed_tasks=completed,
                 source_update_mode=workflow.source_update_mode,
                 code_version=code_version(),
                 created_by="workflow",
@@ -588,6 +591,7 @@ def data_preparation_thunks(
                 raise NoSchedulableWorkError(
                     "the subprocess path needs a bound deployment to serialize"
                 )
+            completed = _completed_tasks(workflows, workflow, phase)
             return WorkerJob(
                 # The phase run IS the execution record the worker reports
                 # against; its events replay onto that phase.
@@ -624,7 +628,8 @@ def data_preparation_thunks(
                     else None
                 ),
                 staged_paths=list(prepared.staged_paths),
-                completed_task_keys=sorted(_completed_keys(workflows, phase)),
+                completed_task_keys=sorted(t.node_ref for t in completed),
+                completed_tasks=completed,
                 source_update_mode=execution_source_mode,
                 code_version=code_version(),
                 created_by="workflow",
@@ -713,6 +718,23 @@ def data_preparation_thunks(
         return build_job, build_orch
 
     return factory
+
+
+def _completed_tasks(
+    workflows: WorkflowRepository, workflow: Any, phase: PhaseRunRow
+) -> list[TaskRow]:
+    progress = WorkflowProgressBackend(
+        workflows=workflows,
+        phase=phase,
+        project_id=workflow.project_id,
+        config_snapshot_id=workflow.config_snapshot_id,
+        code_version=workflow.code_version,
+    )
+    return [
+        row
+        for row in progress.task.list_for_run(RunId(_uuid(phase.id)))
+        if row.status == "succeeded"
+    ]
 
 
 def _completed_keys(workflows: WorkflowRepository, phase: PhaseRunRow) -> set[str]:

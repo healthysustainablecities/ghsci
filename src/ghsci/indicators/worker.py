@@ -68,6 +68,7 @@ from ghsci.storage.ids import (
     TaskId,
     new_row_id,
 )
+from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
 
 _log = logging.getLogger("ghsci.indicators.worker")
 
@@ -204,6 +205,44 @@ class IndicatorWorker:
         """Phase-frozen research override, shared with post-publication retention."""
         return self._persist_intermediates
 
+    def adopt_completed_result(
+        self,
+        result: IndicatorResultSetRow,
+        *,
+        task_id: TaskId,
+        parameters_json: dict[str, Any] | None = None,
+        methodology: str = DEFAULT_METHODOLOGY,
+        unavailable_upstreams: set[str] | None = None,
+        upstream_result_sets: Mapping[str, IndicatorResultSetId] | None = None,
+    ) -> None:
+        """Restore lazy values for a reused or resumed rowless result.
+
+        No task transitions or result writes: the stored identity stays fixed.
+        Check the stored marker, not today's persistence override, because
+        enabling persistence does not give historical rowless sets any rows.
+        """
+        if EPHEMERAL_LINEAGE_KEY not in (result.lineage_json or {}):
+            return
+        kernel = self._registry.get(result.indicator_slug)
+        spec: IndicatorSpec = kernel.__indicator_spec__  # type: ignore[attr-defined]
+        params = self._validate_params(spec, parameters_json or {})
+        policy = resolve_methodology(methodology)
+        self._ephemeral.put_thunk(
+            result.id,
+            lambda: self._recompute_ephemeral_values(
+                spec,
+                kernel,
+                params,
+                result_set_id=result.id,
+                task_id=task_id,
+                scenario_id=result.scenario_id,
+                network_mode=result.network_mode,
+                unavailable_upstreams=unavailable_upstreams,
+                policy=policy,
+                upstream_result_sets=upstream_result_sets,
+            ),
+        )
+
     def run_indicator(
         self,
         slug: str,
@@ -320,36 +359,14 @@ class IndicatorWorker:
                 recorder = current_task_performance()
                 if recorder is not None:
                     recorder.increment("reused_result_set")
-                if EPHEMERAL_LINEAGE_KEY in (existing.lineage_json or {}):
-                    # The guard skipped the kernel, so this run holds none of
-                    # the intermediate's values — and the set on disk has no
-                    # rows to fall back on. Leave behind the means to rebuild
-                    # them, forced only if a consumer actually resolves this
-                    # upstream (a downstream that reuses its own result_set
-                    # never will).
-                    #
-                    # Keyed on what the STORED set actually is, not on what
-                    # this run would produce: the two disagree the moment
-                    # GHSCI_PERSIST_SAMPLE_GRAIN is turned on over a project
-                    # whose intermediates were written without it. The set is
-                    # still rowless — its identity is fixed — so its consumers
-                    # still need the rebuild hook, and keying on the spec would
-                    # strand them behind an exception until a forced re-run.
-                    self._ephemeral.put_thunk(
-                        existing.id,
-                        lambda: self._recompute_ephemeral_values(
-                            spec,
-                            kernel,
-                            params,
-                            result_set_id=existing.id,
-                            task_id=effective_task_id,
-                            scenario_id=scenario_id,
-                            network_mode=network_mode,
-                            unavailable_upstreams=unavailable_upstreams,
-                            policy=policy,
-                            upstream_result_sets=upstream_result_sets,
-                        ),
-                    )
+                self.adopt_completed_result(
+                    existing,
+                    task_id=effective_task_id,
+                    parameters_json=parameters_json,
+                    methodology=methodology,
+                    unavailable_upstreams=unavailable_upstreams,
+                    upstream_result_sets=upstream_result_sets,
+                )
                 return existing
             # A previous worker can die after opening a result_set but before
             # completing it. Reusing that ``running`` row as task success makes

@@ -133,6 +133,16 @@ class _TaskNamespace:
         now = datetime.now(UTC)
         rows: list[TaskRow] = []
         for w in tasks:
+            completed = self._p._tasks.get(w.id)
+            if completed is not None and completed.status == "succeeded":
+                if (completed.run_id, completed.kind, completed.node_ref) != (
+                    w.run_id,
+                    w.kind,
+                    w.node_ref,
+                ):
+                    raise ValueError("completed task does not match the resumed plan")
+                rows.append(completed)
+                continue
             row = TaskRow(
                 id=w.id,
                 run_id=w.run_id,
@@ -229,9 +239,18 @@ class WorkerGlobalBackend:
     persisted the real run row via ``open_apply_atomic``).
     """
 
-    def __init__(self, *, run_row: RunRow, emit: Emit) -> None:
+    def __init__(
+        self,
+        *,
+        run_row: RunRow,
+        emit: Emit,
+        completed_tasks: list[TaskRow] | None = None,
+    ) -> None:
         self._run = run_row
-        self._tasks: dict[TaskId, TaskRow] = {}
+        completed = completed_tasks or []
+        if any(t.run_id != run_row.id or t.status != "succeeded" for t in completed):
+            raise ValueError("resume rows must be succeeded tasks of this run")
+        self._tasks: dict[TaskId, TaskRow] = {t.id: t for t in completed}
         self._emit = emit
         # Typed as the orchestrator-facing progress-writer ports so mypy verifies
         # these worker stand-ins stay structurally in lockstep with the real
