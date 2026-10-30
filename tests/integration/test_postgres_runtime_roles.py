@@ -74,6 +74,33 @@ def test_nonowner_runtime_startup_needs_no_migration_credential(roles):
                 conn.execute("SET LOCAL ROLE ghsci_maintenance")
 
 
+def test_artifact_thread_builds_the_owners_pyramid_without_copying_a_transaction(roles):
+    from ghsci.orchestration.publication import (
+        RunArtifactPublisher,
+        ServingArtifactConfig,
+    )
+    from ghsci.spatial.grid_pyramid import current_grid_pyramid
+
+    owner, app, _ = roles
+    alice, bob = str(uuid4()), str(uuid4())
+    first, second = seed_owned(owner, alice), seed_owned(owner, bob)
+    first_project = app.open_project_backend(first)
+    publisher = RunArtifactPublisher(
+        project_backend=first_project,
+        artifact_root=None,
+        config=ServingArtifactConfig(),
+    )
+    # The child must open its own connection, not inherit this transaction.
+    with acting_as(alice), app.unit_of_work():
+        assert current_grid_pyramid(first_project) is None
+        publisher.start_overlapped(run_id="run", has_loaders=True)
+        publisher.join_overlapped()
+    with acting_as(alice):
+        assert current_grid_pyramid(first_project) is not None
+    with acting_as(bob):
+        assert current_grid_pyramid(app.open_project_backend(second)) is None
+
+
 def test_runtime_grants_and_lifecycle_inventory_follow_the_deployment(roles):
     import re
 
