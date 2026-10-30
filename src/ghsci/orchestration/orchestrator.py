@@ -1302,6 +1302,16 @@ class Orchestrator:
                                 "completed indicator task references an incompatible "
                                 f"result set: {slug} ({resumed.id})"
                             )
+                        worker.adopt_completed_result(
+                            resumed,
+                            task_id=tid_by_slug[slug],
+                            parameters_json=self._params_by_slug.get(slug),
+                            methodology=self._methodology,
+                            unavailable_upstreams=set(
+                                self._disabled_slugs | failed_slugs
+                            ),
+                            upstream_result_sets=dict(succeeded),
+                        )
                         succeeded[slug] = resumed.id
                         terminal.add(slug)
                         sorter.done(slug)

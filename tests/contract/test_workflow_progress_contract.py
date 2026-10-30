@@ -282,6 +282,66 @@ def test_the_canonical_output_reference_is_carried_through(
     assert stored.canonical_output_reference == str(ingestion)
 
 
+@pytest.mark.parametrize(
+    ("kind", "field"),
+    [
+        ("loader_step", "ingestion_run_id"),
+        ("indicator_compute", "indicator_result_set_id"),
+        ("materialize", "report_run_id"),
+    ],
+)
+@pytest.mark.parametrize("has_output", [False, True])
+def test_completed_output_references_survive_adapter_reads_and_reopening(
+    backend: WorkflowProgressBackend,
+    plane: SqliteControlPlane,
+    phase: PhaseRunRow,
+    project: str,
+    kind: str,
+    field: str,
+    has_output: bool,
+) -> None:
+    task = _task(phase.id, "output-roundtrip").model_copy(update={"kind": kind})
+    backend.task.bulk_insert_tasks([task])
+    backend.task.transition_ready([task.id])
+    backend.task.mark_task_running(task.id, started_at=NOW)
+    reference = uuid4() if has_output else None
+    completed = backend.task.complete_task(
+        task.id,
+        status="succeeded",
+        completed_at=NOW,
+        **{field: reference},
+    )
+    stored = plane.workflow.get_task(str(task.id))
+    assert stored is not None
+    assert stored.canonical_output_reference == (str(reference) if reference else None)
+    rows = [completed, backend.task.get(task.id)]
+    # A new connection and adapter simulate the reader after process restart:
+    # references must come from durable state, not the completion call's args.
+    reopened = SqliteControlPlane(plane.path)
+    try:
+        resumed = WorkflowProgressBackend(
+            workflows=reopened.workflow,
+            phase=phase,
+            project_id=project,
+            config_snapshot_id=None,
+            code_version="v1",
+        )
+        rows.append(resumed.task.get(task.id))
+    finally:
+        reopened.close()
+    for row in rows:
+        assert row.status == "succeeded"
+        assert row.attempt == 1
+        for output_field in (
+            "ingestion_run_id",
+            "indicator_result_set_id",
+            "report_run_id",
+        ):
+            assert getattr(row, output_field) == (
+                reference if output_field == field else None
+            )
+
+
 def test_reads_project_a_phase_in_the_shape_the_executor_expects(
     backend: WorkflowProgressBackend, phase: PhaseRunRow
 ) -> None:

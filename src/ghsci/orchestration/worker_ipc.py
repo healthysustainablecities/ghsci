@@ -35,7 +35,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.run import RunStatus
-from ghsci.storage.interfaces.task import TaskStatus, TaskWrite
+from ghsci.storage.interfaces.task import TaskRow, TaskStatus, TaskWrite
 
 
 class WorkerJob(BaseModel):
@@ -101,6 +101,8 @@ class WorkerJob(BaseModel):
     staged_paths: list[str] = []
     completed_task_keys: list[str] = []
     """Tasks already succeeded before a restart."""
+    completed_tasks: list[TaskRow] = []
+    """Durable completed rows, including outputs the resumed executor adopts."""
     pmtiles_data_generation: str | None = None
     """Serving-tiles directory key for an ``indicator_computation`` job — the
     current data-preparation phase run id the map client fetches

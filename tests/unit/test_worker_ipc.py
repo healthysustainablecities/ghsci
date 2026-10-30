@@ -37,13 +37,14 @@ from ghsci.performance import TaskPerformanceMetrics
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import (
     ConfigSnapshotId,
+    IndicatorResultSetId,
     IngestionRunId,
     ProjectId,
     RunId,
     TaskId,
 )
 from ghsci.storage.interfaces.run import RunRow
-from ghsci.storage.interfaces.task import TaskWrite
+from ghsci.storage.interfaces.task import TaskRow, TaskWrite
 
 pytestmark = pytest.mark.unit
 
@@ -136,6 +137,65 @@ def test_emit_and_read_events_stream_round_trip() -> None:
 
 
 # --- worker-side adapters ----------------------------------------------------
+
+
+def test_completed_outputs_cross_the_job_boundary_and_survive_replanning() -> None:
+    run_id = RunId(uuid4())
+    [write] = _task_writes(run_id, n=1)
+    write = write.model_copy(
+        update={"kind": "indicator_compute", "node_ref": "grid_area_sqkm"}
+    )
+    completed = TaskRow(
+        id=write.id,
+        run_id=run_id,
+        kind=write.kind,
+        node_ref=write.node_ref,
+        status="succeeded",
+        indicator_result_set_id=IndicatorResultSetId(uuid4()),
+        attempt=2,
+        created_at=_now(),
+        completed_at=_now(),
+    )
+    run = _run_row(run_id)
+    job = WorkerJob(
+        run_id=run_id,
+        project_id=run.project_id,
+        config_snapshot_id=run.config_snapshot_id,
+        config_json="{}",
+        deployment_json="{}",
+        scratch_dir="scratch",
+        code_version="test",
+        completed_task_keys=[write.node_ref],
+        completed_tasks=[completed],
+    )
+    received = WorkerJob.model_validate_json(job.model_dump_json())
+    captured: list[worker_ipc.WorkerEvent] = []
+    worker = WorkerGlobalBackend(
+        run_row=run, emit=captured.append, completed_tasks=received.completed_tasks
+    )
+    assert worker.task.bulk_insert_tasks([write]) == [completed]
+    assert worker.task.get(write.id) == completed
+    assert worker.task.list_for_run(run_id) == [completed]
+    assert len(captured) == 1 and isinstance(captured[0], TasksPlanned)
+    with pytest.raises(ValueError, match="resumed plan"):
+        worker.task.bulk_insert_tasks([write.model_copy(update={"node_ref": "other"})])
+
+
+@pytest.mark.parametrize("wrong", ["run", "status"])
+def test_worker_rejects_incompatible_completed_task_rows(wrong: str) -> None:
+    run = _run_row(RunId(uuid4()))
+    completed = TaskRow(
+        id=TaskId(uuid4()),
+        run_id=RunId(uuid4()) if wrong == "run" else run.id,
+        kind="indicator_compute",
+        node_ref="grid_area_sqkm",
+        status="succeeded" if wrong == "run" else "running",
+        created_at=_now(),
+    )
+    with pytest.raises(ValueError, match="succeeded tasks of this run"):
+        WorkerGlobalBackend(
+            run_row=run, emit=lambda event: None, completed_tasks=[completed]
+        )
 
 
 @pytest.mark.unit
