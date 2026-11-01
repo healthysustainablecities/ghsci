@@ -173,6 +173,19 @@ in pieces behind the OSMnx build, which stays the oracle and the fallback. So fa
   measures (a vector call over all arcs; a scalar call does not give the same bits).
   The tests compare it with `osmnx.graph._create_graph` on hand-built cases, on random
   ways and on Las Palmas, down to the adjacency order and the last bit of every length.
+- The stages that follow, each a pure function from one `FoldGraph` to another and each
+  tested against the OSMnx or networkx function it stands for: `truncate_to_polygon`
+  (OSMnx's own membership function), `largest_component` and `keep_components`,
+  `simplify` (OSMnx's `simplify_graph`, with its path walk as one numba kernel,
+  `spatial/_fold_kernels.py`), `count_streets`, `fold` (`to_undirected`) and `prune`
+  (legacy's `prune_short_dangles`). Two things in networkx cannot be reproduced from the
+  arrays: a subgraph that keeps under half the nodes is listed in set order, and OSMnx
+  can stop at an "impossible simplify pattern". Both raise `FoldUnsupported`, the signal
+  to build the network with OSMnx instead.
+  The tests also pin the rules that decide the result: the edge is reported from the
+  earlier node and the arc whose tail is the later node wins its attributes, endpoints
+  are judged again after the paths are replaced (a ring then goes), a new edge takes the
+  next key of its pair, and a simplified length is a sum of `np.float64` in path order.
 
 ## Extraction correctness and performance
 
