@@ -166,17 +166,26 @@ def write_network_parquet(
 
 
 def write_network_tables_parquet(
-    nodes: Any, edges: Any, nodes_path: Path, edges_path: Path
+    nodes: Any,
+    edges: Any,
+    nodes_path: Path,
+    edges_path: Path,
+    *,
+    highway: bool = False,
 ) -> None:
     """Persist already-canonical network tables without constructing NetworkX.
 
     This is the columnar counterpart to :func:`write_network_parquet`. It
     accepts only the stable ``network_v1`` artifact columns and applies the same
-    finite-geometry and GeoArrow/WKB safeguards.
+    finite-geometry and GeoArrow/WKB safeguards. ``highway`` adds the way kind
+    after the geometry, as the legacy fold artifact has it: ``edges`` must carry it
+    as the text :func:`highway_text` gives.
     """
 
     required_nodes = ["osmid", "x", "y", "street_count", "geometry"]
     required_edges = ["u", "v", "key", "length", "geometry"]
+    if highway:
+        required_edges.append("highway")
     missing_nodes = sorted(set(required_nodes) - set(nodes.columns))
     missing_edges = sorted(set(required_edges) - set(edges.columns))
     if missing_nodes or missing_edges:

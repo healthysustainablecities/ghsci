@@ -38,9 +38,11 @@ def test_executor_resource_and_rollout_env_overrides(
     monkeypatch.setenv(
         "GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE", "legacy_osmnx_xml"
     )
+    monkeypatch.setenv("GHSCI_EXECUTOR__LEGACY_FOLD_ENGINE", "auto")
     cfg = DeploymentConfig()
     assert cfg.executor.worker_memory_limit_bytes == 0
     assert cfg.executor.network_backend_rollout_mode == "legacy_osmnx_xml"
+    assert cfg.executor.legacy_fold_engine == "auto"
 
 
 @pytest.mark.unit
