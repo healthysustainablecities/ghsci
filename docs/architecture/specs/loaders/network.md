@@ -186,6 +186,23 @@ in pieces behind the OSMnx build, which stays the oracle and the fallback. So fa
   earlier node and the arc whose tail is the later node wins its attributes, endpoints
   are judged again after the paths are replaced (a ring then goes), a new edge takes the
   next key of its pair, and a simplified length is a sum of `np.float64` in path order.
+- `spatial/columnar_fold_build.build_columnar_fold` runs them in the order of
+  `_build_osmnx_graph` and returns the two tables the artifact is written from (`nodes`:
+  `osmid, x, y, street_count, geometry`; `edges`: `u, v, key, length, geometry, highway`),
+  projected with one PROJ call over the nodes and one over the vertices of the simplified
+  edges, with the fold's counts (`arcs_read`, `merged_distinct_ways`, `streets_folded`,
+  `edges_pruned`, `nodes_pruned`) and per-stage seconds and sizes. Its tables hash to the
+  same `legacy_network_sha256` as the OSMnx build's, and where nothing is left to build it
+  fails with the code OSMnx's build gives (`osm_network_filter_empty` for no node or no
+  matching way in the area, `osm_network_graph_empty` for the rest). A street-less result
+  also fails with `osm_network_graph_empty`, where OSMnx's `project_graph` raises a bare
+  `ValueError` the loader does not catch. A guarded or final component under half the
+  nodes, and OSMnx's impossible pattern, raise `FoldUnsupported`: build with OSMnx.
+  Measured against the OSMnx build: Las Palmas, Olomouc and Greater London equal in
+  tables and counts; all 16 combinations of `simplify`, `retain_all`,
+  `connection_threshold` and the prune equal on Las Palmas and on Olomouc; 40 random
+  sub-regions of Las Palmas equal or failing with the same code. London takes 17 s and
+  4.5 GiB against 250-290 s and 12 GiB.
 
 ## Extraction correctness and performance
 
