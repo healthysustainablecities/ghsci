@@ -28,9 +28,6 @@ pytestmark = pytest.mark.unit
 def _impl() -> dict[str, Any]:
     """A wired implementation. Identity does not matter, presence does."""
     return {
-        "planner": lambda **kwargs: None,
-        "launcher": lambda **kwargs: None,
-        "fingerprint": lambda **kwargs: "fingerprint",
         "output_validator": lambda **kwargs: None,
     }
 

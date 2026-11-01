@@ -24,6 +24,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import Query, Request, Response
@@ -53,11 +54,11 @@ PageSize = Annotated[
 
 
 class InvalidCursorError(ValueError):
-    code = "invalid_cursor"
+    """A ``page_token`` that does not decode."""
 
 
 class UnsupportedCursorVersionError(ValueError):
-    code = "cursor_version_unsupported"
+    """A ``page_token`` issued under another cursor version."""
 
 
 def encode_cursor(payload: dict[str, Any]) -> str:
@@ -109,6 +110,18 @@ def link_next(
         page_token=next_page_token
     )
     response.headers["Link"] = f'<{target.path}?{target.query}>; rel="next"'
+
+
+def keyset_page[Row](
+    rows: list[Row], limit: int, token_of: Callable[[Row], str]
+) -> tuple[list[Row], str | None]:
+    """One page from rows read in keyset order (``limit + 1`` of them, or more):
+    the page, and ``token_of`` its last row when a row beyond it says there is
+    more."""
+    page = rows[:limit]
+    if len(rows) <= limit or not page:
+        return page, None
+    return page, token_of(page[-1])
 
 
 class PageEnvelope[T](BaseModel):

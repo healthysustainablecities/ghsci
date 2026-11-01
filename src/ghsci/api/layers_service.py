@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghsci._hashing import canonical_digest
 from ghsci.api.analysis_state import AnalysisStatus
@@ -268,6 +268,37 @@ def tile_coverage_matches(
     return advertised == dict(published)
 
 
+def manifest_cache_miss(
+    cached: Mapping[str, Any] | None,
+    generation: MapGeneration,
+    published: Mapping[str, str | None] | None,
+) -> str | None:
+    """Why the materialized manifest ``cached`` cannot serve ``generation``, or
+    ``None`` when it can. ``published`` is the generation's archives on disk
+    (``published_archives``); ``None`` skips the coverage check.
+
+    The version folds in ``manifest_schema_version``, the primary invalidation;
+    re-validating the blob against the current schema is only a cheap backstop for
+    a malformed stored row. The disk is the authority the version-keyed cache
+    lacks: archives land one layer at a time from a build that outlives the data
+    it started for, so a manifest materialized mid-build freezes a partial view
+    and the client falls back to regenerating whole-city tiles on every pan
+    (observed on Rome). The same check catches an archive deleted under a
+    manifest that still advertises it, and a baked archive republished under the
+    same generation by an indicator-only recompute."""
+    if cached is None:
+        return "no_row"
+    if cached.get("version") != generation.version:
+        return "version_mismatch"
+    try:
+        LayersManifestResponse.model_validate(cached)
+    except ValidationError:
+        return "shape_invalid"
+    if published is not None and not tile_coverage_matches(cached, published):
+        return "tile_coverage_changed"
+    return None
+
+
 @functools.lru_cache(maxsize=1)
 def manifest_schema_version() -> str:
     """Fingerprint the response structure and layer-presentation registry.
@@ -494,6 +525,7 @@ __all__ = [
     "LayersManifestResponse",
     "build_layers_manifest",
     "feature_collection",
+    "manifest_cache_miss",
     "resolve_transport",
     "tile_coverage_matches",
 ]

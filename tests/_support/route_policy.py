@@ -247,7 +247,6 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("GET", "/api/v1/catalog/enums", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/grids", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/languages", RoutePolicy.AUTHENTICATED),
-    ("GET", "/api/v1/catalog/loaders", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/metrics", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/presets", RoutePolicy.AUTHENTICATED),
     ("POST", "/api/v1/config/annotate", RoutePolicy.AUTHENTICATED),

@@ -16,16 +16,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from ghsci._time import as_utc
 from ghsci.api.analysis_state import AnalysisStatus
 from ghsci.api.auth_dependencies import request_owner_id
-from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import (
     AnalysisStateDep,
     DbGateDep,
@@ -57,7 +56,7 @@ from ghsci.api.pagination import (
     encode_cursor,
     link_next,
 )
-from ghsci.api.project_db import assert_not_busy
+from ghsci.api.project_db import assert_not_busy, open_project_backend_or_404
 from ghsci.api.routes.project_deletions import (
     ProjectDeletionOut,
     project_deletion_out,
@@ -67,7 +66,6 @@ from ghsci.settings.examples import is_builtin_fixture
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
-    ConfigSnapshot,
     ProjectConfigRepository,
     ProjectRecord,
     UnknownProjectError,
@@ -81,7 +79,7 @@ router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 # read/write is the same owner-only rule today; attached per-route because
 # GET /projects (the list) is authenticated-not-owned. Owner-scoped listing
 # and the create path live in the route bodies below.
-_OWN = Depends(require_project("write"))
+_OWN = Depends(require_project)
 
 
 class ProjectSummary(BaseModel):
@@ -144,13 +142,10 @@ class DraftBody(BaseModel):
 
 
 def _open_idle_project(request: Request, project_id: UUID) -> Any:
-    """The project's backend, once it is known (404) and nothing runs on it
-    (``ProjectInUseError``, 409)."""
-    pid = ProjectId(project_id)
-    backend = request.app.state.backend
-    backend.project_config.get_project(pid)
+    """The project's backend, once nothing runs on it (``ProjectInUseError``,
+    409) and it is known (404)."""
     assert_not_busy(request, project_id)
-    return backend.open_project_backend(pid)
+    return open_project_backend_or_404(request, project_id)
 
 
 @router.get("", status_code=status.HTTP_200_OK)
@@ -494,7 +489,7 @@ async def delete_project(
         # the mirror is not left to the FK cascade — that keys off the mirror
         # row itself, and deletion removes the authoritative DuckDB row, so the
         # cascade never fires on this path.
-        service = service_for_app(request.app)
+        service = getattr(request.app.state, "deletion_service", None)
         if service is None:
             # No control plane, so nowhere durable to record stages and no
             # mirror rows to clean — an app built by `create_app` without a
@@ -521,8 +516,9 @@ async def delete_project(
     "/{project_id}/reset",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[_OWN],
+    response_class=Response,
 )
-async def reset_project(project_id: UUID, request: Request) -> Response:
+async def reset_project(project_id: UUID, request: Request) -> None:
     """Reset a project's DATA but KEEP its config — wipes features/observations/
     indicator results + derived artifacts and the project's runs/tasks, leaving
     the project identity, draft, and config snapshots so a re-apply rebuilds it
@@ -538,7 +534,6 @@ async def reset_project(project_id: UUID, request: Request) -> Response:
         reset_project_data(request.app.state.backend, plane, ProjectId(project_id))
 
     await request.app.state.db_gate.run(_reset, label="projects:reset")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(
@@ -599,23 +594,8 @@ class SnapshotSummary(BaseModel):
     source: Literal["web_form", "yaml_import", "api", "cli"]
     code_version: str
     created_by: str | None
-    created_at: datetime
-
-    @classmethod
-    def from_snapshot(cls, snapshot: ConfigSnapshot) -> SnapshotSummary:
-        created_at = snapshot.created_at
-        return cls(
-            id=snapshot.id,
-            project_id=snapshot.project_id,
-            config_version=snapshot.config_version,
-            config_hash=snapshot.config_hash,
-            source=snapshot.source,
-            code_version=snapshot.code_version,
-            created_by=snapshot.created_by,
-            # A naive timestamp serializes without an offset and is no RFC 3339
-            # date-time.
-            created_at=as_utc(created_at),
-        )
+    # A naive timestamp serializes without an offset and is no RFC 3339 date-time.
+    created_at: Annotated[datetime, AfterValidator(as_utc)]
 
 
 @router.get(
@@ -641,15 +621,13 @@ async def list_snapshots(
         # RFC 9457 problem+json.
         cursor = decode_cursor(page_token)
         after_id = cursor.get("after_id")
-        for index, snapshot in enumerate(snapshots):
-            if str(snapshot.id) == after_id:
-                start = index + 1
-                break
-        else:
+        ids = [str(s.id) for s in snapshots]
+        if after_id not in ids:
             # Cursor refers to a snapshot we no longer have — treat as
             # exhausted rather than an error so retries on a re-imported
             # project don't loop.
             return PageEnvelope[SnapshotSummary](items=[])
+        start = ids.index(after_id) + 1
 
     page = snapshots[start : start + limit]
     next_token: str | None = None
@@ -658,7 +636,7 @@ async def list_snapshots(
 
     link_next(request, response, next_token)
     return PageEnvelope[SnapshotSummary](
-        items=[SnapshotSummary.from_snapshot(s) for s in page],
+        items=[SnapshotSummary.model_validate(s, from_attributes=True) for s in page],
         next_page_token=next_token,
         total_estimate=len(snapshots),
     )

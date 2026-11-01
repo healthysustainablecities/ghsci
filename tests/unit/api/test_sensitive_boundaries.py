@@ -120,7 +120,10 @@ def test_json_parser_limits_are_client_errors(route: str, payload: bytes) -> Non
         headers={"Content-Type": "application/json"},
     )
     assert response.status_code == 400
-    assert response.json()["code"] == "request_validation_failed"
+    # The annotate body is a typed parameter: FastAPI answers its parse failures.
+    assert response.json()["code"] == (
+        "request_validation_failed" if route == "validate" else "http_400"
+    )
 
 
 def test_a_cursor_over_the_json_depth_limit_is_refused() -> None:

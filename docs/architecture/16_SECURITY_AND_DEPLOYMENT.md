@@ -125,8 +125,8 @@ Client-uploaded files (e.g. a `region.path` boundary) land under `storage.upload
 default is `<data_dir>/uploads`). This is the **sandbox root**: `POST /api/v1/uploads` stores files
 here under server-chosen uuid names with a per-profile type+size gate (see `17_API_DESIGN.md`), and
 the apply path validates every config file path resolves under it (`ghsci.uploads.stage_source_file`,
-NOFOLLOW + size checks). Set it to an operator-controlled directory; `build_app`
-**refuses to start** unless `uploads_dir` is set or `allow_unrestricted_uploads=True` (dev only).
+NOFOLLOW + size checks). Set it to an operator-controlled directory;
+`create_app_from_deployment` **refuses to start** unless `uploads_dir` is set or `allow_unrestricted_uploads=True` (dev only).
 **Deferred:** GC of orphaned uploads (a file uploaded but never applied lingers) — the directory is
 operator-managed; a TTL sweep is a later add.
 

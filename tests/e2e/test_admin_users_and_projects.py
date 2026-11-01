@@ -104,9 +104,6 @@ def test_the_user_table_arrives_in_one_response(admin_client: TestClient) -> Non
     ]
     assert len(seen) == len(set(seen)), "a row appeared twice"
     assert page["truncated"] is False
-    # Deprecated, permanently null: a cached old bundle gates "Load more" on
-    # its truthiness, and removing it would make that button append duplicates.
-    assert page["next_cursor"] is None
 
 
 @pytest.mark.e2e

@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from ghsci.api.app import _load_edition_overlay
+from ghsci.editions import load_edition_overlay
 from ghsci.settings.deployment import DeploymentConfig
 
 pytestmark = pytest.mark.unit
@@ -24,7 +24,7 @@ pytestmark = pytest.mark.unit
 
 def test_the_server_edition_loads_from_the_installed_package() -> None:
     """`GHSCI_EDITION=server` must find `ghsci_server.register_edition`."""
-    _load_edition_overlay("server")  # raises if missing, or if the entry is absent
+    load_edition_overlay("server")  # raises if missing, or if the entry is absent
 
 
 def test_the_overlay_registers_postgres_and_nothing_else_yet() -> None:
@@ -39,7 +39,7 @@ def test_the_overlay_registers_postgres_and_nothing_else_yet() -> None:
     from ghsci.launch.run_launcher import registered_run_launchers
     from ghsci.storage.manager import registered_backends
 
-    _load_edition_overlay("server")
+    load_edition_overlay("server")
 
     assert registered_backends() == ("duckdb", "postgres")
     assert registered_run_launchers() == ("local",)
@@ -52,7 +52,7 @@ def test_the_server_edition_defaults_to_postgres_and_opting_out_works() -> None:
     by itself; ADR 0007's invariant is about the overlay). What must survive
     the reversal is the opt-out: an explicit `storage.backend` always wins,
     by kwarg or by env, so a server-edition install can still say DuckDB."""
-    _load_edition_overlay("server")
+    load_edition_overlay("server")
 
     assert (
         DeploymentConfig.model_validate({"edition": "server"}).storage.backend
@@ -111,15 +111,15 @@ def test_the_overlay_is_actually_packaged() -> None:
 
 
 def test_the_server_edition_boots_through_the_public_entry_point(tmp_path: Any) -> None:
-    """End to end, not just the private hook: `build_app` with
+    """End to end, not just the hook: `create_app_from_deployment` with
     `edition=server` and the explicit DuckDB opt-out must produce a working
     app on the community adapters. The opt-out is in the deployment because
     the server edition now defaults to Postgres — without it this test would
     need a live database; the Postgres-default boot is covered by the
     DSN-gated `test_the_api_boots_on_postgres_and_serves`."""
-    from ghsci.api import build_app
+    from ghsci.api import create_app_from_deployment
 
-    app = build_app(
+    app = create_app_from_deployment(
         DeploymentConfig.model_validate(
             {
                 "edition": "server",

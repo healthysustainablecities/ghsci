@@ -56,13 +56,11 @@ from ghsci.api.errors import (
 )
 from ghsci.api.lifespan import build_lifespan, close_resource
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
-from ghsci.api.middleware import (
-    BodySizeLimitMiddleware,
-    HeadMiddleware,
-    RateLimitHeadersMiddleware,
-    RequestContextMiddleware,
-    SecurityHeadersMiddleware,
-)
+from ghsci.api.middleware.body_size import BodySizeLimitMiddleware
+from ghsci.api.middleware.head import HeadMiddleware
+from ghsci.api.middleware.observability import RequestContextMiddleware
+from ghsci.api.middleware.ratelimit import RateLimitHeadersMiddleware
+from ghsci.api.middleware.security import SecurityHeadersMiddleware
 from ghsci.api.network_guard import LocalCallersOnlyMiddleware
 from ghsci.api.openapi import install_contract, operation_id
 from ghsci.api.origin_guard import OriginGuardMiddleware
@@ -471,7 +469,7 @@ def create_app(
     # Wholly project-scoped routers (every route carries {project_id}): the
     # ownership gate rides at router level. read/write is the same owner-only
     # rule today (§5.1), so one guard covers both.
-    project_scoped = protected + [Depends(require_project("write"))]
+    project_scoped = protected + [Depends(require_project)]
     # Indirect-resource routers resolve the resource → its project → owner.
     workflow_run_scoped = protected + [Depends(require_workflow_run_owner)]
     run_scoped = protected + [Depends(require_run_owner)]
@@ -579,14 +577,7 @@ def create_app(
     return app
 
 
-# Moved to `ghsci.editions` so the worker subprocess — which selects a storage
-# backend from the deployment it was handed, without ever building an app — can
-# load the same overlay the composition root does. Re-exported under the old
-# name: this module is where existing callers and tests look for it.
-_load_edition_overlay = load_edition_overlay
-
-
-def build_app(
+def create_app_from_deployment(
     deployment: DeploymentConfig | None = None,
     *,
     cors: CorsSettings | None = None,
@@ -617,7 +608,7 @@ def _build_app(
     """
 
     deployment = deployment or DeploymentConfig()
-    _load_edition_overlay(deployment.edition)
+    load_edition_overlay(deployment.edition)
     # Configure structured logging at the composition root, before anything else,
     # so even the startup validation below emits correlated records.
     configure_logging(deployment)
@@ -737,11 +728,3 @@ def _build_app(
         link_ring=link_ring,
     )
     return app
-
-
-# The deployed entry point (`deploy/systemd/ghsci-api.service`,
-# `uvicorn ghsci.api:create_app_from_deployment --factory`) and every existing
-# caller name this symbol. Kept as an alias of `build_app` rather than renamed, so
-# the overlay hook reaches production without a deploy change — a rename would
-# have left the running server on a code path that never loads an edition.
-create_app_from_deployment = build_app

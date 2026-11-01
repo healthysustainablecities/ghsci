@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import statistics
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 
@@ -20,23 +21,14 @@ def percentile_sample(
     """
     if stops < 2:
         raise ValueError("percentile sample requires at least two stops")
-    if not values:
-        return []
     ordered = sorted(value for value in values if math.isfinite(value))
     if not ordered:
         return []
     if len(ordered) == 1:
         return [ordered[0]] * stops
-    last = len(ordered) - 1
-    out: list[float] = []
-    for index in range(stops):
-        position = (index / (stops - 1)) * last
-        lower = int(position)
-        upper = min(lower + 1, last)
-        out.append(
-            ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
-        )
-    return out
+    # ``inclusive`` is R-7; it returns the inner cut points only.
+    inner = statistics.quantiles(ordered, n=stops - 1, method="inclusive")
+    return [ordered[0], *inner, ordered[-1]]
 
 
 def class_totals[K](

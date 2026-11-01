@@ -43,6 +43,7 @@ from ghsci.api.pagination import (
     PageToken,
     decode_cursor,
     encode_cursor,
+    keyset_page,
     link_next,
 )
 from ghsci.storage.errors import NotFoundError
@@ -89,27 +90,7 @@ class IncidentResponse(BaseModel):
 
     @classmethod
     def from_record(cls, record: IncidentRecord) -> IncidentResponse:
-        return cls(
-            id=record.id,
-            project_id=record.project_id,
-            run_id=record.run_id,
-            task_id=record.task_id,
-            occurred_at=record.occurred_at,
-            severity=record.severity,
-            error_code=record.error_code,
-            error_subtype=record.error_subtype,
-            component=record.component,
-            operation=record.operation,
-            user_message=record.user_message,
-            technical_summary=record.technical_summary,
-            retryable=record.retryable,
-            database_invalidated=record.database_invalidated,
-            code_version=record.code_version,
-            runtime_versions=dict(record.runtime_versions),
-            diagnostic_context=dict(record.diagnostic_context),
-            log_artifact_uri=record.log_artifact_uri,
-            created_at=record.created_at,
-        )
+        return cls.model_validate(record, from_attributes=True)
 
 
 class FailedStep(BaseModel):
@@ -240,10 +221,10 @@ async def list_run_incidents(
         records = get_backend(request).incident.list_for_run(str(run_id))
         if before is not None:
             records = [r for r in records if _keyset(r) < before]
-        page = records[:limit]
+        page, token = keyset_page(records, limit, _page_token)
         return PageEnvelope[IncidentResponse](
             items=[IncidentResponse.from_record(r) for r in page],
-            next_page_token=_page_token(page[-1]) if len(records) > limit else None,
+            next_page_token=token,
         )
 
     envelope = await get_db_gate(request).run(_list, label="incidents:run")
@@ -378,12 +359,10 @@ async def list_project_incidents(
         records = backend.incident.list_for_project(
             str(project_id), limit=limit + 1, before=before
         )
-        has_more = len(records) > limit
-        page = records[:limit]
-        next_token = _page_token(page[-1]) if has_more and page else None
+        page, token = keyset_page(records, limit, _page_token)
         return PageEnvelope[IncidentResponse](
             items=[IncidentResponse.from_record(r) for r in page],
-            next_page_token=next_token,
+            next_page_token=token,
         )
 
     envelope = await get_db_gate(request).run(_list, label="incidents:project")

@@ -23,7 +23,6 @@ from fastapi import Depends, Request
 from ghsci.api.analysis_state import AnalysisStateService
 from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.db_gate import DbExecutionGate
-from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.openapi import MUTATING_METHODS, answers
 from ghsci.api.project_db import (
     ensure_project_readable,
@@ -104,7 +103,7 @@ DbGateDep = Annotated[DbExecutionGate, Depends(get_db_gate)]
 
 def get_analysis_state_service(request: Request) -> AnalysisStateService:
     """The analysis read model, wired to ``app.state``'s workflow control plane."""
-    return AnalysisStateService.over(
+    return AnalysisStateService(
         request.app.state.backend,
         get_control_plane(request),
         getattr(request.app.state, "phase_registry", None),
@@ -153,9 +152,7 @@ def get_geocoder(request: Request) -> GeocodingService:
 
     from ghsci.geocoding.provider import region_geocoder_from_deployment
 
-    geocoder = region_geocoder_from_deployment(
-        get_deployment(request) or DeploymentConfig()
-    )
+    geocoder = region_geocoder_from_deployment(get_deployment(request))
     request.app.state.region_geocoder = geocoder
     return geocoder
 
@@ -169,12 +166,6 @@ def get_event_bus(request: Request) -> OrchestrationEventBus:
 EventBusDep = Annotated[OrchestrationEventBus, Depends(get_event_bus)]
 
 
-def get_maintenance_coordinator(request: Request) -> MaintenanceCoordinator | None:
-    """The shared/exclusive maintenance coordinator off ``app.state`` (``None`` only
-    in a bare app that never set it)."""
-    return getattr(request.app.state, "maintenance", None)
-
-
 @answers(503, methods=MUTATING_METHODS)
 async def require_shared_maintenance_lease(request: Request) -> AsyncIterator[None]:
     """App-wide dependency: every mutating request (``POST/PUT/PATCH/DELETE``) holds a
@@ -183,7 +174,8 @@ async def require_shared_maintenance_lease(request: Request) -> AsyncIterator[No
     takes the exclusive lease) — matched on the normalized path so the ``/reset/``
     redirect form can't slip through. Raises ``MaintenanceInProgressError`` (503, via
     the shared coordinator) when a reset is pending/in-flight."""
-    coordinator = get_maintenance_coordinator(request)
+    # ``None`` only in a bare app that never set it.
+    coordinator = getattr(request.app.state, "maintenance", None)
     endpoint = request.scope.get("endpoint")
     if (
         coordinator is None
@@ -232,30 +224,26 @@ def _owned_project(request: Request, project_id: UUID) -> Any:
     return record
 
 
-def require_project(access: str) -> Any:
+@answers(404, 503)
+async def require_project(project_id: UUID, request: Request) -> None:
     """A per-route ownership gate for ``{project_id}`` routes (§5.1).
 
-    ``access`` is ``"read"`` or ``"write"`` — the same owner-only rule today,
-    the seam a future sharing model would widen. Attach it in the route
-    decorator's ``dependencies=[...]`` so the body's own loading is unchanged;
-    the guard resolves the project through the gate and 404s a non-owner
-    before the handler runs. The structural coverage test (§5.1a) fails any
+    Read and write are the same owner-only rule today; a future sharing model
+    would split them here. Attach it in the route decorator's
+    ``dependencies=[...]`` so the body's own loading is unchanged; the guard
+    resolves the project through the gate and 404s a non-owner before the
+    handler runs. The structural coverage test (§5.1a) fails any
     ``{project_id}`` route that omits it.
     """
 
-    @answers(404, 503)
-    async def _guard(project_id: UUID, request: Request) -> None:
-        # Disabled mode (and bare test apps): no identity resolved, nothing to
-        # enforce — skip entirely so the guard is a true no-op and adds not
-        # even a project existence pre-check.
-        if request_identity(request) is None:
-            return
-        await get_db_gate(request).run(
-            _owned_project, request, project_id, label=f"dep:require-project-{access}"
-        )
-
-    _guard.__name__ = "require_project"
-    return _guard
+    # Disabled mode (and bare test apps): no identity resolved, nothing to
+    # enforce — skip entirely so the guard is a true no-op and adds not even a
+    # project existence pre-check.
+    if request_identity(request) is None:
+        return
+    await get_db_gate(request).run(
+        _owned_project, request, project_id, label="dep:require-project-write"
+    )
 
 
 async def _require_owner_of(

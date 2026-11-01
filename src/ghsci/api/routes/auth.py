@@ -14,14 +14,15 @@ bucket cost are the same whether or not the account exists.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import secrets
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
-from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -47,7 +48,7 @@ from ghsci.api.auth_errors import (
 )
 from ghsci.api.builtin_examples import ensure_builtin_example
 from ghsci.api.dependencies import get_deployment
-from ghsci.api.errors import ApiRouteNotFoundError
+from ghsci.api.errors import ApiRouteNotFoundError, field_error
 from ghsci.api.middleware.ratelimit import charge, report_quota
 from ghsci.api.openapi import RATE_LIMIT_HEADERS, problem_responses, rate_limited
 from ghsci.auth.audit import audit
@@ -170,15 +171,36 @@ _log = logging.getLogger("ghsci.auth")
 
 
 def apply_cookie(response: Response, spec: CookieSpec) -> None:
-    response.set_cookie(
-        key=spec.key,
-        value=spec.value,
-        max_age=spec.max_age,
-        secure=spec.secure,
-        httponly=spec.httponly,
-        samesite=spec.samesite,
-        path=spec.path,
-    )
+    response.set_cookie(**dataclasses.asdict(spec))
+
+
+def verify_current_password(
+    runtime: AuthRuntime,
+    request: Request,
+    user: AuthUser,
+    password: str | None,
+    now: datetime,
+    *,
+    on_failure: Callable[[], None] | None = None,
+) -> None:
+    """The account's current password, checked as a login checks one.
+
+    A password oracle like a login: it spends the same failure budgets,
+    reserved before the Argon2 work (§4.8), and a missing password counts as a
+    wrong one. ``on_failure`` writes the caller's audit record of a wrong guess.
+    """
+
+    assert user.password_hash is not None
+    email = user.email_normalized
+    source = client_source(request)
+    runtime.limiter_account.reserve(email, now)
+    runtime.limiter_source.reserve(source, now)
+    if password is None or not runtime.passwords.verify(user.password_hash, password):
+        runtime.record_sign_in_failure(email, source, now)
+        if on_failure is not None:
+            on_failure()
+        raise InvalidCredentialsError()
+    runtime.limiter_account.record_success(email)
 
 
 def _count_public_auth_request(
@@ -351,10 +373,8 @@ def login(
     return _user_out(user, mfa_required=state == "pending_mfa")
 
 
-@router.post("/logout", status_code=204)
-def logout(
-    request: Request, response: Response, identity: OptionalIdentityDep
-) -> Response:
+@router.post("/logout", status_code=204, response_class=Response)
+def logout(request: Request, response: Response, identity: OptionalIdentityDep) -> None:
     """Idempotent (§9.4): no valid session still answers 204 + a cleared
     cookie."""
 
@@ -366,8 +386,6 @@ def logout(
     if runtime is not None:
         apply_cookie(response, clear_session_cookie(runtime.settings))
     no_store(response)
-    response.status_code = 204
-    return response
 
 
 @router.get("/me", response_model=UserOut)
@@ -400,15 +418,10 @@ def update_preferences(
     if body.ui_language is not None and body.ui_language not in {
         language.tag for language in offered(previews)
     }:
-        raise RequestValidationError(
-            [
-                {
-                    "type": "value_error",
-                    "loc": ("body", "ui_language"),
-                    "msg": f"{body.ui_language!r} is not an offered language",
-                    "input": body.ui_language,
-                }
-            ]
+        raise field_error(
+            ("body", "ui_language"),
+            f"{body.ui_language!r} is not an offered language",
+            input=body.ui_language,
         )
     with translate_auth_errors(), runtime.store.repository() as repo:
         user = repo.set_ui_language(identity.user.id, body.ui_language)
@@ -573,13 +586,18 @@ def accept_invite(
     return _user_out(user, mfa_required=state == "pending_mfa")
 
 
-@router.post("/password", status_code=204, responses=problem_responses(429, 503))
+@router.post(
+    "/password",
+    status_code=204,
+    response_class=Response,
+    responses=problem_responses(429, 503),
+)
 def change_password(
     body: PasswordChangeRequest,
     request: Request,
     response: Response,
     identity_any: CurrentUserDep,
-) -> Response:
+) -> None:
     """Active session only; rotates it and revokes every other one, and every
     personal access token (§9.4, §4.10). ``current_password`` is required iff
     a hash exists — an OAuth-only user sets their first password without
@@ -590,18 +608,7 @@ def change_password(
     with translate_auth_errors():
         user = identity_any.user
         if user.password_hash is not None:
-            # A password oracle like a login: it spends the same failure
-            # budgets, reserved before the Argon2 work (§4.8).
-            email = user.email_normalized
-            source = client_source(request)
-            runtime.limiter_account.reserve(email, now)
-            runtime.limiter_source.reserve(source, now)
-            if body.current_password is None or not runtime.passwords.verify(
-                user.password_hash, body.current_password
-            ):
-                runtime.record_sign_in_failure(email, source, now)
-                raise InvalidCredentialsError()
-            runtime.limiter_account.record_success(email)
+            verify_current_password(runtime, request, user, body.current_password, now)
         password = validate_new_password(body.new_password)
         new_hash = runtime.passwords.hash(password)
         with runtime.store.repository() as repo:
@@ -625,8 +632,6 @@ def change_password(
                 )
     audit("auth.password.change", request=request, actor_id=str(user.id))
     no_store(response)
-    response.status_code = 204
-    return response
 
 
 @router.post(

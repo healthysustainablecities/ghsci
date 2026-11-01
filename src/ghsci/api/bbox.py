@@ -18,6 +18,8 @@ from typing import Annotated
 from fastapi import Depends, Query
 from fastapi.exceptions import RequestValidationError
 
+from ghsci.api.errors import field_error
+
 BBox = tuple[float, float, float, float]
 
 _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
@@ -30,9 +32,7 @@ BBOX_DESCRIPTION = (
 
 
 def _refuse(message: str) -> RequestValidationError:
-    return RequestValidationError(
-        [{"type": "value_error", "loc": ("query", "bbox"), "msg": message}]
-    )
+    return field_error(("query", "bbox"), message)
 
 
 def bbox_query(

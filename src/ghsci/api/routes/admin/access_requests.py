@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response
@@ -12,20 +12,25 @@ from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep, require_auth_r
 from ghsci.api.auth_errors import no_store
 from ghsci.api.errors import ProblemError
 from ghsci.api.openapi import problem_responses, rate_limited
-from ghsci.api.pagination import DEFAULT_PAGE_SIZE, PageSize, PageToken, link_next
+from ghsci.api.pagination import (
+    DEFAULT_PAGE_SIZE,
+    PageSize,
+    PageToken,
+    keyset_page,
+    link_next,
+)
 from ghsci.api.routes.admin._shared import (
     LEGACY_NEXT_CURSOR,
     DomainNotAllowedProblem,
     LegacyCursor,
     charge_invite_mint,
     decode_cursor,
-    domain_is_allowed,
-    fresh_invite_expiry,
-    keyset_page,
+    encode_cursor,
     send_invite,
     translate_invite_errors,
 )
 from ghsci.auth.audit import audit
+from ghsci.auth.linking import domain_allowed
 from ghsci.auth.mail import DeliveryOutcome
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.auth.sessions import utcnow
@@ -132,6 +137,7 @@ def list_access_requests(
                 status=status_filter, after=after, limit=limit + 1
             ),
             limit,
+            token_of=lambda last: encode_cursor(last.created_at, str(last.id)),
         )
     no_store(response)
     link_next(request, response, token)
@@ -173,7 +179,9 @@ def convert_access_request(
             raise NotFoundError(f"no access request {request_id}")
         if pending.status != "pending":
             raise AccessRequestNotPendingProblem(pending.status)
-        if not domain_is_allowed(runtime, pending.email_normalized):
+        if not domain_allowed(
+            pending.email_normalized, runtime.settings.allowed_email_domains
+        ):
             raise DomainNotAllowedProblem()
         # The second minting route, so it takes the same charge. Inside the
         # transaction rather than before it because the address is not
@@ -187,7 +195,7 @@ def convert_access_request(
             purpose="invite",
             invited_by=admin.user.id,
             created_at=now,
-            expires_at=fresh_invite_expiry(runtime, now),
+            expires_at=now + timedelta(seconds=runtime.settings.invite_ttl_s),
         )
         if not repo.handle_access_request(
             request_id,

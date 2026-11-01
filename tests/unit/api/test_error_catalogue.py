@@ -29,9 +29,9 @@ import ghsci.api.auth_errors  # noqa: F401
 from ghsci.api.errors import (
     _STATIC_PROBLEMS,
     HTTP_EXCEPTION_PROBLEMS,
+    PROBLEM_TYPE_BASE,
     ProblemError,
 )
-from ghsci.api.problem_types import PROBLEM_TYPE_BASE
 from ghsci.storage.errors import StorageError
 
 pytestmark = pytest.mark.unit

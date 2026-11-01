@@ -45,7 +45,6 @@ from ghsci.api.auth_dependencies import (
     AuthRuntime,
     CurrentUserDep,
     Identity,
-    client_source,
     require_auth_runtime,
 )
 from ghsci.api.auth_errors import (
@@ -59,13 +58,12 @@ from ghsci.api.dependencies import exclusive_maintenance_endpoint, get_deploymen
 from ghsci.api.downloads import file_response
 from ghsci.api.middleware.ratelimit import charge
 from ghsci.api.openapi import problem_responses, rate_limited
-from ghsci.api.routes.auth import apply_cookie
+from ghsci.api.routes.auth import apply_cookie, verify_current_password
 from ghsci.auth.audit import audit
 from ghsci.auth.cookies import clear_session_cookie
 from ghsci.auth.emails import normalize_email
-from ghsci.auth.errors import InvalidCredentialsError
 from ghsci.auth.sessions import utcnow
-from ghsci.storage.interfaces.identity import AccessRequest, AuthInvite, AuthUser
+from ghsci.storage.interfaces.identity import AuthInvite, AuthUser
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -326,16 +324,6 @@ def _invite(invite: AuthInvite) -> ExportInvite:
     )
 
 
-def _access_request(row: AccessRequest) -> ExportAccessRequest:
-    return ExportAccessRequest(
-        email=row.email,
-        note=row.note,
-        status=row.status,
-        created_at=row.created_at,
-        handled_at=row.handled_at,
-    )
-
-
 def _identity_export(runtime: AuthRuntime, identity: Identity) -> dict[str, Any]:
     """Everything the identity store holds about the caller, in one checkout.
     The route charges the export first, so a refused request reads nothing."""
@@ -386,26 +374,16 @@ def _identity_export(runtime: AuthRuntime, identity: Identity) -> dict[str, Any]
             for session in sessions
         ],
         "oauth_links": [
-            ExportOAuthLink(
-                provider=link.provider,
-                provider_account_id=link.provider_account_id,
-                email_at_link=link.email_at_link,
-                linked_at=link.linked_at,
-            )
-            for link in links
+            ExportOAuthLink.model_validate(link, from_attributes=True) for link in links
         ],
         "access_tokens": [
-            ExportAccessToken(
-                name=token.name,
-                scopes=list(token.scopes),
-                created_at=token.created_at,
-                expires_at=token.expires_at,
-                last_used_at=token.last_used_at,
-                revoked_at=token.revoked_at,
-            )
+            ExportAccessToken.model_validate(token, from_attributes=True)
             for token in tokens
         ],
-        "access_requests": [_access_request(row) for row in requests],
+        "access_requests": [
+            ExportAccessRequest.model_validate(row, from_attributes=True)
+            for row in requests
+        ],
         "invites_sent": [_invite(invite) for invite in sent],
         "invites_received": [_invite(invite) for invite in received],
     }
@@ -540,24 +518,20 @@ def _reauthenticate(
         if not runtime.sessions.has_recent_sign_in(identity.session, now=now):
             raise RecentSignInRequiredProblem()
         return
-    assert user.password_hash is not None
-    email = user.email_normalized
-    source = client_source(request)
     with translate_auth_errors():
-        runtime.limiter_account.reserve(email, now)
-        runtime.limiter_source.reserve(source, now)
-        if current_password is None or not runtime.passwords.verify(
-            user.password_hash, current_password
-        ):
-            runtime.record_sign_in_failure(email, source, now)
-            audit(
+        verify_current_password(
+            runtime,
+            request,
+            user,
+            current_password,
+            now,
+            on_failure=lambda: audit(
                 "auth.account.delete",
                 outcome="failure",
                 request=request,
                 actor_id=str(user.id),
-            )
-            raise InvalidCredentialsError()
-        runtime.limiter_account.record_success(email)
+            ),
+        )
 
 
 @router.delete(

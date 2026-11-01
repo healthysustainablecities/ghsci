@@ -281,10 +281,6 @@ def _source_block(
     )
 
 
-def _ingest_block(run: IngestionRunRow) -> AssetIngest:
-    return AssetIngest.model_validate(run, from_attributes=True)
-
-
 def _recency(run: IngestionRunRow | None) -> datetime:
     """When this run last settled; a run nobody can find sorts first."""
     if run is None:
@@ -403,14 +399,10 @@ async def list_assets(
                     sha256=row.sha256,
                     size_bytes=row.size_bytes,
                     retrieved_at=row.created_at,
-                    provider=certification.get("provider")
-                    or (source.provider if source is not None else None),
-                    title=certification.get("title")
-                    or (source.title if source is not None else None),
-                    license=certification.get("license")
-                    or (source.license if source is not None else None),
-                    attribution=certification.get("attribution")
-                    or (source.attribution if source is not None else None),
+                    **{
+                        k: certification.get(k) or getattr(source, k, None)
+                        for k in ("provider", "title", "license", "attribution")
+                    },
                     source_slot=source.slot_name if source is not None else None,
                     ingestion_run_id=row.ingestion_run_id,
                     metadata=dict(row.metadata_json),
@@ -420,7 +412,11 @@ async def list_assets(
                         else None
                     ),
                     spatial=_spatial(row),
-                    ingest=_ingest_block(run) if run is not None else None,
+                    ingest=(
+                        AssetIngest.model_validate(run, from_attributes=True)
+                        if run is not None
+                        else None
+                    ),
                     vintage=_vintage(details),
                 )
             )

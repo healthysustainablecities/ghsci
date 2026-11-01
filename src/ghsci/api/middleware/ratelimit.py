@@ -23,34 +23,30 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol
 
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ghsci.auth.ratelimit import QuotaState
+from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
 
 _STATE_KEY = "ratelimit_quotas"
-
-
-class _Limiter(Protocol):
-    def state(self, key: str, now: datetime) -> QuotaState: ...
-
-
-class _Charged(_Limiter, Protocol):
-    def record(self, key: str, now: datetime) -> None: ...
 
 
 @dataclass(frozen=True)
 class _Quota:
     policy: str
-    limiter: _Limiter
+    limiter: LoginRateLimiter | RequestRateLimiter
     key: str
     shared: bool
 
 
 def report_quota(
-    request: Request, policy: str, limiter: _Limiter, key: str, *, shared: bool = False
+    request: Request,
+    policy: str,
+    limiter: LoginRateLimiter | RequestRateLimiter,
+    key: str,
+    *,
+    shared: bool = False,
 ) -> None:
     """Report ``limiter``'s quota for ``key`` on this response, as ``policy``.
 
@@ -68,9 +64,9 @@ def charge(
     now: datetime,
     *,
     policy: str,
-    limiter: _Charged,
+    limiter: RequestRateLimiter,
     key: str,
-    global_limiter: _Charged,
+    global_limiter: RequestRateLimiter,
     global_key: str = "*",
 ) -> None:
     """Charge one request to ``key``'s quota and to the deployment-wide ceiling

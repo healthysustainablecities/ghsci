@@ -34,6 +34,7 @@ from __future__ import annotations
 from typing import Final
 from urllib.parse import urlsplit
 
+from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -43,19 +44,13 @@ MUTATING_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
 
 
-def _header(scope: Scope, name: bytes) -> str | None:
-    for key, value in scope.get("headers", []):
-        if key == name:
-            decoded: str = value.decode("latin-1")
-            return decoded
-    return None
-
-
-def _expected_origin(scope: Scope, public_base_url: str | None) -> str | None:
+def _expected_origin(
+    scope: Scope, headers: Headers, public_base_url: str | None
+) -> str | None:
     if public_base_url is not None:
         parts = urlsplit(public_base_url)
         return f"{parts.scheme}://{parts.netloc}".lower()
-    host = _header(scope, b"host")
+    host = headers.get("host")
     if host is None:
         return None
     scheme = scope.get("scheme", "http")
@@ -63,13 +58,14 @@ def _expected_origin(scope: Scope, public_base_url: str | None) -> str | None:
 
 
 def _is_cross_origin(scope: Scope, public_base_url: str | None) -> bool:
-    fetch_site = _header(scope, b"sec-fetch-site")
+    headers = Headers(scope=scope)
+    fetch_site = headers.get("sec-fetch-site")
     if fetch_site is not None:
         return fetch_site.lower() not in _ALLOWED_FETCH_SITES
-    origin = _header(scope, b"origin")
+    origin = headers.get("origin")
     if origin is None:
         return False
-    expected = _expected_origin(scope, public_base_url)
+    expected = _expected_origin(scope, headers, public_base_url)
     # No Host to compare against ⇒ fail closed: a browser sent Origin but the
     # request has no resolvable own-origin, which is not a shape same-origin
     # traffic produces.

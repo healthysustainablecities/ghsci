@@ -158,7 +158,7 @@ def test_audit_drops_fields_it_was_not_taught(
 def test_delivery_reaches_the_record_it_was_always_meant_to(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """`deliver_invite` has always passed `delivery=`, and the allow-list has
+    """`send_invite` has always passed `delivery=`, and the allow-list has
     always dropped it — so the one field distinguishing "emailed" from "the
     administrator must send this themselves" never reached an archive, while a
     comment above the call claimed it did.

@@ -207,13 +207,13 @@ def test_failed_factory_releases_acquired_stores(
     config = DeploymentConfig.model_validate({"storage": {"data_dir": str(tmp_path)}})
     if failure == "success":
         monkeypatch.setattr(factories, "install_workflow", lambda *a, **kw: None)
-        result = factories.build_app(config)
+        result = factories.create_app_from_deployment(config)
         backend.close.assert_not_called()
         result.state.resources.close()
         result.state.resources.close()
     else:
         with pytest.raises(RuntimeError, match=failure):
-            factories.build_app(config)
+            factories.create_app_from_deployment(config)
     backend.close.assert_called_once()
     manager.close_auth_store.assert_called_once()
     if failure != "app":

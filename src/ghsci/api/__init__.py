@@ -17,6 +17,6 @@ directly — a single ``repo.method()`` + Pydantic mapping is NOT a service
 list). Don't wrap a trivial read in a service for symmetry.
 """
 
-from ghsci.api.app import build_app, create_app, create_app_from_deployment
+from ghsci.api.app import create_app, create_app_from_deployment
 
-__all__ = ["build_app", "create_app", "create_app_from_deployment"]
+__all__ = ["create_app", "create_app_from_deployment"]

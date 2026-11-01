@@ -5,9 +5,10 @@ public, max-age=300, must-revalidate``. Catalog values change only on
 app release, so a 5-minute client cache is generous and the endpoint is
 cheap to serve.
 
-M1 ships ``presets``, ``loaders``, ``enums``. Other catalog endpoints
-(``indicators``, ``reports``, ``feature-types``, ``loader-configs``,
-``data-sources``) ship as their underlying registries fill in (M5+).
+Serves ``presets``, ``enums``, ``languages``, ``grids`` and ``metrics``. Other
+catalog endpoints (``indicators``, ``reports``, ``feature-types``,
+``loader-configs``, ``data-sources``) ship as their underlying registries fill
+in (M5+).
 """
 
 from __future__ import annotations
@@ -25,13 +26,7 @@ from ghsci.api.vocabulary import (
     localized_countries,
     localized_metrics,
 )
-from ghsci.catalog import (
-    DatasetPreset,
-    LoaderEntry,
-    enums_payload,
-    loader_registry,
-    preset_registry,
-)
+from ghsci.catalog import DatasetPreset, enums_payload, preset_registry
 from ghsci.i18n.languages import Status
 
 # Module level, unlike the registry reads below: the response model is referenced in
@@ -53,13 +48,6 @@ def list_presets(
 ) -> Response:
     items: list[DatasetPreset] = preset_registry.list(loader=loader)
     payload = {"items": [p.model_dump(mode="json") for p in items]}
-    return _etagged(payload, request)
-
-
-@router.get("/loaders")
-def list_loaders(request: Request) -> Response:
-    items: list[LoaderEntry] = loader_registry.list()
-    payload = {"items": [entry.model_dump(mode="json") for entry in items]}
     return _etagged(payload, request)
 
 

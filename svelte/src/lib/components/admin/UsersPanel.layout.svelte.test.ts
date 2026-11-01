@@ -113,8 +113,7 @@ beforeEach(() => {
 			storage_measured_at: '2026-08-09T14:32:00Z'
 		},
 		projects_partial: false,
-		truncated: false,
-		next_cursor: null
+		truncated: false
 	};
 	mocks.fn.mockReset().mockResolvedValue({ data: {}, error: undefined });
 });

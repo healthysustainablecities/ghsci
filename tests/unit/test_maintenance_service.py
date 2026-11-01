@@ -8,6 +8,7 @@ with no bound deployment has no on-disk roots).
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -84,7 +85,7 @@ def test_storage_usage_sums_each_category(seeded: DeploymentConfig) -> None:
 
 @pytest.mark.unit
 def test_clear_downloads_empties_only_the_cache(seeded: DeploymentConfig) -> None:
-    svc.clear_downloads(seeded)
+    svc.clear_downloads(seeded, catalog=Mock())
     cache_dir = Path(seeded.cache.dir)
     assert cache_dir.exists()  # root preserved, contents gone
     assert list(cache_dir.iterdir()) == []
@@ -112,7 +113,7 @@ def test_none_deployment_is_a_safe_noop() -> None:
     usage = svc.storage_usage(None)
     assert usage.categories == []
     assert usage.total_bytes == 0
-    svc.clear_downloads(None)  # must not raise
+    svc.clear_downloads(None, catalog=Mock())  # must not raise
     svc.clear_scratch(None)
 
 
@@ -120,7 +121,7 @@ def test_none_deployment_is_a_safe_noop() -> None:
 def test_clears_are_idempotent_on_missing_roots(tmp_path: Path) -> None:
     # No data tree created — clearing must create the empty root, not crash.
     deployment = _deployment(tmp_path)
-    svc.clear_downloads(deployment)
+    svc.clear_downloads(deployment, catalog=Mock())
     svc.clear_scratch(deployment)
     assert Path(deployment.cache.dir).exists()
     assert (tmp_path / "scratch").exists()

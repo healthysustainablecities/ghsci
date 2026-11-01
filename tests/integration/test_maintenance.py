@@ -439,9 +439,6 @@ def test_deleting_results_invalidates_the_projection(
 
     def _impl() -> dict:
         return {
-            "planner": lambda **kwargs: None,
-            "launcher": lambda **kwargs: None,
-            "fingerprint": lambda **kwargs: "fp",
             "output_validator": lambda **kwargs: None,
         }
 
@@ -462,8 +459,7 @@ def test_deleting_results_invalidates_the_projection(
         )
         service = AnalysisStateService(
             backend,
-            workflow_outputs=plane.phase_output,
-            workflow_repository=plane.workflow,
+            control_plane=plane,
             phase_registry=registry,
         )
         draft = backend.project_config.get_draft(pid)

@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
@@ -137,18 +138,14 @@ def test_delete_project_empties_the_control_plane(tmp_path: Path) -> None:
         assert rows("phase_runs") == 0
 
 
-def _drain(app: object, project_id: str) -> None:
+def _drain(app: FastAPI, project_id: str) -> None:
     """Run the reconciler by hand until the operation is terminal.
 
     A TestClient app has no lifespan task advancing deletions, so a test that
     asserts on the END state has to be the runner. Same loop, no sleeping.
     """
 
-    from ghsci.api.deletion_service import service_for_app
-
-    service = service_for_app(app)
-    assert service is not None
-    operation = service.run_to_completion(project_id)
+    operation = app.state.deletion_service.run_to_completion(project_id)
     assert operation.stage == "done", operation.error_message
 
 
@@ -161,8 +158,6 @@ def test_a_stopped_deletion_is_readable_and_resumable(tmp_path: Path) -> None:
     "what happened" after the project it names no longer exists, and `resume`
     is the explicit restart a terminal failure needs.
     """
-
-    from ghsci.api.deletion_service import service_for_app
 
     with duckdb_backend(tmp_path) as backend:
         app = attach_workflow_plane(create_app(backend), tmp_path)
@@ -191,9 +186,7 @@ def test_a_stopped_deletion_is_readable_and_resumable(tmp_path: Path) -> None:
         assert resumed.json()["status"] == status.json()["status"]
         assert resumed.json()["error_category"] is None
 
-        service = service_for_app(app)
-        assert service is not None
-        assert service.run_to_completion(pid).stage == "done"
+        assert app.state.deletion_service.run_to_completion(pid).stage == "done"
 
         # Still readable once everything it describes is gone.
         after = client.get(f"/api/v1/project-deletions/{operation_id}").json()

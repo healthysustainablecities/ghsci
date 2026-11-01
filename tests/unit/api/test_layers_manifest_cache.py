@@ -20,11 +20,13 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.api.map_generation import MapGeneration
-from ghsci.api.routes.layers import (
-    _cached_tile_coverage_ok,
-    _published_tile_archives,
+from ghsci.api.layers_service import (
+    LayersManifestResponse,
+    manifest_cache_miss,
+    tile_coverage_matches,
 )
+from ghsci.api.map_generation import MapGeneration
+from ghsci.api.routes.layers import _published_tile_archives
 from ghsci.storage.ids import ProjectId
 
 pytestmark = [pytest.mark.unit]
@@ -74,6 +76,15 @@ def _cached(*slugs_with_tiles: str, **revisions: str) -> dict[str, Any]:
     return {"layers": layers}
 
 
+def _coverage_ok(
+    pid: ProjectId, generation: MapGeneration, cached: dict[str, Any]
+) -> bool:
+    """The manifest route's coverage check: ``cached`` against the disk."""
+    return tile_coverage_matches(
+        cached, _published_tile_archives(None, pid, generation)
+    )
+
+
 def _publish_baked(directory: Path, revision: str, *, current: bool = True) -> None:
     """A baked grid archive; ``current`` points the layer at it."""
     (directory / f"grid_cell.{revision}.pmtiles").write_bytes(b"PMTiles\x03")
@@ -92,9 +103,9 @@ def test_manifest_frozen_before_an_archive_landed_is_rejected(
 
     stale = _cached("grid_cell", "sample_point")
 
-    assert not _cached_tile_coverage_ok(None, pid, generation, stale)
-    assert _cached_tile_coverage_ok(
-        None, pid, generation, _cached("grid_cell", "sample_point", "network")
+    assert not _coverage_ok(pid, generation, stale)
+    assert _coverage_ok(
+        pid, generation, _cached("grid_cell", "sample_point", "network")
     )
 
 
@@ -107,9 +118,7 @@ def test_manifest_advertising_a_deleted_archive_is_rejected(
     directory = _tiles_dir(patched_paths, pid, generation)
     (directory / "grid_cell.pmtiles").write_bytes(b"PMTiles\x03")
 
-    assert not _cached_tile_coverage_ok(
-        None, pid, generation, _cached("grid_cell", "network")
-    )
+    assert not _coverage_ok(pid, generation, _cached("grid_cell", "network"))
 
 
 def test_staged_temps_and_a_missing_directory_are_not_published_archives(
@@ -129,7 +138,7 @@ def test_staged_temps_and_a_missing_directory_are_not_published_archives(
         config_hash="c" * 64, apply_run_id=uuid4(), schema_version="d" * 12
     )
     assert _published_tile_archives(None, pid, missing) == {}
-    assert _cached_tile_coverage_ok(None, pid, missing, _cached())
+    assert _coverage_ok(pid, missing, _cached())
 
 
 def test_manifest_naming_a_superseded_revision_is_rejected(
@@ -140,16 +149,14 @@ def test_manifest_naming_a_superseded_revision_is_rejected(
     pid = ProjectId(uuid4())
     directory = _tiles_dir(patched_paths, pid, generation)
     _publish_baked(directory, "a" * 12)
-    assert _cached_tile_coverage_ok(None, pid, generation, _cached(grid_cell="a" * 12))
+    assert _coverage_ok(pid, generation, _cached(grid_cell="a" * 12))
 
     _publish_baked(directory, "b" * 12)  # both stay on disk; b is current
 
-    assert not _cached_tile_coverage_ok(
-        None, pid, generation, _cached(grid_cell="a" * 12)
-    )
-    assert _cached_tile_coverage_ok(None, pid, generation, _cached(grid_cell="b" * 12))
+    assert not _coverage_ok(pid, generation, _cached(grid_cell="a" * 12))
+    assert _coverage_ok(pid, generation, _cached(grid_cell="b" * 12))
     # A manifest cached before any revision existed names the plain archive.
-    assert not _cached_tile_coverage_ok(None, pid, generation, _cached("grid_cell"))
+    assert not _coverage_ok(pid, generation, _cached("grid_cell"))
 
 
 def test_a_revision_counts_only_while_its_archive_exists(
@@ -170,3 +177,23 @@ def test_a_revision_counts_only_while_its_archive_exists(
 
     (directory / "grid_cell.revision").write_text("d" * 12)
     assert _published_tile_archives(None, pid, generation) == {"grid_cell": "d" * 12}
+
+
+def test_cache_miss_names_the_first_check_that_fails(
+    generation: MapGeneration,
+) -> None:
+    """no_row, then version_mismatch, shape_invalid, tile_coverage_changed; no
+    archive listing (``None``) skips the coverage check."""
+    hit = LayersManifestResponse(
+        project_id="p", version=generation.version, has_data=True, layers=[]
+    ).model_dump(mode="json")
+
+    assert manifest_cache_miss(None, generation, {}) == "no_row"
+    assert manifest_cache_miss({"version": "old"}, generation, {}) == "version_mismatch"
+    assert manifest_cache_miss({**hit, "bogus": 1}, generation, {}) == "shape_invalid"
+    assert (
+        manifest_cache_miss(hit, generation, {"grid_cell": None})
+        == "tile_coverage_changed"
+    )
+    assert manifest_cache_miss(hit, generation, {}) is None
+    assert manifest_cache_miss(hit, generation, None) is None

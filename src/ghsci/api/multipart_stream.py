@@ -3,8 +3,10 @@
 FastAPI's ``UploadFile`` parameter has Starlette parse the whole form before
 the route runs, spooling the file into ``/tmp`` on the root disk; a size check
 in the route then counts bytes already stored (plan SEC-5). This reads the
-request stream itself and gives the file part's bytes to a :class:`FileSink`
-chunk by chunk, so a sink that refuses stops the read at that chunk.
+request stream itself and gives the file part to the upload route's
+``_Destination`` (``open``, then ``write`` chunk by chunk, then ``close``). Each
+call may raise to refuse the upload, which stops the read at that chunk; the
+caller then discards whatever was written.
 
 The form is the one the browser's ``FormData`` sends: one file part, named
 anything, plus at most a few small text fields, which are read and dropped.
@@ -13,7 +15,7 @@ anything, plus at most a few small text fields, which are read and dropped.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Protocol
+from typing import TYPE_CHECKING
 
 from python_multipart import MultipartParser
 from python_multipart.exceptions import FormParserError
@@ -23,6 +25,9 @@ from starlette.requests import Request
 
 from ghsci.api.errors import PayloadTooLargeError, UploadRejectedError
 
+if TYPE_CHECKING:
+    from ghsci.api.routes.uploads import _Destination
+
 #: All the text fields of one upload together. The browser sends none.
 _MAX_FIELD_BYTES = 64 * 1024
 _MAX_HEADER_BYTES = 16 * 1024
@@ -31,23 +36,12 @@ _MAX_PARTS = 16
 _MAX_BOUNDARY_BYTES = 200
 
 
-class FileSink(Protocol):
-    """Where the file part goes. Each call may raise to refuse the upload; the
-    caller then discards whatever was written."""
-
-    def open(self, filename: str) -> None: ...
-
-    def write(self, data: bytes) -> None: ...
-
-    def close(self) -> None: ...
-
-
 class _Form:
     """The parser's callbacks, turned into the sink's calls in order. The
     callbacks only record (they run inside ``parser.write``, on the event
     loop); :meth:`flush` makes the calls, in a worker thread."""
 
-    def __init__(self, sink: FileSink) -> None:
+    def __init__(self, sink: _Destination) -> None:
         self._sink = sink
         self._calls: list[Callable[[], None]] = []
         self._header_name = b""
@@ -134,7 +128,7 @@ class _Form:
 
 
 async def receive_file(
-    request: Request, sink: FileSink, *, max_body_bytes: int
+    request: Request, sink: _Destination, *, max_body_bytes: int
 ) -> None:
     """Stream the request's one file into ``sink``; ``UploadRejectedError``
     for a body that is not a form with exactly one file."""
@@ -171,4 +165,4 @@ async def receive_file(
         )
 
 
-__all__ = ["FileSink", "receive_file"]
+__all__ = ["receive_file"]

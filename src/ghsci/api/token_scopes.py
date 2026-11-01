@@ -19,11 +19,10 @@ each needs, beside the cookie scheme FastAPI declares.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
 from typing import Any, Final
 
 from fastapi import FastAPI, Request
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, iter_route_contexts
 
 from ghsci.storage.interfaces.identity import AccessTokenScope
 
@@ -86,30 +85,18 @@ TOKEN_ROUTE_SCOPES: Final[dict[tuple[str, str], AccessTokenScope]] = {
 _STATE_KEY = "token_route_scopes"
 
 
-def _walk(routes: Iterable[Any], prefix: str = "") -> Iterator[tuple[str, APIRoute]]:
-    """Every API route with its full path template. Included routers are lazy
-    entries in FastAPI 0.142, holding the real ``APIRoute`` objects (the same
-    ones a request's ``scope["route"]`` names) and their own prefix."""
-
-    for entry in routes:
-        inner = getattr(entry, "original_router", None)
-        if inner is None:
-            if isinstance(entry, APIRoute):
-                yield f"{prefix}{entry.path}", entry
-            continue
-        context = getattr(entry, "include_context", None)
-        yield from _walk(
-            inner.routes, f"{prefix}{getattr(context, 'prefix', '') or ''}"
-        )
-
-
 def index_token_routes(app: FastAPI) -> None:
     """Resolve the map onto this app's route objects, once, after every router
     is included. A request then finds its scope by the route it matched, never
     by re-deriving a template from its URL."""
 
     index: dict[tuple[int, str], tuple[AccessTokenScope, str]] = {}
-    for path, route in _walk(app.routes):
+    # Each context carries the real ``APIRoute`` (the one a request's
+    # ``scope["route"]`` names) and its full path template, prefixes included.
+    for context in iter_route_contexts(app.routes):
+        route, path = context.original_route, context.path
+        if not isinstance(route, APIRoute) or path is None:
+            continue
         for method in route.methods or ():
             scope = TOKEN_ROUTE_SCOPES.get((method, path))
             if scope is not None:

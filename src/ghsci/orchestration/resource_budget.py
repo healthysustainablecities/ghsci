@@ -158,10 +158,10 @@ def sample_worker(pid: int, scratch_root: Path) -> WorkerResourceSample:
 class ApplyAdmission:
     """The apply-worker admission decision plus its operator-facing narration.
 
-    Extracted from ``build_app`` closures: the arithmetic already lived here,
-    but the POLICY — which limit wins, and what an operator is told when a
-    phase stays queued — was composed in the API factory, which is
-    construction code, not the place capacity rules live. The engine calls
+    Extracted from ``create_app_from_deployment`` closures: the arithmetic
+    already lived here, but the POLICY — which limit wins, and what an operator
+    is told when a phase stays queued — was composed in the API factory, which
+    is construction code, not the place capacity rules live. The engine calls
     :meth:`available` before promoting a phase; a ``False`` leaves it queued
     for the next reconciliation sweep, and :meth:`reason` is composed only
     after a refusal, so its cost never lands on the admitting path.

@@ -54,7 +54,6 @@ _log = logging.getLogger("ghsci.api.analysis_state")
 AnalysisStatus = Literal[
     "missing", "current", "stale", "running", "failed", "incomplete"
 ]
-AnalysisScope = Literal["map_layers", "indicators", "display_only"]
 AnalysisReasonCode = Literal[
     "missing_map_layers",
     "missing_indicator_results",
@@ -333,35 +332,12 @@ class AnalysisStateService:
     def __init__(
         self,
         backend: GlobalBackend,
-        *,
-        workflow_outputs: PhaseOutputRepository | None = None,
-        workflow_repository: WorkflowRepository | None = None,
+        control_plane: Any | None = None,
         phase_registry: PhaseRegistry | None = None,
     ) -> None:
         self._backend = backend
-        self._workflow_outputs = workflow_outputs
-        self._workflow_repository = workflow_repository
+        self._control_plane = control_plane
         self._phase_registry = phase_registry
-
-    @classmethod
-    def over(
-        cls,
-        backend: GlobalBackend,
-        control_plane: Any | None,
-        phase_registry: PhaseRegistry | None,
-    ) -> AnalysisStateService:
-        """The service reading ``control_plane``'s publications; without one (an
-        app built with no control plane) it answers from the backend alone."""
-        return cls(
-            backend,
-            workflow_outputs=(
-                control_plane.phase_output if control_plane is not None else None
-            ),
-            workflow_repository=(
-                control_plane.workflow if control_plane is not None else None
-            ),
-            phase_registry=phase_registry,
-        )
 
     #: Kept as a method for callers holding a service; it reads only the config.
     compute_fingerprints = staticmethod(compute_fingerprints)
@@ -402,15 +378,14 @@ class AnalysisStateService:
         return self._plane()[1].last_completed_at_by_project("")
 
     def _plane(self) -> tuple[PhaseOutputRepository, WorkflowRepository, PhaseRegistry]:
-        outputs = self._workflow_outputs
-        workflows = self._workflow_repository
+        cp = self._control_plane
         registry = self._phase_registry
-        if outputs is None or workflows is None or registry is None:
+        if cp is None or registry is None:
             raise RuntimeError(
                 "AnalysisStateService needs the workflow control plane; construct "
-                "it with workflow_outputs/workflow_repository/phase_registry"
+                "it with control_plane and phase_registry"
             )
-        return outputs, workflows, registry
+        return cp.phase_output, cp.workflow, registry
 
     def _state_for(
         self,
@@ -741,9 +716,7 @@ class AnalysisStateService:
     ) -> tuple[ProjectConfig | None, str | None]:
         """The settings and the deployed code a phase's current output was built
         with; ``(None, None)`` when it has none or its snapshot cannot be read."""
-        outputs = self._workflow_outputs
-        workflows = self._workflow_repository
-        assert outputs is not None and workflows is not None
+        outputs, workflows, _ = self._plane()
         published = current_publication(outputs, workflows, project_key, phase_key)
         if published is None or published.workflow.config_snapshot_id is None:
             return None, None
@@ -765,21 +738,14 @@ class AnalysisStateService:
         phase → its workflow → the pinned snapshot. Falls back through the
         data-preparation output, then (at the caller) the draft.
         """
-        outputs = self._workflow_outputs
-        workflows = self._workflow_repository
-        assert outputs is not None and workflows is not None
-        for phase_key in (_INDICATOR_PHASE, _MAP_PHASE):
-            published = current_publication(outputs, workflows, project_key, phase_key)
-            if published is None or published.workflow.config_snapshot_id is None:
-                continue
-            try:
-                snapshot = self._backend.project_config.get_snapshot(
-                    ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
-                )
-                return project_config_from_stored_json(snapshot.config_json)
-            except Exception:
-                continue
-        return None
+        return next(
+            (
+                c
+                for p in (_INDICATOR_PHASE, _MAP_PHASE)
+                if (c := self._built(project_key, p)[0]) is not None
+            ),
+            None,
+        )
 
     def _has_results(self, project_id: ProjectId, config: ProjectConfig) -> bool | None:
         """Whether any indicator result set is actually stored for ``config``.
@@ -835,7 +801,6 @@ __all__ = [
     "AnalysisComponentState",
     "AnalysisFingerprints",
     "AnalysisReasonCode",
-    "AnalysisScope",
     "AnalysisState",
     "AnalysisStateService",
     "AnalysisStatus",

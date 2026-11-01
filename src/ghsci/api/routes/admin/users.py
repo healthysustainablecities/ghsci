@@ -194,11 +194,6 @@ class UserPage(BaseModel):
     #: More accounts than the console ships in one response. `items` is the
     #: newest MAX_CONSOLE_ACCOUNTS; `summary` still counts everything.
     truncated: bool = False
-    #: Deprecated, permanently null, kept for one release: assets survive 14
-    #: days, so a cached old bundle still reads this and gates "Load more" on
-    #: its truthiness. Removing it now would make that button re-fetch page one
-    #: and append duplicate rows.
-    next_cursor: None = Field(default=None, deprecated=True)
 
 
 class UserDetailOut(BaseModel):
@@ -545,7 +540,6 @@ def refresh_usage(
     status.finished_at = None
     status.error = None
     status.accounts_done = 0
-    status.actor_id = str(admin.user.id)
     state.requested.set()
 
     audit(
@@ -555,7 +549,7 @@ def refresh_usage(
         actor_id=str(admin.user.id),
     )
     no_store(response)
-    return UsageRefreshStatus.model_validate(status.snapshot())
+    return UsageRefreshStatus.model_validate(status, from_attributes=True)
 
 
 @router.get("/users/usage/refresh", response_model=UsageRefreshStatus)
@@ -567,7 +561,7 @@ def get_usage_refresh(
 
     state = _sweep_state(request)
     no_store(response)
-    return UsageRefreshStatus.model_validate(state.status.snapshot())
+    return UsageRefreshStatus.model_validate(state.status, from_attributes=True)
 
 
 def _oauth_providers(request: Request, user_id: uuid.UUID) -> list[str]:

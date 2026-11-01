@@ -1,9 +1,9 @@
 """The production app's lifespan: startup convergence, background upkeep, teardown.
 
-Built by :func:`build_lifespan` for ``build_app``; a bare ``create_app`` (tests,
-documentation) runs none of it. Everything here except the teardown is
-**fail-open**: upkeep that fails is logged and retried on its next interval,
-and must never tear down the API process or stop it starting.
+Built by :func:`build_lifespan` for ``create_app_from_deployment``; a bare
+``create_app`` (tests, documentation) runs none of it. Everything here except the
+teardown is **fail-open**: upkeep that fails is logged and retried on its next
+interval, and must never tear down the API process or stop it starting.
 """
 
 from __future__ import annotations
@@ -64,20 +64,6 @@ async def _stopped(stop: asyncio.Event) -> bool:
     return True
 
 
-class _Every:
-    """A period on the loop's clock, counted from when its work last finished."""
-
-    def __init__(self, seconds: float) -> None:
-        self._seconds = seconds
-        self.restart()
-
-    def due(self) -> bool:
-        return asyncio.get_running_loop().time() >= self._next
-
-    def restart(self) -> None:
-        self._next = asyncio.get_running_loop().time() + self._seconds
-
-
 def _sweep_auth_store(store: AuthStore, deployment: DeploymentConfig) -> None:
     now = utcnow()
     with store.repository() as repo:
@@ -112,10 +98,12 @@ def build_lifespan(
     backend: GlobalBackend,
     auth_store: AuthStore | None,
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
-    """The lifespan context for an app ``build_app`` composed over these handles.
+    """The lifespan context for an app ``create_app_from_deployment`` composed
+    over these handles.
 
-    Everything else it needs it reads off ``app.state``, which ``build_app``
-    finishes populating before the server starts the lifespan.
+    Everything else it needs it reads off ``app.state``, which
+    ``create_app_from_deployment`` finishes populating before the server starts
+    the lifespan.
     """
 
     @asynccontextmanager
@@ -125,19 +113,20 @@ def build_lifespan(
         async def _reconcile_workflows() -> None:
             """Periodic safety sweep; callbacks remain the fast path."""
 
-            cache_upkeep = _Every(_CACHE_UPKEEP_INTERVAL_S)
-            session_sweep = _Every(SESSION_SWEEP_INTERVAL_S)
+            # Periods on the loop's clock, counted from when their work last
+            # finished.
+            now = asyncio.get_running_loop().time
+            cache_upkeep_due = now() + _CACHE_UPKEEP_INTERVAL_S
+            session_sweep_due = now() + SESSION_SWEEP_INTERVAL_S
             while not await _stopped(stop):
-                reconciler = getattr(app.state, "workflow_reconciler", None)
-                if reconciler is not None:
-                    # A transient failure is observable and retried on the
-                    # next interval; it must not tear down the API process.
-                    await _fail_open(
-                        _recovery_log,
-                        "periodic workflow reconciliation failed",
-                        reconciler.periodically,
-                    )
-                if deployment.cache.enabled and cache_upkeep.due():
+                # A transient failure is observable and retried on the next
+                # interval; it must not tear down the API process.
+                await _fail_open(
+                    _recovery_log,
+                    "periodic workflow reconciliation failed",
+                    app.state.workflow_reconciler.periodically,
+                )
+                if deployment.cache.enabled and now() >= cache_upkeep_due:
                     from ghsci.cache.maintenance import enforce_shared_cache_budget
 
                     await _fail_open(
@@ -149,8 +138,8 @@ def build_lifespan(
                             max_bytes=deployment.cache.loader_max_bytes,
                         ),
                     )
-                    cache_upkeep.restart()
-                if auth_store is not None and session_sweep.due():
+                    cache_upkeep_due = now() + _CACHE_UPKEEP_INTERVAL_S
+                if auth_store is not None and now() >= session_sweep_due:
                     # Expired sessions, consumed OAuth transactions and spent
                     # invite flows accumulate forever otherwise: nothing else
                     # deletes them, and every one of them is a row that once
@@ -165,7 +154,7 @@ def build_lifespan(
                         auth_store,
                         deployment,
                     )
-                    session_sweep.restart()
+                    session_sweep_due = now() + SESSION_SWEEP_INTERVAL_S
 
         async def _reconcile_deletions() -> None:
             """Durable deletion, on its own task rather than the workflow loop.
@@ -181,9 +170,7 @@ def build_lifespan(
             claimable by the next boot instead of held by a dead process.
             """
 
-            reconciler = getattr(app.state, "deletion_reconciler", None)
-            if reconciler is None:  # a backend without a deletion ledger
-                return
+            reconciler = app.state.deletion_reconciler
             recovered = await _fail_open(
                 _deletion_log,
                 "startup deletion claim recovery failed",
@@ -194,13 +181,9 @@ def build_lifespan(
                     "released %d deletion claim(s) from a previous boot", recovered
                 )
             while not await _stopped(stop):
-                coordinator = getattr(app.state, "maintenance", None)
                 try:
-                    if coordinator is None:
+                    async with app.state.maintenance.shared():
                         await asyncio.to_thread(reconciler.run_once)
-                    else:
-                        async with coordinator.shared():
-                            await asyncio.to_thread(reconciler.run_once)
                 except MaintenanceInProgressError:
                     # A reset or deploy owns the box. Skip this pass; the
                     # ledger is durable and the next one picks it up.
@@ -240,14 +223,11 @@ def build_lifespan(
 async def _fill_region_thumbnails(app: FastAPI, backend: GlobalBackend) -> None:
     """Thumbnails for projects prepared before they existed: one pass per start,
     in the background, never blocking or failing it."""
-    control = getattr(app.state, "control_plane", None)
-    if control is None:
-        return
     drawn = await _fail_open(
         _thumbnail_log,
         "filling missing region thumbnails failed",
         fill_missing_region_thumbnails,
-        control,
+        app.state.control_plane,
         backend.open_project_backend,
     )
     if drawn:
@@ -295,46 +275,44 @@ async def _converge_at_startup(
     # runs.
     from ghsci.api.builtin_examples import reconcile_builtin_examples
 
-    control = getattr(app.state, "control_plane", None)
+    control = app.state.control_plane
     await asyncio.to_thread(reconcile_builtin_examples, backend, control)
 
     # A link saved with its key before keys were kept apart (plan GTFS-5)
     # loses it here, before any request: sealed in the project's store, and
     # the project and the control plane's copy saved without it. Idempotent;
     # fail-open, as a save and a run keep the key out of anything new anyway.
-    if control is not None:
-        moved = await _fail_open(
-            _link_keys_log,
-            "moving timetable link keys out of the projects failed",
-            lambda: app.state.gtfs_link_keys.move_out(
-                backend.project_config, control.project_config
-            ),
+    moved = await _fail_open(
+        _link_keys_log,
+        "moving timetable link keys out of the projects failed",
+        lambda: app.state.gtfs_link_keys.move_out(
+            backend.project_config, control.project_config
+        ),
+    )
+    if moved:
+        _link_keys_log.info(
+            "moved the timetable link keys of %d project draft(s) "
+            "out of their configuration",
+            moved,
         )
-        if moved:
-            _link_keys_log.info(
-                "moved the timetable link keys of %d project draft(s) "
-                "out of their configuration",
-                moved,
-            )
 
     # Publications stamped before the phase fingerprints followed node
     # identities get the new encoding of the same build, so a project that was
     # up to date stays so. Idempotent; fail-open: a publication left as it was
     # reads as out of date, and its next run reuses what is unchanged.
-    if control is not None:
-        from ghsci.api.fingerprint_backfill import restamp_legacy_fingerprints
+    from ghsci.api.fingerprint_backfill import restamp_legacy_fingerprints
 
-        restamped = await _fail_open(
-            _fingerprint_log,
-            "re-stamping phase fingerprints failed; those publications read as "
-            "out of date until the next start",
-            restamp_legacy_fingerprints,
-            control,
+    restamped = await _fail_open(
+        _fingerprint_log,
+        "re-stamping phase fingerprints failed; those publications read as "
+        "out of date until the next start",
+        restamp_legacy_fingerprints,
+        control,
+    )
+    if restamped:
+        _fingerprint_log.info(
+            "re-stamped the input fingerprint of %d publication(s)", restamped
         )
-        if restamped:
-            _fingerprint_log.info(
-                "re-stamped the input fingerprint of %d publication(s)", restamped
-            )
 
 
 def close_resource(name: str, close: Callable[[], Any]) -> None:

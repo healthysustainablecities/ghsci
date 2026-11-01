@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from ghsci.storage.ids import AuthUserId
+from ghsci.storage.ids import AuthUserId, ProjectId
 from ghsci.storage.interfaces.identity import AuthUser, UserDeletionStage
 from ghsci.storage.interfaces.user_usage import UserStorageUsage
 from ghsci.storage.interfaces.workflow import ActorActivity
@@ -102,15 +102,12 @@ def project_counts(records: list[object]) -> tuple[Counter[str], int]:
     administrator has no way to find the difference.
     """
 
-    counts: Counter[str] = Counter()
-    unattributed = 0
-    for record in records:
-        owner = getattr(record, "owner_id", None)
-        if owner is None:
-            unattributed += 1
-        else:
-            counts[str(owner)] += 1
-    return counts, unattributed
+    counts = Counter(
+        str(owner)
+        for record in records
+        if (owner := getattr(record, "owner_id", None)) is not None
+    )
+    return counts, len(records) - counts.total()
 
 
 def activity_by_actor(rows: list[ActorActivity]) -> dict[str, ActorActivity]:
@@ -282,14 +279,7 @@ def select_ids(
     """
 
     by_id = {str(row["id"]): row for row in items}
-    seen: set[str] = set()
-    picked: list[dict[str, Any]] = []
-    for wanted_id in wanted:
-        key = str(wanted_id)
-        if key in by_id and key not in seen:
-            seen.add(key)
-            picked.append(by_id[key])
-    return picked
+    return [by_id[key] for key in dict.fromkeys(map(str, wanted)) if key in by_id]
 
 
 # --- storage measurement (PR3) ---------------------------------------
@@ -349,10 +339,7 @@ def measure_one(
     huge file" from "runs a lot of analyses".
     """
 
-    from uuid import UUID
-
     from ghsci.api.maintenance_service import dir_size
-    from ghsci.storage.ids import ProjectId
     from ghsci.storage.project_lifecycle import ProjectLifecycle
     from ghsci.uploads import user_uploads_root
 
@@ -367,7 +354,7 @@ def measure_one(
     project_data = 0
     artifacts = 0
     for project_id in project_ids:
-        typed = ProjectId(UUID(project_id))
+        typed = ProjectId(uuid.UUID(project_id))
         project_data += dir_size(lifecycle.project_dir(typed))
         artifacts += dir_size(lifecycle.artifacts_dir(typed))
 

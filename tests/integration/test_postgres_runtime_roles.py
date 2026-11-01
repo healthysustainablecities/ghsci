@@ -321,7 +321,7 @@ def test_runtime_startup_rejects_inherited_administrative_access(roles, extra):
 def test_restricted_api_factory_uses_explicit_maintenance_dependency(roles, tmp_path):
     from fastapi.testclient import TestClient
 
-    from ghsci.api import build_app
+    from ghsci.api import create_app_from_deployment
     from ghsci.settings.deployment import DeploymentConfig
 
     owner, app_backend, maintenance_backend = roles
@@ -340,7 +340,7 @@ def test_restricted_api_factory_uses_explicit_maintenance_dependency(roles, tmp_
             },
         }
     )
-    app = build_app(deployment)
+    app = create_app_from_deployment(deployment)
     with TestClient(app) as client:
         assert app.state.backend is not app.state.maintenance_backend
         assert app.state.maintenance_backend._connections.pool_stats()["ceiling"] <= 3

@@ -198,8 +198,9 @@ def test_deletion_is_a_separate_lifespan_task_from_workflow_reconciliation(
 
     from ghsci.api import lifespan
 
-    # The lifespan is built for the deployment factory (`build_app`);
-    # `create_app` runs no background reconciliation at all.
+    # The lifespan is built for the deployment factory
+    # (`create_app_from_deployment`); `create_app` runs no background
+    # reconciliation at all.
     source = inspect.getsource(lifespan.build_lifespan)
     assert 'name="deletion-reconciliation"' in source
     assert 'name="workflow-reconciliation"' in source

@@ -8,9 +8,10 @@ definition changes *in code*, the running app must notice and self-heal: wipe th
 stale materialized data and re-seed the current config. Users' owned copies are
 never reconciled.
 
-``reconcile_builtin_examples`` is that reconcile, run from the ``build_app``
-lifespan once the control plane is open (same "converge state to the desired
-shape on startup" pattern as the orphaned-run reconcile). It needs the plane:
+``reconcile_builtin_examples`` is that reconcile, run from the
+``create_app_from_deployment`` lifespan once the control plane is open (same
+"converge state to the desired shape on startup" pattern as the orphaned-run
+reconcile). It needs the plane:
 without it the drift check cannot read what config the materialized data was
 built under, so a changed definition would re-save the draft and leave stale data
 in place. It is idempotent and cheap on the steady state.
@@ -34,7 +35,6 @@ from ghsci.bundled_data import (
     LAS_PALMAS_REGION_GEOJSON,
 )
 from ghsci.settings.examples import (
-    BUILTIN_EXAMPLE_CODENAMES,
     BUILTIN_EXAMPLES,
     is_builtin_fixture,
 )
@@ -84,44 +84,19 @@ def _stable_example_config_hash(config: ProjectConfig) -> str:
 
 
 def reconcile_builtin_examples(
-    backend: GlobalBackend, plane: Any | None = None, *, strict: bool = False
+    backend: GlobalBackend, plane: Any | None = None
 ) -> None:
     """Reconcile every built-in example fixture against its frozen definition.
 
-    ``strict=False`` (startup): safe to run on every boot — a current fixture costs one
-    no-op ``save_draft`` + one read; a drifted/absent one is healed; each fixture is
-    isolated so a single broken factory never crashes boot.
-
-    ``strict=True`` (factory reset): attempt every fixture, then RAISE an aggregate if
-    any failed OR any expected fixture is still absent — so a reset that asked to
-    re-seed never reports success while the example is missing. ``ProjectInUseError``
-    (swallowed at startup) also propagates here.
+    Safe to run on every boot — a current fixture costs one no-op ``save_draft`` +
+    one read; a drifted/absent one is healed; each fixture is isolated so a single
+    broken factory never crashes boot.
     """
-    failures: list[Exception] = []
     for factory in BUILTIN_EXAMPLES:
         try:
-            _reconcile_one(backend, plane, factory(), strict=strict)
-        except Exception as exc:  # noqa: BLE001 - a fixture must never crash startup
-            if strict:
-                failures.append(exc)
-            else:
-                _log.exception("failed to reconcile a built-in example fixture")
-    if not strict:
-        return
-    if failures:
-        raise BuiltinExampleReseedError(
-            f"strict built-in example reseed failed: {failures!r}"
-        )
-    present = {
-        p.codename
-        for p in backend.project_config.list_projects()
-        if is_builtin_fixture(p)
-    }
-    missing = BUILTIN_EXAMPLE_CODENAMES - present
-    if missing:
-        raise BuiltinExampleReseedError(
-            f"strict reseed left built-in example(s) missing: {sorted(missing)}"
-        )
+            _reconcile_one(backend, plane, factory())
+        except Exception:  # noqa: BLE001 - a fixture must never crash startup
+            _log.exception("failed to reconcile a built-in example fixture")
 
 
 def ensure_builtin_example(backend: GlobalBackend, owner_id: str) -> None:
@@ -173,18 +148,10 @@ def _clone_for_owner(
     _log.info("cloned built-in example %r for a new account", base)
 
 
-class BuiltinExampleReseedError(RuntimeError):
-    """A strict (factory-reset) built-in-example reseed did not converge — at least
-    one fixture failed or is still absent. The caller reports the reset as failed and
-    safely retryable."""
-
-
 def _reconcile_one(
     backend: GlobalBackend,
     plane: Any | None,
     desired: ProjectConfig,
-    *,
-    strict: bool = False,
 ) -> None:
     desired_hash = _stable_example_config_hash(desired)
     # Same serialization the ``GET /config/example`` endpoint serves, so a
@@ -242,10 +209,7 @@ def _reconcile_one(
         )
     except ProjectInUseError:
         # A run is advancing this project right now; wiping it out would corrupt
-        # state. At startup we skip (the next startup heals it); under a strict
-        # factory-reset reseed this must surface so the reset is reported failed.
-        if strict:
-            raise
+        # state. Skip it: the next startup heals it.
         _log.warning(
             "built-in example %r drifted but a run is in flight; "
             "skipping data reset (heals next startup)",

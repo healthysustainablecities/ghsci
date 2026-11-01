@@ -25,9 +25,9 @@ from ghsci.storage.interfaces.identity import (
 TOUCH_INTERVAL = timedelta(minutes=15)
 
 #: How often the API deletes expired and revoked sessions, spent OAuth
-#: transactions and invite flows (``build_app``'s periodic loop). Named here
-#: because the privacy notice states it: a row past its expiry is gone within
-#: this long while the API runs.
+#: transactions and invite flows (``create_app_from_deployment``'s periodic
+#: loop). Named here because the privacy notice states it: a row past its expiry
+#: is gone within this long while the API runs.
 SESSION_SWEEP_INTERVAL_S = 900
 
 

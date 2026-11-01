@@ -1,8 +1,9 @@
 """The server edition overlay (ADR 0007 P0 seam 7; ADR 0008).
 
-Loaded by ``ghsci.api.build_app`` when ``GHSCI_EDITION=server``, by convention:
-edition ``x`` lives in package ``ghsci_x`` and exposes ``register_edition()``. The
-core package therefore names nothing here — the only coupling is a string.
+Loaded by ``ghsci.api.create_app_from_deployment`` when ``GHSCI_EDITION=server``,
+by convention: edition ``x`` lives in package ``ghsci_x`` and exposes
+``register_edition()``. The core package therefore names nothing here — the only
+coupling is a string.
 
 Registered here:
 
@@ -40,15 +41,15 @@ __all__ = ["open_postgres_backend", "register_edition"]
 def register_edition() -> None:
     """Register this edition's adapters. Called once, before the app is built.
 
-    Registration must precede selection: ``build_app`` resolves
+    Registration must precede selection: ``create_app_from_deployment`` resolves
     ``storage.backend`` and ``queue.backend`` after calling this, and an adapter
     that has not registered by then does not exist yet.
 
     Safe to call more than once in a process, which is not hypothetical:
-    ``build_app`` runs this every time it builds an app, and a test suite (or a
-    host serving several configurations) builds many. Re-registering THIS
-    edition's own adapter under its own name is not the mistake
-    ``register_backend`` guards against — that guard is for two *different*
+    ``create_app_from_deployment`` runs this every time it builds an app, and a
+    test suite (or a host serving several configurations) builds many.
+    Re-registering THIS edition's own adapter under its own name is not the
+    mistake ``register_backend`` guards against — that guard is for two *different*
     adapters answering to one name, and it still fires for anyone else, because
     this skips only when the name is already taken by the registration below.
     """

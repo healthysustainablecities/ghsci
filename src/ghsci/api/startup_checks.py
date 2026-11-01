@@ -3,8 +3,8 @@
 Each is a startup failure rather than a silent downgrade: a configuration that
 would serve in a weaker mode than the operator believes stops the process with
 the instruction that fixes it. ``create_app`` deliberately trusts its inputs so
-tests can compose freely; the production composition root (``build_app``) runs
-these first.
+tests can compose freely; the production composition root
+(``create_app_from_deployment``) runs these first.
 """
 
 from __future__ import annotations

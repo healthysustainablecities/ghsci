@@ -63,14 +63,6 @@ def test_presets_endpoint_filterable_by_loader(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-def test_loaders_endpoint_lists_registered_loaders(client: TestClient) -> None:
-    response = client.get("/api/v1/catalog/loaders")
-    assert response.status_code == 200
-    slugs = {item["slug"] for item in response.json()["items"]}
-    assert {"raster_grid_loader", "osm_loader", "gtfs_loader"} <= slugs
-
-
-@pytest.mark.e2e
 def test_metrics_endpoint_publishes_portal_grains_with_copy(
     client: TestClient,
 ) -> None:
@@ -130,7 +122,7 @@ def test_languages_offer_previews_only_where_the_deployment_lists_them(
     with duckdb_backend(tmp_path) as backend:
         default = TestClient(create_app(backend)).get("/api/v1/catalog/languages")
         app = create_app(backend)
-        # As the composition root does (``build_app``).
+        # As the composition root does (``create_app_from_deployment``).
         app.state.deployment = DeploymentConfig(
             i18n=I18nSettings(preview_languages=["es"])
         )

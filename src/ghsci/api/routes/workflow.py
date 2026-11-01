@@ -20,6 +20,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from ghsci._hashing import canonical_json
 from ghsci.api.analysis_state import compute_fingerprints
 from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.dependencies import (
@@ -41,8 +42,7 @@ from ghsci.api.errors import (
 from ghsci.api.idempotency import IdempotencyKeyHeader, validate_uuid_idempotency_key
 from ghsci.api.openapi import problem_responses
 from ghsci.api.workflow_service import (
-    WorkflowCommand,
-    WorkflowCommandService,
+    create_workflow_run as _create_workflow_run,
 )
 from ghsci.domain import RecomputePolicy, SourceUpdateMode
 from ghsci.performance import TaskPerformanceMetrics
@@ -55,20 +55,12 @@ from ghsci.storage.interfaces.workflow import (
     ActiveWorkflowExistsError,
     DuplicateIdempotencyKeyError,
     Freshness,
-    PhaseRunRow,
     TaskDownload,
     WorkflowScope,
 )
-from ghsci.workflow.creation import NothingToDoError
+from ghsci.workflow.creation import NothingToDoError, WorkflowRequest
 from ghsci.workflow.freshness import current_freshness
 from ghsci.workflow.scope import PrerequisiteStaleError
-
-
-def _actor(request: Request) -> str:
-    """The authenticated user id, or ``"api"`` when auth is disabled (§6.2)."""
-
-    return request_owner_id(request) or "api"
-
 
 # Same prefix as every other project-scoped router. Declared here rather
 # than at include time because that is where the others declare it, and a
@@ -225,21 +217,6 @@ def _control_plane(request: Request) -> Any:
     return plane
 
 
-def _capacity_wait_reason(
-    engine: Any, workflow_status: str, phases: list[PhaseRunRow]
-) -> str | None:
-    """Why the workflow's next phase cannot start, if capacity is what holds it.
-
-    The engine decides which phase is next and probes the box (a memory probe
-    and a statvfs) only for that one. A cancelled workflow can still own
-    `pending` rows, which is why the status check comes first.
-    """
-    if engine is None or workflow_status in TERMINAL_WORKFLOW_STATUSES:
-        return None
-    reason: str | None = engine.capacity_block_reason(phases)
-    return reason
-
-
 def _workflow_state_response(
     *,
     workflow: Any,
@@ -338,7 +315,13 @@ def _workflow_state_response(
         scope=workflow.scope,
         target_phase=workflow.target_phase,
         error=workflow.error,
-        waiting_reason=_capacity_wait_reason(engine, workflow.status, rows),
+        # Why the next phase cannot start, if capacity is what holds it. The
+        # engine decides which phase is next and probes the box (a memory probe
+        # and a statvfs) only for that one. A cancelled workflow can still own
+        # `pending` rows, which is why the status check comes first.
+        waiting_reason=None
+        if engine is None or workflow.status in TERMINAL_WORKFLOW_STATUSES
+        else engine.capacity_block_reason(rows),
         phases=phases,
     )
 
@@ -429,14 +412,7 @@ def create_workflow_run(
     # engine advance — lives in the service beside its siblings
     # (deletion_service, transfer_service, template_instantiation). The route
     # keeps parsing, attribution and the domain→RFC 9457 translations below.
-    service = WorkflowCommandService(
-        backend=backend,
-        plane=plane,
-        registry=registry,
-        engine=engine,
-        deployment=get_deployment(request),
-    )
-    command = WorkflowCommand(
+    command = WorkflowRequest(
         project_id=project_id,
         scope=body.scope,
         target_phase=body.target_phase,
@@ -446,16 +422,26 @@ def create_workflow_run(
         stop_after_phase=body.stop_after_phase,
         scenario_id=body.scenario_id,
         idempotency_key=idempotency_key,
-        request_fingerprint=_fingerprint(body),
+        # What "the same request" means for idempotency: the body alone. Two
+        # calls with one key and different scopes are a client bug, and
+        # returning the first workflow for the second would hide it.
+        request_fingerprint=canonical_json(body.model_dump(mode="json")),
         # Attribution (§6.2): the authenticated user, not the literal "api".
         # This is what makes workflow.created_by == project.owner_id a real
         # invariant and lets the worker derive the owner's upload sandbox from
         # it. Falls back to "api" in disabled mode, where there is no identity.
-        actor=_actor(request),
+        created_by=request_owner_id(request) or "api",
         trace_context=request.headers.get("traceparent"),
     )
     try:
-        outcome = service.create(command)
+        outcome = _create_workflow_run(
+            command,
+            backend=backend,
+            plane=plane,
+            registry=registry,
+            engine=engine,
+            deployment=get_deployment(request),
+        )
     except PrerequisiteStaleError as exc:
         # Translated at the boundary: the domain error knows the phase graph,
         # the HTTP error knows RFC 9457. Neither should know both.
@@ -496,19 +482,6 @@ def create_workflow_run(
             for phase in outcome.phases
         ],
     )
-
-
-def _fingerprint(body: CreateWorkflowRequest) -> str:
-    """What "the same request" means for idempotency.
-
-    The body alone: two calls with one key and different scopes are a client
-    bug, and returning the first workflow for the second would hide it.
-    """
-
-    from ghsci._hashing import canonical_json
-
-    payload: dict[str, Any] = body.model_dump(mode="json")
-    return canonical_json(payload)
 
 
 __all__ = ["router", "runs_router"]

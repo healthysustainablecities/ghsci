@@ -38,11 +38,6 @@ from ghsci.templates.preview import load_image, load_manifest
 
 router = APIRouter(prefix="/api/v1/templates", tags=["templates"])
 
-#: Bounds what an anonymous caller can ask us to serialize. The catalog is
-#: small and in memory, so this is a contract statement rather than a limit
-#: anything is near.
-_MAX_TEMPLATES = 50
-
 
 class TemplatePreviewOut(BaseModel):
     """What the client needs to show the preview, not how it was made.
@@ -192,12 +187,6 @@ def _settings(template: ProjectTemplate) -> dict[str, str]:
 _REVALIDATE = "public, no-cache"
 
 
-def _etag(template: ProjectTemplate) -> str:
-    # Keyed on version AND content: a version bump without a content change
-    # still invalidates, and a content change that forgot the bump does too.
-    return f'W/"{template.id}-{template.version}-{template.config_hash[:16]}"'
-
-
 @cache
 def _catalog() -> tuple[tuple[TemplateSummary, ...], str]:
     """The public catalog and its ETag, built once per process.
@@ -217,8 +206,7 @@ def _catalog() -> tuple[tuple[TemplateSummary, ...], str]:
     """
 
     summaries = tuple(
-        TemplateSummary(**_summary_fields(template))
-        for template in PROJECT_TEMPLATES[:_MAX_TEMPLATES]
+        TemplateSummary(**_summary_fields(template)) for template in PROJECT_TEMPLATES
     )
     digest = canonical_digest([s.model_dump(mode="json") for s in summaries])
     return summaries, f'W/"catalog-{digest[:16]}"'
@@ -288,7 +276,10 @@ async def get_template_detail(
     """PUBLIC. Inspecting a template creates nothing and computes nothing."""
 
     template = _template_or_404(template_id)
-    return _revalidated(request, response, _etag(template)) or _detail(template_id)
+    # Keyed on version AND content: a version bump without a content change
+    # still invalidates, and a content change that forgot the bump does too.
+    etag = f'W/"{template.id}-{template.version}-{template.config_hash[:16]}"'
+    return _revalidated(request, response, etag) or _detail(template_id)
 
 
 @router.get(

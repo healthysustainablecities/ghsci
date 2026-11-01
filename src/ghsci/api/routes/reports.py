@@ -12,7 +12,7 @@ from fastapi import APIRouter, Query, Request, Response, status
 from starlette.responses import FileResponse
 
 from ghsci.api.dependencies import get_db_gate
-from ghsci.api.etag import PRIVATE_IMMUTABLE, not_modified
+from ghsci.api.downloads import immutable_file
 from ghsci.api.openapi import content
 from ghsci.api.project_db import (
     ensure_project_readable,
@@ -77,21 +77,13 @@ async def download_report(
     path = path.resolve()
     if not path.is_relative_to(reports.resolve()) or not path.is_file():
         raise missing
-    response = FileResponse(
+    return immutable_file(
+        request,
         path,
-        # Stat now, so the ETag exists before If-None-Match is read.
-        stat_result=path.stat(),
-        media_type="application/pdf",
+        "application/pdf",
         filename=f"{_safe(name) or 'ghsci'} - spatial report - {language}.pdf",
         content_disposition_type="inline" if view else "attachment",
-        headers={
-            "Cache-Control": PRIVATE_IMMUTABLE,
-            # already compressed: gzip would only cost time and drop the
-            # Content-Length a download's progress needs
-            "Content-Encoding": "identity",
-        },
     )
-    return not_modified(request, response.headers) or response
 
 
 def _safe(name: str) -> str:

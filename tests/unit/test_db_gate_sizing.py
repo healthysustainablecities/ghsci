@@ -33,9 +33,9 @@ def _deployment(tmp_path: Path, **storage: Any) -> DeploymentConfig:
 
 
 def test_duckdb_keeps_the_configured_execution_bound(tmp_path: Path) -> None:
-    from ghsci.api import build_app
+    from ghsci.api import create_app_from_deployment
 
-    app = build_app(_deployment(tmp_path))
+    app = create_app_from_deployment(_deployment(tmp_path))
     assert app.state.db_gate.snapshot["max_concurrent_execution"] == 8
 
 
@@ -48,7 +48,7 @@ def test_a_server_backend_clamps_execution_to_the_pool(tmp_path: Path) -> None:
     if not dsn:
         pytest.skip("GHSCI_TEST_POSTGRES_DSN is not set")
     import ghsci_server
-    from ghsci.api import build_app
+    from ghsci.api import create_app_from_deployment
     from tests._support.backends import _unique_schema
 
     ghsci_server.register_edition()
@@ -60,7 +60,7 @@ def test_a_server_backend_clamps_execution_to_the_pool(tmp_path: Path) -> None:
         schema_name=_unique_schema(tmp_path),
         pool={"max_size": 3},
     )
-    app = build_app(deployment)
+    app = create_app_from_deployment(deployment)
     try:
         assert app.state.db_gate.snapshot["max_concurrent_execution"] == 3
     finally:

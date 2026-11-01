@@ -147,9 +147,9 @@ def test_compaction_refuses_a_busy_project(tmp_path: Path) -> None:
 
 
 def test_reclaim_project_space_end_to_end(tmp_path: Path) -> None:
-    """The maintenance service composes retention + compaction into one report
-    (tiles skipped without a control plane — refusing to guess a current
-    generation). Dry run first, byte-identical counts, nothing touched."""
+    """The maintenance service's retention report, then the compaction the route
+    runs after it (tiles skipped without a control plane — refusing to guess a
+    current generation). Dry run first, byte-identical counts, nothing touched."""
     from ghsci.api.maintenance_service import reclaim_project_space
 
     with open_backend("duckdb", tmp_path) as backend:
@@ -162,11 +162,10 @@ def test_reclaim_project_space_end_to_end(tmp_path: Path) -> None:
         preview = reclaim_project_space(backend, None, opened.project_id, dry_run=True)
         assert preview.dry_run is True
         assert preview.superseded_sets_deleted == 50
-        assert preview.db_bytes_before == 0  # compaction never runs dry
+        assert preview.db_bytes_before == 0  # compaction is the route's
 
-        report = reclaim_project_space(
-            backend, None, opened.project_id, dry_run=False, compact=True
-        )
+        report = reclaim_project_space(backend, None, opened.project_id, dry_run=False)
         assert report.superseded_sets_deleted == 50
-        assert report.db_bytes_after < report.db_bytes_before
         assert report.tile_generations_pruned == 0  # no plane, no guessing
+        before, after = backend.compact_project_storage(project_id)
+        assert after < before
