@@ -39,6 +39,7 @@ from ghsci.spatial.columnar_fold import (
 )
 from ghsci.spatial.columnar_network import ColumnarNetworkBuildError
 from tests._support.fold_oracle import (
+    AWKWARD_WAYS,
     Node,
     Way,
     both,
@@ -79,58 +80,9 @@ def _simplified(nodes: list[Node], ways: list[Way]) -> tuple[FoldGraph, Any] | N
 
 
 # ------------------------------------------------------------------------ simplify
-_HAND: dict[str, list[Way]] = {
-    "a chain of a two-way street": [(1, [1, 2, 3, 4, 5], {"highway": "residential"})],
-    "two streets meeting": [
-        (1, [1, 2, 3], {"highway": "residential"}),
-        (2, [3, 4, 5], {"highway": "service"}),
-        (3, [3, 6, 7], {"highway": "path"}),
-    ],
-    "a ring, which has no endpoint and goes": [
-        (1, [1, 2, 3, 4, 1], {"highway": "residential"})
-    ],
-    "a one-way ring": [(1, [1, 2, 3, 1], {"highway": "residential", "oneway": "yes"})],
-    "a ring hanging on a stub": [
-        (1, [1, 2, 3, 4, 1], {"highway": "residential"}),
-        (2, [1, 5], {"highway": "service"}),
-    ],
-    "two parallel one-way streets": [
-        (1, [1, 2, 3], {"highway": "residential", "oneway": "yes"}),
-        (2, [1, 2, 3], {"highway": "service", "oneway": "yes"}),
-    ],
-    "a one-way street opposed by a two-way": [
-        (1, [1, 2, 3, 4], {"highway": "residential", "oneway": "yes"}),
-        (2, [4, 3, 2, 1], {"highway": "residential"}),
-    ],
-    "a street that turns from one-way to two-way": [
-        (1, [1, 2, 3], {"highway": "residential", "oneway": "yes"}),
-        (2, [3, 4, 5], {"highway": "residential"}),
-    ],
-    "a loop on a stem": [
-        (1, [1, 2, 3], {"highway": "residential"}),
-        (2, [3, 4, 5, 6, 3], {"highway": "residential"}),
-    ],
-    "a roundabout with three arms": [
-        (1, [1, 2, 3, 4, 1], {"highway": "residential", "junction": "roundabout"}),
-        (2, [2, 5], {"highway": "residential"}),
-        (3, [3, 6], {"highway": "residential"}),
-        (4, [4, 7], {"highway": "residential"}),
-    ],
-    "the same two nodes joined by two ways and a detour": [
-        (1, [1, 2], {"highway": "residential"}),
-        (2, [1, 2], {"highway": "service"}),
-        (3, [1, 3, 4, 2], {"highway": "footway"}),
-    ],
-    "an isolated node and a one-node way": [
-        (1, [1, 2], {"highway": "residential"}),
-        (2, [3, 3], {"highway": "residential"}),
-    ],
-}
-
-
-@pytest.mark.parametrize("name", sorted(_HAND))
+@pytest.mark.parametrize("name", sorted(AWKWARD_WAYS))
 def test_simplify_gives_what_osmnx_gives_on_the_awkward_cases(name: str) -> None:
-    ways = _HAND[name]
+    ways = AWKWARD_WAYS[name]
     nodes = used_nodes(grid(8), ways)
     result = _simplified(nodes, ways)
     assert result is not None, "OSMnx refused a case written to be simple"

@@ -74,7 +74,8 @@ class FoldGraph:
     A simplified edge also has a geometry: ``path[i]`` is the index of its path in
     ``path_ptr`` / ``path_lon`` / ``path_lat`` (the vertices, concatenated), or
     ``NO_PATH`` for an edge between two nodes with nothing between them.
-    ``street_count`` is set by :func:`count_streets`.
+    ``street_count``, when set, is one count per node, carried through the subgraphs
+    (the build takes it on the guarded graph and keeps it for the nodes that stay).
     """
 
     node_id: Int64
@@ -93,6 +94,7 @@ class FoldGraph:
     path_lat: Float64
     way_sets: tuple[tuple[int, ...], ...] = ()
     simplified: bool = False
+    street_count: Int64 | None = None
 
     @property
     def nodes(self) -> int:
@@ -221,6 +223,7 @@ def subgraph(graph: FoldGraph, keep: Bool) -> FoldGraph:
         way=graph.way[keep_arc],
         highway=graph.highway[keep_arc],
         path=graph.path[keep_arc],
+        street_count=None if graph.street_count is None else graph.street_count[keep],
     )
 
 

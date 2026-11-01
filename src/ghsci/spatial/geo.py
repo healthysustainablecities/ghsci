@@ -30,6 +30,18 @@ def _transformer(src_crs: str, dst_crs: str) -> Any:
     return Transformer.from_crs(src_crs, dst_crs, always_xy=True)
 
 
+def reproject_coordinates(
+    x: Any, y: Any, *, src_crs: str, dst_crs: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """Reproject coordinate arrays with one PROJ call, through the cached Transformer
+    (the call ``GeoSeries.to_crs`` makes on a geometry array's coordinates, so the
+    result has the same bits)."""
+    out_x, out_y = _transformer(src_crs, dst_crs).transform(
+        np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)
+    )
+    return np.asarray(out_x, dtype=np.float64), np.asarray(out_y, dtype=np.float64)
+
+
 def reproject(geom: Any, *, src_crs: str, dst_crs: str) -> Any:
     """Reproject a shapely geometry from ``src_crs`` to ``dst_crs``.
 

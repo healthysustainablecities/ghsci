@@ -194,7 +194,7 @@ def without_ways(facts: dict[Any, tuple[Any, ...]]) -> dict[Any, tuple[Any, ...]
     return {k: (v[0], v[1], None, v[3]) for k, v in facts.items()}
 
 
-def ways_strategy(max_node: int = 10, max_ways: int = 8) -> Any:
+def ways_strategy(max_node: int = 10, max_ways: int = 8, min_ways: int = 1) -> Any:
     """Hypothesis: a handful of ways over a few nodes, with the tags that decide
     direction, so that chains, rings, parallel streets and one-way mixes turn up."""
     from hypothesis import strategies as st
@@ -210,10 +210,159 @@ def ways_strategy(max_node: int = 10, max_ways: int = 8) -> Any:
     )
     return st.lists(
         st.tuples(st.lists(st.integers(1, max_node), min_size=2, max_size=8), tags),
-        min_size=1,
+        min_size=min_ways,
         max_size=max_ways,
     )
 
 
 def listed(ways: list[tuple[list[int], dict[str, str]]]) -> list[Way]:
     return [(100 + i, refs, tags) for i, (refs, tags) in enumerate(ways)]
+
+
+AWKWARD_WAYS: dict[str, list[Way]] = {
+    "a chain of a two-way street": [(1, [1, 2, 3, 4, 5], {"highway": "residential"})],
+    "two streets meeting": [
+        (1, [1, 2, 3], {"highway": "residential"}),
+        (2, [3, 4, 5], {"highway": "service"}),
+        (3, [3, 6, 7], {"highway": "path"}),
+    ],
+    "a ring, which has no endpoint and goes": [
+        (1, [1, 2, 3, 4, 1], {"highway": "residential"})
+    ],
+    "a one-way ring": [(1, [1, 2, 3, 1], {"highway": "residential", "oneway": "yes"})],
+    "a ring hanging on a stub": [
+        (1, [1, 2, 3, 4, 1], {"highway": "residential"}),
+        (2, [1, 5], {"highway": "service"}),
+    ],
+    "two parallel one-way streets": [
+        (1, [1, 2, 3], {"highway": "residential", "oneway": "yes"}),
+        (2, [1, 2, 3], {"highway": "service", "oneway": "yes"}),
+    ],
+    "a one-way street opposed by a two-way": [
+        (1, [1, 2, 3, 4], {"highway": "residential", "oneway": "yes"}),
+        (2, [4, 3, 2, 1], {"highway": "residential"}),
+    ],
+    "a street that turns from one-way to two-way": [
+        (1, [1, 2, 3], {"highway": "residential", "oneway": "yes"}),
+        (2, [3, 4, 5], {"highway": "residential"}),
+    ],
+    "a loop on a stem": [
+        (1, [1, 2, 3], {"highway": "residential"}),
+        (2, [3, 4, 5, 6, 3], {"highway": "residential"}),
+    ],
+    "a roundabout with three arms": [
+        (1, [1, 2, 3, 4, 1], {"highway": "residential", "junction": "roundabout"}),
+        (2, [2, 5], {"highway": "residential"}),
+        (3, [3, 6], {"highway": "residential"}),
+        (4, [4, 7], {"highway": "residential"}),
+    ],
+    "the same two nodes joined by two ways and a detour": [
+        (1, [1, 2], {"highway": "residential"}),
+        (2, [1, 2], {"highway": "service"}),
+        (3, [1, 3, 4, 2], {"highway": "footway"}),
+    ],
+    "an isolated node and a one-node way": [
+        (1, [1, 2], {"highway": "residential"}),
+        (2, [3, 3], {"highway": "residential"}),
+    ],
+}
+
+
+# ----------------------------------------------------------- the whole build, both ways
+def osmnx_build(
+    pbf: Any,
+    region: Any,
+    work: Any,
+    *,
+    target_crs: str = "EPSG:32628",
+    simplify: bool = True,
+    retain_all: bool = False,
+    connection_threshold: int | None = None,
+    dangle_prune_m: float | None = 15.0,
+) -> tuple[Any, Any, dict[str, int]]:
+    """The OSMnx build the fold stands for, run on ``pbf`` as the loader runs it, with
+    the tables the artifact is written from."""
+    from ghsci.loaders.builtins import network as net
+    from ghsci.spatial.network_io import write_network_parquet
+
+    params = net.NetworkLoaderParams(
+        feature_type_id="network",
+        builder_backend="legacy_osmnx_xml",
+        apply_osmnx_simplify=simplify,
+        retain_all=retain_all,
+        connection_threshold=connection_threshold,
+        target_crs=target_crs,
+        legacy_fold=net.LegacyFoldSpec(dangle_prune_m=dangle_prune_m),
+    )
+    report: dict[str, int] = {}
+    graph, _ = net.NetworkLoader()._build_graph(  # noqa: SLF001
+        pbf_path=pbf,
+        region_polygon=region,
+        params=params,
+        target_crs=target_crs,
+        work_dir=work,
+        source_metadata=net.PbfMetadata(
+            bounds=(-180.0, -90.0, 180.0, 90.0), replication_timestamp=None
+        ),
+        fold_report=report,
+    )
+    nodes, edges = write_network_parquet(
+        graph, work / "nodes.parquet", work / "edges.parquet", highway=True
+    )
+    return nodes, edges, report
+
+
+def columnar_build(
+    pbf: Any,
+    region: Any,
+    work: Any,
+    *,
+    target_crs: str = "EPSG:32628",
+    simplify: bool = True,
+    retain_all: bool = False,
+    connection_threshold: int | None = None,
+    dangle_prune_m: float | None = 15.0,
+) -> Any:
+    """The columnar engine on the same inputs."""
+    from ghsci.loaders.builtins import network as net
+    from ghsci.loaders.builtins.network_profiles import NETWORK_PROFILES
+    from ghsci.spatial.columnar_fold_build import (
+        ColumnarFoldOptions,
+        build_columnar_fold,
+    )
+    from ghsci.storage.duckdb.osm_network import DuckDbOsmPbfNetworkReader
+    from ghsci.storage.interfaces.osm_network import (
+        OsmNetworkReadSpec,
+        OsmTagExclusion,
+    )
+
+    profile = NETWORK_PROFILES["ghsci_pedestrian"]
+    spec = OsmNetworkReadSpec(
+        profile.required_tags,
+        tuple(OsmTagExclusion(r.key, r.pattern) for r in profile.exclusions),
+        False,
+    )
+    return build_columnar_fold(
+        reader=DuckDbOsmPbfNetworkReader(temp_parent=work / "spill"),
+        pbf_path=pbf,
+        region_polygon=region,
+        guarded_polygon=net._guard_polygon(region),  # noqa: SLF001
+        read_spec=spec,
+        target_crs=target_crs,
+        options=ColumnarFoldOptions(
+            simplify=simplify,
+            retain_all=retain_all,
+            connection_threshold=connection_threshold,
+            dangle_prune_m=dangle_prune_m,
+        ),
+    )
+
+
+def write_pbf(path: Any, nodes: list[Node], ways: list[Way]) -> None:
+    import osmium
+
+    with osmium.SimpleWriter(str(path), overwrite=True) as writer:
+        for node_id, lon, lat in nodes:
+            writer.add_node(osmium.osm.mutable.Node(id=node_id, location=(lon, lat)))
+        for way_id, refs, tags in ways:
+            writer.add_way(osmium.osm.mutable.Way(id=way_id, nodes=refs, tags=tags))
