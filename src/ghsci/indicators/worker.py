@@ -36,7 +36,10 @@ from ghsci.indicators._ephemeral import (
     is_ephemeral_spec,
     persist_sample_grain_override,
 )
-from ghsci.indicators._input_fingerprint import compute_input_fingerprint
+from ghsci.indicators._input_fingerprint import (
+    compute_input_fingerprint,
+    indicator_code_version,
+)
 from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._result_writer import (
     auto_columnar_batch,
@@ -273,8 +276,10 @@ class IndicatorWorker:
         Every result set, ``legacy_v0``'s included, also records in its
         ``lineage_json`` the rules and the software it was computed with:
         ``methodology`` (``methodology_identity``: the version, the SHA-256 of
-        its policy and, for ``legacy_v4_16``, how many rules are aligned) and
-        ``software`` (``software_versions``). No key or fingerprint reads them.
+        its policy and, for ``legacy_v4_16``, how many rules are aligned),
+        ``software`` (``software_versions``) and ``code`` (its own code
+        identity, the term its reuse key hashes, for the impact preview to
+        compare with the deployed code). No key or fingerprint reads them.
 
         ``unavailable_upstreams``: slugs whose result_sets must not be consumed
         this run (project-disabled + failed earlier in the run) — enforced by
@@ -302,6 +307,7 @@ class IndicatorWorker:
                     if self._software is not None
                     else software_versions()
                 ),
+                "code": indicator_code_version(spec),
             }
         # Cheap structural reuse key FIRST: the same change signals as the
         # detailed fingerprint, derived from per-alias SQL digests without

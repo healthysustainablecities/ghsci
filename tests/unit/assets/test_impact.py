@@ -153,3 +153,33 @@ def test_other_deployed_code_is_checked_never_called_unchanged() -> None:
     assert set(listed) == set(project_graph(config).parents)
     assert {a.status for a in listed.values()} == {"will_check"}
     assert {a.reason_codes for a in listed.values()} == {("code_changed",)}
+
+
+def test_a_node_whose_own_code_was_recorded_is_checked_only_if_that_code_moved() -> (
+    None
+):
+    """A deploy moves the commit every phase recorded. A build that recorded each
+    node's own code is compared node by node: only the node whose code moved is
+    checked, and what reads it is checked because of it."""
+    config = make_project_config()
+    graph = project_graph(config)
+    codes = {node: f"code-{node}" for node in graph.parents}
+    moved = next(n for n in graph.order if n.startswith("indicator:"))
+    built = {phase: Built(config, "v1", frozenset(codes.values())) for phase in _PHASES}
+
+    unchanged = impact(config, built, code_version="v2", graph=graph, codes=codes)
+    assert _listed(unchanged) == {}
+
+    listed = _listed(
+        impact(
+            config,
+            built,
+            code_version="v2",
+            graph=graph,
+            codes={**codes, moved: "new"},
+        )
+    )
+    assert listed[moved].reason_codes == ("code_changed",)
+    assert set(listed) == {moved} | graph.descendants([moved])
+    for node in graph.descendants([moved]):
+        assert listed[node].reason_codes == ("upstream_output_changed",)
