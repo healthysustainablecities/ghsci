@@ -11,25 +11,20 @@
 	// there they start folded into the colour strip; folded, the table is still
 	// there for a screen reader.
 	//
-	// It is also where the painted layer is explained, tabulated and switched off,
-	// as in Felt and ArcGIS Online: ⓘ opens what the indicator measures on demand,
-	// the table button lists the cells on screen, and the eye hides the surface
-	// while the legend stays, so it can be shown again.
+	// It is also where the painted layer is explained and switched off, as in Felt
+	// and ArcGIS Online: ⓘ opens what the indicator measures on demand, and the eye
+	// hides the surface while the legend stays, so it can be shown again.
 	import { ChevronDown, ChevronUp, Eye, EyeOff } from '@lucide/svelte';
 	import { legendClasses, type ChoroplethScale, type ClassTally } from '#lib/choropleth/index.js';
 	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { compact, formatHeadline, formatNumber } from '#lib/utils.js';
-	import MapDataView from '#lib/components/results/MapDataView.svelte';
-	import type { ViewSnapshot } from '#lib/components/results/viewRows.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 
 	let {
 		scale,
 		classes = null,
 		counting = false,
-		readView = null,
-		unit = '',
 		label = '',
 		about = null,
 		visible = true,
@@ -40,10 +35,6 @@
 		classes?: ClassTally | null;
 		/** The counts are on their way: the table is busy until they land. */
 		counting?: boolean;
-		/** What reads the layer's features on screen, for its data table; none, no table. */
-		readView?: (() => ViewSnapshot) | null;
-		/** The values' unit, for that table. */
-		unit?: string;
 		label?: string;
 		/** What the layer measures, its unit and grain, and how it was formed. */
 		about?: { summary: string; detail: string; basis: string } | null;
@@ -88,9 +79,6 @@
 			>
 				{#if visible}<Eye class="size-3.5" />{:else}<EyeOff class="size-3.5" />{/if}
 			</button>
-		{/if}
-		{#if readView}
-			<MapDataView read={readView} {unit} triggerClass={iconButton} />
 		{/if}
 		<button
 			type="button"

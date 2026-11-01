@@ -7,8 +7,8 @@ import {
 import { expect, expectNoViolations, test } from './fixtures';
 
 // The results map with the keyboard alone: no pointer moves, no clicks. Everything
-// a mouse reads off the map (a cell's value, the legend's classes, the cells on
-// screen) is read here from what a screen reader is given.
+// a mouse reads off the map (a cell's value, the legend's classes) is read here
+// from what a screen reader is given.
 
 /** What the map says when Enter reads it: a cell's card, or that nothing is there. */
 const CARD_OR_NOTHING =
@@ -75,7 +75,7 @@ async function legendPaint(
 	);
 }
 
-test('the keyboard reads a cell, the legend classes and the cells in view', async ({ page }) => {
+test('the keyboard reads a cell and the legend classes', async ({ page }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 	const legend = page.getByTestId('results-legend');
@@ -146,38 +146,6 @@ test('the keyboard reads a cell, the legend classes and the cells in view', asyn
 	await page.keyboard.press('Escape');
 	await expect(page.getByTestId('feature-tooltip')).toHaveCount(0);
 	await expect(live).toHaveText('');
-
-	// The cells on screen, as a table that sorts from the keyboard.
-	const open = page.getByRole('button', { name: 'Data table' });
-	await tabTo(page, open);
-	await page.keyboard.press('Enter');
-	const view = page.getByRole('dialog', { name: 'Cells in view' });
-	await expect(view).toBeVisible();
-	const cells = view.getByRole('table', { name: 'Cells in view' });
-	await expect(cells.getByRole('row')).toHaveCount(5);
-	// Highest value first.
-	await expect(cells.getByRole('columnheader', { name: 'Value' })).toHaveAttribute(
-		'aria-sort',
-		'descending'
-	);
-	await expect(cells.getByRole('row').nth(1).getByRole('cell').first()).toHaveText(/^40\b/);
-	const people = cells.getByRole('button', { name: 'People' });
-	await tabTo(page, people);
-	await page.keyboard.press('Enter');
-	await expect(cells.getByRole('columnheader', { name: 'People' })).toHaveAttribute(
-		'aria-sort',
-		'descending'
-	);
-	await page.keyboard.press('Enter');
-	await expect(cells.getByRole('columnheader', { name: 'People' })).toHaveAttribute(
-		'aria-sort',
-		'ascending'
-	);
-	await expect(cells.getByRole('row').nth(1)).toContainText('100');
-	await expectNoViolations(page, 'the data table');
-	await page.keyboard.press('Escape');
-	await expect(view).toHaveCount(0);
-	await expect(open).toBeFocused();
 });
 
 test('the legend keeps its contrast in the dark theme', async ({ page }) => {

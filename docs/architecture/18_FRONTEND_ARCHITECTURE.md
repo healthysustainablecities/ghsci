@@ -287,7 +287,7 @@ Section editors come in two flavours:
 - The results map's attribution control credits the project's data before the basemap style's own credits: `GET /api/v1/projects/{project_id}/attribution`, the server's one attribution registry, which the report and the downloads print too (`13_REPORTS.md`), keyed by the published generation. MapLibre writes attributions as HTML, so `creditHtml` (`lib/api/attribution.ts`) escapes every word, which come from a project's settings and a public feed catalogue, and links only https addresses.
 - Hovering a feature shows its layer's card: for a result cell, the metric and its value, marked as an area's average below the grid's native zoom (`MapHover.svelte`, `featureHover.svelte.ts`). A click or tap pins the card until Escape, its close button or a click on nothing; a pinned card is read out through a polite live region. There is no lineage popup.
 - The map is a Tab stop. MapLibre's keyboard handler pans (arrows) and zooms (+ and −), its `NavigationControl` adds zoom and compass buttons beside the credit, and Enter reads the feature at the centre of the view, which a crosshair marks while the map has keyboard focus: the keyboard's click, through the same hit-test and the same live region.
-- The legend (`GraduatedLegendImplementation.svelte`) is a table of the scale's classes, low to high: each range, its cells and its share of the people (`legendClasses`, from `?format=classes`), on an opaque card. On a phone it starts folded into the colour strip; folded, the table stays in the accessibility tree. Its table button lists the painted cells on screen (`MapDataView.svelte`, read with `queryRenderedFeatures`, sortable by value or people; below the native zoom, overview areas without people).
+- The legend (`GraduatedLegendImplementation.svelte`) is a table of the scale's classes, low to high: each range, its cells and its share of the people (`legendClasses`, from `?format=classes`), on an opaque card. On a phone it starts folded into the colour strip; folded, the table stays in the accessibility tree.
 - Palettes rise in lightness from low to high, so colour-blind readers can order the classes; Turbo was dropped for that reason.
 - Scenarios are not on the map yet. The tile routes take a `scenario_id` and serve the scenario's resolved view through the repository overlay, but no page sends one.
 
@@ -408,11 +408,10 @@ seeded from the report's validated catalogue.
 - Forms have associated `<label>` elements and inline error messages announced via `aria-live`.
 - Run progress updates announced via `aria-live="polite"` for screen readers.
 - The results map reads without a pointer or sight: Enter on the focused map
-  reads the feature at its centre into a live region, the legend is a table of
-  each class's range, cells and share of the people, and its data table lists
-  the cells on screen, sortable from its headers (see Map and charts). Whole
-  result sets download from the keyboard-operated Download tool. The basemap's
-  own labels have no text alternative.
+  reads the feature at its centre into a live region, and the legend is a table
+  of each class's range, cells and share of the people (see Map and charts).
+  Whole result sets download from the keyboard-operated Download tool. The
+  basemap's own labels have no text alternative.
 - The accessibility statement (`/accessibility`, public like `/login`) follows
   the EU model statement for EN 301 549. Update its non-compliances, method and
   date with any change that adds or fixes a barrier.
