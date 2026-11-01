@@ -101,11 +101,9 @@ def _app(
     app.state.db_gate = DbExecutionGate(max_pending=4, admission_timeout_s=2.0)
     app.state.account_deletion_service = AccountDeletionService(
         backend=project_tier,  # type: ignore[arg-type]
-        control_plane=None,
         auth_store=store,
         deployment=deployment,
         projects=None,
-        boot_id="test",
     )
     app.include_router(auth_router)
     app.include_router(account_router)

@@ -19,44 +19,11 @@ from pydantic import BaseModel, ConfigDict
 # can never disagree on accepted formats.
 from ghsci.uploads import SINGLE_FILE_VECTOR_EXTENSIONS
 
-# A per-profile ceiling well under the global ``storage.uploads_max_size_bytes``
-# (1 GiB) — a vector boundary is rarely above a few tens of MB.
-_REGION_BOUNDARY_MAX_BYTES = 100 * 1024 * 1024  # 100 MiB
-
-# OSM ``.pbf`` extracts are far larger than a vector boundary — a city/region
-# Geofabrik extract is tens-to-hundreds of MB. Ceiling sits at the global cap
-# (``storage.uploads_max_size_bytes``, 1 GiB) so the upload route and the
-# apply-time staging (``resolver`` → ``stage_source_file``) reject at the same
-# size. Note: ``Path.suffix`` of ``x.osm.pbf`` is ``.pbf``, so the route's
-# extension check only ever sees ``.pbf`` — no ``.osm.pbf`` entry is needed.
-OSM_PBF_EXTENSIONS = frozenset({".pbf"})
-_OSM_PBF_MAX_BYTES = 1024 * 1024 * 1024  # 1 GiB
-
-# Population rasters are GeoTIFF/COG. A regional crop is usually tens of MB, but
-# a global GHS-POP tile can be larger, so the ceiling sits at the global cap
-# (``storage.uploads_max_size_bytes``) — the same place apply-time staging
-# (``resolver`` → ``stage_source_file``) rejects, so the two can't disagree.
-POPULATION_RASTER_EXTENSIONS = frozenset({".tif", ".tiff"})
-_POPULATION_RASTER_MAX_BYTES = 1024 * 1024 * 1024  # 1 GiB
-
-# A GTFS feed is a `.zip` of CSVs. A single operator's feed is usually a few MB,
-# but large multi-agency feeds (e.g. NYC MTA) run into the hundreds of MB, so the
-# ceiling sits at the global cap (``storage.uploads_max_size_bytes``) — the same
-# place apply-time staging (``resolver`` → ``stage_source_file``) rejects, so the
-# two can't disagree.
-GTFS_ZIP_EXTENSIONS = frozenset({".zip"})
-_GTFS_ZIP_MAX_BYTES = 1024 * 1024 * 1024  # 1 GiB
-
-# Photographs printed in a report. A 2100 x 1000 px JPEG is a few hundred KB;
-# 10 MiB leaves room for a large PNG without inviting rasters disguised as
-# photographs.
-REPORT_IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png"})
-_REPORT_IMAGE_MAX_BYTES = 10 * 1024 * 1024  # 10 MiB
-# The first bytes of a JPEG and of a PNG: an image whose content does not match
-# is refused before it is stored, whatever its extension says.
-# ponytail: no pixel-dimension cap; the report renderer decodes images in a
-# subprocess with a memory limit, which bounds a decompression bomb.
-_REPORT_IMAGE_SIGNATURES = frozenset({b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n"})
+# OSM extracts, population rasters and GTFS feeds can each run to hundreds of
+# MB, so their ceiling sits at the global cap (``storage.uploads_max_size_bytes``,
+# 1 GiB) — the same place apply-time staging (``resolver`` →
+# ``stage_source_file``) rejects, so the upload route and apply can't disagree.
+_GIB = 1024**3
 
 
 class UploadProfile(BaseModel):
@@ -89,32 +56,42 @@ class UploadProfileInfo(BaseModel):
 
 
 UPLOAD_PROFILES: dict[str, UploadProfile] = {
-    "region_boundary": UploadProfile(
-        kind="region_boundary",
-        extensions=SINGLE_FILE_VECTOR_EXTENSIONS,
-        max_size_bytes=_REGION_BOUNDARY_MAX_BYTES,
-    ),
-    "osm_pbf": UploadProfile(
-        kind="osm_pbf",
-        extensions=OSM_PBF_EXTENSIONS,
-        max_size_bytes=_OSM_PBF_MAX_BYTES,
-    ),
-    "population_raster": UploadProfile(
-        kind="population_raster",
-        extensions=POPULATION_RASTER_EXTENSIONS,
-        max_size_bytes=_POPULATION_RASTER_MAX_BYTES,
-    ),
-    "gtfs_zip": UploadProfile(
-        kind="gtfs_zip",
-        extensions=GTFS_ZIP_EXTENSIONS,
-        max_size_bytes=_GTFS_ZIP_MAX_BYTES,
-    ),
-    "report_image": UploadProfile(
-        kind="report_image",
-        extensions=REPORT_IMAGE_EXTENSIONS,
-        max_size_bytes=_REPORT_IMAGE_MAX_BYTES,
-        signatures=_REPORT_IMAGE_SIGNATURES,
-    ),
+    p.kind: p
+    for p in (
+        # A per-profile ceiling well under the global cap — a vector boundary is
+        # rarely above a few tens of MB.
+        UploadProfile(
+            kind="region_boundary",
+            extensions=SINGLE_FILE_VECTOR_EXTENSIONS,
+            max_size_bytes=100 * 1024 * 1024,
+        ),
+        # ``Path.suffix`` of ``x.osm.pbf`` is ``.pbf``, so the route's extension
+        # check only ever sees ``.pbf`` — no ``.osm.pbf`` entry is needed.
+        UploadProfile(
+            kind="osm_pbf", extensions=frozenset({".pbf"}), max_size_bytes=_GIB
+        ),
+        UploadProfile(
+            kind="population_raster",
+            extensions=frozenset({".tif", ".tiff"}),
+            max_size_bytes=_GIB,
+        ),
+        UploadProfile(
+            kind="gtfs_zip", extensions=frozenset({".zip"}), max_size_bytes=_GIB
+        ),
+        # Photographs printed in a report. A 2100 x 1000 px JPEG is a few hundred
+        # KB; 10 MiB leaves room for a large PNG without inviting rasters disguised
+        # as photographs. The signatures are the first bytes of a JPEG and of a
+        # PNG: an image whose content does not match is refused before it is
+        # stored, whatever its extension says.
+        # ponytail: no pixel-dimension cap; the report renderer decodes images in
+        # a subprocess with a memory limit, which bounds a decompression bomb.
+        UploadProfile(
+            kind="report_image",
+            extensions=frozenset({".jpg", ".jpeg", ".png"}),
+            max_size_bytes=10 * 1024 * 1024,
+            signatures=frozenset({b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n"}),
+        ),
+    )
 }
 
 

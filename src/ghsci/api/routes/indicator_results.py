@@ -17,7 +17,7 @@ import bisect
 import csv
 import io
 import math
-from datetime import UTC, datetime
+from operator import itemgetter
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -29,7 +29,7 @@ from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.distributions import class_totals, percentile_sample
 from ghsci.api.downloads import file_response, geojson_file
 from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
-from ghsci.api.maintenance_service import invalidate_from
+from ghsci.api.maintenance_service import clear_indicator_results
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.api.openapi import content, problem_responses
 from ghsci.api.pagination import (
@@ -93,9 +93,11 @@ def _reject_compute_intermediate(rs: Any) -> None:
 
 
 @router.delete(
-    "/{project_id}/indicator-results", status_code=status.HTTP_204_NO_CONTENT
+    "/{project_id}/indicator-results",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
 )
-async def delete_indicator_results(project_id: UUID, request: Request) -> Response:
+async def delete_indicator_results(project_id: UUID, request: Request) -> None:
     """Delete ALL computed indicator results for one project, keeping its
     ingested features/observations and config. Lets you recompute indicators
     without a full re-ingest (Settings → Maintenance).
@@ -107,20 +109,9 @@ async def delete_indicator_results(project_id: UUID, request: Request) -> Respon
 
     def _delete() -> None:
         assert_not_busy(request, project_id)
-        # The projection must not keep promising results the storage no longer
-        # holds — freshness flips to stale so the next workflow recomputes.
-        if plane is not None:
-            invalidate_from(
-                plane,
-                str(project_id),
-                "indicator_computation",
-                now=datetime.now(UTC),
-                reason="results_deleted",
-            )
-        backend.delete_indicator_results(ProjectId(project_id))
+        clear_indicator_results(backend, plane, [ProjectId(project_id)])
 
     await get_db_gate(request).run(_delete, label="indicator-results:delete")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def _reporting_scope_memoized(
@@ -383,9 +374,10 @@ async def get_indicator_result_values(
             values,
             _reporting_scope_memoized(request, project_id, project_backend, grain),
         )
-        ordered = sorted(((str(fid), v) for fid, v in values.items()), key=_by_id)
+        by_id = itemgetter(0)
+        ordered = sorted(((str(fid), v) for fid, v in values.items()), key=by_id)
         if after is not None:
-            ordered = ordered[bisect.bisect_right(ordered, after, key=_by_id) :]
+            ordered = ordered[bisect.bisect_right(ordered, after, key=by_id) :]
         page = dict(ordered[:limit])
         return IndicatorValuesResponse(
             result_set_id=result_set_id,
@@ -411,10 +403,6 @@ async def get_indicator_result_values(
     if isinstance(payload, IndicatorValuesResponse):
         link_next(request, response, payload.next_page_token)
     return response
-
-
-def _by_id(entry: tuple[str, float | None]) -> str:
-    return entry[0]
 
 
 def _values_cursor(token: str) -> str:

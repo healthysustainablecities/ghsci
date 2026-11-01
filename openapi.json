@@ -4170,39 +4170,6 @@
         }
       }
     },
-    "/api/v1/catalog/loaders": {
-      "get": {
-        "tags": [
-          "catalog"
-        ],
-        "summary": "List Loaders",
-        "operationId": "list_loaders",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          },
-          "default": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ]
-      }
-    },
     "/api/v1/catalog/enums": {
       "get": {
         "tags": [
@@ -4465,12 +4432,19 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "type": "object"
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
               }
             }
-          },
-          "required": false
+          }
         },
         "responses": {
           "200": {
@@ -14796,11 +14770,6 @@
             "type": "boolean",
             "title": "Truncated",
             "default": false
-          },
-          "next_cursor": {
-            "type": "null",
-            "title": "Next Cursor",
-            "deprecated": true
           }
         },
         "additionalProperties": false,

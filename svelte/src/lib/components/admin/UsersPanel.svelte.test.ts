@@ -107,8 +107,7 @@ beforeEach(() => {
 		],
 		summary: summary(),
 		projects_partial: false,
-		truncated: false,
-		next_cursor: null
+		truncated: false
 	};
 	mocks.patch.mockReset().mockResolvedValue({ data: {}, error: undefined });
 	mocks.del
@@ -346,11 +345,8 @@ test('a stopped deletion is surfaced, because only an administrator can resume i
 	await expect.element(screen.getByText(/stopped and needs attention/)).toBeInTheDocument();
 });
 
-test('a response that still pages is treated as incomplete', async () => {
-	// Old API, new bundle: assets outlive a deploy, so this really happens. One
-	// page of accounts silently filtered and exported as if it were all of them
-	// is worse than saying so.
-	mocks.page = { items: [row()], next_cursor: 'more' };
+test('a response without the summary is treated as incomplete', async () => {
+	mocks.page = { items: [row()], projects_partial: false, truncated: false };
 	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
 	await expect.element(screen.getByText('This list is incomplete')).toBeInTheDocument();
 });

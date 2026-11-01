@@ -10,11 +10,11 @@ Two things are deliberately separated:
   workflow pins into ``workflow_runs.workflow_definition_json`` at creation, so
   a resumed workflow plans the phases it was created with even if the registry
   has since changed.
-* **Implementation** — the planner, launcher, fingerprint and output validator.
-  These are Python callables and cannot be serialized into a workflow row, so
-  they are resolved by the composite key ``(phase_key, phase_version)``
-  (ADR D11). The rule that makes this safe: never change the behaviour of an
-  existing ``(key, version)``; any output-affecting change is a version bump.
+* **Implementation** — the output validator. It is a Python callable and
+  cannot be serialized into a workflow row, so it is resolved by the composite
+  key ``(phase_key, phase_version)`` (ADR D11). The rule that makes this safe:
+  never change the behaviour of an existing ``(key, version)``; any
+  output-affecting change is a version bump.
 
 The same version bump is the fingerprint's invalidation knob (ADR D10), which
 is why the raw Git SHA is *not* fingerprint material — including it would
@@ -29,24 +29,6 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ghsci._hashing import canonical_json
-
-
-class PhasePlanner(Protocol):
-    """Produce the task DAG for one phase run."""
-
-    def __call__(self, **kwargs: Any) -> Any: ...
-
-
-class PhaseLauncher(Protocol):
-    """Start execution of a planned phase."""
-
-    def __call__(self, **kwargs: Any) -> Any: ...
-
-
-class PhaseFingerprint(Protocol):
-    """Compute a phase's input fingerprint from the pinned config."""
-
-    def __call__(self, **kwargs: Any) -> str: ...
 
 
 class PhaseOutputValidator(Protocol):
@@ -83,9 +65,6 @@ class PhaseDefinition:
     display_name: str
     display_order: int
     depends_on: tuple[str, ...] = ()
-    planner: PhasePlanner | None = None
-    launcher: PhaseLauncher | None = None
-    fingerprint: PhaseFingerprint | None = None
     output_validator: PhaseOutputValidator | None = None
     available: bool = True
     unavailable_reason: str | None = None
@@ -93,7 +72,7 @@ class PhaseDefinition:
     # rather than publishing a new versioned output. Such a run that stops part-way
     # leaves state the previously published output no longer describes. Not part of
     # the pinned definition entry: it is a property of the implementation, read from
-    # the registry at execution time like the callables.
+    # the registry at execution time like the output validator.
     rewrites_canonical_state: bool = False
 
     @property
@@ -175,19 +154,9 @@ class PhaseRegistry:
                         f"dependency {dependency!r}, so the graph is not a DAG"
                     )
             if phase.available:
-                missing = [
-                    name
-                    for name in (
-                        "planner",
-                        "launcher",
-                        "fingerprint",
-                        "output_validator",
-                    )
-                    if getattr(phase, name) is None
-                ]
-                if missing:
+                if phase.output_validator is None:
                     raise RegistryError(
-                        f"available phase {phase.key!r} is missing {sorted(missing)}"
+                        f"available phase {phase.key!r} is missing ['output_validator']"
                     )
             elif not phase.unavailable_reason:
                 raise RegistryError(

@@ -38,7 +38,6 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.storage.interfaces.cache_catalog import CacheCatalogRepository
 from ghsci.storage.sqlite.backend import default_control_db_path
-from ghsci.storage.sqlite.migrations import CONTROL_MIGRATIONS
 from ghsci.uploads import user_uploads_root
 from ghsci.workflow.registry import build_default_registry
 
@@ -643,7 +642,39 @@ def invalidate_from(
         )
 
 
-# ---- Per-project disk reclaim (retention + tiles + compaction) --------------
+def clear_indicator_results(
+    backend: GlobalBackend, plane: Any | None, ids: list[ProjectId] | None
+) -> None:
+    """Delete the indicator results of the projects ``ids`` (every project for
+    ``None``), keeping their features and config.
+
+    The projection must not keep promising results the storage no longer holds:
+    the indicator phase and every phase built on it go stale first, so the next
+    workflow recomputes them. Caller owns admission (the not-busy check).
+    """
+    if plane is not None:
+        now = datetime.now(UTC)
+        targets = (
+            ids
+            if ids is not None
+            else [project.id for project in backend.project_config.list_projects()]
+        )
+        for pid in targets:
+            invalidate_from(
+                plane,
+                str(pid),
+                "indicator_computation",
+                now=now,
+                reason="results_deleted",
+            )
+    if ids is None:
+        backend.delete_all_indicator_results()
+    else:
+        for pid in ids:
+            backend.delete_indicator_results(pid)
+
+
+# ---- Per-project disk reclaim (retention + tiles) ---------------------------
 
 
 class ProjectReclaimReport(BaseModel):
@@ -669,9 +700,8 @@ def reclaim_project_space(
     project_id: UUID,
     *,
     dry_run: bool = True,
-    compact: bool = True,
 ) -> ProjectReclaimReport:
-    """Retention prune + stale tile generations + optional file compaction.
+    """Retention prune + stale tile generations.
 
     The measured shape this addresses: 53–67 % of result rows in superseded
     sets, most of the rest pre-#341 sample-grain intermediates, and every tile
@@ -685,9 +715,9 @@ def reclaim_project_space(
 
     Tile pruning needs the current serving generation; when the project has no
     resolvable one (never applied, or no control plane) tiles are left alone —
-    refusing to guess beats deleting the wrong directory. Compaction is
-    engine-aware via ``GlobalBackend.compact_project_storage`` ((0, 0) where
-    the engine reclaims space itself) and is skipped on a dry run.
+    refusing to guess beats deleting the wrong directory. Compaction is the
+    caller's (``GlobalBackend.compact_project_storage``, outside the DB gate), so
+    the report's ``db_bytes_*`` are 0 here.
     """
     from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
     from ghsci.spatial.pmtiles import prune_tile_generations
@@ -719,10 +749,6 @@ def reclaim_project_space(
                 dry_run=dry_run,
             )
 
-    before = after = 0
-    if not dry_run and compact:
-        before, after = backend.compact_project_storage(pid)
-
     return ProjectReclaimReport(
         dry_run=dry_run,
         superseded_sets_deleted=retention.superseded_sets_deleted,
@@ -732,8 +758,8 @@ def reclaim_project_space(
         orphan_generations_deleted=retention.orphan_generations_deleted,
         tile_generations_pruned=tile_dirs,
         tile_bytes_pruned=tile_bytes,
-        db_bytes_before=before,
-        db_bytes_after=after,
+        db_bytes_before=0,
+        db_bytes_after=0,
     )
 
 
@@ -760,40 +786,21 @@ def _clear_dir_contents(root: Path) -> None:
 def clear_downloads(
     deployment: DeploymentConfig | None,
     *,
-    catalog: CacheCatalogRepository | None = None,
+    catalog: CacheCatalogRepository | None,
 ) -> None:
     """Empty the cross-project Tier-1 download cache (``cache.dir`` — OSM extracts,
     population rasters, GTFS, geocoding, and the managed osmnx cache). Fail-open: the
-    next apply re-downloads. No-op without a deployment."""
+    next apply re-downloads. No-op without a deployment; ``catalog`` is ``None``
+    only on an app built without a control plane."""
     if deployment is None:
         return
     cache_root = Path(deployment.cache.dir)
     _clear_dir_contents(cache_root)
-    if catalog is not None:
-        catalog.forget_payloads_under(str(cache_root.resolve()))
-        return
-
-    # Keep the SQLite control plane consistent with the filesystem mutation.
+    # Keep the control plane's catalog consistent with the filesystem mutation.
     # Without this, ordinary reruns would retain stale source selections after
     # the operator explicitly asked to clear downloaded inputs.
-    from ghsci.storage.sqlite.connection import open_connection
-    from ghsci.storage.sqlite.migrations import MigrationRunner
-    from ghsci.storage.sqlite.repositories.cache_catalog import (
-        SqliteCacheCatalogRepository,
-    )
-    from ghsci.storage.sqlite.transaction import forget_connection
-
-    connection = open_connection(default_control_db_path(deployment))
-    try:
-        MigrationRunner(connection).apply_directory(CONTROL_MIGRATIONS)
-        SqliteCacheCatalogRepository(connection).forget_payloads_under(
-            str(cache_root.resolve())
-        )
-    finally:
-        try:
-            connection.close()
-        finally:
-            forget_connection(connection)
+    if catalog is not None:
+        catalog.forget_payloads_under(str(cache_root.resolve()))
 
 
 def clear_scratch(deployment: DeploymentConfig | None) -> None:

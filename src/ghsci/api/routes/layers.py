@@ -21,14 +21,13 @@ from uuid import UUID
 import anyio
 from fastapi import APIRouter, Query, Request, Response, status
 from fastapi import Path as PathParameter
-from pydantic import ValidationError
 from starlette.responses import FileResponse
 
 from ghsci.api.analysis_state import AnalysisStateService, AnalysisStatus
 from ghsci.api.attribution import published_credits
 from ghsci.api.bbox import BBoxDep
 from ghsci.api.dependencies import get_control_plane, get_db_gate
-from ghsci.api.downloads import geojson_file
+from ghsci.api.downloads import geojson_file, immutable_file
 from ghsci.api.errors import (
     GridPyramidUnavailableError,
     IndicatorTileRequestError,
@@ -39,7 +38,6 @@ from ghsci.api.etag import (
     PRIVATE_IMMUTABLE,
     PRIVATE_REVALIDATE,
     etagged_json,
-    not_modified,
 )
 from ghsci.api.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM, LayerStyle
 from ghsci.api.layers_service import (
@@ -48,7 +46,7 @@ from ghsci.api.layers_service import (
     LayersManifestResponse,
     build_layers_manifest,
     feature_collection,
-    tile_coverage_matches,
+    manifest_cache_miss,
 )
 from ghsci.api.map_generation import (
     MapGeneration,
@@ -86,22 +84,6 @@ def _last_run_payload(row: Any) -> LastRun:
     return LastRun(run_id=str(row.id), status=row.status, error=row.error)
 
 
-def _cache_shape_ok(cached: dict[str, Any]) -> bool:
-    """Secondary self-healing guard: a cached blob is only served if it still
-    validates against the CURRENT ``LayersManifestResponse`` schema. The PRIMARY
-    invalidation is the schema fingerprint in the cache version
-    (`manifest_cache_version`), which proactively rebuilds on any structural change —
-    including ADDED optional fields, which this validate-on-read can't catch (a
-    missing optional defaults to None and passes). This stays as a cheap backstop for
-    a genuinely malformed stored blob (the run-state fields are overwritten per
-    response, so validating the stored blob as-is is sufficient)."""
-    try:
-        LayersManifestResponse.model_validate(cached)
-        return True
-    except ValidationError:
-        return False
-
-
 def _published_tile_archives(
     request: Request, project_id: ProjectId, generation: MapGeneration
 ) -> dict[str, str | None]:
@@ -115,34 +97,6 @@ def _published_tile_archives(
         resolve_paths(request, project_id).artifact_root
         / "tiles"
         / generation.data_generation
-    )
-
-
-def _cached_tile_coverage_ok(
-    request: Request,
-    project_id: ProjectId,
-    generation: MapGeneration,
-    cached: dict[str, Any],
-) -> bool:
-    """Reject a cached manifest that disagrees with the archives on disk.
-
-    Tile archives are published one layer at a time by a build that OUTLIVES
-    the data it was started for, so a manifest materialized mid-build freezes a
-    partial view: a layer whose archive had not landed yet carries no
-    ``pmtiles_url``, and because the cache is keyed only by build version, that
-    row is then served for the life of the generation. The client silently
-    falls back to the dynamic MVT route — regenerating whole-city tiles from
-    DuckDB on every pan and zoom (observed on Rome: the street network alone).
-
-    The disk is the authority the cache lacks, and reading it is a directory
-    listing, so compare against it and rebuild when they differ. This also
-    catches the reverse — an archive deleted under a manifest that still
-    advertises it, which would otherwise 404 every tile — and a BAKED archive
-    republished under the same generation: an indicator-only recompute keeps the
-    build version, so only its new revision tells the cache it is stale.
-    """
-    return tile_coverage_matches(
-        cached, _published_tile_archives(request, project_id, generation)
     )
 
 
@@ -173,33 +127,13 @@ def _requested_generation(
     return requested
 
 
-def _manifest_cache_miss(
-    request: Request,
-    project_id: ProjectId,
-    generation: MapGeneration,
-    cached: dict[str, Any] | None,
-) -> str | None:
-    """Why the materialized manifest ``cached`` cannot serve ``generation``, or
-    ``None`` when it can. Each check runs once: the shape check validates the
-    whole blob and the coverage check lists the tile directory."""
-    if cached is None:
-        return "no_row"
-    if cached.get("version") != generation.version:
-        return "version_mismatch"
-    if not _cache_shape_ok(cached):
-        return "shape_invalid"
-    if not _cached_tile_coverage_ok(request, project_id, generation, cached):
-        return "tile_coverage_changed"
-    return None
-
-
 def _analysis_data_state(
     backend: GlobalBackend, plane: Any, registry: Any, project_id: ProjectId
 ) -> tuple[AnalysisStatus, MapGeneration | None, LastRun | None]:
     """The manifest ``data_state`` IS the ``map_layers`` component of Analysis
     State — one freshness vocabulary across the app, no synonym translation."""
     built_generation = resolve_current_map_generation(backend, plane, project_id)
-    analysis_state = AnalysisStateService.over(backend, plane, registry).get_state(
+    analysis_state = AnalysisStateService(backend, plane, registry).get_state(
         project_id
     )
     # ``last_run`` is the latest workflow's data-preparation phase — status and
@@ -266,7 +200,9 @@ async def get_layers_manifest(
             # generations — that one is withheld while it is being replaced.)
             if scenario_id is None and built is not None:
                 cached = backend.project_layers_manifest.get(pid)
-                miss = _manifest_cache_miss(request, pid, built, cached)
+                miss = manifest_cache_miss(
+                    cached, built, _published_tile_archives(request, pid, built)
+                )
                 if cached is not None and miss is None:
                     return respond(
                         {
@@ -316,11 +252,13 @@ async def get_layers_manifest(
         # Guard on ``generation`` rather than ``version``: the two are the same
         # condition (``version`` is None exactly when ``generation`` is, and
         # ``MapGeneration.version`` is a non-optional str), but only this form
-        # narrows ``generation`` for ``_cached_tile_coverage_ok`` below, which takes
-        # a non-optional one.
+        # narrows ``generation`` for ``manifest_cache_miss`` below, which takes a
+        # non-optional one.
         if scenario_id is None and generation is not None:
             cached = backend.project_layers_manifest.get(pid)
-            miss = _manifest_cache_miss(request, pid, generation, cached)
+            miss = manifest_cache_miss(
+                cached, generation, _published_tile_archives(request, pid, generation)
+            )
             if cached is not None and miss is None:
                 payload = {
                     **cached,
@@ -572,12 +510,8 @@ async def get_layer_pmtiles(
     holding the old manifest.
     """
     _layer_or_404(type_slug, project_id)
-    requested = MapGeneration.parse(version)
-    if requested is None:
-        raise NotFoundError(
-            "unknown tile generation",
-            context={"project_id": str(project_id)},
-        )
+    requested = _requested_generation(version, project_id, what="tile")
+    assert requested is not None  # ``v`` is required
     # The revision becomes part of a file name: only a well-formed one may reach it.
     if revision is not None and not REVISION_RE.fullmatch(revision):
         raise NotFoundError(
@@ -595,19 +529,7 @@ async def get_layer_pmtiles(
             f"tile archive unavailable for layer {type_slug!r}",
             context={"type_slug": type_slug, "project_id": str(project_id)},
         )
-    response = FileResponse(
-        archive,
-        # Stat now, so the ETag exists before If-None-Match is read.
-        stat_result=archive.stat(),
-        media_type="application/vnd.pmtiles",
-        headers={
-            "Cache-Control": PRIVATE_IMMUTABLE,
-            # PMTiles is internally compressed and must remain byte-addressable;
-            # prevent outer gzip from changing Range offsets.
-            "Content-Encoding": "identity",
-        },
-    )
-    return not_modified(request, response.headers) or response
+    return immutable_file(request, archive, "application/vnd.pmtiles")
 
 
 async def _require_current_generation(

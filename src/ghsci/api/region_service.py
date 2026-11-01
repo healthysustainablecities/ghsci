@@ -12,6 +12,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Literal
 
+# Loads pyogrio + geopandas at startup, off request threads.
+import pyogrio  # noqa: F401
 import shapely.geometry
 import shapely.wkb
 from pydantic import BaseModel, ConfigDict, Field
@@ -65,20 +67,6 @@ from ghsci.uploads import (
 )
 
 _GEOD = Geod(ellps="WGS84")
-
-try:  # pragma: no cover - depends on geopandas engine extras present at runtime
-    from pyogrio.errors import (
-        DataSourceError as _PyogrioDataSourceError,
-    )
-except Exception:  # pragma: no cover
-    _PyogrioDataSourceError = None
-
-try:  # pragma: no cover - fiona is optional in this environment
-    from fiona.errors import (
-        DriverError as _FionaDriverError,
-    )
-except Exception:  # pragma: no cover
-    _FionaDriverError = None
 
 
 class RegionPreviewRequest(BaseModel):
@@ -293,15 +281,6 @@ def _geometry_geojson(
     return mapped
 
 
-def _geospatial_read_errors() -> tuple[type[BaseException], ...]:
-    errors: list[type[BaseException]] = []
-    if _PyogrioDataSourceError is not None:
-        errors.append(_PyogrioDataSourceError)
-    if _FionaDriverError is not None:
-        errors.append(_FionaDriverError)
-    return tuple(errors)
-
-
 def _summary_from_roi(
     roi: ROI,
     *,
@@ -330,12 +309,7 @@ def _summary_from_roi(
     return RegionSummary(
         kind=kind,
         crs=roi.crs,
-        bbox=(
-            float(extent_geom.bounds[0]),
-            float(extent_geom.bounds[1]),
-            float(extent_geom.bounds[2]),
-            float(extent_geom.bounds[3]),
-        ),
+        bbox=extent_geom.bounds,
         centroid=(float(centroid.x), float(centroid.y)),
         area_sqkm=geodesic_area_km2(extent_geom),
         boundary_area_sqkm=(
@@ -551,14 +525,7 @@ def preview_region(
         )
         cache.set(cache_key, summary.model_dump(mode="json"))
         return summary
-    except (  # type: ignore[misc]  # mypy can't verify the *splat derives from BaseException
-        GeocodingError,
-        ROIError,
-        RuntimeError,
-        ValueError,
-        OSError,
-        *_geospatial_read_errors(),
-    ) as exc:
+    except (GeocodingError, ROIError, RuntimeError, ValueError, OSError) as exc:
         raise RegionResolutionError(str(exc)) from exc
     finally:
         if staged_dir is not None:

@@ -1596,23 +1596,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/catalog/loaders": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Loaders */
-        get: operations["list_loaders"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/catalog/enums": {
         parameters: {
             query?: never;
@@ -5502,11 +5485,6 @@ export interface components {
              * @default false
              */
             truncated: boolean;
-            /**
-             * Next Cursor
-             * @deprecated
-             */
-            next_cursor?: null;
         };
         /** UserPatch */
         UserPatch: {
@@ -8130,29 +8108,6 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
-    list_loaders: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            503: components["responses"]["ServiceUnavailable"];
-            default: components["responses"]["Problem"];
-        };
-    };
     get_enums: {
         parameters: {
             query?: {
@@ -8297,7 +8252,7 @@ export interface operations {
             content: {
                 "application/json": {
                     [key: string]: unknown;
-                };
+                } | null;
             };
         };
         responses: {

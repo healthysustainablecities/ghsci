@@ -16,9 +16,9 @@ The debt was of one kind: **the same small decision written in several places**.
 Examples are a `Retry-After` header, a cache policy, "get the auth runtime or
 503", "load the project and check its owner", and the walk from a phase's current
 output to the snapshot that produced it. Each copy is a chance for one route to
-drift. The largest single smell was the composition root: `build_app` alone was
-~830 lines of nested closures, with a lifespan that hand-wrote the same fail-open
-block six times.
+drift. The largest single smell was the composition root:
+`create_app_from_deployment` alone was ~830 lines of nested closures, with a
+lifespan that hand-wrote the same fail-open block six times.
 
 This change consolidates each repeated decision into one owner, and splits the
 composition root by responsibility. The net line count is roughly flat
@@ -31,7 +31,7 @@ What shrank is the number of places a rule lives.
 
 | Module | Responsibility |
 |---|---|
-| `app.py` | `create_app` (middleware order, handlers, router mounts) and a short `build_app` that composes the parts below |
+| `app.py` | `create_app` (middleware order, handlers, router mounts) and a short `create_app_from_deployment` that composes the parts below |
 | `startup_checks.py` | `validate_deployment()`: every production startup invariant (uploads sandbox, SPA presence, auth secret and TOTP key ring) as one testable function |
 | `lifespan.py` | `build_lifespan()`: startup convergence, background upkeep and teardown. The six hand-written `try / to_thread / log` blocks are now `_fail_open()`, the two hand-rolled 900-second timers are `_Every`, and the stop-wait loop is `_stopped()` |
 | `workflow_wiring.py` | `install_workflow()`: control plane, phase registry, publisher, incident recording, engine, reconcilers, deletion services, preflight |
@@ -186,7 +186,7 @@ pass left.
   callers.
 - **Small one-owner helpers**
   - `ghsci._time.as_utc` replaces 3 naive-to-UTC copies.
-  - `problem_types.problem_type` replaces the problem URI hard-coded in both
+  - `errors.problem_type` replaces the problem URI hard-coded in both
     guards, `errors` and `openapi`.
   - `dependencies.get_geocoder` was a private function imported across routes.
   - `admin._shared.send_invite` replaces three "build the link, then deliver"
@@ -243,10 +243,10 @@ Run after each pass.
   scaling`, `not network`) were run against the base commit and against this
   change. The same tests pass and fail on both. The failures on both sides come
   from the sandbox, which cannot download DuckDB's `spatial` extension.
-- **Production composition root.** `build_app` was booted with its lifespan,
-  served a request, answered a conditional GET with 304, and shut down. The
-  behaviour matched the base commit exactly. For this check only, spatial loading
-  was stubbed out.
+- **Production composition root.** `create_app_from_deployment` was booted with
+  its lifespan, served a request, answered a conditional GET with 304, and shut
+  down. The behaviour matched the base commit exactly. For this check only,
+  spatial loading was stubbed out.
 - **New helpers** were checked directly:
   - `Retry-After` values, class and instance;
   - invite-error mapping, including `InviteNotLiveProblem` keeping its state;

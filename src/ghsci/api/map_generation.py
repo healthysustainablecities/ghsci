@@ -39,7 +39,8 @@ from ghsci.api.layers_service import manifest_schema_version
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
-from ghsci.workflow.publication import current_publication
+from ghsci.storage.interfaces.project_config import ConfigSnapshot
+from ghsci.workflow.publication import CurrentPublication, current_publication
 
 _VERSION_RE = re.compile(
     r"(?P<config_hash>[0-9a-f]{64}):"
@@ -80,15 +81,12 @@ class MapGeneration:
         )
 
 
-def resolve_current_map_generation(
-    backend: GlobalBackend, plane: Any, project_id: ProjectId
-) -> MapGeneration | None:
-    """The generation the project's live map is built from, or ``None`` when it
-    has never been built. Read from the workflow publication chain: current
-    data-preparation output -> its phase -> its workflow's pinned snapshot.
-    The phase run id IS the artifact directory key (``tiles/<phase_run_id>/``)
-    on the workflow path. Never opens (or waits on) the per-project database.
-    """
+def _published_snapshot(
+    backend: GlobalBackend, plane: Any, project_id: Any
+) -> tuple[CurrentPublication, ConfigSnapshot] | None:
+    """The current data-preparation publication and the snapshot its workflow
+    pinned, or ``None`` before one is published (or when that snapshot is gone).
+    Reads the control plane and the global tier only."""
     if plane is None:
         return None
     published = current_publication(
@@ -102,6 +100,22 @@ def resolve_current_map_generation(
         )
     except NotFoundError:
         return None
+    return published, snapshot
+
+
+def resolve_current_map_generation(
+    backend: GlobalBackend, plane: Any, project_id: ProjectId
+) -> MapGeneration | None:
+    """The generation the project's live map is built from, or ``None`` when it
+    has never been built. Read from the workflow publication chain: current
+    data-preparation output -> its phase -> its workflow's pinned snapshot.
+    The phase run id IS the artifact directory key (``tiles/<phase_run_id>/``)
+    on the workflow path. Never opens (or waits on) the per-project database.
+    """
+    found = _published_snapshot(backend, plane, project_id)
+    if found is None:
+        return None
+    published, snapshot = found
     return MapGeneration(
         config_hash=str(snapshot.config_hash),
         apply_run_id=UUID(published.output.phase_run_id),

@@ -643,9 +643,6 @@ module = [
     "pyogrio.*",
     "pyrosm.*",
     "scipy.*",
-    # fiona is an optional geopandas engine extra — absent in CI (import-not-found)
-    # but present locally (import-untyped). Treat as Any either way.
-    "fiona.*",
     # pyarrow SHIPPED py.typed through 24.x and DROPPED it in 25.0.0, so mypy went from
     # analyzing it to erroring `import-untyped` on every import line. Nothing in our code
     # changed. Treat it as Any like the rest — and see the >=25 floor above, which stops a

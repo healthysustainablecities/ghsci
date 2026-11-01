@@ -2,17 +2,22 @@
 
 Every route that hands the user a file it built in memory (a CSV, a GeoJSON
 collection, a card, a snapshot) answers through :func:`file_response`, so the
-``Content-Disposition`` header is built in one place. Files served from disk go
-through Starlette's ``FileResponse``, which builds the header itself.
+``Content-Disposition`` header is built in one place. Immutable files served
+from disk go through :func:`immutable_file` (Starlette's ``FileResponse``, which
+builds the header itself).
 """
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
-from fastapi import Response
+from fastapi import Request, Response
+from starlette.responses import FileResponse
+
+from ghsci.api.etag import PRIVATE_IMMUTABLE, not_modified
 
 
 def file_response(
@@ -49,4 +54,27 @@ def geojson_file(collection: dict[str, Any], filename: str) -> Response:
     )
 
 
-__all__ = ["file_response", "geojson_file"]
+def immutable_file(
+    request: Request, path: Path, media_type: str, **kwargs: Any
+) -> Response:
+    """The file at ``path``, cached for a year, with Range support — or the 304
+    its ETag earns. ``kwargs`` (``filename``, ``content_disposition_type``) go to
+    ``FileResponse``."""
+    response = FileResponse(
+        path,
+        # Stat now, so the ETag exists before If-None-Match is read.
+        stat_result=path.stat(),
+        media_type=media_type,
+        headers={
+            "Cache-Control": PRIVATE_IMMUTABLE,
+            # Already compressed (a PDF, a PMTiles archive): an outer gzip would
+            # only cost time, drop the Content-Length a download's progress
+            # needs, and move the offsets a Range request names.
+            "Content-Encoding": "identity",
+        },
+        **kwargs,
+    )
+    return not_modified(request, response.headers) or response
+
+
+__all__ = ["file_response", "geojson_file", "immutable_file"]

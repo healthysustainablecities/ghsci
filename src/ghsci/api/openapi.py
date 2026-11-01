@@ -45,8 +45,8 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
+from ghsci.api.errors import problem_type
 from ghsci.api.origin_guard import MUTATING_METHODS, OriginGuardMiddleware
-from ghsci.api.problem_types import problem_type
 
 PROBLEM_MEDIA_TYPE: Final = "application/problem+json"
 

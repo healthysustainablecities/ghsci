@@ -125,7 +125,7 @@ external database server**. Two changes:
                                   (queue in Postgres)  (per-tier queues + fairness; MVCC for row concurrency;
                                                         one-run-per-project = partial unique index — §5.1)
 
-  Edition select (composition root build_app(deployment), from DeploymentConfig.edition):
+  Edition select (composition root create_app_from_deployment(deployment), from DeploymentConfig.edition):
     community  → embedded DuckDB, filesystem FileStore, local RunLauncher, no auth
     cloud      → PostGIS+RLS, S3 FileStore, Procrastinate, fastapi-users, quota
 ```
@@ -451,7 +451,7 @@ cloud/ (package: SaaS edition = core + overlay; imports core, never the reverse)
   quota_pg/      ← QuotaEnforcer + UsageReporter adapters + plan_catalog
   billing/       ← Stripe hooks (later)
   routes/        ← tenant, admin, token, billing routes
-  compose_app.py ← composition root: build_app(deployment) + register cloud adapters into core seams
+  compose_app.py ← composition root: create_app_from_deployment(deployment) + register cloud adapters into core seams
 ```
 
 **Why it satisfies the requirement.** Indicators/loaders/(reports when built)/config/orchestration/storage
@@ -462,7 +462,7 @@ structural, not procedural.
 **The seams (core-defined, overlay-implemented):** `StorageBackend` (DuckDB community | PostGIS cloud),
 `FileStore` (fs | S3), `RunLauncher` (local subprocess | Procrastinate), `OrchestrationEventBus` (memory |
 Redis Streams), `QuotaEnforcer` + `UsageReporter` (NoOp | Postgres), and a new **`SessionContext`** hook (no-op
-| RLS `set_config` + current-user resolution). The **composition root** `build_app(deployment: DeploymentConfig)`
+| RLS `set_config` + current-user resolution). The **composition root** `create_app_from_deployment(deployment: DeploymentConfig)`
 wires the edition: community = core with default adapters; cloud = `compose_app` registering the overlay
 adapters. **Profile = wiring, not `if`s in handlers.**
 
@@ -571,7 +571,7 @@ the `cloud/` tree (same open-core discipline as GitLab/Sentry).
   `RunLauncher` port from today's free functions + an `EventBus` port from `OrchestrationEventBus`; add a
   current-user / `SessionContext` dependency seam; add the `edition` flag + `auth`/`quota`/`object_storage`/
   `queue`/`redis`/`tenancy` groups to `DeploymentConfig` (widen `storage.backend` + add `dsn`/`pool`); add
-  `build_app(deployment)` + the guarded overlay-load hook in `create_app`. Add the `ghsci_cloud/` overlay
+  `create_app_from_deployment(deployment)` + the guarded overlay-load hook in `create_app`. Add the `ghsci_cloud/` overlay
   package (imports `ghsci`) + ADR + v2 doc set (`21_CLOUD_MULTITENANCY.md`). **Community stays byte-for-byte**
   (default path unchanged), **proven by the existing suite passing unchanged**, and the **edition-matrix CI**
   (community + cloud legs) starts here. *This is ~6–9 composition/seam files — behavior-preserving, but not a
@@ -783,8 +783,8 @@ fd-3) has no republish channel. **P0:** split the port — pub/sub/tail separate
 adapter from `DeploymentConfig` (retiring the fd-3 bridge in the queue path).
 
 **F. P0 composition mechanics — name the concrete shapes (corrects §5.9).**
-- `build_app(deployment)` == the existing `create_app_from_deployment` **extended**, calling the existing
-  `create_app(backend)` (current tests stay unchanged); the overlay-load hook lives in `build_app`.
+- The composition root is the existing `create_app_from_deployment(deployment)` **extended**, calling the
+  existing `create_app(backend)` (current tests stay unchanged); the overlay-load hook lives in it.
 - The RLS-GUC transaction seam is **not** `atomic()` (DuckDB-adapter-internal, TID251-banned outside
   `storage/duckdb/`) — it is the Postgres adapter's **`unit_of_work()`**. **READ paths run no transaction
   today**, so RLS-scoped reads must be **retrofitted to run inside an explicit transaction** for `set_config`

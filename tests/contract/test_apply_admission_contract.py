@@ -36,9 +36,6 @@ REPORT = "report_generation"
 
 def _impl() -> dict[str, Any]:
     return {
-        "planner": lambda **kwargs: None,
-        "launcher": lambda **kwargs: None,
-        "fingerprint": lambda **kwargs: "fp",
         "output_validator": lambda **kwargs: None,
     }
 
@@ -431,11 +428,12 @@ def test_capacity_block_reason_asks_about_the_next_phase(
 def test_production_admission_never_holds_the_report_phase(tmp_path: Path) -> None:
     """The report renders in the API process and spends no worker slot, so a
     box full of other projects' workers must not queue it. Built through
-    ``build_app`` so the check covers the wiring, not a stand-in."""
-    from ghsci.api import build_app
+    ``create_app_from_deployment`` so the check covers the wiring, not a
+    stand-in."""
+    from ghsci.api import create_app_from_deployment
     from ghsci.settings.deployment import DeploymentConfig
 
-    app = build_app(
+    app = create_app_from_deployment(
         DeploymentConfig.model_validate(
             {
                 "executor": {"max_concurrent_applies": 1},
@@ -457,13 +455,13 @@ def test_production_admission_never_holds_the_report_phase(tmp_path: Path) -> No
 def test_a_deploy_draining_holds_every_next_phase_and_says_so(tmp_path: Path) -> None:
     """While the deploy's marker is up the engine starts nothing, the report
     included (it runs here, so the restart would cut it short). The phase stays
-    pending; the next process starts it. Built through ``build_app`` so the
-    check covers the wiring."""
-    from ghsci.api import build_app
+    pending; the next process starts it. Built through
+    ``create_app_from_deployment`` so the check covers the wiring."""
+    from ghsci.api import create_app_from_deployment
     from ghsci.settings.deployment import DeploymentConfig
 
     marker = tmp_path / ".apply-blocked"
-    app = build_app(
+    app = create_app_from_deployment(
         DeploymentConfig.model_validate(
             {
                 "executor": {"admission_marker_path": str(marker)},

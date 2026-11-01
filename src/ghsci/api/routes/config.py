@@ -10,13 +10,13 @@
 
 from __future__ import annotations
 
-import json
 from functools import lru_cache
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, Body, Request, status
 from fastapi.responses import Response
 
-from ghsci.api.body import JsonParseError, parse_project_config
+from ghsci.api.body import parse_project_config
 from ghsci.api.dependencies import get_gtfs_link_keys
 from ghsci.api.etag import PUBLIC_SHORT, etagged_json
 from ghsci.api.openapi import content
@@ -92,21 +92,12 @@ async def validate_config(request: Request) -> Response:
     status_code=status.HTTP_200_OK,
     response_class=Response,
     responses={200: content("application/yaml")},
-    # Deliberately an arbitrary partial dict (the draft is permissive by
-    # design); documented as a free-form object so the generated client has
-    # a body type without inventing a schema the endpoint would not enforce.
-    openapi_extra={
-        "requestBody": {
-            "required": False,
-            "content": {
-                "application/json": {
-                    "schema": {"type": "object", "additionalProperties": True}
-                }
-            },
-        }
-    },
 )
-async def annotate_config(request: Request) -> Response:
+async def annotate_config(
+    request: Request,
+    # Deliberately an arbitrary partial dict: the draft is permissive by design.
+    data: Annotated[dict[str, Any] | None, Body()] = None,
+) -> Response:
     """Render a (possibly partial) config to readable, commented YAML — the
     "edit / download config as YAML" surface. Stateless and permissive (no
     completeness validation; the draft is partial). Comments come from the single
@@ -117,13 +108,7 @@ async def annotate_config(request: Request) -> Response:
     key is the project's, kept by the save. Without a ring, a link saved with its
     key before is the one copy of it, so the YAML edited here keeps it."""
 
-    body = await request.body()
-    try:
-        data = json.loads(body) if body else {}
-    except (ValueError, RecursionError) as exc:
-        raise JsonParseError(str(exc)) from exc
-    if not isinstance(data, dict):
-        raise JsonParseError("config body must be a JSON object")
+    data = data or {}
     if get_gtfs_link_keys(request).kept:
         data = without_link_keys(data)[0]
     return Response(

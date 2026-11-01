@@ -57,19 +57,6 @@ class SweepStatus:
     accounts_done: int = 0
     accounts_total: int = 0
     error: str | None = None
-    #: Captured from the request that asked for the sweep, so the audit line the
-    #: background task emits can be tied to the administrator who clicked.
-    actor_id: str | None = None
-
-    def snapshot(self) -> dict[str, Any]:
-        return {
-            "running": self.running,
-            "started_at": self.started_at,
-            "finished_at": self.finished_at,
-            "accounts_done": self.accounts_done,
-            "accounts_total": self.accounts_total,
-            "error": self.error,
-        }
 
 
 @dataclass

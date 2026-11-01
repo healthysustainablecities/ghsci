@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
 
 from fastapi import Query, Request
@@ -25,8 +25,7 @@ from ghsci.api.pagination import InvalidCursorError
 from ghsci.api.pagination import decode_cursor as _decode_versioned_cursor
 from ghsci.api.pagination import encode_cursor as _encode_versioned_cursor
 from ghsci.auth.audit import audit
-from ghsci.auth.linking import domain_allowed
-from ghsci.auth.mail import DeliveryReport, Invitation, InvitationDelivery
+from ghsci.auth.mail import DeliveryReport, Invitation, InvitationDelivery, invite_url
 from ghsci.auth.sessions import utcnow
 from ghsci.storage.ids import AuthInviteId
 from ghsci.storage.interfaces.identity import (
@@ -145,22 +144,6 @@ class InviteNotLiveProblem(ProblemError):
         return {"state": self.state}
 
 
-# --- guards ----------------------------------------------------------
-
-
-def _invite_url(runtime: AuthRuntime, raw_token: str) -> str:
-    base = runtime.settings.public_base_url
-    prefix = str(base).rstrip("/") if base is not None else ""
-    return f"{prefix}/invite#token={raw_token}"
-
-
-def domain_is_allowed(runtime: AuthRuntime, email_normalized: str) -> bool:
-    """The §4.7 rule, applied to an invite. Shared with OAuth sign-in so the
-    two doors into this deployment cannot disagree about who may come in."""
-
-    return domain_allowed(email_normalized, runtime.settings.allowed_email_domains)
-
-
 # --- invites -------------------------------------------------------
 
 
@@ -197,22 +180,6 @@ def translate_user_errors() -> Iterator[None]:
         raise LastAdminProblem() from exc
     except UserDeletingError as exc:
         raise AccountDeletionInProgressProblem() from exc
-
-
-def fresh_invite_expiry(runtime: AuthRuntime, now: datetime) -> datetime:
-    """When a newly minted invite stops working: the configured TTL from now."""
-    return now + timedelta(seconds=runtime.settings.invite_ttl_s)
-
-
-def keyset_page[Row](rows: list[Row], limit: int) -> tuple[list[Row], str | None]:
-    """One admin page from ``limit + 1`` rows read in keyset order: the page, and
-    the cursor after its last row when the extra row says there is more. Rows
-    carry ``created_at`` and ``id`` (:func:`encode_cursor`)."""
-    page = rows[:limit]
-    if len(rows) <= limit or not page:
-        return page, None
-    last: Any = page[-1]
-    return page, encode_cursor(last.created_at, str(last.id))
 
 
 # --- cursors ---------------------------------------------------------
@@ -293,50 +260,22 @@ def send_invite(
     actor_id: str,
     resend: bool = False,
 ) -> tuple[str, DeliveryReport]:
-    """The invite link for ``raw_token``, and the report of delivering it.
+    """The invite link for ``raw_token``, and the report of delivering it: the
+    ONE place an invite is handed to delivery.
 
     Called AFTER the invite has committed and been audited: delivery is a
     separate act with a separate outcome, and an invite that exists but was not
     delivered is a normal, recoverable state. The link is returned beside the
     report because the administrator's response is where it must always be.
-    """
-    invite_url = _invite_url(runtime, raw_token)
-    report = deliver_invite(
-        runtime,
-        request,
-        email,
-        invite_url,
-        purpose,
-        expires_at,
-        invite_id=invite_id,
-        actor_id=actor_id,
-        resend=resend,
-    )
-    return invite_url, report
-
-
-def deliver_invite(
-    runtime: AuthRuntime,
-    request: Request,
-    email: str,
-    invite_url: str,
-    purpose: str,
-    expires_at: datetime,
-    *,
-    invite_id: AuthInviteId,
-    actor_id: str | None = None,
-    resend: bool = False,
-) -> DeliveryReport:
-    """The ONE place an invite is handed to delivery.
 
     No thread and no queue. A sync FastAPI handler already runs in the worker
     threadpool, so a bounded SMTP call blocks that worker and nothing else;
     spawning a thread per email would add an unbounded pool to save nothing.
 
-    The URL is passed in rather than rebuilt, so the address that was delivered
-    and the one returned to the administrator cannot diverge. Neither the URL
-    nor the rendered message is ever logged — the audit record says delivery
-    was attempted, to whom, and what happened.
+    The URL is built once, here, so the address that was delivered and the one
+    returned to the administrator cannot diverge. Neither the URL nor the
+    rendered message is ever logged — the audit record says delivery was
+    attempted, to whom, and what happened.
 
     The outcome is persisted in two short writes bracketing the send, each
     opening its **own** repository block. Not one block around everything:
@@ -351,12 +290,13 @@ def deliver_invite(
     ``InvitationDelivery.deliver`` refuses to produce one layer up.
     """
 
+    url = invite_url(runtime.settings, raw_token)
     rotation_count = _begin_delivery(runtime, invite_id)
     delivery: InvitationDelivery = runtime.invitations
     report = delivery.deliver(
         Invitation(
             email=email,
-            invite_url=invite_url,
+            invite_url=url,
             purpose=purpose,
             expires_at=expires_at,
             resend=resend,
@@ -389,7 +329,7 @@ def deliver_invite(
         # field added to it is a field that has to stay closed forever.
         reason=report.error,
     )
-    return report
+    return url, report
 
 
 def _begin_delivery(runtime: AuthRuntime, invite_id: AuthInviteId) -> int | None:

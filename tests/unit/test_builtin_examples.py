@@ -17,7 +17,6 @@ import pytest
 
 from ghsci.api import builtin_examples
 from ghsci.api.builtin_examples import (
-    BuiltinExampleReseedError,
     _stable_example_config_hash,
     ensure_builtin_example,
     reconcile_builtin_examples,
@@ -48,9 +47,6 @@ def _one_example(monkeypatch: pytest.MonkeyPatch) -> None:
     unpack them. Every example of the registry is
     ``test_every_builtin_example_is_seeded_and_cloned``'s."""
     monkeypatch.setattr(builtin_examples, "BUILTIN_EXAMPLES", [las_palmas_template])
-    monkeypatch.setattr(
-        builtin_examples, "BUILTIN_EXAMPLE_CODENAMES", frozenset({LAS_PALMAS_CODENAME})
-    )
 
 
 def _example_hash() -> str:
@@ -349,19 +345,6 @@ def test_reconcile_never_resets_a_users_data(tmp_path: Path) -> None:
         assert draft["target_year"] == 2020
 
 
-def test_strict_reseed_does_not_count_a_users_copy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The strict convergence check counts fixtures only: an owned
-    ``las-palmas`` must not pass for a fixture a reseed failed to create."""
-    with duckdb_backend(tmp_path) as backend:
-        ensure_builtin_example(backend, str(uuid4()))
-        monkeypatch.setattr(builtin_examples, "_reconcile_one", lambda *_, **__: None)
-
-        with pytest.raises(BuiltinExampleReseedError, match="missing"):
-            reconcile_builtin_examples(backend, strict=True)
-
-
 def test_drift_reset_stops_serving_the_build_and_is_not_repeated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -408,12 +391,9 @@ def test_every_builtin_example_is_seeded_and_cloned(
     reference run's codename does not start ``las-palmas_``, so the first
     example's copy is not taken for it (``_clone_for_owner``)."""
     monkeypatch.setattr(builtin_examples, "BUILTIN_EXAMPLES", examples.BUILTIN_EXAMPLES)
-    monkeypatch.setattr(
-        builtin_examples, "BUILTIN_EXAMPLE_CODENAMES", BUILTIN_EXAMPLE_CODENAMES
-    )
     owner = str(uuid4())
     with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend, strict=True)
+        reconcile_builtin_examples(backend)
         ensure_builtin_example(backend, owner)
 
         fixtures = {

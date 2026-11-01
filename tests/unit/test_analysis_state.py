@@ -43,9 +43,6 @@ REPORTS = "report_generation"
 
 def _impl() -> dict[str, Any]:
     return {
-        "planner": lambda **kwargs: None,
-        "launcher": lambda **kwargs: None,
-        "fingerprint": lambda **kwargs: "fp",
         "output_validator": lambda **kwargs: None,
     }
 
@@ -123,8 +120,7 @@ def _service(
     )
     return AnalysisStateService(
         cast(Any, backend),
-        workflow_outputs=plane.phase_output,
-        workflow_repository=plane.workflow,
+        control_plane=plane,
         phase_registry=build_default_registry(
             data_preparation=_impl(),
             indicator_computation=_impl(),

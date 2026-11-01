@@ -149,7 +149,6 @@ All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` per 
 | Endpoint | Implemented in | Notes |
 |---|---|---|
 | `/catalog/enums` | M1 | Closed-enum vocabularies + small seed languages/countries/CRS table. |
-| `/catalog/loaders` | M1 (placeholders) → M5+ (real `@source_loader` entries) | M1 ships 5 placeholder rows so resolution + the API surface have a coherent registry; gated behind `GHSCI_M1_PLACEHOLDER_LOADERS=true` (default). M5/M7/M9 register real entries via decorators and the gate flips off. |
 | `/catalog/presets` | M1 | In-process `DatasetPreset` registry; M3 adds the `catalog.dataset_preset` table backing it. |
 | `/catalog/indicators*` | M5+ | Empty until `@indicator` decorators land. |
 | `/catalog/reports` | M12 | Empty until `@report` decorators land. |
@@ -163,7 +162,6 @@ All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` per 
 | `GET /api/v1/catalog/indicators` | Registered indicator definitions: `slug`, `name`, `description`, `category`, `version`, `computation_kind`, `result_grain`, `value_type`, `unit`, `valid_min`/`valid_max`, `aggregation_method`, `parameters_schema` (JSON Schema 2020-12), `inputs` (typed input list), `dependencies` (slugs), `materializations` (kinds). |
 | `GET /api/v1/catalog/indicators/{slug}` | Single indicator detail. |
 | `GET /api/v1/catalog/indicators/{slug}/dependencies` | Resolved upstream graph. |
-| `GET /api/v1/catalog/loaders` | Registered loaders: `provider`, `integration_role`, `transformation_steps`, `standardized_contract`, `expected_update_frequency`, `produces_feature_types`, `produces_observation_keys`, `produces_relationship_kinds`, `parameters_schema`. |
 | `GET /api/v1/catalog/reports` | Registered reports: `slug`, `name`, `category`, `output_kind`, `languages_supported`, `inputs`, `parameters_schema`. |
 | `GET /api/v1/catalog/feature-types` | `type_slug`, `name`, `geometry_family`, `parent_type_slug`. |
 | `GET /api/v1/catalog/enums` | Single endpoint returning all static-lookup vocabularies the frontend needs: `relationship_kinds` (closed enum: `spatial_containment`, `network_proximity`, `euclidean_proximity`); `value_types` (`numeric`, `integer`, `boolean`, `text`, `categorical`, `object`, `array`); `quality_flags` (`null`, `ok`, `low_coverage`, `imputed`, `interpolated`, `suspect`); `update_frequencies` (DCAT-aligned: `continuous`, `daily`, `weekly`, `monthly`, `annual`, `irregular`, `static`); `languages` (BCP 47 with name, name_native, script, font_required, direction); `countries` (ISO 3166-1 alpha-2 + GDP class + suggested metric CRS); `crs` (standard CRS reference table). One round-trip; aggressively cached (changes only on app release). |
@@ -322,7 +320,8 @@ SourceSelection  (Pydantic; extra="forbid")
   loader          str                                # required; references
                                                           # catalog.loader.slug
                                                           # (validated at save time
-                                                          #  against /catalog/loaders)
+                                                          #  against the loader
+                                                          #  registry)
 
   preset   str | None              = None     # references
                                                           # catalog.dataset_preset.id
@@ -334,9 +333,7 @@ SourceSelection  (Pydantic; extra="forbid")
                                                           # validated against the
                                                           # loader's params_json_schema
                                                           # (one Pydantic model per
-                                                          #  loader; the schema is
-                                                          #  served from
-                                                          #  /catalog/loaders/{slug});
+                                                          #  loader);
                                                           # merged on top of any
                                                           # bundled default_params
 

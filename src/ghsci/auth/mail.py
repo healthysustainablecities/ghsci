@@ -50,7 +50,7 @@ from datetime import datetime
 from email.message import EmailMessage
 from typing import Literal, Protocol
 
-from ghsci.settings.deployment import MailSettings
+from ghsci.settings.deployment import AuthSettings, MailSettings
 
 _log = logging.getLogger("ghsci.auth.mail")
 
@@ -117,6 +117,15 @@ class Invitation:
     #: shape for expired/revoked/unknown (no oracle, §4.5) — so the mail itself
     #: is the only place that can say which link still works.
     resend: bool = False
+
+
+def invite_url(settings: AuthSettings, raw: str) -> str:
+    """The link for an invite token. Fragment form (§4.5): the token never
+    reaches any server log."""
+
+    base = settings.public_base_url
+    prefix = str(base).rstrip("/") if base is not None else ""
+    return f"{prefix}/invite#token={raw}"
 
 
 @dataclass(frozen=True)

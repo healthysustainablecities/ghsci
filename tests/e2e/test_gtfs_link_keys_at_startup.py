@@ -28,10 +28,10 @@ _RING = "v1:" + base64.urlsafe_b64encode(b"r" * 32).decode()
 
 
 def _app(tmp_path: Path, ring: str | None) -> Any:
-    from ghsci.api import build_app
+    from ghsci.api import create_app_from_deployment
     from ghsci.settings.deployment import DeploymentConfig
 
-    return build_app(
+    return create_app_from_deployment(
         DeploymentConfig.model_validate(
             {
                 "storage": {

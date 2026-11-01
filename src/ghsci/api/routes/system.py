@@ -15,14 +15,12 @@ Per-project "reset data" is **not** here — it lives next to ``delete_project``
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
 import anyio
 from fastapi import APIRouter, Depends, Request, Response, status
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api import maintenance_service
@@ -36,6 +34,7 @@ from ghsci.api.dependencies import (
 )
 from ghsci.api.maintenance_service import StorageUsage
 from ghsci.api.project_db import assert_not_busy
+from ghsci.storage.ids import ProjectId
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
 
@@ -131,18 +130,9 @@ def get_admission_state(request: Request) -> AdmissionState:
     the tighter rule but cannot be expressed reliably: nginx proxies every real
     request from 127.0.0.1 too, so the API cannot tell the deploy script from
     the internet without trusting a forwarded header."""
-    coordinator = getattr(request.app.state, "maintenance", None)
-    marker = getattr(request.app.state, "admission_marker_path", None)
-    supervisor = getattr(request.app.state, "worker_supervisor", None)
-    executing = supervisor.in_flight() if supervisor is not None else 0
-    if coordinator is None:
-        return AdmissionState(
-            blocked=False,
-            shared_lease_count=0,
-            executing=executing,
-            idle=True,
-            marker_path=None,
-        )
+    executing = request.app.state.worker_supervisor.in_flight()
+    coordinator = request.app.state.maintenance
+    marker = request.app.state.admission_marker_path
     return AdmissionState(
         blocked=coordinator.admission_blocked,
         shared_lease_count=coordinator.shared_lease_count,
@@ -169,7 +159,6 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
     )
 
     deployment = get_deployment(request)
-    supervisor = getattr(request.app.state, "worker_supervisor", None)
     if deployment is None:
         return WorkerCapacityState(
             configured_max=0,
@@ -187,8 +176,9 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
             workers=[],
         )
     executor = deployment.executor
-    live = supervisor.live_count() if supervisor is not None else 0
-    snapshots = supervisor.snapshots() if supervisor is not None else []
+    supervisor = request.app.state.worker_supervisor
+    live = supervisor.live_count()
+    snapshots = supervisor.snapshots()
     total = int(psutil.virtual_memory().total)
     derived = memory_capacity(
         total_memory_bytes=total,
@@ -247,9 +237,10 @@ def get_storage_usage(request: Request) -> StorageUsage:
     "/cache",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[_RECENT_ADMIN],
+    response_class=Response,
 )
 @exclusive_maintenance_endpoint
-async def clear_download_cache(request: Request) -> Response:
+async def clear_download_cache(request: Request) -> None:
     """Clear the cross-project Tier-1 download cache (OSM extracts, population
     rasters, GTFS, geocoding). Forces a fresh re-download on the next apply.
     ``204`` on success, ``409`` if any workflow is live. Irreversible."""
@@ -266,16 +257,16 @@ async def clear_download_cache(request: Request) -> Response:
                 catalog=plane.cache_catalog if plane is not None else None,
             )
         )
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete(
     "/scratch",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[_RECENT_ADMIN],
+    response_class=Response,
 )
 @exclusive_maintenance_endpoint
-async def clear_scratch(request: Request) -> Response:
+async def clear_scratch(request: Request) -> None:
     """Clear temporary/scratch files (orphaned run staging + worker logs). No
     canonical data lost. ``204`` on success, ``409`` if any workflow is live."""
     async with request.app.state.maintenance.exclusive():
@@ -283,16 +274,16 @@ async def clear_scratch(request: Request) -> Response:
         await anyio.to_thread.run_sync(
             maintenance_service.clear_scratch, get_deployment(request)
         )
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete(
     "/indicator-results",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[_RECENT_ADMIN],
+    response_class=Response,
 )
 @exclusive_maintenance_endpoint
-async def clear_all_indicator_results(request: Request) -> Response:
+async def clear_all_indicator_results(request: Request) -> None:
     """Delete ALL indicator results across every project (features + config kept).
     Lets you recompute indicators system-wide without re-ingesting. ``204`` on
     success, ``409`` if any workflow is live."""
@@ -300,28 +291,18 @@ async def clear_all_indicator_results(request: Request) -> Response:
 
     def _clear() -> None:
         assert_not_busy(request)  # under the slot
-        plane = get_control_plane(request)
-        if plane is not None:
-            now = datetime.now(UTC)
-            for project in backend.project_config.list_projects():
-                maintenance_service.invalidate_from(
-                    plane,
-                    str(project.id),
-                    "indicator_computation",
-                    now=now,
-                    reason="results_deleted",
-                )
-        backend.delete_all_indicator_results()
+        maintenance_service.clear_indicator_results(
+            backend, get_control_plane(request), None
+        )
 
     async with request.app.state.maintenance.exclusive():
         await get_db_gate(request).run(_clear, label="system:clear-indicator-results")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
     "/projects/{project_id}/reclaim",
     dependencies=[_RECENT_ADMIN],
-    responses={200: {"model": maintenance_service.ProjectReclaimReport}},
+    response_model=maintenance_service.ProjectReclaimReport,
 )
 @exclusive_maintenance_endpoint
 async def reclaim_project_space(
@@ -329,7 +310,7 @@ async def reclaim_project_space(
     project_id: UUID,
     dry_run: bool = True,
     compact: bool = True,
-) -> Response:
+) -> maintenance_service.ProjectReclaimReport:
     """Reclaim one project's disk: retention-prune result history (published
     generation members + the newest set per key + running sets survive),
     delete stale tile generations, and — unless ``dry_run`` — compact the
@@ -338,19 +319,15 @@ async def reclaim_project_space(
     backend = get_maintenance_backend(request)
     plane = get_control_plane(request)
 
-    def _reclaim(*, dry: bool) -> maintenance_service.ProjectReclaimReport:
+    def _reclaim() -> maintenance_service.ProjectReclaimReport:
         assert_not_busy(request, project_id)  # under the slot
         return maintenance_service.reclaim_project_space(
-            backend, plane, project_id, dry_run=dry, compact=False
+            backend, plane, project_id, dry_run=dry_run
         )
 
     async with request.app.state.maintenance.exclusive():
-        report = await get_db_gate(request).run(
-            lambda: _reclaim(dry=dry_run), label="system:reclaim"
-        )
+        report = await get_db_gate(request).run(_reclaim, label="system:reclaim")
         if not dry_run and compact:
-            from ghsci.storage.ids import ProjectId
-
             # Compaction manages its own exclusive file claim and closes the
             # cached backend itself; it runs OUTSIDE the DB gate — it is file
             # I/O plus a scratch connection, not a gated-connection operation.
@@ -360,7 +337,7 @@ async def reclaim_project_space(
             report = report.model_copy(
                 update={"db_bytes_before": before, "db_bytes_after": after}
             )
-    return JSONResponse(report.model_dump(mode="json"))
+    return report
 
 
 class FactoryResetRequest(BaseModel):
@@ -375,9 +352,10 @@ class FactoryResetRequest(BaseModel):
     "/reset",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[_RECENT_ADMIN],
+    response_class=Response,
 )
 @exclusive_maintenance_endpoint
-async def factory_reset(body: FactoryResetRequest, request: Request) -> Response:
+async def factory_reset(body: FactoryResetRequest, request: Request) -> None:
     """**Online factory reset** — logically reset the running deployment to first-run
     state: purge all global rows (schema + the global DB *file* retained), strictly
     clear the managed filesystem roots (downloads, scratch, staging, artifacts, project
@@ -440,4 +418,3 @@ async def factory_reset(body: FactoryResetRequest, request: Request) -> Response
         await anyio.to_thread.run_sync(
             maintenance_service.clear_online_filesystem_targets, resolved_targets
         )
-    return Response(status_code=status.HTTP_204_NO_CONTENT)

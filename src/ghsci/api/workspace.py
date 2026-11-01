@@ -27,7 +27,7 @@ from ghsci.api.layers_service import (
     LayerManifestEntry,
     LayersManifestResponse,
     build_layers_manifest,
-    tile_coverage_matches,
+    manifest_cache_miss,
 )
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.settings import ProjectConfig
@@ -203,7 +203,7 @@ def _layers(
     project_id: ProjectId,
     component: AnalysisComponentState,
     project_backend_factory: Callable[[], ProjectBackend] | None,
-    artifact_root: Path | None,
+    artifact_root: Path,
 ) -> WorkspaceLayerArtifacts:
     generation = resolve_current_map_generation(backend, control_plane, project_id)
     # The archives the generation really serves. The cache is keyed by
@@ -211,24 +211,14 @@ def _layers(
     # whenever its results are recomputed: this is what tells the two apart.
     published = (
         published_archives(artifact_root / "tiles" / generation.data_generation)
-        if artifact_root is not None and generation is not None
-        else None
-    )
-    manifest: LayersManifestResponse | None = None
-    cached = (
-        backend.project_layers_manifest.get(project_id)
         if generation is not None
         else None
     )
-    if cached is not None and generation is not None:
-        try:
-            candidate = LayersManifestResponse.model_validate(cached)
-            if candidate.version == generation.version and (
-                published is None or tile_coverage_matches(cached, published)
-            ):
-                manifest = candidate
-        except ValidationError:
-            pass
+    manifest: LayersManifestResponse | None = None
+    if generation is not None:
+        cached = backend.project_layers_manifest.get(project_id)
+        if manifest_cache_miss(cached, generation, published) is None:
+            manifest = LayersManifestResponse.model_validate(cached)
 
     if (
         manifest is None
@@ -264,20 +254,23 @@ def _layers(
 def _indicator_descriptor(
     item: IndicatorListItem, *, default_network_mode: str
 ) -> WorkspaceIndicatorDescriptor:
-    assert item.result_set_id is not None
-    return WorkspaceIndicatorDescriptor(
-        slug=item.slug,
-        name=item.name,
-        description=item.description,
-        category=item.category,
-        result_grain=item.result_grain,
-        computation_kind=item.computation_kind,
-        value_type=item.value_type,
-        unit=item.unit,
-        aggregation_method=item.aggregation_method,
-        result_set_id=item.result_set_id,
-        completed_at=item.completed_at,
-        network_mode=item.network_mode or default_network_mode,
+    return WorkspaceIndicatorDescriptor.model_validate(
+        item.model_dump(
+            include={
+                "slug",
+                "name",
+                "description",
+                "category",
+                "result_grain",
+                "computation_kind",
+                "value_type",
+                "unit",
+                "aggregation_method",
+                "result_set_id",
+                "completed_at",
+            }
+        )
+        | {"network_mode": item.network_mode or default_network_mode}
     )
 
 
@@ -288,15 +281,13 @@ def build_workspace_manifest(
     registry: PhaseRegistry,
     project_id: ProjectId,
     project_backend_factory: Callable[[], ProjectBackend] | None,
-    artifact_root: Path | None = None,
+    artifact_root: Path,
 ) -> ProjectWorkspaceManifest:
     """Compose one workspace response from existing authoritative projections.
 
     ``artifact_root`` is the project's serving-artifact directory, read only to
-    check which tile archives are published; ``None`` skips that check."""
-    state = AnalysisStateService.over(backend, control_plane, registry).get_state(
-        project_id
-    )
+    check which tile archives are published."""
+    state = AnalysisStateService(backend, control_plane, registry).get_state(project_id)
     readiness = _readiness(backend, project_id, registry)
     indicators = build_indicator_list(
         project_id=project_id,
@@ -377,13 +368,8 @@ def _reports(
     from ghsci.reports.phase import TEMPLATE_NAME
 
     status = _artifact_status(component)
-    current = next(
-        (
-            state
-            for state in control_plane.phase_output.list_current(str(project_id), "")
-            if state.phase_key == "report_generation"
-        ),
-        None,
+    current = control_plane.phase_output.get_current(
+        str(project_id), "", "report_generation"
     )
     output = (
         control_plane.phase_output.get_output(current.current_output_id)

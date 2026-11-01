@@ -49,9 +49,6 @@ INDICATORS = "indicator_computation"
 
 def _impl() -> dict[str, Any]:
     return {
-        "planner": lambda **kwargs: None,
-        "launcher": lambda **kwargs: None,
-        "fingerprint": lambda **kwargs: "fp",
         "output_validator": lambda **kwargs: None,
     }
 
@@ -317,8 +314,7 @@ def test_analysis_freshness_reads_workflow_publications_not_legacy_runs(
 
     state = AnalysisStateService(
         backend,
-        workflow_outputs=plane.phase_output,
-        workflow_repository=plane.workflow,
+        control_plane=plane,
         phase_registry=app.state.phase_registry,
     ).get_state(workflow.project_id)
 
@@ -346,8 +342,7 @@ def test_analysis_state_surfaces_the_latest_workflow_failure_after_reload(
     backend = app.dependency_overrides[get_backend]()
     state = AnalysisStateService(
         backend,
-        workflow_outputs=plane.phase_output,
-        workflow_repository=plane.workflow,
+        control_plane=plane,
         phase_registry=app.state.phase_registry,
     ).get_state(workflow.project_id)
 

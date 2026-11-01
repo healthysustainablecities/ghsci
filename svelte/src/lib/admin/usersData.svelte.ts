@@ -38,17 +38,14 @@ export function adminUsersQuery() {
 			if (error || !data) {
 				throwApiProblem(error, response, 'Could not load users.');
 			}
-			// Deploy-skew guard, deliberately BEYOND the generated type: assets
-			// outlive a deploy, so a new bundle can face an old server whose
-			// response still pages (next_cursor) or omits the summary. One page
+			// A response without the summary is treated as incomplete: one page
 			// silently filtered and exported as if it were everything is worse
-			// than saying so — pinned by the panel's "still pages" test.
-			const skew = data as typeof data & { next_cursor?: string | null };
+			// than saying so.
 			return {
 				rows: data.items,
 				summary: data.summary ?? null,
 				projectsPartial: data.projects_partial ?? false,
-				truncated: (data.truncated ?? false) || Boolean(skew.next_cursor) || !data.summary
+				truncated: (data.truncated ?? false) || !data.summary
 			};
 		}
 	}));

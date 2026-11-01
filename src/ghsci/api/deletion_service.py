@@ -35,6 +35,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from ghsci.retrying import RetryPolicy, backoff_delay_seconds
 from ghsci.storage.ids import ProjectId, new_row_id
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.deletion import (
@@ -49,8 +50,9 @@ from ghsci.storage.interfaces.deletion import (
 #: explicitly once the cause is fixed.
 MAX_ATTEMPTS = 8
 
-_BACKOFF_BASE_SECONDS = 2.0
-_BACKOFF_CAP_SECONDS = 300.0
+_BACKOFF = RetryPolicy(
+    initial_delay_seconds=2.0, maximum_delay_seconds=300.0, jitter=False
+)
 #: A blocked operation is waiting on someone else's work, so it polls slowly
 #: and — unlike a failure — does not consume its retry budget. Shared with
 #: account deletion: two names for the same wait diverged silently once already.
@@ -68,13 +70,13 @@ class DeletionIncomplete(RuntimeError):
         self.remainder = remainder
 
 
-def backoff_delay(attempts: int, *, rand: Any = random.uniform) -> float:
+def _jittered_backoff(attempts: int) -> float:
     """Capped exponential backoff with jitter, in seconds."""
 
-    raw = min(_BACKOFF_BASE_SECONDS * (2 ** max(attempts - 1, 0)), _BACKOFF_CAP_SECONDS)
+    raw = backoff_delay_seconds(_BACKOFF, attempt_number=attempts)
     # +/-25%: enough to stop a restarted fleet retrying in lockstep, not so much
     # that the cap stops meaning anything.
-    return float(rand(raw * 0.75, raw * 1.25))
+    return random.uniform(raw * 0.75, raw * 1.25)  # noqa: S311 - jitter only
 
 
 def safe_message(exc: BaseException) -> str:
@@ -101,13 +103,11 @@ class ProjectDeletionService:
         backend: GlobalBackend,
         control_plane: Any,
         boot_id: str,
-        now: Any = lambda: datetime.now(UTC),
     ) -> None:
         self._backend = backend
         self._control = control_plane
         self._ledger: ProjectDeletionRepository = control_plane.project_deletion
         self._boot_id = boot_id
-        self._now = now
 
     # -- front doors ----------------------------------------------------
 
@@ -126,7 +126,7 @@ class ProjectDeletionService:
         the original requester — the second caller did not start this.
         """
 
-        now = self._now()
+        now = datetime.now(UTC)
         return self._ledger.start_deletion(
             ProjectDeletionOperation(
                 id=str(new_row_id()),
@@ -160,7 +160,7 @@ class ProjectDeletionService:
             return operation
         token = str(uuid.uuid4())
         if not self._ledger.claim(
-            operation.id, token=token, boot_id=self._boot_id, now=self._now()
+            operation.id, token=token, boot_id=self._boot_id, now=datetime.now(UTC)
         ):
             # The reconciler got there first. Nothing to do but report it.
             return self._reload(operation)
@@ -182,7 +182,7 @@ class ProjectDeletionService:
         """Clear a terminal failure. Safe to replay from the first stage
         because every primitive treats an absent target as success."""
 
-        return self._ledger.reopen_deletion(operation_id, at=self._now())
+        return self._ledger.reopen_deletion(operation_id, at=datetime.now(UTC))
 
     def run_to_completion(
         self, project_id: str, *, max_passes: int = 100
@@ -204,13 +204,16 @@ class ProjectDeletionService:
                 return operation
             token = str(uuid.uuid4())
             if not self._ledger.claim(
-                operation.id, token=token, boot_id=self._boot_id, now=self._now()
+                operation.id, token=token, boot_id=self._boot_id, now=datetime.now(UTC)
             ):
                 # Someone else holds it. Offline that means a stale claim from a
                 # crashed process; the sweep below is the same one startup runs.
                 self._ledger.clear_stale_claims(current_boot_id=self._boot_id)
                 if not self._ledger.claim(
-                    operation.id, token=token, boot_id=self._boot_id, now=self._now()
+                    operation.id,
+                    token=token,
+                    boot_id=self._boot_id,
+                    now=datetime.now(UTC),
                 ):
                     return self._reload(operation)
             self._advance_claimed(operation, token)
@@ -236,14 +239,14 @@ class ProjectDeletionService:
         if target == operation.stage:
             return
         project_id = ProjectId(UUID(operation.project_id))
-        now = self._now()
+        now = datetime.now(UTC)
         self._ledger.record_stage(operation.id, target, at=now, completed=False)
         try:
             self._perform(target, project_id)
         except Exception as exc:  # noqa: BLE001 - categorized, never re-raised
             self._record_error(operation, target, exc)
             return
-        at = self._now()
+        at = datetime.now(UTC)
         self._ledger.record_stage(operation.id, target, at=at, completed=True)
         self._ledger.advance(operation.id, target, token=token, at=at)
 
@@ -274,7 +277,7 @@ class ProjectDeletionService:
         stage: DeletionStage,
         exc: Exception,
     ) -> None:
-        now = self._now()
+        now = datetime.now(UTC)
         message = safe_message(exc)
         remainder = getattr(exc, "remainder", None)
         self._ledger.record_stage(
@@ -309,36 +312,12 @@ class ProjectDeletionService:
             operation.id,
             category="retryable",
             message=message,
-            next_attempt_at=now + timedelta(seconds=backoff_delay(attempts)),
+            next_attempt_at=now + timedelta(seconds=_jittered_backoff(attempts)),
             at=now,
         )
 
     def _reload(self, operation: ProjectDeletionOperation) -> ProjectDeletionOperation:
         return self._ledger.get_deletion(operation.id) or operation
-
-
-def service_for_app(app: Any) -> ProjectDeletionService | None:
-    """The app's deletion service, built on first use if it has a control plane.
-
-    ``create_app_from_deployment`` wires one at startup. ``create_app`` does not
-    wire a control plane at all, and tests attach one *after* the app exists —
-    so this resolves late rather than at construction, and returns ``None`` when
-    there is no control plane, because that is also where the ledger lives.
-    """
-
-    existing = getattr(app.state, "deletion_service", None)
-    if existing is not None:
-        return existing  # type: ignore[no-any-return]
-    control_plane = getattr(app.state, "control_plane", None)
-    if control_plane is None:
-        return None
-    service = ProjectDeletionService(
-        backend=app.state.backend,
-        control_plane=control_plane,
-        boot_id=getattr(app.state, "process_boot_id", "unbound"),
-    )
-    app.state.deletion_service = service
-    return service
 
 
 class DeletionReconciler:
@@ -365,7 +344,6 @@ class DeletionReconciler:
         boot_id: str,
         accounts: Any = None,
         auth_store: Any = None,
-        now: Any = lambda: datetime.now(UTC),
     ) -> None:
         self._projects = projects
         self._ledger = ledger
@@ -374,7 +352,6 @@ class DeletionReconciler:
         self._accounts = accounts
         self._auth = auth_store
         self._boot_id = boot_id
-        self._now = now
 
     def on_startup(self) -> int:
         """Release claims left by a dead process — one would wedge its
@@ -404,7 +381,7 @@ class DeletionReconciler:
     def _run_project(self) -> bool:
         token = str(uuid.uuid4())
         operation = self._ledger.claim_next(
-            token=token, boot_id=self._boot_id, now=self._now()
+            token=token, boot_id=self._boot_id, now=datetime.now(UTC)
         )
         if operation is None:
             return False
@@ -423,7 +400,7 @@ class DeletionReconciler:
         token = str(uuid.uuid4())
         with self._auth.repository() as repo:
             operation = repo.claim_user_deletion(
-                token=token, boot_id=self._boot_id, now=self._now()
+                token=token, boot_id=self._boot_id, now=datetime.now(UTC)
             )
         if operation is None:
             return False

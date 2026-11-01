@@ -38,9 +38,6 @@ DEAD_BOOT = "boot-1"
 
 def _impl() -> dict[str, Any]:
     return {
-        "planner": lambda **kwargs: None,
-        "launcher": lambda **kwargs: None,
-        "fingerprint": lambda **kwargs: "fp",
         "output_validator": lambda **kwargs: None,
     }
 

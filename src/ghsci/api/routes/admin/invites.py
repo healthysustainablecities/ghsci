@@ -11,23 +11,27 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep, require_auth_runtime
 from ghsci.api.auth_errors import no_store
 from ghsci.api.openapi import problem_responses, rate_limited
-from ghsci.api.pagination import DEFAULT_PAGE_SIZE, PageSize, PageToken, link_next
+from ghsci.api.pagination import (
+    DEFAULT_PAGE_SIZE,
+    PageSize,
+    PageToken,
+    keyset_page,
+    link_next,
+)
 from ghsci.api.routes.admin._shared import (
     LEGACY_NEXT_CURSOR,
     DomainNotAllowedProblem,
-    InviteNotFoundProblem,
     InviteNotLiveProblem,
     LegacyCursor,
     charge_invite_mint,
     decode_cursor,
-    domain_is_allowed,
-    fresh_invite_expiry,
-    keyset_page,
+    encode_cursor,
     send_invite,
     translate_invite_errors,
 )
 from ghsci.auth.audit import audit
 from ghsci.auth.emails import normalize_email
+from ghsci.auth.linking import domain_allowed
 from ghsci.auth.mail import DeliveryOutcome
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.auth.sessions import utcnow
@@ -38,7 +42,6 @@ from ghsci.storage.interfaces.identity import (
     DeliveryErrorCode,
     DeliveryState,
     InvitePurpose,
-    UnknownInviteError,
     UserRole,
 )
 
@@ -130,7 +133,7 @@ def create_invite(
     now = utcnow()
 
     email = normalize_email(body.email)
-    if not domain_is_allowed(runtime, email):
+    if not domain_allowed(email, runtime.settings.allowed_email_domains):
         raise DomainNotAllowedProblem()
     charge_invite_mint(runtime, request, email)
     raw = new_token()
@@ -143,7 +146,7 @@ def create_invite(
             purpose=body.purpose,
             invited_by=admin.user.id,
             created_at=now,
-            expires_at=fresh_invite_expiry(runtime, now),
+            expires_at=now + timedelta(seconds=runtime.settings.invite_ttl_s),
         )
     audit(
         "admin.invite.create",
@@ -196,7 +199,9 @@ def list_invites(
     with runtime.store.repository() as repo:
         # One extra row answers "is there a next page" without a second query.
         invites, token = keyset_page(
-            repo.list_invites(after=after, limit=limit + 1), limit
+            repo.list_invites(after=after, limit=limit + 1),
+            limit,
+            token_of=lambda last: encode_cursor(last.created_at, str(last.id)),
         )
     no_store(response)
     link_next(request, response, token)
@@ -314,10 +319,10 @@ def _extended_expiry(
     return min(now + timedelta(seconds=settings.invite_ttl_s), cap)
 
 
-@router.delete("/invites/{invite_id}", status_code=204)
+@router.delete("/invites/{invite_id}", status_code=204, response_class=Response)
 def revoke_invite(
     invite_id: uuid.UUID, request: Request, response: Response, admin: AdminDep
-) -> Response:
+) -> None:
     """No ``require_recent_admin``, deliberately, and the asymmetry is a decision.
 
     Revoking only REMOVES access. A walked-away session can lock people out
@@ -326,11 +331,8 @@ def revoke_invite(
     """
 
     runtime = require_auth_runtime(request)
-    try:
-        with runtime.store.repository() as repo:
-            repo.revoke_invite(AuthInviteId(invite_id), utcnow())
-    except UnknownInviteError as exc:
-        raise InviteNotFoundProblem() from exc
+    with translate_invite_errors(), runtime.store.repository() as repo:
+        repo.revoke_invite(AuthInviteId(invite_id), utcnow())
     audit(
         "admin.invite.revoke",
         request=request,
@@ -338,5 +340,3 @@ def revoke_invite(
         target_id=str(invite_id),
     )
     no_store(response)
-    response.status_code = 204
-    return response

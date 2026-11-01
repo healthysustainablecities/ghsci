@@ -24,7 +24,6 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Request, Response
-from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ghsci.api.auth_dependencies import (
@@ -41,6 +40,7 @@ from ghsci.api.auth_errors import (
     no_store,
     translate_auth_errors,
 )
+from ghsci.api.errors import field_error
 from ghsci.auth.audit import audit
 from ghsci.auth.errors import InvalidCredentialsError
 from ghsci.auth.sessions import utcnow
@@ -219,15 +219,8 @@ def create_token(
     try:
         expires_at = runtime.tokens.expires_at(body.expires_in_days, now=now)
     except ValueError as exc:
-        raise RequestValidationError(
-            [
-                {
-                    "type": "value_error",
-                    "loc": ("body", "expires_in_days"),
-                    "msg": str(exc),
-                    "input": body.expires_in_days,
-                }
-            ]
+        raise field_error(
+            ("body", "expires_in_days"), str(exc), input=body.expires_in_days
         ) from exc
     with translate_auth_errors():
         runtime.limiter_token_create.record(str(identity.user.id), now)
@@ -252,10 +245,10 @@ def create_token(
     return TokenCreated(**_out(token, now).model_dump(), token=raw)
 
 
-@router.delete("/tokens/{token_id}", status_code=204)
+@router.delete("/tokens/{token_id}", status_code=204, response_class=Response)
 def revoke_token(
     token_id: str, request: Request, response: Response, identity: CurrentUserDep
-) -> Response:
+) -> None:
     """Revoke one of the caller's tokens; its next request is refused. One 404
     for an unknown id, one already revoked and another account's."""
 
@@ -271,5 +264,3 @@ def revoke_token(
         token_id=token_id,
     )
     no_store(response)
-    response.status_code = 204
-    return response

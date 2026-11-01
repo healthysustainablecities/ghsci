@@ -3,8 +3,9 @@
 Opens the control plane and composes what runs a project's analysis on it: the
 phase registry, the publisher, incident recording for failures outside a task,
 the execution engine and its admission policy, the reconcilers, and durable
-project and account deletion. Called once by ``build_app``, after
-``create_app`` has built the HTTP surface; a bare ``create_app`` has none of it.
+project and account deletion. Called once by ``create_app_from_deployment``,
+after ``create_app`` has built the HTTP surface; a bare ``create_app`` has none
+of it.
 """
 
 from __future__ import annotations
@@ -199,18 +200,14 @@ def install_workflow(
         return admission.reason()
 
     # Every phase is wired, so a `required` workflow runs the whole chain
-    # server-side. The callables are placeholders for the registry's own
-    # validation — availability is what the engine reads, and the real work is
-    # in the thunks below.
+    # server-side. Availability is what the engine reads; the real work is in
+    # the thunks below.
     def _validate_phase_output(*, phase: Any, **_: Any) -> dict[str, Any]:
         # The gate itself lives beside the publisher so it is testable and
         # reusable; this closure only binds the control plane.
         return validate_required_tasks(control_plane.workflow, phase)
 
     _wired = {
-        "planner": lambda **kwargs: None,
-        "launcher": lambda **kwargs: None,
-        "fingerprint": lambda **kwargs: "",
         "output_validator": _validate_phase_output,
     }
     registry = build_default_registry(
@@ -455,11 +452,9 @@ def install_workflow(
     app.state.account_deletion_service = (
         AccountDeletionService(
             backend=backend,
-            control_plane=control_plane,
             auth_store=auth_store,
             deployment=deployment,
             projects=app.state.deletion_service,
-            boot_id=app.state.process_boot_id,
         )
         if auth_store is not None
         else None

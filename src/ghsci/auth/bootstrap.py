@@ -25,19 +25,12 @@ from datetime import UTC, datetime, timedelta
 
 from ghsci.auth.emails import normalize_email
 from ghsci.auth.env import add_env_file_argument, load_cli_context
+from ghsci.auth.mail import invite_url
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.settings import DeploymentConfig
 from ghsci.settings.examples import BUILTIN_EXAMPLE_CODENAMES
 from ghsci.storage.ids import AuthInviteId, new_row_id
 from ghsci.storage.sqlite.auth_store import AuthStore, default_auth_db_path
-
-
-def _invite_url(deployment: DeploymentConfig, raw_token: str) -> str:
-    """Fragment form (§4.5): the token never reaches any server log."""
-
-    base = deployment.auth.public_base_url
-    prefix = str(base).rstrip("/") if base is not None else ""
-    return f"{prefix}/invite#token={raw_token}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -95,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
                     expires_at=now + timedelta(seconds=deployment.auth.invite_ttl_s),
                 )
                 print("first-admin invite created; open this URL once:")
-                print(f"  {_invite_url(deployment, raw)}")
+                print(f"  {invite_url(deployment.auth, raw)}")
                 # The token rides in the FRAGMENT so it never reaches a server
                 # log — which also means it is the part a terminal or chat
                 # client is most likely to drop when it linkifies the line.

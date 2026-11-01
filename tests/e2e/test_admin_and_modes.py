@@ -108,7 +108,7 @@ def test_admin_can_invite_and_list_users(
     # without this field the two look identical in the table.
     assert all(u["totp_confirmed"] for u in page["items"] if u["role"] == "admin")
     # One page held everything, so there is nothing to continue to.
-    assert page["next_cursor"] is None
+    assert page["truncated"] is False
 
 
 def test_last_active_admin_cannot_be_demoted_or_disabled(

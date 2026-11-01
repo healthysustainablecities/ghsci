@@ -17,20 +17,23 @@ from uuid import uuid4
 
 def _impl() -> dict[str, Any]:
     return {
-        "planner": lambda **kwargs: None,
-        "launcher": lambda **kwargs: None,
-        "fingerprint": lambda **kwargs: "fp",
         "output_validator": lambda **kwargs: None,
     }
 
 
 def attach_workflow_plane(app: Any, tmp_path: Path) -> Any:
+    from ghsci.api.deletion_service import ProjectDeletionService
     from ghsci.storage.sqlite.backend import SqliteControlPlane
     from ghsci.workflow.registry import build_default_registry
 
     app.state.control_plane = SqliteControlPlane(tmp_path / "control.sqlite")
     app.state.phase_registry = build_default_registry(
         data_preparation=_impl(), indicator_computation=_impl()
+    )
+    app.state.deletion_service = ProjectDeletionService(
+        backend=app.state.backend,
+        control_plane=app.state.control_plane,
+        boot_id="unbound",
     )
     return app
 

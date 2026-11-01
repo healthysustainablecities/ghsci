@@ -35,14 +35,15 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from ghsci.api.deletion_service import (
     BLOCKED_POLL_SECONDS,
     MAX_ATTEMPTS,
-    backoff_delay,
+    _jittered_backoff,
     safe_message,
 )
-from ghsci.storage.ids import AuthUserId, new_row_id
+from ghsci.storage.ids import AuthUserId, ProjectId, new_row_id
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.identity import (
     UserDeletionOperation,
@@ -57,23 +58,17 @@ class AccountDeletionService:
         self,
         *,
         backend: GlobalBackend,
-        control_plane: Any,
         auth_store: Any,
         deployment: Any,
         projects: Any,
-        boot_id: str,
-        now: Any = lambda: datetime.now(UTC),
     ) -> None:
         self._backend = backend
-        self._control = control_plane
         self._auth = auth_store
         self._deployment = deployment
         #: The PROJECT deletion service. Account deletion delegates rather than
         #: reimplementing: the stage order, the sidecar two-step and the
         #: resumability all already live there.
         self._projects = projects
-        self._boot_id = boot_id
-        self._now = now
 
     # -- freeze ---------------------------------------------------------
 
@@ -101,7 +96,7 @@ class AccountDeletionService:
         each credential-finalizing transaction, is what covers those.
         """
 
-        now = self._now()
+        now = datetime.now(UTC)
         captured = self.owned_project_ids(str(user_id))
         with self._auth.repository() as repo:
             frozen: UserDeletionOperation = repo.freeze_user_for_deletion(
@@ -133,7 +128,7 @@ class AccountDeletionService:
             return
         if stage is None:
             return
-        at = self._now()
+        at = datetime.now(UTC)
         with self._auth.repository() as repo:
             if stage == "done":
                 # Finalization is its own transaction: identity + ledger, one
@@ -180,7 +175,7 @@ class AccountDeletionService:
             return True
         child = self._projects.request_deletion(entry.project_id)
         result = self._projects.run_to_completion(entry.project_id)
-        now = self._now()
+        now = datetime.now(UTC)
         if result.error_category == "blocked":
             with self._auth.repository() as repo:
                 repo.record_captured_project(
@@ -191,7 +186,9 @@ class AccountDeletionService:
                     project_deletion_operation_id=child.id,
                 )
             raise _Blocked(result.error_message or "a workflow is running")
-        remainder = self._backend.verify_project_absent(_project_id(entry.project_id))
+        remainder = self._backend.verify_project_absent(
+            ProjectId(UUID(entry.project_id))
+        )
         with self._auth.repository() as repo:
             repo.record_captured_project(
                 operation.id,
@@ -225,7 +222,7 @@ class AccountDeletionService:
     # -- error handling --------------------------------------------------
 
     def _park(self, operation: UserDeletionOperation, message: str) -> None:
-        now = self._now()
+        now = datetime.now(UTC)
         with self._auth.repository() as repo:
             repo.record_user_deletion_failure(
                 operation.id,
@@ -239,7 +236,7 @@ class AccountDeletionService:
             )
 
     def _fail(self, operation: UserDeletionOperation, exc: Exception) -> None:
-        now = self._now()
+        now = datetime.now(UTC)
         attempts = operation.attempts + 1
         terminal = attempts >= MAX_ATTEMPTS
         with self._auth.repository() as repo:
@@ -250,7 +247,7 @@ class AccountDeletionService:
                 next_attempt_at=(
                     None
                     if terminal
-                    else now + timedelta(seconds=backoff_delay(attempts))
+                    else now + timedelta(seconds=_jittered_backoff(attempts))
                 ),
                 at=now,
             )
@@ -258,14 +255,6 @@ class AccountDeletionService:
 
 class _Blocked(RuntimeError):
     """Waiting on a workflow. Parks rather than failing."""
-
-
-def _project_id(value: str) -> Any:
-    from uuid import UUID
-
-    from ghsci.storage.ids import ProjectId
-
-    return ProjectId(UUID(value))
 
 
 __all__ = ["AccountDeletionService"]

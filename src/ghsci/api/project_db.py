@@ -51,6 +51,18 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.workflow import IN_FLIGHT_PHASE_STATUSES
 
 
+def _in_flight_phase(plane: Any, workflow_id: str) -> Any:
+    """The workflow's first in-flight ``PhaseRunRow``, or ``None``."""
+    return next(
+        (
+            phase
+            for phase in plane.workflow.list_phases(workflow_id)
+            if phase.status in IN_FLIGHT_PHASE_STATUSES
+        ),
+        None,
+    )
+
+
 def executing_phase(request: Request, project_id: UUID) -> Any:
     """The active workflow's currently executing ``PhaseRunRow``, or ``None``.
 
@@ -65,14 +77,7 @@ def executing_phase(request: Request, project_id: UUID) -> Any:
     active = plane.workflow.find_active_workflow(str(project_id), "")
     if active is None:
         return None
-    return next(
-        (
-            phase
-            for phase in plane.workflow.list_phases(active.id)
-            if phase.status in IN_FLIGHT_PHASE_STATUSES
-        ),
-        None,
-    )
+    return _in_flight_phase(plane, active.id)
 
 
 def project_db_locked(request: Request, project_id: UUID) -> bool:
@@ -150,14 +155,7 @@ def assert_not_busy(request: Request, project_id: UUID | None = None) -> None:
     if not active:
         return
     workflow = active[0]
-    phase = next(
-        (
-            p
-            for p in plane.workflow.list_phases(workflow.id)
-            if p.status in IN_FLIGHT_PHASE_STATUSES
-        ),
-        None,
-    )
+    phase = _in_flight_phase(plane, workflow.id)
     raise ProjectInUseError(
         workflow.project_id,
         reason=f"workflow {workflow.id} is {workflow.status}"

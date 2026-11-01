@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
@@ -23,7 +23,6 @@ from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
 )
-from ghsci.api.problem_types import problem_type
 from ghsci.api.vocabulary import request_locale, translate
 from ghsci.i18n import BASE_LOCALE
 from ghsci.settings.serialization import YamlParseError
@@ -39,6 +38,15 @@ from ghsci.storage.interfaces.project_config import (
 )
 
 _log = logging.getLogger("ghsci.api")
+
+#: A problem's ``type`` is this base plus its ``code``: a promise that
+#: ``docs/errors.md`` has a row for it.
+PROBLEM_TYPE_BASE: Final = "https://docs.ghsci.org/errors/"
+
+
+def problem_type(code: str) -> str:
+    """The ``type`` URI of the problem ``code``."""
+    return f"{PROBLEM_TYPE_BASE}{code}"
 
 
 class ProblemError(Exception):
@@ -171,9 +179,6 @@ class WorkflowRequestInvalidError(ProblemError):
     http_status = 422
     problem_code = "workflow_request_invalid"
     problem_title = "The workflow request is not valid"
-
-    def __init__(self, detail: str) -> None:
-        super().__init__(detail)
 
 
 class WorkflowUnavailableError(ProblemError):
@@ -686,11 +691,6 @@ class PayloadTooLargeError(ProblemError):
         return {"max_bytes": self.max_bytes}
 
 
-#: ``Retry-After`` (seconds) advertised when a mutation is refused because a factory
-#: reset holds the exclusive maintenance lease.
-MAINTENANCE_RETRY_AFTER_S = 5
-
-
 class MaintenanceSafetyError(ProblemError):
     """A configured reset target failed path-safety validation (unsafe anchor, a
     root that is a symlink, or two category keys resolving to the same path). Raised
@@ -749,7 +749,7 @@ class MaintenanceInProgressError(ProblemError):
     #: ``None`` so the handler falls back to ``str(exc)`` — the sentence varies
     #: with the cause, and a class-level detail would silently win over it.
     problem_detail = None
-    retry_after_s = MAINTENANCE_RETRY_AFTER_S
+    retry_after_s = 5
 
     _GENERIC = (
         "Maintenance is in progress; mutating requests are refused. Retry shortly."
@@ -1012,6 +1012,21 @@ async def validation_handler(request: Request, exc: Exception) -> JSONResponse:
     )
 
 
+#: ``field_error``'s "no input given", so an error that names none has no key.
+_NO_INPUT: Any = object()
+
+
+def field_error(
+    loc: tuple[str, ...], msg: str, input: Any = _NO_INPUT
+) -> RequestValidationError:
+    """One field a route refused by its own check, raised as FastAPI's own
+    validation is, so it answers the same 400 as a schema failure."""
+    error: dict[str, Any] = {"type": "value_error", "loc": loc, "msg": msg}
+    if input is not _NO_INPUT:
+        error["input"] = input
+    return RequestValidationError([error])
+
+
 async def request_validation_handler(request: Request, exc: Exception) -> JSONResponse:
     """FastAPI-raised validation failures (typed body/query/path params) in the
     same RFC 9457 shape as the manual-parse routes — without this, a declared
@@ -1045,12 +1060,6 @@ HTTP_EXCEPTION_PROBLEMS: dict[int, tuple[str, str]] = {
 }
 
 
-def http_exception_problem(status: int) -> tuple[str, str]:
-    """``(code, title)`` for an ``HTTPException`` of ``status``; a status with no
-    entry above is ``http_<status>``, so its code is still stable."""
-    return HTTP_EXCEPTION_PROBLEMS.get(status, (f"http_{status}", "Request failed"))
-
-
 async def http_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Starlette's and FastAPI's ``HTTPException`` in the same RFC 9457 shape.
 
@@ -1060,7 +1069,10 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
     headers (``Allow`` on a 405) are kept; a string detail is kept as the
     detail."""
     assert isinstance(exc, StarletteHTTPException)
-    code, title = http_exception_problem(exc.status_code)
+    # A status with no entry is ``http_<status>``, so its code is still stable.
+    code, title = HTTP_EXCEPTION_PROBLEMS.get(
+        exc.status_code, (f"http_{exc.status_code}", "Request failed")
+    )
     detail = exc.detail if isinstance(exc.detail, str) and exc.detail else title
     return _problem(
         request,
