@@ -709,18 +709,18 @@ test('the region tab applies a searched place with no save step', async ({ page 
 	// not in every page's stylesheet: without them it would sit in the page flow.
 	await expect(page.locator('[data-sonner-toaster]')).toHaveCSS('position', 'fixed');
 
+	// Let the confirmation toast finish before any later audit runs. Mid
+	// animation it is transformed and semi-transparent, so contrast is measured
+	// against the page behind it (1.61, 3.55) rather than its own surface — a
+	// false positive that would fail this journey at random.
+	await expect(toast).toHaveCount(0, { timeout: 15000 });
+
 	// Each disclosure panel, open, is a state the end-of-test audit cannot reach.
 	for (const label of [/coordinates/i, /paste wkt or geojson/i, /upload boundary/i]) {
 		await page.getByRole('button', { name: label }).click();
 		await expectNoViolations(page, `method panel ${label.source}`);
 		await page.keyboard.press('Escape');
 	}
-
-	// Let the confirmation toast finish before the fixture's end-of-test audit
-	// runs. Mid entry-animation it is transformed and semi-transparent, so
-	// contrast is measured against the page behind it (1.61) rather than its own
-	// surface — a false positive that would fail this journey at random.
-	await expect(toast).toHaveCount(0, { timeout: 15000 });
 });
 
 test('settings keeps both directions on screen without scrolling', async ({ page }) => {
