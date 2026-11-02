@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -81,18 +82,26 @@ class _Backend:
         *,
         draft: dict[str, Any] | None,
         stored_results: set[str] | None,
+        loader_codes: set[str] | None = None,
     ) -> None:
         self.project_config = _ProjectConfigRepo(draft)
         self._stored_results = stored_results
+        self._loader_codes = loader_codes or set()
 
     def open_project_backend(self, project_id: ProjectId) -> Any:
         if self._stored_results is None:
             raise RuntimeError("project database unavailable")
 
+        loader_runs = [
+            SimpleNamespace(details_json={"loader_code_version": code})
+            for code in self._loader_codes
+        ]
+
         class _Opened:
             indicator_result = _IndicatorResultRepo(
                 cast(set[str], self._stored_results)
             )
+            ingestion_run = SimpleNamespace(list_by_phase_run=lambda _id: loader_runs)
 
         return _Opened()
 
@@ -113,10 +122,12 @@ def _service(
     stored_results: set[str] | None = None,
     draft: dict[str, Any] | None = None,
     reports: bool = False,
+    loader_codes: set[str] | None = None,
 ) -> AnalysisStateService:
     backend = _Backend(
         draft=draft if draft is not None else CONFIG.model_dump(mode="json"),
         stored_results=stored_results,
+        loader_codes=loader_codes,
     )
     return AnalysisStateService(
         cast(Any, backend),
@@ -737,3 +748,43 @@ def test_a_stale_map_lists_what_a_run_would_redo_and_a_current_one_nothing(
         ["region_changed"],
     )
     assert {a.status for a in state.map_layers.affected[1:]} == {"will_check"}
+
+
+def test_a_build_that_recorded_its_code_is_checked_only_where_that_code_moved(
+    plane: Any,
+) -> None:
+    """The fixture's build ran on commit ``v1``, not the deployed one. Without
+    the loaders' own code identities that alone lists every step as
+    ``code_changed``; with them, recorded in the build's ingestion runs and equal
+    to the deployed ones, no step is listed for it."""
+    from ghsci.assets.impact import deployed_codes
+    from ghsci.settings import RegionFromBounds
+
+    snapshot = plane.project_config.create_snapshot(
+        PROJECT_ID, CONFIG, source="api", code_version="v1"
+    )
+    desired = _desired(_service(plane, stored_results={"walkability"}))
+    workflow = plane.workflow.create_workflow(
+        _workflow(plane).model_copy(
+            update={"id": str(uuid4()), "config_snapshot_id": str(snapshot.id)}
+        )
+    )
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+    moved = CONFIG.model_copy(
+        update={"region": RegionFromBounds(bbox=(0.1, 0.1, 0.6, 0.6), buffer_m=0.0)}
+    ).model_dump(mode="json")
+    loader_codes = {
+        code
+        for node, code in deployed_codes(CONFIG).items()
+        if node.startswith("loader:")
+    }
+
+    def reasons(**kwargs: Any) -> set[str]:
+        state = _service(
+            plane, stored_results={"walkability"}, draft=moved, **kwargs
+        ).get_state(PROJECT_ID)
+        return {code for a in state.map_layers.affected for code in a.reason_codes}
+
+    assert "code_changed" in reasons()
+    assert "code_changed" not in reasons(loader_codes=loader_codes)

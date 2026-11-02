@@ -36,5 +36,5 @@ A second authority would need, in the orchestrator, stored plans, subset DAGs, c
 ## Consequences
 
 - A change runs only the affected nodes, decided where the work is.
-- The preview is advisory and conservative. After a deploy, nodes built by other code read `will_check` until per-node code identities are compared (a follow-up: loaders record theirs in `ingestion_run.details_json`; indicators do not yet).
+- The preview is advisory and conservative. After a deploy, a node is `will_check` only if its own code moved, and what reads it with it: each loader records its code identity in `ingestion_run.details_json`, each indicator in its result set's `lineage_json["code"]`. A build that recorded none (older runs, the report) is compared by the deployed commit, so all its nodes read `will_check` after any deploy.
 - A no-op data preparation still publishes a new generation (the `reused_output_id` step was dropped: rare after the steps above, and its downstream already reuses everything).

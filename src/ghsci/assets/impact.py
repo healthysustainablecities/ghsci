@@ -7,8 +7,13 @@ phase fingerprints hash (``loader_settings_identities``,
 
 - ``will_update``: the node is asked for something else (its own settings, its
   source, a node added or taken away);
-- ``will_check``: it reads something that will update, or it was built by other
-  code than is deployed. Its runtime key decides; it may well be reused.
+- ``will_check``: it reads something that will update, or its own code is not
+  the code it was built with. Its runtime key decides; it may well be reused.
+
+A node's own code is the identity its reuse key hashes; a build records them
+(loaders in their ingestion runs, indicators in their result sets). A build
+that recorded none is compared by the deployed commit instead, so every node
+of it reads ``will_check`` after any deploy.
 
 A read model (ADR 0016): it never decides what runs. Where it cannot know, it
 says ``will_check``, never "unchanged": an output with no build to compare with
@@ -50,10 +55,12 @@ class Affected:
 @dataclass(frozen=True)
 class Built:
     """What a phase's current output was built from: its settings (``None`` when
-    it was never built or its snapshot cannot be read) and the deployed code."""
+    it was never built or its snapshot cannot be read), the deployed commit, and
+    the code identities its nodes recorded (``None`` when they recorded none)."""
 
     config: Any | None
     code_version: str | None
+    codes: frozenset[str] | None = None
 
 
 def phase_of(node: str) -> str:
@@ -72,6 +79,24 @@ def _kind(node: str) -> AffectedKind:
     }[phase_of(node)]  # type: ignore[return-value]
 
 
+def deployed_codes(project_config: Any) -> dict[str, str]:
+    """Each loader's and indicator's own code identity, as its reuse key hashes
+    it, in the code deployed now."""
+    import ghsci.indicators.builtins  # noqa: F401 - the catalog
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators._input_fingerprint import indicator_code_version
+    from ghsci.loaders._ingestion import loader_code_version
+    from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
+
+    codes = {
+        loader_node(cls.__loader_spec__.integration_role): loader_code_version(cls)  # type: ignore[attr-defined]
+        for cls in planned_loader_classes(project_config)
+    }
+    for spec in indicator_registry.all_specs():
+        codes[indicator_node(spec.slug)] = indicator_code_version(spec)
+    return codes
+
+
 def _loader_reason(role: str, before: Any, after: Any) -> str:
     if role == "region":
         return "region_changed"
@@ -87,9 +112,11 @@ def impact(
     *,
     code_version: str,
     graph: AssetGraph | None = None,
+    codes: Mapping[str, str] | None = None,
 ) -> dict[str, list[Affected]]:
     """Each phase's affected nodes, in run order, for ``draft`` against
-    ``built`` (by phase key). Nodes not listed are reused as they are."""
+    ``built`` (by phase key). Nodes not listed are reused as they are.
+    ``codes``: each node's deployed code (default :func:`deployed_codes`)."""
     from ghsci.assets.graph import project_graph
     from ghsci.indicators.config import indicator_settings_identities
     from ghsci.orchestration.resolver.apply_resolution import (
@@ -166,14 +193,25 @@ def impact(
             reasons.setdefault(node, []).append("upstream_output_changed")
 
     # Built by other code than is deployed: its key moved if its code did.
+    if codes is None and any(b.codes for b in built.values()):
+        codes = deployed_codes(draft)
+    recoded: set[str] = set()
     for node in graph.order:
         phase_built = built.get(phase_of(node))
-        if (
-            node not in updates
-            and phase_built is not None
-            and phase_built.code_version not in (None, code_version)
-        ):
+        if node in updates or phase_built is None:
+            continue
+        own = (codes or {}).get(node)
+        if phase_built.codes and own is not None:
+            moved = own not in phase_built.codes
+        else:
+            moved = phase_built.code_version not in (None, code_version)
+        if moved:
             reasons.setdefault(node, []).append("code_changed")
+            recoded.add(node)
+    # What reads a node built by other code may read something else now.
+    for node in graph.descendants(recoded) - updates - recoded:
+        if "upstream_output_changed" not in reasons.get(node, []):
+            reasons.setdefault(node, []).append("upstream_output_changed")
 
     by_phase: dict[str, list[Affected]] = {
         DATA_PREPARATION: [],
@@ -199,4 +237,12 @@ def impact(
     return by_phase
 
 
-__all__ = ["Affected", "AffectedKind", "AffectedStatus", "Built", "impact", "phase_of"]
+__all__ = [
+    "Affected",
+    "AffectedKind",
+    "AffectedStatus",
+    "Built",
+    "deployed_codes",
+    "impact",
+    "phase_of",
+]
