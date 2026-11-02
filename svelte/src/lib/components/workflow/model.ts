@@ -1,7 +1,7 @@
 // Words and semantics live in #lib/workflow/vocabulary, paint in
 // #lib/components/ui/status-pill; this module owns only the view types and the
 // one rule for WHICH axis a phase row is showing.
-import type { Component } from 'svelte';
+import type { TopicCard } from '#lib/components/indicators/families.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
 import {
 	type Condition,
@@ -67,8 +67,8 @@ export type WorkflowTaskView = {
  *  the source downloads (all at once), then the processing steps. */
 export type TaskGroup = 'setup' | 'sources' | 'processing';
 
-/** An indicator step's family, as Settings › Indicators groups them. */
-export type IndicatorFamily = { family: string; label: string; icon: Component; rank: number };
+/** An indicator step's topic card, as Settings › Indicators groups them. */
+export type IndicatorFamily = TopicCard;
 
 /** How much of the source download a task waits on has arrived. `bytesTotal`
  *  is null when the server did not say how big the file is. */

@@ -36,7 +36,7 @@ function items(): Item[] {
 		{
 			slug: 'sp_access_market_score',
 			name: 'Market access',
-			category: 'accessibility',
+			category: 'access',
 			result_grain: 'sample_point',
 			unit: 'score_0_1',
 			computed: false,
@@ -55,6 +55,12 @@ function wireGet(list: Item[]) {
 				data: { items: list, ingested: true, network_mode: 'walking' },
 				error: undefined
 			});
+		// The topic headings come from the server, in the reader's language.
+		if (path.endsWith('/catalog/enums'))
+			return Promise.resolve({
+				data: { topics: [{ key: 'access', label: 'Access to destinations' }] },
+				error: undefined
+			});
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 }
@@ -67,10 +73,10 @@ beforeEach(() => {
 	projectStore.config = { ...projectStore.config, indicators: { overrides: {}, disabled: [] } };
 });
 
-test('groups configurable indicators by family; one row per indicator', async () => {
+test('groups configurable indicators by topic; one row per indicator', async () => {
 	wireGet(items());
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('Accessibility')).toBeInTheDocument();
+	await expect.element(screen.getByText('Access to destinations')).toBeInTheDocument();
 	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
 });
 
@@ -110,7 +116,7 @@ test('an indicator with no parameters is not listed (nothing to configure)', asy
 		{
 			slug: 'sp_walk_index',
 			name: 'Walk index',
-			category: 'accessibility',
+			category: 'access',
 			result_grain: 'sample_point',
 			unit: null,
 			computed: false,

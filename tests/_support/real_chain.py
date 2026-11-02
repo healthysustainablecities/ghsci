@@ -4,8 +4,8 @@ For integration tests that need *genuine* loader/indicator data-path behavior â€
 ingestion-run idempotency on changed bytes/params, feature-id stability, real
 indicator results for the compare endpoint â€” WITHOUT the full OSM chain that a
 real ``/apply`` now resolves (OSM is mandatory). It runs the legacy population
-chain ``[RegionLoader, RasterGridLoader]`` (+ ``population_per_sqkm``) on a tiny
-raster, by passing the loader classes to ``Orchestrator`` explicitly (the
+chain ``[RegionLoader, RasterGridLoader]`` (+ ``population_per_sqkm`` and the two
+results it divides, :data:`POPULATION_DENSITY_SLUGS`) on a tiny raster, by passing the loader classes to ``Orchestrator`` explicitly (the
 resolver is bypassed, so OSM is never wired).
 
 Consolidates the pattern from ``tests/integration/test_orchestrator.py`` so the
@@ -21,6 +21,10 @@ from ghsci.indicators import indicator_registry
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import Orchestrator
+
+#: ``population_per_sqkm`` and the two stored results it is the ratio of
+#: (``city_profile.RATIOS``): the density cannot run without them.
+POPULATION_DENSITY_SLUGS = ["grid_population", "grid_area_sqkm", "population_per_sqkm"]
 
 _CITATION = {
     "title": "test",
@@ -119,7 +123,7 @@ def build_real_orchestrator(
     **extra: Any,
 ) -> Orchestrator:
     """An ``Orchestrator`` wired to the real ``[RegionLoader, RasterGridLoader]``
-    chain (+ ``population_per_sqkm`` unless ``with_indicator=False``). Pass
+    chain (+ :data:`POPULATION_DENSITY_SLUGS` unless ``with_indicator=False``). Pass
     different ``raster_path``/``bbox``/``attribute_key`` across runs to exercise
     idempotency. ``**extra`` forwards extra Orchestrator kwargs (e.g.
     ``event_bus``, ``lineage_emitter``, ``created_by``). ``raster_grid_params``
@@ -132,7 +136,7 @@ def build_real_orchestrator(
         scratch_dir=scratch_dir,
         code_version=code_version,
         loader_classes=[RegionLoader, RasterGridLoader],
-        indicator_slugs=["population_per_sqkm"] if with_indicator else [],
+        indicator_slugs=list(POPULATION_DENSITY_SLUGS) if with_indicator else [],
         sources={
             "region": seeded["region_src"],
             "raster_grid": seeded["raster_grid_src"],

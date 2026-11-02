@@ -15,17 +15,16 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Self
+from typing import Any, Self, cast
 
 import shapely
 from pydantic import PositiveFloat, model_validator
 
 from ghsci._abort import raise_if_aborted
+from ghsci.indicators._metric_labels import Topic
 from ghsci.indicators.builtins._accessibility_config import (
     _CURATED_CRS,
-    DESTINATION_CATEGORIES,
     SAMPLE_POINT_KEYS,
-    _DestSpec,
 )
 from ghsci.indicators.builtins._accessibility_core import (
     NetworkLocation,
@@ -39,6 +38,10 @@ from ghsci.indicators.builtins._kernels import (
     soft_threshold_score,
 )
 from ghsci.indicators.builtins._params import AccessScoreParams
+from ghsci.indicators.builtins._spatial_ops import (
+    analysis_region_geometry,
+    network_sentinel,
+)
 from ghsci.indicators.builtins.access_scores import score_array
 from ghsci.indicators.builtins.accessibility import (
     _entry_model_all_fallback,
@@ -47,6 +50,13 @@ from ghsci.indicators.builtins.accessibility import (
     _sample_distances,
     nearest_destination_field,
     shared_network_routing,
+)
+from ghsci.indicators.builtins.destinations import (
+    ROUTED,
+    Access,
+    Destination,
+    grid_access_slug,
+    score_slug,
 )
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
@@ -59,14 +69,6 @@ from ghsci.indicators.idl import (
 from ghsci.spatial.geo import reproject_many
 from ghsci.storage.interfaces.feature import PointFeatures
 from ghsci.storage.interfaces.observation import QualityFlag
-
-
-@dataclass(frozen=True)
-class GridAccessibilitySpec:
-    key: str
-    destination: _DestSpec
-    result_slug: str
-    result_name: str
 
 
 class GridAccessibilityParams(AccessScoreParams):
@@ -95,28 +97,6 @@ class GridAccessibilityParams(AccessScoreParams):
                 "accessibility_distance_m must be greater than or equal to threshold_m"
             )
         return self
-
-
-_KEYS = (
-    "fresh_food_market",
-    "convenience",
-    "pt_osm_any",
-    "public_open_space_any",
-    "public_open_space_large",
-    "pt_gtfs_any",
-    "pt_gtfs_freq_30",
-    "pt_gtfs_freq_20",
-)
-
-GRID_ACCESSIBILITY: tuple[GridAccessibilitySpec, ...] = tuple(
-    GridAccessibilitySpec(
-        key=key,
-        destination=destination,
-        result_slug=f"pct_access_500m_{key}_score",
-        result_name=f"Grid-cell access to {destination.name.removeprefix('Distance to nearest ')}",
-    )
-    for key, destination in zip(_KEYS, DESTINATION_CATEGORIES, strict=True)
-)
 
 
 @dataclass(frozen=True)
@@ -159,17 +139,9 @@ def _derive_street_origins(
     cells = [cell for cell in grid_cells if cell.type_slug == "grid_cell"]
     if not cells or not isinstance(sample_points, PointFeatures) or not sample_points:
         return None
-    region_geometries = shapely.from_wkb(
-        [
-            bytes.fromhex(feature.geometry_wkb_hex)
-            for feature in region_rows
-            if feature.type_slug == "region"
-            and not (feature.attributes_json or {}).get("buffered_from")
-        ]
-    )
-    if len(region_geometries) == 0:
+    analysis_region = analysis_region_geometry(region_rows)
+    if analysis_region is None:
         return None
-    analysis_region = shapely.union_all(region_geometries)
 
     cell_geoms = shapely.from_wkb(
         [bytes.fromhex(cell.geometry_wkb_hex) for cell in cells]
@@ -277,17 +249,9 @@ def _derive_grid_origins(
     geometries = shapely.from_wkb(
         [bytes.fromhex(cell.geometry_wkb_hex) for cell in cells]
     )
-    region_geometries = shapely.from_wkb(
-        [
-            bytes.fromhex(feature.geometry_wkb_hex)
-            for feature in region_rows
-            if feature.type_slug == "region"
-            and not (feature.attributes_json or {}).get("buffered_from")
-        ]
-    )
-    if len(region_geometries) == 0:
+    analysis_region = analysis_region_geometry(region_rows)
+    if analysis_region is None:
         return ()
-    analysis_region = shapely.union_all(region_geometries)
     support = _overlay_with_region(geometries, analysis_region)
     valid = ~shapely.is_empty(support)
     if not bool(valid.any()):
@@ -306,10 +270,7 @@ def _prepare_grid_routing(
 ) -> _GridRoutingContext | None:
     from ghsci.spatial.network_io import load_network_tables_from_feature
 
-    sentinel = next(
-        (feature for feature in inputs["network"] if feature.type_slug == "network"),
-        None,
-    )
+    sentinel = network_sentinel(inputs)
     if sentinel is None:
         return None
     network = load_network_tables_from_feature(sentinel, ctx.shared_artifacts)
@@ -404,7 +365,7 @@ def _sample_point_rows(
     ctx: IndicatorContext,
     inputs: dict[str, Any],
     params: GridAccessibilityParams,
-    spec: GridAccessibilitySpec,
+    dest: Destination,
 ) -> Iterable[IndicatorResultRow]:
     """Legacy GHSCI's grid access (``_12_aggregation``): the mean of the access scores
     of the sample points in each cell, times 100, over the cells that hold at least one.
@@ -444,7 +405,7 @@ def _sample_point_rows(
         edge_index=prep.edge_index,
         network_crs=prep.net_crs,
         destination_rows=inputs["destinations"],
-        destination=spec.destination,
+        destination=dest,
         max_distance_m=params.accessibility_distance_m,
         policy=ctx.methodology,
         shared_artifacts=ctx.shared_artifacts,
@@ -485,7 +446,7 @@ def _sample_point_rows(
     stats = field.stats
     quality: QualityFlag = "low_coverage" if _entry_model_all_fallback(stats) else "ok"
     lineage = {
-        "destination": spec.key,
+        "destination": dest.key,
         "origin_support": "sample_point_scores",
         "aggregation": "mean_of_sample_point_scores_times_100",
         "max_distance_m": params.accessibility_distance_m,
@@ -506,10 +467,10 @@ def _accessibility_kernel(
     ctx: IndicatorContext,
     inputs: dict[str, Any],
     params: GridAccessibilityParams,
-    spec: GridAccessibilitySpec,
+    dest: Destination,
 ) -> Iterable[IndicatorResultRow]:
     if getattr(ctx.methodology, "grid_access_from_sample_points", False):
-        yield from _sample_point_rows(ctx, inputs, params, spec)
+        yield from _sample_point_rows(ctx, inputs, params, dest)
         return
     routing = _prepare_grid_routing(ctx, inputs)
     if routing is None:
@@ -520,7 +481,7 @@ def _accessibility_kernel(
         edge_index=routing.edge_index,
         network_crs=routing.network_crs,
         destination_rows=inputs["destinations"],
-        destination=spec.destination,
+        destination=dest,
         max_distance_m=params.accessibility_distance_m,
         policy=ctx.methodology,
         shared_artifacts=ctx.shared_artifacts,
@@ -534,7 +495,7 @@ def _accessibility_kernel(
                 routing,
                 {},
                 params,
-                spec,
+                dest,
                 field.stats,
                 reason="no_destination_in_aoi",
             )
@@ -548,7 +509,7 @@ def _accessibility_kernel(
             )
         return
     yield from _score_rows(
-        routing, field.node_distances(), params, spec, stats=field.stats
+        routing, field.node_distances(), params, dest, stats=field.stats
     )
 
 
@@ -556,7 +517,7 @@ def _score_rows(
     routing: _GridRoutingContext,
     node_distances: Mapping[int, float],
     params: GridAccessibilityParams,
-    spec: GridAccessibilitySpec,
+    dest: Destination,
     stats: Mapping[str, int] | None = None,
 ) -> Iterable[IndicatorResultRow]:
     """Score every origin against the finished search — the kernel's tail.
@@ -570,7 +531,7 @@ def _score_rows(
     """
     if routing.origin_support == "street_samples":
         yield from _score_cells_from_origins(
-            routing, node_distances, params, spec, stats
+            routing, node_distances, params, dest, stats
         )
         return
     for i, (feature_id, location) in enumerate(routing.origins):
@@ -606,7 +567,7 @@ def _score_rows(
             value=_score(float(distance), params),
             quality_flag=("low_coverage" if _entry_model_all_fallback(stats) else "ok"),
             lineage_json={
-                "destination": spec.key,
+                "destination": dest.key,
                 "origin_support": "grid_cell",
                 "origin_location": "aoi_clipped_cell_point_on_surface",
                 "connector": "nearest_routable_edge",
@@ -626,7 +587,7 @@ def _score_cells_from_origins(
     routing: _GridRoutingContext,
     node_distances: Mapping[int, float],
     params: GridAccessibilityParams,
-    spec: GridAccessibilitySpec,
+    dest: Destination,
     stats: Mapping[str, int] | None = None,
     reason: str | None = None,
 ) -> Iterable[IndicatorResultRow]:
@@ -690,7 +651,7 @@ def _score_cells_from_origins(
             value=float(scores[position] / origins_here),
             quality_flag=("low_coverage" if _entry_model_all_fallback(stats) else "ok"),
             lineage_json={
-                "destination": spec.key,
+                "destination": dest.key,
                 "origin_support": "street_samples",
                 "origin_location": "on_network_sample_points",
                 "aggregation": "unweighted_mean_over_cell_origins",
@@ -710,17 +671,17 @@ def _score_cells_from_origins(
 
 
 def _build_accessibility(
-    spec: GridAccessibilitySpec,
+    dest: Destination,
 ) -> tuple[dict[str, Any], KernelBody]:
     def body(
         ctx: IndicatorContext, inputs: dict[str, Any], params: Any
     ) -> Iterable[IndicatorResultRow]:
-        return _accessibility_kernel(ctx, inputs, params, spec)
+        return _accessibility_kernel(ctx, inputs, params, dest)
 
     return (
         dict(
-            slug=spec.result_slug,
-            name=spec.result_name,
+            slug=grid_access_slug(dest.key),
+            name=f"Grid-cell access to {cast(Access, dest.access).phrase}",
             description=(
                 "Per-cell access score at one representative street-access "
                 "point (point_on_surface of cell ∩ analysis region), routed "
@@ -736,7 +697,7 @@ def _build_accessibility(
                 "points in the cell, over the cells that hold one; a "
                 "category no sample point reaches has no value."
             ),
-            category="accessibility",
+            category=Topic.ACCESS,
             version="2",
             computation_kind="direct",
             result_grain="grid_cell",
@@ -745,7 +706,7 @@ def _build_accessibility(
             valid_min=0.0,
             valid_max=100.0,
             aggregation_method="weighted_mean",
-            metric_family=f"sp_access_{spec.key}_score",
+            metric_family=score_slug(dest.key),
             inputs={
                 "network": FeatureInput(feature_type_slug="network"),
                 "grid_cells": FeatureInput(
@@ -754,9 +715,10 @@ def _build_accessibility(
                 "regions": FeatureInput(
                     feature_type_slug="region", projection="spatial"
                 ),
+                # Same projection as the distance producer's: the two share one
+                # nearest-destination search (and one read of the destinations).
                 "destinations": FeatureInput(
-                    feature_type_slug=spec.destination.type_slug,
-                    required=spec.destination.dest_required,
+                    feature_type_slug=dest.type_slug,
                     projection="spatial",
                 ),
                 # Optional: the all-origins support (methodology v1) scores
@@ -777,13 +739,11 @@ def _build_accessibility(
     )
 
 
-_REGISTERED = register_from_table(
-    GRID_ACCESSIBILITY, _build_accessibility, module=__name__
-)
+_REGISTERED = register_from_table(ROUTED, _build_accessibility, module=__name__)
 
 
 @indicator(
-    slug="pct_access_500m_pt_any_score",
+    slug=grid_access_slug("pt_any"),
     name="Grid-cell access to public transport (any source)",
     description=(
         "Per-cell maximum of the OSM and GTFS public-transport access "
@@ -793,7 +753,7 @@ _REGISTERED = register_from_table(
         "sample points (methodology v1 and legacy_v4_16) it is the mean of "
         "each point's maximum of the two, not the maximum of the two means."
     ),
-    category="accessibility",
+    category=Topic.ACCESS,
     version="2",
     computation_kind="composite",
     result_grain="grid_cell",
@@ -802,14 +762,14 @@ _REGISTERED = register_from_table(
     valid_min=0.0,
     valid_max=100.0,
     aggregation_method="weighted_mean",
-    metric_family="sp_access_pt_any_score",
+    metric_family=score_slug("pt_any"),
     inputs={
         "osm": IndicatorResultInput(
-            dependency_indicator_slug="pct_access_500m_pt_osm_any_score",
+            dependency_indicator_slug=grid_access_slug("pt_osm_any"),
             projection="values",
         ),
         "gtfs": IndicatorResultInput(
-            dependency_indicator_slug="pct_access_500m_pt_gtfs_any_score",
+            dependency_indicator_slug=grid_access_slug("pt_gtfs_any"),
             projection="values",
             required=False,
         ),
@@ -820,7 +780,7 @@ _REGISTERED = register_from_table(
         # is a mean over its sample points: ``grid_access_from_sample_points`` and the
         # all-origins grid of v1.
         "sp_pt_any": IndicatorResultInput(
-            dependency_indicator_slug="sp_access_pt_any_score",
+            dependency_indicator_slug=score_slug("pt_any"),
             grouped_by="grid_cell",
             aggregation="mean",
             required=False,
@@ -851,8 +811,6 @@ def grid_access_pt_any(
 
 
 __all__ = [
-    "GRID_ACCESSIBILITY",
     "GridAccessibilityParams",
-    "GridAccessibilitySpec",
     "grid_access_pt_any",
 ]

@@ -1,6 +1,7 @@
 import type { ReadonlyURL } from '$app/state';
 import { analysisStateQuery } from '#lib/api/analysis.js';
 import { projectIndicatorsQuery } from '#lib/api/indicators.js';
+import { catalogEnumsQuery } from '#lib/api/queries.js';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { problemMessage } from '#lib/api/submit.js';
@@ -14,6 +15,7 @@ import {
 	type WorkflowStartRequest
 } from '#lib/api/workflow.js';
 import { buildAnalysisWorkflowView } from '#lib/components/analysis/workflowModel.js';
+import type { Topic } from '#lib/components/indicators/families.js';
 import type { WorkflowBarAction } from '#lib/components/workflow/model.js';
 import { getProjectReadiness } from '#lib/settings/readiness.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
@@ -112,6 +114,8 @@ export function createAnalysisWorkflowController(options: {
 		() => inspectorOpen || !!activeWorkflow
 	);
 	const indicatorList = projectIndicatorsQuery(projectId);
+	const enums = catalogEnumsQuery();
+	const topics = $derived((enums.data as { topics?: Topic[] } | undefined)?.topics ?? []);
 	let updating = $state(false);
 	let rebuilding = $state(false);
 	let cancelling = $state(false);
@@ -129,6 +133,7 @@ export function createAnalysisWorkflowController(options: {
 			detail: workflowDetail.data ?? null,
 			analysis,
 			indicatorCatalog,
+			topics,
 			updating,
 			running
 		})

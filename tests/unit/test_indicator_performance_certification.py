@@ -65,8 +65,10 @@ def test_rollup_catalog_is_classified_by_shared_execution_pattern() -> None:
     assert len(inventory["relational_rollup.weighted_mean"]) == 17
     # ... plus the four columns of legacy's population grid (S3.6): area, population,
     # intersection count and intersection density. ... plus each destination
-    # category's per-cell count (G2, 9).
-    assert len(inventory["kernel.direct.grid_cell"]) == 22
+    # category's per-cell count (G2, 9). -2 (ratios): ``population_per_sqkm`` and
+    # ``grid_intersections_per_sqkm`` are composite ratios of stored results now
+    # (``city_profile.RATIOS``), not direct grid kernels.
+    assert len(inventory["kernel.direct.grid_cell"]) == 20
     assert "grid_sample_point_count" in inventory["relational_feature.count"]
 
 

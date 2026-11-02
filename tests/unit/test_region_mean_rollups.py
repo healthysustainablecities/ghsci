@@ -15,7 +15,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.indicators import builtins  # noqa: F401  (side-effect: registers builtins)
-from ghsci.indicators._metric_labels import BASIS_NOTES
+from ghsci.indicators._metric_labels import BASIS_NOTES, Topic
 from ghsci.indicators.builtins._rollups import ROLLUPS, Rollup, _build
 from ghsci.indicators.idl import IndicatorResultInput
 from ghsci.indicators.metrics import _basis, metric_families, published_metrics
@@ -69,7 +69,14 @@ def test_the_weighting_is_the_populations_unless_a_row_says_otherwise() -> None:
     assert sorted(r.slug for r in plain) == sorted(PAIRS)
     assert all(r.to_grain == "region" for r in plain)
     assert (
-        Rollup(base_slug="a", to_grain="region", slug="b", name="c", unit="x").weighting
+        Rollup(
+            base_slug="a",
+            to_grain="region",
+            slug="b",
+            name="c",
+            unit="x",
+            category=Topic.ACCESS,
+        ).weighting
         == "population"
     )
 

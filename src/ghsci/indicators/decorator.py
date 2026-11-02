@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
-from ghsci.indicators._metric_labels import MetricLabel
+from ghsci.indicators._metric_labels import MetricLabel, Topic
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
     IndicatorContext,
@@ -61,7 +61,9 @@ class IndicatorSpec(BaseModel):
     slug: str
     name: str
     description: str | None = None
-    category: str | None = None
+    category: Topic | None = None
+    """The indicator's topic (``_metric_labels.Topic``): the one grouping every
+    view uses. A published metric's topic is its publication owner's category."""
     metric_family: str | None = None
     """Optional explicit metric-family id, grouping this slug with its
     other-grain siblings when there is NO aggregate edge to derive the grouping
@@ -123,6 +125,14 @@ class IndicatorSpec(BaseModel):
                     "scientific_resources requires package:relative/path identifiers"
                 )
         return values
+
+    @model_validator(mode="after")
+    def _publication_has_topic(self) -> IndicatorSpec:
+        if self.publication is not None and self.category is None:
+            raise IndicatorDefinitionError(
+                f"{self.slug}: a publication needs a category, its topic"
+            )
+        return self
 
     @model_validator(mode="after")
     def _supported_execution_contract(self) -> IndicatorSpec:
@@ -307,7 +317,7 @@ def indicator(
     value_type: ValueType,
     inputs: dict[str, InputBase],
     description: str | None = None,
-    category: str | None = None,
+    category: Topic | None = None,
     metric_family: str | None = None,
     publication: MetricLabel | None = None,
     scientific_resources: tuple[str, ...] = (),

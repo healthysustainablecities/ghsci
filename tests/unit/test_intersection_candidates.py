@@ -32,9 +32,9 @@ from ghsci.indicators.builtins.accessibility import (
     _intersection_points,
     _intersection_rule,
 )
-from ghsci.indicators.builtins.covariates import (
-    IntersectionCountParams,
-    compute_intersection_count,
+from ghsci.indicators.builtins.city_profile import IntersectionCountParams
+from ghsci.indicators.builtins.city_profile import (
+    intersection_count as compute_intersection_count,  # generated, named by slug
 )
 from ghsci.indicators.methodology import resolve_methodology
 from tests.unit.test_indicator_covariates import (

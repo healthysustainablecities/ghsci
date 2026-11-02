@@ -25,6 +25,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import (
+    POPULATION_DENSITY_SLUGS,
     build_real_orchestrator,
     seed_real_chain_backend,
     write_population_raster,
@@ -115,14 +116,20 @@ def test_a_run_names_its_input_and_output_datasets(
     assert inputs[raster].facets["version"]["datasetVersion"] == sha256_file(raster)
     assert inputs[raster].facets["ghsci_input"]["sha256"] == sha256_file(raster)
 
-    (published,) = [
-        task.indicator_result_set_id
+    # One output per indicator: the density and the two results it divides.
+    published = {
+        task.node_ref: task.indicator_result_set_id
         for task in global_backend.task.list_for_run(run.id)
         if task.indicator_result_set_id is not None
-    ]
-    (output,) = complete.outputs
-    facet = output.facets["ghsci_result_set"]
-    assert facet["result_set_id"] == str(published)
+    }
+    assert set(published) == set(POPULATION_DENSITY_SLUGS)
+    outputs = {
+        output.facets["ghsci_result_set"]["indicator_slug"]: output
+        for output in complete.outputs
+    }
+    assert set(outputs) == set(POPULATION_DENSITY_SLUGS)
+    facet = outputs["population_per_sqkm"].facets["ghsci_result_set"]
+    assert facet["result_set_id"] == str(published["population_per_sqkm"])
     assert facet["indicator_slug"] == "population_per_sqkm"
     assert facet["methodology"]["policy_sha256"] == policy_sha256(
         resolve_methodology("legacy_v0")

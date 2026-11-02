@@ -193,7 +193,7 @@ def english() -> dict[str, str]:
     from ghsci.indicators._metric_labels import (
         BASIS_NOTES,
         GRAIN_LABELS,
-        TOPICS,
+        Topic,
     )
     from ghsci.indicators.metrics import metric_publications
     from ghsci.settings.project_config import ProjectConfig
@@ -205,7 +205,7 @@ def english() -> dict[str, str]:
         words[f"metric.{key}.unit_label"] = copy.unit_label
         if copy.grid_unit_label:
             words[f"metric.{key}.grid_unit_label"] = copy.grid_unit_label
-    words.update({f"topic.{key}": label for key, label in TOPICS})
+    words.update({f"topic.{topic.value}": topic.label for topic in Topic})
     words.update({f"grain.{key}": label for key, label in GRAIN_LABELS.items()})
     words.update({f"basis.{key}": note for key, note in BASIS_NOTES.items()})
     words.update(
@@ -253,12 +253,12 @@ def localized_metrics(
     labels within each topic, as English is."""
     if locale == BASE_LOCALE:
         return items
-    from ghsci.indicators._metric_labels import BASIS_NOTES, TOPICS
+    from ghsci.indicators._metric_labels import BASIS_NOTES, Topic
     from ghsci.indicators.metrics import metric_publications
 
     publications = metric_publications()
     basis_of = {note: kind for kind, note in BASIS_NOTES.items()}
-    topic_rank = {key: rank for rank, (key, _) in enumerate(TOPICS)}
+    topic_rank = {topic.value: rank for rank, topic in enumerate(Topic)}
 
     def say(key: str, english_text: str) -> str:
         return translate(locale, key, english_text)
@@ -308,6 +308,20 @@ def localized_layer_names(
     ]
 
 
+def localized_topics(locale: str) -> list[dict[str, str]]:
+    """``/catalog/enums`` topics, ``{key, label}`` in display order and in ``locale``:
+    the one source of a topic's heading for every view that groups indicators."""
+    from ghsci.indicators._metric_labels import Topic
+
+    return [
+        {
+            "key": topic.value,
+            "label": translate(locale, f"topic.{topic.value}", topic.label),
+        }
+        for topic in Topic
+    ]
+
+
 def localized_countries(
     countries: list[dict[str, Any]], locale: str
 ) -> list[dict[str, Any]]:
@@ -336,6 +350,7 @@ __all__ = [
     "LocaleDep",
     "english",
     "localized_countries",
+    "localized_topics",
     "localized_layer_names",
     "localized_metrics",
     "localized_schema",

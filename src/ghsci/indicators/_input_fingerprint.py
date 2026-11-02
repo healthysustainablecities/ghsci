@@ -46,8 +46,10 @@ def _shared_core_files() -> list[Path]:
       reprojection — consumed by the accessibility kernels)
 
     Convention (load-bearing): a **public** module in ``builtins/`` (e.g.
-    ``accessibility.py``, ``covariates.py``) is a *family* module — its edits
-    bust the slugs it defines and dependent families (the per-module level). An **underscore**
+    ``accessibility.py``, ``city_profile.py``) is a *family* module — its edits
+    bust the slugs it defines and dependent families (the per-module level). A
+    public module may also be a data table the families import (the destination
+    registry, ``destinations.py``): its edits bust only its importers. An **underscore**
     module in ``builtins/`` is shared plumbing — its edits bust everything.
     ``_rollups.py`` defines slugs AND sits in the shared bucket; its edits are
     table-wide by nature, so bust-all is the correct grain there.
@@ -145,7 +147,7 @@ def indicator_code_version(spec: IndicatorSpec) -> str:
       shared formula changes;
     - the **per-module level** (the source file of ``spec.implementation_ref``'s
       module) busts only the slugs a family module defines — editing
-      ``covariates.py`` no longer forces the ~13-minute accessibility Dijkstras
+      ``city_profile.py`` no longer forces the ~13-minute accessibility Dijkstras
       to recompute.
 
     The family level includes imported builtin helpers and families. Scientific

@@ -5,26 +5,28 @@ global ``indicator_registry``. Importing this package eagerly
 imports every builtin so they are available to the planner/worker
 without callers needing to know module paths.
 
-Per ``docs/architecture/M10_INDICATOR_DESIGN.md`` §4 the v1 catalog
-is decomposed across:
+The catalog is organised one home per concept:
 
-- ``accessibility``          — distance + density producers (10 scalar `direct`
-                               metrics; the per-sample-point Dijkstra core that
-                               used to live in the AccessibilityLoader)
-- ``grid_accessibility``     — population-independent generic accessibility at
-                               every AOI grid cell (fused routing + scoring)
-- ``access_scores``          — Family 1 (8 sample-point access scores)
-- ``composites``             — Family 3 (pt_any_score, daily_living, walkability_index)
+- ``destinations``           — the destination registry: every destination's key,
+                               feature filter, copy and measures, declared once.
+                               The access and count families are generated from it.
+- ``accessibility``          — the routed producers: the distance to each
+                               destination and the two neighbourhood densities (the
+                               per-sample-point Dijkstra core)
+- ``access_scores``          — the sample-point access score of each destination
+- ``grid_accessibility``     — population-independent access at every AOI grid cell
+                               (fused routing + scoring), plus the grid pt_any
+- ``composites``             — sample-point pt_any, daily living, walkability, the
+                               25-city walkability terms, and the reference flags
+                               (``REFERENCE_FLAGS``)
+- ``city_profile``           — area, population, point counts (``PointCount``) and
+                               ratios (``Ratio``) at grid and region grain: the
+                               legacy grid columns and city covariates, and the
+                               destination counts and densities
 - ``_rollups``               — every grid_cell + region rollup (a coarser-grain
-                               indicator = the finer grain aggregated up). One
-                               generated table; supersedes the former Family 2-gc
-                               (``density``), Family 4 (``grid_aggregations``) and
-                               Family 5 (``city_aggregations``) modules.
-- ``covariates``             — region-grain reporting covariates (pop / intersection
-                               density + counts)
-- ``destinations``           — destination counts and densities per POI category
-                               (grid + region), generated from ``DESTINATIONS``
-- ``population_per_sqkm``    — first canonical reference indicator (M5)
+                               indicator = the finer grain aggregated up), one table
+- ``_spatial_ops``           — the shared spatial primitives (CRS, region, cell
+                               polygons, point counting, areas), one copy each
 
 There is ONE unified indicator set. Legacy/modern divergences (binary vs
 soft-threshold access, sum vs weighted-mean daily-living, within-city vs
@@ -45,10 +47,6 @@ from ghsci.indicators.builtins import (  # noqa: F401  (side-effect imports)
     _rollups,
     access_scores,
     accessibility,
+    city_profile,
     composites,
-    covariates,
-    destinations,
 )
-from ghsci.indicators.builtins.population_per_sqkm import compute_population_per_sqkm
-
-__all__ = ["compute_population_per_sqkm"]

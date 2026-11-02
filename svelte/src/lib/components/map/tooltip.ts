@@ -74,7 +74,7 @@ export const fmt = {
 	/** Classify a transit stop's `headway_min` against the two frequent-service
 	 *  thresholds this app actually publishes — ≤20 min (WHO Healthy Cities lean) and
 	 *  ≤30 min (Boeing & Higgs 2022) — which are the SAME cutoffs the
-	 *  `sp_distance_pt_stop_headway_le_{20,30}_m` indicators gate on. So the popup states
+	 *  `sp_distance_pt_gtfs_freq_{20,30}_m` indicators gate on. So the popup states
 	 *  what the analysis computed, rather than an invented band.
 	 *
 	 *  Classification belongs HERE, not in the loader: it is a view of `headway_min`, and

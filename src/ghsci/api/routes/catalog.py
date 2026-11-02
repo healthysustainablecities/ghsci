@@ -25,6 +25,7 @@ from ghsci.api.vocabulary import (
     deployment_languages,
     localized_countries,
     localized_metrics,
+    localized_topics,
 )
 from ghsci.catalog import DatasetPreset, enums_payload, preset_registry
 from ghsci.i18n.languages import Status
@@ -53,9 +54,11 @@ def list_presets(
 
 @router.get("/enums")
 def get_enums(request: Request, locale: LocaleDep) -> Response:
-    """Country names in the request's language, from CLDR."""
+    """Country names in the request's language, from CLDR, and the indicator
+    topics' headings in it."""
     payload = enums_payload().model_dump(mode="json")
     payload["countries"] = localized_countries(payload["countries"], locale)
+    payload["topics"] = localized_topics(locale)
     return _etagged(payload, request, locale)
 
 

@@ -24,6 +24,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import (
+    POPULATION_DENSITY_SLUGS,
     build_real_orchestrator,
     seed_real_chain_backend,
     write_population_raster,
@@ -74,6 +75,9 @@ def test_cached_and_uncached_workers_agree_on_fingerprint_and_values(
     assert ingest.status == "succeeded"
 
     def run(worker: IndicatorWorker) -> Any:
+        # ``population_per_sqkm`` divides two stored results: compute them first.
+        for upstream in POPULATION_DENSITY_SLUGS[:-1]:
+            assert worker.run_indicator(upstream).status == "succeeded"
         return worker.run_indicator("population_per_sqkm")
 
     cached_worker = IndicatorWorker(

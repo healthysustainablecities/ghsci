@@ -22,10 +22,8 @@ import shapely.ops
 import shapely.wkb
 from pyproj import Transformer
 
-from ghsci.indicators.builtins.covariates import (
+from ghsci.indicators.builtins.city_profile import (
     IntersectionCountParams,
-    compute_intersections_per_sqkm,
-    compute_pop_per_sqkm,
     compute_region_area_sqkm,
 )
 from ghsci.indicators.methodology import resolve_methodology
@@ -42,6 +40,8 @@ from tests.unit.test_indicator_covariates import (
     _feat,
     _intersection_graph,
     _network_sentinel,
+    compute_intersections_per_sqkm,
+    compute_pop_per_sqkm,
 )
 from tests.unit.test_region_loader_unit import _make_ctx
 
@@ -206,10 +206,13 @@ def test_the_city_population_density_divides_by_the_planar_area() -> None:
     (row,) = compute_pop_per_sqkm(_ctx("legacy_v4_16"), inputs, None)
     # legacy stores the density as a whole number
     assert row.value == float(round(1000.0 / PLANAR))
-    assert row.lineage_json["method"] == "planar_area_in_metric_crs"
+    # The density divides by the stored area; the area's row says how it was measured.
+    area = _area_row("legacy_v4_16", region)
+    assert area.lineage_json["method"] == "planar_area_in_metric_crs"
     (own,) = compute_pop_per_sqkm(_ctx("legacy_v0"), inputs, None)
     assert own.value == pytest.approx(1000.0 / _geodesic(region))
-    assert own.lineage_json["method"] == "geodesic_area_via_pyproj_Geod_WGS84"
+    own_area = _area_row("legacy_v0", region)
+    assert own_area.lineage_json["method"] == "geodesic_area_via_pyproj_Geod_WGS84"
 
 
 def test_the_city_intersection_density_divides_by_the_planar_area(
@@ -233,8 +236,10 @@ def test_the_city_intersection_density_divides_by_the_planar_area(
     )
     (row,) = compute_intersections_per_sqkm(legacy, inputs, params)
     assert row.value == 1 / PLANAR
-    assert row.lineage_json["method"] == "planar_area_in_metric_crs"
-    assert row.lineage_json["area_crs"] == _METRIC_CRS
+    # The density divides by the stored area; the area's row says how it was measured.
+    (area,) = compute_region_area_sqkm(legacy, {"region": [region]}, None)
+    assert area.lineage_json["method"] == "planar_area_in_metric_crs"
+    assert area.lineage_json["area_crs"] == _METRIC_CRS
     (own,) = compute_intersections_per_sqkm(own_ctx, inputs, params)
     assert own.value == pytest.approx(1 / _geodesic(region))
 

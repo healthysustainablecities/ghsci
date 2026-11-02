@@ -10,8 +10,8 @@ declaration table. See ``docs/architecture/11_INDICATOR_CATALOG.md``.
 
 Each chain (a sample_point base indicator) rolls up to a ``grid_cell`` mean and a
 ``region`` population-weighted mean. Sample-point bases (access scores, composites,
-density producers) and the non-rollup direct indicators (``population_per_sqkm``,
-``pop_per_sqkm``, covariates) stay authored in their own modules — a rollup
+density producers) and the city profile (area, population, counts and their
+ratios, ``city_profile.py``) stay authored in their own modules — a rollup
 changes only the *grain*, never the quantity (a region rollup with ``weighting="none"``
 is the plain mean of the grid cells, a different quantity from the population-weighted
 one, and so a metric family of its own).
@@ -20,17 +20,24 @@ one, and so a metric family of its own).
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.indicators._metric_labels import MetricLabel
+from ghsci.indicators._metric_labels import MetricLabel, Topic
 from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
     population_boundary_lineage,
 )
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
+from ghsci.indicators.builtins.composites import REFERENCE_FLAGS
+from ghsci.indicators.builtins.destinations import (
+    ROUTED,
+    Access,
+    access_share_slug,
+    grid_access_slug,
+)
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
     IndicatorContext,
@@ -90,8 +97,10 @@ class Rollup(BaseModel):
     slug: str
     name: str
     unit: str
+    category: Topic
+    """The rollup's topic: its base's (a coarser grain changes the grain, never the
+    quantity, so never its topic)."""
     publication: MetricLabel | None = None
-    category: str = "aggregation"
     valid_min: float | None = 0.0
     valid_max: float | None = None
     grid_alias: str = "sp_scores"
@@ -121,17 +130,10 @@ def _build(r: Rollup) -> tuple[dict[str, Any], KernelBody]:
         aggregation_method="weighted_mean",
     )
     if r.to_grain == "grid_cell":
-        if r.category == "density":
-            description = (
-                f"Grid-cell mean of upstream {r.base_slug!r} sample-point results, "
-                "grouped via direct parent containment "
-                "(sample_point.parent_type_slug='grid_cell')."
-            )
-        else:
-            description = (
-                f"Mean of upstream {r.base_slug!r} sample-point results, "
-                "grouped to grid_cell via direct parent containment."
-            )
+        description = (
+            f"Mean of upstream {r.base_slug!r} sample-point results, "
+            "grouped to grid_cell via direct parent containment."
+        )
         kwargs = dict(
             **common,
             description=description,
@@ -198,98 +200,40 @@ def _build(r: Rollup) -> tuple[dict[str, Any], KernelBody]:
     return kwargs, _city_weighted_mean_kernel
 
 
-# (key, grid slug, region slug + name) for the 9 access chains. The grid slugs
-# are authored by ``grid_accessibility`` (this table only names the rollup
-# BASE); the region rollup is the population-weighted percentage view.
-_ACCESS: tuple[tuple[str, str, str, str], ...] = (
-    (
-        "fresh_food_market",
-        "pct_access_500m_fresh_food_market_score",
-        "pop_pct_access_500m_fresh_food_market_score",
-        "Population-weighted regional access to fresh food market",
-    ),
-    (
-        "convenience",
-        "pct_access_500m_convenience_score",
-        "pop_pct_access_500m_convenience_score",
-        "Population-weighted regional access to convenience store",
-    ),
-    (
-        "pt_osm_any",
-        "pct_access_500m_pt_osm_any_score",
-        "pop_pct_access_500m_pt_osm_any_score",
-        "Population-weighted regional access to public transport (OSM)",
-    ),
-    (
-        "public_open_space_any",
-        "pct_access_500m_public_open_space_any_score",
-        "pop_pct_access_500m_public_open_space_any_score",
-        "Population-weighted regional access to public open space",
-    ),
-    (
-        "public_open_space_large",
-        "pct_access_500m_public_open_space_large_score",
-        "pop_pct_access_500m_public_open_space_large_score",
-        "Population-weighted regional access to large public open space",
-    ),
-    (
-        "pt_gtfs_any",
-        "pct_access_500m_pt_gtfs_any_score",
-        "pop_pct_access_500m_pt_gtfs_any_score",
-        "Population-weighted regional access to public transport (GTFS)",
-    ),
-    (
-        "pt_gtfs_freq_30",
-        "pct_access_500m_pt_gtfs_freq_30_score",
-        "pop_pct_access_500m_pt_gtfs_freq_30_score",
-        "Population-weighted regional access to PT (GTFS, headway <=30min)",
-    ),
-    (
-        "pt_gtfs_freq_20",
-        "pct_access_500m_pt_gtfs_freq_20_score",
-        "pop_pct_access_500m_pt_gtfs_freq_20_score",
-        "Population-weighted regional access to PT (GTFS, headway <=20min)",
-    ),
-    (
-        "pt_any",
-        "pct_access_500m_pt_any_score",
-        "pop_pct_access_500m_pt_any_score",
-        "Population-weighted regional access to public transport",
-    ),
-)
-
-
 def _access_rollups() -> list[Rollup]:
-    """Regional population-weighted summaries of direct grid accessibility.
+    """Regional population-weighted summaries of direct grid accessibility, one per
+    routed destination of the registry and one for ``pt_any`` (the better of the
+    GTFS and OpenStreetMap stops).
 
     Grid accessibility is no longer a mean over persisted street samples. Its
     complete grid result is authored by ``grid_accessibility``; only the
     scientifically separate population-weighted regional view is a rollup.
     """
-    out: list[Rollup] = []
-    for _key, grid_slug, region_slug, region_name in _ACCESS:
-        out.append(
-            Rollup(
-                base_slug=grid_slug,
-                to_grain="region",
-                slug=region_slug,
-                name=region_name,
-                unit="percent_0_100",
-                valid_max=100.0,
-            )
+    phrases = [(d.key, cast(Access, d.access).phrase) for d in ROUTED]
+    return [
+        Rollup(
+            base_slug=grid_access_slug(key),
+            to_grain="region",
+            slug=access_share_slug(key),
+            category=Topic.ACCESS,
+            name=f"Population-weighted regional access to {phrase}",
+            unit="percent_0_100",
+            valid_max=100.0,
         )
-    return out
+        for key, phrase in [*phrases, ("pt_any", "public transport (any source)")]
+    ]
 
 
 # Non-access chains: composites (daily_living, walkability) + the two neighbourhood
-# densities. Grid densities keep category="density" + alias "sp_density"; region
-# rollups are all category="aggregation". index metrics have no valid_max, and
+# densities. Grid densities keep the alias "sp_density"; every rollup names its
+# base's topic. index metrics have no valid_max, and
 # region index metrics have no valid_min either (matching the former tables).
 _OTHER: tuple[Rollup, ...] = (
     Rollup(
         base_slug="sp_daily_living_score",
         to_grain="grid_cell",
         slug="local_daily_living",
+        category=Topic.ACCESS,
         name="Grid-cell mean daily living score",
         unit="index",
     ),
@@ -297,6 +241,7 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="local_daily_living",
         to_grain="region",
         slug="pop_daily_living",
+        category=Topic.ACCESS,
         name="Population-weighted regional daily living score",
         unit="index",
         valid_min=None,
@@ -305,6 +250,7 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="sp_walkability_index",
         to_grain="grid_cell",
         slug="local_walkability",
+        category=Topic.WALKABILITY,
         name="Grid-cell mean walkability index",
         unit="index",
         # A mean of z-scores is negative for anywhere below the city mean, so it
@@ -318,6 +264,7 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="local_walkability",
         to_grain="region",
         slug="pop_walkability",
+        category=Topic.WALKABILITY,
         name="Population-weighted regional walkability",
         unit="index",
         valid_min=None,
@@ -327,20 +274,20 @@ _OTHER: tuple[Rollup, ...] = (
             label="Neighbourhood population density",
             summary="People per km² in the surrounding walkable neighbourhood.",
             unit_label="people per km²",
-            topic="density",
         ),
         base_slug="sp_local_nh_avg_pop_density",
         to_grain="grid_cell",
         slug="local_nh_population_density",
+        category=Topic.DENSITY,
         name="Grid-cell mean local-neighbourhood population density",
         unit="people_per_km2",
-        category="density",
         grid_alias="sp_density",
     ),
     Rollup(
         base_slug="local_nh_population_density",
         to_grain="region",
         slug="pop_nh_pop_density",
+        category=Topic.DENSITY,
         name="Population-weighted regional neighbourhood population density",
         unit="people_per_km2",
     ),
@@ -349,20 +296,20 @@ _OTHER: tuple[Rollup, ...] = (
             label="Neighbourhood street connectivity",
             summary="Street intersections per km² in the surrounding walkable neighbourhood.",
             unit_label="intersections per km²",
-            topic="density",
         ),
         base_slug="sp_local_nh_avg_intersection_density",
         to_grain="grid_cell",
         slug="local_nh_intersection_density",
+        category=Topic.DENSITY,
         name="Grid-cell mean local-neighbourhood intersection density",
         unit="intersections_per_km2",
-        category="density",
         grid_alias="sp_density",
     ),
     Rollup(
         base_slug="local_nh_intersection_density",
         to_grain="region",
         slug="pop_nh_intersection_density",
+        category=Topic.DENSITY,
         name="Population-weighted regional neighbourhood intersection density",
         unit="intersections_per_km2",
     ),
@@ -375,11 +322,11 @@ _OTHER: tuple[Rollup, ...] = (
             label="Neighbourhood population density, simple average",
             summary="The plain average over the city's map squares, whether or not anyone lives there.",
             unit_label="people per km²",
-            topic="density",
         ),
         base_slug="local_nh_population_density",
         to_grain="region",
         slug="mean_nh_pop_density",
+        category=Topic.DENSITY,
         name="Regional mean neighbourhood population density",
         unit="people_per_km2",
         weighting="none",
@@ -389,11 +336,11 @@ _OTHER: tuple[Rollup, ...] = (
             label="Neighbourhood street connectivity, simple average",
             summary="The plain average over the city's map squares, whether or not anyone lives there.",
             unit_label="intersections per km²",
-            topic="density",
         ),
         base_slug="local_nh_intersection_density",
         to_grain="region",
         slug="mean_nh_intersection_density",
+        category=Topic.DENSITY,
         name="Regional mean neighbourhood intersection density",
         unit="intersections_per_km2",
         weighting="none",
@@ -403,11 +350,11 @@ _OTHER: tuple[Rollup, ...] = (
             label="Daily living amenities nearby, simple average",
             summary="The plain average over the city's map squares, whether or not anyone lives there.",
             unit_label="amenities nearby (0 to 3)",
-            topic="access",
         ),
         base_slug="local_daily_living",
         to_grain="region",
         slug="mean_daily_living",
+        category=Topic.ACCESS,
         name="Regional mean daily living score",
         unit="index",
         valid_min=None,
@@ -418,54 +365,38 @@ _OTHER: tuple[Rollup, ...] = (
             label="Walkability, simple average",
             summary="The plain average over the city's map squares, whether or not anyone lives there.",
             unit_label="relative score",
-            topic="walkability",
         ),
         base_slug="local_walkability",
         to_grain="region",
         slug="mean_walkability",
+        category=Topic.WALKABILITY,
         name="Regional mean walkability",
         unit="index",
         valid_min=None,
         weighting="none",
     ),
-    # Legacy GHSCI's report shares: the population living in neighbourhoods that
-    # meet the 25-city walking thresholds, or whose walkability is above or below
-    # the 25-city median (the grid flags are 100 or 0).
-    Rollup(
-        base_slug="local_nh_population_density_meets_threshold",
-        to_grain="region",
-        slug="pop_pct_nh_population_density_meets_threshold",
-        name="Population share in neighbourhoods meeting the density threshold",
-        unit="percent_0_100",
-        valid_max=100.0,
-    ),
-    Rollup(
-        base_slug="local_nh_intersection_density_meets_threshold",
-        to_grain="region",
-        slug="pop_pct_nh_intersection_density_meets_threshold",
-        name="Population share in neighbourhoods meeting the connectivity threshold",
-        unit="percent_0_100",
-        valid_max=100.0,
-    ),
-    Rollup(
-        base_slug="all_cities_walkability_above_median",
-        to_grain="region",
-        slug="pop_pct_all_cities_walkability_above_median",
-        name="Population share with walkability above the 25-city median",
-        unit="percent_0_100",
-        valid_max=100.0,
-    ),
-    Rollup(
-        base_slug="all_cities_walkability_below_median",
-        to_grain="region",
-        slug="pop_pct_all_cities_walkability_below_median",
-        name="Population share with walkability below the 25-city median",
-        unit="percent_0_100",
-        valid_max=100.0,
-    ),
 )
 
-ROLLUPS: tuple[Rollup, ...] = (*_access_rollups(), *_OTHER)
+
+def _reference_shares() -> list[Rollup]:
+    """Legacy GHSCI's report shares: the population living in neighbourhoods that meet
+    the 25-city walking thresholds, or whose walkability is above or below the 25-city
+    median, one per flag of ``composites.REFERENCE_FLAGS`` (the flags are 100 or 0)."""
+    return [
+        Rollup(
+            base_slug=flag.slug,
+            to_grain="region",
+            slug=flag.share_slug,
+            category=Topic.WALKABILITY,
+            name=flag.share_name,
+            unit="percent_0_100",
+            valid_max=100.0,
+        )
+        for flag in REFERENCE_FLAGS
+    ]
+
+
+ROLLUPS: tuple[Rollup, ...] = (*_access_rollups(), *_OTHER, *_reference_shares())
 
 _REGISTERED = register_from_table(ROLLUPS, _build, module=__name__)
 

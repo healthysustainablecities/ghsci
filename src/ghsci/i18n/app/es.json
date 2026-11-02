@@ -96,6 +96,7 @@
 	"topic.access": "Acceso a destinos",
 	"topic.walkability": "Caminabilidad",
 	"topic.density": "Densidad y conectividad de las calles",
+	"topic.destinations": "Destinos",
 	"topic.city_profile": "Perfil de la ciudad",
 	"grain.grid_cell": "Cuadrícula del mapa",
 	"grain.region": "Toda la ciudad",

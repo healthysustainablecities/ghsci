@@ -1,306 +1,243 @@
-"""Destination summaries — how many destinations of each category an area holds.
+"""The destination registry: every destination the catalog measures, declared once.
 
-Legacy GHSCI's ``_08_destination_summary``: per grid cell (``population_dest_summary``)
-and per study region (``urban_dest_summary``), the number of destinations of each
-category, with the region's count per km² (``dest_per_sqkm``) and per km² per 10,000
-residents (``dest_per_sqkm_per_10kpop``).
+A destination is a key and a feature filter (as in cityseer's ``accessibility_keys``
+or an OSMnx tag predicate), plus the words a reader sees for it and which measures
+apply. Every family reads this table:
 
-Four indicators per category of the ``PoiLoader`` taxonomy
-(``loaders/data/who_destinations.yaml``), generated from :data:`DESTINATIONS` — one
-row per category, so a new category is one row:
+- ``access`` (routed over the pedestrian network): ``sp_distance_<key>_m``
+  (``accessibility``), ``sp_access_<key>_score`` (``access_scores``),
+  ``pct_access_500m_<key>_score`` (``grid_accessibility``) and the regional share
+  ``pop_pct_access_500m_<key>_score`` (``_rollups``);
+- ``count_noun`` (counted in areas): ``grid_dest_count_<key>``, ``dest_count_<key>``,
+  ``dest_per_sqkm_<key>`` and ``dest_per_sqkm_per_10kpop_<key>`` (``city_profile``).
 
-- ``grid_dest_count_<key>`` — ``grid_cell``, ``direct``: destinations in each cell.
-- ``dest_count_<key>`` — ``region``, ``direct``: destinations inside the unbuffered
-  analysis region (legacy ``urban_study_region``).
-- ``dest_per_sqkm_<key>`` — ``region``, ``composite``: that count over
-  ``region_area_sqkm``.
-- ``dest_per_sqkm_per_10kpop_<key>`` — ``region``, ``composite``: the count per km²
-  over ``region_population`` / 10,000.
+So "access to pharmacy" or "count of restaurants" is one row here (and, for a new POI
+category, its OSM rule in ``loaders/data/who_destinations.yaml``).
 
-The two densities read the city's own area and population figures rather than
-measuring them again, so the area rule (geodesic, or planar under ``legacy_v4_16``)
-and the border-cell population rule are the ones those figures state.
+A ``Destination`` is also the routing key itself: frozen and hashed by value, it keys
+the run-scoped nearest-destination search, so the grid and sample-point producers of
+one destination share one Dijkstra. Its ``criterion or predicate_kind`` is the
+``category`` of every distance row's lineage.
 
-**Counting.** A destination is a point (``PoiLoader`` emits one per venue), counted in
-every area it intersects, its boundary included, as legacy's ``ST_Intersects``; the test
-runs in the network's metric CRS, in the cell polygons the intersection counts use (the
-exact lattice box under a methodology whose ``cell_bounds`` asks). Every cell and the
-region emit a count, ``0`` included: legacy's ``GROUP BY`` leaves an empty cell or an
-absent category out, which would read as unknown rather than none. Which venues are
-destinations is the POI loader's: whether twin OSM elements of one venue merge is the
-project's ``poi.conflation`` (``none`` by default: every element counts, as in legacy),
-and how an element becomes a point is the methodology's ``destination_osm_model``.
+This is a public module on purpose. An underscore builtin is shared core, whose edit
+recomputes every indicator; this one is hashed only into the families that import
+it. ponytail: the copy strings below are part of those families' code identity, so
+an edit to portal copy recomputes the access producers too (rare; one-row
+extensibility is worth it).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Any, NamedTuple
+from typing import Literal, Self
 
-import numpy as np
-import shapely
-import shapely.wkb
-
-from ghsci.indicators._metric_labels import MetricLabel
-from ghsci.indicators.builtins._accessibility_config import _CURATED_CRS
-from ghsci.indicators.builtins._accessibility_core import _reproject
-from ghsci.indicators.builtins._factory import KernelBody, register_from_table
-from ghsci.indicators.builtins.accessibility import _cell_polygons, points_per_polygon
-from ghsci.indicators.idl import (
-    FeatureInput,
-    IndicatorContext,
-    IndicatorResultBatch,
-    IndicatorResultInput,
-    IndicatorResultRow,
-)
-from ghsci.loaders.builtins.region import analysis_region
-from ghsci.spatial.geo import reproject_coordinates
-from ghsci.spatial.network_io import require_target_crs
-from ghsci.storage.interfaces.feature import PointFeatures
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
-class Destination(NamedTuple):
-    """One destination category and the words a reader sees for it."""
+class Access(BaseModel):
+    """The words of a routed destination's access family."""
 
-    category_id: str
-    """The ``PoiLoader`` taxonomy id the POIs carry (``attributes_json.category_id``)."""
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    phrase: str
+    """Names the destination in every access slug's catalog name ("Distance to
+    nearest {phrase}", "Grid-cell access to {phrase}", ...)."""
+    label: str
+    """The portal label of the access metric."""
+    summary: str
+    """The portal summary of the access metric, one short sentence."""
+
+
+class Destination(BaseModel):
+    """One destination: its key, which features it is, and which measures apply."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
     key: str
-    """The slug suffix. The category id, except where the id already means something
-    else in the catalog: the taxonomy's ``pt_any`` holds the OpenStreetMap stops only,
-    while ``sp_access_pt_any_score`` is the best of GTFS and OpenStreetMap, so its
-    counts take the key the OpenStreetMap stop scores use, ``pt_osm_any``."""
-    noun: str
-    """Plural, capitalised: the metric label, and the subject of its sentences."""
+    """The one key every slug of this destination uses."""
+    type_slug: Literal["poi", "open_space", "pt_stop"] = "poi"
+    """The feature type the destinations are."""
+    predicate_kind: Literal["category", "all", "area_ha_ge", "headway_le"] = "category"
+    """How the features are filtered:
+
+    - ``"category"``: ``attributes_json[category_id] == criterion`` (a POI category of
+      ``who_destinations.yaml``);
+    - ``"all"``: every feature of ``type_slug``;
+    - ``"area_ha_ge"``: ``attributes_json[area_ha] >= float(criterion)`` (``>`` under a
+      methodology with ``large_open_space_strict``);
+    - ``"headway_le"``: ``attributes_json[headway_min] <= int(criterion)``."""
+    criterion: str = ""
+    """The argument of ``predicate_kind``; ``""`` for ``"all"``."""
+    access: Access | None = None
+    """Set: the destination is routed (distance, scores, grid and regional shares)."""
+    count_noun: str | None = None
+    """Set: the destination is counted (grid and regional counts and densities); the
+    plural, capitalised noun the count's copy is written with."""
+
+    @model_validator(mode="after")
+    def _measured(self) -> Self:
+        if not (self.access or self.count_noun):
+            raise ValueError(f"{self.key}: a destination produces no indicator")
+        # The counts read POI points with their ``category_id``; anything else would
+        # count 0 everywhere.
+        if self.count_noun and (self.type_slug, self.predicate_kind) != (
+            "poi",
+            "category",
+        ):
+            raise ValueError(f"{self.key}: only POI categories are counted")
+        return self
+
+
+# The slug of each family member, one pattern each. ``key`` is a destination's key, or
+# ``pt_any``, the better of the GTFS and OpenStreetMap stops (``composites``).
+
+
+def distance_slug(key: str) -> str:
+    return f"sp_distance_{key}_m"
+
+
+def score_slug(key: str) -> str:
+    return f"sp_access_{key}_score"
+
+
+def grid_access_slug(key: str) -> str:
+    return f"pct_access_500m_{key}_score"
+
+
+def access_share_slug(key: str) -> str:
+    return f"pop_pct_access_500m_{key}_score"
+
+
+def grid_count_slug(key: str) -> str:
+    return f"grid_dest_count_{key}"
+
+
+def count_slug(key: str) -> str:
+    return f"dest_count_{key}"
+
+
+def per_sqkm_slug(key: str) -> str:
+    return f"dest_per_sqkm_{key}"
+
+
+def per_sqkm_per_10kpop_slug(key: str) -> str:
+    return f"dest_per_sqkm_per_10kpop_{key}"
+
+
+def _poi(
+    key: str, noun: str, criterion: str | None = None, **access: str
+) -> Destination:
+    return Destination(
+        key=key,
+        criterion=criterion or key,
+        access=Access(**access) if access else None,
+        count_noun=noun,
+    )
 
 
 DESTINATIONS: tuple[Destination, ...] = (
-    Destination(
-        "fresh_food_market", "fresh_food_market", "Fresh food shops and markets"
+    _poi(
+        "fresh_food_market",
+        "Fresh food shops and markets",
+        phrase="fresh food market",
+        label="Access to a fresh food market",
+        summary="A fresh food market or supermarket within a 500 m walk.",
     ),
-    Destination("convenience", "convenience", "Convenience stores"),
-    Destination("pt_any", "pt_osm_any", "Public transport stops"),
-    Destination("restaurant", "restaurant", "Restaurants"),
-    Destination("cafe", "cafe", "Cafes"),
-    Destination("food_court", "food_court", "Food courts"),
-    Destination("fast_food", "fast_food", "Fast food outlets"),
-    Destination("pub", "pub", "Pubs"),
-    Destination("bar", "bar", "Bars"),
-)
-
-_DESTINATION_POINTS = FeatureInput(
-    feature_type_slug="poi", projection="points", attribute_keys=("category_id",)
-)
-
-
-def _network_crs(inputs: dict[str, Any]) -> str | None:
-    """The network's metric CRS, read off its sentinel (no graph load), or ``None``."""
-    sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
-    return None if sentinel is None else require_target_crs(sentinel.attributes_json)
-
-
-def _category_points(pois: PointFeatures, category_id: str, crs: str) -> Any:
-    """The ``(n, 2)`` coordinates of one category's destinations, in ``crs``."""
-    mask = np.asarray(pois.attributes["category_id"], dtype=object) == category_id
-    x, y = reproject_coordinates(
-        np.asarray(pois.x)[mask],
-        np.asarray(pois.y)[mask],
-        src_crs=_CURATED_CRS,
-        dst_crs=crs,
-    )
-    return np.column_stack([x, y])
-
-
-def _grid_count(category_id: str) -> KernelBody:
-    def body(
-        ctx: IndicatorContext, inputs: dict[str, Any], _params: Any
-    ) -> IndicatorResultBatch:
-        cells = list(inputs["grid_cells"])
-        crs = _network_crs(inputs)
-        if crs is None or not cells:
-            return IndicatorResultBatch(feature_ids=[], values=[])
-        polygons = _cell_polygons(
-            cells,
-            grid_cells_crs=_CURATED_CRS,
-            network_crs=crs,
-            exact_bounds=ctx.methodology.cell_bounds == "lattice",
-        )
-        points = _category_points(inputs["destinations"], category_id, crs)
-        counts = points_per_polygon(points, polygons, predicate="intersects")
-        return IndicatorResultBatch(
-            feature_ids=[cell.id for cell in cells], values=counts.tolist()
-        )
-
-    return body
-
-
-def _region_count(category_id: str) -> KernelBody:
-    def body(
-        _ctx: IndicatorContext, inputs: dict[str, Any], _params: Any
-    ) -> Iterable[IndicatorResultRow]:
-        region_feat = analysis_region(inputs["region"])
-        crs = _network_crs(inputs)
-        if region_feat is None or crs is None:
-            return
-        polygon4326 = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
-        region = _reproject(polygon4326, src_crs=_CURATED_CRS, dst_crs=crs)
-        shapely.prepare(region)
-        points = _category_points(inputs["destinations"], category_id, crs)
-        count = np.count_nonzero(
-            shapely.intersects_xy(region, points[:, 0], points[:, 1])
-        )
-        yield IndicatorResultRow(
-            feature_id=region_feat.id,
-            value=int(count),
-            quality_flag="ok",
-            lineage_json={"clip": "unbuffered_analysis_region"},
-        )
-
-    return body
-
-
-def _ratio(numerator: str, denominator: str, scale: float) -> KernelBody:
-    """``numerator / (denominator / scale)`` per region, where both have a value and
-    the denominator is positive."""
-
-    def body(
-        _ctx: IndicatorContext, inputs: dict[str, Any], _params: Any
-    ) -> Iterable[IndicatorResultRow]:
-        for region_id, value in inputs[numerator].items():
-            base = inputs[denominator].get(region_id)
-            if base is not None and base > 0:
-                yield IndicatorResultRow(
-                    feature_id=region_id,
-                    value=value / (base / scale),
-                    quality_flag="ok",
-                )
-
-    return body
-
-
-def _common(**kwargs: Any) -> dict[str, Any]:
-    return dict(
-        category="destinations",
-        version="1",
-        value_type="numeric",
-        valid_min=0.0,
-        **kwargs,
-    )
-
-
-def _build(row: tuple[str, Destination]) -> tuple[dict[str, Any], KernelBody]:
-    measure, dest = row
-    noun, things = dest.noun, dest.noun.lower()
-    count = f"dest_count_{dest.key}"
-    per_sqkm = f"dest_per_sqkm_{dest.key}"
-    if measure == "grid_count":
-        return _common(
-            slug=f"grid_dest_count_{dest.key}",
-            name=f"Destination count per grid cell: {things}",
-            description=(
-                f"Number of {dest.category_id!r} destinations in each grid cell "
-                "(legacy ``population_dest_summary``), a point on a cell's edge "
-                f"counted in every cell it touches; the grid-grain twin of {count!r}. "
-                "Cells with none emit 0."
-            ),
-            metric_family=count,
-            computation_kind="direct",
-            result_grain="grid_cell",
-            unit="count",
-            aggregation_method="sum",
-            inputs={
-                "grid_cells": FeatureInput(
-                    feature_type_slug="grid_cell", projection="spatial"
-                ),
-                "network": FeatureInput(feature_type_slug="network"),
-                "destinations": _DESTINATION_POINTS,
-            },
-        ), _grid_count(dest.category_id)
-    if measure == "count":
-        return _common(
-            publication=MetricLabel(
-                label=noun,
-                summary=f"{noun} in the study area.",
-                unit_label=things,
-                topic="destinations",
-            ),
-            slug=count,
-            name=f"Regional destination count: {things}",
-            description=(
-                f"Number of {dest.category_id!r} destinations inside the unbuffered "
-                "analysis region, its boundary included (legacy "
-                "``urban_dest_summary.count``)."
-            ),
-            computation_kind="direct",
-            result_grain="region",
-            unit="count",
-            aggregation_method="sum",
-            inputs={
-                "region": FeatureInput(feature_type_slug="region"),
-                "network": FeatureInput(feature_type_slug="network"),
-                "destinations": _DESTINATION_POINTS,
-            },
-        ), _region_count(dest.category_id)
-    if measure == "per_sqkm":
-        return _common(
-            publication=MetricLabel(
-                label=f"{noun} per km²",
-                summary=f"{noun} per km² of the study area.",
-                unit_label=f"{things} per km²",
-                topic="destinations",
-            ),
-            slug=per_sqkm,
-            name=f"Regional destination density: {things}",
-            description=(
-                f"{count!r} over 'region_area_sqkm': destinations per km² of the "
-                "analysis region (legacy ``urban_dest_summary.dest_per_sqkm``)."
-            ),
-            computation_kind="composite",
-            result_grain="region",
-            unit="destinations_per_km2",
-            aggregation_method="weighted_mean",
-            inputs={
-                "count": IndicatorResultInput(
-                    dependency_indicator_slug=count, projection="values"
-                ),
-                "area": IndicatorResultInput(
-                    dependency_indicator_slug="region_area_sqkm", projection="values"
-                ),
-            },
-        ), _ratio("count", "area", 1.0)
-    return _common(
-        publication=MetricLabel(
-            label=f"{noun} per km² per 10,000 residents",
-            summary=f"{noun} per km² for every 10,000 people living in the study area.",
-            unit_label=f"{things} per km² per 10,000 people",
-            topic="destinations",
+    _poi(
+        "convenience",
+        "Convenience stores",
+        phrase="convenience store",
+        label="Access to a convenience store",
+        summary="A convenience store within a 500 m walk.",
+    ),
+    # The taxonomy's ``pt_any`` holds the OpenStreetMap stops only; ``pt_any`` in the
+    # access slugs is the better of GTFS and OpenStreetMap (``composites``), so this
+    # destination is keyed ``pt_osm_any``.
+    _poi(
+        "pt_osm_any",
+        "Public transport stops",
+        criterion="pt_any",
+        phrase="public transport (OSM)",
+        label="Access to public transport (mapped stops)",
+        summary="Any mapped public transport stop within a 500 m walk.",
+    ),
+    Destination(
+        key="public_open_space_any",
+        type_slug="open_space",
+        predicate_kind="all",
+        access=Access(
+            phrase="public open space (any size)",
+            label="Access to public open space",
+            summary="A public open space of any size within a 500 m walk.",
         ),
-        slug=f"dest_per_sqkm_per_10kpop_{dest.key}",
-        name=f"Regional destination density per 10,000 residents: {things}",
-        description=(
-            f"{per_sqkm!r} over 'region_population' / 10,000: destinations per km² per "
-            "10,000 residents (legacy ``urban_dest_summary.dest_per_sqkm_per_10kpop``)."
+    ),
+    Destination(
+        key="public_open_space_large",
+        type_slug="open_space",
+        predicate_kind="area_ha_ge",
+        criterion="1.5",
+        access=Access(
+            phrase="public open space (>=1.5 ha)",
+            label="Access to a large public open space",
+            summary="A public open space larger than 1.5 hectares within a 500 m walk.",
         ),
-        computation_kind="composite",
-        result_grain="region",
-        unit="destinations_per_km2_per_10k_people",
-        aggregation_method="weighted_mean",
-        inputs={
-            "per_sqkm": IndicatorResultInput(
-                dependency_indicator_slug=per_sqkm, projection="values"
-            ),
-            "population": IndicatorResultInput(
-                dependency_indicator_slug="region_population", projection="values"
-            ),
-        },
-    ), _ratio("per_sqkm", "population", 10_000.0)
-
-
-_MEASURES = ("grid_count", "count", "per_sqkm", "per_sqkm_per_10kpop")
-
-_REGISTERED = register_from_table(
-    [(measure, dest) for dest in DESTINATIONS for measure in _MEASURES],
-    _build,
-    module=__name__,
+    ),
+    Destination(
+        key="pt_gtfs_any",
+        type_slug="pt_stop",
+        predicate_kind="all",
+        access=Access(
+            phrase="transit stop (GTFS)",
+            label="Access to timetabled public transport",
+            summary="A timetabled public transport stop within a 500 m walk.",
+        ),
+    ),
+    Destination(
+        key="pt_gtfs_freq_30",
+        type_slug="pt_stop",
+        predicate_kind="headway_le",
+        criterion="30",
+        access=Access(
+            phrase="transit stop (GTFS, headway <=30min)",
+            label="Public transport every 30 minutes or better",
+            summary="A stop with service every 30 minutes or better, within a 500 m walk.",
+        ),
+    ),
+    Destination(
+        key="pt_gtfs_freq_20",
+        type_slug="pt_stop",
+        predicate_kind="headway_le",
+        criterion="20",
+        access=Access(
+            phrase="transit stop (GTFS, headway <=20min)",
+            label="Public transport every 20 minutes or better",
+            summary="A stop with service every 20 minutes or better, within a 500 m walk.",
+        ),
+    ),
+    _poi("restaurant", "Restaurants"),
+    _poi("cafe", "Cafes"),
+    _poi("food_court", "Food courts"),
+    _poi("fast_food", "Fast food outlets"),
+    _poi("pub", "Pubs"),
+    _poi("bar", "Bars"),
 )
 
-__all__ = ["DESTINATIONS", "Destination"]
+#: The routed destinations, in registry order.
+ROUTED: tuple[Destination, ...] = tuple(d for d in DESTINATIONS if d.access)
+#: The counted destinations, in registry order.
+COUNTED: tuple[Destination, ...] = tuple(d for d in DESTINATIONS if d.count_noun)
+
+__all__ = [
+    "COUNTED",
+    "DESTINATIONS",
+    "ROUTED",
+    "Access",
+    "Destination",
+    "access_share_slug",
+    "count_slug",
+    "distance_slug",
+    "grid_access_slug",
+    "grid_count_slug",
+    "per_sqkm_per_10kpop_slug",
+    "per_sqkm_slug",
+    "score_slug",
+]

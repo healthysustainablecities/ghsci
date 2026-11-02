@@ -6,6 +6,8 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
+	import { catalogEnumsQuery } from '#lib/api/queries.js';
+	import type { Topic } from '#lib/components/indicators/families.js';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import IndicatorConfigSection from '#lib/components/indicators/IndicatorConfigSection.svelte';
@@ -14,6 +16,8 @@
 	import * as m from '#lib/paraglide/messages.js';
 
 	const listing = projectIndicatorsQuery(() => projectStore.id ?? '');
+	const enums = catalogEnumsQuery();
+	const topics = $derived((enums.data as { topics?: Topic[] } | undefined)?.topics ?? []);
 
 	const collapsed = new SvelteSet<string>();
 
@@ -22,10 +26,9 @@
 		else collapsed.add(key);
 	}
 
-	// Only indicators you can actually change: those with parameters. Then group
-	// by family (reused from /indicators).
+	// Only indicators you can actually change: those with parameters, grouped by topic.
 	const configurable = $derived((listing.data?.items ?? []).filter((it) => hasParams(it)));
-	const groups = $derived(groupByFamily(configurable));
+	const groups = $derived(groupByFamily(configurable, topics));
 
 	// Project-level access-score method (config.access_scores.scoring): one
 	// decision for the sample-point AND grid access families, seeded on the
@@ -53,7 +56,7 @@
 <ConfigSection title={m.settings_section_indicators()} description={m.indicators_description()}>
 	{#if !projectStore.id}
 		<p class="text-muted-foreground text-sm">{m.indicators_save_first()}</p>
-	{:else if listing.isLoading}
+	{:else if listing.isLoading || enums.isLoading}
 		<LoadingState size="inline" message={m.indicators_loading()} />
 	{:else if listing.isError}
 		<p class="text-destructive text-sm">

@@ -1,17 +1,8 @@
 import type { AnalysisState } from '#lib/api/analysis.js';
 import type { components } from '#lib/api/schema.js';
 import type { WorkflowState } from '#lib/api/workflow.js';
-import type {
-	IndicatorFamily,
-	TaskGroup,
-	WorkflowPhaseView
-} from '#lib/components/workflow/model.js';
-import {
-	familyIcon,
-	familyKey,
-	familyLabel,
-	familyRank
-} from '#lib/components/indicators/families.js';
+import type { TaskGroup, WorkflowPhaseView } from '#lib/components/workflow/model.js';
+import { topicCard, type Topic } from '#lib/components/indicators/families.js';
 import { activePhase } from '#lib/workflow/phase.js';
 import {
 	LOADER_ORDER,
@@ -30,6 +21,8 @@ type TimelineInput = {
 	/** Each indicator's name, family and run order, from the project catalog —
 	 *  readable mid-run, unlike the published results. */
 	indicatorCatalog: ReadonlyMap<string, IndicatorCatalogEntry>;
+	/** The topics an indicator step is grouped by (`/catalog/enums`). */
+	topics: readonly Topic[];
 	updating: boolean;
 	running: boolean;
 };
@@ -56,12 +49,6 @@ function taskLabel(
 	return loaderStepName(nodeRef);
 }
 
-/** An indicator step's family card, the same one Settings › Indicators shows. */
-function indicatorFamily(category: string | null | undefined): IndicatorFamily {
-	const family = familyKey(category);
-	return { family, label: familyLabel(family), icon: familyIcon(family), rank: familyRank(family) };
-}
-
 type DetailTask = components['schemas']['TaskSummary'];
 
 /** Where a loader step sits: the boundary first (every download needs it), then
@@ -81,7 +68,8 @@ function loaderRank(nodeRef: string): number {
 
 function taskViews(
 	tasks: ReadonlyArray<DetailTask>,
-	catalog: ReadonlyMap<string, IndicatorCatalogEntry>
+	catalog: ReadonlyMap<string, IndicatorCatalogEntry>,
+	topics: readonly Topic[]
 ) {
 	const loaders = tasks.every((task) => task.task_kind === 'loader_step');
 	// A processing step waits on its own source until that download is done.
@@ -94,8 +82,12 @@ function taskViews(
 		const role = loaderRole(task.node_ref);
 		const indicator = task.task_kind === 'indicator_compute';
 		const entry = indicator ? catalog.get(task.node_ref) : undefined;
+		// Until the topics have loaded, the steps stay ungrouped rather than all
+		// under "Other".
 		const group = indicator
-			? indicatorFamily(entry?.category)
+			? topics.length
+				? topicCard(entry?.category, topics)
+				: undefined
 			: loaders && tasks.length
 				? loaderGroup(task.node_ref)
 				: undefined;
@@ -138,7 +130,7 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 		completedAt: phase.completed_at,
 		expectedSeconds: phase.expected_seconds,
 		inRun: phase.in_run,
-		tasks: taskViews(detailTasks.get(phase.phase_key) ?? [], input.indicatorCatalog)
+		tasks: taskViews(detailTasks.get(phase.phase_key) ?? [], input.indicatorCatalog, input.topics)
 	}));
 	const byKey = new Map(planned.map((phase) => [phase.key, phase]));
 	const prepare = byKey.get('data_preparation') ?? {

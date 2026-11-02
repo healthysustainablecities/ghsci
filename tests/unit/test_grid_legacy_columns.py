@@ -18,15 +18,12 @@ import pytest
 import shapely
 from shapely.geometry import box
 
-import ghsci.indicators.builtins.covariates as covariates
+import ghsci.indicators.builtins.city_profile as city_profile
 from ghsci.indicators import indicator_registry
-from ghsci.indicators.builtins.accessibility import cell_intersection_counts
-from ghsci.indicators.builtins.covariates import (
+from ghsci.indicators._result_writer import batch_rows
+from ghsci.indicators.builtins._spatial_ops import cell_intersection_counts
+from ghsci.indicators.builtins.city_profile import (
     IntersectionCountParams,
-    compute_grid_intersection_count,
-    compute_grid_intersections_per_sqkm,
-)
-from ghsci.indicators.builtins.population_per_sqkm import (
     compute_grid_area_sqkm,
     compute_grid_population,
 )
@@ -41,6 +38,32 @@ OWN = resolve_methodology("legacy_v0")
 
 def _ctx(methodology: Any = OWN) -> Any:
     return SimpleNamespace(methodology=methodology, shared_artifacts=None)
+
+
+def compute_grid_intersection_count(
+    ctx: Any, inputs: dict[str, Any], params: IntersectionCountParams
+) -> Any:
+    """The generated count kernel (a ``city_profile`` attribute named by slug)."""
+    return city_profile.grid_intersection_count(ctx, inputs, params)
+
+
+def compute_grid_intersections_per_sqkm(
+    ctx: Any, inputs: dict[str, Any], params: IntersectionCountParams
+) -> list[Any]:
+    """The density's rows: a ratio of the stored ``grid_intersection_count`` and
+    ``grid_area_sqkm`` (``city_profile.RATIOS``), each computed from these inputs."""
+    counts = compute_grid_intersection_count(ctx, inputs, params)
+    areas = compute_grid_area_sqkm(ctx, {"cells": inputs["grid_cells"]}, None)
+    return batch_rows(
+        city_profile.grid_intersections_per_sqkm(
+            ctx,
+            {
+                "count": dict(zip(counts.feature_ids, counts.values, strict=True)),
+                "area": {row.feature_id: row.value for row in areas},
+            },
+            None,
+        )
+    )
 
 
 def _cell(geometry: Any, **attributes: Any) -> Any:
@@ -120,7 +143,7 @@ def _network(
         seen.append((tolerance_m, candidates))
         return (points, crs)
 
-    monkeypatch.setattr(covariates, "_network_intersection_points", fake)
+    monkeypatch.setattr(city_profile, "_network_intersection_points", fake)
     return seen
 
 
@@ -150,7 +173,7 @@ def test_the_density_is_the_count_over_the_cells_area_and_a_cell_of_no_area_has_
     density = compute_grid_intersections_per_sqkm(
         _ctx(), inputs, IntersectionCountParams()
     )
-    assert dict(zip(density.feature_ids, density.values, strict=True)) == {
+    assert {row.feature_id: row.value for row in density} == {
         CELL_A.id: 2 / 0.01,
         CELL_B.id: 1 / 0.02,
         CELL_EMPTY.id: 0.0,
@@ -162,25 +185,31 @@ def test_the_tolerance_and_the_candidate_rule_reach_the_intersections_and_the_li
 ) -> None:
     seen = _network(monkeypatch)
     params = IntersectionCountParams(intersection_count_tolerance_m=24.0)
-    for kernel in (
-        compute_grid_intersection_count,
-        compute_grid_intersections_per_sqkm,
-    ):
-        batch = kernel(_ctx(LEGACY), _inputs(CELL_A), params)
-        assert batch.lineage_json == {"intersection_count_tolerance_m": 24.0}
+    batch = compute_grid_intersection_count(_ctx(LEGACY), _inputs(CELL_A), params)
+    assert batch.lineage_json == {"intersection_count_tolerance_m": 24.0}
+    # The density divides the stored count: the tolerance is the count's lineage, and
+    # the ratio carries none of its own.
+    (density,) = compute_grid_intersections_per_sqkm(
+        _ctx(LEGACY), _inputs(CELL_A), params
+    )
+    assert density.lineage_json == {}
     assert seen == [(24.0, LEGACY.intersection_candidates)] * 2
 
 
 def test_without_a_network_or_a_cell_there_is_nothing_to_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(covariates, "_network_intersection_points", lambda *a: None)
-    for kernel in (
-        compute_grid_intersection_count,
-        compute_grid_intersections_per_sqkm,
-    ):
-        batch = kernel(_ctx(), _inputs(CELL_A), IntersectionCountParams())
-        assert list(batch.feature_ids) == []
+    monkeypatch.setattr(city_profile, "_network_intersection_points", lambda *a: None)
+    batch = compute_grid_intersection_count(
+        _ctx(), _inputs(CELL_A), IntersectionCountParams()
+    )
+    assert list(batch.feature_ids) == []
+    assert (
+        compute_grid_intersections_per_sqkm(
+            _ctx(), _inputs(CELL_A), IntersectionCountParams()
+        )
+        == []
+    )
     _network(monkeypatch)
     batch = compute_grid_intersection_count(
         _ctx(), _inputs(), IntersectionCountParams()
