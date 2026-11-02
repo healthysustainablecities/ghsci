@@ -239,3 +239,7 @@ def test_every_result_set_names_its_policy_and_software(
     # time, so both are recorded as unknown rather than guessed.
     assert software["duckdb_spatial_gdal"] == "unknown"
     assert software["duckdb_spatial_geos"] == "unknown"
+    # Its own code, by the identity its reuse key hashes: what the impact
+    # preview compares with the deployed code.
+    spec = indicator_registry.get(_SLUG).__indicator_spec__
+    assert rs.lineage_json["code"] == _input_fingerprint.indicator_code_version(spec)
