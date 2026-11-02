@@ -454,8 +454,6 @@
 	"hint_population": "Population density feeds accessibility and density indicators. Upload a raster or let GHSCI fetch WorldPop / GHS-POP for the region.",
 	"hint_region": "The study region is the urban area every indicator is measured over. Set it from a bounding box or an uploaded boundary file.",
 	"indicator_compute": "Compute this indicator",
-	"indicator_family_accessibility": "Accessibility",
-	"indicator_family_aggregation": "Aggregations",
 	"indicator_family_customised": [
 		{
 			"declarations": ["input count", "local countPlural = count: plural"],
@@ -466,12 +464,7 @@
 			}
 		}
 	],
-	"indicator_family_density": "Density",
-	"indicator_family_destinations": "Destinations",
 	"indicator_family_other": "Other",
-	"indicator_family_population": "Population",
-	"indicator_family_urban_form": "Urban form",
-	"indicator_family_walkability": "Walkability",
 	"indicator_no_params": "This indicator has no adjustable parameters.",
 	"indicator_overrides": [
 		{

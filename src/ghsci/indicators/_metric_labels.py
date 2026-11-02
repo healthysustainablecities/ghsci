@@ -3,13 +3,40 @@
 Family-specific copy is declared once on an IndicatorSpec via publication;
 metrics.metric_publications derives the family projection. Labels, summaries and
 unit phrases are authored information, not inferred from technical slugs.
+
+:class:`Topic` is the one grouping vocabulary: an indicator's ``category`` is a
+topic, and everything that groups indicators (the catalog, the run timeline,
+Settings, the metric picker, Compare) groups by it. A published metric's topic is
+its publication owner's category, so no second field can disagree with it.
 """
 
 from __future__ import annotations
 
-from typing import Literal
+from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
+
+
+class Topic(StrEnum):
+    """The reading groups, in display order (coarsest interest first), each with its
+    English heading; ``api/vocabulary`` translates the headings (``topic.<key>``).
+
+    The member order *is* the display order: the backend sorts by it, so no
+    frontend ranking table has to agree with it."""
+
+    label: str
+
+    def __new__(cls, key: str, label: str) -> Topic:
+        member = str.__new__(cls, key)
+        member._value_ = key
+        member.label = label
+        return member
+
+    ACCESS = "access", "Access to destinations"
+    WALKABILITY = "walkability", "Walkability"
+    DENSITY = "density", "Density and street connectivity"
+    DESTINATIONS = "destinations", "Destinations"
+    CITY_PROFILE = "city_profile", "City profile"
 
 
 class MetricLabel(BaseModel):
@@ -44,21 +71,6 @@ class MetricLabel(BaseModel):
     soft threshold). ``None`` = the family ``unit_label`` holds at every
     grain."""
 
-    topic: Literal["access", "walkability", "density", "destinations", "city_profile"]
-    """Key into :data:`TOPICS`."""
-
-
-TOPICS: tuple[tuple[str, str], ...] = (
-    ("access", "Access to destinations"),
-    ("walkability", "Walkability"),
-    ("density", "Density and street connectivity"),
-    ("destinations", "Destinations"),
-    ("city_profile", "City profile"),
-)
-"""Reading order for the picker, coarsest interest first. Tuple, not dict, because
-the sequence *is* the display order — the backend sorts, so no frontend ranking
-table has to agree with this one."""
-
 
 GRAIN_LABELS: dict[str, str] = {
     "grid_cell": "Map grid",
@@ -83,4 +95,4 @@ when the catalog does, which is why the basis is derived and only its wording li
 here. This is what lets the City summary state its method instead of a row count."""
 
 
-__all__ = ["BASIS_NOTES", "GRAIN_LABELS", "TOPICS", "MetricLabel"]
+__all__ = ["BASIS_NOTES", "GRAIN_LABELS", "MetricLabel", "Topic"]

@@ -17,11 +17,11 @@ import numpy as np
 import pytest
 import shapely.geometry as sg
 
-import ghsci.indicators.builtins.covariates as covariates
-from ghsci.indicators.builtins.covariates import (
+import ghsci.indicators.builtins.city_profile as city_profile
+from ghsci.indicators._result_writer import batch_rows
+from ghsci.indicators.builtins.city_profile import (
     IntersectionCountParams,
-    compute_intersection_count,
-    compute_intersections_per_sqkm,
+    compute_region_area_sqkm,
 )
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
@@ -30,6 +30,33 @@ from tests.unit.test_indicator_covariates import _feat
 pytestmark = pytest.mark.unit
 
 PARAMS = IntersectionCountParams()
+
+
+def compute_intersection_count(
+    ctx: Any, inputs: dict[str, Any], params: IntersectionCountParams
+) -> Any:
+    """The generated region count (a ``city_profile`` attribute named by slug)."""
+    return city_profile.intersection_count(ctx, inputs, params)
+
+
+def _density(ctx: Any, inputs: dict[str, Any]) -> tuple[Any, Any, Any]:
+    """``(intersections_per_sqkm, intersection_count, region_area_sqkm)`` rows: the
+    density is the ratio of the stored count and area (``city_profile.RATIOS``)."""
+    (count,) = compute_intersection_count(ctx, inputs, PARAMS)
+    (area,) = compute_region_area_sqkm(ctx, {"region": inputs["region"]}, None)
+    (density,) = batch_rows(
+        city_profile.intersections_per_sqkm(
+            ctx,
+            {
+                "count": {count.feature_id: count.value},
+                "area": {area.feature_id: area.value},
+            },
+            None,
+        )
+    )
+    return density, count, area
+
+
 # the region is x in [0, 0.0015]; cell B (x in [0.001, 0.002]) straddles its edge, C is outside
 REGION = _feat(
     "region",
@@ -65,7 +92,7 @@ def _inputs(
 
 def _network(monkeypatch: pytest.MonkeyPatch, points: Any = POINTS) -> None:
     monkeypatch.setattr(
-        covariates,
+        city_profile,
         "_network_intersection_points",
         lambda *_a: (points, "EPSG:4326"),
     )
@@ -154,12 +181,15 @@ def test_the_density_divides_the_same_count_by_the_planar_area(
     )
     inputs = {**_inputs(), "region": [region]}
     inputs["cell_overlap"] = {region.id: {CELL_A.id: 1.0, CELL_B.id: 0.5}}
-    (row,) = compute_intersections_per_sqkm(_ctx("legacy_v4_16"), inputs, PARAMS)
+    row, count, area = _density(_ctx("legacy_v4_16"), inputs)
     assert row.value == 3 / 2.0
-    assert row.lineage_json["cells"] == 2
-    assert row.lineage_json["method"] == "planar_area_in_metric_crs"
-    (own,) = compute_intersections_per_sqkm(_ctx("legacy_v0"), inputs, PARAMS)
-    assert "intersections" not in own.lineage_json
+    # The density carries no lineage of its own; how the count and the area were
+    # measured is on their rows.
+    assert row.lineage_json == {}
+    assert count.lineage_json["cells"] == 2
+    assert area.lineage_json["method"] == "planar_area_in_metric_crs"
+    _own, own_count, _own_area = _density(_ctx("legacy_v0"), inputs)
+    assert "intersections" not in own_count.lineage_json
 
 
 def test_only_legacy_v4_16_counts_by_the_cells_that_touch_the_region() -> None:

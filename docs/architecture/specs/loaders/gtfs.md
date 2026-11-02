@@ -206,7 +206,7 @@ The single `derive` step:
 
    **No frequency cutoff is applied and none is recorded.** Every stop is emitted with
    its measured `headway_min`; the threshold belongs to the consumer. The producers
-   that gate on frequency (`sp_distance_pt_stop_headway_le_{20,30}_m`) carry their own
+   that gate on frequency (`sp_distance_pt_gtfs_freq_{20,30}_m`) carry their own
    slug-encoded cutoff, and the map classifies client-side. A `threshold_class` param
    plus `threshold_min` / `passes_threshold` attributes used to exist here; they drove
    no indicator (this doc claimed they "pass the indicator gate" — they did not), so

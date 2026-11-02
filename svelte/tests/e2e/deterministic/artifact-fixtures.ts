@@ -568,7 +568,7 @@ export async function installArtifactFixture(
 				slug: grain === 'grid_cell' ? 'access_to_fresh_food' : 'city_access_to_fresh_food',
 				name: 'Access to fresh food',
 				description: 'People with a fresh-food destination nearby.',
-				category: 'accessibility',
+				category: 'access',
 				result_grain: grain,
 				computation_kind: 'accessibility',
 				value_type: 'numeric',

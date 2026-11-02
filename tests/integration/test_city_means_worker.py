@@ -18,6 +18,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.indicators import IndicatorWorker, indicator_registry
+from ghsci.indicators._metric_labels import Topic
 from ghsci.indicators.builtins._rollups import Rollup, _build
 from ghsci.indicators.decorator import indicator
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
@@ -44,6 +45,7 @@ def _register_unweighted_region() -> None:
             unit="x",
             valid_max=1000.0,
             weighting="none",
+            category=Topic.ACCESS,
         )
     )
     indicator(**kwargs)(kernel)

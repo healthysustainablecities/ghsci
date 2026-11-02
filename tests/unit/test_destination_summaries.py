@@ -20,9 +20,11 @@ import shapely
 import yaml
 from shapely.geometry import box
 
+import ghsci.indicators.builtins.city_profile as city_profile
 import ghsci.indicators.builtins.destinations as destinations
 from ghsci.indicators import indicator_registry
-from ghsci.indicators.builtins.destinations import DESTINATIONS
+from ghsci.indicators._result_writer import batch_rows
+from ghsci.indicators.builtins.destinations import COUNTED, DESTINATIONS
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.storage.interfaces.feature import PointFeatures
@@ -41,7 +43,7 @@ _CTX = SimpleNamespace(
 
 
 def _kernel(slug: str) -> Any:
-    return getattr(destinations, slug)
+    return getattr(city_profile, slug)
 
 
 def _network(crs: str = "EPSG:4326") -> list[Any]:
@@ -79,13 +81,13 @@ def test_every_bundled_category_has_exactly_one_row() -> None:
     """A category the POI loader classifies but no row describes would be ingested and
     never counted; a row for a category it no longer has would count nothing."""
     bundled = [c["id"] for c in yaml.safe_load(_WHO_YAML.read_text())["categories"]]
-    assert sorted(d.category_id for d in DESTINATIONS) == sorted(bundled)
+    assert sorted(d.criterion for d in COUNTED) == sorted(bundled)
     assert len({d.key for d in DESTINATIONS}) == len(DESTINATIONS)
 
 
 def test_each_category_registers_its_four_indicators() -> None:
     specs = {s.slug: s for s in indicator_registry.all_specs()}
-    for dest in DESTINATIONS:
+    for dest in COUNTED:
         grid = specs[f"grid_dest_count_{dest.key}"]
         count = specs[f"dest_count_{dest.key}"]
         per_sqkm = specs[f"dest_per_sqkm_{dest.key}"]
@@ -177,18 +179,22 @@ def test_the_region_counts_inside_the_unbuffered_region_boundary_included() -> N
 
 def test_the_densities_divide_by_the_citys_own_area_and_population() -> None:
     r, other = uuid4(), uuid4()
-    (per_sqkm,) = _kernel("dest_per_sqkm_cafe")(
-        _CTX, {"count": {r: 30, other: 4}, "area": {r: 12.0}}, None
+    (per_sqkm,) = batch_rows(
+        _kernel("dest_per_sqkm_cafe")(
+            _CTX, {"count": {r: 30, other: 4}, "area": {r: 12.0}}, None
+        )
     )
     assert (per_sqkm.feature_id, per_sqkm.value) == (r, 2.5)
 
-    (per_pop,) = _kernel("dest_per_sqkm_per_10kpop_cafe")(
-        _CTX, {"per_sqkm": {r: 2.5}, "population": {r: 50_000.0}}, None
+    (per_pop,) = batch_rows(
+        _kernel("dest_per_sqkm_per_10kpop_cafe")(
+            _CTX, {"per_sqkm": {r: 2.5}, "population": {r: 50_000.0}}, None
+        )
     )
     assert per_pop.value == pytest.approx(0.5)  # legacy: count / area / (pop / 10000)
 
     assert (
-        list(
+        batch_rows(
             _kernel("dest_per_sqkm_cafe")(
                 _CTX, {"count": {r: 3}, "area": {r: 0.0}}, None
             )
@@ -196,7 +202,7 @@ def test_the_densities_divide_by_the_citys_own_area_and_population() -> None:
         == []
     )
     assert (
-        list(
+        batch_rows(
             _kernel("dest_per_sqkm_per_10kpop_cafe")(
                 _CTX, {"per_sqkm": {r: 2.5}, "population": {r: 0.0}}, None
             )

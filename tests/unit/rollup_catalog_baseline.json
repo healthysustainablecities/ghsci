@@ -603,7 +603,7 @@
     "grid_area_sqkm": {
       "aggregation_method": "sum",
       "applies_to": [],
-      "category": "urban_form",
+      "category": "city_profile",
       "computation_kind": "direct",
       "description": "Area of each grid cell in km\u00b2: the cell's own area, planar in the grid's CRS under a methodology whose ``cell_area`` asks (legacy ``area_sqkm``), geodesic otherwise. The grid-grain twin of ``region_area_sqkm``.",
       "materializations_json": {
@@ -803,7 +803,7 @@
     "grid_intersection_count": {
       "aggregation_method": "sum",
       "applies_to": [],
-      "category": "urban_form",
+      "category": "city_profile",
       "computation_kind": "direct",
       "description": "Number of consolidated street intersections inside each grid cell (legacy ``intersection_count`` of the population grid) \u2014 the grid-grain twin of ``intersection_count``. Cells with no intersection emit ``0``.",
       "materializations_json": {
@@ -843,35 +843,15 @@
     "grid_intersections_per_sqkm": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "urban_form",
-      "computation_kind": "direct",
-      "description": "Street-intersection density of each grid cell in intersections/km\u00b2 (legacy ``intersections_per_sqkm`` of the population grid): the cell's intersection count divided by its area \u2014 the grid-grain twin of ``intersections_per_sqkm``.",
+      "category": "city_profile",
+      "computation_kind": "composite",
+      "description": "Street-intersection density of each grid cell in intersections/km\u00b2 (legacy ``intersections_per_sqkm`` of the population grid): ``grid_intersection_count`` over ``grid_area_sqkm`` \u2014 the grid-grain twin of ``intersections_per_sqkm``.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
       "name": "Intersection density per grid cell",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` cluster centroids counted directly, never snapped to\nnodes), so the covariate count matches the published reference. ``None``\n(opt-in) counts every degree\u22653 node. Seeded from\n``street_network.intersection_count_tolerance_m``; a per-slug\n``indicators.overrides`` entry wins.",
-        "properties": {
-          "intersection_count_tolerance_m": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": 12.0,
-            "title": "Intersection Count Tolerance M"
-          }
-        },
-        "title": "IntersectionCountParams",
-        "type": "object"
-      },
+      "parameters_json": {},
       "result_grain": "grid_cell",
       "status": "active",
       "unit": "intersections_per_km2",
@@ -883,7 +863,7 @@
     "grid_population": {
       "aggregation_method": "sum",
       "applies_to": [],
-      "category": "population",
+      "category": "city_profile",
       "computation_kind": "direct",
       "description": "Modelled population of each grid cell: its ``population_total`` observation (legacy ``pop_est``). The grid-grain twin of ``region_population``; a cell with no population observation is omitted.",
       "materializations_json": {
@@ -903,7 +883,7 @@
     "grid_sample_point_count": {
       "aggregation_method": "sum",
       "applies_to": [],
-      "category": "urban_form",
+      "category": "city_profile",
       "computation_kind": "direct",
       "description": "Number of sample-point origins contained in each grid cell \u2014 the grid-grain twin of ``urban_sample_point_count``. Cells with no sample point emit ``0`` (they are not omitted).",
       "materializations_json": {
@@ -923,7 +903,7 @@
     "intersection_count": {
       "aggregation_method": "sum",
       "applies_to": [],
-      "category": "urban_form",
+      "category": "city_profile",
       "computation_kind": "direct",
       "description": "Count of street intersections (consolidated at the legacy 12 m tolerance by default) within the unbuffered analysis region; under legacy_v4_16, in the grid cells that touch it, each counted whole, as legacy GHSCI sums them.",
       "materializations_json": {
@@ -963,35 +943,15 @@
     "intersections_per_sqkm": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "urban_form",
-      "computation_kind": "direct",
-      "description": "Street-intersection density per km\u00b2 within the unbuffered analysis region: intersection count (as counted above, which under legacy_v4_16 includes the parts of the border cells outside the region) / region area (geodesic, or planar in the project's metric CRS under a methodology that asks).",
+      "category": "city_profile",
+      "computation_kind": "composite",
+      "description": "Street-intersection density per km\u00b2 within the unbuffered analysis region: ``intersection_count`` (which under legacy_v4_16 includes the parts of the border cells outside the region) over ``region_area_sqkm``.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
       "name": "Regional intersection density",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` cluster centroids counted directly, never snapped to\nnodes), so the covariate count matches the published reference. ``None``\n(opt-in) counts every degree\u22653 node. Seeded from\n``street_network.intersection_count_tolerance_m``; a per-slug\n``indicators.overrides`` entry wins.",
-        "properties": {
-          "intersection_count_tolerance_m": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": 12.0,
-            "title": "Intersection Count Tolerance M"
-          }
-        },
-        "title": "IntersectionCountParams",
-        "type": "object"
-      },
+      "parameters_json": {},
       "result_grain": "region",
       "status": "active",
       "unit": "intersections_per_km2",
@@ -1003,7 +963,7 @@
     "local_daily_living": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Mean of upstream 'sp_daily_living_score' sample-point results, grouped to grid_cell via direct parent containment.",
       "materializations_json": {
@@ -1025,7 +985,7 @@
       "applies_to": [],
       "category": "density",
       "computation_kind": "composite",
-      "description": "Grid-cell mean of upstream 'sp_local_nh_avg_intersection_density' sample-point results, grouped via direct parent containment (sample_point.parent_type_slug='grid_cell').",
+      "description": "Mean of upstream 'sp_local_nh_avg_intersection_density' sample-point results, grouped to grid_cell via direct parent containment.",
       "materializations_json": {
         "kinds": []
       },
@@ -1065,7 +1025,7 @@
       "applies_to": [],
       "category": "density",
       "computation_kind": "composite",
-      "description": "Grid-cell mean of upstream 'sp_local_nh_avg_pop_density' sample-point results, grouped via direct parent containment (sample_point.parent_type_slug='grid_cell').",
+      "description": "Mean of upstream 'sp_local_nh_avg_pop_density' sample-point results, grouped to grid_cell via direct parent containment.",
       "materializations_json": {
         "kinds": []
       },
@@ -1103,7 +1063,7 @@
     "local_walkability": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Mean of upstream 'sp_walkability_index' sample-point results, grouped to grid_cell via direct parent containment.",
       "materializations_json": {
@@ -1123,7 +1083,7 @@
     "mean_daily_living": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-region mean of upstream 'local_daily_living' over the grid cells that have a value, each cell counted once whatever its population \u2014 the unweighted twin of the population-weighted regional figure.",
       "materializations_json": {
@@ -1143,7 +1103,7 @@
     "mean_nh_intersection_density": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "density",
       "computation_kind": "composite",
       "description": "Per-region mean of upstream 'local_nh_intersection_density' over the grid cells that have a value, each cell counted once whatever its population \u2014 the unweighted twin of the population-weighted regional figure.",
       "materializations_json": {
@@ -1163,7 +1123,7 @@
     "mean_nh_pop_density": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "density",
       "computation_kind": "composite",
       "description": "Per-region mean of upstream 'local_nh_population_density' over the grid cells that have a value, each cell counted once whatever its population \u2014 the unweighted twin of the population-weighted regional figure.",
       "materializations_json": {
@@ -1183,7 +1143,7 @@
     "mean_walkability": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region mean of upstream 'local_walkability' over the grid cells that have a value, each cell counted once whatever its population \u2014 the unweighted twin of the population-weighted regional figure.",
       "materializations_json": {
@@ -1203,7 +1163,7 @@
     "pct_access_500m_convenience_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
@@ -1255,7 +1215,7 @@
     "pct_access_500m_fresh_food_market_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
@@ -1307,7 +1267,7 @@
     "pct_access_500m_pt_any_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-cell maximum of the OSM and GTFS public-transport access scores (same 0\u2013100 score scale as its inputs; see their descriptions for the binary/soft-threshold semantics). Projects without GTFS use OSM alone. Where a cell's value is a mean over its sample points (methodology v1 and legacy_v4_16) it is the mean of each point's maximum of the two, not the maximum of the two means.",
       "materializations_json": {
@@ -1327,7 +1287,7 @@
     "pct_access_500m_pt_gtfs_any_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
@@ -1379,7 +1339,7 @@
     "pct_access_500m_pt_gtfs_freq_20_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
@@ -1431,7 +1391,7 @@
     "pct_access_500m_pt_gtfs_freq_30_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
@@ -1483,7 +1443,7 @@
     "pct_access_500m_pt_osm_any_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
@@ -1535,7 +1495,7 @@
     "pct_access_500m_public_open_space_any_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
@@ -1587,7 +1547,7 @@
     "pct_access_500m_public_open_space_large_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
@@ -1639,7 +1599,7 @@
     "pop_daily_living": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'local_daily_living', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -1659,7 +1619,7 @@
     "pop_nh_intersection_density": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "density",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'local_nh_intersection_density', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -1679,7 +1639,7 @@
     "pop_nh_pop_density": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "density",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'local_nh_population_density', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -1699,7 +1659,7 @@
     "pop_pct_access_500m_convenience_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'pct_access_500m_convenience_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -1719,7 +1679,7 @@
     "pop_pct_access_500m_fresh_food_market_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'pct_access_500m_fresh_food_market_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -1739,14 +1699,14 @@
     "pop_pct_access_500m_pt_any_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_any_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-weighted regional access to public transport",
+      "name": "Population-weighted regional access to public transport (any source)",
       "parameters_json": {},
       "result_grain": "region",
       "status": "active",
@@ -1759,14 +1719,14 @@
     "pop_pct_access_500m_pt_gtfs_any_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_any_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-weighted regional access to public transport (GTFS)",
+      "name": "Population-weighted regional access to transit stop (GTFS)",
       "parameters_json": {},
       "result_grain": "region",
       "status": "active",
@@ -1779,14 +1739,14 @@
     "pop_pct_access_500m_pt_gtfs_freq_20_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_20_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-weighted regional access to PT (GTFS, headway <=20min)",
+      "name": "Population-weighted regional access to transit stop (GTFS, headway <=20min)",
       "parameters_json": {},
       "result_grain": "region",
       "status": "active",
@@ -1799,14 +1759,14 @@
     "pop_pct_access_500m_pt_gtfs_freq_30_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_30_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-weighted regional access to PT (GTFS, headway <=30min)",
+      "name": "Population-weighted regional access to transit stop (GTFS, headway <=30min)",
       "parameters_json": {},
       "result_grain": "region",
       "status": "active",
@@ -1819,7 +1779,7 @@
     "pop_pct_access_500m_pt_osm_any_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_osm_any_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -1839,14 +1799,14 @@
     "pop_pct_access_500m_public_open_space_any_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'pct_access_500m_public_open_space_any_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-weighted regional access to public open space",
+      "name": "Population-weighted regional access to public open space (any size)",
       "parameters_json": {},
       "result_grain": "region",
       "status": "active",
@@ -1859,14 +1819,14 @@
     "pop_pct_access_500m_public_open_space_large_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'pct_access_500m_public_open_space_large_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-weighted regional access to large public open space",
+      "name": "Population-weighted regional access to public open space (>=1.5 ha)",
       "parameters_json": {},
       "result_grain": "region",
       "status": "active",
@@ -1879,7 +1839,7 @@
     "pop_pct_all_cities_walkability_above_median": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'all_cities_walkability_above_median', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -1899,7 +1859,7 @@
     "pop_pct_all_cities_walkability_below_median": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'all_cities_walkability_below_median', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -1919,7 +1879,7 @@
     "pop_pct_nh_intersection_density_meets_threshold": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'local_nh_intersection_density_meets_threshold', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -1939,7 +1899,7 @@
     "pop_pct_nh_population_density_meets_threshold": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'local_nh_population_density_meets_threshold', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -1959,9 +1919,9 @@
     "pop_per_sqkm": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "population",
-      "computation_kind": "direct",
-      "description": "Analysis-region population density in people/km\u00b2: the sum of grid-cell population \u2014 each cell's population_total times its analysis_region_overlap_fraction, the share of its people that the source pixels put inside the region \u2014 divided by the region's geodesic area. The share assumes population is uniform only within a source pixel; it apportions the cell's modelled population, it does not locate residents.",
+      "category": "density",
+      "computation_kind": "composite",
+      "description": "Analysis-region population density in people/km\u00b2: ``region_population`` (each grid cell's population times its analysis_region_overlap_fraction, the share of its people the source pixels put inside the region) over ``region_area_sqkm``. Under a methodology that asks, a whole number, as legacy stores it.",
       "materializations_json": {
         "kinds": []
       },
@@ -1979,7 +1939,7 @@
     "pop_walkability": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'local_walkability', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -1999,9 +1959,9 @@
     "population_per_sqkm": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "population",
-      "computation_kind": "direct",
-      "description": "Population density per grid cell in people/km\u00b2; population observations divided by the cell's geodesic area.",
+      "category": "density",
+      "computation_kind": "composite",
+      "description": "Population density per grid cell in people/km\u00b2: the cell's population (``grid_population``) over its area (``grid_area_sqkm``, geodesic, or planar under a methodology whose ``cell_area`` asks).",
       "materializations_json": {
         "kinds": []
       },
@@ -2019,7 +1979,7 @@
     "region_area_sqkm": {
       "aggregation_method": "sum",
       "applies_to": [],
-      "category": "urban_form",
+      "category": "city_profile",
       "computation_kind": "direct",
       "description": "Area of the unbuffered analysis region in km\u00b2: geodesic (``pyproj.Geod`` over the WGS84 polygon), or planar in the project's metric CRS under a methodology that asks (legacy ``Area (sqkm)``).",
       "materializations_json": {
@@ -2039,9 +1999,9 @@
     "region_population": {
       "aggregation_method": "sum",
       "applies_to": [],
-      "category": "population",
+      "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Modelled population inside the unbuffered analysis region: the sum of grid-cell ``population_total`` \u2014 each cell's population times its ``analysis_region_overlap_fraction``, the share of its people that the source pixels put inside the region \u2014 so a boundary cell contributes only the people who live inside the region, and the total is the same at every grid grain (legacy ``Population estimate``). Equals ``pop_per_sqkm \u00d7 region_area_sqkm``.",
+      "description": "Modelled population inside the unbuffered analysis region: the sum of grid-cell ``population_total`` \u2014 each cell's population times its ``analysis_region_overlap_fraction``, the share of its people that the source pixels put inside the region \u2014 so a boundary cell contributes only the people who live inside the region, and the total is the same at every grid grain (legacy ``Population estimate``). Equals ``pop_per_sqkm \u00d7 region_area_sqkm``. The share assumes population is uniform only within a source pixel; it apportions the cell's modelled population, it does not locate residents.",
       "materializations_json": {
         "kinds": []
       },
@@ -2059,7 +2019,7 @@
     "sp_access_convenience_score": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Accessibility score computed from the upstream distance producer 'sp_distance_convenience_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
       "materializations_json": {
@@ -2105,7 +2065,7 @@
     "sp_access_fresh_food_market_score": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Accessibility score computed from the upstream distance producer 'sp_distance_fresh_food_market_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
       "materializations_json": {
@@ -2151,7 +2111,7 @@
     "sp_access_pt_any_score": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Composite indicator: per-sample-point max of OSM-PT and GTFS-PT access scores. Captures whichever source rates the stop higher (a sample point counts as accessible if either source has a stop within the threshold).",
       "materializations_json": {
@@ -2171,14 +2131,14 @@
     "sp_access_pt_gtfs_any_score": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_stop_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_gtfs_any_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Sample-point access to public transport (GTFS, any frequency)",
+      "name": "Sample-point access to transit stop (GTFS)",
       "parameters_json": {
         "additionalProperties": false,
         "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
@@ -2217,14 +2177,14 @@
     "sp_access_pt_gtfs_freq_20_score": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_stop_headway_le_20_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_gtfs_freq_20_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Sample-point access to public transport (GTFS, headway <=20min)",
+      "name": "Sample-point access to transit stop (GTFS, headway <=20min)",
       "parameters_json": {
         "additionalProperties": false,
         "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
@@ -2263,14 +2223,14 @@
     "sp_access_pt_gtfs_freq_30_score": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_stop_headway_le_30_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_gtfs_freq_30_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Sample-point access to public transport (GTFS, headway <=30min)",
+      "name": "Sample-point access to transit stop (GTFS, headway <=30min)",
       "parameters_json": {
         "additionalProperties": false,
         "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
@@ -2309,9 +2269,9 @@
     "sp_access_pt_osm_any_score": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_public_transport_osm_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_osm_any_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
       "materializations_json": {
         "kinds": []
       },
@@ -2355,7 +2315,7 @@
     "sp_access_public_open_space_any_score": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Accessibility score computed from the upstream distance producer 'sp_distance_public_open_space_any_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
       "materializations_json": {
@@ -2401,14 +2361,14 @@
     "sp_access_public_open_space_large_score": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Accessibility score computed from the upstream distance producer 'sp_distance_public_open_space_large_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Sample-point access to large public open space",
+      "name": "Sample-point access to public open space (>=1.5 ha)",
       "parameters_json": {
         "additionalProperties": false,
         "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
@@ -2447,7 +2407,7 @@
     "sp_daily_living_score": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "composite",
       "description": "Daily-living composite. Published default ``sum`` of three binary components (fresh_food_market + convenience + pt_any), range 0\u20133. ``weighted_mean`` (opt-in) is the weighted mean of four components incl. public_open_space_any; default weights equal (0.25 each), rebalanced per-project via DailyLivingParams.weights.",
       "materializations_json": {
@@ -2490,7 +2450,7 @@
     "sp_distance_convenience_m": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-sample-point network distance (m) to the nearest 'convenience' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
       "materializations_json": {
@@ -2532,7 +2492,7 @@
     "sp_distance_fresh_food_market_m": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-sample-point network distance (m) to the nearest 'fresh_food_market' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
       "materializations_json": {
@@ -2571,94 +2531,10 @@
       "value_type": "numeric",
       "version": "1"
     },
-    "sp_distance_pt_stop_headway_le_20_m": {
+    "sp_distance_pt_gtfs_any_m": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
-      "computation_kind": "direct",
-      "description": "Per-sample-point network distance (m) to the nearest '20' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Distance to nearest transit stop (GTFS, headway <=20min)",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "sample_point_snap": {
-            "default": "two_node_interpolation",
-            "enum": [
-              "nearest_node",
-              "two_node_interpolation"
-            ],
-            "title": "Sample Point Snap",
-            "type": "string"
-          }
-        },
-        "title": "DistanceProducerParams",
-        "type": "object"
-      },
-      "result_grain": "sample_point",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "sp_distance_pt_stop_headway_le_30_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "accessibility",
-      "computation_kind": "direct",
-      "description": "Per-sample-point network distance (m) to the nearest '30' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Distance to nearest transit stop (GTFS, headway <=30min)",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "sample_point_snap": {
-            "default": "two_node_interpolation",
-            "enum": [
-              "nearest_node",
-              "two_node_interpolation"
-            ],
-            "title": "Sample Point Snap",
-            "type": "string"
-          }
-        },
-        "title": "DistanceProducerParams",
-        "type": "object"
-      },
-      "result_grain": "sample_point",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "sp_distance_pt_stop_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-sample-point network distance (m) to the nearest 'pt_stop' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
       "materializations_json": {
@@ -2697,10 +2573,136 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "sp_distance_pt_gtfs_freq_20_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest '20' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest transit stop (GTFS, headway <=20min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_pt_gtfs_freq_30_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest '30' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest transit stop (GTFS, headway <=30min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_pt_osm_any_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest 'pt_any' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest public transport (OSM)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "sp_distance_public_open_space_any_m": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-sample-point network distance (m) to the nearest 'open_space' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
       "materializations_json": {
@@ -2742,7 +2744,7 @@
     "sp_distance_public_open_space_large_m": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "accessibility",
+      "category": "access",
       "computation_kind": "direct",
       "description": "Per-sample-point network distance (m) to the nearest '1.5' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
       "materializations_json": {
@@ -2750,48 +2752,6 @@
       },
       "metadata_json": {},
       "name": "Distance to nearest public open space (>=1.5 ha)",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "sample_point_snap": {
-            "default": "two_node_interpolation",
-            "enum": [
-              "nearest_node",
-              "two_node_interpolation"
-            ],
-            "title": "Sample Point Snap",
-            "type": "string"
-          }
-        },
-        "title": "DistanceProducerParams",
-        "type": "object"
-      },
-      "result_grain": "sample_point",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "sp_distance_public_transport_osm_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "accessibility",
-      "computation_kind": "direct",
-      "description": "Per-sample-point network distance (m) to the nearest 'pt_any' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Distance to nearest public transport (OSM)",
       "parameters_json": {
         "additionalProperties": false,
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
@@ -2979,7 +2939,7 @@
     "urban_sample_point_count": {
       "aggregation_method": "sum",
       "applies_to": [],
-      "category": "urban_form",
+      "category": "city_profile",
       "computation_kind": "composite",
       "description": "Number of sample-point origins inside the unbuffered analysis region (legacy ``urban_sample_points``). Sample points generated across the buffered extent are clipped to the analysis region here. Under a methodology that asks, the sum of the grid's per-cell counts over the cells the analysis keeps (legacy's city figure).",
       "materializations_json": {
@@ -3346,6 +3306,34 @@
         "weight": null
       }
     ],
+    "grid_intersections_per_sqkm": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "grid_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "grid_intersection_count",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "intersections_per_sqkm": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "region_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "intersection_count",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "local_daily_living": [
       {
         "dependency_role": "sp_scores",
@@ -3574,10 +3562,38 @@
         "weight": null
       }
     ],
+    "pop_per_sqkm": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "region_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "region_population",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "pop_walkability": [
       {
         "dependency_role": "cell_value",
         "depends_on_slug": "local_walkability",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "population_per_sqkm": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "grid_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "grid_population",
         "metadata_json": {},
         "weight": null
       }
@@ -3615,7 +3631,7 @@
     "sp_access_pt_gtfs_any_score": [
       {
         "dependency_role": "distance_m",
-        "depends_on_slug": "sp_distance_pt_stop_m",
+        "depends_on_slug": "sp_distance_pt_gtfs_any_m",
         "metadata_json": {},
         "weight": null
       }
@@ -3623,7 +3639,7 @@
     "sp_access_pt_gtfs_freq_20_score": [
       {
         "dependency_role": "distance_m",
-        "depends_on_slug": "sp_distance_pt_stop_headway_le_20_m",
+        "depends_on_slug": "sp_distance_pt_gtfs_freq_20_m",
         "metadata_json": {},
         "weight": null
       }
@@ -3631,7 +3647,7 @@
     "sp_access_pt_gtfs_freq_30_score": [
       {
         "dependency_role": "distance_m",
-        "depends_on_slug": "sp_distance_pt_stop_headway_le_30_m",
+        "depends_on_slug": "sp_distance_pt_gtfs_freq_30_m",
         "metadata_json": {},
         "weight": null
       }
@@ -3639,7 +3655,7 @@
     "sp_access_pt_osm_any_score": [
       {
         "dependency_role": "distance_m",
-        "depends_on_slug": "sp_distance_public_transport_osm_m",
+        "depends_on_slug": "sp_distance_pt_osm_any_m",
         "metadata_json": {},
         "weight": null
       }
@@ -5014,11 +5030,11 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
+        "dependency_indicator_slug": "grid_area_sqkm",
+        "feature_type_slug": null,
         "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
+        "input_alias": "area",
+        "input_kind": "indicator_result",
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
@@ -5026,11 +5042,11 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
+        "dependency_indicator_slug": "grid_intersection_count",
+        "feature_type_slug": null,
         "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
+        "input_alias": "count",
+        "input_kind": "indicator_result",
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
@@ -5134,25 +5150,11 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
+        "dependency_indicator_slug": "region_area_sqkm",
+        "feature_type_slug": null,
         "filters_json": {},
-        "input_alias": "cell_overlap",
-        "input_kind": "feature_attribute",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
+        "input_alias": "area",
+        "input_kind": "indicator_result",
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
@@ -5160,23 +5162,11 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
+        "dependency_indicator_slug": "intersection_count",
+        "feature_type_slug": null,
         "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "region",
-        "input_kind": "feature",
+        "input_alias": "count",
+        "input_kind": "indicator_result",
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
@@ -6566,37 +6556,23 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
+        "dependency_indicator_slug": "region_area_sqkm",
+        "feature_type_slug": null,
         "filters_json": {},
-        "input_alias": "cell_overlap",
-        "input_kind": "feature_attribute",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
       },
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
+        "dependency_indicator_slug": "region_population",
+        "feature_type_slug": null,
         "filters_json": {},
-        "input_alias": "pop",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "region",
-        "input_kind": "feature",
+        "input_alias": "population",
+        "input_kind": "indicator_result",
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
@@ -6649,11 +6625,11 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
+        "dependency_indicator_slug": "grid_area_sqkm",
+        "feature_type_slug": null,
         "filters_json": {},
-        "input_alias": "cells",
-        "input_kind": "feature",
+        "input_alias": "area",
+        "input_kind": "indicator_result",
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
@@ -6661,13 +6637,13 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
+        "dependency_indicator_slug": "grid_population",
+        "feature_type_slug": null,
         "filters_json": {},
-        "input_alias": "pop",
-        "input_kind": "observation",
+        "input_alias": "population",
+        "input_kind": "indicator_result",
         "metadata_json": {},
-        "observation_attribute_key": "population_total",
+        "observation_attribute_key": null,
         "required": true
       }
     ],
@@ -6783,7 +6759,7 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_distance_pt_stop_m",
+        "dependency_indicator_slug": "sp_distance_pt_gtfs_any_m",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "distance_m",
@@ -6797,7 +6773,7 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_distance_pt_stop_headway_le_20_m",
+        "dependency_indicator_slug": "sp_distance_pt_gtfs_freq_20_m",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "distance_m",
@@ -6811,7 +6787,7 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_distance_pt_stop_headway_le_30_m",
+        "dependency_indicator_slug": "sp_distance_pt_gtfs_freq_30_m",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "distance_m",
@@ -6825,7 +6801,7 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_distance_public_transport_osm_m",
+        "dependency_indicator_slug": "sp_distance_pt_osm_any_m",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "distance_m",
@@ -6989,7 +6965,7 @@
         "required": true
       }
     ],
-    "sp_distance_pt_stop_headway_le_20_m": [
+    "sp_distance_pt_gtfs_any_m": [
       {
         "asset_role": null,
         "cardinality": "many",
@@ -7027,7 +7003,7 @@
         "required": true
       }
     ],
-    "sp_distance_pt_stop_headway_le_30_m": [
+    "sp_distance_pt_gtfs_freq_20_m": [
       {
         "asset_role": null,
         "cardinality": "many",
@@ -7065,12 +7041,50 @@
         "required": true
       }
     ],
-    "sp_distance_pt_stop_m": [
+    "sp_distance_pt_gtfs_freq_30_m": [
       {
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
         "feature_type_slug": "pt_stop",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_pt_osm_any_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
         "filters_json": {},
         "input_alias": "destinations",
         "input_kind": "feature",
@@ -7147,44 +7161,6 @@
         "cardinality": "many",
         "dependency_indicator_slug": null,
         "feature_type_slug": "open_space",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "sample_point",
-        "filters_json": {},
-        "input_alias": "sample_points",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "sp_distance_public_transport_osm_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "poi",
         "filters_json": {},
         "input_alias": "destinations",
         "input_kind": "feature",

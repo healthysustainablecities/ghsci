@@ -18,8 +18,8 @@ from uuid import uuid4
 import pytest
 import shapely.geometry as sg
 
-from ghsci.indicators.builtins._accessibility_config import DESTINATION_CATEGORIES
 from ghsci.indicators.builtins.accessibility import _matches_predicate
+from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.gtfs import GtfsLoader, GtfsLoaderParams
 from tests.unit.test_gtfs_legacy_corrected import _feed, _line, _zipped
@@ -70,9 +70,7 @@ def test_v1_coverage_counts_only_days_with_service_in_the_window(
     assert stop.headway_min == 10.0
     assert stop.service_coverage == pytest.approx(0.2)
 
-    frequent = next(
-        d for d in DESTINATION_CATEGORIES if d.predicate_kind == "headway_le"
-    )
+    frequent = next(d for d in ROUTED if d.predicate_kind == "headway_le")
     feat = SimpleNamespace(
         attributes_json={
             "headway_min": stop.headway_min,

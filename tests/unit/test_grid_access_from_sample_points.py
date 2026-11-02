@@ -22,8 +22,8 @@ from shapely.geometry import box
 
 import ghsci.indicators.builtins.grid_accessibility as module
 from ghsci.indicators.builtins.accessibility import DestinationField, _SampleArrays
+from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.builtins.grid_accessibility import (
-    GRID_ACCESSIBILITY,
     GridAccessibilityParams,
     _accessibility_kernel,
     grid_access_pt_any,
@@ -34,7 +34,7 @@ from ghsci.storage.interfaces.feature import PointFeatures
 pytestmark = pytest.mark.unit
 
 LEGACY = resolve_methodology("legacy_v4_16")
-SPEC = next(item for item in GRID_ACCESSIBILITY if item.key == "convenience")
+SPEC = next(d for d in ROUTED if d.key == "convenience")
 
 
 def _cell(geometry: Any) -> Any:

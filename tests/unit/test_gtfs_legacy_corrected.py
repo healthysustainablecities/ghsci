@@ -27,8 +27,8 @@ import pandas as pd
 import pytest
 import shapely.geometry as sg
 
-from ghsci.indicators.builtins._accessibility_config import DESTINATION_CATEGORIES
 from ghsci.indicators.builtins.accessibility import _matches_predicate
+from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins._gtfs_legacy_headway import legacy_stop_stats
 from ghsci.loaders.builtins.gtfs import GtfsLoader, GtfsLoaderParams
@@ -470,7 +470,7 @@ def test_a_stop_served_one_weekday_in_five_has_that_days_headway_and_a_fifth_of_
         assert stats.loc["B", "service_coverage"] == pytest.approx(0.2)
     dest = next(
         d
-        for d in DESTINATION_CATEGORIES
+        for d in ROUTED
         if d.predicate_kind == "headway_le" and str(d.criterion) == "20"
     )
     stop = SimpleNamespace(

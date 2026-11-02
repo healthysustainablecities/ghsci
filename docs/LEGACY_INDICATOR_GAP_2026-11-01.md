@@ -136,12 +136,12 @@ statistics in `ghsci.py`.
 |---|---|
 | `sp_nearest_node_fresh_food_market` | `sp_distance_fresh_food_market_m` |
 | `sp_nearest_node_convenience` | `sp_distance_convenience_m` |
-| `sp_nearest_node_pt_osm_any` | `sp_distance_public_transport_osm_m` |
+| `sp_nearest_node_pt_osm_any` | `sp_distance_pt_osm_any_m` |
 | `sp_nearest_node_public_open_space_any` | `sp_distance_public_open_space_any_m` |
 | `sp_nearest_node_public_open_space_large` | `sp_distance_public_open_space_large_m` |
-| `sp_nearest_node_pt_gtfs_any` | `sp_distance_pt_stop_m` |
-| `sp_nearest_node_pt_gtfs_freq_30` | `sp_distance_pt_stop_headway_le_30_m` |
-| `sp_nearest_node_pt_gtfs_freq_20` | `sp_distance_pt_stop_headway_le_20_m` |
+| `sp_nearest_node_pt_gtfs_any` | `sp_distance_pt_gtfs_any_m` |
+| `sp_nearest_node_pt_gtfs_freq_30` | `sp_distance_pt_gtfs_freq_30_m` |
+| `sp_nearest_node_pt_gtfs_freq_20` | `sp_distance_pt_gtfs_freq_20_m` |
 | `sp_access_{fresh_food_market, convenience, pt_osm_any, public_open_space_any, public_open_space_large, pt_gtfs_any, pt_gtfs_freq_30, pt_gtfs_freq_20, pt_any}_score` (9) | same names (9) |
 | `sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density` | same |
 | `sp_daily_living_score`, `sp_walkability_index` | same |

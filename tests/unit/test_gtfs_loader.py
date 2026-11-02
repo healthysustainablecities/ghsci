@@ -109,8 +109,8 @@ def test_params_reject_a_frequency_threshold_knob() -> None:
     rather than be ignored.
 
     ``threshold_class`` used to be a param here. It was a no-op: the loader must emit
-    every stop (``sp_distance_pt_stop_m`` needs them all), and the producers that gate on
-    frequency (``sp_distance_pt_stop_headway_le_{20,30}_m``) read ``headway_min`` against
+    every stop (``sp_distance_pt_gtfs_any_m`` needs them all), and the producers that gate on
+    frequency (``sp_distance_pt_gtfs_freq_{20,30}_m``) read ``headway_min`` against
     their own slug-encoded cutoff — they never looked at it. Setting ``frequent_30`` to
     reproduce Boeing & Higgs (2022) changed no indicator, anywhere, while the spec said it
     would "pass the indicator gate".
@@ -665,7 +665,7 @@ def test_an_infrequent_stop_is_still_emitted_with_its_headway(
     """The loader NEVER drops a stop for being infrequent. A 90-minute-headway stop is
     emitted like any other, carrying its headway.
 
-    This is what makes the consumer-owned threshold work: ``sp_distance_pt_stop_m``
+    This is what makes the consumer-owned threshold work: ``sp_distance_pt_gtfs_any_m``
     measures distance to ANY stop and needs this one, while the
     ``headway_le_{20,30}`` producers exclude it on their own. A loader-side cutoff could
     only ever have deleted rows the indicators need — which is the deeper reason the old
@@ -724,7 +724,7 @@ def test_stop_with_no_in_window_trips_records_a_null_headway(
     patched_loader: tuple[GtfsLoader, list[_StopRecord]], tmp_path: Path
 ) -> None:
     """Zero in-window trips → ``headway_min=None``. The stop is still emitted (it exists,
-    and ``sp_distance_pt_stop_m`` counts it) — it simply has no measured headway.
+    and ``sp_distance_pt_gtfs_any_m`` counts it) — it simply has no measured headway.
 
     The invariant that a null headway must NOT read as a *good* one (an "infinite" headway
     is the worst case, not the best) now lives where the cutoff lives: the indicator

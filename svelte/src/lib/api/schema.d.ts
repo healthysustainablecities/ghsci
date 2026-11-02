@@ -1605,7 +1605,8 @@ export interface paths {
         };
         /**
          * Get Enums
-         * @description Country names in the request's language, from CLDR.
+         * @description Country names in the request's language, from CLDR, and the indicator
+         *     topics' headings in it.
          */
         get: operations["get_enums"];
         put?: never;

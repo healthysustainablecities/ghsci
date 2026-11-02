@@ -33,6 +33,7 @@ from ghsci.storage.ids import ProjectId, RunId
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import (
+    POPULATION_DENSITY_SLUGS,
     build_real_orchestrator,
     seed_real_chain_backend,
     write_population_raster,
@@ -204,7 +205,7 @@ def test_indicator_phase_run_builds_tiles_into_the_resolved_generation(
         scratch_dir=tmp_path / "scratch-indicators",
         code_version="test",
         loader_classes=[],
-        indicator_slugs=["population_per_sqkm"],
+        indicator_slugs=list(POPULATION_DENSITY_SLUGS),
         sources={},
         params_by_role={},
         artifact_dir=tmp_path / "artifacts",

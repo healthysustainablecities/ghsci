@@ -51,11 +51,16 @@ remain integration-test responsibilities.
   data read by the formula. Resource **bytes** enter both reuse identities; missing
   resources fail closed. No absolute or parent-relative paths are accepted. Normal
   feature, observation and upstream-result dependencies belong in `inputs`, not here.
-- `publication=MetricPublication(label=..., summary=..., unit_label=...,
-  topic=...)` opts a family into publication at supported portal grains. Declare it
+- `category=Topic.<X>` is the indicator's topic, the one grouping every view uses
+  (portal, Settings › Indicators, run timeline). The topics are `access`,
+  `walkability`, `density`, `destinations` and `city_profile`, in display order;
+  `GET /api/v1/catalog/enums` serves their headings in the reader's language.
+  Members of one family share their topic.
+- `publication=MetricPublication(label=..., summary=..., unit_label=...)` opts a
+  family into publication at supported portal grains, under the topic of the spec
+  that declares it (a publication without a `category` is a definition error). Declare it
   on exactly **one** family member; rollups and independently computed siblings
-  sharing `metric_family` inherit the metadata by family key. Topics are `access`,
-  `walkability`, `density`, and `city_profile`. A family with no declaration is
+  sharing `metric_family` inherit the metadata by family key. A family with no declaration is
   deliberately unpublished but remains computable. Conflicting owners fail catalog
   validation, not a later HTTP request. Human labels and unit phrases are editorial
   information, not mechanical copies of technical slugs.
@@ -100,7 +105,7 @@ If a future need to decouple from Pydantic emerges, the change is **bounded refa
     slug: str,                          # snake_case; stable; the public ID
     name: str,                          # human-readable label
     description: str,                   # one paragraph; appears in API/UI
-    category: str | None = None,        # optional grouping label
+    category: Topic | None = None,      # the topic; required with publication=
     metric_family: str | None = None,   # optional explicit metric-family id
     version: str = "1",                 # free-text version label (v1)
 
@@ -257,7 +262,7 @@ IndicatorSpec  (validated when `@indicator(...)` is invoked)
   slug                              str               # snake_case; stable; public ID
   name                              str               # human-readable label
   description                       str               # one paragraph; appears in API/UI
-  category                          str | None        = None
+  category                          Topic | None      = None
   version                           str               = "1"  # free-text label
 
   # ---- Computation kind ----
@@ -488,77 +493,66 @@ These vocabularies are exposed via the catalog API (`GET /api/v1/catalog/{value-
 > dict. `parameters=` takes a Pydantic model **class**, never a JSON-Schema dict
 > (the decorator generates the JSON Schema; see "single source of truth" above).
 
-### Example 1 — direct: `population_per_sqkm`
+### Example 1 — direct: `grid_population`
 
 This kernel takes **no parameters** (the common case — most `direct` indicators
-need none). It reads a `FeatureInput` (geometries) and an `ObservationInput`
-(values) and yields one row per cell.
+need none). It reads one `ObservationInput` in the `values` projection (a
+`{feature_id: value}` map, NULLs already dropped in SQL) and returns one row per
+cell as a columnar batch.
 
 ```python
-from collections.abc import Iterable
 from typing import Any
 
-import shapely.wkb
-
-from ghsci.indicators import indicator
-from ghsci.indicators import FeatureInput, ObservationInput
-from ghsci.indicators import IndicatorContext, IndicatorResultRow
-from ghsci.roi._geometry import geodesic_area_km2
+from ghsci.indicators import indicator, ObservationInput, Topic
+from ghsci.indicators import IndicatorContext, IndicatorResultBatch
 
 
 @indicator(
-    slug="population_per_sqkm",
-    name="Population per square km",
-    description="Population per km² per grid cell (population / geodesic area).",
-    category="population",
-    metric_family="population_density",
+    slug="grid_population",
+    name="Grid cell population",
+    description="Modelled population of each grid cell: its population_total observation.",
+    category=Topic.CITY_PROFILE,
+    metric_family="region_population",
     version="1",
     computation_kind="direct",
     result_grain="grid_cell",
     value_type="numeric",
-    unit="people_per_km2",
+    unit="people",
     valid_min=0.0,
-    aggregation_method="weighted_mean",
+    aggregation_method="sum",
     inputs={
         "pop": ObservationInput(
             attribute_key="population_total",      # the v1 curated population key
             feature_type_slug="grid_cell",
+            projection="values",
         ),
-        "cells": FeatureInput(feature_type_slug="grid_cell"),
     },
     # no `parameters=` — this indicator has none. See Example 2 for params.
 )
-def compute_population_per_sqkm(
+def compute_grid_population(
     ctx: IndicatorContext,
     inputs: dict[str, Any],
     params: Any,
-) -> Iterable[IndicatorResultRow]:
-    area_km2_by_feature: dict[Any, float] = {}
-    for cell in inputs["cells"]:                   # dict access by alias
-        polygon = shapely.wkb.loads(bytes.fromhex(cell.geometry_wkb_hex))
-        area_km2 = geodesic_area_km2(polygon)
-        if area_km2 > 0:
-            area_km2_by_feature[cell.id] = area_km2
-
-    for obs in inputs["pop"]:
-        if obs.value_numeric is None:
-            continue
-        cell_area = area_km2_by_feature.get(obs.feature_id)
-        if cell_area is None:
-            continue
-        yield IndicatorResultRow(
-            feature_id=obs.feature_id,
-            value=obs.value_numeric / cell_area,
-            quality_flag="ok",
-        )
+) -> IndicatorResultBatch:
+    return IndicatorResultBatch(
+        feature_ids=list(inputs["pop"]),
+        values=list(inputs["pop"].values()),
+        lineage_json={"observation_attribute_key": "population_total"},
+    )
 ```
 
 What this example demonstrates:
 
-- A direct indicator combining `FeatureInput` (geometries) and `ObservationInput` (values).
-- `inputs` is a **dict** keyed by alias (`inputs["cells"]`, `inputs["pop"]`).
-- Streaming `yield` so large grids stay memory-friendly.
+- A direct indicator reading an `ObservationInput` (values) in its narrowest projection.
+- `inputs` is a **dict** keyed by alias (`inputs["pop"]`).
+- A columnar `IndicatorResultBatch`, so large grids never build one object per row.
 - No canonical I/O in the kernel; no `import duckdb`.
+
+`population_per_sqkm` is this population over the cell's area (`grid_area_sqkm`).
+It has no kernel of its own: a quotient of two results is a row of the `RATIOS`
+table in `city_profile.py`, and a count of points in an area a row of
+`POINT_COUNTS`. Before writing a kernel, check whether one of the builtin tables
+already generates it (a destination is a row of the registry in `destinations.py`).
 
 ### Example 2 — composite with a Pydantic parameter model: `sp_daily_living_score`
 
@@ -573,7 +567,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci.indicators import indicator
+from ghsci.indicators import indicator, Topic
 from ghsci.indicators import IndicatorResultInput
 from ghsci.indicators import IndicatorContext, IndicatorResultRow
 from ghsci.indicators.builtins._kernels import element_wise_weighted_mean, sum_components
@@ -596,7 +590,7 @@ class DailyLivingParams(BaseModel):
     slug="sp_daily_living_score",
     name="Sample-point daily living score",
     description="Composite of fresh-food, convenience, and PT access scores.",
-    category="accessibility",
+    category=Topic.ACCESS,
     version="1",
     computation_kind="composite",
     result_grain="sample_point",
@@ -655,7 +649,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.indicators import indicator
+from ghsci.indicators import indicator, Topic
 from ghsci.indicators import IndicatorResultInput
 from ghsci.indicators import IndicatorContext, IndicatorResultRow
 
@@ -669,7 +663,7 @@ class PctAccessParams(BaseModel):
     slug="pct_access_500m_fresh_food_market_score",
     name="Percentage of sample points with access to a fresh food market (per grid cell)",
     description="Fraction of sample points within a grid cell whose fresh-food-market access score is positive.",
-    category="accessibility",
+    category=Topic.ACCESS,
     version="1",
     computation_kind="composite",
     result_grain="grid_cell",
@@ -714,7 +708,7 @@ What this example demonstrates:
 - Quality semantics surfacing through `confidence` (count of contributing children) and `quality_flag = "low_coverage"` (controlled vocabulary from `06_CANONICAL_DATA_MODEL.md`).
 - Caching: changing the relationship state (e.g. a new sample-point loader run) automatically invalidates this indicator's `input_fingerprint` because relationships flow through repository reads — no special handling required.
 
-The same `grouped_by` pattern produces every grouped grid-cell aggregation in the reference catalog (`local_daily_living`, `local_walkability`, etc.) and every city-grain aggregation (with `grouped_by="region"` instead of `grouped_by="grid_cell"` — both resolve via direct parent relationships, not transitive closure). The neighbourhood densities `local_nh_population_density` and `local_nh_intersection_density` follow the same pattern — they are `computation_kind="composite"` grid-cell means of their sample-point producers. The genuine exception is `population_per_sqkm`, a `computation_kind="direct"` pass-through reading the grid cell's own `population_total` observation, with no aggregation at all.
+The same `grouped_by` pattern produces every grouped grid-cell aggregation in the reference catalog (`local_daily_living`, `local_walkability`, etc.) and every city-grain aggregation (with `grouped_by="region"` instead of `grouped_by="grid_cell"` — both resolve via direct parent relationships, not transitive closure). The neighbourhood densities `local_nh_population_density` and `local_nh_intersection_density` follow the same pattern — they are `computation_kind="composite"` grid-cell means of their sample-point producers. The genuine exceptions are the city-profile figures of a cell itself (`grid_population`, `grid_area_sqkm`, and `population_per_sqkm`, their quotient), with no aggregation at all.
 
 ## Authoring checklist
 

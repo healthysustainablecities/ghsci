@@ -176,16 +176,18 @@ def test_cross_family_dependency_changes_identity(monkeypatch):
 def test_builtin_facade_import_does_not_hide_the_defining_family(monkeypatch):
     root = Path(fingerprints.__file__).parent / "builtins"
     consumer = root / "access_scores.py"
-    producer = root / "population_per_sqkm.py"
+    producer = root / "city_profile.py"
     read = Path.read_bytes
     changed = False
 
     def source(path):
         data = read(path)
         if path == consumer:
+            # A function named through the package rather than its defining module
+            # (the package re-exports none today; the probe is source text only).
             return (
                 data
-                + b"\nfrom ghsci.indicators.builtins import compute_population_per_sqkm\n"
+                + b"\nfrom ghsci.indicators.builtins import compute_grid_area_sqkm\n"
             )
         if path == producer and changed:
             return data + b"\n_probe = 1\n"

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from ghsci.indicators import builtins  # noqa: F401  (side-effect: registers builtins)
-from ghsci.indicators._metric_labels import BASIS_NOTES, TOPICS
+from ghsci.indicators._metric_labels import BASIS_NOTES, Topic
 from ghsci.indicators.metrics import (
     PORTAL_GRAINS,
     metric_families,
@@ -43,7 +43,6 @@ def test_multiple_direct_grains_share_one_publication_owner() -> None:
         label="Example",
         summary="Example quantity.",
         unit_label="people",
-        topic="city_profile",
     )
     for slug, grain, copy in [
         ("example_grid", "grid_cell", publication),
@@ -57,6 +56,7 @@ def test_multiple_direct_grains_share_one_publication_owner() -> None:
             slug=slug,
             result_grain=grain,
             metric_family="example_family",
+            category="city_profile",
             publication=copy,
         )
         local.register(kernel)
@@ -73,12 +73,18 @@ def test_multiple_direct_grains_share_one_publication_owner() -> None:
 
 @pytest.mark.unit
 def test_publication_rejects_unknown_topic() -> None:
+    """A published metric's topic is its owner's ``category``: an unknown one is
+    refused, and so is a publication with none."""
     from ghsci.indicators import MetricPublication
+    from tests.unit.test_indicator_contract_regressions import numeric_spec
 
-    with pytest.raises(ValueError, match="topic"):
-        MetricPublication(
-            label="Example", summary="Example", unit_label="people", topic="unknown"
-        )
+    publication = MetricPublication(
+        label="Example", summary="Example", unit_label="people"
+    )
+    with pytest.raises(ValueError, match="category"):
+        numeric_spec(category="unknown", publication=publication)
+    with pytest.raises(ValueError, match="needs a category"):
+        numeric_spec(publication=publication)
 
 
 @pytest.mark.unit
@@ -132,12 +138,12 @@ def test_distance_producers_are_the_only_thing_dropped() -> None:
     assert dropped == [
         "sp_distance_convenience_m",
         "sp_distance_fresh_food_market_m",
-        "sp_distance_pt_stop_headway_le_20_m",
-        "sp_distance_pt_stop_headway_le_30_m",
-        "sp_distance_pt_stop_m",
+        "sp_distance_pt_gtfs_any_m",
+        "sp_distance_pt_gtfs_freq_20_m",
+        "sp_distance_pt_gtfs_freq_30_m",
+        "sp_distance_pt_osm_any_m",
         "sp_distance_public_open_space_any_m",
         "sp_distance_public_open_space_large_m",
-        "sp_distance_public_transport_osm_m",
     ]
 
 
@@ -212,21 +218,21 @@ def test_region_rollups_are_reported_as_population_weighted() -> None:
 
 @pytest.mark.unit
 def test_topics_are_a_closed_vocabulary_and_every_one_is_used() -> None:
-    topic_labels = {label for _, label in TOPICS}
+    topic_labels = {topic.label for topic in Topic}
     used = {m.topic_label for m in published_metrics()}
     assert used <= topic_labels
     assert used == topic_labels, (
-        f"TOPICS declares headings nothing publishes under: {sorted(topic_labels - used)}"
+        f"Topic declares headings nothing publishes under: {sorted(topic_labels - used)}"
     )
     # Each metric carries its topic's key beside the heading it names.
-    heading = dict(TOPICS)
+    heading = {topic.value: topic.label for topic in Topic}
     assert all(heading[m.topic] == m.topic_label for m in published_metrics())
 
 
 @pytest.mark.unit
 def test_items_are_ordered_by_topic_then_label() -> None:
     """The backend owns display order, so no client ranking table has to agree."""
-    rank = {label: i for i, (_, label) in enumerate(TOPICS)}
+    rank = {topic.label: i for i, topic in enumerate(Topic)}
     seen = [(rank[m.topic_label], m.label) for m in published_metrics()]
     assert seen == sorted(seen)
 

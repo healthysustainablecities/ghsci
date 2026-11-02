@@ -22,6 +22,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import (
+    POPULATION_DENSITY_SLUGS,
     build_real_orchestrator,
     seed_real_chain_backend,
     write_population_raster,
@@ -95,35 +96,42 @@ def test_orchestrator_runs_apply_end_to_end(
     assert final.started_at is not None
     assert final.kind == "data_preparation"
 
-    # Tasks: 2 loaders (region + raster_grid) + 1 indicator, all
-    # succeeded with proper cross-DB ids recorded. Reduced from the
-    # legacy 3-loader chain (Region + Grid + GhsPop) — the raster
-    # IS the grid, so no separate synthetic grid loader was needed.
+    # Tasks: 2 loaders (region + raster_grid) + 3 indicators (``population_per_sqkm``
+    # and the two stored results it divides), all succeeded with proper cross-DB ids
+    # recorded. Reduced from the legacy 3-loader chain (Region + Grid + GhsPop) — the
+    # raster IS the grid, so no separate synthetic grid loader was needed.
     tasks = global_backend.task.list_for_run(final.id)
-    assert len(tasks) == 3
+    assert len(tasks) == 5
     statuses = [t.status for t in tasks]
     assert all(s == "succeeded" for s in statuses)
 
     loader_tasks = [t for t in tasks if t.kind == "loader_step"]
-    indicator_tasks = [t for t in tasks if t.kind == "indicator_compute"]
+    indicator_tasks = {t.node_ref: t for t in tasks if t.kind == "indicator_compute"}
     assert len(loader_tasks) == 2
-    assert len(indicator_tasks) == 1
+    assert set(indicator_tasks) == set(POPULATION_DENSITY_SLUGS)
 
     assert all(t.ingestion_run_id is not None for t in loader_tasks)
-    assert indicator_tasks[0].indicator_result_set_id is not None
+    assert all(t.indicator_result_set_id is not None for t in indicator_tasks.values())
 
     # DAG edges: each loader (after the first) depends on the
-    # previous; the indicator depends on every loader.
+    # previous; every indicator depends on every loader, and the density on the
+    # two results it divides.
     assert loader_tasks[0].depends_on_task_ids == []
     assert loader_tasks[1].depends_on_task_ids == [loader_tasks[0].id]
-    assert set(indicator_tasks[0].depends_on_task_ids) == {t.id for t in loader_tasks}
+    loader_ids = {t.id for t in loader_tasks}
+    density = indicator_tasks["population_per_sqkm"]
+    assert set(density.depends_on_task_ids) == loader_ids | {
+        indicator_tasks[slug].id for slug in ("grid_population", "grid_area_sqkm")
+    }
+    for slug in ("grid_population", "grid_area_sqkm"):
+        assert set(indicator_tasks[slug].depends_on_task_ids) == loader_ids
 
     # Verify per-project results actually landed. RasterGridLoader
     # emits one observation per raster pixel intersecting the
     # region; the synthetic 20×20 raster covers the (0,0)→(1,1)
     # region with all 400 pixels in-region, so
     # ``population_per_sqkm`` produces one result per cell.
-    rs_id = indicator_tasks[0].indicator_result_set_id
+    rs_id = density.indicator_result_set_id
     assert rs_id is not None
     rows = project_backend.indicator_result.list_results(rs_id)
     assert len(rows) >= 100, f"expected ~400 result rows; got {len(rows)}"
@@ -638,7 +646,8 @@ def test_indicator_computation_run_computes_against_prior_ingest(
     """An ``Orchestrator`` with ``loader_classes=[]`` +
     ``indicator_slugs=[...]`` runs the indicator phase against the data a
     prior ingest-only apply wrote: run kind ``indicator_computation``, one
-    ``indicator_compute`` task with NO dependencies, result rows landed."""
+    ``indicator_compute`` task per indicator with NO loader dependencies (the
+    density depends only on the two results it divides), result rows landed."""
     global_backend, project_backend, project_id = backends
 
     global_backend.project_config.save_intent(project_id, _project_config())
@@ -674,7 +683,7 @@ def test_indicator_computation_run_computes_against_prior_ingest(
         scratch_dir=tmp_path / "scratch-indicators",
         code_version="test",
         loader_classes=[],
-        indicator_slugs=["population_per_sqkm"],
+        indicator_slugs=list(POPULATION_DENSITY_SLUGS),
         sources={},
         params_by_role={},
     )
@@ -682,12 +691,16 @@ def test_indicator_computation_run_computes_against_prior_ingest(
 
     assert final.status == "succeeded"
     assert final.kind == "indicator_computation"
-    tasks = global_backend.task.list_for_run(final.id)
-    assert len(tasks) == 1
-    (task,) = tasks
-    assert task.kind == "indicator_compute"
-    assert task.status == "succeeded"
-    assert task.depends_on_task_ids == []
+    tasks = {t.node_ref: t for t in global_backend.task.list_for_run(final.id)}
+    assert set(tasks) == set(POPULATION_DENSITY_SLUGS)
+    assert all(t.kind == "indicator_compute" for t in tasks.values())
+    assert all(t.status == "succeeded" for t in tasks.values())
+    producers = {tasks[slug].id for slug in ("grid_population", "grid_area_sqkm")}
+    assert all(
+        tasks[t].depends_on_task_ids == [] for t in tasks if t != "population_per_sqkm"
+    )
+    task = tasks["population_per_sqkm"]
+    assert set(task.depends_on_task_ids) == producers
     assert task.indicator_result_set_id is not None
     rows = project_backend.indicator_result.list_results(task.indicator_result_set_id)
     assert len(rows) >= 100, f"expected ~400 result rows; got {len(rows)}"
@@ -759,7 +772,7 @@ def test_publish_auto_prunes_superseded_result_history(
         scratch_dir=tmp_path / "scratch-indicators",
         code_version="test",
         loader_classes=[],
-        indicator_slugs=["population_per_sqkm"],
+        indicator_slugs=list(POPULATION_DENSITY_SLUGS),
         sources={},
         params_by_role={},
     ).run()

@@ -20,7 +20,9 @@ import rasterio
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
-from ghsci.indicators.builtins.population_per_sqkm import compute_population_per_sqkm
+from ghsci.indicators._result_writer import batch_rows
+from ghsci.indicators.builtins import city_profile
+from ghsci.indicators.builtins.city_profile import compute_grid_area_sqkm
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins._raster_grid_membership import lattice_cell_area_km2
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader, RasterGridLoaderParams
@@ -232,28 +234,34 @@ def test_the_planar_area_is_not_stamped_unless_asked_and_the_dump_says_nothing(
 # ---------------------------------------------------------------------------
 
 
-def _density(methodology: str, area: float, people: float) -> Any:
+def _density(methodology: str, area: float, people: float) -> tuple[Any, Any]:
+    """``(population_per_sqkm row, grid_area_sqkm row)``: the density is the ratio of
+    the cell's stored population and area (``city_profile.RATIOS``), and the area
+    row says which area it is."""
     cell_id = uuid4()
     cell = SimpleNamespace(
         id=cell_id, attributes_json={"area_km2": area}, geometry_wkb_hex=""
     )
     ctx = SimpleNamespace(methodology=resolve_methodology(methodology))
-    (row,) = list(
-        compute_population_per_sqkm(
-            ctx, {"pop": {cell_id: people}, "cells": [cell]}, None
+    (area_row,) = list(compute_grid_area_sqkm(ctx, {"cells": [cell]}, None))
+    (row,) = batch_rows(
+        city_profile.population_per_sqkm(
+            ctx,
+            {"population": {cell_id: people}, "area": {cell_id: area_row.value}},
+            None,
         )
     )
-    return row
+    return row, area_row
 
 
 def test_a_density_is_the_people_over_the_stamped_area_and_says_which_area_it_is() -> (
     None
 ):
-    legacy = _density("legacy_v4_16", 0.01, 12.0)
+    legacy, legacy_area = _density("legacy_v4_16", 0.01, 12.0)
     assert legacy.value == 12.0 / 0.01 == 1200.0
-    assert legacy.lineage_json["method"] == "planar_area_in_grid_crs"
-    own = _density("legacy_v0", 0.010000000050649048, 12.0)
-    assert own.lineage_json["method"] == "geodesic_area_via_pyproj_Geod_WGS84"
+    assert legacy_area.lineage_json["method"] == "planar_area_in_grid_crs"
+    _own, own_area = _density("legacy_v0", 0.010000000050649048, 12.0)
+    assert own_area.lineage_json["method"] == "geodesic_area_via_pyproj_Geod_WGS84"
 
 
 def test_only_legacy_v4_16_measures_a_cell_in_its_grids_crs() -> None:

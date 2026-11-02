@@ -511,16 +511,15 @@ def test_the_surface_origins_are_kept_out_of_has_legacy_s_flags(tmp_path: Path) 
 def test_large_means_more_than_one_and_a_half_hectares_under_the_legacy_methodology() -> (
     None
 ):
-    from ghsci.indicators.builtins._accessibility_config import _DestSpec
     from ghsci.indicators.builtins.accessibility import _matches_predicate
+    from ghsci.indicators.builtins.destinations import Access, Destination
 
-    spec = _DestSpec(
-        producer_slug="x",
-        name="x",
+    spec = Destination(
+        key="x",
         type_slug="open_space",
         predicate_kind="area_ha_ge",
         criterion="1.5",
-        dest_required=True,
+        access=Access(phrase="x", label="x", summary="x"),
     )
 
     def feat(area: float) -> Any:

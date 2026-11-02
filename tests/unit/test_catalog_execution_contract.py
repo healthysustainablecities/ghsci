@@ -222,7 +222,10 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # indicators read for their area, bounds and footprint.
         # +2 (S4.4): the cells the two regional intersection indicators count in.
         # +9 (G2): the cells each category's ``grid_dest_count_*`` counts in.
-        "feature_spatial_pushdown": 49,
+        # -3 (ratios): ``population_per_sqkm``, ``grid_intersections_per_sqkm`` and
+        # ``intersections_per_sqkm`` became ratios of stored results
+        # (``city_profile.RATIOS``) and no longer read the cells.
+        "feature_spatial_pushdown": 46,
         # +18 (G2): the destination points each category's grid and regional count
         # read (coordinates + ``category_id``).
         "feature_points_pushdown": 37,
@@ -230,7 +233,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # read, flat like the regional intersection indicators'.
         # +27 (G2): the network sentinel (18) and the region rows (9) the destination
         # counts read for the metric CRS and the analysis region — singleton rows.
-        "feature_rows_flat": 56,
+        # -4 (ratios): the region row of ``pop_per_sqkm``, the network sentinel of
+        # ``grid_intersections_per_sqkm`` and both of ``intersections_per_sqkm``.
+        "feature_rows_flat": 52,
         # +3: ``all_cities_walkability`` reads its three grid components as
         # pushed-down value maps; +2: the two walking-threshold flags read theirs;
         # +1: the above-median flag reads ``all_cities_walkability``.
@@ -238,10 +243,15 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +3 (G1): each ``z_*`` term reads its grid component; +1: the below-median
         # flag reads ``all_cities_walkability``. +36 (G2): each category's two
         # densities read their count (or per-km² figure) and the city's area (or
-        # population).
-        "result_values_pushdown": 66,
+        # population). +8 (ratios): ``population_per_sqkm``, ``pop_per_sqkm``,
+        # ``grid_intersections_per_sqkm`` and ``intersections_per_sqkm`` each read
+        # their numerator's and denominator's stored results.
+        "result_values_pushdown": 74,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
-        "feature_attribute_grouped": 4,
+        # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
+        # population and count instead; ``region_population`` and
+        # ``intersection_count`` keep theirs.
+        "feature_attribute_grouped": 2,
         # The flat observations are the 25-city benchmark reference read by
         # ``sp_walkability_index``, ``all_cities_walkability`` and its three ``z_*``
         # terms (+3, G1) — one row on a singleton feature, where the projection
@@ -253,7 +263,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # overlap attribute is the containment set, so the population is
         # looked up by cell and needs no grouping of its own.
         # ... and ``grid_population`` (S3.6).
-        "observation_values_pushdown": 6,
+        # -2 (ratios): ``population_per_sqkm`` and ``pop_per_sqkm`` read the stored
+        # ``grid_population`` and ``region_population`` instead.
+        "observation_values_pushdown": 4,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

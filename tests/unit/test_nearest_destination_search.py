@@ -17,7 +17,6 @@ from shapely.geometry import LineString, Point
 
 import ghsci.indicators.builtins.accessibility as accessibility
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
-from ghsci.indicators.builtins._accessibility_config import DESTINATION_CATEGORIES
 from ghsci.indicators.builtins._accessibility_core import (
     _batch_nearest_distance,
     _bounded_dijkstra_distances,
@@ -30,6 +29,7 @@ from ghsci.indicators.builtins._accessibility_core import (
     _snap_points_to_edges,
     is_directed_graph,
 )
+from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.methodology import resolve_methodology
 
 pytestmark = pytest.mark.unit
@@ -260,7 +260,7 @@ def test_one_search_per_category_serves_every_producer(
     monkeypatch.setattr(accessibility, "_reproject", lambda geometry, **_kw: geometry)
     cache = RunScopedArtifactCache()
     convenience, fresh = (
-        next(d for d in DESTINATION_CATEGORIES if d.criterion == criterion)
+        next(d for d in ROUTED if d.criterion == criterion)
         for criterion in ("convenience", "fresh_food_market")
     )
 
