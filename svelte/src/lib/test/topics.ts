@@ -4,5 +4,6 @@ export const TOPIC_KEYS: Record<string, string> = {
 	'Access to destinations': 'access',
 	Walkability: 'walkability',
 	'Density and street connectivity': 'density',
+	Destinations: 'destinations',
 	'City profile': 'city_profile'
 };

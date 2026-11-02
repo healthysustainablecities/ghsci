@@ -11,7 +11,8 @@ import {
 	Footprints,
 	Layers,
 	Boxes,
-	Building2
+	Building2,
+	Store
 } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import { rankIn } from '#lib/utils.js';
@@ -24,6 +25,7 @@ const FAMILY_ORDER = [
 	'density',
 	'urban_form',
 	'accessibility',
+	'destinations',
 	'walkability',
 	'aggregation'
 ] as const;
@@ -42,6 +44,7 @@ const FAMILY_META: Record<string, FamilyMeta> = {
 	// so the headline city stats rendered in an unlabelled bucket sorted last.
 	urban_form: { label: m.indicator_family_urban_form, icon: Waypoints },
 	accessibility: { label: m.indicator_family_accessibility, icon: MapPin },
+	destinations: { label: m.indicator_family_destinations, icon: Store },
 	walkability: { label: m.indicator_family_walkability, icon: Footprints },
 	aggregation: { label: m.indicator_family_aggregation, icon: Layers },
 	other: { label: m.indicator_family_other, icon: Boxes }
@@ -72,6 +75,7 @@ const TOPIC_ICONS: Record<string, Component> = {
 	access: MapPin,
 	walkability: Footprints,
 	density: LayoutGrid,
+	destinations: Store,
 	city_profile: Building2,
 	// Not a catalog topic: the Overview splits public transport out of `access`
 	// (citySummary.ts), since it alone has sources of its own (mapped, timetabled).

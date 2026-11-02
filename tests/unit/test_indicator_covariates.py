@@ -125,6 +125,7 @@ def _all_specs() -> list[Any]:
     import ghsci.indicators.builtins.accessibility as accessibility
     import ghsci.indicators.builtins.composites as composites
     import ghsci.indicators.builtins.covariates as covariates
+    import ghsci.indicators.builtins.destinations as destinations
     import ghsci.indicators.builtins.grid_accessibility as grid_accessibility
     import ghsci.indicators.builtins.population_per_sqkm as population
 
@@ -135,13 +136,14 @@ def _all_specs() -> list[Any]:
         grid_accessibility,
         rollups,
         covariates,
+        destinations,
         population,
     ):
         importlib.reload(module)
     return indicator_registry.all_specs()
 
 
-def test_final_unified_catalog_count_is_70() -> None:
+def test_final_unified_catalog_count_is_111() -> None:
     """The unified catalog: 34 (post-Phase-1) + 14 grid/city promotions
     (Phase 2) + 4 region covariates (Phase 3) + 3 legacy-parity adds
     (``region_population``, ``region_area_sqkm``, ``grid_sample_point_count``)
@@ -154,9 +156,12 @@ def test_final_unified_catalog_count_is_70() -> None:
     ``grid_intersection_count``, ``grid_intersections_per_sqkm``) = 66. S4.2 adds the
     four unweighted regional means of the ``local_*`` grid indicators
     (``mean_nh_pop_density``, ``mean_nh_intersection_density``, ``mean_daily_living``,
-    ``mean_walkability``) = 70."""
+    ``mean_walkability``) = 70. The legacy core gaps add the three published terms of
+    ``all_cities_walkability`` (``z_*``) and the below-the-median flag with its regional
+    share (G1, 5), and four destination summaries for each of the nine POI categories
+    (G2, 36) = 111."""
     specs = _all_specs()
-    assert len(specs) == 70
+    assert len(specs) == 111
     assert not [s for s in specs if "__legacy" in s.slug]
 
 

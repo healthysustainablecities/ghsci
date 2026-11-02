@@ -19,9 +19,10 @@ Where the kernels live:
 | [`grid_accessibility.py`](../../src/ghsci/indicators/builtins/grid_accessibility.py) | population-independent grid origins, distances and public grid accessibility scores |
 | [`accessibility.py`](../../src/ghsci/indicators/builtins/accessibility.py) | the `direct` distance + neighbourhood-density producers (the per-sample-point Dijkstra core that used to be `AccessibilityLoader`) |
 | [`access_scores.py`](../../src/ghsci/indicators/builtins/access_scores.py) | the sample-point access scores |
-| [`composites.py`](../../src/ghsci/indicators/builtins/composites.py) | `sp_access_pt_any_score`, `sp_daily_living_score`, `sp_walkability_index` |
+| [`composites.py`](../../src/ghsci/indicators/builtins/composites.py) | `sp_access_pt_any_score`, `sp_daily_living_score`, `sp_walkability_index`, and the grid walkability-relative-to-25-cities set (`all_cities_walkability`, its three `z_*` terms, the threshold and median flags) |
 | [`_rollups.py`](../../src/ghsci/indicators/builtins/_rollups.py) | every `grid_cell` + `region` rollup, generated from the `ROLLUPS` table |
 | [`covariates.py`](../../src/ghsci/indicators/builtins/covariates.py) | region- and grid-grain reporting covariates |
+| [`destinations.py`](../../src/ghsci/indicators/builtins/destinations.py) | destination counts and densities per POI category, generated from the `DESTINATIONS` table |
 | [`population_per_sqkm.py`](../../src/ghsci/indicators/builtins/population_per_sqkm.py) | the population vertical slice's headline indicator |
 
 > **Accessibility metrics are indicators, not a loader.** Generic accessibility
@@ -82,6 +83,8 @@ The producer is read via `IndicatorResultInput(projection="values_with_nulls")` 
 | `sp_daily_living_score` | `DailyLivingParams.formula`: **default `sum`** of the three binary components (range 0–3, published); opt-in `weighted_mean` of four components incl. public open space (equal 0.25 weights, configurable) |
 | `sp_walkability_index` | sum of z-scores. `WalkabilityParams.reference`: **default `within_city`** (z vs this city's own mean/sd, published); opt-in `benchmark` (z vs the bundled 25-city Boeing et al. reference, Layer A) |
 
+At grid grain, `all_cities_walkability` is legacy GHSCI's walkability relative to 25 cities: the sum of the z-scores of `local_nh_population_density`, `local_nh_intersection_density` and `local_daily_living` against the bundled 25-city mean and sd. Each term is published as well (`z_local_nh_population_density`, `z_local_nh_intersection_density`, `z_local_daily_living`, legacy's `z_<column>`), and the terms and the sum are generated from one table (`_Z_COMPONENTS`), so they cannot disagree on a component. `all_cities_walkability_above_median` / `_below_median` flag a cell 100 where that sum is strictly above / below the 25-city median, so a cell at the median is in neither; their population-weighted regional means (`pop_pct_all_cities_walkability_{above,below}_median`) are legacy's `walkability_{above,below}_median_pct`.
+
 Under the default `reference="within_city"` the walkability kernel needs no benchmark — it z-scores against this city's own sample-point mean/sd. The optional `benchmark` input is read only under `reference="benchmark"`: the `benchmark` feature_type is a synthetic single-feature row created at app init from the bundled `data_source` row with `integration_role='reference_benchmark'`, carrying mean/sd per component as observations.
 
 ### Rollups (`composite`, `grid_cell` + `region`)
@@ -104,6 +107,19 @@ The covariates are the region- and grid-grain reporting fields that accompany th
 
 The grid carries the same four reporting columns legacy keeps on each cell of its population grid, as `grid_cell` indicators of the same metric families (so the picker shows one metric with a map grid and a whole-city figure): `grid_area_sqkm` (the cell's own area, as stamped by the grid loader), `grid_population` (its `population_total`), `grid_intersection_count` (the consolidated intersection points inside the cell, boundary-exclusive, `0` where there are none) and `grid_intersections_per_sqkm` (that count over the cell's area). They exist under every methodology; the intersection pair needs the network and uses the same points and the same cell polygons as the neighbourhood densities (see METHODOLOGY_DECISIONS.md, "The grid cell's own area, population and intersections are indicators").
 
+### Destination summaries
+
+Legacy GHSCI's `_08_destination_summary` counts each destination category per grid cell and inside the study region. [`destinations.py`](../../src/ghsci/indicators/builtins/destinations.py) generates four indicators for each category of the `PoiLoader` taxonomy ([`who_destinations.yaml`](../../src/ghsci/loaders/data/who_destinations.yaml)), one `DESTINATIONS` row per category (a test keeps the rows and the taxonomy in step):
+
+| Slug | Grain | Quantity |
+|---|---|---|
+| `grid_dest_count_<key>` | `grid_cell` | destinations of the category in the cell (legacy `population_dest_summary`) |
+| `dest_count_<key>` | `region` | destinations inside the unbuffered analysis region (legacy `urban_dest_summary.count`) |
+| `dest_per_sqkm_<key>` | `region` | `dest_count_<key>` / `region_area_sqkm` (legacy `dest_per_sqkm`) |
+| `dest_per_sqkm_per_10kpop_<key>` | `region` | `dest_per_sqkm_<key>` / (`region_population` / 10,000) (legacy `dest_per_sqkm_per_10kpop`) |
+
+`<key>` is the category id, except the taxonomy's `pt_any`, which holds the OpenStreetMap stops only and is keyed `pt_osm_any` (the key the OpenStreetMap stop scores use), since `pt_any` in the access slugs means the best of GTFS and OpenStreetMap. A destination is a point counted in every area it intersects, boundary included, as legacy's `ST_Intersects`; the grid count runs in the cell polygons the intersection counts use. Every cell and the region emit a count, `0` included, where legacy's `GROUP BY` leaves an empty cell or an absent category out. The two densities divide by the city's own area and population figures, so they follow the methodology's area and border-cell rules without restating them. Which venues are destinations is the POI loader's: whether twin OSM elements of one venue merge is the project's `poi.conflation` (`none` by default, every element counted as in legacy), and how an element becomes a point is the methodology's `destination_osm_model`.
+
 ## Execution chain
 
 ```text
@@ -122,6 +138,9 @@ grid_cell rollups       → pedestrian sample-point results grouped to grid_cell
 region rollups          → grid_cell results grouped to region + population weights
 Covariates              → region + network/sample_point features + population_total
                             (direct, region-clipped; no new producers)
+Destination summaries   → poi features (+ region / grid cells, network CRS); the
+                            densities then read dest_count_* + region_area_sqkm +
+                            region_population
 ```
 
 The DAG planner ([`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md), "Planner contract") resolves this automatically: the producers' `FeatureInput`/`ObservationInput` leaves are satisfied by the ingest chain's `produces_*`, and the `IndicatorResultInput` edges topologically order producers before their consumers.

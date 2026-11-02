@@ -17,7 +17,6 @@ the GeoJSON read path uses.
 from __future__ import annotations
 
 import json
-import logging
 import re
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
@@ -30,8 +29,6 @@ from ghsci.storage.duckdb.geoparquet import write_geoparquet
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import FeatureId, ScenarioId
 from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild, TileIndicator
-
-_log = logging.getLogger(__name__)
 
 # A SQL-identifier guard for observation attribute_keys that get interpolated
 # into MVT struct field names / column aliases (DuckDB can't bind identifiers).
@@ -641,13 +638,6 @@ class DuckdbTileReader:
             GridBlock(int(r[0]), int(r[1]), int(r[2]), r[3], r[4], r[5]) for r in rows
         ]
 
-    #: Ceiling on how many indicator columns get baked into one layer.
-    #: Measured on London: 13 columns produced a 473 KB worst tile against the
-    #: 500 KB budget, so there is not much headroom left above this. Exceeding
-    #: it is logged, never silent; a metric left out paints from the dynamic
-    #: route (`?indicator=`, ADR 0015) instead.
-    MAX_BAKED_INDICATORS = 24
-
     def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:
         """Current succeeded baseline result_set ids per baked slug — the bake
         key. Sorted rows; any supersession changes the mapping."""
@@ -667,7 +657,9 @@ class DuckdbTileReader:
         return out
 
     def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
-        """Current baseline indicator slugs carrying numeric values for a layer.
+        """Current baseline indicator slugs carrying numeric values for a layer,
+        every one of them: which to bake is the caller's choice
+        (``ghsci.spatial.pmtiles.bakeable_slugs``).
 
         Ordered by slug so a rebuild of unchanged data produces byte-identical
         tiles; `?v=` cache-busting is the manifest's job, not accidental churn.
@@ -682,15 +674,6 @@ class DuckdbTileReader:
             [type_slug],
         ).fetchall()
         slugs: list[str] = [str(r[0]) for r in rows if _IDENT_RE.match(str(r[0]))]
-        if len(slugs) > self.MAX_BAKED_INDICATORS:
-            _log.warning(
-                "layer %s has %d bakeable indicators; baking the first %d "
-                "(the rest paint from dynamic tiles)",
-                type_slug,
-                len(slugs),
-                self.MAX_BAKED_INDICATORS,
-            )
-            slugs = slugs[: self.MAX_BAKED_INDICATORS]
         return tuple(slugs)
 
     def _pop_weighted_slugs(self, slugs: tuple[str, ...]) -> frozenset[str]:

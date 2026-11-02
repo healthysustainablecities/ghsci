@@ -281,6 +281,23 @@
     ]
   },
   {
+    "key": "z_local_daily_living",
+    "label": "Daily living amenities relative to 25 cities",
+    "summary": "Daily living amenities nearby, against the average of 25 cities worldwide.",
+    "unit_label": "relative score",
+    "topic": "walkability",
+    "topic_label": "Walkability",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "z_local_daily_living",
+        "label": "Map grid",
+        "unit_label": "relative score",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
     "key": "local_nh_population_density_meets_threshold",
     "label": "Dense enough for walking",
     "summary": "At least 5,700 people per km\u00b2 nearby: dense enough to support walking for transport.",
@@ -301,6 +318,40 @@
         "label": "Whole city",
         "unit_label": "% of people",
         "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "z_local_nh_population_density",
+    "label": "Neighbourhood population density relative to 25 cities",
+    "summary": "People per km\u00b2 nearby, against the average of 25 cities worldwide.",
+    "unit_label": "relative score",
+    "topic": "walkability",
+    "topic_label": "Walkability",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "z_local_nh_population_density",
+        "label": "Map grid",
+        "unit_label": "relative score",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "z_local_nh_intersection_density",
+    "label": "Neighbourhood street connectivity relative to 25 cities",
+    "summary": "Street intersections nearby, against the average of 25 cities worldwide.",
+    "unit_label": "relative score",
+    "topic": "walkability",
+    "topic_label": "Walkability",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "z_local_nh_intersection_density",
+        "label": "Map grid",
+        "unit_label": "relative score",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
       }
     ]
   },
@@ -346,6 +397,30 @@
       {
         "grain": "region",
         "slug": "pop_pct_all_cities_walkability_above_median",
+        "label": "Whole city",
+        "unit_label": "% of people",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "all_cities_walkability_below_median",
+    "label": "Walkability below the 25-city median",
+    "summary": "Walkability lower than the median of 25 cities worldwide.",
+    "unit_label": "% of people",
+    "topic": "walkability",
+    "topic_label": "Walkability",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "all_cities_walkability_below_median",
+        "label": "Map grid",
+        "unit_label": "below the median (100) or not (0)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_all_cities_walkability_below_median",
         "label": "Whole city",
         "unit_label": "% of people",
         "basis_note": "Averaged across the whole city, weighted by where people live."
@@ -488,6 +563,528 @@
         "slug": "pop_per_sqkm",
         "label": "Whole city",
         "unit_label": "people per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_count_bar",
+    "label": "Bars",
+    "summary": "Bars in the study area.",
+    "unit_label": "bars",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_dest_count_bar",
+        "label": "Map grid",
+        "unit_label": "bars",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "dest_count_bar",
+        "label": "Whole city",
+        "unit_label": "bars",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_bar",
+    "label": "Bars per km\u00b2",
+    "summary": "Bars per km\u00b2 of the study area.",
+    "unit_label": "bars per km\u00b2",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_bar",
+        "label": "Whole city",
+        "unit_label": "bars per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_per_10kpop_bar",
+    "label": "Bars per km\u00b2 per 10,000 residents",
+    "summary": "Bars per km\u00b2 for every 10,000 people living in the study area.",
+    "unit_label": "bars per km\u00b2 per 10,000 people",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_per_10kpop_bar",
+        "label": "Whole city",
+        "unit_label": "bars per km\u00b2 per 10,000 people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_count_cafe",
+    "label": "Cafes",
+    "summary": "Cafes in the study area.",
+    "unit_label": "cafes",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_dest_count_cafe",
+        "label": "Map grid",
+        "unit_label": "cafes",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "dest_count_cafe",
+        "label": "Whole city",
+        "unit_label": "cafes",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_cafe",
+    "label": "Cafes per km\u00b2",
+    "summary": "Cafes per km\u00b2 of the study area.",
+    "unit_label": "cafes per km\u00b2",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_cafe",
+        "label": "Whole city",
+        "unit_label": "cafes per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_per_10kpop_cafe",
+    "label": "Cafes per km\u00b2 per 10,000 residents",
+    "summary": "Cafes per km\u00b2 for every 10,000 people living in the study area.",
+    "unit_label": "cafes per km\u00b2 per 10,000 people",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_per_10kpop_cafe",
+        "label": "Whole city",
+        "unit_label": "cafes per km\u00b2 per 10,000 people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_count_convenience",
+    "label": "Convenience stores",
+    "summary": "Convenience stores in the study area.",
+    "unit_label": "convenience stores",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_dest_count_convenience",
+        "label": "Map grid",
+        "unit_label": "convenience stores",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "dest_count_convenience",
+        "label": "Whole city",
+        "unit_label": "convenience stores",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_convenience",
+    "label": "Convenience stores per km\u00b2",
+    "summary": "Convenience stores per km\u00b2 of the study area.",
+    "unit_label": "convenience stores per km\u00b2",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_convenience",
+        "label": "Whole city",
+        "unit_label": "convenience stores per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_per_10kpop_convenience",
+    "label": "Convenience stores per km\u00b2 per 10,000 residents",
+    "summary": "Convenience stores per km\u00b2 for every 10,000 people living in the study area.",
+    "unit_label": "convenience stores per km\u00b2 per 10,000 people",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_per_10kpop_convenience",
+        "label": "Whole city",
+        "unit_label": "convenience stores per km\u00b2 per 10,000 people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_count_fast_food",
+    "label": "Fast food outlets",
+    "summary": "Fast food outlets in the study area.",
+    "unit_label": "fast food outlets",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_dest_count_fast_food",
+        "label": "Map grid",
+        "unit_label": "fast food outlets",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "dest_count_fast_food",
+        "label": "Whole city",
+        "unit_label": "fast food outlets",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_fast_food",
+    "label": "Fast food outlets per km\u00b2",
+    "summary": "Fast food outlets per km\u00b2 of the study area.",
+    "unit_label": "fast food outlets per km\u00b2",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_fast_food",
+        "label": "Whole city",
+        "unit_label": "fast food outlets per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_per_10kpop_fast_food",
+    "label": "Fast food outlets per km\u00b2 per 10,000 residents",
+    "summary": "Fast food outlets per km\u00b2 for every 10,000 people living in the study area.",
+    "unit_label": "fast food outlets per km\u00b2 per 10,000 people",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_per_10kpop_fast_food",
+        "label": "Whole city",
+        "unit_label": "fast food outlets per km\u00b2 per 10,000 people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_count_food_court",
+    "label": "Food courts",
+    "summary": "Food courts in the study area.",
+    "unit_label": "food courts",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_dest_count_food_court",
+        "label": "Map grid",
+        "unit_label": "food courts",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "dest_count_food_court",
+        "label": "Whole city",
+        "unit_label": "food courts",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_food_court",
+    "label": "Food courts per km\u00b2",
+    "summary": "Food courts per km\u00b2 of the study area.",
+    "unit_label": "food courts per km\u00b2",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_food_court",
+        "label": "Whole city",
+        "unit_label": "food courts per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_per_10kpop_food_court",
+    "label": "Food courts per km\u00b2 per 10,000 residents",
+    "summary": "Food courts per km\u00b2 for every 10,000 people living in the study area.",
+    "unit_label": "food courts per km\u00b2 per 10,000 people",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_per_10kpop_food_court",
+        "label": "Whole city",
+        "unit_label": "food courts per km\u00b2 per 10,000 people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_count_fresh_food_market",
+    "label": "Fresh food shops and markets",
+    "summary": "Fresh food shops and markets in the study area.",
+    "unit_label": "fresh food shops and markets",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_dest_count_fresh_food_market",
+        "label": "Map grid",
+        "unit_label": "fresh food shops and markets",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "dest_count_fresh_food_market",
+        "label": "Whole city",
+        "unit_label": "fresh food shops and markets",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_fresh_food_market",
+    "label": "Fresh food shops and markets per km\u00b2",
+    "summary": "Fresh food shops and markets per km\u00b2 of the study area.",
+    "unit_label": "fresh food shops and markets per km\u00b2",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_fresh_food_market",
+        "label": "Whole city",
+        "unit_label": "fresh food shops and markets per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_per_10kpop_fresh_food_market",
+    "label": "Fresh food shops and markets per km\u00b2 per 10,000 residents",
+    "summary": "Fresh food shops and markets per km\u00b2 for every 10,000 people living in the study area.",
+    "unit_label": "fresh food shops and markets per km\u00b2 per 10,000 people",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_per_10kpop_fresh_food_market",
+        "label": "Whole city",
+        "unit_label": "fresh food shops and markets per km\u00b2 per 10,000 people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_count_pt_osm_any",
+    "label": "Public transport stops",
+    "summary": "Public transport stops in the study area.",
+    "unit_label": "public transport stops",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_dest_count_pt_osm_any",
+        "label": "Map grid",
+        "unit_label": "public transport stops",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "dest_count_pt_osm_any",
+        "label": "Whole city",
+        "unit_label": "public transport stops",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_pt_osm_any",
+    "label": "Public transport stops per km\u00b2",
+    "summary": "Public transport stops per km\u00b2 of the study area.",
+    "unit_label": "public transport stops per km\u00b2",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_pt_osm_any",
+        "label": "Whole city",
+        "unit_label": "public transport stops per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_per_10kpop_pt_osm_any",
+    "label": "Public transport stops per km\u00b2 per 10,000 residents",
+    "summary": "Public transport stops per km\u00b2 for every 10,000 people living in the study area.",
+    "unit_label": "public transport stops per km\u00b2 per 10,000 people",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_per_10kpop_pt_osm_any",
+        "label": "Whole city",
+        "unit_label": "public transport stops per km\u00b2 per 10,000 people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_count_pub",
+    "label": "Pubs",
+    "summary": "Pubs in the study area.",
+    "unit_label": "pubs",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_dest_count_pub",
+        "label": "Map grid",
+        "unit_label": "pubs",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "dest_count_pub",
+        "label": "Whole city",
+        "unit_label": "pubs",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_pub",
+    "label": "Pubs per km\u00b2",
+    "summary": "Pubs per km\u00b2 of the study area.",
+    "unit_label": "pubs per km\u00b2",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_pub",
+        "label": "Whole city",
+        "unit_label": "pubs per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_per_10kpop_pub",
+    "label": "Pubs per km\u00b2 per 10,000 residents",
+    "summary": "Pubs per km\u00b2 for every 10,000 people living in the study area.",
+    "unit_label": "pubs per km\u00b2 per 10,000 people",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_per_10kpop_pub",
+        "label": "Whole city",
+        "unit_label": "pubs per km\u00b2 per 10,000 people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_count_restaurant",
+    "label": "Restaurants",
+    "summary": "Restaurants in the study area.",
+    "unit_label": "restaurants",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_dest_count_restaurant",
+        "label": "Map grid",
+        "unit_label": "restaurants",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "dest_count_restaurant",
+        "label": "Whole city",
+        "unit_label": "restaurants",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_restaurant",
+    "label": "Restaurants per km\u00b2",
+    "summary": "Restaurants per km\u00b2 of the study area.",
+    "unit_label": "restaurants per km\u00b2",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_restaurant",
+        "label": "Whole city",
+        "unit_label": "restaurants per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "dest_per_sqkm_per_10kpop_restaurant",
+    "label": "Restaurants per km\u00b2 per 10,000 residents",
+    "summary": "Restaurants per km\u00b2 for every 10,000 people living in the study area.",
+    "unit_label": "restaurants per km\u00b2 per 10,000 people",
+    "topic": "destinations",
+    "topic_label": "Destinations",
+    "grains": [
+      {
+        "grain": "region",
+        "slug": "dest_per_sqkm_per_10kpop_restaurant",
+        "label": "Whole city",
+        "unit_label": "restaurants per km\u00b2 per 10,000 people",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       }
     ]

@@ -429,8 +429,8 @@ _OTHER: tuple[Rollup, ...] = (
         weighting="none",
     ),
     # Legacy GHSCI's report shares: the population living in neighbourhoods that
-    # meet the 25-city walking thresholds, or whose walkability is above the
-    # 25-city median (the grid flags are 100 or 0).
+    # meet the 25-city walking thresholds, or whose walkability is above or below
+    # the 25-city median (the grid flags are 100 or 0).
     Rollup(
         base_slug="local_nh_population_density_meets_threshold",
         to_grain="region",
@@ -452,6 +452,14 @@ _OTHER: tuple[Rollup, ...] = (
         to_grain="region",
         slug="pop_pct_all_cities_walkability_above_median",
         name="Population share with walkability above the 25-city median",
+        unit="percent_0_100",
+        valid_max=100.0,
+    ),
+    Rollup(
+        base_slug="all_cities_walkability_below_median",
+        to_grain="region",
+        slug="pop_pct_all_cities_walkability_below_median",
+        name="Population share with walkability below the 25-city median",
         unit="percent_0_100",
         valid_max=100.0,
     ),

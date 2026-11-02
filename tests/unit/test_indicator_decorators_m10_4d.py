@@ -99,8 +99,10 @@ def test_total_v1_indicator_count_after_4d() -> None:
     (S5.2), each with its regional share; the sample-point distances and scores for
     large open space and the two frequent-service stop sets are back (S2.6); the grid
     cell's area and population come back as indicators (S3.6), and the plain regional
-    mean of four grid indicators joins their population-weighted one (S4.2)."""
-    assert len(_all_specs()) == 61
+    mean of four grid indicators joins their population-weighted one (S4.2); the three
+    published terms of ``all_cities_walkability`` and the below-the-median flag with its
+    regional share join them (G1)."""
+    assert len(_all_specs()) == 66
 
 
 # ---- Phase 2 grid/city promotions ----------------------------------

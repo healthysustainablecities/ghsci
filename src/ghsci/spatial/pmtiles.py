@@ -720,8 +720,31 @@ def _build_archive(
     return export_s, build_s
 
 
+#: Ceiling on how many indicator columns get baked into one layer.
+#: Measured on London: 13 columns produced a 473 KB worst tile against the
+#: 500 KB budget, so there is not much headroom left above this. Exceeding
+#: it is logged, never silent; a metric left out paints from the dynamic
+#: route (`?indicator=`, ADR 0015) instead.
+MAX_BAKED_INDICATORS = 24
+
+
+def _bake_order(slugs: tuple[str, ...]) -> tuple[str, ...]:
+    """``slugs`` in the order the indicator picker lists their metrics (topic, then
+    label), so the cap leaves out the ones furthest down it rather than whichever
+    sort last by name; a slug no published metric shows comes after them, by name."""
+    import ghsci.indicators.builtins  # noqa: F401 - the catalog the metrics are over
+    from ghsci.indicators.metrics import published_metrics
+
+    rank: dict[str, int] = {}
+    for metric in published_metrics():
+        for grain in metric.grains:
+            rank.setdefault(grain.slug, len(rank))
+    return tuple(sorted(slugs, key=lambda slug: (rank.get(slug, len(rank)), slug)))
+
+
 def bakeable_slugs(project_backend: Any, spec: TileBuildSpec) -> tuple[str, ...]:
-    """Which indicator slugs to bake onto this layer.
+    """Which indicator slugs to bake onto this layer: every bakeable one up to
+    :data:`MAX_BAKED_INDICATORS`, in the picker's order (:func:`_bake_order`).
 
     ``()`` means the project has computed none — a real and common state, and
     the archive's manifest publishes it as fact under ``baked_indicators``.
@@ -743,9 +766,16 @@ def bakeable_slugs(project_backend: Any, spec: TileBuildSpec) -> tuple[str, ...]
     """
     if not spec.bake_indicators:
         return ()
-    slugs: tuple[str, ...] = project_backend.feature.baked_indicator_slugs(
-        spec.type_slug
-    )
+    slugs = _bake_order(project_backend.feature.baked_indicator_slugs(spec.type_slug))
+    if len(slugs) > MAX_BAKED_INDICATORS:
+        _log.warning(
+            "layer %s has %d bakeable indicators; baking the first %d in the "
+            "picker's order (the rest paint from dynamic tiles)",
+            spec.type_slug,
+            len(slugs),
+            MAX_BAKED_INDICATORS,
+        )
+        slugs = slugs[:MAX_BAKED_INDICATORS]
     if slugs:
         _log.info(
             "baking %d indicator attribute(s) into %s tiles",

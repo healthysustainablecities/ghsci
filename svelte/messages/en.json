@@ -467,6 +467,7 @@
 		}
 	],
 	"indicator_family_density": "Density",
+	"indicator_family_destinations": "Destinations",
 	"indicator_family_other": "Other",
 	"indicator_family_population": "Population",
 	"indicator_family_urban_form": "Urban form",

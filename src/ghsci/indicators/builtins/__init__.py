@@ -22,6 +22,8 @@ is decomposed across:
                                Family 5 (``city_aggregations``) modules.
 - ``covariates``             — region-grain reporting covariates (pop / intersection
                                density + counts)
+- ``destinations``           — destination counts and densities per POI category
+                               (grid + region), generated from ``DESTINATIONS``
 - ``population_per_sqkm``    — first canonical reference indicator (M5)
 
 There is ONE unified indicator set. Legacy/modern divergences (binary vs
@@ -45,6 +47,7 @@ from ghsci.indicators.builtins import (  # noqa: F401  (side-effect imports)
     accessibility,
     composites,
     covariates,
+    destinations,
 )
 from ghsci.indicators.builtins.population_per_sqkm import compute_population_per_sqkm
 

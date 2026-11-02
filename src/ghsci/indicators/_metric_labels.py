@@ -44,7 +44,7 @@ class MetricLabel(BaseModel):
     soft threshold). ``None`` = the family ``unit_label`` holds at every
     grain."""
 
-    topic: Literal["access", "walkability", "density", "city_profile"]
+    topic: Literal["access", "walkability", "density", "destinations", "city_profile"]
     """Key into :data:`TOPICS`."""
 
 
@@ -52,6 +52,7 @@ TOPICS: tuple[tuple[str, str], ...] = (
     ("access", "Access to destinations"),
     ("walkability", "Walkability"),
     ("density", "Density and street connectivity"),
+    ("destinations", "Destinations"),
     ("city_profile", "City profile"),
 )
 """Reading order for the picker, coarsest interest first. Tuple, not dict, because

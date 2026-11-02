@@ -450,3 +450,30 @@ def test_discovery_failure_is_raised_not_reported_as_none() -> None:
     boom = RuntimeError("canceling statement due to user request")
     with pytest.raises(RuntimeError, match="canceling statement"):
         bakeable_slugs(_Backend(boom), _bake_spec(bake=True))
+
+
+def test_the_cap_keeps_the_metrics_the_picker_lists_first() -> None:
+    """The archive holds at most ``MAX_BAKED_INDICATORS`` columns. Taking the first
+    that many by NAME let nine ``grid_dest_count_*`` maps push the access maps and
+    population density out of the archive, onto the slower dynamic route. The cap
+    now follows the picker: topic, then label, so what is left out is what sits
+    furthest down the list; a slug no published metric shows comes last."""
+    from ghsci.indicators import builtins  # noqa: F401
+    from ghsci.indicators.metrics import published_metrics
+    from ghsci.spatial.pmtiles import MAX_BAKED_INDICATORS, bakeable_slugs
+
+    picker = [
+        g.slug for m in published_metrics() for g in m.grains if g.grain == "grid_cell"
+    ]
+    assert len(picker) > MAX_BAKED_INDICATORS
+    discovered = (*sorted(picker), "zz_unpublished")
+    baked = bakeable_slugs(_Backend(discovered), _bake_spec(bake=True))
+
+    assert baked == tuple(picker[:MAX_BAKED_INDICATORS])
+    for headline in (
+        "pct_access_500m_fresh_food_market_score",
+        "pct_access_500m_pt_any_score",
+        "population_per_sqkm",
+    ):
+        assert headline in baked
+    assert "zz_unpublished" not in baked

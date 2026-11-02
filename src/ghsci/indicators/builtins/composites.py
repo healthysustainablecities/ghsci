@@ -1,4 +1,4 @@
-"""Family 3 — composite walkability scores (3 sample-point indicators, 4 grid).
+"""Family 3 — composite walkability scores (3 sample-point indicators, 8 grid).
 
 Per ``docs/architecture/11_INDICATOR_CATALOG.md`` Family 3 each
 indicator reads upstream ``IndicatorResultInput`` rows (no
@@ -16,20 +16,24 @@ and combines them via the kernel pattern that matches its formula:
 - 3.4 ``all_cities_walkability`` — grid cell: the z-score sum of the three
   grid-cell neighbourhood means against the bundled 25-city reference, legacy
   GHSCI's "walkability relative to 25 cities".
+- 3.4b ``z_local_nh_population_density``, ``z_local_nh_intersection_density``,
+  ``z_local_daily_living`` — grid cell: the three terms of that sum, each published
+  (legacy's ``z_<column>``), generated from the same ``_Z_COMPONENTS`` table.
 - 3.5 ``local_nh_{population,intersection}_density_meets_threshold`` — grid
   cell: 100 where the neighbourhood density meets the 25-city walking
   threshold (5,700 people / 100 intersections per km²), else 0; their regional
   population-weighted means (in ``_rollups``) are legacy's report shares.
-- 3.6 ``all_cities_walkability_above_median`` — grid cell: 100 where
-  ``all_cities_walkability`` is above the 25-city median, else 0; its regional
-  mean is legacy's "above the median of 25 cities" share.
+- 3.6 ``all_cities_walkability_{above,below}_median`` — grid cell: 100 where
+  ``all_cities_walkability`` is strictly above (below) the 25-city median, else 0;
+  their regional means are legacy's ``walkability_{above,below}_median_pct``.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NamedTuple
 
 from ghsci.indicators._metric_labels import MetricLabel
+from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import (
     element_wise_max,
     element_wise_weighted_mean,
@@ -269,13 +273,60 @@ def sp_walkability_index(
 
 # ---- 3.4: all_cities_walkability (grid; z-score sum vs the 25 cities) --
 
-# Component name (a key of the benchmark observation) -> input alias, in
-# legacy's summation order (indicators.yml ``report.walkability.ghscic_reference``).
-_ALL_CITIES_COMPONENTS = {
-    "pop_density": "pop_density",
-    "intersection_density": "intersection_density",
-    "daily_living": "daily_living",
-}
+
+class _ZComponent(NamedTuple):
+    """One term of ``all_cities_walkability``: a grid indicator standardised against
+    the 25-city reference."""
+
+    component: str
+    """Key of the benchmark observation, and the input alias it is read under."""
+    base_slug: str
+    """The grid indicator it standardises; legacy names the term ``z_<base_slug>``."""
+    publication: MetricLabel
+
+
+# In legacy's summation order (indicators.yml ``report.walkability.ghscic_reference``).
+# The one table both ``all_cities_walkability`` and its published terms read.
+_Z_COMPONENTS: tuple[_ZComponent, ...] = (
+    _ZComponent(
+        "pop_density",
+        "local_nh_population_density",
+        MetricLabel(
+            label="Neighbourhood population density relative to 25 cities",
+            summary="People per km² nearby, against the average of 25 cities worldwide.",
+            unit_label="relative score",
+            topic="walkability",
+        ),
+    ),
+    _ZComponent(
+        "intersection_density",
+        "local_nh_intersection_density",
+        MetricLabel(
+            label="Neighbourhood street connectivity relative to 25 cities",
+            summary="Street intersections nearby, against the average of 25 cities worldwide.",
+            unit_label="relative score",
+            topic="walkability",
+        ),
+    ),
+    _ZComponent(
+        "daily_living",
+        "local_daily_living",
+        MetricLabel(
+            label="Daily living amenities relative to 25 cities",
+            summary="Daily living amenities nearby, against the average of 25 cities worldwide.",
+            unit_label="relative score",
+            topic="walkability",
+        ),
+    ),
+)
+
+# Component name -> input alias (the same name).
+_ALL_CITIES_COMPONENTS = {z.component: z.component for z in _Z_COMPONENTS}
+
+_BENCHMARK_INPUT = ObservationInput(
+    attribute_key="walkability_z_reference",
+    feature_type_slug="benchmark",
+)
 
 
 @indicator(
@@ -302,22 +353,13 @@ _ALL_CITIES_COMPONENTS = {
     unit="index",
     aggregation_method="weighted_mean",
     inputs={
-        "pop_density": IndicatorResultInput(
-            dependency_indicator_slug="local_nh_population_density",
-            projection="values",
-        ),
-        "intersection_density": IndicatorResultInput(
-            dependency_indicator_slug="local_nh_intersection_density",
-            projection="values",
-        ),
-        "daily_living": IndicatorResultInput(
-            dependency_indicator_slug="local_daily_living",
-            projection="values",
-        ),
-        "benchmark": ObservationInput(
-            attribute_key="walkability_z_reference",
-            feature_type_slug="benchmark",
-        ),
+        **{
+            z.component: IndicatorResultInput(
+                dependency_indicator_slug=z.base_slug, projection="values"
+            )
+            for z in _Z_COMPONENTS
+        },
+        "benchmark": _BENCHMARK_INPUT,
     },
 )
 def all_cities_walkability(
@@ -330,6 +372,52 @@ def all_cities_walkability(
         benchmark_obs=inputs["benchmark"],
         component_aliases=_ALL_CITIES_COMPONENTS,
     )
+
+
+# ---- 3.4b: the three terms of all_cities_walkability (grid) -----------
+
+
+def _build_z_component(z: _ZComponent) -> tuple[dict[str, Any], KernelBody]:
+    def body(
+        _ctx: IndicatorContext, inputs: dict[str, Any], _params: Any
+    ) -> IndicatorResultBatch:
+        # A single-term sum is the term: (value - mean) / sd, the same doubles the
+        # walkability sum adds up.
+        return z_score_sum_against_benchmark(
+            {z.component: inputs[z.component]},
+            benchmark_obs=inputs["benchmark"],
+            component_aliases={z.component: z.component},
+        )
+
+    return dict(
+        publication=z.publication,
+        slug=f"z_{z.base_slug}",
+        name=f"Grid-cell {z.base_slug} relative to 25 cities",
+        description=(
+            f"Legacy GHSCI's z_{z.base_slug}: the cell's {z.base_slug} standardised "
+            "against the bundled 25-city mean and sd, (value - mean) / sd; one of the "
+            "three terms all_cities_walkability sums. A cell without "
+            f"{z.base_slug} has no value."
+        ),
+        category="walkability",
+        version="1",
+        computation_kind="composite",
+        result_grain="grid_cell",
+        value_type="numeric",
+        unit="z_score",
+        aggregation_method="weighted_mean",
+        inputs={
+            z.component: IndicatorResultInput(
+                dependency_indicator_slug=z.base_slug, projection="values"
+            ),
+            "benchmark": _BENCHMARK_INPUT,
+        },
+    ), body
+
+
+_REGISTERED_Z_COMPONENTS = register_from_table(
+    _Z_COMPONENTS, _build_z_component, module=__name__
+)
 
 
 # ---- 3.5: neighbourhoods meeting the 25-city walking thresholds (grid) --
@@ -409,58 +497,83 @@ def local_nh_intersection_density_meets_threshold(
     return _meets_threshold(inputs, "local_nh_intersection_density")
 
 
-# ---- 3.6: walkability above the 25-city median (grid) -----------------
+# ---- 3.6: walkability above / below the 25-city median (grid) ---------
+
+# side -> (relationship, its word in the description, the summary's comparative)
+_MEDIAN_SIDES = {
+    "above": (">", "greater", "higher"),
+    "below": ("<", "less", "lower"),
+}
 
 
-@indicator(
-    publication=MetricLabel(
-        label="Walkability above the 25-city median",
-        summary="Walkability higher than the median of 25 cities worldwide.",
-        unit_label="% of people",
-        grid_unit_label="above the median (100) or not (0)",
-        topic="walkability",
-    ),
-    slug="all_cities_walkability_above_median",
-    scientific_resources=("ghsci.loaders.data:walkability_benchmark_25city.yaml",),
-    name="Grid-cell walkability above the 25-city median",
-    description=(
-        "100 where the cell's all_cities_walkability is above the median of "
-        "the 25 reference cities (strictly greater; median in the bundled "
-        "25-city reference), else 0. The population-weighted regional mean is "
-        "the share of people living in such neighbourhoods. A cell without "
-        "all_cities_walkability (a component missing) has no flag, so it "
-        "carries no weight; legacy keeps its population in the denominator."
-    ),
-    category="walkability",
-    version="1",
-    computation_kind="composite",
-    result_grain="grid_cell",
-    value_type="numeric",
-    unit="score_0_100",
-    valid_min=0.0,
-    valid_max=100.0,
-    aggregation_method="weighted_mean",
-    inputs={
-        "value": IndicatorResultInput(
-            dependency_indicator_slug="all_cities_walkability", projection="values"
-        )
-    },
-)
+def _median_flag(inputs: dict[str, Any], side: str) -> IndicatorResultBatch:
+    return threshold_flag(
+        inputs["value"],
+        relationship=_MEDIAN_SIDES[side][0],
+        criteria=load_25city_reference().walkability_median,
+    )
+
+
+def _median_flag_spec(side: str) -> dict[str, Any]:
+    _relationship, strictly, comparative = _MEDIAN_SIDES[side]
+    return dict(
+        publication=MetricLabel(
+            label=f"Walkability {side} the 25-city median",
+            summary=f"Walkability {comparative} than the median of 25 cities worldwide.",
+            unit_label="% of people",
+            grid_unit_label=f"{side} the median (100) or not (0)",
+            topic="walkability",
+        ),
+        slug=f"all_cities_walkability_{side}_median",
+        scientific_resources=("ghsci.loaders.data:walkability_benchmark_25city.yaml",),
+        name=f"Grid-cell walkability {side} the 25-city median",
+        description=(
+            f"100 where the cell's all_cities_walkability is {side} the median of "
+            f"the 25 reference cities (strictly {strictly}; median in the bundled "
+            "25-city reference), else 0. The population-weighted regional mean is "
+            "the share of people living in such neighbourhoods. A cell without "
+            "all_cities_walkability (a component missing) has no flag, so it "
+            "carries no weight; legacy keeps its population in the denominator."
+        ),
+        category="walkability",
+        version="1",
+        computation_kind="composite",
+        result_grain="grid_cell",
+        value_type="numeric",
+        unit="score_0_100",
+        valid_min=0.0,
+        valid_max=100.0,
+        aggregation_method="weighted_mean",
+        inputs={
+            "value": IndicatorResultInput(
+                dependency_indicator_slug="all_cities_walkability", projection="values"
+            )
+        },
+    )
+
+
+@indicator(**_median_flag_spec("above"))
 def all_cities_walkability_above_median(
     _ctx: IndicatorContext,
     inputs: dict[str, Any],
     _params: Any,
 ) -> IndicatorResultBatch:
-    return threshold_flag(
-        inputs["value"],
-        relationship=">",
-        criteria=load_25city_reference().walkability_median,
-    )
+    return _median_flag(inputs, "above")
+
+
+@indicator(**_median_flag_spec("below"))
+def all_cities_walkability_below_median(
+    _ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    _params: Any,
+) -> IndicatorResultBatch:
+    return _median_flag(inputs, "below")
 
 
 __all__ = [
     "all_cities_walkability",
     "all_cities_walkability_above_median",
+    "all_cities_walkability_below_median",
     "local_nh_intersection_density_meets_threshold",
     "local_nh_population_density_meets_threshold",
     "sp_access_pt_any_score",

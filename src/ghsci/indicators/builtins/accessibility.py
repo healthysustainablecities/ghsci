@@ -57,7 +57,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import shapely.geometry
 import shapely.wkb
@@ -1298,18 +1298,27 @@ def _cell_polygons(
     )
 
 
-def cell_intersection_counts(points: Any, polygons: Any) -> Any:
-    """Intersection POINTS in each polygon, as an int array: legacy ``ST_Contains``
-    (boundary-exclusive, so a centroid on a shared edge is in neither cell and is
-    not double-counted), not nodes flagged by snapping. Shared by the
-    neighbourhood densities and the per-cell ``grid_intersection_*`` indicators."""
+def points_per_polygon(
+    points: Any, polygons: Any, *, predicate: Literal["contains", "intersects"]
+) -> Any:
+    """How many of ``points`` (an ``(n, 2)`` array) each polygon holds, as an int
+    array, by the spatial ``predicate`` (``"contains"``: boundary-exclusive, as
+    PostGIS ``ST_Contains``; ``"intersects"``: boundary-inclusive, ``ST_Intersects``)."""
     import numpy as np
     from shapely.strtree import STRtree
 
     tree = STRtree(np.asarray(shapely.points(np.asarray(points).reshape(-1, 2))))
     return np.bincount(
-        tree.query(polygons, predicate="contains")[0], minlength=len(polygons)
+        tree.query(polygons, predicate=predicate)[0], minlength=len(polygons)
     )
+
+
+def cell_intersection_counts(points: Any, polygons: Any) -> Any:
+    """Intersection POINTS in each polygon, as an int array: legacy ``ST_Contains``
+    (boundary-exclusive, so a centroid on a shared edge is in neither cell and is
+    not double-counted), not nodes flagged by snapping. Shared by the
+    neighbourhood densities and the per-cell ``grid_intersection_*`` indicators."""
+    return points_per_polygon(points, polygons, predicate="contains")
 
 
 def _build_density_node_attrs(

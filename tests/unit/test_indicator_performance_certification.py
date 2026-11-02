@@ -61,11 +61,12 @@ def test_rollup_catalog_is_classified_by_shared_execution_pattern() -> None:
     # (S4.2), a plain grouped mean at the region.
     assert len(inventory["relational_rollup.mean"]) == 9
     # 13 + the two walking-threshold shares (S5.3) + the above-the-25-city-median
-    # share (S5.2).
-    assert len(inventory["relational_rollup.weighted_mean"]) == 16
+    # share (S5.2) + the below-the-median share (G1).
+    assert len(inventory["relational_rollup.weighted_mean"]) == 17
     # ... plus the four columns of legacy's population grid (S3.6): area, population,
-    # intersection count and intersection density.
-    assert len(inventory["kernel.direct.grid_cell"]) == 13
+    # intersection count and intersection density. ... plus each destination
+    # category's per-cell count (G2, 9).
+    assert len(inventory["kernel.direct.grid_cell"]) == 22
     assert "grid_sample_point_count" in inventory["relational_feature.count"]
 
 

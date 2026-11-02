@@ -4,10 +4,11 @@
 // its legend). Colour mapping lives in `scale.ts` + `palettes.ts`; the
 // MapLibre paint expressions live in `components/layers/paint.ts`. Methods sit in a
 // small registry so adding/removing one is local.
-import { quantileSorted } from 'd3-array';
+import { bisectRight, quantileSorted } from 'd3-array';
 import { ckmeans } from 'simple-statistics';
 
-/** Classification scheme. `quantile` = equal-count bins; `equal` = equal-width
+/** Classification scheme. `quantile` = equal-count bins (a floor holding a bin's
+ *  share or more is a bin of its own); `equal` = equal-width
  *  bins; `natural` = ckmeans optimal 1-D clustering (the modern natural-breaks —
  *  simple-statistics deprecated Jenks in favour of ckmeans). */
 export type ClassMethod = 'quantile' | 'equal' | 'natural';
@@ -30,14 +31,29 @@ export const MAX_CLASSES = 9;
  *  (quantile, natural) read `sorted` and ignore them. */
 type BreakFn = (sorted: number[], classes: number, min: number, max: number) => number[];
 
+/** Equal-count breaks: the R-7 percentiles at k / classes. */
+const equalCount = (sorted: number[], classes: number): number[] =>
+	// d3 `quantileSorted` is the same linear-interpolation (R-7) percentile the
+	// hand-rolled `q(p)` computed; `sorted` is already ascending.
+	Array.from(
+		{ length: classes - 1 },
+		(_, k) => quantileSorted(sorted, (k + 1) / classes) as number
+	);
+
 const METHODS: Record<ClassMethod, BreakFn> = {
-	quantile: (sorted, classes) =>
-		// d3 `quantileSorted` is the same linear-interpolation (R-7) percentile the
-		// hand-rolled `q(p)` computed; `sorted` is already ascending.
-		Array.from(
-			{ length: classes - 1 },
-			(_, k) => quantileSorted(sorted, (k + 1) / classes) as number
-		),
+	quantile: (sorted, classes) => {
+		// A floor holding a class's share of the values or more (the zeros of a sparse
+		// count: a 100 m cell rarely holds a restaurant) would take every break it
+		// spans, and they would all dedupe away: 94 % zeros left one class, "0–9". The
+		// floor gets a class of its own instead, and the values above it share the
+		// rest by count. Below that share nothing changes.
+		const above = bisectRight(sorted, sorted[0]);
+		if (above >= sorted.length || above / sorted.length < 1 / classes) {
+			return equalCount(sorted, classes);
+		}
+		const rest = sorted.slice(above);
+		return [rest[0], ...equalCount(rest, classes - 1)];
+	},
 	equal: (_sorted, classes, min, max) => {
 		const step = (max - min) / classes;
 		return Array.from({ length: classes - 1 }, (_, k) => min + step * (k + 1));

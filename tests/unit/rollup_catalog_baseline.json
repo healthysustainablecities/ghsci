@@ -40,6 +40,566 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "all_cities_walkability_below_median": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "100 where the cell's all_cities_walkability is below the median of the 25 reference cities (strictly less; median in the bundled 25-city reference), else 0. The population-weighted regional mean is the share of people living in such neighbourhoods. A cell without all_cities_walkability (a component missing) has no flag, so it carries no weight; legacy keeps its population in the denominator.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell walkability below the 25-city median",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "score_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_count_bar": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'bar' destinations inside the unbuffered analysis region, its boundary included (legacy ``urban_dest_summary.count``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination count: bars",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_count_cafe": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'cafe' destinations inside the unbuffered analysis region, its boundary included (legacy ``urban_dest_summary.count``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination count: cafes",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_count_convenience": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'convenience' destinations inside the unbuffered analysis region, its boundary included (legacy ``urban_dest_summary.count``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination count: convenience stores",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_count_fast_food": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'fast_food' destinations inside the unbuffered analysis region, its boundary included (legacy ``urban_dest_summary.count``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination count: fast food outlets",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_count_food_court": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'food_court' destinations inside the unbuffered analysis region, its boundary included (legacy ``urban_dest_summary.count``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination count: food courts",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_count_fresh_food_market": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'fresh_food_market' destinations inside the unbuffered analysis region, its boundary included (legacy ``urban_dest_summary.count``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination count: fresh food shops and markets",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_count_pt_osm_any": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'pt_any' destinations inside the unbuffered analysis region, its boundary included (legacy ``urban_dest_summary.count``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination count: public transport stops",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_count_pub": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'pub' destinations inside the unbuffered analysis region, its boundary included (legacy ``urban_dest_summary.count``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination count: pubs",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_count_restaurant": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'restaurant' destinations inside the unbuffered analysis region, its boundary included (legacy ``urban_dest_summary.count``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination count: restaurants",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_bar": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_count_bar' over 'region_area_sqkm': destinations per km\u00b2 of the analysis region (legacy ``urban_dest_summary.dest_per_sqkm``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density: bars",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_cafe": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_count_cafe' over 'region_area_sqkm': destinations per km\u00b2 of the analysis region (legacy ``urban_dest_summary.dest_per_sqkm``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density: cafes",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_convenience": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_count_convenience' over 'region_area_sqkm': destinations per km\u00b2 of the analysis region (legacy ``urban_dest_summary.dest_per_sqkm``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density: convenience stores",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_fast_food": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_count_fast_food' over 'region_area_sqkm': destinations per km\u00b2 of the analysis region (legacy ``urban_dest_summary.dest_per_sqkm``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density: fast food outlets",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_food_court": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_count_food_court' over 'region_area_sqkm': destinations per km\u00b2 of the analysis region (legacy ``urban_dest_summary.dest_per_sqkm``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density: food courts",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_fresh_food_market": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_count_fresh_food_market' over 'region_area_sqkm': destinations per km\u00b2 of the analysis region (legacy ``urban_dest_summary.dest_per_sqkm``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density: fresh food shops and markets",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_per_10kpop_bar": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_per_sqkm_bar' over 'region_population' / 10,000: destinations per km\u00b2 per 10,000 residents (legacy ``urban_dest_summary.dest_per_sqkm_per_10kpop``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density per 10,000 residents: bars",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2_per_10k_people",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_per_10kpop_cafe": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_per_sqkm_cafe' over 'region_population' / 10,000: destinations per km\u00b2 per 10,000 residents (legacy ``urban_dest_summary.dest_per_sqkm_per_10kpop``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density per 10,000 residents: cafes",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2_per_10k_people",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_per_10kpop_convenience": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_per_sqkm_convenience' over 'region_population' / 10,000: destinations per km\u00b2 per 10,000 residents (legacy ``urban_dest_summary.dest_per_sqkm_per_10kpop``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density per 10,000 residents: convenience stores",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2_per_10k_people",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_per_10kpop_fast_food": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_per_sqkm_fast_food' over 'region_population' / 10,000: destinations per km\u00b2 per 10,000 residents (legacy ``urban_dest_summary.dest_per_sqkm_per_10kpop``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density per 10,000 residents: fast food outlets",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2_per_10k_people",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_per_10kpop_food_court": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_per_sqkm_food_court' over 'region_population' / 10,000: destinations per km\u00b2 per 10,000 residents (legacy ``urban_dest_summary.dest_per_sqkm_per_10kpop``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density per 10,000 residents: food courts",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2_per_10k_people",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_per_10kpop_fresh_food_market": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_per_sqkm_fresh_food_market' over 'region_population' / 10,000: destinations per km\u00b2 per 10,000 residents (legacy ``urban_dest_summary.dest_per_sqkm_per_10kpop``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density per 10,000 residents: fresh food shops and markets",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2_per_10k_people",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_per_10kpop_pt_osm_any": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_per_sqkm_pt_osm_any' over 'region_population' / 10,000: destinations per km\u00b2 per 10,000 residents (legacy ``urban_dest_summary.dest_per_sqkm_per_10kpop``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density per 10,000 residents: public transport stops",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2_per_10k_people",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_per_10kpop_pub": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_per_sqkm_pub' over 'region_population' / 10,000: destinations per km\u00b2 per 10,000 residents (legacy ``urban_dest_summary.dest_per_sqkm_per_10kpop``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density per 10,000 residents: pubs",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2_per_10k_people",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_per_10kpop_restaurant": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_per_sqkm_restaurant' over 'region_population' / 10,000: destinations per km\u00b2 per 10,000 residents (legacy ``urban_dest_summary.dest_per_sqkm_per_10kpop``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density per 10,000 residents: restaurants",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2_per_10k_people",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_pt_osm_any": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_count_pt_osm_any' over 'region_area_sqkm': destinations per km\u00b2 of the analysis region (legacy ``urban_dest_summary.dest_per_sqkm``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density: public transport stops",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_pub": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_count_pub' over 'region_area_sqkm': destinations per km\u00b2 of the analysis region (legacy ``urban_dest_summary.dest_per_sqkm``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density: pubs",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "dest_per_sqkm_restaurant": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "composite",
+      "description": "'dest_count_restaurant' over 'region_area_sqkm': destinations per km\u00b2 of the analysis region (legacy ``urban_dest_summary.dest_per_sqkm``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional destination density: restaurants",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "destinations_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "grid_area_sqkm": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -55,6 +615,186 @@
       "result_grain": "grid_cell",
       "status": "active",
       "unit": "km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_dest_count_bar": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'bar' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_bar'. Cells with none emit 0.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per grid cell: bars",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_dest_count_cafe": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'cafe' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_cafe'. Cells with none emit 0.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per grid cell: cafes",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_dest_count_convenience": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'convenience' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_convenience'. Cells with none emit 0.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per grid cell: convenience stores",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_dest_count_fast_food": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'fast_food' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_fast_food'. Cells with none emit 0.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per grid cell: fast food outlets",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_dest_count_food_court": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'food_court' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_food_court'. Cells with none emit 0.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per grid cell: food courts",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_dest_count_fresh_food_market": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'fresh_food_market' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_fresh_food_market'. Cells with none emit 0.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per grid cell: fresh food shops and markets",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_dest_count_pt_osm_any": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'pt_any' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_pt_osm_any'. Cells with none emit 0.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per grid cell: public transport stops",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_dest_count_pub": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'pub' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_pub'. Cells with none emit 0.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per grid cell: pubs",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_dest_count_restaurant": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'restaurant' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_restaurant'. Cells with none emit 0.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per grid cell: restaurants",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
       "valid_max": null,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -1156,6 +1896,26 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "pop_pct_all_cities_walkability_below_median": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'all_cities_walkability_below_median', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population share with walkability below the 25-city median",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "pop_pct_nh_intersection_density_meets_threshold": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -2235,6 +2995,66 @@
       "valid_min": 0.0,
       "value_type": "numeric",
       "version": "1"
+    },
+    "z_local_daily_living": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Legacy GHSCI's z_local_daily_living: the cell's local_daily_living standardised against the bundled 25-city mean and sd, (value - mean) / sd; one of the three terms all_cities_walkability sums. A cell without local_daily_living has no value.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell local_daily_living relative to 25 cities",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "z_score",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "z_local_nh_intersection_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Legacy GHSCI's z_local_nh_intersection_density: the cell's local_nh_intersection_density standardised against the bundled 25-city mean and sd, (value - mean) / sd; one of the three terms all_cities_walkability sums. A cell without local_nh_intersection_density has no value.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell local_nh_intersection_density relative to 25 cities",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "z_score",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "z_local_nh_population_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Legacy GHSCI's z_local_nh_population_density: the cell's local_nh_population_density standardised against the bundled 25-city mean and sd, (value - mean) / sd; one of the three terms all_cities_walkability sums. A cell without local_nh_population_density has no value.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell local_nh_population_density relative to 25 cities",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "z_score",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
     }
   },
   "deps": {
@@ -2262,6 +3082,266 @@
       {
         "dependency_role": "value",
         "depends_on_slug": "all_cities_walkability",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "all_cities_walkability_below_median": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "all_cities_walkability",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_bar": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "region_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "dest_count_bar",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_cafe": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "region_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "dest_count_cafe",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_convenience": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "region_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "dest_count_convenience",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_fast_food": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "region_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "dest_count_fast_food",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_food_court": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "region_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "dest_count_food_court",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_fresh_food_market": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "region_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "dest_count_fresh_food_market",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_bar": [
+      {
+        "dependency_role": "per_sqkm",
+        "depends_on_slug": "dest_per_sqkm_bar",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "region_population",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_cafe": [
+      {
+        "dependency_role": "per_sqkm",
+        "depends_on_slug": "dest_per_sqkm_cafe",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "region_population",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_convenience": [
+      {
+        "dependency_role": "per_sqkm",
+        "depends_on_slug": "dest_per_sqkm_convenience",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "region_population",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_fast_food": [
+      {
+        "dependency_role": "per_sqkm",
+        "depends_on_slug": "dest_per_sqkm_fast_food",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "region_population",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_food_court": [
+      {
+        "dependency_role": "per_sqkm",
+        "depends_on_slug": "dest_per_sqkm_food_court",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "region_population",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_fresh_food_market": [
+      {
+        "dependency_role": "per_sqkm",
+        "depends_on_slug": "dest_per_sqkm_fresh_food_market",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "region_population",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_pt_osm_any": [
+      {
+        "dependency_role": "per_sqkm",
+        "depends_on_slug": "dest_per_sqkm_pt_osm_any",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "region_population",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_pub": [
+      {
+        "dependency_role": "per_sqkm",
+        "depends_on_slug": "dest_per_sqkm_pub",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "region_population",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_restaurant": [
+      {
+        "dependency_role": "per_sqkm",
+        "depends_on_slug": "dest_per_sqkm_restaurant",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "region_population",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_pt_osm_any": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "region_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "dest_count_pt_osm_any",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_pub": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "region_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "dest_count_pub",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "dest_per_sqkm_restaurant": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "region_area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "dest_count_restaurant",
         "metadata_json": {},
         "weight": null
       }
@@ -2470,6 +3550,14 @@
         "weight": null
       }
     ],
+    "pop_pct_all_cities_walkability_below_median": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "all_cities_walkability_below_median",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "pop_pct_nh_intersection_density_meets_threshold": [
       {
         "dependency_role": "cell_value",
@@ -2625,6 +3713,30 @@
         "metadata_json": {},
         "weight": null
       }
+    ],
+    "z_local_daily_living": [
+      {
+        "dependency_role": "daily_living",
+        "depends_on_slug": "local_daily_living",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "z_local_nh_intersection_density": [
+      {
+        "dependency_role": "intersection_density",
+        "depends_on_slug": "local_nh_intersection_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "z_local_nh_population_density": [
+      {
+        "dependency_role": "pop_density",
+        "depends_on_slug": "local_nh_population_density",
+        "metadata_json": {},
+        "weight": null
+      }
     ]
   },
   "inputs": {
@@ -2692,6 +3804,830 @@
         "required": true
       }
     ],
+    "all_cities_walkability_below_median": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "all_cities_walkability",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_count_bar": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_count_cafe": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_count_convenience": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_count_fast_food": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_count_food_court": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_count_fresh_food_market": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_count_pt_osm_any": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_count_pub": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_count_restaurant": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_bar": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_area_sqkm",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_count_bar",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "count",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_cafe": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_area_sqkm",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_count_cafe",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "count",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_convenience": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_area_sqkm",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_count_convenience",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "count",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_fast_food": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_area_sqkm",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_count_fast_food",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "count",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_food_court": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_area_sqkm",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_count_food_court",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "count",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_fresh_food_market": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_area_sqkm",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_count_fresh_food_market",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "count",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_bar": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_per_sqkm_bar",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "per_sqkm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_population",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "population",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_cafe": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_per_sqkm_cafe",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "per_sqkm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_population",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "population",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_convenience": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_per_sqkm_convenience",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "per_sqkm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_population",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "population",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_fast_food": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_per_sqkm_fast_food",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "per_sqkm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_population",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "population",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_food_court": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_per_sqkm_food_court",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "per_sqkm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_population",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "population",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_fresh_food_market": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_per_sqkm_fresh_food_market",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "per_sqkm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_population",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "population",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_pt_osm_any": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_per_sqkm_pt_osm_any",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "per_sqkm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_population",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "population",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_pub": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_per_sqkm_pub",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "per_sqkm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_population",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "population",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_per_10kpop_restaurant": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_per_sqkm_restaurant",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "per_sqkm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_population",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "population",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_pt_osm_any": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_area_sqkm",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_count_pt_osm_any",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "count",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_pub": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_area_sqkm",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_count_pub",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "count",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "dest_per_sqkm_restaurant": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "region_area_sqkm",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "dest_count_restaurant",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "count",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "grid_area_sqkm": [
       {
         "asset_role": null,
@@ -2700,6 +4636,348 @@
         "feature_type_slug": "grid_cell",
         "filters_json": {},
         "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_dest_count_bar": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_dest_count_cafe": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_dest_count_convenience": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_dest_count_fast_food": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_dest_count_food_court": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_dest_count_fresh_food_market": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_dest_count_pt_osm_any": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_dest_count_pub": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_dest_count_restaurant": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
         "input_kind": "feature",
         "metadata_json": {},
         "observation_attribute_key": null,
@@ -4155,6 +6433,49 @@
         "required": true
       }
     ],
+    "pop_pct_all_cities_walkability_below_median": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "all_cities_walkability_below_median",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "pop_pct_nh_intersection_density_meets_threshold": [
       {
         "asset_role": null,
@@ -5091,6 +7412,84 @@
         "filters_json": {},
         "input_alias": "sample_points",
         "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "z_local_daily_living": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "benchmark",
+        "filters_json": {},
+        "input_alias": "benchmark",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "walkability_z_reference",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_daily_living",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "daily_living",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "z_local_nh_intersection_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "benchmark",
+        "filters_json": {},
+        "input_alias": "benchmark",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "walkability_z_reference",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_intersection_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "intersection_density",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "z_local_nh_population_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "benchmark",
+        "filters_json": {},
+        "input_alias": "benchmark",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "walkability_z_reference",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_population_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "pop_density",
+        "input_kind": "indicator_result",
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true

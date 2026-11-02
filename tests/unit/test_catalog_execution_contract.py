@@ -216,28 +216,39 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +2: the regional walking-threshold shares (S5.3); +1: the regional
         # above-the-25-city-median share (S5.2).
         # +4 (S4.2): the unweighted regional means of the ``local_*`` grid indicators.
-        "rollup_pushdown": 25,
+        # +1 (G1): the regional below-the-25-city-median share.
+        "rollup_pushdown": 26,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.
         # +2 (S4.4): the cells the two regional intersection indicators count in.
-        "feature_spatial_pushdown": 40,
-        "feature_points_pushdown": 19,
+        # +9 (G2): the cells each category's ``grid_dest_count_*`` counts in.
+        "feature_spatial_pushdown": 49,
+        # +18 (G2): the destination points each category's grid and regional count
+        # read (coordinates + ``category_id``).
+        "feature_points_pushdown": 37,
         # +2 (S3.6): the network sentinel the two ``grid_intersection_*`` indicators
         # read, flat like the regional intersection indicators'.
-        "feature_rows_flat": 29,
+        # +27 (G2): the network sentinel (18) and the region rows (9) the destination
+        # counts read for the metric CRS and the analysis region — singleton rows.
+        "feature_rows_flat": 56,
         # +3: ``all_cities_walkability`` reads its three grid components as
         # pushed-down value maps; +2: the two walking-threshold flags read theirs;
         # +1: the above-median flag reads ``all_cities_walkability``.
         # +1 (S4.5): the city sample-point count reads the grid's per-cell counts.
-        "result_values_pushdown": 26,
+        # +3 (G1): each ``z_*`` term reads its grid component; +1: the below-median
+        # flag reads ``all_cities_walkability``. +36 (G2): each category's two
+        # densities read their count (or per-km² figure) and the city's area (or
+        # population).
+        "result_values_pushdown": 66,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         "feature_attribute_grouped": 4,
-        # The two flat observations are the 25-city benchmark reference read by
-        # ``sp_walkability_index`` and ``all_cities_walkability`` — one row on a
-        # singleton feature, where the projection would buy nothing.
+        # The flat observations are the 25-city benchmark reference read by
+        # ``sp_walkability_index``, ``all_cities_walkability`` and its three ``z_*``
+        # terms (+3, G1) — one row on a singleton feature, where the projection
+        # would buy nothing.
         # ``population_per_sqkm`` moved from here to the pushdown below (38,545
         # ObservationRow objects on Turin).
-        "observation_rows_flat": 2,
+        "observation_rows_flat": 5,
         # Includes ``pop_per_sqkm`` and ``region_population``: their grouped
         # overlap attribute is the containment set, so the population is
         # looked up by cell and needs no grouping of its own.
