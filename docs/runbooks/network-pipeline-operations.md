@@ -61,6 +61,30 @@ under the backend recorded in their parameters; queued/new workers use legacy.
 Because backend is in the loader parameters, the retry builds or reuses only a
 legacy-compatible artifact. Preserve the failed run and diagnostics for review.
 
+## The legacy fold's builder
+
+A project whose methodology folds its street network the legacy way
+(`legacy_v4_16`) has two builders that give the same network, bit for bit:
+OSMnx and networkx (the *oracle*, the code the fold is defined by) and an engine
+on arrays (`columnar_v1` with a `legacy_fold`). `GHSCI_EXECUTOR__LEGACY_FOLD_ENGINE`
+chooses: `auto` runs the arrays and builds with OSMnx the few networks they cannot
+promise an equal result for (the build log and the manifest say so:
+`network_builder_fallback_used`, with `columnar_fold_set_order` or
+`columnar_fold_impossible_pattern`); `oracle` builds every fold with OSMnx.
+
+To go back to OSMnx, set it and run the ordinary deploy drain and restart:
+
+```dotenv
+GHSCI_EXECUTOR__LEGACY_FOLD_ENGINE=oracle
+```
+
+This touches no other project, unlike forcing `legacy_osmnx_xml` for the box. A
+project whose `street_network.builder_backend` is `legacy_osmnx_xml` gets OSMnx
+whatever the setting. The builder is part of the artifact's cache key, so going
+back reuses the artifacts the oracle built and builds nothing the arrays made
+again; both write the same `semantic_legacy_network_sha256` and the same parquet
+bytes, which is how to compare them.
+
 ## Alert and recovery decision table
 
 | Signal | Meaning | Action |

@@ -434,6 +434,18 @@ class ExecutorSettings(BaseModel):
     rollback. (The percent-based ``canary`` mode retired with the finished
     columnar_v1 rollout.)
     """
+    legacy_fold_engine: Literal["auto", "oracle"] = "oracle"
+    """Which builder makes the street network of a project whose methodology folds it
+    the legacy way (``legacy_v4_16``).
+
+    ``auto`` builds it on arrays (the same network, bit for bit, in a fraction of
+    the time and memory) and hands OSMnx the few networks the arrays cannot promise
+    an equal result for. ``oracle`` builds every one with OSMnx and networkx, the
+    code the fold is defined by. Changing this environment setting and restarting is
+    the way back to OSMnx; it touches no other project. A project that sets
+    ``street_network.builder_backend`` to ``legacy_osmnx_xml`` gets OSMnx whatever this
+    says.
+    """
     indicator_workers: int = 1
     """Max indicator kernels computed concurrently within one indicator run
     (the orchestrator's thread pool). ``1`` (sequential) is the measured

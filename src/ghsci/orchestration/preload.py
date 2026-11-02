@@ -98,7 +98,12 @@ PRELOAD: dict[Phase, tuple[str, ...]] = {
 # population, GTFS; legacy_v4_16, legacy_v0, v1) once PRELOAD was in place:
 # imports no scan of this code finds. Add what it reports next.
 FOUND_RUNNING: dict[Phase, tuple[str, ...]] = {
-    "data_preparation": (),
+    "data_preparation": (
+        # First-party, imported inside a function by the legacy fold on arrays
+        # (spatial/columnar_fold.py:simplify), on the network loader's thread;
+        # numba and llvmlite come with it.
+        "ghsci.spatial._fold_kernels",
+    ),
     "indicators": (
         # First-party, imported inside functions by the reach and leg-capped
         # searches and the tile and snapshot builders; numba and llvmlite come

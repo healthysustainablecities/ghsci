@@ -639,17 +639,20 @@ def data_preparation_thunks(
         def build_orch() -> tuple[Any, Any]:
             project_backend = backend.open_project_backend(project_id)
             project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-            network_backend = None
-            if context.deployment is not None:
-                from ghsci.orchestration.network_rollout import (
-                    select_network_backend,
-                )
+            from ghsci.orchestration.network_rollout import (
+                LegacyFoldEngine,
+                select_network_backend,
+            )
 
+            network_backend = None
+            fold_engine: LegacyFoldEngine = "oracle"
+            if context.deployment is not None:
                 rollout = context.deployment.executor
                 network_backend = select_network_backend(
                     configured=config.street_network.builder_backend,
                     mode=rollout.network_backend_rollout_mode,
                 )
+                fold_engine = rollout.legacy_fold_engine
             args = resolve_apply_args(
                 config,
                 project_backend,
@@ -670,6 +673,7 @@ def data_preparation_thunks(
                     else None
                 ),
                 network_builder_backend=network_backend,
+                legacy_fold_engine=fold_engine,
             )
             progress = WorkflowProgressBackend(
                 workflows=workflows,
