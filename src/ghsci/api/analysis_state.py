@@ -28,6 +28,7 @@ from ghsci.launch.fingerprints import AnalysisFingerprints
 from ghsci.settings import ProjectConfig
 from ghsci.settings.accessibility import AccessScoresConfig, OpenSpaceConfig
 from ghsci.settings.draft import project_config_from_stored_json
+from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.storage.errors import (
     DbConnectionClosedError,
     DbLockedError,
@@ -297,6 +298,8 @@ def legacy_fingerprints(
         map_payload["methodology"] = config.methodology
     if config.open_space != OpenSpaceConfig():
         map_payload["open_space"] = _model_dict(config.open_space)
+    if config.green_space != GreenSpaceConfig():
+        map_payload["green_space"] = _model_dict(config.green_space)
     if population_revisions:
         if revision := _population_fetch_revision(config):
             map_payload["population_fetch_revision"] = revision

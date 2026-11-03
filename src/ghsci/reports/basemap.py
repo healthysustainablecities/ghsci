@@ -45,9 +45,6 @@ from ghsci.settings.deployment import BasemapSource
 
 _MERCATOR_HALF = 20037508.342789244
 _JPEG_QUALITY = 85
-# a server that never completes the handshake (a TLS hello lost in a path-MTU
-# black hole) fails each request after this, not after the whole timeout
-_CONNECT_TIMEOUT_S = 5
 # a STAC source's day: the window's share of cloud that counts as clear, and
 # how many days are checked over the window (about a second each)
 _CLEAR_SHARE = 0.005
@@ -183,8 +180,9 @@ def _scenes(
     from shapely.geometry import box, shape
     from shapely.ops import unary_union
 
-    url: str | None = f"{source.url.rstrip('/')}/search"
-    body: dict[str, Any] | None = {
+    from ghsci.imagery import stac
+
+    body: dict[str, Any] = {
         "collections": [source.stac_collection],
         "bbox": list(bbox),
         "datetime": f"{until - timedelta(days=365):%Y-%m-%dT%H:%M:%SZ}/"
@@ -192,15 +190,8 @@ def _scenes(
         "query": {"eo:cloud_cover": {"lt": 10}},
         "limit": 100,
     }
-    items: list[dict[str, Any]] = []
     try:
-        while url:  # every page
-            page = httpx.post(url, json=body, timeout=timeout_s)
-            page.raise_for_status()
-            found = page.json()
-            items += found["features"]
-            more = [link for link in found.get("links", []) if link["rel"] == "next"]
-            url, body = (more[0]["href"], more[0].get("body")) if more else (None, None)
+        items = stac.search(f"{source.url.rstrip('/')}/search", body, timeout_s)
     except (httpx.HTTPError, ValueError, KeyError) as error:
         raise BasemapUnavailable(f"basemap {source.url}: {error}") from error
     by_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -247,9 +238,11 @@ def _cloud_share(
     from rasterio.warp import transform_bounds
     from rasterio.windows import Window, WindowError, from_bounds
 
+    from ghsci.imagery.stac import gdal_env
+
     cloudy = seen = 0
     try:
-        with rasterio.Env(**_gdal_env(timeout_s)):
+        with rasterio.Env(**gdal_env(timeout_s)):
             for scene in scenes:
                 if "scl" not in scene["assets"]:
                     continue
@@ -287,6 +280,8 @@ def _fetch(
     from rasterio.vrt import WarpedVRT
     from rasterio.warp import transform_bounds
 
+    from ghsci.imagery.stac import gdal_env
+
     _, south, _, north = transform_bounds(crs, "EPSG:4326", *extent)
     resolution = (
         2 * _MERCATOR_HALF / 256 / 2**zoom * math.cos(math.radians((south + north) / 2))
@@ -295,7 +290,7 @@ def _fetch(
     height = max(1, round((extent[3] - extent[1]) / resolution))
     rgb = np.zeros((3, height, width), dtype=np.uint8)
     try:
-        with rasterio.Env(**_gdal_env(timeout_s)):
+        with rasterio.Env(**gdal_env(timeout_s)):
             for path in paths:
                 with rasterio.open(path) as src:
                     bands = [1, 2, 3] if src.count >= 3 else [1, 1, 1]
@@ -313,19 +308,6 @@ def _fetch(
         return rgb
     except rasterio.errors.RasterioError as error:
         raise BasemapUnavailable(f"basemap {source.url}: {error}") from error
-
-
-def _gdal_env(timeout_s: int) -> dict[str, str]:
-    """GDAL's settings for reading the imagery over HTTP."""
-    return {
-        "GDAL_ENABLE_WMS_CACHE": "NO",
-        "GDAL_HTTP_TIMEOUT": str(timeout_s),
-        "GDAL_HTTP_CONNECTTIMEOUT": str(min(_CONNECT_TIMEOUT_S, timeout_s)),
-        "GDAL_HTTP_MAX_RETRY": "2",
-        "GDAL_HTTP_RETRY_DELAY": "1",
-        # a COG's directory is never listed (an S3 prefix holds thousands)
-        "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
-    }
 
 
 def _tile_source(template: str, zoom: int, timeout_s: int) -> str:

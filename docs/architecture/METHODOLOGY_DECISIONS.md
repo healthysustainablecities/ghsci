@@ -2200,3 +2200,43 @@ existed name their version only (an absent `methodology` parameter is `legacy_v0
 
 **What would change our mind.** `legacy_v4_16` frozen: its rules would stop moving and the name would identify them
 again, though the digest would still guard a later edit.
+
+## Green space is the annual mean NDVI of every clear Sentinel-2 observation, masked by scene classification
+
+**What we do.** With `green_space.enabled` (off by default, so no imagery is fetched unless asked), `GreennessLoader`
+builds the year's NDVI composite and writes it onto the project's open spaces, grid cells and region (ADR 0019,
+`docs/architecture/specs/loaders/greenness.md`):
+- every Sentinel-2 L2A scene of the year (Earth Search `sentinel-2-c1-l2a`) under 90 % tile cloud, over the buffered
+  acquisition region;
+- a pixel is an observation where its scene classification is not no data, saturated, cloud shadow, medium or high
+  cloud, or thin cirrus (SCL 0, 1, 3, 8, 9, 10), and NDVI comes from reflectance by each band's own scale and offset;
+- the composite is the mean of every observation per 10 m pixel, the published LPUGS composite;
+- per open space and grid cell, the coverage-weighted mean NDVI of its valid pixels (exactextract), the valid share of
+  each open space, and the share of valid pixels at NDVI ≥ 0.2 per cell and for the unbuffered region;
+- the imagery year is the target year, or the last complete year when the target year has not ended.
+
+The run records the scene ids it used, and the composite is cached by them, so a new or reprocessed scene builds a new
+composite.
+
+**Why.** It is legacy's green-space method (branch `earth-engine` @ `9bdbad12`) with three of its defects fixed:
+- legacy masks clouds with Earth Engine's QA60 band, which is empty from 2022-01-25 to 2024-02-28, so the target years
+  2022-2024 (the published papers used 2023) are effectively unmasked; since 2024 QA60 is rebuilt from `MSK_CLASSI`
+  and still lets cloud through;
+- legacy reads the region only, not the buffer, so parks at the edge are never seen;
+- legacy averages pixel centres on a 50 m download grid; coverage weights at 10 m use every pixel.
+
+**The alternative.** Reproduce legacy's mask, extent and 50 m grid exactly. That is the `legacy_ee` profile, planned as
+an opt-in setting (ADR 0019), for anyone who needs legacy's own figures. A median or a growing-season composite is also
+defensible; the published method is the annual mean.
+
+**Evidence.** Las Palmas 2025 and six more cities (parity study, 2026-10-17 to 2026-11-02):
+- with no cloud mask, as legacy runs in 2022-2024, Las Palmas's green share falls from 19.8 % to 4.6 % and its LPUGS
+  from 26 to 13 of 34 parks;
+- in 2025, three Las Palmas parks fall under 0.2 in legacy only because its QA60 mask lets cloud through, which moves
+  the city's LPUGS access by +7.1 percentage points;
+- reading the region only leaves 2 of Las Palmas's 34 qualifying parks unseen;
+- the annual mean and median agree in Las Palmas; the composite above, with legacy's mask, extent and grid emulated,
+  gives legacy's LPUGS sets and access exactly in all seven cities.
+
+**What would change our mind.** A published validation showing that another composite (median, growing season) or
+another mask (s2cloudless, Cloud Score+) classifies public green space better against ground truth.

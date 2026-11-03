@@ -311,6 +311,26 @@ def provision_apply(
             citation=_derived_citation(title),
         ).id
 
+    # ---- Green space imagery (only when enabled; ADR 0019) ------------
+    if project_config.green_space.enabled:
+        src["greenness"] = backend.source_catalog.register_or_get_source(
+            slot_name="greenness",
+            provider="derived",
+            storage_type="raster",
+            # no first-class enum entry, as for the other derived chain links
+            integration_role="custom",
+            loader="greenness",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "Sentinel-2 L2A annual NDVI",
+                "attribution": "Contains modified Copernicus Sentinel data, "
+                "through Earth Search (Element 84)",
+                "license": "Copernicus Sentinel data terms",
+                "citations": [],
+            },
+        ).id
+
     # ---- GTFS source (only when configured) -----------------------
     if project_config.sources.gtfs:
         # Citation from the first entry's RESOLVED metadata (preset-backed
