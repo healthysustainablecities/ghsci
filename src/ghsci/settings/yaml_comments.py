@@ -65,6 +65,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "access_scores.scoring": "binary = published GHSCI 0/1 at 500 m; soft_threshold = Higgs 2019 sigmoid.",
     "poi": "Per-project POI (destination) taxonomy overlays.",
     "open_space": "Open-space area filter (the definition is fixed-legacy; only the threshold is configurable).",
+    "green_space": "Green space from Sentinel-2 imagery (off by default; no imagery is fetched unless enabled).",
     "aggregation": "Analysis grid results report on; default = legacy GHSCI's 100 m grid.",
     "population": "Population value knobs (round_value + the map display threshold).",
     # --- Per-indicator method/parameter config (separate from loader sections) -

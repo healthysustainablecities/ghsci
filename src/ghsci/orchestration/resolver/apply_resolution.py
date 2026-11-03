@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid5
 
@@ -494,6 +495,13 @@ def _region_file_spec_from_config(project_config: ProjectConfig) -> dict[str, An
     return _region_file_spec(project_config)
 
 
+def imagery_year(target_year: int, today: date | None = None) -> int:
+    """The target year, or the last complete year if the target year has not
+    ended: a composite of part of a year is a different composite."""
+    current = (today or datetime.now(UTC).date()).year
+    return target_year if target_year < current else current - 1
+
+
 def _shape_osm_chain(
     project_config: ProjectConfig,
     provisioned: Provisioned,
@@ -689,6 +697,20 @@ def _shape_osm_chain(
             else None
         ),
     }
+
+    # ---- Green space from imagery (only when enabled; ADR 0019) -------
+    if project_config.green_space.enabled:
+        from ghsci.loaders.builtins.greenness import GreennessLoader
+
+        green = project_config.green_space
+        loader_classes.append(GreennessLoader)
+        params_by_role["greenness"] = {
+            "year": green.year or imagery_year(project_config.target_year),
+            "ndvi_threshold": green.ndvi_threshold,
+            "max_scene_cloud_pct": green.max_scene_cloud_pct,
+            "region_record_ref": REGION_SOURCE_RECORD_REF,
+            "acquisition_region_record_ref": acquisition_region_record_ref,
+        }
 
     # ---- GTFS (only when configured) ------------------------------
     gtfs_canonical = static_config.canonical_gtfs_params

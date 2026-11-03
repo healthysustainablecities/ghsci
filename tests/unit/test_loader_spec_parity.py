@@ -29,6 +29,7 @@ from typing import Any
 import pytest
 import yaml
 
+from ghsci.loaders.builtins.greenness import GreennessLoader
 from ghsci.loaders.builtins.gtfs import GtfsLoader
 from ghsci.loaders.builtins.network import NetworkLoader
 from ghsci.loaders.builtins.open_space import OpenSpaceLoader
@@ -51,6 +52,7 @@ BUILTIN_LOADERS: list[type] = [
     OpenSpaceLoader,
     PoiLoader,
     SamplePointLoader,
+    GreennessLoader,
 ]
 
 SPEC_DIR = Path(__file__).resolve().parents[2] / "docs/architecture/specs/loaders"

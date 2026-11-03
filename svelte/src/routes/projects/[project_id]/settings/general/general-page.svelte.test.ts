@@ -60,6 +60,7 @@ test('Restore default settings puts every option back and keeps what describes t
 		indicators: { overrides: { walkability: { enabled: false } }, disabled: ['walkability'] },
 		population: { round_value: true },
 		open_space: { threshold: { enabled: true, value: 5 } },
+		green_space: { enabled: true, ndvi_threshold: 0.3 },
 		access_scores: { scoring: 'soft_threshold' }
 	});
 	const timetable = {
@@ -99,7 +100,7 @@ test('Restore default settings puts every option back and keeps what describes t
 		sample_points: fresh.sample_points,
 		indicators: fresh.indicators
 	});
-	for (const key of ['population', 'open_space', 'access_scores'] as const) {
+	for (const key of ['population', 'open_space', 'green_space', 'access_scores'] as const) {
 		expect(projectStore.config).not.toHaveProperty(key);
 	}
 	expect(projectStore.config.region).toEqual({ kind: 'bounds', bbox: region.bbox });

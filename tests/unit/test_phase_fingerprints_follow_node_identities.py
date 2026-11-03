@@ -40,6 +40,7 @@ from ghsci.settings.aggregation import (
     LegacyGridAggregation,
     RegularGridAggregation,
 )
+from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.metadata import DatasetMetadata
 from ghsci.settings.population import PopulationConfig
@@ -87,6 +88,9 @@ _SECTIONS: dict[str, st.SearchStrategy[Any]] = {
             OpenSpaceConfig(),
             OpenSpaceConfig(threshold=Threshold(enabled=True, value=5e3)),
         ]
+    ),
+    "green_space": st.sampled_from(
+        [GreenSpaceConfig(), GreenSpaceConfig(enabled=True)]
     ),
     "access_scores": st.sampled_from(
         [AccessScoresConfig(), AccessScoresConfig(scoring="soft_threshold")]

@@ -1,0 +1,116 @@
+---
+loader_class: GreennessLoader
+module: ghsci.loaders.builtins.greenness
+integration_role: greenness
+provider: derived
+standardized_contract: raster_v1
+transformation_steps: [derive]
+upstream_loaders: [open_space, raster_grid, region]
+produces_feature_types: []
+produces_relationship_kinds: []
+produces_observation_keys: [green_share, ndvi_mean, ndvi_valid_share]
+parameters_model: GreennessLoaderParams
+parameters_fields:
+  [acquisition_region_record_ref, collection, max_scene_cloud_pct, ndvi_threshold, region_record_ref, resolution_m, stac_url, year]
+expectation_set: GreennessExpectations
+expectation_fields:
+  [expected_min_features, expected_min_observations, expected_min_relationships]
+---
+
+# GreennessLoader specification
+
+## 1. Purpose
+
+`GreennessLoader` builds the annual Sentinel-2 NDVI composite behind the green-space
+family (large public urban green space, LPUGS) and writes it as observations on
+features other loaders already made: the open spaces, the grid cells and the region.
+It is the reviewed profile of [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md).
+
+## 2. Identity
+
+- **Integration role** — `greenness`
+- **Provider** — `derived` (reads Sentinel-2 scenes over HTTP during `derive`; no
+  download task)
+- **Standardized contract** — `raster_v1`
+- **Required upstreams** — `region`, `raster_grid`, `open_space`
+- **Optional upstreams** — none
+- **Produces** — no features or relationships; observations `ndvi_mean`,
+  `ndvi_valid_share` (open spaces), `ndvi_mean`, `green_share` (grid cells) and
+  `green_share` (the region)
+- **Runs when** — the project's `green_space.enabled` is true (off by default); the
+  data source is registered with the `custom` role, as the other derived chain links
+
+## 3. Configuration parameters
+
+`GreennessLoaderParams` (Pydantic v2, `extra="forbid"`, frozen). The resolver sets
+them from the `green_space` section.
+
+| Field | Type | Default | Required when | Semantics |
+| ----- | ---- | ------- | ------------- | --------- |
+| `year` | `int` (2017-2100) | — | always | The calendar year of the scenes. Resolver: `green_space.year`, else the project's target year, else (target year not ended) the last complete year. |
+| `region_record_ref` | `str` | `project_region` | — | The unbuffered region, whose `green_share` is written. |
+| `acquisition_region_record_ref` | `str` | `project_region` | — | The region the composite covers; the resolver passes the buffered region when a buffer is set, so open spaces at the edge are seen. |
+| `stac_url` | `str` | Earth Search v1 | — | The STAC API serving the scenes. |
+| `collection` | `str` | `sentinel-2-c1-l2a` | — | The Sentinel-2 L2A collection (Collection 1: reflectance offset in the asset metadata). |
+| `max_scene_cloud_pct` | `float` (0-100) | `90` | — | Scenes at or above this `eo:cloud_cover` are skipped (legacy's 90). |
+| `ndvi_threshold` | `float` (-1-1) | `0.2` | — | NDVI at or above which a pixel is green (published 0.2). |
+| `resolution_m` | `float` > 0 | `10` | — | Composite pixel size in the scenes' UTM grid. Not a setting. |
+
+## 4. Behavior
+
+The single `derive` step:
+
+1. Read the region feature (`region_record_ref`) and the acquisition polygon from
+   the upstream region loader.
+2. Search the STAC API for the year's scenes over the acquisition polygon's bounds
+   below `max_scene_cloud_pct`, every page, sorted by scene id. No scene: write no
+   observation, `details_json.outcome = "no_scenes"`.
+3. Build the composite in the CRS most scenes carry, on a 10 m grid aligned on
+   multiples of 10 m covering the acquisition polygon. Each scene's scene
+   classification, near infrared and red are read onto it (nearest); a pixel is an
+   observation where the class is not in `SCL_EXCLUDED` (0, 1, 3, 8, 9, 10) and both
+   bands are non-zero; NDVI is computed from reflectance by each asset's scale and
+   offset and kept within [-1, 1]. The composite is the mean of every observation
+   (`ghsci.imagery.composite.MeanComposite`), with the count per pixel.
+4. Cache the composite (Tier 2) under a key of the recipe version, the grid and the
+   scene-id list: a re-run reads no scene, and a new or withdrawn scene builds a new
+   composite.
+5. Zonal statistics (exactextract, coverage-weighted, the geometries reprojected
+   into the composite's CRS): per geometry the mean NDVI over valid pixels, the
+   valid share of its area, and the share of its valid pixels at or above
+   `ndvi_threshold`. No valid pixel anywhere: no observation,
+   `outcome = "no_clear_pixel"`.
+6. Write the observations (a geometry with no valid pixel gets `quality_flag="null"`),
+   with `details_json`: the STAC URL, collection, year, CRS, resolution, scene ids,
+   scenes with a clear pixel, the median clear observations per pixel, the cache
+   outcome and the outcome.
+
+## 5. Validation & expectations
+
+`GreennessExpectations.expected_min_observations = 0`: a year with no clear scene
+writes none, and the indicators that need them are then not scheduled.
+
+## 6. Error conditions
+
+- The region refs are absent from the upstream region loader's results (`ValueError`
+  from `_upstreams.region_feature`).
+- The STAC search fails (`httpx.HTTPError`) or a scene read fails after its retries
+  (`rasterio.errors.RasterioIOError`, `ghsci.imagery.read.READ_RETRY`).
+- An abort request stops the composite between scenes (`raise_if_aborted`).
+
+## 7. Status & roadmap
+
+| Capability | Status |
+| ---------- | ------ |
+| Reviewed profile: Earth Search C1, SCL mask, 10 m, buffered extent, annual mean | Shipped |
+| Planetary Computer for 2022 (Earth Search C1 lacks most of it) | Planned |
+| `legacy_ee` profile (legacy's QA60 mask, 40 m pyramid at 50 m) | Planned (PR 4b) |
+| LPUGS access indicators reading `ndvi_mean` | Planned (PR 3) |
+| Block-wise composite for metropolitan regions | Planned, if memory requires |
+
+## 8. References
+
+- [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md)
+- [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
+- Sentinel-2 L2A scene classification: ESA, *Sentinel-2 Level-2A Algorithm
+  Theoretical Basis Document*

@@ -22,6 +22,7 @@ from ghsci.settings.accessibility import (
     SamplePointsConfig,
 )
 from ghsci.settings.aggregation import AggregationConfig, LegacyGridAggregation
+from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.population import PopulationConfig
 from ghsci.settings.region import RegionDefinition
@@ -172,6 +173,10 @@ class ProjectConfig(BaseModel):
     """Operator-facing open-space filter (minimum public area). The open-space
     *definition* stays fixed-legacy and non-configurable; this exposes only the
     area threshold."""
+
+    green_space: GreenSpaceConfig = GreenSpaceConfig()
+    """Green space from Sentinel-2 imagery (annual NDVI of open spaces, grid cells
+    and the region). Off by default: no imagery is fetched unless enabled."""
 
     aggregation: AggregationConfig = LegacyGridAggregation(method="legacy_grid")
     """The project's aggregation support — the analysis lattice every

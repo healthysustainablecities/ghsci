@@ -333,6 +333,60 @@
       "title": "DateRange",
       "type": "object"
     },
+    "GreenSpaceConfig": {
+      "additionalProperties": false,
+      "description": "Green space from Sentinel-2 imagery.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Computes the annual NDVI of every open space, grid cell and the region from\nSentinel-2 imagery.",
+          "title": "Green space from imagery",
+          "type": "boolean"
+        },
+        "max_scene_cloud_pct": {
+          "default": 90.0,
+          "description": "Scenes with at least this percentage of cloud over their whole tile are left\nout (90, as legacy).",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Maximum scene cloud",
+          "type": "number",
+          "x-ui": {
+            "advanced": true
+          }
+        },
+        "ndvi_threshold": {
+          "default": 0.2,
+          "description": "The NDVI at or above which land counts as green (0.2, as published).",
+          "maximum": 1,
+          "minimum": -1,
+          "title": "Green NDVI",
+          "type": "number",
+          "x-ui": {
+            "advanced": true
+          }
+        },
+        "year": {
+          "anyOf": [
+            {
+              "maximum": 2100,
+              "minimum": 2017,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The year of the imagery. Empty: the project's target year, or the last\ncomplete year if the target year has not ended.",
+          "title": "Imagery year",
+          "x-ui": {
+            "advanced": true
+          }
+        }
+      },
+      "title": "GreenSpaceConfig",
+      "type": "object"
+    },
     "IndicatorSettings": {
       "additionalProperties": false,
       "description": "Per-indicator method/parameter configuration.",
@@ -1480,6 +1534,16 @@
         "contact_position": null,
         "project_url": null
       }
+    },
+    "green_space": {
+      "$ref": "#/$defs/GreenSpaceConfig",
+      "default": {
+        "enabled": false,
+        "max_scene_cloud_pct": 90.0,
+        "ndvi_threshold": 0.2,
+        "year": null
+      },
+      "description": "Green space from Sentinel-2 imagery (annual NDVI of open spaces, grid cells\nand the region). Off by default: no imagery is fetched unless enabled."
     },
     "indicators": {
       "$ref": "#/$defs/IndicatorSettings",

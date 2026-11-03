@@ -97,6 +97,7 @@ export type ProjectDraftConfig = {
 	indicators?: IndicatorsCfg;
 	poi?: PoiCfg;
 	open_space?: OpenSpaceCfg;
+	green_space?: GreenSpaceCfg;
 	population?: PopulationCfg;
 	// The analysis lattice results report on (backend AggregationConfig — a
 	// discriminated union on `method`). Edited by the Aggregation settings page.
@@ -130,6 +131,15 @@ interface SamplePointsCfg {
 
 interface OpenSpaceCfg {
 	threshold?: ThresholdCfg;
+}
+
+// Green space from Sentinel-2 imagery (settings.green_space.GreenSpaceConfig).
+// Absent = off.
+interface GreenSpaceCfg {
+	enabled?: boolean;
+	year?: number | null;
+	ndvi_threshold?: number;
+	max_scene_cloud_pct?: number;
 }
 
 // Project-level access-score method, seeded under per-slug indicator
