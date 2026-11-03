@@ -102,6 +102,7 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `sample_points` | `SamplePointsConfig` | `SamplePointsConfig()` | Origin sampling along the network (§2.7). Replaces `sources.sample_points_overrides`. |
 | `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer, sample-point snap, access-score thresholds) + `disabled` (variant selection) — see §6. |
 | `poi` | `PoiConfig` | `PoiConfig()` | Per-project POI (destination) taxonomy overlays (§2.7). Replaces `sources.poi_overrides`. |
+| `green_space` | `GreenSpaceConfig` | `GreenSpaceConfig()` | Green space from Sentinel-2 imagery (ADR 0019; Settings › Green space): `enabled` (off by default, so no imagery is fetched), `year` (empty: the target year, or the year before while it has not ended), `ndvi_threshold` (0.2) and `max_scene_cloud_pct` (90). Enabled, `GreennessLoader` runs and the large public green space and green cover indicators are scheduled. |
 | `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
 | `reporting` | `ReportingConfig` | `ReportingConfig()` | Which reports to render, in which languages, and the project's own report text — see §2.8. Never part of the analysis fingerprints. |
 

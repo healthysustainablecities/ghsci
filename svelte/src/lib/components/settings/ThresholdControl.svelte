@@ -62,6 +62,7 @@
 		<div class="flex items-center gap-2">
 			<Input
 				type="number"
+				aria-labelledby="{uid}-label"
 				min="0"
 				step="any"
 				class="w-32"
