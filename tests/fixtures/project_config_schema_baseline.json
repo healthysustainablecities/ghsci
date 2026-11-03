@@ -339,16 +339,16 @@
       "properties": {
         "enabled": {
           "default": false,
-          "description": "Computes the annual NDVI of every open space, grid cell and the region from\nSentinel-2 imagery.",
-          "title": "Green space from imagery",
+          "description": "Downloads a year of Sentinel-2 satellite images, so a run takes longer.",
+          "title": "Measure green space",
           "type": "boolean"
         },
         "max_scene_cloud_pct": {
           "default": 90.0,
-          "description": "Scenes with at least this percentage of cloud over their whole tile are left\nout (90, as legacy).",
+          "description": "Leaves out satellite images with at least this much cloud, in percent.",
           "maximum": 100,
           "minimum": 0,
-          "title": "Maximum scene cloud",
+          "title": "Maximum cloud cover",
           "type": "number",
           "x-ui": {
             "advanced": true
@@ -356,10 +356,10 @@
         },
         "ndvi_threshold": {
           "default": 0.2,
-          "description": "The NDVI at or above which land counts as green (0.2, as published).",
+          "description": "Land counts as green at or above this vegetation index (NDVI).",
           "maximum": 1,
           "minimum": -1,
-          "title": "Green NDVI",
+          "title": "Greenness threshold",
           "type": "number",
           "x-ui": {
             "advanced": true
@@ -377,7 +377,7 @@
             }
           ],
           "default": null,
-          "description": "The year of the imagery. Empty: the project's target year, or the last\ncomplete year if the target year has not ended.",
+          "description": "Empty: the target year, or the year before if it has not ended yet.",
           "title": "Imagery year",
           "x-ui": {
             "advanced": true

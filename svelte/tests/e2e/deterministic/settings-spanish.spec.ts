@@ -21,6 +21,7 @@ const SECTIONS = [
 	['osm', 'osm'],
 	['network', 'network'],
 	['open-space', 'open_space'],
+	['green-space', 'green_space'],
 	['gtfs', 'gtfs'],
 	['indicators', 'indicators'],
 	['report', 'report'],

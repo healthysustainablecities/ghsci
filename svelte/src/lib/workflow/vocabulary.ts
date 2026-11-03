@@ -253,11 +253,13 @@ export function reasonText(code: string): string {
 type AffectedNode = components['schemas']['AffectedNode'];
 
 /** A data-preparation step by what it makes: the map layer's own name, so this
- *  line and the layer list agree. */
+ *  line and the layer list agree; greenness, which draws no layer, by its
+ *  Settings section. */
 const LOADER_NOUNS: Record<string, () => string> = {
 	region: m.map_layer_region,
 	network: m.map_layer_network,
 	open_space: m.map_layer_open_space,
+	greenness: m.settings_section_green_space,
 	poi: m.map_layer_poi,
 	raster_grid: m.map_layer_population,
 	gtfs: m.map_layer_pt_stop,

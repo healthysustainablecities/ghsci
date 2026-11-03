@@ -119,7 +119,7 @@ def number(locale: str, value: float) -> str:
 
 #: The configuration sections Settings draws as a form from the schema
 #: (``ConfigForm``): their fields' titles and descriptions are a reader's words.
-FORM_SECTIONS = ("OpenSpaceConfig",)
+FORM_SECTIONS = ("OpenSpaceConfig", "GreenSpaceConfig")
 
 
 def _form_fields(schema: Mapping[str, Any]) -> list[tuple[str, str, str]]:

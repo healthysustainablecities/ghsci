@@ -12,6 +12,7 @@ export const SECTION_LABEL = {
 	osm: m.settings_section_osm,
 	network: m.settings_section_network,
 	'open-space': m.settings_section_open_space,
+	'green-space': m.settings_section_green_space,
 	gtfs: m.settings_section_gtfs,
 	indicators: m.settings_section_indicators,
 	report: m.settings_section_report,

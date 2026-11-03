@@ -3,6 +3,7 @@
 	import { setThemeContext } from '@sjsf/shadcn4-theme';
 	import * as components from '@sjsf/shadcn4-theme/new-york';
 	import type { UiSchemaRoot } from '@sjsf/form';
+	import { untrack } from 'svelte';
 
 	import * as formTheme from './formTheme';
 	import { projectStore } from '#lib/stores/project.svelte.js';
@@ -18,27 +19,43 @@
 	// visually identical to the hand-built editors.
 	setThemeContext({ components });
 
-	// Two-way bind the form value into the draft section. SJSF writes edits back through `set`,
-	// mutating projectStore.config[section]; the store's autosave $effect then persists via PUT
-	// /draft. No submit button, no manual onChange — the existing autosave owns persistence.
-	// When `keys` is given (the basic/advanced split), this form owns only that disjoint subset:
-	// it reads just those keys and merges them back, so two forms over one section never clobber.
+	// The form edits the draft section; the store's autosave $effect then persists it via PUT
+	// /draft. No submit button — the existing autosave owns persistence. SJSF writes a field into
+	// the object its value getter returned, so the form holds its own deep $state copy and an
+	// effect merges every edit back (a fresh copy per read lost them). When `keys` is given (the
+	// basic/advanced split), this form owns only that disjoint subset, so two forms over one
+	// section never clobber. A field the draft leaves to the backend (an absent key is its
+	// default) shows the schema's scalar default, written only by an edit; object defaults stay
+	// with their widgets (the threshold seeds its own).
 	const cfg = projectStore.config as unknown as Record<string, Record<string, unknown> | undefined>;
 
-	function readValue(): unknown {
-		const obj = cfg[section];
-		if (!keys || !obj) return obj;
-		const picked: Record<string, unknown> = {};
-		for (const k of keys) if (k in obj) picked[k] = obj[k];
-		return picked;
-	}
-	function writeValue(v: unknown): void {
-		if (!keys) cfg[section] = v as Record<string, unknown>;
-		else cfg[section] = { ...(cfg[section] ?? {}), ...(v as Record<string, unknown>) };
+	function seed(): Record<string, unknown> {
+		const value: Record<string, unknown> = { ...$state.snapshot(cfg[section]) };
+		for (const [k, p] of Object.entries(
+			(schema.properties ?? {}) as Record<string, { default?: unknown }>
+		))
+			if (!(k in value) && p.default != null && typeof p.default !== 'object') value[k] = p.default;
+		return keys
+			? Object.fromEntries(Object.entries(value).filter(([k]) => keys.includes(k)))
+			: value;
 	}
 
+	let value = $state(seed());
+	let mounted = false;
+	$effect(() => {
+		const edited = $state.snapshot(value);
+		if (!mounted) return void (mounted = true); // the first run is the visit, not an edit
+		// untracked: the merge reads the section it writes
+		untrack(() => (cfg[section] = keys ? { ...(cfg[section] ?? {}), ...edited } : edited));
+	});
+
 	// svelte-ignore state_referenced_locally
-	const form = createForm({ ...formTheme, schema, uiSchema, value: [readValue, writeValue] });
+	const form = createForm({
+		...formTheme,
+		schema,
+		uiSchema,
+		value: [() => value, (v) => (value = v as Record<string, unknown>)]
+	});
 	setFormContext(form);
 </script>
 

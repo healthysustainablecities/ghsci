@@ -17,9 +17,9 @@ class GreenSpaceConfig(BaseModel):
 
     model_config = _CONFIG
 
-    enabled: bool = Field(default=False, title="Green space from imagery")
-    """Computes the annual NDVI of every open space, grid cell and the region from
-    Sentinel-2 imagery."""
+    # The annual NDVI of every open space, grid cell and the region, from Sentinel-2.
+    enabled: bool = Field(default=False, title="Measure green space")
+    """Downloads a year of Sentinel-2 satellite images, so a run takes longer."""
 
     year: int | None = Field(
         default=None,
@@ -28,24 +28,24 @@ class GreenSpaceConfig(BaseModel):
         title="Imagery year",
         json_schema_extra={"x-ui": {"advanced": True}},
     )
-    """The year of the imagery. Empty: the project's target year, or the last
-    complete year if the target year has not ended."""
+    """Empty: the target year, or the year before if it has not ended yet."""
 
+    # 0.2 is the published threshold.
     ndvi_threshold: float = Field(
         default=0.2,
         ge=-1,
         le=1,
-        title="Green NDVI",
+        title="Greenness threshold",
         json_schema_extra={"x-ui": {"advanced": True}},
     )
-    """The NDVI at or above which land counts as green (0.2, as published)."""
+    """Land counts as green at or above this vegetation index (NDVI)."""
 
+    # Over the scene's whole tile (``eo:cloud_cover``); 90 is legacy's.
     max_scene_cloud_pct: float = Field(
         default=90.0,
         ge=0,
         le=100,
-        title="Maximum scene cloud",
+        title="Maximum cloud cover",
         json_schema_extra={"x-ui": {"advanced": True}},
     )
-    """Scenes with at least this percentage of cloud over their whole tile are left
-    out (90, as legacy)."""
+    """Leaves out satellite images with at least this much cloud, in percent."""
