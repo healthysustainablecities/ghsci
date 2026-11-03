@@ -56,7 +56,9 @@ class Destination(BaseModel):
     """The one key every slug of this destination uses."""
     type_slug: Literal["poi", "open_space", "pt_stop"] = "poi"
     """The feature type the destinations are."""
-    predicate_kind: Literal["category", "all", "area_ha_ge", "headway_le"] = "category"
+    predicate_kind: Literal[
+        "category", "all", "area_ha_ge", "area_ha_at_least", "headway_le"
+    ] = "category"
     """How the features are filtered:
 
     - ``"category"``: ``attributes_json[category_id] == criterion`` (a POI category of
@@ -64,9 +66,15 @@ class Destination(BaseModel):
     - ``"all"``: every feature of ``type_slug``;
     - ``"area_ha_ge"``: ``attributes_json[area_ha] >= float(criterion)`` (``>`` under a
       methodology with ``large_open_space_strict``);
+    - ``"area_ha_at_least"``: ``attributes_json[area_ha] >= float(criterion)`` under
+      every methodology (legacy's green space test is ``aos_ha_public >= 1``);
     - ``"headway_le"``: ``attributes_json[headway_min] <= int(criterion)``."""
     criterion: str = ""
     """The argument of ``predicate_kind``; ``""`` for ``"all"``."""
+    required_observation: str | None = None
+    """Set: only the features whose observation of this key is 1 are destinations
+    (``ndvi_green``, which ``GreennessLoader`` writes on open spaces). The producers
+    then read it, so they are scheduled only in a project that produces it."""
     access: Access | None = None
     """Set: the destination is routed (distance, scores, grid and regional shares)."""
     count_noun: str | None = None
@@ -179,6 +187,20 @@ DESTINATIONS: tuple[Destination, ...] = (
             phrase="public open space (>=1.5 ha)",
             label="Access to a large public open space",
             summary="A public open space larger than 1.5 hectares within a 500 m walk.",
+        ),
+    ),
+    # Legacy's large public urban green space (LPUGS): a public open space of at least
+    # 1 ha whose annual mean NDVI is green (GreennessLoader's ``ndvi_threshold``, 0.2).
+    Destination(
+        key="large_public_green_space",
+        type_slug="open_space",
+        predicate_kind="area_ha_at_least",
+        criterion="1.0",
+        required_observation="ndvi_green",
+        access=Access(
+            phrase="large public green space (>=1 ha, NDVI >=0.2)",
+            label="Access to a large public green space",
+            summary="A green public open space of at least 1 hectare within a 500 m walk.",
         ),
     ),
     Destination(

@@ -16,7 +16,8 @@ Observations (coverage-weighted means over valid pixels, exactextract):
 
 - ``open_space``: ``ndvi_mean``; ``ndvi_valid_share`` (the share of the space
   with at least one clear observation), so a space no clear pixel saw is visible
-  rather than silently missing;
+  rather than silently missing; ``ndvi_green``, 1 when ``ndvi_mean`` is at least
+  ``ndvi_threshold`` (legacy's LPUGS test), else 0;
 - ``grid_cell``: ``ndvi_mean``; ``green_share`` (the share of valid pixels with
   NDVI ≥ ``ndvi_threshold``);
 - the unbuffered region: ``green_share``.
@@ -52,7 +53,7 @@ RECIPE_VERSION = "1"
 #: Scenes read at once. Each holds three bands of the grid in memory.
 _READ_THREADS = 6
 
-OBSERVATION_KEYS = ("ndvi_mean", "ndvi_valid_share", "green_share")
+OBSERVATION_KEYS = ("ndvi_mean", "ndvi_valid_share", "ndvi_green", "green_share")
 
 
 class GreennessLoaderParams(BaseModel):
@@ -318,9 +319,13 @@ class GreennessLoader:
         for i, f in enumerate(targets):
             ndvi, valid, green = (stats[k][i] for k in ("ndvi", "valid", "green"))
             if f.type_slug == "open_space":
+                is_green = (
+                    float(ndvi >= p.ndvi_threshold) if np.isfinite(ndvi) else ndvi
+                )
                 out += [
                     obs(f, "ndvi_mean", ndvi, "NDVI"),
                     obs(f, "ndvi_valid_share", valid, "fraction"),
+                    obs(f, "ndvi_green", is_green, "flag"),
                 ]
             elif f.type_slug == "grid_cell":
                 out += [

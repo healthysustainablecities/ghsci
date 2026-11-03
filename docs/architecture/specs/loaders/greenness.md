@@ -8,7 +8,7 @@ transformation_steps: [derive]
 upstream_loaders: [open_space, raster_grid, region]
 produces_feature_types: []
 produces_relationship_kinds: []
-produces_observation_keys: [green_share, ndvi_mean, ndvi_valid_share]
+produces_observation_keys: [green_share, ndvi_green, ndvi_mean, ndvi_valid_share]
 parameters_model: GreennessLoaderParams
 parameters_fields:
   [acquisition_region_record_ref, collection, max_scene_cloud_pct, ndvi_threshold, region_record_ref, resolution_m, stac_url, year]
@@ -35,7 +35,8 @@ It is the reviewed profile of [ADR 0019](../../../adr/0019-green-space-and-urban
 - **Required upstreams** — `region`, `raster_grid`, `open_space`
 - **Optional upstreams** — none
 - **Produces** — no features or relationships; observations `ndvi_mean`,
-  `ndvi_valid_share` (open spaces), `ndvi_mean`, `green_share` (grid cells) and
+  `ndvi_valid_share`, `ndvi_green` (open spaces; 1 when `ndvi_mean` ≥ `ndvi_threshold`, the
+  LPUGS test, else 0), `ndvi_mean`, `green_share` (grid cells) and
   `green_share` (the region)
 - **Runs when** — the project's `green_space.enabled` is true (off by default); the
   data source is registered with the `custom` role, as the other derived chain links
@@ -105,7 +106,7 @@ writes none, and the indicators that need them are then not scheduled.
 | Reviewed profile: Earth Search C1, SCL mask, 10 m, buffered extent, annual mean | Shipped |
 | Planetary Computer for 2022 (Earth Search C1 lacks most of it) | Planned |
 | `legacy_ee` profile (legacy's QA60 mask, 40 m pyramid at 50 m) | Planned (PR 4b) |
-| LPUGS access indicators reading `ndvi_mean` | Planned (PR 3) |
+| LPUGS access indicators (destination `large_public_green_space`, reading `ndvi_green`) | Shipped |
 | Block-wise composite for metropolitan regions | Planned, if memory requires |
 
 ## 8. References

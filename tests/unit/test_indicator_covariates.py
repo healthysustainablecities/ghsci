@@ -162,6 +162,7 @@ def _all_specs() -> list[Any]:
     import ghsci.indicators.builtins.accessibility as accessibility
     import ghsci.indicators.builtins.city_profile as city_profile
     import ghsci.indicators.builtins.composites as composites
+    import ghsci.indicators.builtins.green_space as green_space
     import ghsci.indicators.builtins.grid_accessibility as grid_accessibility
 
     for module in (
@@ -171,6 +172,7 @@ def _all_specs() -> list[Any]:
         grid_accessibility,
         rollups,
         city_profile,
+        green_space,
     ):
         importlib.reload(module)
     return indicator_registry.all_specs()
@@ -192,9 +194,10 @@ def test_final_unified_catalog_count_is_111() -> None:
     ``mean_walkability``) = 70. The legacy core gaps add the three published terms of
     ``all_cities_walkability`` (``z_*``) and the below-the-median flag with its regional
     share (G1, 5), and four destination summaries for each of the nine POI categories
-    (G2, 36) = 111."""
+    (G2, 36) = 111. Green space adds the four members of its access family
+    (``large_public_green_space``) and green cover at grid and region = 117."""
     specs = _all_specs()
-    assert len(specs) == 111
+    assert len(specs) == 117
     assert not [s for s in specs if "__legacy" in s.slug]
 
 

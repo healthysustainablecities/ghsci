@@ -67,6 +67,7 @@ def _all_slugs() -> set[str]:
     import ghsci.indicators.builtins.accessibility as accessibility
     import ghsci.indicators.builtins.city_profile as city_profile
     import ghsci.indicators.builtins.composites as composites
+    import ghsci.indicators.builtins.green_space as green_space
     import ghsci.indicators.builtins.grid_accessibility as grid_accessibility
 
     for module in (
@@ -76,6 +77,7 @@ def _all_slugs() -> set[str]:
         grid_accessibility,
         rollups,
         city_profile,
+        green_space,
     ):
         importlib.reload(module)
     return {s.slug for s in indicator_registry.all_specs()}
@@ -137,9 +139,10 @@ def test_total_v1_indicator_count_after_accessibility_producers() -> None:
     regional share join them (G1). The city profile (the grid cell's area and
     population with the density, the region covariates and the destination summaries)
     now registers from one module, ``city_profile``, so the reload covers its nine
-    covariates and 36 destination summaries too: 66 + 9 + 36 = 111."""
+    covariates and 36 destination summaries too: 66 + 9 + 36 = 111; green space
+    adds its access family (4) and green cover at grid and region (2): 117."""
     slugs = _all_slugs()
-    assert len(slugs) == 111
+    assert len(slugs) == 117
 
 
 # ---- kernel-shape sanity (no worker plumbing) -----------------------

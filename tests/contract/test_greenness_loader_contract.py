@@ -147,7 +147,7 @@ def test_observations_land_and_a_rerun_replaces_them(
         current("grid_cell"),
         current("region"),
     )
-    assert len(spaces) == 2 and len(cells) == 4 and len(regions) == 1  # not doubled
+    assert len(spaces) == 3 and len(cells) == 4 and len(regions) == 1  # not doubled
     assert spaces[park, "ndvi_mean"] == pytest.approx(2 / 3, abs=1e-3)
     assert spaces[park, "ndvi_valid_share"] == pytest.approx(1.0)
     assert regions[region, "green_share"] == pytest.approx(0.5, abs=1e-3)

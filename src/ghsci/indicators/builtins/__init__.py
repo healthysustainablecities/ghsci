@@ -23,6 +23,8 @@ The catalog is organised one home per concept:
                                ratios (``Ratio``) at grid and region grain: the
                                legacy grid columns and city covariates, and the
                                destination counts and densities
+- ``green_space``            — green cover of grid cells and the region, from the
+                               greenness loader's NDVI
 - ``_rollups``               — every grid_cell + region rollup (a coarser-grain
                                indicator = the finer grain aggregated up), one table
 - ``_spatial_ops``           — the shared spatial primitives (CRS, region, cell
@@ -49,4 +51,5 @@ from ghsci.indicators.builtins import (  # noqa: F401  (side-effect imports)
     accessibility,
     city_profile,
     composites,
+    green_space,
 )
