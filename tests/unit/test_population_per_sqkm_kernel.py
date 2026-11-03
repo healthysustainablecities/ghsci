@@ -4,6 +4,11 @@ Per ``15_TESTING.md`` Tier 2 ("functional core"): the kernel runs
 without DB or filesystem, against typed Inputs that the worker would
 otherwise build. Verifies golden density values for a known geometry
 + population pair.
+
+``population_per_sqkm`` is a ratio of two stored results (``city_profile.RATIOS``):
+``grid_population`` over ``grid_area_sqkm``. :func:`compute_population_per_sqkm`
+runs the two direct kernels on the observations and the cells, then the ratio on
+their results, as the worker chains them.
 """
 
 from __future__ import annotations
@@ -16,10 +21,14 @@ import pytest
 import shapely.geometry  # type: ignore[import-untyped]
 import shapely.wkb  # type: ignore[import-untyped]
 
-from ghsci.indicators.builtins.population_per_sqkm import (
-    compute_population_per_sqkm,
+from ghsci.indicators import indicator_registry
+from ghsci.indicators._result_writer import batch_rows
+from ghsci.indicators.builtins import city_profile
+from ghsci.indicators.builtins.city_profile import (
+    compute_grid_area_sqkm,
+    compute_grid_population,
 )
-from ghsci.indicators.idl import IndicatorContext
+from ghsci.indicators.idl import IndicatorContext, IndicatorResultRow
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -50,6 +59,33 @@ def _make_cell(
         valid_from=datetime.now(UTC),
         is_current=True,
         created_at=datetime.now(UTC),
+    )
+
+
+def _area_rows(
+    ctx: IndicatorContext, cells: list[FeatureRow]
+) -> list[IndicatorResultRow]:
+    return list(compute_grid_area_sqkm(ctx, {"cells": cells}, None))
+
+
+def compute_population_per_sqkm(
+    ctx: IndicatorContext, inputs: dict[str, object], params: object
+) -> list[IndicatorResultRow]:
+    """The density's rows from the observations (``pop``) and the cells (``cells``):
+    ``grid_population`` and ``grid_area_sqkm``, then their ratio."""
+    population = compute_grid_population(ctx, {"pop": inputs["pop"]}, params)
+    area = {row.feature_id: row.value for row in _area_rows(ctx, inputs["cells"])}  # type: ignore[arg-type]
+    return batch_rows(
+        city_profile.population_per_sqkm(
+            ctx,
+            {
+                "population": dict(
+                    zip(population.feature_ids, population.values, strict=True)
+                ),
+                "area": area,
+            },
+            params,
+        )
     )
 
 
@@ -88,7 +124,9 @@ def test_density_matches_geodesic_area_for_unit_square() -> None:
     # km²; 12,308,778 / 12,308.78 ≈ 1000.0).
     assert abs(row.value - 1000.0) / 1000.0 < 0.001
     assert row.quality_flag == "ok"
-    assert "geodesic_area" in row.lineage_json["method"]
+    # The area the density divides by says how it was measured.
+    (area,) = _area_rows(_make_ctx(), cells)
+    assert "geodesic_area" in area.lineage_json["method"]
 
 
 @pytest.mark.unit
@@ -131,16 +169,25 @@ def test_kernel_skips_null_value_observations() -> None:
     """A null population doesn't produce a row (the kernel doesn't emit a
     quality_flag='null' fallback in v1).
 
-    Under the declared ``projection="values"`` a None can't arrive — the NULL
-    filter is in the SQL WHERE clause. This pins the kernel's own guard, which
-    is what a flip to ``"values_with_nulls"`` would rely on."""
+    The NULL filter is in the SQL WHERE clause at both steps: the population reads
+    its observations under ``projection="values"``, and the ratio reads the stored
+    population and area under ``projection="values"`` (NULL excluded), so a None
+    never reaches either kernel. Pin both declarations, and that a cell whose
+    population never arrives has no density."""
+    assert (
+        indicator_registry.get_spec("grid_population").inputs["pop"].projection
+        == "values"
+    )
+    ratio = indicator_registry.get_spec("population_per_sqkm")
+    assert {alias: inp.projection for alias, inp in ratio.inputs.items()} == {
+        "population": "values",
+        "area": "values",
+    }
     feat_id = FeatureId(uuid4())
     cells = [_make_cell(feat_id, (0.0, 0.0, 1.0, 1.0))]
 
     rows = list(
-        compute_population_per_sqkm(
-            _make_ctx(), {"cells": cells, "pop": {feat_id: None}}, params={}
-        )
+        compute_population_per_sqkm(_make_ctx(), {"cells": cells, "pop": {}}, params={})
     )
     assert rows == []
 

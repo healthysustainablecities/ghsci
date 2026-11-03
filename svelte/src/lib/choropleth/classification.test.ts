@@ -49,6 +49,44 @@ describe('classify — common invariants across methods', () => {
 	}
 });
 
+describe('classify — a quantile scale over a heavy floor', () => {
+	// A sparse count: 94 % of cells hold none, the rest 1 to 9 (Las Palmas restaurants).
+	const sparse = [
+		...Array(940).fill(0),
+		...Array(40).fill(1),
+		...Array(12).fill(2),
+		3,
+		4,
+		5,
+		6,
+		7,
+		8,
+		9,
+		9
+	];
+
+	it('gives the floor a class of its own and splits the rest by count', () => {
+		const breaks = classify(sparse, { method: 'quantile', classes: 7 });
+		// It used to be [] (one class, "0–9"): every equal-count break sat on 0.
+		expect(breaks[0]).toBe(1);
+		expect(breaks.length).toBeGreaterThan(1);
+		for (let i = 1; i < breaks.length; i++) expect(breaks[i]).toBeGreaterThan(breaks[i - 1]);
+		expect(breaks.at(-1)!).toBeLessThan(9);
+	});
+
+	it('leaves a floor below one class share as it was', () => {
+		const light = [...Array(10).fill(0), ...SEQ];
+		const values = [...light].sort((a, b) => a - b);
+		const n = values.length;
+		const expected = [1, 2, 3, 4, 5, 6].map((k) => {
+			const h = (n - 1) * (k / 7);
+			const lo = Math.floor(h);
+			return values[lo] + (h - lo) * (values[lo + 1] - values[lo]);
+		});
+		expect(classify(light, { method: 'quantile', classes: 7 })).toEqual(expected);
+	});
+});
+
 describe('classify — method-specific behaviour', () => {
 	it('equal-interval places breaks at even widths', () => {
 		// 0..100, 5 classes → breaks at 20,40,60,80.

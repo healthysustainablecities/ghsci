@@ -204,9 +204,12 @@ def test_effective_weight_is_the_product_of_the_two_stored_facts() -> None:
 def _pop_per_sqkm_fingerprint(
     grouped_overlap: dict[Any, dict[Any, float | None]],
 ) -> str:
-    """Fingerprint pop_per_sqkm with a given grouped coverage set, everything else
-    held fixed — so any digest difference can only have come from the fractions."""
-    spec = indicator_registry.get_spec("pop_per_sqkm")
+    """Fingerprint pop_per_sqkm's population with a given grouped coverage set,
+    everything else held fixed — so any digest difference can only have come from
+    the fractions. ``pop_per_sqkm`` is the ratio of the stored ``region_population``
+    and ``region_area_sqkm`` (``city_profile.RATIOS``): the coverage set is
+    ``region_population``'s input, and its result's fingerprint carries it on."""
+    spec = indicator_registry.get_spec("region_population")
     resolved = {
         "cell_overlap": _ResolvedInput(
             data=grouped_overlap, relationships=[], strategy="feature_attribute_grouped"

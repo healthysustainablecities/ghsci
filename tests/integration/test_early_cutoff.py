@@ -45,6 +45,7 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import (
+    POPULATION_DENSITY_SLUGS,
     build_real_orchestrator,
     seed_real_chain_backend,
     write_population_raster,
@@ -574,7 +575,10 @@ def fresh_code_identity() -> Iterator[None]:
 
 
 def _loaders(counters: dict[str, dict[str, int]]) -> dict[str, dict[str, int]]:
-    return {ref: c for ref, c in counters.items() if ref != _INDICATOR}
+    # The chain's indicators: the density and the two results it divides.
+    return {
+        ref: c for ref, c in counters.items() if ref not in POPULATION_DENSITY_SLUGS
+    }
 
 
 _SRC = Path(_ingestion.__file__).resolve().parents[2]

@@ -11,7 +11,7 @@
 // rule on the distance producer, percent-vs-fraction on the grid rollup).
 import type { Component } from 'svelte';
 import type { IndicatorListItem } from '#lib/api/indicators.js';
-import { familyKey, familyLabel, familyIcon, familyRank } from './families';
+import { topicCard, type Topic, type TopicCard } from './families';
 import { compareText } from '#lib/utils.js';
 
 export type FamilyGroup = {
@@ -34,21 +34,21 @@ export function indicatorState(item: IndicatorListItem, running: boolean): Indic
 	return running ? 'pending' : 'idle';
 }
 
-/** Bucket catalog items into ordered family groups. */
-export function groupByFamily(items: IndicatorListItem[]): FamilyGroup[] {
-	const groups = new Map<string, IndicatorListItem[]>();
+/** Bucket catalog items into topic groups, in `topics` order (`/catalog/enums`). */
+export function groupByFamily(items: IndicatorListItem[], topics: readonly Topic[]): FamilyGroup[] {
+	const groups = new Map<string, { card: TopicCard; rows: IndicatorListItem[] }>();
 	for (const it of items) {
-		const fk = familyKey(it.category);
-		const arr = groups.get(fk);
-		if (arr) arr.push(it);
-		else groups.set(fk, [it]);
+		const card = topicCard(it.category, topics);
+		const group = groups.get(card.family);
+		if (group) group.rows.push(it);
+		else groups.set(card.family, { card, rows: [it] });
 	}
-	return [...groups.entries()]
-		.map(([key, rows]) => {
+	return [...groups.values()]
+		.sort((a, b) => a.card.rank - b.card.rank)
+		.map(({ card, rows }) => {
 			// Run order: producers before the composites/rollups that consume them
 			// (backend `execution_order`), tie-broken by name.
 			rows.sort((a, b) => a.execution_order - b.execution_order || compareText(a.name, b.name));
-			return { key, label: familyLabel(key), icon: familyIcon(key), rows };
-		})
-		.sort((a, b) => familyRank(a.key) - familyRank(b.key) || compareText(a.label, b.label));
+			return { key: card.family, label: card.label, icon: card.icon, rows };
+		});
 }

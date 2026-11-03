@@ -40,8 +40,8 @@ Workflow (linear, no cascade):
    time_window, interpolated, ...).
 
 EVERY stop is emitted, with its measured ``headway_min``. This loader applies no
-frequency cutoff: ``sp_distance_pt_stop_m`` needs all stops, and the producers that
-DO gate on frequency (``sp_distance_pt_stop_headway_le_{20,30}_m``) carry their own
+frequency cutoff: ``sp_distance_pt_gtfs_any_m`` needs all stops, and the producers that
+DO gate on frequency (``sp_distance_pt_gtfs_freq_{20,30}_m``) carry their own
 slug-encoded threshold. Measuring the headway is this loader's job; classifying it
 is the consumer's.
 """

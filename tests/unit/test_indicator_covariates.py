@@ -1,6 +1,6 @@
 """Tier 2 — region-grain reporting covariates (indicator-unification Phase 3).
 
-Covers the ``covariates.py`` indicators (``pop_per_sqkm``, ``region_population``,
+Covers the ``city_profile.py`` region indicators (``pop_per_sqkm``, ``region_population``,
 ``region_area_sqkm``, ``intersection_count``, ``intersections_per_sqkm``,
 ``urban_sample_point_count``, and the grid-grain ``grid_sample_point_count``) and pins
 the **final unified catalog count = 55**. The region covariates clip to the unbuffered
@@ -24,16 +24,13 @@ import shapely.wkb
 
 from ghsci.indicators import indicator_registry
 from ghsci.indicators._input_resolver import point_features_of
+from ghsci.indicators._result_writer import batch_rows
+from ghsci.indicators.builtins import city_profile
 from ghsci.indicators.builtins._accessibility_config import SAMPLE_POINT_KEYS
-from ghsci.indicators.builtins.covariates import (
+from ghsci.indicators.builtins.city_profile import (
     IntersectionCountParams,
-    compute_grid_sample_point_count,
-    compute_intersection_count,
-    compute_intersections_per_sqkm,
-    compute_pop_per_sqkm,
     compute_region_area_sqkm,
     compute_region_population,
-    compute_urban_sample_point_count,
 )
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
@@ -47,6 +44,46 @@ from ghsci.storage.ids import (
 from ghsci.storage.interfaces.feature import FeatureRow
 
 pytestmark = pytest.mark.unit
+
+# The point counts are generated kernels, module attributes named by slug.
+compute_grid_sample_point_count = city_profile.grid_sample_point_count
+compute_intersection_count = city_profile.intersection_count
+compute_urban_sample_point_count = city_profile.urban_sample_point_count
+
+
+def compute_pop_per_sqkm(ctx: Any, inputs: dict[str, Any], params: Any) -> Any:
+    """``pop_per_sqkm`` is a ratio of two stored results (``city_profile.RATIOS``):
+    ``region_population`` over ``region_area_sqkm``, each computed from these inputs
+    and handed to the ratio as the worker would."""
+    population = {
+        row.feature_id: row.value
+        for row in compute_region_population(ctx, inputs, params)
+    }
+    area = {
+        row.feature_id: row.value
+        for row in compute_region_area_sqkm(ctx, {"region": inputs["region"]}, params)
+    }
+    return batch_rows(
+        city_profile.pop_per_sqkm(ctx, {"population": population, "area": area}, params)
+    )
+
+
+def compute_intersections_per_sqkm(
+    ctx: Any, inputs: dict[str, Any], params: IntersectionCountParams
+) -> Any:
+    """``intersections_per_sqkm`` is ``intersection_count`` over ``region_area_sqkm``
+    (``city_profile.RATIOS``), each computed from these inputs."""
+    count = {
+        row.feature_id: row.value
+        for row in compute_intersection_count(ctx, inputs, params)
+    }
+    area = {
+        row.feature_id: row.value
+        for row in compute_region_area_sqkm(ctx, {"region": inputs["region"]}, None)
+    }
+    return batch_rows(
+        city_profile.intersections_per_sqkm(ctx, {"count": count, "area": area}, None)
+    )
 
 
 def _ctx(version: str = "legacy_v0") -> Any:
@@ -123,10 +160,9 @@ def _all_specs() -> list[Any]:
     import ghsci.indicators.builtins._rollups as rollups
     import ghsci.indicators.builtins.access_scores as access_scores
     import ghsci.indicators.builtins.accessibility as accessibility
+    import ghsci.indicators.builtins.city_profile as city_profile
     import ghsci.indicators.builtins.composites as composites
-    import ghsci.indicators.builtins.covariates as covariates
     import ghsci.indicators.builtins.grid_accessibility as grid_accessibility
-    import ghsci.indicators.builtins.population_per_sqkm as population
 
     for module in (
         accessibility,
@@ -134,14 +170,13 @@ def _all_specs() -> list[Any]:
         composites,
         grid_accessibility,
         rollups,
-        covariates,
-        population,
+        city_profile,
     ):
         importlib.reload(module)
     return indicator_registry.all_specs()
 
 
-def test_final_unified_catalog_count_is_70() -> None:
+def test_final_unified_catalog_count_is_111() -> None:
     """The unified catalog: 34 (post-Phase-1) + 14 grid/city promotions
     (Phase 2) + 4 region covariates (Phase 3) + 3 legacy-parity adds
     (``region_population``, ``region_area_sqkm``, ``grid_sample_point_count``)
@@ -154,9 +189,12 @@ def test_final_unified_catalog_count_is_70() -> None:
     ``grid_intersection_count``, ``grid_intersections_per_sqkm``) = 66. S4.2 adds the
     four unweighted regional means of the ``local_*`` grid indicators
     (``mean_nh_pop_density``, ``mean_nh_intersection_density``, ``mean_daily_living``,
-    ``mean_walkability``) = 70."""
+    ``mean_walkability``) = 70. The legacy core gaps add the three published terms of
+    ``all_cities_walkability`` (``z_*``) and the below-the-median flag with its regional
+    share (G1, 5), and four destination summaries for each of the nine POI categories
+    (G2, 36) = 111."""
     specs = _all_specs()
-    assert len(specs) == 70
+    assert len(specs) == 111
     assert not [s for s in specs if "__legacy" in s.slug]
 
 
@@ -170,16 +208,32 @@ def test_covariates_register_region_grain() -> None:
         "intersections_per_sqkm": "intersections_per_km2",
         "urban_sample_point_count": "count",
     }
+    # The densities are ratios of stored results (``city_profile.RATIOS``).
+    ratios = {
+        "pop_per_sqkm": {"population": "region_population", "area": "region_area_sqkm"},
+        "intersections_per_sqkm": {
+            "count": "intersection_count",
+            "area": "region_area_sqkm",
+        },
+    }
     for slug, unit in expected.items():
         spec = indicator_registry.get_spec(slug)
         assert spec.result_grain == "region"
         # The sample-point count also reads the grid's per-cell counts (S4.5), so it is
         # chained to that indicator; the others are measured from features.
         assert spec.computation_kind == (
-            "composite" if slug == "urban_sample_point_count" else "direct"
+            "composite"
+            if slug == "urban_sample_point_count" or slug in ratios
+            else "direct"
         )
         assert spec.unit == unit
-        # Every covariate reads the region feature so it can clip to the
+        if slug in ratios:
+            assert {
+                alias: inp.dependency_indicator_slug
+                for alias, inp in spec.inputs.items()
+            } == ratios[slug]
+            continue
+        # Every measured covariate reads the region feature so it can clip to the
         # unbuffered analysis region.
         assert "region" in spec.inputs
 
@@ -266,7 +320,10 @@ def test_pop_per_sqkm_weights_boundary_cells_by_coverage() -> None:
     # 1000·1.0 + 1000·0.3 + 1000·0.05 = 1350 people, NOT 3000 (all-in) and NOT 1300
     # (the 5 % sliver silently dropped).
     assert rows[0].value == pytest.approx(1350.0 / area_km2)
-    assert rows[0].lineage_json["population_boundary_method"] == (
+    # The boundary rule is the population's: the density is a ratio of stored results
+    # and carries no lineage of its own.
+    (population,) = compute_region_population(_ctx(), inputs, None)
+    assert population.lineage_json["population_boundary_method"] == (
         "source_pixel_population_share"
     )
 
@@ -528,7 +585,6 @@ def test_consolidated_region_count_never_builds_edge_routing_structures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The default region covariate is a node-table operation, not routing."""
-    import ghsci.indicators.builtins.covariates as covariates
     from tests._support.network_graphs import two_centre_cluster_graph
 
     graph = two_centre_cluster_graph(origin=(10.0, 10.0))
@@ -542,7 +598,7 @@ def test_consolidated_region_count_never_builds_edge_routing_structures(
     def refuse_routing(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("regional intersection count built the edge graph")
 
-    monkeypatch.setattr(covariates, "_routing_structures", refuse_routing)
+    monkeypatch.setattr(city_profile, "_routing_structures", refuse_routing)
     rows = list(
         compute_intersection_count(
             None,
@@ -650,9 +706,8 @@ def test_legacy_methodology_counts_border_cells_whole() -> None:
     assert legacy.lineage_json["population_boundary_method"] == (
         "whole_cells_touching_region"
     )
-    assert legacy_density.lineage_json["population_boundary_method"] == (
-        "whole_cells_touching_region"
-    )
+    # The density is a ratio of stored results: its only lineage is the rounding.
+    assert legacy_density.lineage_json == {"rounding": "whole_number_half_to_even"}
     for version in ("legacy_v0", "v1"):
         (share,) = compute_region_population(_ctx(version), inputs, None)
         (density,) = compute_pop_per_sqkm(_ctx(version), inputs, None)

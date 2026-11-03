@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+import ghsci.indicators.builtins.composites as composites
 from ghsci.indicators.builtins.composites import all_cities_walkability
 from ghsci.indicators.builtins.walkability_benchmark import load_bundled_benchmark
 
@@ -72,3 +73,29 @@ def test_cell_missing_a_component_has_no_value() -> None:
     }
     batch = all_cities_walkability(None, {**values, "benchmark": _benchmark()}, None)
     assert list(batch.feature_ids) == ["a"]
+
+
+def test_each_published_term_is_legacys_z_column_and_they_sum_to_the_index() -> None:
+    """Legacy keeps ``z_<column>`` beside ``all_cities_walkability`` (their sum)."""
+    rng = random.Random(1102)
+    cells = [f"cell_{i}" for i in range(200)]
+    values = {
+        alias: {c: rng.uniform(0, 300) for c in cells}
+        for alias in _LEGACY_ORDER.values()
+    }
+    components, _ = load_bundled_benchmark()
+    terms = {}
+    for column, alias in _LEGACY_ORDER.items():
+        batch = getattr(composites, f"z_{column}")(
+            None, {alias: values[alias], "benchmark": _benchmark()}, None
+        )
+        got = dict(zip(batch.feature_ids, batch.values, strict=True))
+        stats = components[alias]
+        assert all(
+            got[c].hex() == ((values[alias][c] - stats["mean"]) / stats["sd"]).hex()
+            for c in cells
+        )
+        terms[column] = got
+    index = all_cities_walkability(None, {**values, "benchmark": _benchmark()}, None)
+    for cell, value in zip(index.feature_ids, index.values, strict=True):
+        assert value.hex() == sum(terms[x][cell] for x in _LEGACY_ORDER).hex()

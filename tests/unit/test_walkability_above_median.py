@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import pytest
 
-from ghsci.indicators.builtins.composites import all_cities_walkability_above_median
+from ghsci.indicators.builtins.composites import (
+    all_cities_walkability_above_median,
+    all_cities_walkability_below_median,
+)
 from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
 
 pytestmark = pytest.mark.unit
@@ -25,4 +28,18 @@ def test_flags_strictly_above_the_25city_median() -> None:
         "below": 0.0,
         "at": 0.0,
         "above": 100.0,
+    }
+
+
+def test_flags_strictly_below_the_25city_median() -> None:
+    """Legacy's ``walkability_below_median_pct`` queries ``< -0.447735``: a cell at
+    the median is in neither share."""
+    median = load_25city_reference().walkability_median
+    batch = all_cities_walkability_below_median(
+        None, {"value": {"below": -1.0, "at": median, "above": -0.4477}}, None
+    )
+    assert dict(zip(batch.feature_ids, batch.values, strict=True)) == {
+        "below": 100.0,
+        "at": 0.0,
+        "above": 0.0,
     }

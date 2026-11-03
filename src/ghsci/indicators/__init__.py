@@ -8,6 +8,7 @@ imports; catalog manifests and portal families are projections of definitions.
 # Side-effect import: registers every builtin kernel.
 from ghsci.indicators import builtins as _builtins  # noqa: E402, F401
 from ghsci.indicators._metric_labels import MetricLabel as MetricPublication
+from ghsci.indicators._metric_labels import Topic
 from ghsci.indicators.decorator import (
     IndicatorDefinitionError,
     IndicatorSpec,
@@ -51,6 +52,7 @@ __all__ = [
     "MetricPublication",
     "ObservationInput",
     "ParameterInput",
+    "Topic",
     "indicator",
     "indicator_registry",
 ]

@@ -208,7 +208,7 @@ def test_grid_access_origin_loop_honours_a_bound_abort() -> None:
         network_crs="EPSG:3857",
     )
     params = ga.GridAccessibilityParams()
-    spec = ga.GRID_ACCESSIBILITY[0]
+    spec = ga.ROUTED[0]
 
     with bind_abort_check(lambda: True):
         with pytest.raises(IndicatorAbortedError):

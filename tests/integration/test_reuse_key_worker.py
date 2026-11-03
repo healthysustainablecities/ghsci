@@ -27,6 +27,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import (
+    POPULATION_DENSITY_SLUGS,
     build_real_orchestrator,
     seed_real_chain_backend,
     write_population_raster,
@@ -83,6 +84,9 @@ def _worker(project_backend: Any, project_id: Any, snap: Any, tmp: Path) -> Any:
 
 
 def _run(worker: Any) -> tuple[Any, dict[str, float]]:
+    # ``population_per_sqkm`` divides two stored results: compute them first.
+    for upstream in POPULATION_DENSITY_SLUGS[:-1]:
+        assert worker.run_indicator(upstream).status == "succeeded"
     recorder = TaskPerformanceRecorder()
     with bind_task_performance(recorder):
         rs = worker.run_indicator("population_per_sqkm")

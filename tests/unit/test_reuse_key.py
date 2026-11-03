@@ -109,7 +109,7 @@ def _spec(inputs: dict[str, Any]) -> Any:
         slug = "reuse-test"
         version = "1"
         scientific_resources = ()
-        implementation_ref = "ghsci.indicators.builtins.covariates:intersection_count"
+        implementation_ref = "ghsci.indicators.builtins.city_profile:intersection_count"
 
     spec = _Spec()
     spec.inputs = inputs

@@ -4176,7 +4176,7 @@
           "catalog"
         ],
         "summary": "Get Enums",
-        "description": "Country names in the request's language, from CLDR.",
+        "description": "Country names in the request's language, from CLDR, and the indicator\ntopics' headings in it.",
         "operationId": "get_enums",
         "security": [
           {

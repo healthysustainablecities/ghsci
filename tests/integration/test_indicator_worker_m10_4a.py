@@ -1341,7 +1341,7 @@ def test_indicator_code_version_is_stable_and_hex() -> None:
 def test_code_version_is_per_defining_module() -> None:
     """Two-level granularity: slugs defined in the SAME family module share a
     code version; slugs defined in DIFFERENT family modules differ — so editing
-    ``covariates.py`` cannot bust the accessibility producers' cache (T2)."""
+    ``city_profile.py`` cannot bust the accessibility producers' cache (T2)."""
     import ghsci.indicators.builtins  # noqa: F401
     from ghsci.indicators import indicator_registry as _reg
 
@@ -1376,7 +1376,7 @@ def test_shared_core_covers_engine_helpers_and_spatial() -> None:
     # Family modules are per-slug, NOT shared — the T2 granularity win.
     # (By path: ``ghsci/settings/accessibility.py`` is shared, and is not it.)
     builtins = Path(_input_fingerprint.__file__).resolve().parent / "builtins"
-    assert builtins / "covariates.py" not in shared
+    assert builtins / "city_profile.py" not in shared
     assert builtins / "accessibility.py" not in shared
 
 

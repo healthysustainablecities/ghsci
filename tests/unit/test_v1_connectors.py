@@ -166,14 +166,14 @@ def test_endpoint_unit_scale_degenerate_cases_pin_to_one() -> None:
 def test_grid_rows_surface_unconnected_origins_as_low_coverage() -> None:
     from uuid import uuid4
 
+    from ghsci.indicators.builtins.destinations import ROUTED
     from ghsci.indicators.builtins.grid_accessibility import (
-        GRID_ACCESSIBILITY,
         GridAccessibilityParams,
         _GridRoutingContext,
         _score_rows,
     )
 
-    spec = GRID_ACCESSIBILITY[0]
+    spec = ROUTED[0]
     ok_id, cut_id = uuid4(), uuid4()
     routing = _GridRoutingContext(
         rx_graph=None,

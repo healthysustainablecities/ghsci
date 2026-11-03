@@ -23,14 +23,15 @@ the portal indexes it.
 from __future__ import annotations
 
 from collections import defaultdict
+from typing import cast
 
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.indicators._metric_labels import (
     BASIS_NOTES,
     GRAIN_LABELS,
-    TOPICS,
     MetricLabel,
+    Topic,
 )
 from ghsci.indicators.decorator import IndicatorDefinitionError, IndicatorSpec
 from ghsci.indicators.idl import IndicatorResultInput
@@ -207,17 +208,14 @@ class PublishedMetricsResponse(BaseModel):
     items: list[PublishedMetric]
 
 
-def metric_publications(
+def _publication_owners(
     registry: IndicatorRegistry | None = None,
-) -> dict[str, MetricLabel]:
-    """Family metadata derived from definitions; no parallel registration table.
-
-    A family may have multiple direct roots. Metadata belongs to exactly one
-    member, not necessarily its root or a member at a portal grain.
-    """
+) -> dict[str, IndicatorSpec]:
+    """Each published family's one publication owner: the member that declares its
+    copy, not necessarily its root or a member at a portal grain."""
     registry = indicator_registry if registry is None else registry
     specs = {s.slug: s for s in registry.all_specs()}
-    publications: dict[str, MetricLabel] = {}
+    owners_by_family: dict[str, IndicatorSpec] = {}
     for family in metric_families(registry):
         owners = [
             specs[g.slug]
@@ -229,10 +227,22 @@ def metric_publications(
                 f"metric family {family.key!r}: publication must have one owner, got {[s.slug for s in owners]}"
             )
         if owners:
-            publication = owners[0].publication
-            assert publication is not None
-            publications[family.key] = publication
-    return publications
+            owners_by_family[family.key] = owners[0]
+    return owners_by_family
+
+
+def metric_publications(
+    registry: IndicatorRegistry | None = None,
+) -> dict[str, MetricLabel]:
+    """Family metadata derived from definitions; no parallel registration table.
+
+    A family may have multiple direct roots. Metadata belongs to exactly one
+    member, not necessarily its root or a member at a portal grain.
+    """
+    return {
+        key: cast(MetricLabel, owner.publication)
+        for key, owner in _publication_owners(registry).items()
+    }
 
 
 def published_metrics() -> list[PublishedMetric]:
@@ -245,24 +255,26 @@ def published_metrics() -> list[PublishedMetric]:
     Families opt into publication with one metadata owner. Unpublished research
     definitions remain computable without breaking the catalog endpoint."""
     specs = {s.slug: s for s in indicator_registry.all_specs()}
-    publications = metric_publications()
-    topic_label = dict(TOPICS)
-    topic_rank = {key: i for i, (key, _) in enumerate(TOPICS)}
+    owners = _publication_owners()
+    topic_rank = {topic.value: rank for rank, topic in enumerate(Topic)}
 
     published: list[PublishedMetric] = []
     for family in metric_families():
         grains = [g for g in family.grains if g.grain in PORTAL_GRAINS]
-        if not grains or family.key not in publications:
+        if not grains or family.key not in owners:
             continue
-        copy = publications[family.key]
+        owner = owners[family.key]
+        copy = cast(MetricLabel, owner.publication)
+        # A publication needs a category (``IndicatorSpec``): the metric's topic.
+        topic = cast(Topic, owner.category)
         published.append(
             PublishedMetric(
                 key=family.key,
                 label=copy.label,
                 summary=copy.summary,
                 unit_label=copy.unit_label,
-                topic=copy.topic,
-                topic_label=topic_label[copy.topic],
+                topic=topic.value,
+                topic_label=topic.label,
                 grains=[
                     PublishedGrain(
                         grain=g.grain,
@@ -279,8 +291,8 @@ def published_metrics() -> list[PublishedMetric]:
                 ],
             )
         )
-    # Display order is the backend's to own, so no client ranking table has to
-    # agree with TOPICS.
+    # Display order is the backend's to own (``Topic``'s member order), so no client
+    # ranking table has to agree with it.
     return sorted(published, key=lambda m: (topic_rank[m.topic], m.label))
 
 

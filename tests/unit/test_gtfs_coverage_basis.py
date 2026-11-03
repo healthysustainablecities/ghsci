@@ -28,8 +28,8 @@ import pandas as pd
 import pytest
 import shapely.geometry as sg
 
-from ghsci.indicators.builtins._accessibility_config import DESTINATION_CATEGORIES
 from ghsci.indicators.builtins.accessibility import _matches_predicate
+from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.gtfs import (
     GtfsLoader,
@@ -50,11 +50,7 @@ WEEK = {"representative_date": "20260105", "date_range": ["20260105", "20260110"
 """Monday 5 to Friday 9 January 2026 (the range is end-exclusive)."""
 EVERY_10 = [7 * 60 + 10 * k for k in range(10)]  # 07:00 ... 08:30
 HOURLY = [7 * 60, 8 * 60, 9 * 60]
-DEST = {
-    str(d.criterion): d
-    for d in DESTINATION_CATEGORIES
-    if d.predicate_kind == "headway_le"
-}
+DEST = {str(d.criterion): d for d in ROUTED if d.predicate_kind == "headway_le"}
 NEW_ATTRIBUTES = {"coverage_basis_days", "coverage_unmeasured"}
 
 

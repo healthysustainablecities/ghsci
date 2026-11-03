@@ -43,7 +43,7 @@ describe('fmt', () => {
 	// cutoff is a view of the headway, not a fact about the stop — the loader used to bake
 	// a `passes_threshold` boolean into the DB against a configured `threshold_class`, a
 	// knob that drove no indicator. The bands are the two the app actually publishes
-	// (≤20 min and ≤30 min), matching the `sp_distance_pt_stop_headway_le_{20,30}_m` gates.
+	// (≤20 min and ≤30 min), matching the `sp_distance_pt_gtfs_freq_{20,30}_m` gates.
 	it('classifies a headway against the two published frequency thresholds', () => {
 		expect(fmt.headwayClass(8)).toBe('Frequent (≤20 min)');
 		expect(fmt.headwayClass(20)).toBe('Frequent (≤20 min)'); // inclusive, like the gate

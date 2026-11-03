@@ -173,7 +173,7 @@ def _reword_docstrings(source: bytes) -> bytes:
 _EDITED = (
     "ghsci/storage/duckdb/feature.py",
     "ghsci/indicators/worker.py",
-    "ghsci/indicators/builtins/population_per_sqkm.py",
+    "ghsci/indicators/builtins/city_profile.py",
 )
 
 
@@ -239,7 +239,7 @@ def test_a_code_edit_moves_the_identities_that_hash_it(
     _serve_edited(
         monkeypatch,
         lambda data: data + b"\n_PROBE = 1\n",
-        ("ghsci/indicators/builtins/population_per_sqkm.py",),
+        ("ghsci/indicators/builtins/city_profile.py",),
     )
     after = _identities()
     # The family module is the per-module level of its own slugs only.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IndicatorListItem } from '#lib/api/indicators.js';
-import { indicatorState } from './logical';
+import { groupByFamily, indicatorState } from './logical';
 
 function item(partial: Partial<IndicatorListItem> & { slug: string }): IndicatorListItem {
 	return {
@@ -26,5 +26,29 @@ describe('indicatorState', () => {
 		expect(indicatorState(item({ slug: 'a', computed: true }), false)).toBe('computed');
 		expect(indicatorState(item({ slug: 'b', computed: false }), false)).toBe('idle');
 		expect(indicatorState(item({ slug: 'b', computed: false }), true)).toBe('pending');
+	});
+});
+
+describe('groupByFamily', () => {
+	const topics = [
+		{ key: 'access', label: 'Access to destinations' },
+		{ key: 'city_profile', label: 'City profile' }
+	];
+
+	it('groups by topic in the server order, with its heading; unknown or null is Other, last', () => {
+		const groups = groupByFamily(
+			[
+				item({ slug: 'x', category: 'retired_category' }),
+				item({ slug: 'area', category: 'city_profile' }),
+				item({ slug: 'none' }),
+				item({ slug: 'score', category: 'access' })
+			],
+			topics
+		);
+		expect(groups.map((g) => [g.key, g.label, g.rows.map((r) => r.slug)])).toEqual([
+			['access', 'Access to destinations', ['score']],
+			['city_profile', 'City profile', ['area']],
+			['other', 'Other', ['none', 'x']]
+		]);
 	});
 });

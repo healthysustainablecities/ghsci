@@ -52,6 +52,7 @@ const CATALOG = [
 	metric('Dense enough for walking', 'Walkability', 'pop_dense', '% of people'),
 	metric('Walkability, simple average', 'Walkability', 'mean_walkability', 'relative score'),
 	metric('Population density', 'Density and street connectivity', 'pop_per_sqkm', 'people per km²'),
+	metric('Restaurants', 'Destinations', 'dest_count_restaurant', 'restaurants'),
 	metric('City area', 'City profile', 'region_area_sqkm', 'km²'),
 	metric('City population', 'City profile', 'region_population', 'people')
 ];
@@ -68,6 +69,7 @@ const FIGURES = [
 	{ slug: 'pop_dense', value: 65.16 },
 	{ slug: 'mean_walkability', value: -1.09 },
 	{ slug: 'pop_per_sqkm', value: 737 },
+	{ slug: 'dest_count_restaurant', value: 412 },
 	{ slug: 'region_area_sqkm', value: 260.65 },
 	{ slug: 'region_population', value: 192_013 }
 ];
@@ -84,7 +86,8 @@ test('the boxes follow the catalog, with public transport split out right after 
 		'Daily living amenities nearby'
 	]);
 	// "Any" already counts the mapped stops; the card states the city's own facts;
-	// the unweighted twin of a per-person figure stays in Analysis.
+	// the unweighted twin of a per-person figure and the destination counts stay in
+	// Analysis.
 	expect(sections[1].tiles.map((tile) => tile.label)).toEqual(['Access to any public transport']);
 	expect(sections[2].tiles.map((tile) => tile.label)).toEqual(['Dense enough for walking']);
 	expect(citySections(CATALOG, [])).toEqual([]);

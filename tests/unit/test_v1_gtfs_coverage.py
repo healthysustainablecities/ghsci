@@ -10,8 +10,8 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from ghsci.indicators.builtins._accessibility_config import DESTINATION_CATEGORIES
 from ghsci.indicators.builtins.accessibility import _matches_predicate
+from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.gtfs import dates_outside_feed_span, reduce_stop_stats
 
@@ -92,7 +92,7 @@ def _pt_stop(**attrs: object) -> SimpleNamespace:
 
 
 def _headway_spec(criterion: str = "20"):
-    for dest in DESTINATION_CATEGORIES:
+    for dest in ROUTED:
         if dest.predicate_kind == "headway_le" and str(dest.criterion) == criterion:
             return dest
     raise AssertionError("no headway_le destination spec")

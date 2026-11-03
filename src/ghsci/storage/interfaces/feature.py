@@ -394,7 +394,9 @@ class FeatureRepository(Protocol):
 
     def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
         """Indicator slugs whose current baseline values a layer can bake into
-        its tiles as attributes. Empty when the layer has no numeric results."""
+        its tiles as attributes, all of them, by slug. Empty when the layer has
+        no numeric results. How many to bake, and which first, is the caller's
+        (``ghsci.spatial.pmtiles.bakeable_slugs``)."""
         ...
 
     def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:

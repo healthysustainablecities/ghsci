@@ -37,9 +37,12 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
         if intermediate:
             _seed_intermediate(project)
             producer, consumer = "eph_sp_metric", "eph_grid_mean"
+            siblings: list[str] = []
         else:
             _seed(project)
             producer, consumer = "grid_area_sqkm", "population_per_sqkm"
+            # The density divides the cell's population too, computed fresh on resume.
+            siblings = ["grid_population"]
         cells = project.feature.list_current_features(feature_type_slug="grid_cell")
         project.observation.bulk_upsert_current_observations(
             [
@@ -81,7 +84,7 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
                     scratch_dir=tmp_path / "scratch",
                     code_version="test",
                     loader_classes=[],
-                    indicator_slugs=[producer, consumer],
+                    indicator_slugs=[producer, *siblings, consumer],
                     sources={},
                     completed_task_keys={producer} if resumed else set(),
                 )

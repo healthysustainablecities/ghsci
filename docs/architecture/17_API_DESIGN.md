@@ -914,7 +914,7 @@ A tile addressed by the current `v` is `Cache-Control: private, max-age=31536000
 
 ### Indicator catalog browse — **planned (not yet routed)**
 
-The indicator registry is fully built (70 slugs), but no indicator-catalog *browse*
+The indicator registry is fully built (111 slugs), but no indicator-catalog *browse*
 HTTP route is wired yet; these are the target surface (see the Catalog status note below).
 
 | Method | Path | Owner doc | Status |

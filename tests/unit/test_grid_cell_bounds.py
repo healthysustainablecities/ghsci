@@ -24,7 +24,7 @@ import shapely.ops
 from shapely.geometry import box
 
 import ghsci.indicators.builtins.accessibility as accessibility
-from ghsci.indicators.builtins.accessibility import _cell_polygons
+from ghsci.indicators.builtins._spatial_ops import cell_polygons
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader, RasterGridLoaderParams
 from tests.unit.test_raster_grid_loader import (
@@ -242,10 +242,10 @@ def test_a_node_a_millimetre_below_an_edge_is_in_the_cell_below_by_the_exact_box
     edge between A (below) and B (above)."""
     cells = [_cell(A, "EPSG:32628", -1.5e-3), _cell(B, "EPSG:32628", -1.5e-3)]
     node = shapely.Point(456050.0, 3100099.9993)
-    exact = _cell_polygons(
+    exact = cell_polygons(
         cells, grid_cells_crs="EPSG:4326", network_crs="EPSG:32628", exact_bounds=True
     )
-    footprint = _cell_polygons(
+    footprint = cell_polygons(
         cells, grid_cells_crs="EPSG:4326", network_crs="EPSG:32628", exact_bounds=False
     )
     assert [bool(shapely.intersects(p, node)) for p in exact] == [True, False]
@@ -259,7 +259,7 @@ def test_a_node_a_millimetre_below_an_edge_is_in_the_cell_below_by_the_exact_box
 def test_a_cell_with_a_crs_but_no_box_is_not_a_box_either() -> None:
     cells = [_cell(A, "EPSG:32628"), _cell(B, None)]
     cells[1].attributes_json = {"cell_bounds_crs": "EPSG:32628"}
-    polygons = _cell_polygons(
+    polygons = cell_polygons(
         cells, grid_cells_crs="EPSG:4326", network_crs="EPSG:32628", exact_bounds=True
     )
     assert not bool(shapely.equals_exact(polygons[0], box(*A), 0.0))  # the footprints
@@ -288,17 +288,17 @@ def test_without_exact_bounds_or_in_another_crs_or_for_one_missing_cell_the_foot
     None
 ):
     plain = [_cell(A, "EPSG:32628"), _cell(B, "EPSG:32628")]
-    off = _cell_polygons(
+    off = cell_polygons(
         plain, grid_cells_crs="EPSG:4326", network_crs="EPSG:32628", exact_bounds=False
     )
     for polygons in (
-        _cell_polygons(
+        cell_polygons(
             [_cell(A, "EPSG:32629"), _cell(B, "EPSG:32629")],
             grid_cells_crs="EPSG:4326",
             network_crs="EPSG:32628",
             exact_bounds=True,
         ),
-        _cell_polygons(
+        cell_polygons(
             [_cell(A, "EPSG:32628"), _cell(B, None)],
             grid_cells_crs="EPSG:4326",
             network_crs="EPSG:32628",
@@ -313,7 +313,7 @@ def test_without_exact_bounds_or_in_another_crs_or_for_one_missing_cell_the_foot
 
 def test_the_same_crs_by_another_name_counts_as_the_same() -> None:
     cells = [_cell(A, "EPSG:32628"), _cell(B, "EPSG:32628")]
-    polygons = _cell_polygons(
+    polygons = cell_polygons(
         cells, grid_cells_crs="EPSG:4326", network_crs="epsg:32628", exact_bounds=True
     )
     assert shapely.equals_exact(polygons[0], box(*A), 0.0)

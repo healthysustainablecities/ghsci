@@ -901,9 +901,11 @@ validation error rather than a silently ignored one.
 | `threshold_m` | `int` | `500` | The access threshold. |
 | `slope` | `float` | `5.0` | Steepness of the logistic decay; `soft_threshold` only. |
 
-### `IntersectionCountParams` — 4 slugs (`intersection_count`, `intersections_per_sqkm`, `grid_intersection_count`, `grid_intersections_per_sqkm`)
+### `IntersectionCountParams` — 2 slugs (`intersection_count`, `grid_intersection_count`)
 
-`src/ghsci/indicators/builtins/covariates.py`
+`src/ghsci/indicators/builtins/city_profile.py`. The two intersection densities
+(`intersections_per_sqkm`, `grid_intersections_per_sqkm`) divide these counts and
+take no parameters of their own.
 
 | Field | Type | Default | Description |
 |---|---|---|---|

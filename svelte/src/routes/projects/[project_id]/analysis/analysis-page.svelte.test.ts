@@ -367,7 +367,7 @@ const samplePointItem: ListItem = {
 	slug: 'sp_distance_fresh_food_m',
 	name: 'Distance to fresh food',
 	description: null,
-	category: 'accessibility',
+	category: 'access',
 	result_grain: 'sample_point',
 	computation_kind: 'direct',
 	value_type: 'numeric',
@@ -384,7 +384,7 @@ const cityItem: ListItem = {
 	slug: 'pop_daily_living_access',
 	name: 'Daily living access',
 	description: null,
-	category: 'aggregation',
+	category: 'access',
 	result_grain: 'region',
 	computation_kind: 'composite',
 	value_type: 'numeric',
@@ -1098,7 +1098,7 @@ test('a metric published at two grains is one entry, and the map paints the grid
 		...densityItem,
 		slug: 'pct_access_500m_fresh_food_market_score',
 		name: 'Population-share with sample-point access to fresh food market',
-		category: 'aggregation',
+		category: 'access',
 		result_grain: 'grid_cell',
 		result_set_id: 'rs-grid'
 	};
@@ -1106,7 +1106,7 @@ test('a metric published at two grains is one entry, and the map paints the grid
 		...densityItem,
 		slug: 'pop_pct_access_500m_fresh_food_market_score',
 		name: 'Population-weighted regional access to fresh food market',
-		category: 'aggregation',
+		category: 'access',
 		result_grain: 'region',
 		result_set_id: 'rs-region'
 	};

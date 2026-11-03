@@ -6,7 +6,7 @@ These indicators replace the former ``AccessibilityLoader`` (a
 **ingest apply** and wrote observations). Computing "distance to the nearest
 market over the pedestrian network" needs the routable graph + a Dijkstra — it
 is a **derived metric**, not an ingested fact — so in GHSCI's paradigm each is
-an ``indicator_result``, exactly like the existing ``population_per_sqkm``
+an ``indicator_result``, like the city profile's ``grid_population``
 (``computation_kind="direct"``, ``FeatureInput`` + ``ObservationInput`` →
 scalar numeric result per feature). Reclassifying keeps ingest lightweight
 (Explore no longer triggers the ~13-minute Dijkstra) and makes the model more
@@ -23,7 +23,7 @@ Two families live here, all sharing one Dijkstra/graph core:
   grid roll-ups and the Family-3 walkability composite.
 
 **Inputs** (resolved by the worker through the project DB — the same machinery
-``population_per_sqkm`` uses): ``FeatureInput("network")`` (the sentinel feature
+every direct indicator uses): ``FeatureInput("network")`` (the sentinel feature
 whose ``attributes_json`` points at the GeoParquet nodes+edges), the projected
 ``FeatureInput("sample_point")`` origins (already in the network's metric CRS —
 see the sample_point CRS gotcha in CLAUDE.md), the destination
@@ -64,14 +64,13 @@ import shapely.wkb
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._input_cache import FrozenDict
+from ghsci.indicators._metric_labels import Topic
 from ghsci.indicators.builtins._accessibility_config import (
     _CURATED_CRS,
     _DENSITY_PRODUCERS,
-    DESTINATION_CATEGORIES,
     SAMPLE_POINT_KEYS,
     DensityProducerParams,
     DistanceProducerParams,
-    _DestSpec,
 )
 from ghsci.indicators.builtins._accessibility_core import (
     _build_edge_index_tables,
@@ -87,6 +86,19 @@ from ghsci.indicators.builtins._accessibility_core import (
     reached_distances,
 )
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
+from ghsci.indicators.builtins._spatial_ops import (
+    cell_intersection_counts,
+    cell_polygons,
+    lattice_cell_bounds,
+    methodology_field,
+    network_sentinel,
+)
+from ghsci.indicators.builtins.destinations import (
+    ROUTED,
+    Access,
+    Destination,
+    distance_slug,
+)
 from ghsci.indicators.idl import (
     FeatureInput,
     IndicatorContext,
@@ -94,7 +106,6 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
-from ghsci.spatial.geo import reproject_many
 from ghsci.storage.interfaces.feature import PointFeatures
 from ghsci.storage.interfaces.observation import QualityFlag
 
@@ -270,7 +281,7 @@ def shared_network_routing(
                 bidirectional=bidirectional,
                 self_loops=self_loops,
             ),
-            net_crs=_network_crs(network),
+            net_crs=_loaded_network_crs(network),
         )
 
     if shared_artifacts is None:
@@ -347,7 +358,7 @@ def _shared_routing_prep(
     return shared_artifacts.get_or_compute("routing_prep", key, compute)
 
 
-def _network_crs(network: Any) -> str:
+def _loaded_network_crs(network: Any) -> str:
     if hasattr(network, "target_crs"):
         return str(network.target_crs)
     from ghsci.spatial.network_io import network_crs as _net_crs
@@ -369,9 +380,7 @@ def _prepare_routing(
     from ghsci.spatial.network_io import load_network_tables_from_feature
 
     with task_performance_phase("kernel.routing_prep"):
-        sentinel = next(
-            (f for f in inputs["network"] if f.type_slug == "network"), None
-        )
+        sentinel = network_sentinel(inputs)
         if sentinel is None:
             return None
         network = load_network_tables_from_feature(sentinel, shared_artifacts)
@@ -550,7 +559,7 @@ def _polygon_entry_points(
 
 def _filter_destinations(
     destination_rows: list[Any],
-    dest: _DestSpec,
+    dest: Destination,
     src_crs: str,
     network_crs: str,
     *,
@@ -679,7 +688,7 @@ def _frange(start: float, stop: float, step: float) -> Iterable[float]:
         value += step
 
 
-def _matches_predicate(feat: Any, dest: _DestSpec, policy: Any = None) -> bool:
+def _matches_predicate(feat: Any, dest: Destination, policy: Any = None) -> bool:
     """Apply the destination spec's predicate against ``attributes_json``.
 
     Under a methodology with ``gtfs_coverage_gate`` the frequent-service
@@ -732,7 +741,7 @@ def _matches_predicate(feat: Any, dest: _DestSpec, policy: Any = None) -> bool:
 def _distance_kernel(
     inputs: dict[str, Any],
     params: DistanceProducerParams,
-    dest: _DestSpec,
+    dest: Destination,
     kernel_ctx: IndicatorContext | None = None,
 ) -> IndicatorResultBatch | list[IndicatorResultRow]:
     """Shared body for every distance producer: load the shared routing graph,
@@ -864,7 +873,7 @@ def nearest_destination_field(
     edge_index: _EdgeIndex,
     network_crs: str,
     destination_rows: list[Any],
-    destination: _DestSpec,
+    destination: Destination,
     max_distance_m: float,
     policy: Any,
     shared_artifacts: RunScopedArtifactCache | None,
@@ -942,7 +951,7 @@ def _entry_model_all_fallback(stats: Mapping[str, int] | None) -> bool:
     return total > 0 and stats.get("entry_fallback_polygons", 0) == total
 
 
-def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
+def _build_distance(dest: Destination) -> tuple[dict[str, Any], KernelBody]:
     """The ``indicator(...)`` kwargs + the per-destination kernel body for one
     distance producer. The body closes over ``dest`` (each row routes to a
     different destination category); the per-slug importable-attribute install
@@ -956,15 +965,15 @@ def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
         return _distance_kernel(inputs, params, dest, ctx)
 
     kwargs = dict(
-        slug=dest.producer_slug,
-        name=dest.name,
+        slug=distance_slug(dest.key),
+        name=f"Distance to nearest {cast(Access, dest.access).phrase}",
         description=(
             f"Per-sample-point network distance (m) to the nearest "
             f"{dest.criterion or dest.type_slug!r} destination, via bounded "
             "multi-source Dijkstra over the pedestrian network. Consumed by the "
             "matching Family-1 access-score composite."
         ),
-        category="accessibility",
+        category=Topic.ACCESS,
         version="1",
         computation_kind="direct",
         result_grain="sample_point",
@@ -980,9 +989,12 @@ def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
                 projection="points",
                 attribute_keys=SAMPLE_POINT_KEYS,
             ),
+            # Required: a project without the destination type (no GTFS, so no
+            # ``pt_stop``) leaves the producer, and every score built on it, not
+            # scheduled at all rather than writing null rows. ``poi`` and
+            # ``open_space`` are always ingested.
             "destinations": FeatureInput(
                 feature_type_slug=dest.type_slug,
-                required=dest.dest_required,
                 projection="spatial",
             ),
         },
@@ -1003,11 +1015,7 @@ _STORED_STREET_COUNT = "stored_street_count"
 def _intersection_rule(ctx: Any) -> str:
     """The methodology's rule for which nodes count as intersections, from an
     indicator context (the default when the context carries no methodology)."""
-    return getattr(
-        getattr(ctx, "methodology", None),
-        "intersection_candidates",
-        _STORED_STREET_COUNT,
-    )
+    return str(methodology_field(ctx, "intersection_candidates", _STORED_STREET_COUNT))
 
 
 def _candidate_degrees(graph: Any, rule: str) -> Any:
@@ -1271,47 +1279,6 @@ def _consolidation_workers(clusters: int) -> int:
     return max(1, min(_CONSOLIDATION_MAX_WORKERS, os.cpu_count() or 1))
 
 
-def _cell_polygons(
-    cells: list[Any], *, grid_cells_crs: str, network_crs: str, exact_bounds: bool
-) -> Any:
-    """The cells as polygons in the network's CRS.
-
-    By default the stored footprints reprojected from EPSG:4326, whose round trip moves
-    an edge by about a millimetre in some projections. With ``exact_bounds`` (the
-    methodology's ``cell_bounds="lattice"``) the cell's own box, stamped by the grid
-    loader in the CRS the grid was built in, when every cell has one in the network's CRS:
-    legacy's polygon bit for bit, so a node or an intersection a millimetre from an edge
-    lands where legacy's ``ST_Intersects`` and ``ST_Contains`` put it. Otherwise the
-    footprints, as before."""
-    if exact_bounds:
-        from ghsci.spatial.cell_bounds import exact_cell_polygons
-
-        exact = exact_cell_polygons(
-            [getattr(feat, "attributes_json", None) for feat in cells], network_crs
-        )
-        if exact is not None:
-            return exact
-    return reproject_many(
-        shapely.from_wkb([feat.geometry_wkb_hex for feat in cells]),
-        src_crs=grid_cells_crs,
-        dst_crs=network_crs,
-    )
-
-
-def cell_intersection_counts(points: Any, polygons: Any) -> Any:
-    """Intersection POINTS in each polygon, as an int array: legacy ``ST_Contains``
-    (boundary-exclusive, so a centroid on a shared edge is in neither cell and is
-    not double-counted), not nodes flagged by snapping. Shared by the
-    neighbourhood densities and the per-cell ``grid_intersection_*`` indicators."""
-    import numpy as np
-    from shapely.strtree import STRtree
-
-    tree = STRtree(np.asarray(shapely.points(np.asarray(points).reshape(-1, 2))))
-    return np.bincount(
-        tree.query(polygons, predicate="contains")[0], minlength=len(polygons)
-    )
-
-
 def _build_density_node_attrs(
     *,
     rx_graph: Any,
@@ -1372,7 +1339,7 @@ def _build_density_node_attrs(
         return {}, cell_pop_per_sqkm, cell_int_per_sqkm
     # One WKB decode, one PROJ call and one query per tree for the whole grid,
     # with the same predicates the per-cell loop evaluated one cell at a time.
-    polygons = _cell_polygons(
+    polygons = cell_polygons(
         cells,
         grid_cells_crs=grid_cells_crs,
         network_crs=network_crs,
@@ -1383,8 +1350,10 @@ def _build_density_node_attrs(
     cell_pos, node_pos = cell_pos[covered], node_pos[covered]
     int_counts = cell_intersection_counts(intersection_pts, polygons)
     for feat, in_cell_int_count in zip(cells, int_counts.tolist(), strict=True):
-        attrs = getattr(feat, "attributes_json", None) or {}
-        area_km2 = attrs.get("area_km2")
+        # The stamped area only, not ``cell_area_km2``'s geodesic fallback: a cell
+        # without one (an older grid loader's) has no neighbourhood density, as it
+        # always had. Every current grid loader stamps it.
+        area_km2 = (getattr(feat, "attributes_json", None) or {}).get("area_km2")
         if area_km2 and area_km2 > 0:
             population = cell_pop.get(feat.id)
             cell_pop_per_sqkm[feat.id] = (
@@ -1687,7 +1656,7 @@ def _density_kernel(
         params=params,
         shared_artifacts=shared_artifacts,
         intersection_candidates=_intersection_rule(kernel_ctx),
-        exact_cell_bounds=getattr(policy, "cell_bounds", "footprint") == "lattice",
+        exact_cell_bounds=lattice_cell_bounds(kernel_ctx),
     )
     idx = 0 if attribute_kind == "population" else 1
     values = [both[idx] for both in per_sample.values()]
@@ -1733,7 +1702,7 @@ def _build_density(
         # Symmetric metric family (population vs intersection); the grid + region
         # roll-ups inherit it via their aggregate ``grouped_by`` edges.
         metric_family=f"neighbourhood_{attribute_kind}_density",
-        category="density",
+        category=Topic.DENSITY,
         version="1",
         computation_kind="direct",
         result_grain="sample_point",
@@ -1766,13 +1735,12 @@ def _build_density(
 # Materialize every producer at import. The decorator registers each into
 # ``indicator_registry``.
 _REGISTERED = (
-    *register_from_table(DESTINATION_CATEGORIES, _build_distance, module=__name__),
+    *register_from_table(ROUTED, _build_distance, module=__name__),
     *register_from_table(_DENSITY_PRODUCERS, _build_density, module=__name__),
 )
 
 
 __all__ = [
-    "DESTINATION_CATEGORIES",
     "DensityProducerParams",
     "DistanceProducerParams",
 ]

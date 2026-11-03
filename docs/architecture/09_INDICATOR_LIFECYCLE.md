@@ -161,7 +161,7 @@ Field-level mapping reference:
 - `inputs[alias]` → one `indicator_input` row with: - `input_alias = alias` - `input_kind` set from the typed input class (`FeatureInput → feature`, `ObservationInput → observation`, `IndicatorResultInput → indicator_result`, `AssetInput → asset`, `ParameterInput → parameter`) - `feature_type_slug`, `observation_attribute_key`, `dependency_indicator_slug`, `asset_role`, `cardinality`, `filters_json`, `metadata_json` set from the input object's fields.
 - For each `IndicatorResultInput` in `inputs`, sync also writes one `indicator_dependency` row (`indicator_slug → depends_on_slug`).
 
-The implementation function reference is recorded in `indicator_definition.implementation_ref` (e.g. dotted path `ghsci.indicators.builtins.population:compute_population_per_sqkm`) so the worker can resolve and invoke the kernel without re-importing the whole registry.
+The implementation function reference is recorded in `indicator_definition.implementation_ref` (e.g. dotted path `ghsci.indicators.builtins.city_profile:compute_grid_population`) so the worker can resolve and invoke the kernel without re-importing the whole registry.
 
 ## Manifest hash
 

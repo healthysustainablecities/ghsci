@@ -23,7 +23,6 @@ scratch DuckDB connection. One tiling implementation, not two dialects.
 from __future__ import annotations
 
 import json
-import logging
 import re
 import threading
 from collections.abc import Collection, Iterator, Mapping, Sequence
@@ -45,8 +44,6 @@ from ghsci_server.storage_postgres._layer_crs import crs_srid as _srid
 from ghsci_server.storage_postgres._layer_crs import layer_geometry_crs
 from ghsci_server.storage_postgres._parquet_stream import FETCH_BATCH
 from ghsci_server.storage_postgres._partitions import analyze_project_partition
-
-_log = logging.getLogger(__name__)
 
 # ONE scratch DuckDB connection per process, shared by every tile reader.
 # `open_project_backend` builds a fresh reader per call and the close() chain
@@ -676,10 +673,6 @@ class PostgresTileReader:
             GridBlock(int(r[0]), int(r[1]), int(r[2]), r[3], r[4], r[5]) for r in rows
         ]
 
-    #: Same ceiling, same reason as the baseline (473 KB worst tile at 13
-    #: columns against the 500 KB budget).
-    MAX_BAKED_INDICATORS = 24
-
     def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:
         """Current succeeded baseline result_set ids per baked slug — the bake
         key. Sorted rows; any supersession changes the mapping."""
@@ -723,15 +716,6 @@ class PostgresTileReader:
                 (type_slug, self._project_id),
             ).fetchall()
         slugs = [str(r[0]) for r in rows if _IDENT_RE.match(str(r[0]))]
-        if len(slugs) > self.MAX_BAKED_INDICATORS:
-            _log.warning(
-                "layer %s has %d bakeable indicators; baking the first %d "
-                "(the rest paint from dynamic tiles)",
-                type_slug,
-                len(slugs),
-                self.MAX_BAKED_INDICATORS,
-            )
-            slugs = slugs[: self.MAX_BAKED_INDICATORS]
         return tuple(slugs)
 
     # -- FlatGeobuf export --------------------------------------------

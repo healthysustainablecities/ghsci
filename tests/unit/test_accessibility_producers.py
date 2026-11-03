@@ -29,19 +29,24 @@ from ghsci.indicators._result_writer import batch_rows
 from ghsci.indicators.builtins._accessibility_config import SAMPLE_POINT_KEYS
 from ghsci.indicators.builtins._accessibility_core import _batch_nearest_distance
 from ghsci.indicators.builtins.accessibility import (
-    DESTINATION_CATEGORIES,
     DensityProducerParams,
     DistanceProducerParams,
     _build_density_node_attrs,
     _build_edge_index_tables,
     _build_rx_network_tables,
     _density_kernel,
-    _DestSpec,
     _distance_kernel,
     _interpolate_density,
     _matches_predicate,
     _reproject,
     _SPEndpoints,
+)
+from ghsci.indicators.builtins.destinations import (
+    ROUTED,
+    Access,
+    Destination,
+    distance_slug,
+    score_slug,
 )
 from ghsci.storage.ids import (
     DataSourceId,
@@ -108,14 +113,14 @@ def test_destination_categories_cover_all_8_routing_destinations() -> None:
     expected = {
         "sp_distance_fresh_food_market_m",
         "sp_distance_convenience_m",
-        "sp_distance_public_transport_osm_m",
+        "sp_distance_pt_osm_any_m",
         "sp_distance_public_open_space_any_m",
         "sp_distance_public_open_space_large_m",
-        "sp_distance_pt_stop_m",
-        "sp_distance_pt_stop_headway_le_30_m",
-        "sp_distance_pt_stop_headway_le_20_m",
+        "sp_distance_pt_gtfs_any_m",
+        "sp_distance_pt_gtfs_freq_30_m",
+        "sp_distance_pt_gtfs_freq_20_m",
     }
-    assert {d.producer_slug for d in DESTINATION_CATEGORIES} == expected
+    assert {distance_slug(d.key) for d in ROUTED} == expected
 
 
 @pytest.mark.unit
@@ -125,16 +130,20 @@ def test_every_minted_distance_pairs_with_a_score_and_vice_versa() -> None:
     dependency is a registered producer. A producer without its score, or a
     score without its producer, fails here by name."""
     from ghsci.indicators import indicator_registry
-    from ghsci.indicators.builtins.access_scores import _FAMILY_1
 
     registered = {
         s.slug
         for s in indicator_registry.all_specs()
         if s.slug.startswith("sp_distance_")
     }
-    score_deps = {row[2] for row in _FAMILY_1}
+    score_deps = {
+        indicator_registry.get_spec(score_slug(d.key))
+        .inputs["distance_m"]
+        .dependency_indicator_slug
+        for d in ROUTED
+    }
     assert registered == score_deps
-    table = {d.producer_slug for d in DESTINATION_CATEGORIES}
+    table = {distance_slug(d.key) for d in ROUTED}
     assert table == registered
 
 
@@ -146,32 +155,35 @@ def test_each_score_reads_its_own_distance_and_each_distance_its_own_destination
     and which distance a score reads. Includes the three the 2026-09 orphan cut retired
     and S2.6 restored (large public open space, stops with service every 30 and 20
     minutes)."""
-    from ghsci.indicators.builtins.access_scores import _FAMILY_1
+    from ghsci.indicators import indicator_registry
 
     assert {
-        d.producer_slug: (d.type_slug, d.predicate_kind, d.criterion)
-        for d in DESTINATION_CATEGORIES
+        distance_slug(d.key): (d.type_slug, d.predicate_kind, d.criterion)
+        for d in ROUTED
     } == {
         "sp_distance_fresh_food_market_m": ("poi", "category", "fresh_food_market"),
         "sp_distance_convenience_m": ("poi", "category", "convenience"),
-        "sp_distance_public_transport_osm_m": ("poi", "category", "pt_any"),
+        "sp_distance_pt_osm_any_m": ("poi", "category", "pt_any"),
         "sp_distance_public_open_space_any_m": ("open_space", "all", ""),
         "sp_distance_public_open_space_large_m": ("open_space", "area_ha_ge", "1.5"),
-        "sp_distance_pt_stop_m": ("pt_stop", "all", ""),
-        "sp_distance_pt_stop_headway_le_30_m": ("pt_stop", "headway_le", "30"),
-        "sp_distance_pt_stop_headway_le_20_m": ("pt_stop", "headway_le", "20"),
+        "sp_distance_pt_gtfs_any_m": ("pt_stop", "all", ""),
+        "sp_distance_pt_gtfs_freq_30_m": ("pt_stop", "headway_le", "30"),
+        "sp_distance_pt_gtfs_freq_20_m": ("pt_stop", "headway_le", "20"),
     }
     assert {
-        slug: dependency for slug, _name, dependency, _publication in _FAMILY_1
+        score_slug(d.key): indicator_registry.get_spec(score_slug(d.key))
+        .inputs["distance_m"]
+        .dependency_indicator_slug
+        for d in ROUTED
     } == {
         "sp_access_fresh_food_market_score": "sp_distance_fresh_food_market_m",
         "sp_access_convenience_score": "sp_distance_convenience_m",
-        "sp_access_pt_osm_any_score": "sp_distance_public_transport_osm_m",
+        "sp_access_pt_osm_any_score": "sp_distance_pt_osm_any_m",
         "sp_access_public_open_space_any_score": "sp_distance_public_open_space_any_m",
-        "sp_access_pt_gtfs_any_score": "sp_distance_pt_stop_m",
+        "sp_access_pt_gtfs_any_score": "sp_distance_pt_gtfs_any_m",
         "sp_access_public_open_space_large_score": "sp_distance_public_open_space_large_m",
-        "sp_access_pt_gtfs_freq_30_score": "sp_distance_pt_stop_headway_le_30_m",
-        "sp_access_pt_gtfs_freq_20_score": "sp_distance_pt_stop_headway_le_20_m",
+        "sp_access_pt_gtfs_freq_30_score": "sp_distance_pt_gtfs_freq_30_m",
+        "sp_access_pt_gtfs_freq_20_score": "sp_distance_pt_gtfs_freq_20_m",
     }
 
 
@@ -182,8 +194,11 @@ def test_all_distance_producers_require_their_destination() -> None:
     (no ``pt_stop`` features) leaves the ``pt_gtfs_*`` chain *not scheduled*
     (no null rows); ``sp_access_pt_any_score`` keeps its GTFS input optional and
     falls back to OSM-only."""
-    for d in DESTINATION_CATEGORIES:
-        assert d.dest_required is True
+    from ghsci.indicators import indicator_registry
+
+    for d in ROUTED:
+        spec = indicator_registry.get_spec(distance_slug(d.key))
+        assert spec.inputs["destinations"].required is True
 
 
 # ---------------------------------------------------------------------
@@ -203,17 +218,17 @@ def _fake_feat(*, type_slug: str, attrs: dict[str, Any]) -> Any:
     return f
 
 
-def _spec(**kw: Any) -> _DestSpec:
+def _spec(**kw: Any) -> Destination:
+    # A routed destination: ``access`` is what makes a registry row produce one.
     base = dict(
-        producer_slug="sp_distance_x_m",
-        name="x",
+        key="x",
         type_slug="poi",
         predicate_kind="all",
         criterion="",
-        dest_required=True,
+        access=Access(phrase="x", label="x", summary="x"),
     )
     base.update(kw)
-    return _DestSpec(**base)  # type: ignore[arg-type]
+    return Destination(**base)  # type: ignore[arg-type]
 
 
 @pytest.mark.unit
@@ -680,16 +695,18 @@ def test_indicator_params_by_slug_seeds_intersection_tolerance() -> None:
         "sp_local_nh_avg_pop_density",
         "sp_local_nh_avg_intersection_density",
         "intersection_count",
-        "intersections_per_sqkm",
+        "grid_intersection_count",
         "sp_distance_convenience_m",  # no such field → not seeded
         "population_per_sqkm",  # no parameters model → not seeded
+        # A ratio of the stored count and area: the tolerance is the count's.
+        "intersections_per_sqkm",  # no parameters model → not seeded
     ]
     by_slug = indicator_params_by_slug(cfg, slugs)
     assert set(by_slug) == {
         "sp_local_nh_avg_pop_density",
         "sp_local_nh_avg_intersection_density",
         "intersection_count",
-        "intersections_per_sqkm",
+        "grid_intersection_count",
     }
     for slug, params in by_slug.items():
         assert params["intersection_count_tolerance_m"] is None, slug
@@ -712,11 +729,11 @@ def test_indicator_override_wins_over_street_network_seed() -> None:
         ),
     )
     by_slug = indicator_params_by_slug(
-        cfg, ["intersection_count", "intersections_per_sqkm"]
+        cfg, ["intersection_count", "grid_intersection_count"]
     )
     assert by_slug["intersection_count"]["intersection_count_tolerance_m"] == 5.0
     # Sibling without an override keeps the seed.
-    assert by_slug["intersections_per_sqkm"]["intersection_count_tolerance_m"] == 30.0
+    assert by_slug["grid_intersection_count"]["intersection_count_tolerance_m"] == 30.0
 
 
 @pytest.mark.unit
@@ -751,7 +768,7 @@ def test_indicator_params_by_slug_rejects_bad_override() -> None:
     # Override for a slug not in this run's schedulable set.
     not_scheduled = make_project_config(
         indicators=IndicatorSettings(
-            overrides={"sp_distance_pt_stop_m": {"accessibility_distance_m": 500}}
+            overrides={"sp_distance_pt_gtfs_any_m": {"accessibility_distance_m": 500}}
         )
     )
     with pytest.raises(UnresolvableConfigError):
@@ -1018,11 +1035,7 @@ def test_distance_kernel_two_node_adds_along_edge_offset(tmp_path: Path) -> None
         sg.Point(50, 0),
         attrs={"n1": "1", "n2": "2", "n1_distance": 50.0, "n2_distance": 50.0},
     )
-    dest = next(
-        d
-        for d in DESTINATION_CATEGORIES
-        if d.producer_slug == "sp_distance_convenience_m"
-    )
+    dest = next(d for d in ROUTED if d.key == "convenience")
     inputs = {
         "network": [sentinel],
         "sample_points": _points([sp]),
@@ -1060,11 +1073,7 @@ def test_distance_kernel_emits_numeric_rows(tmp_path: Path) -> None:
     sp2 = _feat("sample_point", sg.Point(100, 0))  # node 2
     poi = _feat("poi", sg.Point(200, 0), attrs={"category_id": "convenience"})
 
-    dest = next(
-        d
-        for d in DESTINATION_CATEGORIES
-        if d.producer_slug == "sp_distance_convenience_m"
-    )
+    dest = next(d for d in ROUTED if d.key == "convenience")
     rows = _rows(
         _distance_kernel(
             {
@@ -1092,11 +1101,7 @@ def test_distance_kernel_nulls_a_point_beyond_the_search_radius(tmp_path: Path) 
     near = _feat("sample_point", sg.Point(100, 0))  # 100 m from the POI
     far = _feat("sample_point", sg.Point(0, 0))  # 200 m from the POI
     poi = _feat("poi", sg.Point(200, 0), attrs={"category_id": "convenience"})
-    dest = next(
-        d
-        for d in DESTINATION_CATEGORIES
-        if d.producer_slug == "sp_distance_convenience_m"
-    )
+    dest = next(d for d in ROUTED if d.key == "convenience")
 
     rows = _rows(
         _distance_kernel(
@@ -1126,9 +1131,7 @@ def test_distance_kernel_emits_null_rows_when_no_destinations(tmp_path: Path) ->
     sentinel = _network_sentinel(graph, tmp_path)
     sp = _feat("sample_point", sg.Point(0, 0))
 
-    dest = next(
-        d for d in DESTINATION_CATEGORIES if d.producer_slug == "sp_distance_pt_stop_m"
-    )
+    dest = next(d for d in ROUTED if d.key == "pt_gtfs_any")
     rows = _rows(
         _distance_kernel(
             {"network": [sentinel], "sample_points": _points([sp]), "destinations": []},

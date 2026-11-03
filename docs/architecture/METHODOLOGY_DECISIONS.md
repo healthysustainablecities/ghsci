@@ -1273,7 +1273,7 @@ the null (the lineage reason is already there), never in `legacy_v4_16`.
 
 **What we do.** Under every methodology, the sample-point distance and score for three destination categories run
 again: large public open space (`sp_distance_public_open_space_large_m`, `sp_access_public_open_space_large_score`) and
-the stops with service every 30 and every 20 minutes (`sp_distance_pt_stop_headway_le_{30,20}_m`,
+the stops with service every 30 and every 20 minutes (`sp_distance_pt_gtfs_freq_{30,20}_m`,
 `sp_access_pt_gtfs_freq_{30,20}_score`). They were removed in the 2026-09 orphan cut because nothing consumed them
 (about 100,000 result rows per run each); the destination table kept the rows because the fused grid scores route to the
 same destinations. The producers, the predicates (`area_ha >= 1.5` or, under `legacy_v4_16`, `> 1.5`; `headway_min <= 30`

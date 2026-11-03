@@ -13,8 +13,8 @@ import shapely
 import shapely.geometry as sg
 
 from ghsci.indicators.builtins._accessibility_core import NetworkLocation
+from ghsci.indicators.builtins.destinations import ROUTED, grid_access_slug
 from ghsci.indicators.builtins.grid_accessibility import (
-    GRID_ACCESSIBILITY,
     GridAccessibilityParams,
     _covering_cell_index,
     _derive_street_origins,
@@ -27,7 +27,7 @@ from ghsci.storage.interfaces.feature import PointFeatures
 pytestmark = pytest.mark.unit
 
 V1 = resolve_methodology("v1")
-SPEC = GRID_ACCESSIBILITY[0]
+SPEC = ROUTED[0]
 
 
 def _feature(type_slug: str, geom: object, **attrs: object) -> SimpleNamespace:
@@ -199,8 +199,8 @@ def test_unreachable_origins_score_zero_within_their_cell() -> None:
 def test_every_grid_spec_takes_sample_points_optionally() -> None:
     from ghsci.indicators import indicator_registry
 
-    for declaration in GRID_ACCESSIBILITY:
-        spec = indicator_registry.get_spec(declaration.result_slug)
+    for declaration in ROUTED:
+        spec = indicator_registry.get_spec(grid_access_slug(declaration.key))
         assert "sample_points" in spec.inputs
         assert spec.inputs["sample_points"].required is False
 

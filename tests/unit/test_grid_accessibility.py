@@ -18,8 +18,8 @@ from ghsci.indicators.builtins._accessibility_core import (
     distance_from_network_location,
 )
 from ghsci.indicators.builtins.accessibility import DestinationField
+from ghsci.indicators.builtins.destinations import ROUTED, grid_access_slug
 from ghsci.indicators.builtins.grid_accessibility import (
-    GRID_ACCESSIBILITY,
     GridAccessibilityParams,
     _accessibility_kernel,
     _derive_grid_origins,
@@ -228,8 +228,8 @@ def test_grid_accessibility_specs_take_no_population_input() -> None:
     a project without that layer keeps the representative-point support. It is
     population-independent spatial support, not a population input, and being
     optional means it never gates schedulability."""
-    for declaration in GRID_ACCESSIBILITY:
-        score = indicator_registry.get_spec(declaration.result_slug)
+    for declaration in ROUTED:
+        score = indicator_registry.get_spec(grid_access_slug(declaration.key))
         assert score.result_grain == "grid_cell"
         assert set(score.inputs) == {
             "network",
@@ -281,7 +281,7 @@ def test_fused_kernel_emits_one_score_for_every_grid_origin(
         "nearest_destination_field",
         lambda **_kw: DestinationField(True, distances, {}),
     )
-    declaration = next(item for item in GRID_ACCESSIBILITY if item.key == "convenience")
+    declaration = next(d for d in ROUTED if d.key == "convenience")
 
     rows = list(
         _accessibility_kernel(

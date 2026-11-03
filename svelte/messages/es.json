@@ -400,8 +400,6 @@
 	"hint_population": "La densidad de población alimenta los indicadores de accesibilidad y de densidad. Sube un ráster o deja que GHSCI descargue WorldPop / GHS-POP para la región.",
 	"hint_region": "La región de estudio es la zona urbana sobre la que se mide cada indicador. Defínela con un rectángulo envolvente o con un archivo de límites subido.",
 	"indicator_compute": "Calcular este indicador",
-	"indicator_family_accessibility": "Accesibilidad",
-	"indicator_family_aggregation": "Agregaciones",
 	"indicator_family_customised": [
 		{
 			"declarations": ["input count", "local countPlural = count: plural"],
@@ -412,11 +410,7 @@
 			}
 		}
 	],
-	"indicator_family_density": "Densidad",
 	"indicator_family_other": "Otros",
-	"indicator_family_population": "Población",
-	"indicator_family_urban_form": "Forma urbana",
-	"indicator_family_walkability": "Caminabilidad",
 	"indicator_no_params": "Este indicador no tiene parámetros ajustables.",
 	"indicator_overrides": [
 		{

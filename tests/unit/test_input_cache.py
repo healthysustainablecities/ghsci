@@ -282,7 +282,9 @@ def test_scenario_feature_count_resolves_to_counts_not_grouped_rows() -> None:
 
     from ghsci.indicators import indicator_registry
     from ghsci.indicators._input_resolver import InputResolver
-    from ghsci.indicators.builtins.covariates import compute_grid_sample_point_count
+    from ghsci.indicators.builtins.city_profile import (
+        grid_sample_point_count as compute_grid_sample_point_count,
+    )
     from ghsci.storage.ids import ScenarioId
 
     def _feature(fid: str) -> Any:
@@ -474,7 +476,7 @@ def test_fingerprint_is_identical_with_and_without_the_cache() -> None:
     class _Spec:
         slug = "shape-parity"
         version = "1"
-        implementation_ref = "ghsci.indicators.builtins.covariates:intersection_count"
+        implementation_ref = "ghsci.indicators.builtins.city_profile:intersection_count"
         inputs = {
             "features": FeatureInput(feature_type_slug="sample_point"),
             "values": ObservationInput(

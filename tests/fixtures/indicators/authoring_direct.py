@@ -22,6 +22,8 @@ class ScaleParameters(BaseModel):
 @indicator(
     slug="example_scaled_population",
     name="Example scaled population",
+    # A published indicator's topic is its category.
+    category="city_profile",
     computation_kind="direct",
     result_grain="grid_cell",
     value_type="numeric",
@@ -39,7 +41,6 @@ class ScaleParameters(BaseModel):
         label="Example scaled population",
         summary="A demonstration formula, not a scientific population estimate.",
         unit_label="people",
-        topic="city_profile",
     ),
 )
 def scaled_population(

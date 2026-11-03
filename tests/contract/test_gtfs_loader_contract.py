@@ -277,7 +277,7 @@ def test_gtfs_loader_records_the_measured_headway_and_no_cutoff(
     cutoff is recorded alongside it.
 
     The loader used to stamp ``passes_threshold`` against a configured ``threshold_class``.
-    That drove no indicator — ``sp_distance_pt_stop_headway_le_{20,30}_m`` gate on
+    That drove no indicator — ``sp_distance_pt_gtfs_freq_{20,30}_m`` gate on
     ``headway_min`` against their own slug-encoded cutoff — so it was a viz choice frozen
     into the stored data. The keys are asserted ABSENT so it cannot creep back."""
     backend, project_id = project_backend

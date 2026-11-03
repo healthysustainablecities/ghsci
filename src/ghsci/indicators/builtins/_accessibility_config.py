@@ -1,9 +1,10 @@
-"""Accessibility producer configuration — destination categories + param models.
+"""Accessibility producer configuration — parameter models and constants.
 
 Pure data + Pydantic models, no I/O and no ``ProjectConfig`` import. Split out of
-``accessibility.py`` so the destination table and the per-project parameter
-schemas are separable from the Dijkstra/graph algorithm (``_accessibility_core``)
-and the ``@indicator`` kernel layer (``accessibility``).
+``accessibility.py`` so the per-project parameter schemas are separable from the
+Dijkstra/graph algorithm (``_accessibility_core``) and the ``@indicator`` kernel
+layer (``accessibility``). Which destinations are routed is the destination
+registry's (``destinations``).
 """
 
 from __future__ import annotations
@@ -25,112 +26,6 @@ _CURATED_CRS = "EPSG:4326"
 #: endpoints and its offsets along the edge). Every sample-point input declares
 #: all of them, so a phase reads the points once, whoever asks first.
 SAMPLE_POINT_KEYS = ("n1", "n2", "n1_distance", "n2_distance")
-
-
-class _DestSpec(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    producer_slug: str
-    """``sp_distance_<destination>_m`` indicator slug."""
-
-    name: str
-    """Human label for the producer indicator."""
-
-    type_slug: str
-    """``feature_type.type_slug`` to filter on (poi / open_space / pt_stop)."""
-
-    predicate_kind: str
-    """How to filter the destination features:
-    - ``"category"``: features with ``attributes_json[category_id] == criterion``
-    - ``"area_ha_ge"``: features with ``attributes_json[area_ha] >= float(criterion)``
-      (``>`` under a methodology with ``large_open_space_strict``)
-    - ``"all"``: every feature of the given type_slug
-    - ``"headway_le"``: features with ``attributes_json[headway_min]`` ≤ ``int(criterion)``
-    """
-
-    criterion: str
-    """The argument to predicate_kind. ``""`` for ``"all"``."""
-
-    dest_required: bool
-    """Whether the destination feature type is guaranteed present after an
-    ingest. ``poi`` / ``open_space`` always are (their loaders always run), and
-    so is ``pt_stop`` for the GTFS distance producers: marking it **required**
-    means a no-GTFS project (no ``pt_stop`` features) leaves the ``pt_gtfs_*``
-    chain *not scheduled at all* — no null rows. The composite
-    ``sp_access_pt_any_score`` keeps its ``pt_gtfs_any`` input optional, so it
-    falls back to OSM-only when GTFS is absent (see ``composites.py``)."""
-
-
-# Routing destinations for BOTH consumers: the fused grid slugs and the
-# sample-point distance producers, all 8 rows each. The criteria + predicates are
-# byte-identical to the former loader's DESTINATION_CATEGORIES so the ported
-# Dijkstra produces identical distances.
-DESTINATION_CATEGORIES: list[_DestSpec] = [
-    _DestSpec(
-        producer_slug="sp_distance_fresh_food_market_m",
-        name="Distance to nearest fresh food market",
-        type_slug="poi",
-        predicate_kind="category",
-        criterion="fresh_food_market",
-        dest_required=True,
-    ),
-    _DestSpec(
-        producer_slug="sp_distance_convenience_m",
-        name="Distance to nearest convenience store",
-        type_slug="poi",
-        predicate_kind="category",
-        criterion="convenience",
-        dest_required=True,
-    ),
-    _DestSpec(
-        producer_slug="sp_distance_public_transport_osm_m",
-        name="Distance to nearest public transport (OSM)",
-        type_slug="poi",
-        predicate_kind="category",
-        criterion="pt_any",
-        dest_required=True,
-    ),
-    _DestSpec(
-        producer_slug="sp_distance_public_open_space_any_m",
-        name="Distance to nearest public open space (any size)",
-        type_slug="open_space",
-        predicate_kind="all",
-        criterion="",
-        dest_required=True,
-    ),
-    _DestSpec(
-        producer_slug="sp_distance_public_open_space_large_m",
-        name="Distance to nearest public open space (>=1.5 ha)",
-        type_slug="open_space",
-        predicate_kind="area_ha_ge",
-        criterion="1.5",
-        dest_required=True,
-    ),
-    _DestSpec(
-        producer_slug="sp_distance_pt_stop_m",
-        name="Distance to nearest transit stop (GTFS)",
-        type_slug="pt_stop",
-        predicate_kind="all",
-        criterion="",
-        dest_required=True,
-    ),
-    _DestSpec(
-        producer_slug="sp_distance_pt_stop_headway_le_30_m",
-        name="Distance to nearest transit stop (GTFS, headway <=30min)",
-        type_slug="pt_stop",
-        predicate_kind="headway_le",
-        criterion="30",
-        dest_required=True,
-    ),
-    _DestSpec(
-        producer_slug="sp_distance_pt_stop_headway_le_20_m",
-        name="Distance to nearest transit stop (GTFS, headway <=20min)",
-        type_slug="pt_stop",
-        predicate_kind="headway_le",
-        criterion="20",
-        dest_required=True,
-    ),
-]
 
 
 class DistanceProducerParams(BaseModel):
@@ -210,7 +105,6 @@ _DENSITY_PRODUCERS: tuple[tuple[str, str, str, str], ...] = (
 
 
 __all__ = [
-    "DESTINATION_CATEGORIES",
     "DensityProducerParams",
     "DistanceProducerParams",
 ]

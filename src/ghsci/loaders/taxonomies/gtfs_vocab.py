@@ -259,9 +259,9 @@ _TCQSM_DAYS: dict[TCQSMTimeWindow, tuple[DayOfWeek, ...]] = {
 #
 # A ``NACTOFrequencyClass`` Literal + a ``threshold_class`` loader param used to live
 # in this module. It was a NO-OP: the GtfsLoader must emit EVERY stop (the
-# ``sp_distance_pt_stop_m`` producer needs all of them), so it can never legitimately
+# ``sp_distance_pt_gtfs_any_m`` producer needs all of them), so it can never legitimately
 # gate on frequency, and the two producers that DO gate —
-# ``sp_distance_pt_stop_headway_le_{20,30}_m`` — read ``headway_min`` against their own
+# ``sp_distance_pt_gtfs_freq_{20,30}_m`` — read ``headway_min`` against their own
 # slug-encoded cutoff and never looked at ``threshold_class``. Setting it changed no
 # indicator, anywhere; it moved one Explore popup checkmark. The docs meanwhile promised
 # "stops with headway_min ≤ this pass the indicator gate", so an operator reproducing

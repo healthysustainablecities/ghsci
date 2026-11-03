@@ -96,6 +96,7 @@
 	"topic.access": "draft",
 	"topic.walkability": "draft",
 	"topic.density": "draft",
+	"topic.destinations": "draft",
 	"topic.city_profile": "draft",
 	"grain.grid_cell": "draft",
 	"grain.region": "draft",

@@ -146,6 +146,16 @@ CRS_CATALOG: tuple[CrsEntry, ...] = (
 )
 
 
+class TopicEntry(BaseModel):
+    """One topic of the grouping vocabulary (``indicators._metric_labels.Topic``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    label: str
+    """In the request's language."""
+
+
 class EnumsPayload(BaseModel):
     """One-shot payload for ``GET /api/v1/catalog/enums``."""
 
@@ -158,9 +168,14 @@ class EnumsPayload(BaseModel):
     languages: tuple[LanguageEntry, ...]
     countries: tuple[CountryEntry, ...]
     crs: tuple[CrsEntry, ...]
+    topics: tuple[TopicEntry, ...]
+    """The indicator topics in display order: every view that groups indicators
+    takes its headings from here."""
 
 
 def enums_payload() -> EnumsPayload:
+    from ghsci.indicators._metric_labels import Topic
+
     return EnumsPayload(
         relationship_kinds=RELATIONSHIP_KINDS,
         value_types=VALUE_TYPES,
@@ -169,4 +184,5 @@ def enums_payload() -> EnumsPayload:
         languages=LANGUAGES,
         countries=COUNTRIES,
         crs=CRS_CATALOG,
+        topics=tuple(TopicEntry(key=t.value, label=t.label) for t in Topic),
     )

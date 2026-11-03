@@ -48,6 +48,13 @@ describe('formatHeadline', () => {
 		expect(formatHeadline(250.4)).toBe('250');
 	});
 
+	test('below 1 a headline keeps two significant figures, however small', () => {
+		expect(formatHeadline(0.000671)).toBe('0.00067');
+		expect(formatHeadline(0.0456)).toBe('0.046');
+		expect(formatHeadline(-0.0456)).toBe('-0.046');
+		expect(formatHeadline(0)).toBe('0');
+	});
+
 	test('a large non-count headline is compact; a non-finite one is a dash', () => {
 		expect(formatHeadline(3400)).toBe('3.4k');
 		expect(formatHeadline(2_500_000, 'm²')).toBe('2.5M');

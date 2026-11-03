@@ -17,7 +17,9 @@ import pytest
 import shapely.geometry as sg
 
 from ghsci.indicators import indicator_registry
-from ghsci.indicators.builtins.covariates import compute_urban_sample_point_count
+from ghsci.indicators.builtins.city_profile import (
+    urban_sample_point_count as compute_urban_sample_point_count,  # named by slug
+)
 from ghsci.indicators.idl import IndicatorResultInput
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
