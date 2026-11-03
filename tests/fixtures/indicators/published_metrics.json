@@ -48,6 +48,30 @@
     ]
   },
   {
+    "key": "sp_access_large_public_green_space_score",
+    "label": "Access to a large public green space",
+    "summary": "A green public open space of at least 1 hectare within a 500 m walk.",
+    "unit_label": "% with access",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_access_500m_large_public_green_space_score",
+        "label": "Map grid",
+        "unit_label": "access score (0\u2013100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_access_500m_large_public_green_space_score",
+        "label": "Whole city",
+        "unit_label": "% with access",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
     "key": "sp_access_public_open_space_large_score",
     "label": "Access to a large public open space",
     "summary": "A public open space larger than 1.5 hectares within a 500 m walk.",
@@ -1157,6 +1181,30 @@
         "slug": "region_population",
         "label": "Whole city",
         "unit_label": "people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "green_cover_pct",
+    "label": "Green cover",
+    "summary": "The share of the study area whose vegetation is green in the year's imagery.",
+    "unit_label": "%",
+    "topic": "city_profile",
+    "topic_label": "City profile",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_green_cover_pct",
+        "label": "Map grid",
+        "unit_label": "%",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "green_cover_pct",
+        "label": "Whole city",
+        "unit_label": "%",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       }
     ]

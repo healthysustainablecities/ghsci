@@ -688,6 +688,31 @@ def _frange(start: float, stop: float, step: float) -> Iterable[float]:
         value += step
 
 
+def destination_flag_input(dest: Destination) -> dict[str, ObservationInput]:
+    """The observation a destination requires (``Destination.required_observation``)
+    as a producer input, or nothing."""
+    if dest.required_observation is None:
+        return {}
+    return {
+        "destination_flags": ObservationInput(
+            attribute_key=dest.required_observation,
+            feature_type_slug=dest.type_slug,
+            projection="values",
+        )
+    }
+
+
+def destination_rows(inputs: dict[str, Any], dest: Destination) -> list[Any]:
+    """The destination features a producer routes to: every one, or only those whose
+    required observation is 1. Every producer of a destination filters here, so they
+    share one nearest-destination search."""
+    rows = inputs["destinations"]
+    if dest.required_observation is None:
+        return list(rows)
+    flags = inputs["destination_flags"]
+    return [row for row in rows if flags.get(row.id) == 1.0]
+
+
 def _matches_predicate(feat: Any, dest: Destination, policy: Any = None) -> bool:
     """Apply the destination spec's predicate against ``attributes_json``.
 
@@ -704,6 +729,11 @@ def _matches_predicate(feat: Any, dest: Destination, policy: Any = None) -> bool
         return True
     if dest.predicate_kind == "category":
         return attrs.get("category_id") == dest.criterion
+    if dest.predicate_kind == "area_ha_at_least":
+        try:
+            return float(attrs.get("area_ha", 0)) >= float(dest.criterion)
+        except (TypeError, ValueError):
+            return False
     if dest.predicate_kind == "area_ha_ge":
         try:
             area = float(attrs.get("area_ha", 0))
@@ -760,7 +790,7 @@ def _distance_kernel(
         rx_graph=ctx.rx_graph,
         edge_index=ctx.edge_index,
         network_crs=ctx.net_crs,
-        destination_rows=inputs["destinations"],
+        destination_rows=destination_rows(inputs, dest),
         destination=dest,
         max_distance_m=params.accessibility_distance_m,
         policy=policy,
@@ -997,6 +1027,7 @@ def _build_distance(dest: Destination) -> tuple[dict[str, Any], KernelBody]:
                 feature_type_slug=dest.type_slug,
                 projection="spatial",
             ),
+            **destination_flag_input(dest),
         },
         parameters=DistanceProducerParams,
     )

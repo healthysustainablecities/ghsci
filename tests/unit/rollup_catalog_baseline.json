@@ -600,6 +600,26 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "green_cover_pct": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "city_profile",
+      "computation_kind": "direct",
+      "description": "Percentage of the unbuffered analysis region's valid Sentinel-2 pixels whose annual mean NDVI is at least the green threshold (0.2 by default): 100 \u00d7 the region's ``green_share`` observation (legacy's overall greenery share). Only in a project with green space enabled.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional green cover",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "grid_area_sqkm": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -796,6 +816,26 @@
       "status": "active",
       "unit": "count",
       "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_green_cover_pct": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "city_profile",
+      "computation_kind": "direct",
+      "description": "Percentage of the cell's valid Sentinel-2 pixels whose annual mean NDVI is at least the green threshold (0.2 by default): 100 \u00d7 its ``green_share`` observation. The grid-grain twin of ``green_cover_pct``; a cell no clear pixel saw has no value.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid cell green cover",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "percent",
+      "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
       "version": "1"
@@ -1223,6 +1263,58 @@
       },
       "metadata_json": {},
       "name": "Grid-cell access to fresh food market",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across baked tiles, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "GridAccessibilityParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "score_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "2"
+    },
+    "pct_access_500m_large_public_green_space_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell access to large public green space (>=1 ha, NDVI >=0.2)",
       "parameters_json": {
         "additionalProperties": false,
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across baked tiles, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
@@ -1696,6 +1788,26 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "pop_pct_access_500m_large_public_green_space_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_large_public_green_space_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to large public green space (>=1 ha, NDVI >=0.2)",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "pop_pct_access_500m_pt_any_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -2073,6 +2185,52 @@
       },
       "metadata_json": {},
       "name": "Sample-point access to fresh food market",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_large_public_green_space_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_large_public_green_space_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to large public green space (>=1 ha, NDVI >=0.2)",
       "parameters_json": {
         "additionalProperties": false,
         "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
@@ -2500,6 +2658,48 @@
       },
       "metadata_json": {},
       "name": "Distance to nearest fresh food market",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_large_public_green_space_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest '1.0' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest large public green space (>=1 ha, NDVI >=0.2)",
       "parameters_json": {
         "additionalProperties": false,
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
@@ -3474,6 +3674,14 @@
         "weight": null
       }
     ],
+    "pop_pct_access_500m_large_public_green_space_score": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_access_500m_large_public_green_space_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "pop_pct_access_500m_pt_any_score": [
       {
         "dependency_role": "cell_value",
@@ -3610,6 +3818,14 @@
       {
         "dependency_role": "distance_m",
         "depends_on_slug": "sp_distance_fresh_food_market_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_large_public_green_space_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_large_public_green_space_m",
         "metadata_json": {},
         "weight": null
       }
@@ -4644,6 +4860,20 @@
         "required": true
       }
     ],
+    "green_cover_pct": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "green",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "green_share",
+        "required": true
+      }
+    ],
     "grid_area_sqkm": [
       {
         "asset_role": null,
@@ -4997,6 +5227,20 @@
         "input_kind": "feature",
         "metadata_json": {},
         "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_green_cover_pct": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "green",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "green_share",
         "required": true
       }
     ],
@@ -5396,6 +5640,80 @@
         "cardinality": "many",
         "dependency_indicator_slug": null,
         "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": false
+      }
+    ],
+    "pct_access_500m_large_public_green_space_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
+        "filters_json": {},
+        "input_alias": "destination_flags",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "ndvi_green",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
         "filters_json": {},
         "input_alias": "destinations",
         "input_kind": "feature",
@@ -6079,6 +6397,49 @@
         "required": true
       }
     ],
+    "pop_pct_access_500m_large_public_green_space_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_large_public_green_space_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "pop_pct_access_500m_pt_any_score": [
       {
         "asset_role": null,
@@ -6729,6 +7090,20 @@
         "required": true
       }
     ],
+    "sp_access_large_public_green_space_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_large_public_green_space_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "sp_access_pt_any_score": [
       {
         "asset_role": null,
@@ -6933,6 +7308,56 @@
         "cardinality": "many",
         "dependency_indicator_slug": null,
         "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_large_public_green_space_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
+        "filters_json": {},
+        "input_alias": "destination_flags",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "ndvi_green",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
         "filters_json": {},
         "input_alias": "destinations",
         "input_kind": "feature",

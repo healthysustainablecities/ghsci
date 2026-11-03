@@ -48,6 +48,8 @@ from ghsci.indicators.builtins.accessibility import (
     _entry_model_lineage,
     _prepare_routing,
     _sample_distances,
+    destination_flag_input,
+    destination_rows,
     nearest_destination_field,
     shared_network_routing,
 )
@@ -404,7 +406,7 @@ def _sample_point_rows(
         rx_graph=prep.rx_graph,
         edge_index=prep.edge_index,
         network_crs=prep.net_crs,
-        destination_rows=inputs["destinations"],
+        destination_rows=destination_rows(inputs, dest),
         destination=dest,
         max_distance_m=params.accessibility_distance_m,
         policy=ctx.methodology,
@@ -480,7 +482,7 @@ def _accessibility_kernel(
         rx_graph=routing.rx_graph,
         edge_index=routing.edge_index,
         network_crs=routing.network_crs,
-        destination_rows=inputs["destinations"],
+        destination_rows=destination_rows(inputs, dest),
         destination=dest,
         max_distance_m=params.accessibility_distance_m,
         policy=ctx.methodology,
@@ -721,6 +723,7 @@ def _build_accessibility(
                     feature_type_slug=dest.type_slug,
                     projection="spatial",
                 ),
+                **destination_flag_input(dest),
                 # Optional: the all-origins support (methodology v1) scores
                 # every on-network sample point and aggregates to cells. A
                 # project without them (grid origin model) keeps the

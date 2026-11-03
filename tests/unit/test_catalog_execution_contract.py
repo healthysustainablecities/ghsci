@@ -217,7 +217,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # above-the-25-city-median share (S5.2).
         # +4 (S4.2): the unweighted regional means of the ``local_*`` grid indicators.
         # +1 (G1): the regional below-the-25-city-median share.
-        "rollup_pushdown": 26,
+        # +1 (LPUGS): the regional share of the green space destination.
+        "rollup_pushdown": 27,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.
         # +2 (S4.4): the cells the two regional intersection indicators count in.
@@ -225,17 +226,21 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # -3 (ratios): ``population_per_sqkm``, ``grid_intersections_per_sqkm`` and
         # ``intersections_per_sqkm`` became ratios of stored results
         # (``city_profile.RATIOS``) and no longer read the cells.
-        "feature_spatial_pushdown": 46,
+        # +4 (LPUGS): the green space destination's distance producer reads its open
+        # spaces; its grid producer reads the cells, the region and the open spaces.
+        "feature_spatial_pushdown": 50,
         # +18 (G2): the destination points each category's grid and regional count
         # read (coordinates + ``category_id``).
-        "feature_points_pushdown": 37,
+        # +2 (LPUGS): the sample points of the green space distance and grid producers.
+        "feature_points_pushdown": 39,
         # +2 (S3.6): the network sentinel the two ``grid_intersection_*`` indicators
         # read, flat like the regional intersection indicators'.
         # +27 (G2): the network sentinel (18) and the region rows (9) the destination
         # counts read for the metric CRS and the analysis region — singleton rows.
         # -4 (ratios): the region row of ``pop_per_sqkm``, the network sentinel of
         # ``grid_intersections_per_sqkm`` and both of ``intersections_per_sqkm``.
-        "feature_rows_flat": 52,
+        # +2 (LPUGS): the network sentinel of the green space distance and grid producers.
+        "feature_rows_flat": 54,
         # +3: ``all_cities_walkability`` reads its three grid components as
         # pushed-down value maps; +2: the two walking-threshold flags read theirs;
         # +1: the above-median flag reads ``all_cities_walkability``.
@@ -246,7 +251,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # population). +8 (ratios): ``population_per_sqkm``, ``pop_per_sqkm``,
         # ``grid_intersections_per_sqkm`` and ``intersections_per_sqkm`` each read
         # their numerator's and denominator's stored results.
-        "result_values_pushdown": 74,
+        # +1 (LPUGS): the green space access score reads its distance.
+        "result_values_pushdown": 75,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and
@@ -265,7 +271,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # ... and ``grid_population`` (S3.6).
         # -2 (ratios): ``population_per_sqkm`` and ``pop_per_sqkm`` read the stored
         # ``grid_population`` and ``region_population`` instead.
-        "observation_values_pushdown": 4,
+        # +2 (LPUGS): the ``ndvi_green`` flags the green space producers route to;
+        # +2: ``grid_green_cover_pct`` and ``green_cover_pct`` read ``green_share``.
+        "observation_values_pushdown": 8,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

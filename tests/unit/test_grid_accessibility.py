@@ -237,6 +237,8 @@ def test_grid_accessibility_specs_take_no_population_input() -> None:
             "regions",
             "destinations",
             "sample_points",
+            # only a destination that requires an observation reads it
+            *(["destination_flags"] if declaration.required_observation else []),
         }
         assert score.inputs["sample_points"].required is False
         assert not any("population" in alias for alias in score.inputs)

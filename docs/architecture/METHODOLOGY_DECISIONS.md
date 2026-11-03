@@ -2240,3 +2240,31 @@ defensible; the published method is the annual mean.
 
 **What would change our mind.** A published validation showing that another composite (median, growing season) or
 another mask (s2cloudless, Cloud Score+) classifies public green space better against ground truth.
+
+## Large public green space is a public open space of at least 1 ha whose annual mean NDVI is green
+
+**What we do.** With green space enabled, the access family of destination `large_public_green_space` routes to the
+open spaces with at least 1 ha of public area (`area_ha >= 1`, inclusive under every methodology) whose `ndvi_green`
+observation is 1, which `GreennessLoader` writes when the space's annual mean NDVI is at least `green_space.ndvi_threshold`
+(0.2). The four members keep legacy's names: `sp_distance_large_public_green_space_m`,
+`sp_access_large_public_green_space_score`, `pct_access_500m_large_public_green_space_score` and
+`pop_pct_access_500m_large_public_green_space_score`. Green cover is 100 × `green_share`: `grid_green_cover_pct` per
+cell and `green_cover_pct` for the unbuffered region (legacy's "overall greenery"). Without green space none of them is
+scheduled.
+
+**Why.** It is legacy's LPUGS (`earth-engine` @ `9bdbad12`, `_earth_engine_indicators.py` :569-601:
+`aos_ha_public >= 1` and the mean NDVI of the public part `>= 0.2`), routed like every other destination: entry points
+along the space's edge within 30 m of a street, the 500 m score, and the population-weighted share. The threshold is the
+section's one setting, so the green share and the green spaces cannot disagree on what is green.
+
+**The alternative.** Compare the NDVI inside the access producer with a threshold of its own; that would duplicate
+the setting. Or measure the NDVI over the whole open space instead of its public part (decision D6 of the green space
+study kept the stored geometry, the open space as `OpenSpaceLoader` makes it, and measures the gap later).
+
+**Evidence.** With legacy's mask, extent and grid emulated, the same NDVI gives legacy's LPUGS sets and its access
+figure exactly in seven cities (the parity study, 2026-11-02). `tests/unit/test_green_space_indicators.py` pins the
+1 ha test under the three methodologies and the scheduling without green space.
+
+**What would change our mind.** Evidence that a different area or NDVI rule (the WHO 0.5 ha within 300 m, a
+growing-season composite) reads green-space access better for health outcomes; it would be another destination row,
+not a change to this one.

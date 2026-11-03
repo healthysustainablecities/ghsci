@@ -58,6 +58,7 @@ def test_routed_destinations_route_to_the_features_they_always_did() -> None:
         "pt_gtfs_any": ("pt_stop", "all", ""),
         "pt_gtfs_freq_30": ("pt_stop", "headway_le", "30"),
         "pt_gtfs_freq_20": ("pt_stop", "headway_le", "20"),
+        "large_public_green_space": ("open_space", "area_ha_at_least", "1.0"),
     }
     # ``ROUTED[0]`` is the fresh food market: legacy's first category, and the one
     # tests pick as "a destination".
