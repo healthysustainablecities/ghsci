@@ -65,12 +65,17 @@ from ghsci.loaders.builtins.osm_network_extract import (
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
-from ghsci.spatial.network_versions import COLUMNAR_NETWORK_BUILDER_VERSION
+from ghsci.spatial.network_versions import (
+    COLUMNAR_FOLD_VERSION,
+    COLUMNAR_NETWORK_BUILDER_VERSION,
+)
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
 if TYPE_CHECKING:
+    from ghsci.spatial.columnar_fold_build import ColumnarFoldResult
     from ghsci.spatial.columnar_network import ColumnarNetworkResult
+    from ghsci.storage.interfaces.osm_network import OsmNetworkReadSpec
 
 NETWORK_BUILDER_VERSION = "prepared-pbf-osmnx-v3"
 NETWORK_LOADER_VERSION = "shared-columnar-network-v5"
@@ -79,12 +84,21 @@ _log = logging.getLogger(__name__)
 
 NetworkBuilderBackend = Literal["legacy_osmnx_xml", "columnar_v1"]
 _COLUMNAR_COMPATIBILITY_FAILURES = frozenset(
-    {"columnar_backend_unavailable", "columnar_simplifier_unavailable"}
+    {
+        "columnar_backend_unavailable",
+        "columnar_simplifier_unavailable",
+        # The fold on arrays knows which networks it cannot promise OSMnx's exact
+        # result for (spatial/columnar_fold.py:FoldUnsupported) and hands them back.
+        "columnar_fold_set_order",
+        "columnar_fold_impossible_pattern",
+    }
 )
 
 LEGACY_FOLD_VERSION: Literal["legacy-fold-v1"] = "legacy-fold-v1"
-#: The only backend that can build the legacy fold, because the fold is OSMnx's and
-#: networkx's own code. A columnar port certified against it would change this line.
+#: The fold's oracle: OSMnx's and networkx's own code. The fold can also be built on
+#: arrays (``columnar_v1``, ``spatial/columnar_fold_build.py``), which is certified
+#: against this builder and hands it the networks it cannot promise an equal result
+#: for; this stays the builder a project or a deployment names to go back to it.
 LEGACY_FOLD_BACKEND: NetworkBuilderBackend = "legacy_osmnx_xml"
 
 
@@ -140,14 +154,16 @@ class NetworkLoaderParams(BaseModel):
     def _legacy_fold_shape(self) -> Self:
         if self.legacy_fold is None:
             return self
-        # Only the OSMnx builder can fold. The fold takes any travel mode,
+        # Either builder folds, to the same network. The fold takes any travel mode,
         # simplification and component threshold: legacy GHSCI's own network is the
         # fold with the defaults (``ghsci_pedestrian``, the only profile that mirrors
         # legacy's tag filter; simplified; no threshold), and other settings build a
-        # different network because the project asked for one.
-        if self.builder_backend != LEGACY_FOLD_BACKEND:
+        # different network because the project asked for one. It has no v1 shape:
+        # legacy keeps the largest component and cuts by node.
+        if self.component_min_nodes is not None or self.edge_intersection_truncation:
             raise ValueError(
-                f"legacy_fold requires builder_backend={LEGACY_FOLD_BACKEND!r}"
+                "legacy_fold builds the legacy network shape; component_min_nodes / "
+                "edge_intersection_truncation (methodology v1) do not apply to it"
             )
         return self
 
@@ -235,16 +251,20 @@ def _network_artifact_key(
 ) -> tuple[str, dict[str, Any]]:
     """Return the project-independent scientific cache identity and manifest."""
 
+    # The fold on arrays is its own builder: only fold artifacts take its version,
+    # and a fold built by OSMnx keeps the key it always had.
+    columnar_version = (
+        COLUMNAR_NETWORK_BUILDER_VERSION
+        if params.legacy_fold is None
+        else COLUMNAR_FOLD_VERSION
+    )
     builder_versions = (
-        {
-            "requested": COLUMNAR_NETWORK_BUILDER_VERSION,
-            "fallback": NETWORK_BUILDER_VERSION,
-        }
+        {"requested": columnar_version, "fallback": NETWORK_BUILDER_VERSION}
         if params.builder_backend == "columnar_v1"
         and params.fallback_to_legacy_on_compatibility_error
         else {
             "requested": (
-                COLUMNAR_NETWORK_BUILDER_VERSION
+                columnar_version
                 if params.builder_backend == "columnar_v1"
                 else NETWORK_BUILDER_VERSION
             )
@@ -642,7 +662,7 @@ class NetworkLoader:
             fallback_error_code: str | None = None
             graph: nx.MultiDiGraph[Any, Any] | None = None
             fold_report: dict[str, int] = {}
-            columnar_result: ColumnarNetworkResult | None = None
+            columnar_result: ColumnarNetworkResult | ColumnarFoldResult | None = None
             extraction_manifest: NetworkExtractionManifest | None = None
             extraction_payload: dict[str, Any] | None = None
             backend_started = time.perf_counter()
@@ -650,13 +670,25 @@ class NetworkLoader:
             try:
                 if requested_backend == "columnar_v1":
                     try:
-                        columnar_result = self._build_columnar(
-                            pbf_path=pbf_path,
-                            region_polygon=region_polygon,
-                            guarded_polygon=guarded_polygon,
-                            params=params,
-                            target_crs=target_crs,
-                            work_dir=ctx.work_dir / "network-columnar",
+                        columnar_result = (
+                            self._build_columnar(
+                                pbf_path=pbf_path,
+                                region_polygon=region_polygon,
+                                guarded_polygon=guarded_polygon,
+                                params=params,
+                                target_crs=target_crs,
+                                work_dir=ctx.work_dir / "network-columnar",
+                            )
+                            if params.legacy_fold is None
+                            else self._build_columnar_fold(
+                                pbf_path=pbf_path,
+                                region_polygon=region_polygon,
+                                guarded_polygon=guarded_polygon,
+                                params=params,
+                                target_crs=target_crs,
+                                work_dir=ctx.work_dir / "network-columnar",
+                                fold_report=fold_report,
+                            )
                         )
                     except NetworkExtractionError as exc:
                         if not (
@@ -744,27 +776,52 @@ class NetworkLoader:
             edges_path = staging / "edges.parquet"
             serialize_started = time.perf_counter()
             if columnar_result is not None and used_backend == "columnar_v1":
-                from ghsci.spatial.columnar_network import columnar_manifest
-
-                write_network_tables_parquet(
-                    columnar_result.nodes,
-                    columnar_result.edges,
-                    nodes_path,
-                    edges_path,
+                from ghsci.spatial.columnar_network import (
+                    ColumnarNetworkResult,
+                    columnar_manifest,
                 )
-                columnar_metadata = columnar_manifest(columnar_result)
-                scientific_identity = {
-                    "semantic_network_sha256": columnar_metadata[
-                        "semantic_network_sha256"
-                    ]
-                }
-                # Per-stage node/edge counts (guarded_raw → guarded_component →
-                # guarded_simplified → final_truncated → final_component): the
-                # only record of how much network each filter discarded.
-                # Computed all along and previously thrown away here, which
-                # left component/truncation losses invisible to users.
-                stage_counts = columnar_metadata["stage_counts"]
-                builder_version = COLUMNAR_NETWORK_BUILDER_VERSION
+
+                if params.legacy_fold is None:
+                    assert isinstance(columnar_result, ColumnarNetworkResult)
+                    write_network_tables_parquet(
+                        columnar_result.nodes,
+                        columnar_result.edges,
+                        nodes_path,
+                        edges_path,
+                    )
+                    columnar_metadata = columnar_manifest(columnar_result)
+                    scientific_identity = {
+                        "semantic_network_sha256": columnar_metadata[
+                            "semantic_network_sha256"
+                        ]
+                    }
+                    # Per-stage node/edge counts (guarded_raw → guarded_component →
+                    # guarded_simplified → final_truncated → final_component): the
+                    # only record of how much network each filter discarded.
+                    # Computed all along and previously thrown away here, which
+                    # left component/truncation losses invisible to users.
+                    stage_counts = columnar_metadata["stage_counts"]
+                    builder_version = COLUMNAR_NETWORK_BUILDER_VERSION
+                else:
+                    write_network_tables_parquet(
+                        columnar_result.nodes,
+                        columnar_result.edges,
+                        nodes_path,
+                        edges_path,
+                        highway=True,
+                    )
+                    # The identity the OSMnx build of the fold has, over the same
+                    # tables, so the two builders' networks compare by it.
+                    scientific_identity = {
+                        "semantic_legacy_network_sha256": legacy_network_sha256(
+                            columnar_result.nodes, columnar_result.edges
+                        )
+                    }
+                    stage_counts = {
+                        name: asdict(count)
+                        for name, count in columnar_result.stage_counts.items()
+                    }
+                    builder_version = COLUMNAR_FOLD_VERSION
                 stage_seconds = dict(sorted(columnar_result.stage_seconds.items()))
                 core_total = stage_seconds.pop("total")
                 peak_rss_bytes = max(
@@ -1022,30 +1079,8 @@ class NetworkLoader:
             DuckDbOsmPbfNetworkReader,
             OsmPbfNetworkReadError,
         )
-        from ghsci.storage.interfaces.osm_network import (
-            OsmNetworkReadSpec,
-            OsmTagExclusion,
-        )
 
-        profile = resolve_profile(params.profile)
-        if params.apply_osmnx_simplify:
-            try:
-                from pyrosm.graph_simplify import simplify_graph as _simplify_graph
-            except ImportError as exc:
-                raise NetworkExtractionError(
-                    "The columnar network backend requires pyrosm 0.13 or newer.",
-                    error_code="columnar_simplifier_unavailable",
-                    context={"network_builder_backend": "columnar_v1"},
-                ) from exc
-            del _simplify_graph
-        spec = OsmNetworkReadSpec(
-            required_tags=profile.required_tags,
-            exclusions=tuple(
-                OsmTagExclusion(key=rule.key, pattern=rule.pattern)
-                for rule in profile.exclusions
-            ),
-            bidirectional=profile.bidirectional,
-        )
+        spec = _columnar_read_spec(params)
         try:
             return build_columnar_network(
                 reader=DuckDbOsmPbfNetworkReader(temp_parent=work_dir),
@@ -1068,6 +1103,86 @@ class NetworkLoader:
                 error_code=exc.error_code,
                 context={"network_builder_backend": "columnar_v1"},
             ) from exc
+
+    def _build_columnar_fold(
+        self,
+        *,
+        pbf_path: Path,
+        region_polygon: Any,
+        guarded_polygon: Any,
+        params: NetworkLoaderParams,
+        target_crs: str,
+        work_dir: Path,
+        fold_report: dict[str, int],
+    ) -> ColumnarFoldResult:
+        """The legacy fold on arrays: the network ``_build_graph`` gives, without a
+        graph object. What it cannot promise OSMnx's exact result for it refuses with
+        a code in ``_COLUMNAR_COMPATIBILITY_FAILURES``, and the caller builds the
+        network with OSMnx."""
+        from ghsci.spatial.columnar_fold_build import (
+            ColumnarFoldOptions,
+            build_columnar_fold,
+        )
+        from ghsci.spatial.columnar_network import ColumnarNetworkBuildError
+        from ghsci.storage.duckdb.osm_network import (
+            DuckDbOsmPbfNetworkReader,
+            OsmPbfNetworkReadError,
+        )
+
+        assert params.legacy_fold is not None
+        spec = _columnar_read_spec(params)
+        try:
+            result = build_columnar_fold(
+                reader=DuckDbOsmPbfNetworkReader(temp_parent=work_dir),
+                pbf_path=pbf_path,
+                region_polygon=region_polygon,
+                guarded_polygon=guarded_polygon,
+                read_spec=spec,
+                target_crs=target_crs,
+                options=ColumnarFoldOptions(
+                    simplify=params.apply_osmnx_simplify,
+                    retain_all=params.retain_all,
+                    connection_threshold=params.connection_threshold,
+                    dangle_prune_m=params.legacy_fold.dangle_prune_m,
+                ),
+            )
+        except (ColumnarNetworkBuildError, OsmPbfNetworkReadError) as exc:
+            raise NetworkExtractionError(
+                str(exc),
+                error_code=exc.error_code,
+                context={"network_builder_backend": "columnar_v1"},
+            ) from exc
+        fold_report.update(result.fold_report)
+        return result
+
+
+def _columnar_read_spec(params: NetworkLoaderParams) -> OsmNetworkReadSpec:
+    """What the columnar reader selects for this project, after checking that the
+    simplifier the columnar builders use is installed."""
+    from ghsci.storage.interfaces.osm_network import (
+        OsmNetworkReadSpec,
+        OsmTagExclusion,
+    )
+
+    profile = resolve_profile(params.profile)
+    if params.apply_osmnx_simplify:
+        try:
+            from pyrosm.graph_simplify import simplify_graph as _simplify_graph
+        except ImportError as exc:
+            raise NetworkExtractionError(
+                "The columnar network backend requires pyrosm 0.13 or newer.",
+                error_code="columnar_simplifier_unavailable",
+                context={"network_builder_backend": "columnar_v1"},
+            ) from exc
+        del _simplify_graph
+    return OsmNetworkReadSpec(
+        required_tags=profile.required_tags,
+        exclusions=tuple(
+            OsmTagExclusion(key=rule.key, pattern=rule.pattern)
+            for rule in profile.exclusions
+        ),
+        bidirectional=profile.bidirectional,
+    )
 
 
 __all__ = [

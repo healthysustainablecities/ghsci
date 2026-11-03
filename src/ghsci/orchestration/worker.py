@@ -150,6 +150,7 @@ def _resolve_worker_apply_args(
         gtfs_link_queries=job.gtfs_link_queries,
         gtfs_link_deadline_s=deployment.gtfs.link_download_deadline_s,
         network_builder_backend=backend,
+        legacy_fold_engine=rollout.legacy_fold_engine,
     )
 
 

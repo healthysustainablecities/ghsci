@@ -44,6 +44,7 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 
 if TYPE_CHECKING:
     from ghsci.indicators.methodology import MethodologyPolicy
+    from ghsci.orchestration.network_rollout import LegacyFoldEngine
 
 _LOG = logging.getLogger(__name__)
 
@@ -121,6 +122,7 @@ def resolve_apply_args(
     gtfs_link_queries: Mapping[str, str] | None = None,
     gtfs_link_deadline_s: float | None = None,
     network_builder_backend: str | None = None,
+    legacy_fold_engine: LegacyFoldEngine = "oracle",
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
 
@@ -168,6 +170,7 @@ def resolve_apply_args(
         gtfs_link_queries=gtfs_link_queries,
         gtfs_link_deadline_s=gtfs_link_deadline_s,
         network_builder_backend=network_builder_backend,
+        legacy_fold_engine=legacy_fold_engine,
     )
 
 
@@ -246,6 +249,7 @@ def _shape_apply_args(
     gtfs_link_queries: Mapping[str, str] | None = None,
     gtfs_link_deadline_s: float | None = None,
     network_builder_backend: str | None,
+    legacy_fold_engine: LegacyFoldEngine = "oracle",
 ) -> ResolvedApplyArgs:
     """Pure: ``(config, provisioned ids, canonical params) → ResolvedApplyArgs``."""
     from ghsci.indicators.methodology import resolve_methodology
@@ -446,6 +450,7 @@ def _shape_apply_args(
         gtfs_link_queries=gtfs_link_queries,
         gtfs_link_deadline_s=gtfs_link_deadline_s,
         network_builder_backend=network_builder_backend,
+        legacy_fold_engine=legacy_fold_engine,
     )
 
     return ResolvedApplyArgs(
@@ -504,6 +509,7 @@ def _shape_osm_chain(
     gtfs_link_queries: Mapping[str, str] | None = None,
     gtfs_link_deadline_s: float | None = None,
     network_builder_backend: str | None = None,
+    legacy_fold_engine: LegacyFoldEngine = "oracle",
 ) -> None:
     """Extend ``loader_classes`` + ``params_by_role`` with the OSM-dependent
     chain (OsmLoader, NetworkLoader, accessibility chain, optional GtfsLoader).
@@ -549,24 +555,33 @@ def _shape_osm_chain(
     legacy_fold: dict[str, Any] | None = None
     if policy.network_construction == "legacy_directed_fold":
         legacy_fold = _legacy_fold_params(project_config, policy)
-        if backend != LEGACY_FOLD_BACKEND:
-            # The default builder is columnar, so a methodology that needs OSMnx's own
-            # graph code cannot wait for the user to ask for it: the methodology
-            # wins. Say so when a deployment-wide force (not the project's setting)
-            # is what it overrides. The callers pass the project's own builder when
-            # nothing forces one, so a force equal to it cannot be told apart here
-            # and loses silently too.
-            if network_builder_backend not in (None, sn.builder_backend):
+        # The fold is built on arrays (``columnar_v1``) unless OSMnx is asked for,
+        # by the deployment's ``legacy_fold_engine`` (the fold-only way back) or by
+        # the builder in force, the project's own or a box-wide one. The default
+        # builder is columnar, which is not a request for the arrays: the engine
+        # setting is what turns them on. Where the arrays refuse a network they
+        # cannot promise OSMnx's exact result for, the loader builds it with OSMnx.
+        if legacy_fold_engine == "auto" and backend != LEGACY_FOLD_BACKEND:
+            backend, fallback = "columnar_v1", True
+        else:
+            # Say so when a deployment-wide force (not the project's setting) is what
+            # the fold-only setting overrides. The callers pass the project's own
+            # builder when nothing forces one, so a force equal to it cannot be told
+            # apart here and loses silently too.
+            if backend != LEGACY_FOLD_BACKEND and network_builder_backend not in (
+                None,
+                sn.builder_backend,
+            ):
                 _LOG.warning(
-                    "methodology %s builds the street network with %s; the "
-                    "deployment's forced %s builder is not used for this project",
+                    "methodology %s builds the street network with %s while the "
+                    "deployment's legacy_fold_engine is %s; its forced %s builder "
+                    "is not used for this project",
                     policy.version,
                     LEGACY_FOLD_BACKEND,
+                    legacy_fold_engine,
                     network_builder_backend,
                 )
-            backend = LEGACY_FOLD_BACKEND
-        # Meaningful only with the columnar builder.
-        fallback = False
+            backend, fallback = LEGACY_FOLD_BACKEND, False
     # ``policy`` (the project's science version) decides the loader-side shape
     # policies (component retention, AOI truncation, junction dedup).
     # Resolver-owned keys, spread after the typed sections so they always win.

@@ -89,7 +89,7 @@ is absent, malformed, or insufficient.
 | `apply_osmnx_simplify` | `bool` | `true` | Apply OSMnx topological simplification. |
 | `builder_backend` | `legacy_osmnx_xml \| columnar_v1` | `columnar_v1` | Explicit construction backend. |
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `false` | Retry legacy only for classified missing-runtime compatibility failures. |
-| `legacy_fold` | `LegacyFoldSpec \| null` | `null` | Build the network the way legacy GHSCI does: a directed OSMnx read folded into an undirected graph, then short dead ends dropped (`dangle_prune_m`). Resolver-owned from the methodology; requires `builder_backend=legacy_osmnx_xml`, and takes any profile, simplification and component threshold (legacy's own network is the fold with the defaults). Left out of the dump while unset. |
+| `legacy_fold` | `LegacyFoldSpec \| null` | `null` | Build the network the way legacy GHSCI does: a directed OSMnx read folded into an undirected graph, then short dead ends dropped (`dangle_prune_m`). Resolver-owned from the methodology. Either builder builds it, to the same network: `legacy_osmnx_xml` (OSMnx and networkx, the oracle) or `columnar_v1` (the engine on arrays, with `fallback_to_legacy_on_compatibility_error` to hand OSMnx what the arrays cannot promise an equal result for). It takes any profile, simplification and component threshold (legacy's own network is the fold with the defaults) and refuses `component_min_nodes` and `edge_intersection_truncation`. Left out of the dump while unset. |
 
 Source freshness belongs to the OSM PBF source, not to graph construction.
 Fallback is never permitted for corrupt/incomplete data, empty topology,
@@ -152,12 +152,13 @@ origins (walked from the first vertex) agree, within 1e-8 m for coordinates. Tha
 comparison is the parity workspace's `harness/s1_3b_network.py`; the unit tests pin the
 semantics on small networks and a golden master on the bundled 2023 extract.
 
-### A columnar engine for the fold (in progress, not wired)
+### A columnar engine for the fold (wired, off by default)
 
 The fold takes about 250 s and 12.7 GiB on Greater London in the OSMnx build above; a
 spike (`reports/benchmarks/legacy_fold_columnar_spike_20261027.md`) reproduced it bit for
-bit on NumPy arrays and one numba kernel in 17 s and 5.1 GiB. The engine is being built
-in pieces behind the OSMnx build, which stays the oracle and the fallback. So far:
+bit on NumPy arrays and one numba kernel in 17 s and 5.1 GiB. The engine was built in
+pieces behind the OSMnx build, which stays the oracle and the fallback, and is wired to
+the loader behind a switch that is off by default (below). The pieces:
 
 - `DuckDbOsmPbfNetworkReader.read_ways` returns the ways a profile selects and every
   node they reference as flat arrays (`RawWayTables`: ids ascending, coordinates to
@@ -203,6 +204,24 @@ in pieces behind the OSMnx build, which stays the oracle and the fallback. So fa
   `connection_threshold` and the prune equal on Las Palmas and on Olomouc; 40 random
   sub-regions of Las Palmas equal or failing with the same code. London takes 17 s and
   4.5 GiB against 250-290 s and 12 GiB.
+
+How the loader uses it. `builder_backend=columnar_v1` with a `legacy_fold` builds the
+fold with `build_columnar_fold` where `legacy_osmnx_xml` builds it with OSMnx; the
+resolver picks between them from the deployment's `executor.legacy_fold_engine`
+(`oracle`, the default, or `auto`), unless the project or the box names
+`legacy_osmnx_xml`, which keeps OSMnx. `auto` also sets
+`fallback_to_legacy_on_compatibility_error`: a `FoldUnsupported`
+(`columnar_fold_set_order`, `columnar_fold_impossible_pattern`) is a compatibility
+failure, and the loader builds that network with OSMnx and records
+`network_builder_fallback_used` and the code. Any other failure stays a failure, with
+the code OSMnx's build gives. The artifact is the same either way: the same
+`semantic_legacy_network_sha256` and the same parquet bytes (`write_network_tables_parquet`
+takes `highway=True` for the fold), the same counters in the `legacy_fold` block of the
+manifest; what differs is `network_builder_backend_used`, `network_builder_version`
+(`columnar-fold-v1`) and the cache key, whose `builder_versions` names the engine, so
+going back to OSMnx reuses what OSMnx built and the two never stand in for each other.
+The engine reads in id order whatever order the file holds, and refuses a repeated id.
+`legacy_fold_engine=oracle` is the way back, for the fold alone.
 
 ## Extraction correctness and performance
 

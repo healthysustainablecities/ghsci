@@ -1752,6 +1752,7 @@ non-destructive parent-death recovery drill without contacting external services
 | `GHSCI_EXECUTOR__HOST_MEMORY_RESERVE_BYTES` | `2147483648` | Held for API/OS. Installed RAM derives a stricter worker-slot limit automatically. |
 | `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `42949672960` | Hard allocated scratch growth per worker, 40 GiB. The columnar reader spills up to 20x the PBF, more as its memory limit falls, so this trades against the memory ceiling. Free space also limits live worker slots; `0` disables both controls. |
 | `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` | `configured` | `configured` runs each project's own backend; `legacy_osmnx_xml` is the emergency rollback. The retired `canary` value stops the API from starting. |
+| `GHSCI_EXECUTOR__LEGACY_FOLD_ENGINE` | `oracle` | Builder of the `legacy_v4_16` street network: `auto` builds it on arrays (same network bit for bit, far less time and memory) and hands OSMnx what the arrays cannot promise an equal result for; `oracle` builds it with OSMnx. Fold-only: the way back to OSMnx without sending other projects to the slow builder. |
 
 The immutable-release switch applies narrow migrations to the persistent host
 `.env` before restarting the API. It upgrades only the retired shipped defaults

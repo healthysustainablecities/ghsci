@@ -33,7 +33,7 @@ from ghsci.storage.errors import (
     DbLockedError,
     UnresolvableConfigError,
 )
-from ghsci.storage.ids import ConfigSnapshotId, ProjectId
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.workflow import (
     IN_FLIGHT_PHASE_STATUSES,
@@ -588,7 +588,7 @@ class AnalysisStateService:
                         report_state = failed
 
         map_state, indicator_state, report_state = self._with_affected(
-            project_key, config, map_state, indicator_state, report_state
+            project_id, config, map_state, indicator_state, report_state
         )
 
         # --- Results: what the view can paint RIGHT NOW ----------------
@@ -670,7 +670,7 @@ class AnalysisStateService:
 
     def _with_affected(
         self,
-        project_key: str,
+        project_id: ProjectId,
         config: ProjectConfig,
         *components: AnalysisComponentState,
     ) -> tuple[AnalysisComponentState, ...]:
@@ -686,11 +686,16 @@ class AnalysisStateService:
         try:
             by_phase = impact(
                 config,
-                {phase: Built(*self._built(project_key, phase)) for phase in phases},
+                {
+                    phase: Built(
+                        *self._built(str(project_id), phase, project_id=project_id)
+                    )
+                    for phase in phases
+                },
                 code_version=code_version(),
             )
         except Exception:  # noqa: BLE001 - the preview never fails the state
-            _log.warning("impact preview failed for %s", project_key, exc_info=True)
+            _log.warning("impact preview failed for %s", project_id, exc_info=True)
             return components
         return tuple(
             component
@@ -712,24 +717,62 @@ class AnalysisStateService:
         )
 
     def _built(
-        self, project_key: str, phase_key: str
-    ) -> tuple[ProjectConfig | None, str | None]:
-        """The settings and the deployed code a phase's current output was built
-        with; ``(None, None)`` when it has none or its snapshot cannot be read."""
+        self, project_key: str, phase_key: str, *, project_id: ProjectId | None = None
+    ) -> tuple[ProjectConfig | None, str | None, frozenset[str] | None]:
+        """The settings, the deployed commit and (given ``project_id``) the nodes'
+        own code identities a phase's current output was built with; ``(None, None,
+        None)`` when it has none or its snapshot cannot be read."""
         outputs, workflows, _ = self._plane()
         published = current_publication(outputs, workflows, project_key, phase_key)
         if published is None or published.workflow.config_snapshot_id is None:
-            return None, None
+            return None, None, None
         try:
             snapshot = self._backend.project_config.get_snapshot(
                 ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
             )
-            return (
-                project_config_from_stored_json(snapshot.config_json),
-                published.workflow.code_version,
-            )
+            config = project_config_from_stored_json(snapshot.config_json)
         except Exception:  # noqa: BLE001 - an unreadable snapshot has no build to compare
-            return None, None
+            return None, None, None
+        return (
+            config,
+            published.workflow.code_version,
+            self._recorded_codes(project_id, phase_key, published.phase.id, config)
+            if project_id is not None
+            else None,
+        )
+
+    def _recorded_codes(
+        self,
+        project_id: ProjectId,
+        phase_key: str,
+        phase_run_id: str,
+        config: ProjectConfig,
+    ) -> frozenset[str] | None:
+        """The code identities a phase's current output recorded: each loader's in
+        its ingestion run, each indicator's in its result set. ``None`` when it
+        recorded none (built before they were) or the project database cannot
+        be read; the preview then compares the deployed commit."""
+        try:
+            project = self._backend.open_project_backend(project_id)
+            if phase_key == _MAP_PHASE:
+                recorded = {
+                    run.details_json.get("loader_code_version")
+                    for run in project.ingestion_run.list_by_phase_run(
+                        RunId(UUID(phase_run_id))
+                    )
+                }
+            elif phase_key == _INDICATOR_PHASE:
+                recorded = {
+                    rs.lineage_json.get("code")
+                    for rs in project.indicator_result.current_succeeded_sets_by_slug(
+                        network_mode=config.street_network.profile, scenario_id=None
+                    ).values()
+                }
+            else:
+                return None
+        except Exception:  # noqa: BLE001 - a read model never fails the state
+            return None
+        return frozenset(c for c in recorded if isinstance(c, str)) or None
 
     def _built_config(self, project_key: str) -> ProjectConfig | None:
         """The configuration the current indicator results were produced under.

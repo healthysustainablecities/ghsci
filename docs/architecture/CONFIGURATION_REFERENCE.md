@@ -440,6 +440,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `worker_scratch_limit_bytes` | `int >= 0` | `42949672960` | Hard 40 GiB ceiling on allocated scratch growth during one worker. Sparse logical bytes do not count; symlinks are not followed. Free space also derives a stricter live worker-slot limit, so a worker is not admitted when its full allowance cannot fit. `0` disables both enforcement and disk-derived admission. |
 | `resource_poll_interval_s` | `float` (0.25–60) | `2.0` | Parent-side memory and scratch sampling interval. |
 | `network_backend_rollout_mode` | `configured \| legacy_osmnx_xml \| columnar_v1` | `configured` | Execution-time deployment override. `configured` respects project intent; the named modes force the box (the emergency rollback). |
+| `legacy_fold_engine` | `auto \| oracle` | `oracle` | Builder of the street network of a project whose methodology folds it the legacy way (`legacy_v4_16`). `auto` builds it on arrays and hands OSMnx the networks the arrays cannot promise an equal result for; `oracle` builds it with OSMnx and networkx. Changing it is the way back to OSMnx and touches no other project; a project whose `street_network.builder_backend` is `legacy_osmnx_xml` gets OSMnx either way. |
 | `reconcile_orphaned_at_startup` | `bool` | `True` | Run orphan reconciliation pass during app construction. **Set `False`** for multi-worker uvicorn deployments to avoid split-brain. |
 | `apply_in_subprocess` | `bool` | `True` | Run each apply in a separate OS process rather than a thread in the API process. The apply loads a heavy native stack (DuckDB-spatial, GDAL, GEOS, PROJ, osmium/OSMnx, rasterio, Arrow); in-process alongside concurrent reads it caused native heap corruption that crashed the server. The worker owns the project DB exclusively for the run (DuckDB is single-writer per file), so Explore for that project is briefly unavailable. `False` is for tests that stub the loader chain in-process. |
 | `admission_marker_path` | `Path \| None` | `None` | Deploy-time drain barrier. While this file exists the API refuses **new** mutating work with `503` while existing leases drain to zero; reads are unaffected. Unset (default) the barrier is inert. Production sets `/opt/ghsci/.apply-blocked` — deliberately **outside** `data_dir`, so a factory reset cannot clear it. Assumes single-worker uvicorn (the lease count lives in one process's memory). See `docs/DEPLOY.md`. |
@@ -969,6 +970,7 @@ startup failure rather than a default, and `privacy`, listed in full in §8.2.
 | `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `executor.worker_scratch_limit_bytes` |
 | `GHSCI_EXECUTOR__RESOURCE_POLL_INTERVAL_S` | `executor.resource_poll_interval_s` |
 | `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` | `executor.network_backend_rollout_mode` |
+| `GHSCI_EXECUTOR__LEGACY_FOLD_ENGINE` | `executor.legacy_fold_engine` |
 | `GHSCI_MAIL__MODE` | `mail.mode` (`manual` \| `smtp`) |
 | `GHSCI_MAIL__TRANSPORT` | `mail.transport` (`tls` \| `starttls` \| `plain_dev`) |
 | `GHSCI_MAIL__HOST` | `mail.host` |
