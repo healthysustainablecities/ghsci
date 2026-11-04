@@ -164,6 +164,16 @@ def _current_rows(project_backend: Any) -> dict[str, list[str]]:
     }
 
 
+def _generations(project_backend: Any) -> list[Any]:
+    """Every generation the store holds, which anything reading it keys on."""
+    return sorted(
+        project_backend._con.execute(
+            "SELECT domain, scope_key, generation::VARCHAR "
+            "FROM catalog.input_generation"
+        ).fetchall()
+    )
+
+
 def _count_applies(project_backend: Any, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     applies: list[Any] = []
     apply = project_backend.apply_curated_write_batch
@@ -220,5 +230,81 @@ def test_green_space_off_and_on_through_real_reapplies(
     assert not set(back["green"]) & set(built["green"])
 
     # And an identical re-apply leaves them as they are.
+    applies.clear()
     _apply(backends, park_loader, tmp_path, _ON, "on-settled")
+    assert applies == []
     assert _current_rows(project_backend) == back
+
+
+@pytest.mark.integration
+def test_an_identical_green_reapply_writes_nothing_and_still_asks_for_scenes(
+    backends: tuple[Any, Any, ProjectId],
+    park_loader: type,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, project_backend, _ = backends
+    searches: list[dict[str, Any]] = []
+    monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), searches))
+    _apply(backends, park_loader, tmp_path, _ON, "on")
+    rows, generations = _current_rows(project_backend), _generations(project_backend)
+    applies = _count_applies(project_backend, monkeypatch)
+    searches.clear()
+
+    _apply(backends, park_loader, tmp_path, _ON, "again")
+
+    assert applies == []
+    assert len(searches) == 1
+    assert _current_rows(project_backend) == rows
+    assert _generations(project_backend) == generations
+
+
+@pytest.mark.integration
+def test_a_green_rederive_of_identical_rows_moves_no_generation(
+    backends: tuple[Any, Any, ProjectId],
+    park_loader: type,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The way back when reuse is in doubt: no manifest, so every loader derives
+    again, and identical rows leave what reads them with nothing to redo."""
+    _, project_backend, _ = backends
+    monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
+    _apply(backends, park_loader, tmp_path, _ON, "on")
+    rows, generations = _current_rows(project_backend), _generations(project_backend)
+    applies = _count_applies(project_backend, monkeypatch)
+    monkeypatch.setattr(project_backend.loader_manifest, "get_manifest", lambda _: None)
+
+    _apply(backends, park_loader, tmp_path, _ON, "again")
+
+    assert len(applies) == 4
+    assert _current_rows(project_backend) == rows
+    assert _generations(project_backend) == generations
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("found", [1, 0], ids=["one-scene", "no-scene"])
+def test_a_new_scene_rebuilds_what_reuse_would_otherwise_keep(
+    found: int,
+    backends: tuple[Any, Any, ProjectId],
+    park_loader: type,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, project_backend, _ = backends
+    scenes = s2.scenes(tmp_path)
+    catalogue = scenes[-found:] if found else []
+    monkeypatch.setattr(httpx, "post", s2.fake_search(catalogue, []))
+    _apply(backends, park_loader, tmp_path, _ON, "on")
+    before = _current_rows(project_backend)
+    applies = _count_applies(project_backend, monkeypatch)
+
+    catalogue[:] = scenes
+    _apply(backends, park_loader, tmp_path, _ON, "new-scene")
+
+    assert len(applies) == 1 and applies[0].observations
+    assert applies[0].details_json["scene_ids"] == ["S2A_a", "S2B_b"]
+    after = _current_rows(project_backend)
+    assert after["green"] and after["green"] != before["green"]
+    assert after["features"] == before["features"]
+    assert after["other"] == before["other"]
