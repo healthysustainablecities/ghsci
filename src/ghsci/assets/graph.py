@@ -12,8 +12,10 @@ code itself:
 - a loader's ``upstream_loaders``;
 - an indicator's inputs, through the loader that produces each feature type it
   reads (the rows, observations and attributes of a type, and the containment
-  edges of its rows, are all written by that type's producer), including the
-  parent type of a grouped input and the grain of a grouped upstream result;
+  edges of its rows, are written by that type's producer), including the parent
+  type of a grouped input and the grain of a grouped upstream result, and
+  through the loader that declares an observation it reads, which may write on
+  another loader's rows (greenness on the region's);
 - an indicator's ``IndicatorResultInput`` dependencies;
 - the indicators the report draws (``reports.build.REPORT_SLUGS``).
 """
@@ -75,6 +77,11 @@ def build_graph(
         for role, spec in loader_specs.items()
         for type_slug in spec.produces_feature_types
     }
+    observer = {
+        key: loader_node(role)
+        for role, spec in loader_specs.items()
+        for key in spec.produces_observation_keys
+    }
     parents: dict[str, frozenset[str]] = {
         loader_node(role): frozenset(
             loader_node(up) for up in spec.upstream_loaders if up in loader_specs
@@ -92,6 +99,8 @@ def build_graph(
                     if inp.grouped_by is not None:
                         types.add(upstream.result_grain)
             inputs |= {producer[t] for t in types if t in producer}
+            if (key := getattr(inp, "attribute_key", None)) in observer:
+                inputs.add(observer[key])
         parents[indicator_node(slug)] = frozenset(inputs)
     parents[REPORT] = frozenset(
         indicator_node(slug) for slug in report_slugs if slug in indicator_specs
@@ -104,13 +113,14 @@ def build_graph(
 
 def project_graph(project_config: Any) -> AssetGraph:
     """The graph of this project: its data preparation plan's loaders, the
-    indicators it computes (the catalog minus ``indicators.disabled``), and the
-    report. Raises ``UnresolvableConfigError`` for a config no run could
+    indicators that plan lets a run compute (``planned_indicator_slugs``), and
+    the report. Raises ``UnresolvableConfigError`` for a config no run could
     resolve either."""
-    import ghsci.indicators.builtins  # noqa: F401 - the catalog the graph is over
     from ghsci.indicators import indicator_registry
-    from ghsci.indicators.config import disabled_slugs
-    from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
+    from ghsci.orchestration.resolver.apply_resolution import (
+        planned_indicator_slugs,
+        planned_loader_classes,
+    )
     from ghsci.reports.build import REPORT_SLUGS
 
     specs = [
@@ -118,11 +128,9 @@ def project_graph(project_config: Any) -> AssetGraph:
         for cls in planned_loader_classes(project_config)
     ]
     loaders = {spec.integration_role: spec for spec in specs}
-    disabled = disabled_slugs(project_config)
     indicators = {
-        spec.slug: spec
-        for spec in indicator_registry.all_specs()
-        if spec.slug not in disabled
+        slug: indicator_registry.get_spec(slug)
+        for slug in planned_indicator_slugs(project_config)
     }
     return build_graph(loaders, indicators, REPORT_SLUGS)
 

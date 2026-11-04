@@ -23,6 +23,7 @@ from ghsci.settings import (
     RegionFromBounds,
     SourceSelection,
 )
+from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.testing import make_population_source, make_project_config
@@ -102,7 +103,53 @@ def test_removing_every_feed_updates_what_read_the_stops() -> None:
     listed = _listed(impact(draft, _built(built), code_version="v1"))
     assert listed[loader_node("gtfs")].status == "will_update"
     readers = project_graph(built).descendants([loader_node("gtfs")]) - {REPORT}
-    assert readers <= set(listed)
+    still_run = readers & set(project_graph(draft).parents)
+    assert still_run <= set(listed)
+    # What needed the stops is no step of the next run, so it is not counted.
+    assert readers - still_run
+    assert not (readers - still_run) & set(listed)
+
+
+def test_a_change_to_every_indicator_lists_only_those_a_run_schedules() -> None:
+    built = make_project_config()
+    draft = built.model_copy(
+        update={
+            "street_network": built.street_network.model_copy(
+                update={"profile": "walking"}
+            )
+        }
+    )
+    listed = _listed(impact(draft, _built(built), code_version="v1"))
+    assert {n for n in listed if n.startswith("indicator:")} == {
+        n for n in project_graph(draft).parents if n.startswith("indicator:")
+    }
+    assert indicator_node("sp_distance_pt_gtfs_any_m") not in listed
+
+
+def test_green_space_reaches_the_indicators_that_read_its_observations() -> None:
+    """Its loader writes no feature type of its own, only observations on the
+    rows of others, so the edge to its readers runs through those."""
+    off = make_project_config()
+    on = off.model_copy(update={"green_space": GreenSpaceConfig(enabled=True)})
+    readers = {
+        n for n in set(project_graph(on).parents) - set(project_graph(off).parents)
+    } - {loader_node("greenness")}
+    assert len(readers) == 6
+
+    def indicators(listed: dict[str, Any]) -> set[str]:
+        return {n for n in listed if n.startswith("indicator:")}
+
+    enabled = _listed(impact(on, _built(off), code_version="v1"))
+    assert enabled[loader_node("greenness")].status == "will_update"
+    assert indicators(enabled) == readers
+
+    stricter = on.model_copy(
+        update={"green_space": GreenSpaceConfig(enabled=True, ndvi_threshold=0.3)}
+    )
+    moved = _listed(impact(stricter, _built(on), code_version="v1"))
+    assert moved[loader_node("greenness")].status == "will_update"
+    assert indicators(moved) == readers
+    assert {moved[n].status for n in readers} == {"will_check"}
 
 
 def test_reasons_name_the_region_and_the_population_source() -> None:
