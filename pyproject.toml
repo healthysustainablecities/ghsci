@@ -22,10 +22,11 @@ dependencies = [
     #
     # NOTE the two knobs are independent. Geometry shredding — the suspected
     # trigger — is only ever WRITTEN when DuckDB's `storage_compatibility_version`
-    # is v1.5.0+. 2.0 defaults that to `latest` for a file it creates, and a file
-    # from before 2.0 keeps its own version, so `connection.py` setting
-    # `geometry_minimum_shredding_size = -1` is what keeps new project DBs
-    # unshredded (verified: `pragma_storage_info` reports GEOMETRY segments).
+    # is v1.5.0+. 2.0 defaults that to `latest` for a file it creates, so
+    # `connection.py` pins it to v0.10.2, which also keeps every file readable by
+    # the previous release after a rollback, and project DBs stay unshredded
+    # (verified: `pragma_storage_info` reports GEOMETRY segments). It also sets
+    # `geometry_minimum_shredding_size = -1`, which is belt-and-braces.
     "duckdb==2.0.0",
     "pydantic[email]>=2.13.0",         # M1+ IDL pipeline (everywhere)
     "pydantic-settings>=2.14.0",       # M1 DeploymentConfig

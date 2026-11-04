@@ -44,6 +44,15 @@ __all__ = [
     "preinstall_spatial",
 ]
 
+# The storage version of every file GHSCI creates, the one 1.5 wrote. A file at
+# DuckDB 2.0's default (`latest`, storage version 69) cannot be opened by 1.5.x, and
+# `deploy/switch.sh --rollback` flips the application and restores no database, so
+# that default would strand each project created or compacted after a deploy.
+# It is a setting of the open: `SET` afterwards leaves the file's version alone,
+# and a second open of one path with a different config is refused, so every
+# open of a project file goes through `open_connection`.
+_STORAGE_VERSION = "v0.10.2"
+
 # Substrings DuckDB uses once an instance is fatally invalidated. Matched
 # case-insensitively across the WHOLE exception chain — deliberately the same
 # shape as the "lock" probe below, not a framework.
@@ -285,9 +294,9 @@ def _apply_pragmas(
     # which declares no GEOMETRY columns. Scope is GLOBAL = per DuckDB instance,
     # so this one SET covers every per-thread cursor derived from `con`.
     #
-    # Load-bearing since DuckDB 2.0: `storage_compatibility_version` now defaults
-    # to `latest`, which allows shredding in every file 2.0 creates. A file that
-    # predates 2.0 keeps its own storage version.
+    # Belt-and-braces, not the load-bearing fix: shredding is only WRITTEN when
+    # `storage_compatibility_version` is v1.5.0+, and `_STORAGE_VERSION` is below
+    # that. This keeps shredding off if that ever changes.
     con.execute(
         "SET geometry_minimum_shredding_size = "
         f"{int(deployment.storage.geometry_shredding_min_rows)}"
@@ -339,7 +348,9 @@ def open_connection(
 
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        con = duckdb.connect(str(path))
+        con = duckdb.connect(
+            str(path), config={"storage_compatibility_version": _STORAGE_VERSION}
+        )
     except duckdb.IOException as exc:
         # A conflicting single-writer lock (another — or an orphaned — process
         # holds the DB). Surface as a typed, retryable 409 instead of a raw 500,

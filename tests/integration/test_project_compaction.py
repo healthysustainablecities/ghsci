@@ -153,6 +153,27 @@ def test_compaction_leaves_geometry_unshredded(tmp_path: Path) -> None:
         assert ("GEOMETRY",) in segments and ("DOUBLE",) not in segments
 
 
+def test_a_compacted_file_stays_readable_by_the_previous_release(
+    tmp_path: Path,
+) -> None:
+    """A rollback restores no database: 1.5.x must still open what 2.0 created."""
+    with open_backend("duckdb", tmp_path) as backend:
+        opened = open_project(backend)
+        project_id = ProjectId(opened.project_id)
+
+        def storage_version() -> str:
+            con = backend.open_project_backend(project_id).feature._con  # noqa: SLF001
+            ((tags,),) = con.execute(
+                "SELECT tags FROM duckdb_databases() WHERE NOT internal"
+            ).fetchall()
+            return tags["storage_version"]
+
+        assert storage_version() == "v1.0.0+"
+        backend.close_project_backend(project_id)
+        backend.compact_project_storage(project_id)
+        assert storage_version() == "v1.0.0+"
+
+
 def test_compaction_refuses_a_busy_project(tmp_path: Path) -> None:
     """Busy means ANOTHER holder (a worker in a different process). An
     in-process open backend is not busy — the exclusive claim closes it, the

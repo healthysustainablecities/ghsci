@@ -113,14 +113,15 @@ Measured against 1.5.6 with QuackOSM 0.18.2, in two virtualenvs:
   rings reorder, and they reorder between two runs of the old stack as well.
 - Files: a file 1.5.6 wrote keeps its storage version when 2.0 writes and
   checkpoints it, and 1.5.6 reopens it with the same contents, a WAL from 2.0
-  included. **A file 2.0 creates is storage version 69 and 1.5.6 refuses it.** That
-  covers new projects and compacted ones, and `switch.sh --rollback` restores no
-  database, so a rollback flip does not reach them. The default was left in place:
-  this is decision 4 of the list below.
+  included. A file 2.0 creates at its default is storage version 69 and 1.5.6
+  refuses it, and `switch.sh --rollback` restores no database, so `open_connection`
+  pins new files to `v0.10.2`, the version 1.5.6 wrote (decision 4 of the list
+  below). The Las Palmas project computed on 2.0 this way opens on 1.5.6. Raising
+  the version is a separate decision, for a release after which nobody rolls back
+  to 1.5.
 
-Still open from that list: decision 4, repeated workload trials (gate 3), worker
-restart and cancellation on 2.0 beyond the test tiers, and the restricted-role
-PostgreSQL tests.
+Still open from that list: repeated workload trials (gate 3), worker restart and
+cancellation on 2.0 beyond the test tiers, and the restricted-role PostgreSQL tests.
 
 ### Performance scope
 
