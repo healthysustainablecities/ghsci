@@ -177,8 +177,11 @@ def impact(
             before_config.street_network.profile != draft.street_network.profile
         )
         for slug in after:
-            if mode_moved or before.get(slug) != after[slug]:
-                update(indicator_node(slug), "indicator_settings_changed")
+            node = indicator_node(slug)
+            if node in graph.parents and (
+                mode_moved or before.get(slug) != after[slug]
+            ):
+                update(node, "indicator_settings_changed")
 
     # The report: the settings it reads itself.
     if missing(REPORT_GENERATION):

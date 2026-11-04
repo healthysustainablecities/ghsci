@@ -330,7 +330,8 @@ def layer_log_extra(
 #: existing archives even though their inputs are unchanged.
 #: 2: baked values stop at the reporting scope.
 #: 3: overview blocks smaller than a pixel stay in the archive.
-_BAKE_PLAN_VERSION = 3
+#: 4: an overview block of a count shows its busiest cell.
+_BAKE_PLAN_VERSION = 4
 
 
 def layer_inputs(

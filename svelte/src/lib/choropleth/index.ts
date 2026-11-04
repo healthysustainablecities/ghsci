@@ -11,5 +11,5 @@ export {
 	type Classification
 } from './classification';
 export { choroplethScale, type ChoroplethScale } from './scale';
-export { fixedScaleFor } from './fixedScales';
+export { emptyBelowFor, fixedScaleFor, isCount } from './fixedScales';
 export { legendClasses, type ClassTally, type LegendClass } from './legend';

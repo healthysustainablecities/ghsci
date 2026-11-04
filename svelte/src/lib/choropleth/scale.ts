@@ -4,15 +4,17 @@
 // single canonical builder (it replaced the former server-meta vs client-values
 // split), so every choropleth — the results map and its legend — shares one code path
 // and the map + legend can never drift.
-import { classify, type Classification } from './classification';
+import { classify, dedupeBreaks, type Classification } from './classification';
 
-/** A classed colour scale: `colors` low→high with `colors.length - 1` interior
- *  `breaks`. `min`/`max` bound the legend. */
+/** A classed colour scale: `colors` low→high with `colors.length - 1`
+ *  `breaks`. `min`/`max` bound the legend. `whole`: the values are whole numbers,
+ *  and so are the breaks. */
 export interface ChoroplethScale {
 	breaks: number[];
 	colors: string[];
 	min: number;
 	max: number;
+	whole?: boolean;
 }
 
 /** Pick `n` evenly-spaced colours from a ramp (n ≤ ramp.length keeps the ends). */
@@ -29,12 +31,16 @@ export function sampleRamp(ramp: readonly string[], n: number): string[] {
  *  `domain` pins the scale's extent to a fixed `[min, max]` rather than the data's
  *  own, so the same unit rules identically across cities and re-runs — pass
  *  `fixedScaleFor(unit)?.domain` (see `fixedScales.ts`). With a domain even an empty
- *  value array yields the domain's full legend instead of a degenerate 0–0 scale. */
+ *  value array yields the domain's full legend instead of a degenerate 0–0 scale.
+ *
+ *  `whole`: the values are counts, so a break between two whole numbers would only
+ *  name a class with nothing in it. Each rounds up to the first value it holds. */
 export function choroplethScale(
 	values: ArrayLike<number>,
 	classification: Classification,
 	ramp: readonly string[],
-	domain?: readonly [number, number]
+	domain?: readonly [number, number],
+	whole = false
 ): ChoroplethScale {
 	let finiteCount = 0;
 	let min = domain?.[0] ?? 0;
@@ -52,6 +58,7 @@ export function choroplethScale(
 	if (finiteCount === 0 && !domain) {
 		return { breaks: [], colors: [ramp[ramp.length - 1]], min: 0, max: 0 };
 	}
-	const breaks = classify(values, classification, domain);
-	return { breaks, colors: sampleRamp(ramp, breaks.length + 1), min, max };
+	const raw = classify(values, classification, domain);
+	const breaks = whole ? dedupeBreaks(raw.map(Math.ceil), min, max) : raw;
+	return { breaks, colors: sampleRamp(ramp, breaks.length + 1), min, max, whole };
 }

@@ -1016,11 +1016,12 @@ def _seed_indicator_values(
     """Give features one succeeded, current, baseline result set for ``slug``.
 
     One result set for all rows — the slug's ``(fingerprint, scenario, mode)``
-    key is unique, so per-feature sets would collide. ``aggregation_method``
-    is what the pyramid export reads: ``weighted_mean`` slugs are
-    block-aggregated as population-weighted means; anything else (including
-    the retired unit token) gets the plain mean. A ``None`` value seeds a row the exports must
-    treat like ``avg()`` does (excluded from the block mean).
+    key is unique, so per-feature sets would collide. ``unit`` and
+    ``aggregation_method`` are what the pyramid export reads (``block_rule``):
+    a ``count`` block takes its largest member, a ``weighted_mean`` one the
+    population-weighted mean, and anything else the plain mean. A ``None``
+    value seeds a row the exports must treat like ``avg()`` does (excluded from
+    the block mean).
     """
     backend.indicator_catalog.sync(
         CatalogManifest(

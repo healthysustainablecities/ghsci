@@ -18,14 +18,20 @@ import pytest
 import shapely.wkb
 
 from ghsci.indicators import indicator_registry
+from ghsci.indicators.planner import resolve_indicator_run_args
 from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
-from ghsci.loaders.builtins.greenness import OBSERVATION_KEYS, GreennessLoader
+from ghsci.loaders.builtins.greenness import (
+    OBSERVATION_KEYS,
+    OBSERVATION_SCOPES,
+    GreennessLoader,
+)
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.resolver.apply_provisioning import Provisioned, provision_apply
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.input_generation import observation_term
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
 from tests._support import sentinel2 as s2
@@ -35,6 +41,9 @@ from tests._support.stub_chain import isolate_loaders
 
 _OFF = make_project_config()
 _ON = _OFF.model_copy(update={"green_space": GreenSpaceConfig(enabled=True)})
+_YEAR_2024 = _OFF.model_copy(
+    update={"green_space": GreenSpaceConfig(enabled=True, year=2024)}
+)
 
 
 @pytest.fixture
@@ -140,7 +149,11 @@ def _apply(
                 "validate_as_cog": False,
             },
             "open_space": {"feature_type_id": str(ft["open_space"])},
-            **({"greenness": {"year": 2025}} if green else {}),
+            **(
+                {"greenness": {"year": config.green_space.year or 2025}}
+                if green
+                else {}
+            ),
         },
     ).run()
     assert run.status == "succeeded"
@@ -308,3 +321,83 @@ def test_a_new_scene_rebuilds_what_reuse_would_otherwise_keep(
     assert after["green"] and after["green"] != before["green"]
     assert after["features"] == before["features"]
     assert after["other"] == before["other"]
+
+
+def _fake_search_by_year(catalogue: dict[str, list[dict[str, Any]]]) -> Any:
+    """``httpx.post`` against a STAC API holding ``catalogue``'s scenes per year."""
+
+    def search(url: str, *, json: dict[str, Any], timeout: float) -> httpx.Response:
+        items = catalogue[json["datetime"][:4]]
+        return s2.fake_search(items, [])(url, json=json, timeout=timeout)
+
+    return search
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("outcome", ["no_scenes", "no_clear_pixel"])
+def test_a_year_that_finds_nothing_leaves_no_green_observation(
+    outcome: str,
+    backends: tuple[Any, Any, ProjectId],
+    park_loader: type,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, project_backend, _ = backends
+    scenes = s2.scenes(tmp_path)
+    nothing = [] if outcome == "no_scenes" else [s2.cloudy_scene(tmp_path)]
+    catalogue = {"2025": scenes, "2024": nothing}
+    monkeypatch.setattr(httpx, "post", _fake_search_by_year(catalogue))
+
+    def planned() -> set[str]:
+        slugs = resolve_indicator_run_args(_ON, project_backend).indicator_slugs
+        return {"green_cover_pct", "grid_green_cover_pct"} & set(slugs)
+
+    provisioned = _apply(backends, park_loader, tmp_path, _ON, "good")
+    built = _current_rows(project_backend)
+    scopes = project_backend.observation.list_current_observation_scopes(
+        source_id=provisioned.sources["greenness"]
+    )
+    assert scopes == set(OBSERVATION_SCOPES)
+    assert planned() == {"green_cover_pct", "grid_green_cover_pct"}
+    generations = _generations(project_backend)
+    applies = _count_applies(project_backend, monkeypatch)
+
+    # The year finds nothing, and the run says so: nothing of the other year stays
+    # current, and what read those rows sees them move.
+    _apply(backends, park_loader, tmp_path, _YEAR_2024, "nothing")
+    assert [a.details_json["outcome"] for a in applies] == [outcome]
+    assert _current_rows(project_backend) == {**built, "green": []}
+    empty = _generations(project_backend)
+    assert {g[:2] for g in set(empty) - set(generations)} == {
+        observation_term(*scope) for scope in OBSERVATION_SCOPES
+    }
+    assert planned() == set()
+
+    # The same again: nothing left to retire, so it is reused as any other run.
+    applies.clear()
+    _apply(backends, park_loader, tmp_path, _YEAR_2024, "still-nothing")
+    assert applies == []
+    assert _generations(project_backend) == empty
+
+    # Back to the good year: its run is reused, but the store moved on, so the
+    # loader writes the observations again.
+    _apply(backends, park_loader, tmp_path, _ON, "good-again")
+    assert len(applies) == 1 and applies[0].observations
+    assert len(_current_rows(project_backend)["green"]) == len(built["green"])
+    assert planned() == {"green_cover_pct", "grid_green_cover_pct"}
+
+    # And to the empty year again. That run wrote no row to digest, so only its
+    # manifest's record of the empty scopes can show the store moved on.
+    applies.clear()
+    _apply(backends, park_loader, tmp_path, _YEAR_2024, "nothing-again")
+    assert [a.details_json["outcome"] for a in applies] == [outcome]
+    assert _current_rows(project_backend) == {**built, "green": []}
+    assert planned() == set()
+
+    # The scenes come: the same year writes them.
+    applies.clear()
+    catalogue["2024"] = scenes
+    _apply(backends, park_loader, tmp_path, _YEAR_2024, "scenes-came")
+    assert len(applies) == 1 and applies[0].observations
+    assert len(_current_rows(project_backend)["green"]) == len(built["green"])
+    assert planned() == {"green_cover_pct", "grid_green_cover_pct"}
