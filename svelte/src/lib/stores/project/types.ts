@@ -98,6 +98,7 @@ export type ProjectDraftConfig = {
 	poi?: PoiCfg;
 	open_space?: OpenSpaceCfg;
 	green_space?: GreenSpaceCfg;
+	urban_heat?: Record<string, unknown>;
 	population?: PopulationCfg;
 	// The analysis lattice results report on (backend AggregationConfig — a
 	// discriminated union on `method`). Edited by the Aggregation settings page.

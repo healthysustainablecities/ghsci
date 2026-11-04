@@ -183,6 +183,7 @@ export function restoreDefaultSettings(cfg: ProjectDraftConfig): void {
 	delete cfg.population;
 	delete cfg.open_space;
 	delete cfg.green_space;
+	delete cfg.urban_heat;
 	delete cfg.access_scores;
 	// The timetables stay; their days and hours go back to picked and the method's.
 	for (const feed of cfg.sources.gtfs ?? []) {
