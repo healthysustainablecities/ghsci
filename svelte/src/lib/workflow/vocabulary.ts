@@ -268,7 +268,7 @@ const LOADER_NOUNS: Record<string, () => string> = {
 
 /** What a run would do, in one line: what it updates, then what it only checks
  *  (each of those keeps its result unless what it reads came out different).
- *  Indicators are counted, not named: there can be 70. '' when nothing is named. */
+ *  Indicators are counted, not named: a line cannot hold them. '' when nothing is named. */
 export function affectedLine(nodes: ReadonlyArray<AffectedNode>): string {
 	const names = (status: AffectedNode['status']) => {
 		const own = nodes.filter((node) => node.status === status);

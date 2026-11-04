@@ -45,7 +45,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 
 _BUNDLED_PATH = ("ghsci.loaders.data", "walkability_benchmark_25city.yaml")
-_BENCHMARK_TYPE_SLUG = "benchmark"
+BENCHMARK_TYPE_SLUG = "benchmark"
 _BENCHMARK_RECORD_REF = "walkability_25city_v1"
 _ATTRIBUTE_PREFIX = "walkability_z_reference"
 
@@ -246,7 +246,7 @@ def bootstrap_walkability_benchmark(
 
     # Upsert the singleton benchmark feature_type.
     feature_type = project_backend.feature_type.upsert_feature_type(
-        type_slug=_BENCHMARK_TYPE_SLUG,
+        type_slug=BENCHMARK_TYPE_SLUG,
         name="Reference benchmark (singleton)",
         geometry_family="point",
     )
@@ -254,7 +254,7 @@ def bootstrap_walkability_benchmark(
     # Idempotent insert: if a feature with this source_record_ref
     # already exists for this type, return it. Otherwise create.
     existing = project_backend.feature.list_current_features(
-        feature_type_slug=_BENCHMARK_TYPE_SLUG,
+        feature_type_slug=BENCHMARK_TYPE_SLUG,
         scenario_id=None,
     )
     benchmark_feature = None
@@ -271,7 +271,7 @@ def bootstrap_walkability_benchmark(
             [
                 FeatureWrite(
                     feature_type_id=feature_type.id,
-                    type_slug=_BENCHMARK_TYPE_SLUG,
+                    type_slug=BENCHMARK_TYPE_SLUG,
                     source_id=source.id,
                     ingestion_run_id=feature_run,
                     geometry_wkb_hex=_BENCHMARK_GEOMETRY_WKB_HEX,
@@ -310,6 +310,7 @@ def bootstrap_walkability_benchmark(
 
 
 __all__ = [
+    "BENCHMARK_TYPE_SLUG",
     "BenchmarkValidationError",
     "Percentiles",
     "Reference25City",
