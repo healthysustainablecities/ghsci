@@ -188,6 +188,9 @@ export default defineConfig({
 						locators: { exact: false }
 					},
 					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],
+					// Browser mode's default is 15 s. On CI, several runners sharing one box,
+					// a test of a few dialogs takes 17-21 s; it takes under a second alone.
+					testTimeout: 30_000,
 					// The browser server's port. Vitest gives every browser project the same
 					// fixed default (63315) and refuses a second suite on the host, so CI —
 					// several runners on one box — passes each run a free one rather than
