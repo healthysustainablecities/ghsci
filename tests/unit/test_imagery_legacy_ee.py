@@ -88,13 +88,13 @@ def test_qa60_masks_at_each_centre(
     clear = read(scenes["S2A_a"])
     cloudy = read(scenes["S2B_b"])
     assert clear is not None and cloudy is not None
-    assert clear[1].all()
-    np.testing.assert_allclose(clear[0][:, 3], 2 / 3, rtol=1e-3)
-    np.testing.assert_allclose(clear[0][:, 4], 0.0, atol=1e-3)
+    (ndvi, usable), (cloudy_ndvi, cloudy_usable) = clear[0], cloudy[0]
+    assert usable.all()
+    np.testing.assert_allclose(ndvi[:, 3], 2 / 3, rtol=1e-3)
+    np.testing.assert_allclose(ndvi[:, 4], 0.0, atol=1e-3)
     # opaque 0-120 m, cirrus 120-180 m; centres at 25, 75, ... 375 m
-    flagged = ~cloudy[1]
-    assert flagged[:, :4].all() and not flagged[:, 4:].any()
-    np.testing.assert_allclose(cloudy[0][:, 4:], 1 / 3, rtol=1e-3)
+    assert (~cloudy_usable)[:, :4].all() and cloudy_usable[:, 4:].all()
+    np.testing.assert_allclose(cloudy_ndvi[:, 4:], 1 / 3, rtol=1e-3)
 
 
 @pytest.mark.parametrize(
@@ -117,7 +117,7 @@ def test_qa60_is_empty_between_its_two_dates(
     item["properties"]["datetime"] = f"{sensed}T10:00:00Z"
     result = legacy_ee.scene_reader(GRID, [])(item)
     assert result is not None
-    assert result[1].all() == unmasked
+    assert result[0][1].all() == unmasked
 
 
 def test_a_scene_with_no_mask_is_left_out_and_named(
@@ -137,7 +137,7 @@ def test_a_product_under_another_generation_lends_its_mask(
     bucket[s2.classi_key("generation_2")] = flagged
     result = legacy_ee.scene_reader(GRID, [])(scenes["S2B_b"])
     assert result is not None
-    assert not result[1].all()
+    assert not result[0][1].all()
 
 
 def test_a_fully_flagged_scene_reads_no_band(
