@@ -98,6 +98,9 @@ export type ProjectDraftConfig = {
 	poi?: PoiCfg;
 	open_space?: OpenSpaceCfg;
 	green_space?: GreenSpaceCfg;
+	// The user's own polygons (backend CustomAreasConfig). Edited by the Custom
+	// areas settings page; absent = none.
+	custom_areas?: CustomAreasCfg;
 	population?: PopulationCfg;
 	// The analysis lattice results report on (backend AggregationConfig — a
 	// discriminated union on `method`). Edited by the Aggregation settings page.
@@ -140,6 +143,13 @@ interface GreenSpaceCfg {
 	year?: number | null;
 	ndvi_threshold?: number;
 	max_scene_cloud_pct?: number;
+}
+
+// One uploaded file of polygons (settings.custom_areas.CustomAreasConfig).
+interface CustomAreasCfg {
+	path: string;
+	original_filename?: string | null;
+	name_column?: string | null;
 }
 
 // Project-level access-score method, seeded under per-slug indicator

@@ -15,8 +15,8 @@ test fails — which is the point.
 
 The loader registry only auto-registers a loader when its module is
 imported, and ``ghsci.loaders.builtins.__init__`` imports only three of
-the ten (the rest self-register lazily inside the resolver). So this
-test imports all ten classes explicitly and reads ``__loader_spec__``
+them (the rest self-register lazily inside the resolver). So this
+test imports every class explicitly and reads ``__loader_spec__``
 straight off each class — it does not depend on registry population
 order.
 """
@@ -29,6 +29,7 @@ from typing import Any
 import pytest
 import yaml
 
+from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
 from ghsci.loaders.builtins.greenness import GreennessLoader
 from ghsci.loaders.builtins.gtfs import GtfsLoader
 from ghsci.loaders.builtins.network import NetworkLoader
@@ -53,6 +54,7 @@ BUILTIN_LOADERS: list[type] = [
     PoiLoader,
     SamplePointLoader,
     GreennessLoader,
+    CustomAreasLoader,
 ]
 
 SPEC_DIR = Path(__file__).resolve().parents[2] / "docs/architecture/specs/loaders"

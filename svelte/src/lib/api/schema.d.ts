@@ -1983,6 +1983,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/area-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Area Summary
+         * @description Every custom area with its published figures, as GeoJSON (see
+         *     ``ghsci.api.area_summary``). Empty for a project without areas.
+         *
+         *     - 404 ``not_found`` for an unknown project.
+         *     - 409 ``pipeline_running`` while a run holds the project DB.
+         */
+        get: operations["get_area_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/city-card": {
         parameters: {
             query?: never;
@@ -2719,6 +2743,34 @@ export interface components {
             last_failed_phase_run_id?: string | null;
             /** Last Failed Phase */
             last_failed_phase?: string | null;
+        };
+        /** AreaIndicator */
+        AreaIndicator: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Unit */
+            unit?: string | null;
+            /** Region Slug */
+            region_slug?: string | null;
+        };
+        /** AreaSummaryResponse */
+        AreaSummaryResponse: {
+            /**
+             * Type
+             * @default FeatureCollection
+             * @constant
+             */
+            type: "FeatureCollection";
+            /** Indicators */
+            indicators: components["schemas"]["AreaIndicator"][];
+            /** File Overlaps */
+            file_overlaps: boolean;
+            /** Features */
+            features: {
+                [key: string]: unknown;
+            }[];
         };
         /**
          * AssetIngest
@@ -4619,6 +4671,7 @@ export interface components {
             prepared_layers: components["schemas"]["WorkspaceLayerArtifacts"];
             map_indicators: components["schemas"]["WorkspaceIndicatorArtifacts"];
             city_indicators: components["schemas"]["WorkspaceIndicatorArtifacts"];
+            area_indicators: components["schemas"]["WorkspaceIndicatorArtifacts"];
             reports: components["schemas"]["WorkspaceReportArtifacts"];
         };
         /** ProvidersResponse */
@@ -8599,6 +8652,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CitySummaryResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_area_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AreaSummaryResponse"];
                 };
             };
             400: components["responses"]["BadRequest"];

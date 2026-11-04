@@ -19,6 +19,8 @@ It does not cover how anything is computed.
 
 That makes 111 indicators. The 25-city p25/p50/p75 comparison stays report content.
 
+**Status (2026-11-04).** G6 is implemented as the `custom_area` grain (ADR 0020): one uploaded file per project, 39 `area_*` indicators, a Settings page, an Analysis panel and a map. Legacy's options are left out for now: several files, `clip: false`, `aggregate_within_distance`, `weight`, `area_weighted: false`, `join`, `keep_columns`, `OSM:` polygons and area-from-area.
+
 ## TL;DR
 
 - **The core legacy indicator set is fully covered.** That is the walking accessibility,
@@ -315,8 +317,7 @@ for each area to `indicators_<name>`:
 It also adds `grid_count` / `area_count`. Areas can be built from points, from the grid, or
 from another aggregation.
 
-GHSCI has no user-polygon grain. GHSCI's `result_grain` covers `sample_point`, `grid_cell`
-and `region` only.
+GHSCI now has this grain as `custom_area`; see the status at the top.
 
 Source: `_12_aggregation.py:666-948`; schema `custom_aggregations` (lines 182-235).
 

@@ -136,6 +136,48 @@
       "title": "CountryReference",
       "type": "object"
     },
+    "CustomAreasConfig": {
+      "additionalProperties": false,
+      "description": "One uploaded file of polygons.",
+      "properties": {
+        "name_column": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Column holding each area's name. Empty: areas are numbered in file order.",
+          "title": "Name Column"
+        },
+        "original_filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Provenance/UI only: the name of the file as uploaded (``path`` is opaque), so\nthe settings page can show it. Never a loader input.",
+          "title": "Original Filename"
+        },
+        "path": {
+          "description": "Server-side path of the uploaded file. Named ``path`` so ownership transfers\nand the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``).",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "CustomAreasConfig",
+      "type": "object"
+    },
     "DatasetMetadata": {
       "additionalProperties": false,
       "description": "Citation, attribution, coverage, and provenance for a dataset.\n\nIndividual fields are optional, but resolution-time validation\n(see ``ghsci.settings.sources.SourceSelection``) requires that, after\nmerging preset defaults with user overrides, ``title``,\n``attribution``, ``license``, and ``citations`` are all populated for\ncustom uploads.",
@@ -1517,6 +1559,18 @@
         }
       ],
       "default": null
+    },
+    "custom_areas": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CustomAreasConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The user's own polygons (school districts, suburbs), whose indicators are\ncomputed per polygon. Unset: no such grain. See ``ghsci.settings.custom_areas``."
     },
     "default_source_crs": {
       "anyOf": [

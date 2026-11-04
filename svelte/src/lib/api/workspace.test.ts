@@ -18,6 +18,7 @@ describe('workspace API generated contract', () => {
 			prepared_layers: { status, generation: null, reason_codes: [], items: [] },
 			map_indicators: { status: 'absent', reason_codes: [], items: [] },
 			city_indicators: { status: 'absent', reason_codes: [], items: [] },
+			area_indicators: { status: 'absent', reason_codes: [], items: [] },
 			reports: { status: 'absent', items: [] }
 		} satisfies ProjectWorkspaceManifest;
 

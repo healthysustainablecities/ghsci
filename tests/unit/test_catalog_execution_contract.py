@@ -228,11 +228,14 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # (``city_profile.RATIOS``) and no longer read the cells.
         # +4 (LPUGS): the green space destination's distance producer reads its open
         # spaces; its grid producer reads the cells, the region and the open spaces.
-        "feature_spatial_pushdown": 50,
+        # +93 (custom areas): every area figure reads the areas, the 20 grid ones the
+        # cells, and all but ``area_sqkm`` the network sentinel, for its metric CRS.
+        "feature_spatial_pushdown": 143,
         # +18 (G2): the destination points each category's grid and regional count
         # read (coordinates + ``category_id``).
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
-        "feature_points_pushdown": 39,
+        # +15 (custom areas): the sample points of the 14 means and the point count.
+        "feature_points_pushdown": 54,
         # +2 (S3.6): the network sentinel the two ``grid_intersection_*`` indicators
         # read, flat like the regional intersection indicators'.
         # +27 (G2): the network sentinel (18) and the region rows (9) the destination
@@ -252,7 +255,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # ``grid_intersections_per_sqkm`` and ``intersections_per_sqkm`` each read
         # their numerator's and denominator's stored results.
         # +1 (LPUGS): the green space access score reads its distance.
-        "result_values_pushdown": 75,
+        # +36 (custom areas): the 32 means read their base, the two ratios each read
+        # their numerator and denominator.
+        "result_values_pushdown": 111,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and
@@ -273,7 +278,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # ``grid_population`` and ``region_population`` instead.
         # +2 (LPUGS): the ``ndvi_green`` flags the green space producers route to;
         # +2: ``grid_green_cover_pct`` and ``green_cover_pct`` read ``green_share``.
-        "observation_values_pushdown": 8,
+        # +19 (custom areas): the people of the 18 weighted means and the area's own.
+        "observation_values_pushdown": 27,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

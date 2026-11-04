@@ -252,6 +252,12 @@ def provision_apply(
         geometry_family="point",
     ).id
 
+    ft["custom_area"] = backend.feature_type.upsert_feature_type(
+        type_slug="custom_area",
+        name="Custom Area",
+        geometry_family="polygon",
+    ).id
+
     # Layer A walkability benchmark: the 25-city reference that
     # all_cities_walkability requires (and sp_walkability_index reads under
     # ``reference="benchmark"``).
@@ -330,6 +336,27 @@ def provision_apply(
                 "citations": [],
             },
         ).id
+
+    # ---- The user's own polygons (only when configured; ADR 0020) --
+    if project_config.custom_areas is not None:
+        src["custom_areas"] = backend.source_catalog.register_or_get_source(
+            slot_name="custom_areas",
+            provider="derived",
+            storage_type="vector",
+            # no first-class enum entry, as for the other derived chain links
+            integration_role="custom",
+            loader="custom_areas",
+            upstream_version="v1",
+            preset_id=None,
+            citation=_derived_citation(
+                "Custom areas", "Supplied with the project configuration"
+            ),
+        ).id
+    else:
+        # No file left: the loader leaves the plan, so the areas of an earlier run
+        # would stay current and keep their indicators scheduled, as GTFS stops
+        # would below.
+        backend.feature.retire_current_features_of_type("custom_area")
 
     # ---- GTFS source (only when configured) -----------------------
     if project_config.sources.gtfs:

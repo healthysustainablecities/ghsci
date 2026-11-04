@@ -9,6 +9,7 @@ export const panelAvailability = {
 		workspace.indicatorProgress !== null ||
 		workspace.pendingPhases.includes('indicator_computation') ||
 		workspace.metrics.length > 0,
+	areas: (workspace: AnalysisWorkspace) => workspace.areaRows.length > 0,
 	layers: (workspace: AnalysisWorkspace) => workspace.layers.length > 0,
 	download: (workspace: AnalysisWorkspace) =>
 		workspace.metrics.length > 0 ||

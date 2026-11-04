@@ -15,6 +15,7 @@ from ghsci.assets.graph import REPORT, indicator_node, loader_node, project_grap
 from ghsci.indicators import indicator_registry
 from ghsci.reports.build import REPORT_SLUGS
 from ghsci.settings import DatasetMetadata, SourceSelection
+from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.testing import make_project_config
 
 pytestmark = pytest.mark.unit
@@ -59,7 +60,11 @@ def test_every_input_type_has_a_producer() -> None:
 
     produced = {
         t
-        for cls in planned_loader_classes(make_project_config(gtfs=[_FEED]))
+        for cls in planned_loader_classes(
+            make_project_config(gtfs=[_FEED]).model_copy(
+                update={"custom_areas": CustomAreasConfig(path="/uploads/areas.gpkg")}
+            )
+        )
         for t in cls.__loader_spec__.produces_feature_types  # type: ignore[attr-defined]
     }
     unproduced = {

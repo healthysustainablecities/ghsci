@@ -13,6 +13,7 @@
 // why it is here: `layers` is mutated by reference through LayerPanel's
 // `bind:checked`.
 import type { Component } from 'svelte';
+import type { AreaMeasure, AreaRow } from '#lib/components/analysis/areaModel.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 import type { WorkspaceReports } from '#lib/api/workspace.js';
 import type { PickableMetric } from '#lib/components/analysis/indicatorModel.js';
@@ -37,6 +38,20 @@ export type AnalysisWorkspace = {
 	 *  will offer once the set publishes. Empty until the scheduled steps load. */
 	readonly upcomingTopics: { topic: string; label: string; count: number }[];
 	selectFamily(key: string | null): void;
+
+	// --- custom areas --------------------------------------------------------
+	/** The measures an area can be read by, in catalog order. */
+	readonly areaMeasures: AreaMeasure[];
+	/** The measure chosen, or null: the map then shows the grid. */
+	readonly areaMeasure: AreaMeasure | null;
+	/** One row per area for that measure, best first; in file order without one.
+	 *  Empty for a project without areas. */
+	readonly areaRows: AreaRow[];
+	/** The areas' polygons overlap, so the map draws outlines. */
+	readonly areasOverlap: boolean;
+	selectAreaMeasure(slug: string | null): void;
+	/** Every figure of every area, one row each. */
+	areaCsv(): string;
 
 	// --- input layers --------------------------------------------------------
 	/** Mutated in place by LayerPanel's `bind:checked` — see the note above. */

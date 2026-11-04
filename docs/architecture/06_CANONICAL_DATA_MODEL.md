@@ -343,7 +343,7 @@ Initial expected slugs (each with `parent_type_slug` advisory in parentheses whe
 - `poi` (parent: `region`) — destination POIs derived from OSM by `PoiLoader`.
 - `open_space` (parent: `region`) — public open space derived from OSM by `OpenSpaceLoader`.
 - `network` — a single sentinel feature written by `NetworkLoader` whose `attributes_json` carries the nodes/edges GeoParquet paths + `target_crs`; the routable graph is rebuilt from those files at compute time (there are no per-node/per-edge feature rows).
-- `admin_unit` — generic slug for project-specific use.
+- `custom_area` — a polygon of the user's own file (school district, suburb), written by `CustomAreasLoader`, clipped to the analysis region. No `spatial_containment` edges: a grid cell can sit in several areas, so the indicators resolve membership from geometry ([ADR 0020](../adr/0020-custom-area-grain.md)).
 
 ## `curated.feature`
 
@@ -545,7 +545,7 @@ Rules:
 - `status` supports `active`, `deprecated`, and `experimental`.
 - `computation_kind` supports at least `direct`, `derived`, and `composite`.
 - `implementation_ref` points to the Python function or plugin entrypoint.
-- `result_grain` names the feature type the result is written for, such as `grid_cell`, `region`, or `admin_unit`.
+- `result_grain` names the feature type the result is written for, such as `grid_cell`, `region`, or `custom_area`.
 - `applies_to` lists compatible feature types when an indicator can run at multiple grains.
 - `materializations_json` describes optional artifacts such as GeoParquet, COG, or map layers. It is not the canonical result.
 

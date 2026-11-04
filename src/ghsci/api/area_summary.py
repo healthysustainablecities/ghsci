@@ -1,0 +1,89 @@
+"""Every custom area with its published figures, for the Analysis areas panel.
+
+One GeoJSON FeatureCollection serves the map, the list and the CSV: a feature carries
+each computed figure in its properties under the indicator's slug, as a result tile
+carries one, so the map paints ``["get", slug]`` with nothing to join. Colouring and
+classing are the client's (``$lib/choropleth``).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterable
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from ghsci.api.indicator_service import IndicatorListItem
+from ghsci.api.layers_service import feature_collection
+from ghsci.indicators.builtins.custom_areas import AREA_TWINS
+from ghsci.loaders.builtins.custom_areas import FILE_OVERLAPS_ATTRIBUTE
+from ghsci.storage.ids import FeatureId
+from ghsci.storage.interfaces.feature import FeatureGeoJSONRow
+
+
+class AreaIndicator(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    slug: str
+    name: str
+    unit: str | None = None
+    region_slug: str | None = None
+    """The region figure this is the twin of, which gives it reader copy and the city
+    number to read it against. Set only on the figures a map may colour by."""
+
+
+class AreaSummaryResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["FeatureCollection"] = "FeatureCollection"
+    indicators: list[AreaIndicator]
+    file_overlaps: bool
+    """The file's polygons overlap, so colours would stack: the map draws outlines."""
+    features: list[dict[str, Any]]
+
+
+def area_summary(
+    items: Iterable[IndicatorListItem],
+    values_for: Callable[[UUID], dict[FeatureId, float | None]],
+    rows: list[FeatureGeoJSONRow],
+) -> AreaSummaryResponse:
+    """The current areas (``rows``) with every computed numeric figure of their grain.
+
+    Without a finite value a figure is absent from a feature, not null, so a map's
+    no-data test and a list's sort read one thing."""
+    computed = [
+        item
+        for item in items
+        if item.computed
+        and item.result_grain == "custom_area"
+        and item.value_type == "numeric"
+        and item.result_set_id is not None
+    ]
+    figures: dict[FeatureId, dict[str, float]] = {row.id: {} for row in rows}
+    for item in computed:
+        assert item.result_set_id is not None
+        for feature_id, value in values_for(item.result_set_id).items():
+            if value is not None and math.isfinite(value) and feature_id in figures:
+                figures[feature_id][item.slug] = value
+    merged = [
+        row.model_copy(update={"properties": {**row.properties, **figures[row.id]}})
+        for row in rows
+    ]
+    return AreaSummaryResponse(
+        indicators=[
+            AreaIndicator(
+                slug=item.slug,
+                name=item.name,
+                unit=item.unit,
+                region_slug=AREA_TWINS.get(item.slug),
+            )
+            for item in computed
+        ],
+        file_overlaps=any(row.properties.get(FILE_OVERLAPS_ATTRIBUTE) for row in rows),
+        features=feature_collection(merged, cap=len(merged)).features,
+    )
+
+
+__all__ = ["AreaIndicator", "AreaSummaryResponse", "area_summary"]

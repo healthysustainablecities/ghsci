@@ -17,6 +17,7 @@ import pytest
 from shapely.geometry import box
 
 from ghsci.orchestration.resolver import (
+    StaticApplyConfigResult,
     UnresolvableConfigError,
     validate_static_apply_config,
 )
@@ -27,6 +28,7 @@ from ghsci.settings import (
     RegionFromPlace,
     SourceSelection,
 )
+from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.metadata import DatasetMetadata
 from ghsci.testing import (
     make_osm_source,
@@ -360,6 +362,44 @@ def test_uploads_dir_off_does_not_stage(tmp_path: Path) -> None:
     assert result.canonical_osm_params is not None
     assert result.canonical_osm_params["source_path"] == str(osm)
     assert result.content_sha256 is None
+
+
+@pytest.mark.unit
+def test_uploads_dir_stages_the_custom_areas_file_and_hashes_it(tmp_path: Path) -> None:
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    pop = uploads / "pop.tif"
+    areas = uploads / "areas.geojson"
+    _make_pop_raster(pop)
+    areas.write_text("{}")
+
+    def resolve() -> StaticApplyConfigResult:
+        return validate_static_apply_config(
+            _config(pop, None).model_copy(
+                update={
+                    "custom_areas": CustomAreasConfig(
+                        path=str(areas),
+                        original_filename="barrios.geojson",
+                        name_column="barrio",
+                    )
+                }
+            ),
+            uploads_dir=uploads,
+            staging_dir=staging,
+        )
+
+    result = resolve()
+    params = result.canonical_custom_areas_params
+    assert params is not None
+    assert set(params) == {"source_path", "name_column"}  # the upload's name stays out
+    assert params["name_column"] == "barrio"
+    assert Path(params["source_path"]).is_relative_to(staging)
+    assert params["source_path"] in result.staged_paths
+
+    areas.write_text('{"changed": true}')
+    assert resolve().content_sha256 != result.content_sha256
 
 
 @pytest.mark.unit

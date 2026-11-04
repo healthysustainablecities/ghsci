@@ -610,6 +610,7 @@ def data_preparation_thunks(
                 canonical_osm_params=static.canonical_osm_params,
                 canonical_region_params=static.canonical_region_params,
                 canonical_gtfs_params=static.canonical_gtfs_params,
+                canonical_custom_areas_params=static.canonical_custom_areas_params,
                 gtfs_link_queries=link_queries,
                 uploads_dir=(
                     str(paths.uploads_dir) if paths.uploads_dir is not None else None

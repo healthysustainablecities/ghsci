@@ -29,6 +29,10 @@ def reporting_scope_feature_ids(
         return None
     if grain == "region":
         return {region.id}
+    if grain == "custom_area":
+        # Clipped to the region by their loader, and nothing below applies: an area
+        # has no containment edge (ADR 0020).
+        return None
 
     # Ids only, filtered by grain in SQL. Reading a row per node plus a second
     # full read of every feature of the grain (which carries geometry and

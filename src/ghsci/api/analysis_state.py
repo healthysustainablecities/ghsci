@@ -300,6 +300,8 @@ def legacy_fingerprints(
         map_payload["open_space"] = _model_dict(config.open_space)
     if config.green_space != GreenSpaceConfig():
         map_payload["green_space"] = _model_dict(config.green_space)
+    if config.custom_areas is not None:
+        map_payload["custom_areas"] = _model_dict(config.custom_areas)
     if population_revisions:
         if revision := _population_fetch_revision(config):
             map_payload["population_fetch_revision"] = revision
