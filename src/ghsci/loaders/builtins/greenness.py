@@ -17,6 +17,10 @@ so most reads are plain windows, and it is cached by its inputs: the grid, the
 recipe and the exact list of scene ids. A new or reprocessed scene therefore
 builds a new composite, and the run records which scenes it used.
 
+The scene list is also the loader's source (``resolve_source_with_context``), asked
+of the STAC API on every apply and in the reuse key. So an identical re-apply writes
+nothing and reads no pixel, and a new scene still re-derives.
+
 Observations (coverage-weighted means over valid pixels, exactextract):
 
 - ``open_space``: ``ndvi_mean``; ``ndvi_valid_share`` (the share of the space
@@ -28,38 +32,48 @@ Observations (coverage-weighted means over valid pixels, exactextract):
 - the unbuffered region: ``green_share``.
 
 No scene, or no clear pixel, is not an error: the loader writes no NDVI
-observations and records why in the run's details, and the indicators that need
-them are not scheduled.
+observations, retires what an earlier run wrote, and records why in the run's
+details, and the indicators that need them are not scheduled.
 """
 
 from __future__ import annotations
 
 import collections
-import concurrent.futures as cf
 import logging
-from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci._abort import raise_if_aborted
-from ghsci._hashing import canonical_digest
+from ghsci._hashing import canonical_digest, tagged_digest
+from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
-from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
+from ghsci.loaders.types import (
+    CuratedWriteBatch,
+    ExpectationSet,
+    LoaderContext,
+    ResolvedSource,
+)
 from ghsci.storage.interfaces.observation import ObservationWrite
 
 _LOG = logging.getLogger(__name__)
 
 #: Moves every cached composite when the way one is built changes.
 RECIPE_VERSION = "1"
-#: Scenes read at once. Each holds three bands of the grid in memory.
-_READ_THREADS = 6
-
-OBSERVATION_KEYS = ("ndvi_mean", "ndvi_valid_share", "ndvi_green", "green_share")
+#: Every ``(feature type, attribute key)`` the loader writes.
+OBSERVATION_SCOPES = (
+    ("open_space", "ndvi_mean"),
+    ("open_space", "ndvi_valid_share"),
+    ("open_space", "ndvi_green"),
+    ("grid_cell", "ndvi_mean"),
+    ("grid_cell", "green_share"),
+    ("region", "green_share"),
+)
+OBSERVATION_KEYS = tuple(dict.fromkeys(key for _, key in OBSERVATION_SCOPES))
 
 
 class GreennessLoaderParams(BaseModel):
@@ -79,6 +93,10 @@ class GreennessLoaderParams(BaseModel):
 
     acquisition_region_record_ref: str = "project_region"
     """The region the composite covers (the buffered one when a buffer is set)."""
+
+    acquisition_bounds: tuple[float, float, float, float] | None = None
+    """Injected by ``resolve_runtime_params``: that region's bounds (EPSG:4326), which
+    the scene search needs before the reuse key, and which no setting knows."""
 
     stac_url: str = "https://earth-search.aws.element84.com/v1"
     """STAC API serving the scenes."""
@@ -102,80 +120,27 @@ class GreennessExpectations(ExpectationSet):
     """``0``: a year with no clear scene writes none (see the module docstring)."""
 
 
-def _search(p: GreennessLoaderParams, bbox: tuple[float, ...]) -> list[dict[str, Any]]:
-    from ghsci.imagery import stac
+def _scene_source(p: GreennessLoaderParams, bbox: tuple[float, ...]) -> ResolvedSource:
+    """The year's scenes over ``bbox``: one search, read by the reuse key (their ids)
+    and by ``derive`` (the items)."""
+    from ghsci.imagery import sentinel2
 
-    body = {
-        "collections": [p.collection],
-        "bbox": list(bbox),
-        "datetime": f"{p.year}-01-01T00:00:00Z/{p.year + 1}-01-01T00:00:00Z",
-        "query": {"eo:cloud_cover": {"lt": p.max_scene_cloud_pct}},
-        "limit": 200,
-    }
-    items = stac.search(f"{p.stac_url.rstrip('/')}/search", body, timeout_s=120)
-    return sorted(items, key=lambda item: str(item["id"]))
-
-
-def _reviewed_scene(
-    grid: Any,
-) -> Callable[[dict[str, Any]], tuple[np.ndarray, np.ndarray] | None]:
-    """A function from a scene to its NDVI on ``grid`` and its usable pixels."""
-    from ghsci.imagery.composite import (
-        clear_pixels,
-        normalised_difference,
-        reflectance,
+    items = sentinel2.search(
+        p.stac_url,
+        p.collection,
+        bbox,
+        f"{p.year}-01-01",
+        f"{p.year + 1}-01-01",
+        p.max_scene_cloud_pct,
     )
-    from ghsci.imagery.read import read_onto
-
-    def scene(item: dict[str, Any]) -> tuple[np.ndarray, np.ndarray] | None:
-        assets = item["assets"]
-        # nearest (read_onto's default): scene classes must not blend
-        clear = clear_pixels(read_onto(assets["scl"]["href"], grid))
-        if not clear.any():
-            return None
-        nir_dn = read_onto(assets["nir"]["href"], grid).astype(np.float64)
-        red_dn = read_onto(assets["red"]["href"], grid).astype(np.float64)
-        ndvi = normalised_difference(
-            reflectance(item, "nir", nir_dn), reflectance(item, "red", red_dn)
-        )
-        return ndvi, clear & (nir_dn > 0) & (red_dn > 0)
-
-    return scene
-
-
-def _build_composite(
-    items: list[dict[str, Any]],
-    grid: Any,
-    scene: Callable[[dict[str, Any]], tuple[np.ndarray, np.ndarray] | None],
-    out: Path,
-    extent: np.ndarray | None = None,
-) -> int:
-    """The annual mean NDVI and the clear-observation count, within ``extent`` when
-    given, as a two-band GeoTIFF at ``out``; returns how many scenes added a clear
-    pixel."""
-    import rasterio
-
-    from ghsci.imagery.composite import MeanComposite
-
-    def checked(item: dict[str, Any]) -> tuple[np.ndarray, np.ndarray] | None:
-        raise_if_aborted()
-        return scene(item)
-
-    comp = MeanComposite(grid.shape)
-    # ponytail: whole-grid reads, ~24 B/px per scene in flight (about 0.7 GB per thread
-    # at 3,000 km²); read block-wise if metropolitan regions outgrow the worker.
-    with cf.ThreadPoolExecutor(_READ_THREADS) as pool:
-        # map keeps the scenes' order, so the float sums are the same every run
-        for result in pool.map(checked, items):
-            if result is not None:
-                comp.add(*result)
-    mean, count = comp.mean(), comp.count.astype(np.float32)
-    if extent is not None:
-        mean, count = np.where(extent, mean, np.nan), np.where(extent, count, 0)
-    with rasterio.open(out, "w", **grid.profile(2, "float32", np.nan)) as dst:
-        dst.write(mean, 1)
-        dst.write(count, 2)
-    return comp.scenes_used
+    return ResolvedSource(
+        source_key=f"{p.collection}/{p.year}",
+        provider="stac",
+        source_uri=p.stac_url,
+        identity_sha256=tagged_digest("stac_scenes", [str(i["id"]) for i in items]),
+        resolved_at=datetime.now(UTC),
+        metadata={"items": items},
+    )
 
 
 def _zonal_means(
@@ -183,41 +148,20 @@ def _zonal_means(
 ) -> dict[str, np.ndarray]:
     """Per geometry (EPSG:4326): coverage-weighted mean NDVI over valid pixels,
     the valid share of its area, and the green share of its valid pixels."""
-    import geopandas as gpd
     import rasterio
-    from exactextract import exact_extract
-    from rasterio.io import MemoryFile
 
-    n = len(geometries)
-    if n == 0:
-        return {k: np.zeros(0) for k in ("ndvi", "valid", "green")}
+    from ghsci.imagery.zonal import band_means
+
     with rasterio.open(composite) as src:
         ndvi = src.read(1)
-        profile = src.profile | {"count": 3, "nodata": np.nan}
-        crs = src.crs
+        profile = src.profile
     valid = np.isfinite(ndvi)
     green = np.where(valid, (ndvi >= threshold).astype(np.float32), np.nan)
-    with MemoryFile() as mem:
-        with mem.open(**profile) as stack:
-            # band 2 has no nodata cell: its mean is the valid share of the area
-            stack.write(np.stack([ndvi, valid.astype(np.float32), green]))
-        with mem.open() as stack:
-            frame = exact_extract(
-                stack,
-                gpd.GeoDataFrame(
-                    {"i": range(n)}, geometry=geometries, crs="EPSG:4326"
-                ).to_crs(crs),
-                ["mean"],
-                include_cols=["i"],
-                output="pandas",
-            )
-    if list(frame["i"]) != list(range(n)):
-        raise AssertionError("exactextract returned geometries out of input order")
-    return {
-        "ndvi": frame["band_1_mean"].to_numpy(float),
-        "valid": frame["band_2_mean"].to_numpy(float),
-        "green": frame["band_3_mean"].to_numpy(float),
-    }
+    # band 2 has no nodata cell: its mean is the valid share of the area
+    means = band_means(
+        np.stack([ndvi, valid.astype(np.float32), green]), profile, geometries
+    )
+    return {"ndvi": means[:, 0], "valid": means[:, 1], "green": means[:, 2]}
 
 
 @source_loader(
@@ -234,12 +178,46 @@ class GreennessLoader:
     """Annual Sentinel-2 NDVI as observations on open spaces, grid cells and the
     region (see the module docstring)."""
 
+    @classmethod
+    def resolve_runtime_params(
+        cls,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        p = GreennessLoaderParams.model_validate(params)
+        acquisition = _upstreams.region_polygon(
+            upstreams["region"],
+            p.acquisition_region_record_ref,
+            loader_name="GreennessLoader",
+        )
+        return params | {"acquisition_bounds": acquisition.bounds}
+
+    @classmethod
+    def resolve_source_with_context(
+        cls,
+        params: dict[str, Any],
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+        source_update_mode: SourceUpdateMode,
+    ) -> ResolvedSource:
+        """The scene list, searched whatever ``source_update_mode`` says: reuse
+        skips ``derive``, so a list read only there could never move the key, and
+        a new scene would go unseen."""
+        p = GreennessLoaderParams.model_validate(params)
+        if p.acquisition_bounds is None:
+            raise ValueError("GreennessLoader: resolve_runtime_params must run first")
+        return _scene_source(p, p.acquisition_bounds)
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
         from rasterio.warp import transform_bounds
 
-        from ghsci.imagery import legacy_ee
+        from ghsci.imagery import legacy_ee, sentinel2
+        from ghsci.imagery.composite import build_composite
         from ghsci.imagery.read import Grid
         from ghsci.imagery.stac import item_crs
         from ghsci.loaders import _artifact_cache as ac
@@ -256,7 +234,9 @@ class GreennessLoader:
             p.acquisition_region_record_ref,
             loader_name="GreennessLoader",
         )
-        items = _search(p, acquisition.bounds)
+        # The runner always supplies it; a direct caller resolves it here.
+        source = ctx.resolved_source or _scene_source(p, acquisition.bounds)
+        items: list[dict[str, Any]] = source.metadata["items"]
         details: dict[str, Any] = {
             "method": p.method,
             "stac_url": p.stac_url,
@@ -267,7 +247,7 @@ class GreennessLoader:
         }
         if not items:
             _LOG.warning("greenness: no Sentinel-2 scene for %s", p.year)
-            return CuratedWriteBatch(details_json=details | {"outcome": "no_scenes"})
+            return _nothing_found(details, "no_scenes")
 
         legacy = p.method == "legacy_ee"
         extent = None
@@ -284,14 +264,14 @@ class GreennessLoader:
             crs = collections.Counter(item_crs(i) for i in items).most_common(1)[0][0]
             bounds = transform_bounds("EPSG:4326", crs, *acquisition.bounds)
             grid = Grid.covering(crs, bounds, p.resolution_m)
-            scene = _reviewed_scene(grid)
+            scene = sentinel2.index_scene(grid, [("nir", "red")])
         scene_ids = [str(i["id"]) for i in items]
         key = canonical_digest(recipe | {"grid": grid.__dict__, "scenes": scene_ids})
         used: list[int] = []
 
         def build(staging: Path) -> None:
             used.append(
-                _build_composite(items, grid, scene, staging / "ndvi.tif", extent)
+                build_composite(items, grid, scene, staging / "ndvi.tif", extent=extent)
             )
 
         cached = ac.get_or_build_cached(
@@ -340,9 +320,7 @@ class GreennessLoader:
         details["clear_observations_median"] = _clear_median(composite)
         if not np.isfinite(stats["ndvi"]).any():
             _LOG.warning("greenness: no clear pixel over the region in %s", p.year)
-            return CuratedWriteBatch(
-                details_json=details | {"outcome": "no_clear_pixel"}
-            )
+            return _nothing_found(details, "no_clear_pixel")
 
         def obs(
             feature: Any, attribute: str, value: float, unit: str
@@ -385,6 +363,15 @@ class GreennessLoader:
         )
 
 
+def _nothing_found(details: dict[str, Any], outcome: str) -> CuratedWriteBatch:
+    """No observation, and none left of an earlier run: they sit on features other
+    loaders keep, so an empty batch would leave them current."""
+    return CuratedWriteBatch(
+        retired_observation_scopes=list(OBSERVATION_SCOPES),
+        details_json=details | {"outcome": outcome},
+    )
+
+
 def _clear_median(composite: Path) -> float | None:
     """Median clear observations per pixel that has any (a cloudiness diagnostic)."""
     import rasterio
@@ -397,6 +384,7 @@ def _clear_median(composite: Path) -> float | None:
 
 __all__ = [
     "OBSERVATION_KEYS",
+    "OBSERVATION_SCOPES",
     "GreennessExpectations",
     "GreennessLoader",
     "GreennessLoaderParams",

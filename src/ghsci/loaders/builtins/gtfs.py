@@ -1466,8 +1466,13 @@ def _gtfs_kit_stats(
             len(dates),
             params.representative_date,
         )
+    timed = copy.copy(_timed_trips_only(feed))
+    # gtfs-kit maps this column to seconds and sorts them. Mapped from ``string``,
+    # pandas 3.1 keeps a blank as pd.NA, which no sort can compare; from ``object``
+    # it is the float NaN it was on 3.0, so every headway is as it was.
+    timed.stop_times = feed.stop_times.astype({"departure_time": object})
     try:
-        stats = _timed_trips_only(feed).compute_stop_stats(
+        stats = timed.compute_stop_stats(
             dates=dates,
             headway_start_time=time_start,
             headway_end_time=time_end,

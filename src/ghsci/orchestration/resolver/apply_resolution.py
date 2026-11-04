@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid5
 
@@ -222,6 +223,40 @@ def planned_loader_classes(project_config: ProjectConfig) -> list[type]:
     ``resolve_apply_args`` would run, without provisioning or staging. Raises
     ``UnresolvableConfigError`` for a config no run could resolve either."""
     return list(_settings_only_args(project_config).loader_classes)
+
+
+def planned_indicator_slugs(project_config: ProjectConfig) -> list[str]:
+    """The indicators a run of the data preparation plan leads to, in run order:
+    what ``resolve_indicator_run_args`` schedules once the plan has run, by the
+    planner's own rule, from the settings alone. The plan's loaders stand for
+    what they will write, so this cannot see a loader that writes nothing (a feed
+    with no stops, a region with no mapped open space). Raises
+    ``UnresolvableConfigError`` for a config no run could resolve either."""
+    import ghsci.indicators.builtins  # noqa: F401 - the catalog
+    from ghsci.indicators.builtins.walkability_benchmark import BENCHMARK_TYPE_SLUG
+    from ghsci.indicators.config import disabled_slugs
+    from ghsci.indicators.planner import _resolve_schedulable_indicator_slugs
+
+    # The planner's probes of the project database, answered for one only
+    # ``provision_apply`` has written: the walkability benchmark is the one thing
+    # an indicator reads that no loader writes.
+    provisioned = SimpleNamespace(
+        feature=SimpleNamespace(
+            exists_current_feature_type=lambda slug: slug == BENCHMARK_TYPE_SLUG
+        ),
+        observation=SimpleNamespace(
+            exists_current_observation=lambda *, attribute_key, feature_type_slug: (
+                feature_type_slug == BENCHMARK_TYPE_SLUG
+            )
+        ),
+    )
+    args = _settings_only_args(project_config)
+    return _resolve_schedulable_indicator_slugs(
+        loader_classes=args.loader_classes,
+        project_backend=provisioned,
+        params_by_role=args.params_by_role,
+        disabled_slugs=disabled_slugs(project_config),
+    )
 
 
 def _settings_only_args(project_config: ProjectConfig) -> ResolvedApplyArgs:
@@ -722,6 +757,26 @@ def _shape_osm_chain(
             ),
         }
 
+    # ---- Urban heat from imagery (only when enabled; ADR 0019) --------
+    if project_config.urban_heat.enabled:
+        from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
+
+        heat = project_config.urban_heat
+        loader_classes.append(UrbanHeatLoader)
+        params_by_role["urban_heat"] = {
+            "year": heat.year or project_config.target_year,
+            "season": heat.season,
+            "season_start_month": heat.season_start_month,
+            "scale_m": heat.scale_m,
+            "metric_crs": (
+                project_config.metric_crs.id
+                if project_config.metric_crs is not None
+                else None
+            ),
+            "region_record_ref": REGION_SOURCE_RECORD_REF,
+            "acquisition_region_record_ref": acquisition_region_record_ref,
+        }
+
     # ---- GTFS (only when configured) ------------------------------
     gtfs_canonical = static_config.canonical_gtfs_params
     if not gtfs_canonical:
@@ -850,6 +905,7 @@ def _shape_osm_chain(
 __all__ = [
     "ResolvedApplyArgs",
     "loader_settings_identities",
+    "planned_indicator_slugs",
     "planned_loader_classes",
     "resolve_apply_args",
 ]
