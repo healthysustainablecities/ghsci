@@ -125,6 +125,18 @@ class ObservationRepository(Protocol):
         replacement nor the orphan sweep can reach it.
         """
 
+    def list_current_observation_scopes(
+        self, *, source_id: DataSourceId
+    ) -> set[tuple[str, str]]:
+        """``(feature type, attribute key)`` of ``source_id``'s current observations
+        on current features: one row per scope, however many observations it holds.
+
+        For a loader that wrote on features other loaders keep (greenness), whose
+        batch does not say what they are. A new current row and a kept identical
+        one both count, so this holds whatever the last write left in place.
+        """
+        ...
+
     def exists_current_observation(
         self,
         *,

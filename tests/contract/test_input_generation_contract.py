@@ -14,7 +14,7 @@ from ghsci.storage.duckdb.input_generation import (
     feature_term,
     read_generation,
 )
-from ghsci.storage.ids import ConfigSnapshotId, RunId
+from ghsci.storage.ids import ConfigSnapshotId, DataSourceId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -364,6 +364,46 @@ def test_retiring_a_key_moves_its_generations_and_keeps_its_history(
         # Nothing left of the key: nothing retires, nothing moves.
         assert pb.observation.retire_current_observations_of_key("a") == 0
         assert [ops.read(term) for term in retired] == moved
+
+
+@pytest.mark.contract
+def test_current_observation_scopes_of_a_source(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    """One ``(feature type, attribute key)`` per scope a source's current
+    observations sit in, however many rows it holds: a retired key is gone, and
+    another source holds none of them."""
+    with open_backend(backend_kind, tmp_path) as backend:
+        pb = open_project(backend).backend
+        grid, point, _, source, run = _seed(pb)
+
+        def on(feature: Any, attribute_key: str) -> ObservationWrite:
+            return ObservationWrite(
+                feature_id=feature.id,
+                source_id=source.id,
+                ingestion_run_id=run.id,
+                attribute_key=attribute_key,
+                value_type="numeric",
+                value_numeric=1.0,
+                quality_flag="ok",
+                valid_from=_NOW,
+            )
+
+        scopes = pb.observation.list_current_observation_scopes
+        assert scopes(source_id=source.id) == set()
+
+        pb.observation.bulk_upsert_current_observations(
+            [on(grid, "a"), on(point, "a"), on(point, "b")]
+        )
+        assert scopes(source_id=source.id) == {
+            ("grid_cell", "a"),
+            ("sample_point", "a"),
+            ("sample_point", "b"),
+        }
+        assert scopes(source_id=DataSourceId(uuid4())) == set()
+
+        pb.observation.retire_current_observations_of_key("b")
+        assert ("sample_point", "b") not in scopes(source_id=source.id)
 
 
 class _GenerationOps:
