@@ -25,6 +25,8 @@ from typing import Any, NamedTuple
 import duckdb
 
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
+from ghsci.storage.duckdb._shared import quote_literal
+from ghsci.storage.duckdb.connection import _load_spatial
 from ghsci.storage.duckdb.geoparquet import write_geoparquet
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import FeatureId, ScenarioId
@@ -89,8 +91,7 @@ def scratch_spatial_connection() -> duckdb.DuckDBPyConnection:
     GeoParquet through ``network_tile_from_parquet``, and ``import duckdb``
     is (rightly) banned outside this package."""
     con = duckdb.connect(":memory:")
-    con.execute("INSTALL spatial;")
-    con.execute("LOAD spatial;")
+    _load_spatial(con)
     return con
 
 
@@ -110,7 +111,7 @@ def parquet_geometry_expr(
     if coltype.startswith("GEOMETRY"):
         return "geometry"
     if coltype.startswith("STRUCT"):
-        return "ST_MakeLine(list_transform(geometry, p -> ST_Point(p.x, p.y)))"
+        return "ST_MakeLine(list_transform(geometry, lambda p: ST_Point(p.x, p.y)))"
     raise NotImplementedError(f"unsupported network edge geometry encoding: {coltype}")
 
 
@@ -193,11 +194,10 @@ def network_flatgeobuf_from_parquet(
         f"ST_Transform({geom_expr}, ?, 'EPSG:4326', "
         "always_xy := true) AS geometry "
         "FROM read_parquet(?)"
-        ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
+        f") TO {quote_literal(str(output_path))} "
+        "WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
     )
-    # DuckDB binds COPY's destination parameter before parameters in
-    # the SELECT body, irrespective of textual order.
-    con.execute(sql, [str(output_path), target_crs, str(edges_path)])
+    con.execute(sql, [target_crs, str(edges_path)])
 
 
 class DuckdbTileReader:
@@ -890,11 +890,12 @@ class DuckdbTileReader:
             + p.obs_join
             + p.ind_join
             + " WHERE f.is_current = TRUE AND f.type_slug = ?"
-            ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
+            f") TO {quote_literal(str(output_path))} "
+            "WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
         )
         self._con.execute(
             sql,
-            [str(output_path), *p.ind_params, p.src_crs, *p.obs_params, type_slug],
+            [*p.ind_params, p.src_crs, *p.obs_params, type_slug],
         )
 
     def export_layer_overviews_flatgeobuf(
@@ -1002,12 +1003,12 @@ class DuckdbTileReader:
             "always_xy := true) AS geometry "
             "FROM member "
             f"GROUP BY floor(ST_X(ctr) / {block!r}), floor(ST_Y(ctr) / {block!r})"
-            ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
+            f") TO {quote_literal(str(output_path))} "
+            "WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
         )
         self._con.execute(
             sql,
             [
-                str(output_path),
                 *ind_params,
                 src_crs,
                 *params,

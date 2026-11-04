@@ -314,11 +314,11 @@ class StorageSettings(BaseModel):
     Palmas).
 
     Today this is belt-and-braces rather than load-bearing: shredding is only
-    ever WRITTEN when DuckDB's ``storage_compatibility_version`` is v1.5.0+,
-    and it defaults to v0.10.2, which GHSCI never raises — so project DBs are
-    unshredded either way (verified via ``pragma_storage_info``). Keeping this
-    at ``-1`` means raising the storage version later cannot silently switch
-    shredding on. Re-enable with
+    ever WRITTEN when ``storage_compatibility_version`` is v1.5.0+, and
+    ``connection.py`` opens every file at v0.10.2, so project DBs are unshredded
+    either way (verified via ``pragma_storage_info``). Keeping this at ``-1``
+    means raising the storage version later cannot silently switch shredding
+    on. Re-enable with
     ``GHSCI_STORAGE__GEOMETRY_SHREDDING_MIN_ROWS=30000``; no code change."""
 
     auth_db_path: Path | None = None

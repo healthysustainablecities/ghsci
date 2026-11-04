@@ -59,8 +59,6 @@ updates:
       # their own with the gate the bound names.
       - dependency-name: "pyproj"
         versions: [">=3.8"]
-      - dependency-name: "quackosm"
-        versions: [">=0.19"]
       - dependency-name: "pyrosm"
       # Never alone. pydantic pins its core with ==, so a lone bump is always
       # unsatisfiable (it broke the deploy of 2026-08-08). It moves with pydantic,

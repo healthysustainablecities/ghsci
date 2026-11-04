@@ -44,6 +44,15 @@ __all__ = [
     "preinstall_spatial",
 ]
 
+# The storage version of every file GHSCI creates, the one 1.5 wrote. A file at
+# DuckDB 2.0's default (`latest`, storage version 69) cannot be opened by 1.5.x, and
+# `deploy/switch.sh --rollback` flips the application and restores no database, so
+# that default would strand each project created or compacted after a deploy.
+# It is a setting of the open: `SET` afterwards leaves the file's version alone,
+# and a second open of one path with a different config is refused, so every
+# open of a project file goes through `open_connection`.
+_STORAGE_VERSION = "v0.10.2"
+
 # Substrings DuckDB uses once an instance is fatally invalidated. Matched
 # case-insensitively across the WHOLE exception chain — deliberately the same
 # shape as the "lock" probe below, not a framework.
@@ -286,8 +295,8 @@ def _apply_pragmas(
     # so this one SET covers every per-thread cursor derived from `con`.
     #
     # Belt-and-braces, not the load-bearing fix: shredding is only WRITTEN when
-    # `storage_compatibility_version` is v1.5.0+, and DuckDB defaults to v0.10.2,
-    # which nothing here raises. This keeps shredding off if that ever changes.
+    # `storage_compatibility_version` is v1.5.0+, and `_STORAGE_VERSION` is below
+    # that. This keeps shredding off if that ever changes.
     con.execute(
         "SET geometry_minimum_shredding_size = "
         f"{int(deployment.storage.geometry_shredding_min_rows)}"
@@ -299,6 +308,12 @@ def _load_spatial(con: Any) -> None:
 
     Production should preinstall before opening workers. Only a missing binary
     triggers installation: ABI, configuration and other load errors propagate.
+
+    Every geometry GHSCI holds is (x, y), so the axis order is declared here,
+    where every spatial connection passes: DuckDB 2.0 refuses an axis-sensitive
+    statement (a GDAL COPY with an SRS) until it is. GLOBAL is load-bearing, as
+    for ``TimeZone`` above: a plain ``SET`` does not reach the per-thread
+    cursors every statement runs on.
     """
     try:
         con.execute("LOAD spatial;")
@@ -307,6 +322,7 @@ def _load_spatial(con: Any) -> None:
             raise
         con.execute("INSTALL spatial;")
         con.execute("LOAD spatial;")
+    con.execute("SET GLOBAL geometry_always_xy = true;")
 
 
 def open_connection(
@@ -332,7 +348,9 @@ def open_connection(
 
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        con = duckdb.connect(str(path))
+        con = duckdb.connect(
+            str(path), config={"storage_compatibility_version": _STORAGE_VERSION}
+        )
     except duckdb.IOException as exc:
         # A conflicting single-writer lock (another — or an orphaned — process
         # holds the DB). Surface as a typed, retryable 409 instead of a raw 500,

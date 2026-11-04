@@ -117,8 +117,8 @@ def geometry_segment_types(con: Any, table: str = "curated.feature") -> list[str
     column into primitive segments (``DOUBLE`` for X/Y), so an unshredded column
     reports ``GEOMETRY`` and a shredded one does not. Without this check a cell
     can report "pass with shredding enabled" while shredding never engaged —
-    a green that proves nothing, which is exactly what happens at DuckDB's
-    default ``storage_compatibility_version`` (see ``_connect``).
+    a green that proves nothing, which is exactly what happens at a
+    ``storage_compatibility_version`` below v1.5.0 (see ``_connect``).
     """
     rows = con.execute(
         f"SELECT DISTINCT segment_type FROM pragma_storage_info('{table}') "
@@ -139,9 +139,9 @@ def _connect(
     extension directory so it can never borrow a build made for another DuckDB.
 
     ``storage_version`` maps to DuckDB's ``storage_compatibility_version``, which
-    **gates whether geometry shredding is written at all**. It defaults to
-    ``v0.10.2``, and GHSCI never raises it, so a probe that leaves it alone
-    measures the unshredded path no matter what ``shredding`` says.
+    **gates whether geometry shredding is written at all**. 1.5 defaults it to
+    ``v0.10.2``, where a probe that leaves it alone measures the unshredded path
+    no matter what ``shredding`` says; 2.0 defaults it to ``latest``.
     """
     import duckdb  # noqa: PLC0415
 
@@ -662,8 +662,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help=(
             "DuckDB storage_compatibility_version. Geometry shredding is only "
-            "WRITTEN at v1.5.0+; DuckDB defaults to v0.10.2 and GHSCI never "
-            "raises it, so leaving this unset measures the unshredded path."
+            "WRITTEN at v1.5.0+; 1.5 defaults to v0.10.2 and 2.0 to latest."
         ),
     )
     parser.add_argument("--timeout", type=int, default=300)

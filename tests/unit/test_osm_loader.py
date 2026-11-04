@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pyarrow.parquet as pq
@@ -901,7 +902,6 @@ def test_osm_fetch_raw_no_source_path_no_aoi_raises(tmp_path: Path) -> None:
 def _region_feature(ref: str, geom: object) -> object:
     """A stand-in for a FeatureWrite carrying just the two attributes the hook
     reads: ``source_record_ref`` + ``geometry_wkb_hex`` (EPSG:4326 WKB hex)."""
-    from types import SimpleNamespace
 
     import shapely.wkb
 
@@ -912,7 +912,6 @@ def _region_feature(ref: str, geom: object) -> object:
 
 
 def _region_upstream(features: list[object]) -> object:
-    from types import SimpleNamespace
 
     return SimpleNamespace(batch=SimpleNamespace(features=features))
 
@@ -1004,7 +1003,7 @@ def test_resolve_runtime_params_noop_without_region() -> None:
 
 
 class _FakeExtract:
-    """Minimal stand-in for QuackOSM's extract record (``.id`` + ``.url`` +
+    """Minimal stand-in for osmfinder's extract record (``.id`` + ``.url`` +
     ``.geometry``, which the strict containment gate reads)."""
 
     def __init__(self, id_: str, url: str, geometry: object | None = None) -> None:
@@ -1022,14 +1021,20 @@ class _FakeExtract:
 _NORD_OVEST_URL = "https://download.geofabrik.de/europe/italy/nord-ovest-latest.osm.pbf"
 
 
-def _patch_extract_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
-    import quackosm.osm_extracts as qe
+def _patch_extract_lookup(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
+    """Answer every lookup with a covering pick; returns each call's kwargs."""
+    import osmfinder
 
-    monkeypatch.setattr(
-        qe,
-        "find_smallest_containing_extracts",
-        lambda *_a, **_k: [_FakeExtract("Geofabrik_nord-ovest", _NORD_OVEST_URL)],
-    )
+    calls: list[dict[str, object]] = []
+
+    def _lookup(*_a: object, **kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs)
+        return SimpleNamespace(
+            extracts=[_FakeExtract("Geofabrik_nord-ovest", _NORD_OVEST_URL)]
+        )
+
+    monkeypatch.setattr(osmfinder, "find_extracts_by_geometry", _lookup)
+    return calls
 
 
 @pytest.mark.unit
@@ -1092,74 +1097,54 @@ def test_resolve_auto_extract_raises_only_when_sidecar_and_head_both_fail(
     assert "HEAD" in message  # the fallback reason
 
 
-def _fake_index(rows: list[dict[str, object]]) -> object:
-    import geopandas as gpd
+def _patch_provider_index(
+    monkeypatch: pytest.MonkeyPatch, geometries: dict[str, object]
+) -> None:
+    """Run the real osmfinder selection over an index of these extracts."""
+    from osmfinder import OpenStreetMapExtract
+    from osmfinder._typing import OsmExtractsIndex
 
-    return gpd.GeoDataFrame(rows, geometry="geometry")
+    index = OsmExtractsIndex.from_extracts(
+        [
+            OpenStreetMapExtract(
+                id=extract_id,
+                name=extract_id,
+                parent="index",
+                url=f"https://x/{extract_id}.pbf",
+                geometry=geometry,
+            )
+            for extract_id, geometry in geometries.items()
+        ]
+    )
+    monkeypatch.setattr(
+        "osmfinder.finder._get_index_for_sources", lambda _source: index
+    )
 
 
 @pytest.mark.unit
 def test_resolve_auto_extract_rejects_partial_cover_and_takes_smallest_true_cover(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """QuackOSM's Monaco failure mode: its "smallest containing" pick covers a
+    """osmfinder's Monaco failure mode: its "smallest containing" pick covers a
     fraction of the AOI (39% observed), and the PBF then fails NetworkLoader's
     strict header-coverage gate. The resolver must distrust a pick whose index
     geometry does not cover the AOI and take the smallest same-source extract
     that truly does."""
-    import quackosm.osm_extracts as qe
+    import httpx
     import shapely.geometry
 
     from ghsci.loaders.builtins import osm as osm_module
 
     aoi = (7.383, 43.498, 7.559, 43.771)
-    partial = shapely.geometry.box(7.409, 43.484, 7.596, 43.753)  # misses W + N
-    region = shapely.geometry.box(4.1, 42.3, 7.8, 45.2)
-    continent = shapely.geometry.box(-25.0, 34.0, 46.0, 72.0)
-    monkeypatch.setattr(
-        qe,
-        "find_smallest_containing_extracts",
-        lambda *_a, **_k: [
-            _FakeExtract("Geofabrik_monaco", "https://x/mc.pbf", partial)
-        ],
+    _patch_provider_index(
+        monkeypatch,
+        {
+            # Misses the AOI's west and north edges.
+            "Geofabrik_monaco": shapely.geometry.box(7.409, 43.484, 7.596, 43.753),
+            "Geofabrik_paca": shapely.geometry.box(4.1, 42.3, 7.8, 45.2),
+            "Geofabrik_europe": shapely.geometry.box(-25.0, 34.0, 46.0, 72.0),
+        },
     )
-    monkeypatch.setattr(
-        qe,
-        "_get_index_for_sources",
-        lambda _source: _fake_index(
-            [
-                {
-                    "id": "Geofabrik_monaco",
-                    "name": "monaco",
-                    "file_name": "monaco",
-                    "parent": "europe",
-                    "area": partial.area,
-                    "url": "https://x/mc.pbf",
-                    "geometry": partial,
-                },
-                {
-                    "id": "Geofabrik_europe",
-                    "name": "europe",
-                    "file_name": "europe",
-                    "parent": "index",
-                    "area": continent.area,
-                    "url": "https://x/eu.pbf",
-                    "geometry": continent,
-                },
-                {
-                    "id": "Geofabrik_paca",
-                    "name": "paca",
-                    "file_name": "paca",
-                    "parent": "france",
-                    "area": region.area,
-                    "url": "https://x/paca.pbf",
-                    "geometry": region,
-                },
-            ]
-        ),
-    )
-    import httpx
-
     monkeypatch.setattr(
         httpx,
         "get",
@@ -1177,18 +1162,12 @@ def test_resolve_auto_extract_rejects_partial_cover_and_takes_smallest_true_cove
 def test_resolve_auto_extract_trusts_a_pick_that_covers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A covering pick resolves without consulting the provider index."""
+    """A covering pick resolves without a second lookup."""
     import httpx
-    import quackosm.osm_extracts as qe
 
     from ghsci.loaders.builtins import osm as osm_module
 
-    _patch_extract_lookup(monkeypatch)
-
-    def _boom(_source: str) -> object:
-        raise AssertionError("index consulted despite a covering pick")
-
-    monkeypatch.setattr(qe, "_get_index_for_sources", _boom)
+    lookups = _patch_extract_lookup(monkeypatch)
     monkeypatch.setattr(
         httpx,
         "get",
@@ -1198,43 +1177,23 @@ def test_resolve_auto_extract_trusts_a_pick_that_covers(
     resolution = osm_module._resolve_auto_extract((7.4, 45.1, 7.9, 45.3), "Geofabrik")
 
     assert resolution.extract_id == "Geofabrik_nord-ovest"
+    assert len(lookups) == 1
 
 
 @pytest.mark.unit
 def test_resolve_auto_extract_raises_when_nothing_truly_covers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import quackosm.osm_extracts as qe
     import shapely.geometry
 
     from ghsci.loaders.builtins import osm as osm_module
 
-    partial = shapely.geometry.box(0.0, 0.0, 0.5, 1.0)
-    monkeypatch.setattr(
-        qe,
-        "find_smallest_containing_extracts",
-        lambda *_a, **_k: [_FakeExtract("X_half", "https://x/half.pbf", partial)],
-    )
-    monkeypatch.setattr(
-        qe,
-        "_get_index_for_sources",
-        lambda _source: _fake_index(
-            [
-                {
-                    "id": "X_half",
-                    "name": "half",
-                    "file_name": "half",
-                    "parent": "index",
-                    "area": partial.area,
-                    "url": "https://x/half.pbf",
-                    "geometry": partial,
-                }
-            ]
-        ),
+    _patch_provider_index(
+        monkeypatch, {"Geofabrik_half": shapely.geometry.box(0.0, 0.0, 0.5, 1.0)}
     )
 
     with pytest.raises(ValueError, match="no extract source covers"):
-        osm_module._resolve_auto_extract((0.0, 0.0, 1.0, 1.0), "X")
+        osm_module._resolve_auto_extract((0.0, 0.0, 1.0, 1.0), "Geofabrik")
 
 
 def _policy_resolve(

@@ -22,12 +22,12 @@ dependencies = [
     #
     # NOTE the two knobs are independent. Geometry shredding — the suspected
     # trigger — is only ever WRITTEN when DuckDB's `storage_compatibility_version`
-    # is v1.5.0+, and it defaults to v0.10.2. GHSCI never raises it, so project
-    # DBs are unshredded (verified: `pragma_storage_info` reports GEOMETRY
-    # segments on a real 33,598-sample-point project). `connection.py` also sets
-    # `geometry_minimum_shredding_size = -1`, which is belt-and-braces: it keeps
-    # shredding off even if the storage version is ever raised.
-    "duckdb==1.5.6",
+    # is v1.5.0+. 2.0 defaults that to `latest` for a file it creates, so
+    # `connection.py` pins it to v0.10.2, which also keeps every file readable by
+    # the previous release after a rollback, and project DBs stay unshredded
+    # (verified: `pragma_storage_info` reports GEOMETRY segments). It also sets
+    # `geometry_minimum_shredding_size = -1`, which is belt-and-braces.
+    "duckdb==2.0.0",
     "pydantic[email]>=2.13.0",         # M1+ IDL pipeline (everywhere)
     "pydantic-settings>=2.14.0",       # M1 DeploymentConfig
     "python-dotenv>=1.1",              # direct use in auth/env.py (dotenv_values)
@@ -86,10 +86,8 @@ dependencies = [
     "rasterio>=1.5.0",                 # M5 raster I/O
     "rio-cogeo>=7.0.0",                # M5 COG production + validation
     "exactextract>=0.3.0,<0.4",             # M7 zonal statistics (pixel-area-weighted)
-    # <0.19: 0.19 moved quackosm.osm_extracts into the osmfinder package, and
-    # loaders/builtins/osm.py imports its private _get_index_for_sources from
-    # there. Port that before lifting the bound.
-    "quackosm>=0.17.0,<0.19",          # M8 PBF -> GeoParquet via DuckDB-spatial
+    "quackosm>=0.20.0,<0.21",          # M8 PBF -> GeoParquet via DuckDB-spatial
+    "osmfinder>=1.2.0",                # M8 auto-resolve an AOI to its OSM extract
     # RUNTIME, not just test fixtures: OsmLoader clips large PBFs to the AOI
     # before QuackOSM parses them. QuackOSM reads the whole file via ST_READOSM
     # and filters in SQL, so a city inside a big national extract pays for the

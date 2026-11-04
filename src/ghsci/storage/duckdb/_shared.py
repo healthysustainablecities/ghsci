@@ -88,9 +88,11 @@ def quote_identifier(name: str) -> str:
 
 def quote_literal(value: str) -> str:
     """``value`` as one DuckDB string literal: single-quoted, inner quotes
-    doubled. Only for the statements that take no parameter at all (``ATTACH``);
-    DuckDB reads no backslash escape in a plain literal, so doubling is the
-    whole rule."""
+    doubled. Only for what no bind can stand for safely: ``ATTACH`` takes no
+    parameter, and a ``COPY`` destination binds at a position that changed
+    between DuckDB releases, which writes the file under a wrong name without
+    an error. DuckDB reads no backslash escape in a plain literal, so doubling
+    is the whole rule."""
     return "'" + value.replace("'", "''") + "'"
 
 

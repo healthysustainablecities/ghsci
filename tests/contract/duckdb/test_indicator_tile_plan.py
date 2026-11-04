@@ -60,7 +60,9 @@ def test_a_native_indicator_tile_hashes_its_value_join(project_backend: Any) -> 
     sql, params = recording.last
     plan = "\n".join(
         str(row[1])
-        for row in recording._con.execute("EXPLAIN " + sql, params).fetchall()  # noqa: SLF001
+        for row in recording._con.execute(  # noqa: SLF001
+            "EXPLAIN (FORMAT JSON) " + sql, params
+        ).fetchall()
     )
     assert "BLOCKWISE_NL_JOIN" not in plan, plan
     assert "HASH_JOIN" in plan, plan

@@ -14,7 +14,7 @@ medallion zones in ``05_DATA_PIPELINE.md``.
   staging→atomic-promote primitive (identical re-uploads dedupe).
 - **Mode B (AOI auto-fetch, slice 2)**: ``params.source_path`` is
   ``None``; ``fetch_raw`` reads the AOI from ``params.aoi_bbox``,
-  uses QuackOSM's auto-region API to identify the smallest
+  uses osmfinder to identify the smallest
   containing Geofabrik (or BBBike / OSMfr) extract, downloads
   the PBF over HTTPS, verifies against the upstream MD5
   companion file, and lands content-addressed.
@@ -644,30 +644,18 @@ def _refuse_extract_that_dwarfs_the_aoi(extract: Any, geom: Any) -> None:
 
 def _smallest_truly_covering_extract(geom: Any, extract_source: str) -> Any:
     """The smallest extract of ``extract_source`` whose index geometry covers
-    ``geom``, or ``None`` when no extract does.
+    ``geom``, or ``None`` when no extract does."""
 
-    Selection by the index's own ``area`` column, so "smallest" means the same
-    thing QuackOSM means by it. ``_get_index_for_sources`` is private QuackOSM
-    API, used deliberately: the alternative is re-downloading and re-parsing
-    every provider index this call already has cached in memory.
-    """
+    from osmfinder import find_extracts_by_geometry
+    from osmfinder.exceptions import GeometryNotCoveredError
 
-    from quackosm.osm_extracts import _get_index_for_sources
-    from quackosm.osm_extracts.extract import OpenStreetMapExtract
-
-    index = _get_index_for_sources(extract_source)
-    covering = index[index.geometry.covers(geom)]
-    if covering.empty:
+    try:
+        result = find_extracts_by_geometry(
+            geom, source=extract_source, force_single_result=True
+        )
+    except GeometryNotCoveredError:
         return None
-    row = covering.sort_values("area").iloc[0]
-    return OpenStreetMapExtract(
-        id=row["id"],
-        name=row["name"],
-        file_name=row["file_name"],
-        parent=row["parent"],
-        url=row["url"],
-        geometry=row["geometry"],
-    )
+    return result.extracts[0]
 
 
 def _sidecar_md5(response: Any) -> str | None:
@@ -708,13 +696,13 @@ def _resolve_auto_extract(
 
     import httpx
     import shapely.geometry
-    from quackosm.osm_extracts import find_smallest_containing_extracts
+    from osmfinder import find_extracts_by_geometry
 
     geom = shapely.geometry.box(*aoi_bbox)
-    extracts = find_smallest_containing_extracts(
+    extracts = find_extracts_by_geometry(
         geom, source=extract_source, allow_uncovered_geometry=True
-    )
-    # QuackOSM's containment is tolerant — for Monaco it returns the country
+    ).extracts
+    # osmfinder's containment is tolerant — for Monaco it returns the country
     # extract for an AOI the extract's own index geometry covers 39% of, even
     # with allow_uncovered_geometry=False. The consumer contract downstream is
     # strict: NetworkLoader refuses a PBF whose header bbox misses the
@@ -957,7 +945,7 @@ class OsmLoaderParams(BaseModel):
 
     osm_extract_source: str = "Geofabrik"
     """Auto-fetch (Mode B) extract provider. One of: ``"Geofabrik"``
-    (default), ``"BBBike"``, ``"OSMfr"``, ``"any"`` (QuackOSM picks
+    (default), ``"BBBike"``, ``"OSMfr"``, ``"any"`` (osmfinder picks
     the smallest covering extract across all providers).
     ``"Geofabrik"`` is the default for research-grade
     reproducibility — daily snapshots with MD5 sidecars we verify
