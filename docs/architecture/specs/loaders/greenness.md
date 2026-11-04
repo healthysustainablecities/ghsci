@@ -11,7 +11,7 @@ produces_relationship_kinds: []
 produces_observation_keys: [green_share, ndvi_green, ndvi_mean, ndvi_valid_share]
 parameters_model: GreennessLoaderParams
 parameters_fields:
-  [acquisition_region_record_ref, collection, max_scene_cloud_pct, method, metric_crs, ndvi_threshold, region_record_ref, resolution_m, stac_url, year]
+  [acquisition_bounds, acquisition_region_record_ref, collection, max_scene_cloud_pct, method, metric_crs, ndvi_threshold, region_record_ref, resolution_m, stac_url, year]
 expectation_set: GreennessExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -56,6 +56,7 @@ them from the `green_space` section.
 | `year` | `int` (2017-2100) | — | always | The calendar year of the scenes. Resolver: `green_space.year`, else the project's target year, else (target year not ended) the last complete year. |
 | `region_record_ref` | `str` | `project_region` | — | The unbuffered region, whose `green_share` is written. |
 | `acquisition_region_record_ref` | `str` | `project_region` | — | The region the composite covers. For `reviewed` the resolver passes the buffered region when a buffer is set, so open spaces at the edge are seen; for `legacy_ee` the unbuffered region, as legacy. |
+| `acquisition_bounds` | 4 `float`s \| `None` | `None` | — | That region's bounds (EPSG:4326), injected by `resolve_runtime_params` for the scene search. Not a setting. |
 | `stac_url` | `str` | Earth Search v1 | — | The STAC API serving the scenes. |
 | `collection` | `str` | `sentinel-2-c1-l2a` | — | The Sentinel-2 L2A collection (Collection 1: reflectance offset in the asset metadata). |
 | `max_scene_cloud_pct` | `float` (0-100) | `90` | — | Scenes at or above this `eo:cloud_cover` are skipped (legacy's 90). |
@@ -64,13 +65,20 @@ them from the `green_space` section.
 
 ## 4. Behavior
 
-The single `derive` step:
+On every apply, before the reuse key is composed, the loader searches the STAC API for
+the year's scenes over the acquisition polygon's bounds below `max_scene_cloud_pct`,
+every page, sorted by scene id (`resolve_source_with_context`). The list is the loader's
+source: `source_update_mode` does not pin it, and its ids are in the reuse key. So an
+identical re-apply writes nothing and reads no pixel, and a new or withdrawn scene runs
+`derive` again. The output manifest digests the observations, resolving the types of the
+features they sit on from the store, so a store that moved (green space off, then on)
+also runs `derive` again.
+
+The single `derive` step, reading the items that search found:
 
 1. Read the region feature (`region_record_ref`) and the acquisition polygon from
    the upstream region loader.
-2. Search the STAC API for the year's scenes over the acquisition polygon's bounds
-   below `max_scene_cloud_pct`, every page, sorted by scene id. No scene: write no
-   observation, `details_json.outcome = "no_scenes"`.
+2. No scene: write no observation, `details_json.outcome = "no_scenes"`.
 3. Build the composite in the CRS most scenes carry, on a 10 m grid aligned on
    multiples of 10 m covering the acquisition polygon. Each scene's scene
    classification, near infrared and red are read onto it (nearest); a pixel is an
@@ -136,7 +144,8 @@ writes none, and the indicators that need them are then not scheduled.
 
 - The region refs are absent from the upstream region loader's results (`ValueError`
   from `_upstreams.region_feature`).
-- The STAC search fails (`httpx.HTTPError`) or a scene read fails after its retries
+- The STAC search fails (`httpx.HTTPError`), which fails the apply before any run opens
+  and on an otherwise identical re-apply too, or a scene read fails after its retries
   (`rasterio.errors.RasterioIOError`, `ghsci.imagery.read.READ_RETRY`). Under `legacy_ee`, so
   does a request to the public bucket that fails after its retries (`httpx.HTTPError`).
 - `metric_crs` is not metric or does not cover the region (`resolve_metric_crs`).

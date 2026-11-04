@@ -37,6 +37,7 @@ from ghsci.storage.duckdb.input_generation import (
 )
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
+    DataSourceId,
     FeatureId,
     ScenarioId,
     new_row_id,
@@ -279,6 +280,18 @@ class DuckdbObservationRepository:
             ).fetchone()
             bump_generations(self._con, moved)
         return int(row[0]) if row else 0
+
+    def list_current_observation_scopes(
+        self, *, source_id: DataSourceId
+    ) -> set[tuple[str, str]]:
+        rows = self._con.execute(
+            "SELECT DISTINCT f.type_slug, o.attribute_key "
+            "FROM curated.observation o "
+            "JOIN curated.feature f ON f.id = o.feature_id "
+            "WHERE o.is_current = TRUE AND f.is_current = TRUE AND o.source_id = ?",
+            [str(source_id)],
+        ).fetchall()
+        return {(str(type_slug), str(key)) for type_slug, key in rows}
 
     def exists_current_observation(
         self,
