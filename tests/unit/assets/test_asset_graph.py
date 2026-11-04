@@ -49,14 +49,21 @@ _FEED = SourceSelection(
 )
 
 
-def _project(*, gtfs: bool = False, green: bool = False) -> ProjectConfig:
+def _project(
+    *, gtfs: bool = False, green: bool = False, areas: bool = False
+) -> ProjectConfig:
     return make_project_config(gtfs=[_FEED] if gtfs else []).model_copy(
-        update={"green_space": GreenSpaceConfig(enabled=green)}
+        update={
+            "green_space": GreenSpaceConfig(enabled=green),
+            "custom_areas": (
+                CustomAreasConfig(path="/uploads/areas.gpkg") if areas else None
+            ),
+        }
     )
 
 
 def _full_graph():  # type: ignore[no-untyped-def]
-    return project_graph(_project(gtfs=True, green=True))
+    return project_graph(_project(gtfs=True, green=True, areas=True))
 
 
 def test_every_node_of_a_full_project_is_in_the_graph() -> None:
@@ -73,6 +80,7 @@ def test_every_node_of_a_full_project_is_in_the_graph() -> None:
             "poi",
             "open_space",
             "greenness",
+            "custom_areas",
             "gtfs",
         )
     }
