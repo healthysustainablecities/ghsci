@@ -32,8 +32,8 @@ Observations (coverage-weighted means over valid pixels, exactextract):
 - the unbuffered region: ``green_share``.
 
 No scene, or no clear pixel, is not an error: the loader writes no NDVI
-observations and records why in the run's details, and the indicators that need
-them are not scheduled.
+observations, retires what an earlier run wrote, and records why in the run's
+details, and the indicators that need them are not scheduled.
 """
 
 from __future__ import annotations
@@ -70,7 +70,16 @@ RECIPE_VERSION = "1"
 #: Scenes read at once. Each holds three bands of the grid in memory.
 _READ_THREADS = 6
 
-OBSERVATION_KEYS = ("ndvi_mean", "ndvi_valid_share", "ndvi_green", "green_share")
+#: Every ``(feature type, attribute key)`` the loader writes.
+OBSERVATION_SCOPES = (
+    ("open_space", "ndvi_mean"),
+    ("open_space", "ndvi_valid_share"),
+    ("open_space", "ndvi_green"),
+    ("grid_cell", "ndvi_mean"),
+    ("grid_cell", "green_share"),
+    ("region", "green_share"),
+)
+OBSERVATION_KEYS = tuple(dict.fromkeys(key for _, key in OBSERVATION_SCOPES))
 
 
 class GreennessLoaderParams(BaseModel):
@@ -331,7 +340,7 @@ class GreennessLoader:
         }
         if not items:
             _LOG.warning("greenness: no Sentinel-2 scene for %s", p.year)
-            return CuratedWriteBatch(details_json=details | {"outcome": "no_scenes"})
+            return _nothing_found(details, "no_scenes")
 
         legacy = p.method == "legacy_ee"
         extent = None
@@ -404,9 +413,7 @@ class GreennessLoader:
         details["clear_observations_median"] = _clear_median(composite)
         if not np.isfinite(stats["ndvi"]).any():
             _LOG.warning("greenness: no clear pixel over the region in %s", p.year)
-            return CuratedWriteBatch(
-                details_json=details | {"outcome": "no_clear_pixel"}
-            )
+            return _nothing_found(details, "no_clear_pixel")
 
         def obs(
             feature: Any, attribute: str, value: float, unit: str
@@ -449,6 +456,15 @@ class GreennessLoader:
         )
 
 
+def _nothing_found(details: dict[str, Any], outcome: str) -> CuratedWriteBatch:
+    """No observation, and none left of an earlier run: they sit on features other
+    loaders keep, so an empty batch would leave them current."""
+    return CuratedWriteBatch(
+        retired_observation_scopes=list(OBSERVATION_SCOPES),
+        details_json=details | {"outcome": outcome},
+    )
+
+
 def _clear_median(composite: Path) -> float | None:
     """Median clear observations per pixel that has any (a cloudiness diagnostic)."""
     import rasterio
@@ -461,6 +477,7 @@ def _clear_median(composite: Path) -> float | None:
 
 __all__ = [
     "OBSERVATION_KEYS",
+    "OBSERVATION_SCOPES",
     "GreennessExpectations",
     "GreennessLoader",
     "GreennessLoaderParams",

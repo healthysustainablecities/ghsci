@@ -190,10 +190,12 @@ def test_observation_pairs_name_the_type_and_attribute_of_every_write() -> None:
             SimpleNamespace(feature_id="a", attribute_key="population_total"),
             SimpleNamespace(feature_id="a", attribute_key="area_km2"),
         ],
+        retired_observation_scopes=[("region", "green_share")],
     )
     assert _observation_pairs(row_batch, False) == {
         ("grid_cell", "population_total"),
         ("grid_cell", "area_km2"),
+        ("region", "green_share"),
     }
     # An observation on a feature this batch did not write: its type is unknown, so
     # no digest can be recorded and the manifest is never trusted.
@@ -202,5 +204,6 @@ def test_observation_pairs_name_the_type_and_attribute_of_every_write() -> None:
         observations=[
             SimpleNamespace(feature_id="z", attribute_key="population_total")
         ],
+        retired_observation_scopes=[],
     )
     assert _observation_pairs(orphan, False) is None
