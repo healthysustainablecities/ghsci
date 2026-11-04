@@ -610,6 +610,9 @@ UNREADABLE: tuple[type[Exception], ...] = (
     ValueError,
     KeyError,
     OverflowError,
+    # A number too big for gtfs-kit's column (``headway_secs`` is Int16): pandas 3.1
+    # refuses it, where 3.0 wrapped 40000 round to -25536.
+    TypeError,
     csv.Error,
     zlib.error,
     lzma.LZMAError,

@@ -30,7 +30,13 @@ from ghsci.storage.duckdb.connection import _load_spatial
 from ghsci.storage.duckdb.geoparquet import write_geoparquet
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import FeatureId, ScenarioId
-from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild, TileIndicator
+from ghsci.storage.interfaces.feature import (
+    BlockRule,
+    GridBlock,
+    GridPyramidBuild,
+    TileIndicator,
+    block_rule,
+)
 
 # A SQL-identifier guard for observation attribute_keys that get interpolated
 # into MVT struct field names / column aliases (DuckDB can't bind identifiers).
@@ -73,7 +79,6 @@ class _LayerProjection(NamedTuple):
     ind_join: str
     ind_native: str
     ind_member: str
-    ind_agg: str
     ind_params: tuple[list[str], ...]
     src_crs: str
 
@@ -492,7 +497,9 @@ class DuckdbTileReader:
             )
         divisor = 1 << (PYRAMID_NATIVE_Z - 1 - z)
         mean = "sum(r.value_numeric) / nullif(count(r.value_numeric), 0)"
-        if indicator.weighted:
+        if indicator.block == "peak":
+            value = "max(r.value_numeric)"
+        elif indicator.block == "weighted":
             weight = "sum(coalesce(c.population, 0)) FILTER (WHERE r.value_numeric IS NOT NULL)"
             weighted = (
                 "sum(r.value_numeric * coalesce(c.population, 0))"
@@ -676,26 +683,26 @@ class DuckdbTileReader:
         slugs: list[str] = [str(r[0]) for r in rows if _IDENT_RE.match(str(r[0]))]
         return tuple(slugs)
 
-    def _pop_weighted_slugs(self, slugs: tuple[str, ...]) -> frozenset[str]:
-        """Which of ``slugs`` declare ``aggregation_method = 'weighted_mean'``.
+    def _block_rules(self, slugs: tuple[str, ...]) -> dict[str, BlockRule]:
+        """Each of ``slugs``'s :func:`block_rule`; a slug with no definition
+        gets none and takes the mean.
 
-        Overview blocks must average those over RESIDENTS, not cells —
-        otherwise empty industrial land drags the zoomed-out picture away
-        from the published population-weighted metrics. Keyed by the
-        declaration on the indicator itself (the decorator field documents
-        the semantics), so a new indicator opts in where it is defined. The
-        base table, not the ``status='active'`` serving view: a
-        deprecated-but-still-baked slug must keep its weighting.
+        Weighted blocks average over RESIDENTS, not cells — otherwise empty
+        industrial land drags the zoomed-out picture away from the published
+        population-weighted metrics. Keyed by the declarations on the indicator
+        itself, so a new indicator opts in where it is defined. The base table,
+        not the ``status='active'`` serving view: a deprecated-but-still-baked
+        slug must keep its rule.
         """
         if not slugs:
-            return frozenset()
+            return {}
         slug_ph = ", ".join("?" for _ in slugs)
         rows = self._con.execute(
-            "SELECT slug FROM curated.indicator_definition "
-            f"WHERE slug IN ({slug_ph}) AND aggregation_method = 'weighted_mean'",
+            "SELECT slug, unit, aggregation_method FROM curated.indicator_definition "
+            f"WHERE slug IN ({slug_ph})",
             [*slugs],
         ).fetchall()
-        return frozenset(str(r[0]) for r in rows)
+        return {str(slug): block_rule(unit, method) for slug, unit, method in rows}
 
     def _layer_projection(
         self,
@@ -717,7 +724,7 @@ class DuckdbTileReader:
         # Indicator values come from the results plane, not `curated.observation`
         # — different table, different lifecycle. `scenario_id IS NULL` pins the
         # baseline; the serving view already filters to `status = 'ok'`.
-        ind_cte = ind_join = ind_native = ind_member = ind_agg = ""
+        ind_cte = ind_join = ind_native = ind_member = ""
         ind_params: tuple[list[str], ...] = ()
         if include_indicators:
             pivot = "".join(
@@ -748,9 +755,9 @@ class DuckdbTileReader:
             ind_member = "".join(
                 f", ind.{slug} AS {slug}" for slug in include_indicators
             )
-            # avg(), like the observation below: block values must stay on the
-            # native per-feature scale the manifest's percentiles came from.
-            ind_agg = "".join(f", avg({slug}) AS {slug}" for slug in include_indicators)
+            # Overview blocks stay on the native per-feature scale the map's
+            # classes are cut on (``block_rule``); the overview export picks each
+            # slug's aggregate.
 
         obs_join = obs_field = ""
         obs_params: list[Any] = []
@@ -775,7 +782,6 @@ class DuckdbTileReader:
             ind_join=ind_join,
             ind_native=ind_native,
             ind_member=ind_member,
-            ind_agg=ind_agg,
             ind_params=ind_params,
             src_crs=layer_geometry_crs(self._con, type_slug),
         )
@@ -948,7 +954,7 @@ class DuckdbTileReader:
         obs_join, params = p.obs_join, list(p.obs_params)
         ind_params = list(p.ind_params)
         ind_cte, ind_join = p.ind_cte, p.ind_join
-        ind_member, ind_agg = p.ind_member, p.ind_agg
+        ind_member = p.ind_member
         src_crs = p.src_crs
         agg_obs = (
             f", avg(obs_value) AS {include_observation}"
@@ -960,15 +966,18 @@ class DuckdbTileReader:
         # zooms. Gated on THIS observation being population_total: the weight
         # reads the member CTE's obs_value column, which only exists (and only
         # means population) under that observation.
-        if include_indicators and include_observation == "population_total":
-            weighted = self._pop_weighted_slugs(include_indicators)
-            if weighted:
-                ind_agg = "".join(
-                    pop_weighted_block_agg_sql(slug)
-                    if slug in weighted
-                    else f", avg({slug}) AS {slug}"
-                    for slug in include_indicators
-                )
+        rules = self._block_rules(include_indicators)
+        population = include_observation == "population_total"
+
+        def block_agg(slug: str) -> str:
+            rule = rules.get(slug, "mean")
+            if rule == "peak":
+                return f", max({slug}) AS {slug}"
+            if rule == "weighted" and population:
+                return pop_weighted_block_agg_sql(slug)
+            return f", avg({slug}) AS {slug}"
+
+        ind_agg = "".join(block_agg(slug) for slug in include_indicators)
         sql = (
             "COPY ("
             # `ind` must be declared before `member` in the same WITH chain,

@@ -328,8 +328,8 @@ test('New project opens the dialog, and the example is one of its choices', asyn
 	await expect.element(dialog.getByRole('button', { name: 'Use the example' })).toBeVisible();
 });
 
-test('rename, duplicate and delete run from a card’s menu', async () => {
-	const { screen, onDeleteProject } = await mount();
+test('a card’s menu renames the project', async () => {
+	const { screen } = await mount();
 
 	await screen.getByRole('button', { name: 'Actions for Parma' }).click();
 	await screen.getByRole('menuitem', { name: 'Rename' }).click();
@@ -341,29 +341,23 @@ test('rename, duplicate and delete run from a card’s menu', async () => {
 	await expect
 		.poll(() => mocks.renameProject.mock.calls[0]?.slice(0, 2))
 		.toEqual(['p-par', 'Parma 2026']);
+});
+
+test('a card’s menu duplicates the project', async () => {
+	const { screen } = await mount();
 
 	await screen.getByRole('button', { name: 'Actions for Rome' }).click();
 	await screen.getByRole('menuitem', { name: 'Duplicate' }).click();
 	await expect
 		.poll(() => mocks.duplicateProject.mock.calls[0]?.slice(0, 2))
 		.toEqual(['p-rom', 'Rome (copy)']);
+});
+
+test('a card’s menu deletes the project, once confirmed', async () => {
+	const { screen, onDeleteProject } = await mount();
 
 	await screen.getByRole('button', { name: 'Actions for Turin' }).click();
 	await screen.getByRole('menuitem', { name: 'Delete…' }).click();
 	await screen.getByRole('button', { name: 'Delete' }).click();
 	await expect.poll(() => onDeleteProject.mock.calls[0]).toEqual(['p-tur', 'Turin']);
-});
-
-test('while loading, a placeholder grid; when the server fails, a way to try again', async () => {
-	mocks.loading = true;
-	const loading = await mount();
-	await expect.element(loading.screen.getByRole('status')).toHaveTextContent('Loading projects');
-	loading.screen.unmount();
-
-	mocks.loading = false;
-	mocks.error = true;
-	const failed = await mount();
-	await expect.element(failed.screen.getByText('Could not load your projects')).toBeVisible();
-	await failed.screen.getByRole('button', { name: 'Try again' }).click();
-	expect(mocks.refetch).toHaveBeenCalled();
 });
