@@ -599,6 +599,7 @@ class LoaderRunner:
         # apply the old full-recompute path.
         return self._write_output_manifest(
             spec=spec,
+            source_id=source_id,
             ingestion_run_id=ingestion_run_id,
             batch=batch,
             std_asset=std_asset,
@@ -681,6 +682,7 @@ class LoaderRunner:
         self,
         *,
         spec: LoaderSpec,
+        source_id: DataSourceId,
         ingestion_run_id: Any,
         batch: CuratedWriteBatch | ColumnarCuratedBatch,
         std_asset: Any,
@@ -718,9 +720,15 @@ class LoaderRunner:
             # the feature digest alone cannot tell "same lattice, other source"
             # apart. Without these a return to an earlier source (A -> B -> A)
             # rehydrated B's observations under A's identity.
-            for type_slug, attribute_key in sorted(
-                _observation_pairs(batch, isinstance(batch, _Col)) or ()
-            ):
+            pairs = _observation_pairs(batch, isinstance(batch, _Col))
+            if pairs is None:
+                # Written on features other loaders keep (greenness): the batch
+                # cannot name their types, and the store can without one row per
+                # observation coming back.
+                pairs = self._backend.observation.list_current_observation_scopes(
+                    source_id=source_id
+                )
+            for type_slug, attribute_key in sorted(pairs):
                 digests[f"{_OBSERVATION_DIGEST_PREFIX}{type_slug}:{attribute_key}"] = (
                     self._backend.observation.digest_current_observations(
                         attribute_key=attribute_key, feature_type_slug=type_slug
@@ -810,7 +818,8 @@ class LoaderRunner:
         ingestion_run when the source file is now missing or otherwise
         inaccessible. Loaders without external content simply don't declare
         the method. ``resolve_source_with_context`` supersedes it for loaders
-        with catalog-pinned sources (OSM).
+        that select their source once per attempt and read what they selected
+        (OSM's pinned extract, greenness's scene list).
 
         The returned ``input_fingerprint`` (params + upstream identity +
         source content) is also the Tier-2 artifact cache key — computed
@@ -1107,10 +1116,9 @@ class LoaderRunner:
             key.startswith(_OBSERVATION_DIGEST_PREFIX)
             for key in manifest.feature_digests
         ):
-            # Written before observations were digested (or their feature
-            # types could not be resolved): nothing proves the stored values
-            # are still the current ones. Recompute once; that rewrites the
-            # manifest with digests.
+            # Written before observations were digested: nothing proves the
+            # stored values are still the current ones. Recompute once; that
+            # rewrites the manifest with digests.
             _log.info(
                 "loader manifest for %r has observations but no observation "
                 "digest; recomputing",

@@ -1,0 +1,228 @@
+"""UrbanHeatLoader on synthetic scenes served by a fake STAC API, and in the plan."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import rasterio
+
+from ghsci.imagery import chelsa, planetary
+from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
+from ghsci.loaders.types import CuratedWriteBatch
+from ghsci.orchestration.resolver.apply_resolution import (
+    loader_settings_identities,
+    planned_loader_classes,
+)
+from ghsci.settings.project_config import CRSReference
+from ghsci.settings.urban_heat import UrbanHeatConfig
+from ghsci.testing import make_project_config
+from tests._support import sentinel2 as s2
+
+pytestmark = pytest.mark.unit
+
+FIXED = {"season": "fixed", "season_start_month": 6, "scale_m": 200.0}
+
+
+class _Observation:
+    def __init__(self, feature_id: Any, value: float) -> None:
+        self.feature_id, self.attribute_key = feature_id, "population_total"
+        self.value_numeric = value
+
+
+@pytest.fixture
+def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    scenes = {
+        "sentinel-2-c1-l2a": s2.scenes(tmp_path),
+        "landsat-c2-l2": [s2.landsat_scene(tmp_path)],
+    }
+    bodies: list[dict] = []
+    monkeypatch.setattr(httpx, "post", s2.fake_search([], bodies, scenes))
+    monkeypatch.setattr(planetary, "signed", lambda href: href)
+    region = s2.feature("region", "project_region", s2.utm_box(0, 400))
+    west = s2.feature("grid_cell", "px_0_0", s2.utm_box(0, 200))
+    east = s2.feature("grid_cell", "px_0_1", s2.utm_box(200, 400))
+    raster_grid = s2.upstream("raster_grid", [west, east])
+    raster_grid.applied["observations"] = [_Observation(west.id, 80.0)]  # type: ignore[index]
+    return {
+        "scenes": scenes,
+        "bodies": bodies,
+        "upstreams": {
+            "region": s2.upstream("region", [region]),
+            "raster_grid": raster_grid,
+        },
+        "region": region.id,
+        "west": west.id,
+        "east": east.id,
+    }
+
+
+def _values(batch: CuratedWriteBatch) -> dict[tuple[Any, str], Any]:
+    return {
+        (o.feature_id, o.attribute_key): (
+            o.value_numeric if o.value_type == "numeric" else o.value_text
+        )
+        for o in batch.observations
+    }
+
+
+def test_the_inputs_reach_the_cells_and_the_season_the_region(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    v, region, west, east = (
+        _values(batch),
+        setup["region"],
+        setup["west"],
+        setup["east"],
+    )
+    lst = s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
+    assert v[west, "lst_c"] == v[east, "lst_c"] == pytest.approx(lst, abs=1e-3)
+    assert v[west, "albedo"] == pytest.approx(0.198, abs=0.001)
+    assert v[west, "ndvi_hot"] == pytest.approx(2 / 3, abs=1e-3)
+    assert v[east, "ndvi_hot"] == pytest.approx(1 / 6, abs=1e-3)
+    assert v[west, "ndbi"] == pytest.approx(-1 / 4, abs=1e-3)
+    assert v[east, "ndbi"] == pytest.approx(1 / 10, abs=1e-3)
+    # 80 people over 0.08 km², and none in the east
+    assert v[west, "pop_density"] == pytest.approx(1000.0, abs=1)
+    assert v[east, "pop_density"] == pytest.approx(0.0, abs=1e-6)
+    assert v[region, "hot_season_start"] == "2025-06-01"
+    assert v[region, "hot_season_end"] == "2025-10-01"
+    assert len(batch.observations) == 2 + 2 * 5
+
+    details = batch.details_json
+    assert details["hot_season"] == ["2025-06-01", "2025-10-01"]
+    assert details["landsat_scene_ids"] == ["LC09_T1"]
+    assert details["sentinel2_scene_ids"] == ["S2A_a", "S2B_b"]
+    assert details["sentinel2_scenes_with_clear_pixels"] == 2
+    assert details["metric_crs"] == s2.CRS
+    assert {b["collections"][0] for b in setup["bodies"]} == set(setup["scenes"])
+    assert all(
+        b["datetime"] == "2025-06-01T00:00:00Z/2025-10-01T00:00:00Z"
+        for b in setup["bodies"]
+    )
+
+
+def test_the_composites_are_in_the_lattices_crs(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    context = s2.context(tmp_path, metric_crs="EPSG:3035", **FIXED)
+    UrbanHeatLoader().derive(context, setup["upstreams"])
+    for name in ("landsat.tif", "sentinel2.tif"):
+        with rasterio.open(next(tmp_path.rglob(name))) as src:
+            assert src.crs.to_string() == "EPSG:3035"
+
+
+def test_the_composites_are_reused_until_a_scene_list_changes(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    def run() -> CuratedWriteBatch:
+        context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+        return UrbanHeatLoader().derive(context, setup["upstreams"])
+
+    first, again = run(), run()
+    assert again.details_json["landsat_composite_cache"] == "hit"
+    assert again.details_json["sentinel2_composite_cache"] == "hit"
+    assert _values(again) == _values(first)
+    setup["scenes"]["sentinel-2-c1-l2a"].pop()
+    changed = run()
+    assert changed.details_json["landsat_composite_cache"] == "hit"
+    assert changed.details_json["sentinel2_composite_cache"] == "built"
+
+
+def test_a_sensor_with_no_scene_writes_none_of_its_keys(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    setup["scenes"]["landsat-c2-l2"].clear()
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    written = {o.attribute_key for o in batch.observations}
+    assert written == {
+        "ndvi_hot",
+        "ndbi",
+        "pop_density",
+        "hot_season_start",
+        "hot_season_end",
+    }
+    assert batch.details_json["keys_written"] == ["ndvi_hot", "ndbi", "pop_density"]
+
+
+def test_the_season_comes_from_the_climate_of_the_region(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chelsa, "URL", s2.chelsa_months(tmp_path, hottest_first=7))
+    context = s2.context(
+        tmp_path, metric_crs=s2.CRS, season="chelsa_tasmax", scale_m=200.0
+    )
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    assert batch.details_json["hot_season"] == ["2025-07-01", "2025-11-01"]
+    assert len(batch.details_json["monthly_tasmax"]) == 12
+
+
+def test_the_source_is_the_season_and_both_scene_lists(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chelsa, "URL", s2.chelsa_months(tmp_path, hottest_first=7))
+    params = UrbanHeatLoader.resolve_runtime_params({"year": 2025}, setup["upstreams"])
+
+    def source() -> Any:
+        return UrbanHeatLoader.resolve_source_with_context(
+            params,
+            cache_catalog_path=None,
+            cache_enabled=False,
+            source_update_mode="use_available",
+        )
+
+    found = source()
+    assert found.metadata["hot_season"] == ["2025-07-01", "2025-11-01"]
+    assert source().identity_sha256 == found.identity_sha256
+    for sensor in ("landsat-c2-l2", "sentinel-2-c1-l2a"):
+        setup["scenes"][sensor] = []
+        assert source().identity_sha256 != found.identity_sha256
+
+
+def test_a_later_year_takes_the_last_season_that_has_ended(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    today = date.today()
+    context = s2.context(
+        tmp_path, metric_crs=s2.CRS, **FIXED | {"year": today.year + 1}
+    )
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    assert date.fromisoformat(batch.details_json["hot_season"][1]) <= today
+
+
+def test_off_by_default_so_no_imagery_is_fetched() -> None:
+    config = make_project_config()
+    assert config.urban_heat == UrbanHeatConfig()
+    assert UrbanHeatLoader not in planned_loader_classes(config)
+
+
+def test_enabled_plans_the_loader_after_the_grid() -> None:
+    config = make_project_config().model_copy(
+        update={
+            "urban_heat": UrbanHeatConfig(enabled=True, scale_m=500),
+            "metric_crs": CRSReference(id="EPSG:32633"),
+        }
+    )
+    config.region.buffer_m = 1600
+    plan = planned_loader_classes(config)
+    roles = [c.__loader_spec__.integration_role for c in plan]  # type: ignore[attr-defined]
+    assert roles.index("urban_heat") > roles.index("raster_grid")
+    params = loader_settings_identities(config)["urban_heat"]
+    assert params["year"] == config.target_year
+    assert params["scale_m"] == 500
+    assert params["metric_crs"] == "EPSG:32633"
+    assert params["region_record_ref"] == "project_region"
+    assert params["acquisition_region_record_ref"] != "project_region"
+
+
+def test_an_explicit_year_is_used_as_given() -> None:
+    config = make_project_config().model_copy(
+        update={"urban_heat": UrbanHeatConfig(enabled=True, year=2019)}
+    )
+    assert loader_settings_identities(config)["urban_heat"]["year"] == 2019
