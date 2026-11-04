@@ -73,7 +73,7 @@ from ghsci.spatial.pmtiles import (
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import IndicatorResultSetId, ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
-from ghsci.storage.interfaces.feature import TileIndicator
+from ghsci.storage.interfaces.feature import TileIndicator, block_rule
 
 router = APIRouter(prefix="/api/v1/projects", tags=["layers"])
 
@@ -590,7 +590,7 @@ def _tile_indicator(project_backend: Any, result_set_id: UUID) -> TileIndicator:
     return TileIndicator(
         result_set_id=IndicatorResultSetId(result_set_id),
         slug=rs.indicator_slug,
-        weighted=definition.aggregation_method == "weighted_mean",
+        block=block_rule(definition.unit, definition.aggregation_method),
     )
 
 

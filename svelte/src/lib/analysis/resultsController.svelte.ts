@@ -5,7 +5,13 @@ import { resultClassesQuery, resultSummaryQuery } from '#lib/api/results.js';
 import type { ClassCounts, ValueSummary } from '#lib/api/valuesTransport.js';
 import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import { HeldFrame } from '#lib/async/heldFrame.svelte.js';
-import { choroplethScale, fixedScaleFor, type ChoroplethScale } from '#lib/choropleth/index.js';
+import {
+	choroplethScale,
+	emptyBelowFor,
+	fixedScaleFor,
+	isCount,
+	type ChoroplethScale
+} from '#lib/choropleth/index.js';
 import {
 	buildPickableMetrics,
 	type PickableMetric
@@ -58,10 +64,6 @@ export type PaintFrame = {
 
 /** A frame's tile identity; '' when it has no tiles. */
 const urlOf = (tiles: string[]) => tiles[0] ?? '';
-
-/** The density map hides empty cells: 0 people/km² is empty ground. */
-const emptyBelowFor = (slug: string | null | undefined) =>
-	slug === 'population_per_sqkm' ? 1 : null;
 
 interface AnalysisResultsController {
 	readonly metrics: PickableMetric[];
@@ -168,7 +170,7 @@ export function createAnalysisResultsController(
 	const summaryQuery = resultSummaryQuery(
 		projectId,
 		() => selection.selectedResultSetId,
-		() => emptyBelowFor(selection.selectedSlug)
+		() => emptyBelowFor(selectedItem)
 	);
 	// The baked archive only when it carries exactly this result set; a rerun
 	// publishes new sets before the archive is rebaked. Otherwise the dynamic route
@@ -189,7 +191,7 @@ export function createAnalysisResultsController(
 	const grainLayer = $derived(
 		(prepared?.items ?? []).find((layer) => layer.type_slug === (frame?.grain ?? grain)) ?? null
 	);
-	const emptyBelow = $derived(emptyBelowFor(frame?.item.slug));
+	const emptyBelow = $derived(emptyBelowFor(frame?.item));
 	const paintedMetric = $derived(
 		frame ? (metrics.find((metric) => metric.paint.item.slug === frame.item.slug) ?? null) : null
 	);
@@ -203,7 +205,8 @@ export function createAnalysisResultsController(
 			summary?.values ?? new Float64Array(),
 			classification,
 			paletteRamp(prefsStore.prefs.palette, classification.classes),
-			fixed?.domain
+			fixed?.domain,
+			isCount(unit)
 		);
 	}
 	const scale = $derived(scaleOf(frame?.summary, frame?.item.unit));
@@ -233,7 +236,7 @@ export function createAnalysisResultsController(
 			tiles: target.tiles,
 			attribute: target.item.slug,
 			scale: scaleOf(target.summary, target.item.unit),
-			hideBelow: emptyBelowFor(target.item.slug)
+			hideBelow: emptyBelowFor(target.item)
 		};
 	});
 	const stagedUrl = $derived(stagedFrame?.tiles[0] ?? null);

@@ -44,6 +44,16 @@ describe('legendClasses', () => {
 		expect(legendClasses(SCALE, stale).every((row) => row.cells === null)).toBe(true);
 	});
 
+	it('on whole numbers a class ends at the last value it holds', () => {
+		const counts = { breaks: [2, 3, 4], colors: ['a', 'b', 'c', 'd'], min: 1, max: 5, whole: true };
+		expect(legendClasses(counts, null).map((row) => [row.low, row.high])).toEqual([
+			[1, 1],
+			[2, 2],
+			[3, 3],
+			[4, 5]
+		]);
+	});
+
 	it('a scale with one class is one row over its whole range', () => {
 		const single: ChoroplethScale = { breaks: [], colors: ['z'], min: 5, max: 5 };
 		expect(legendClasses(single, { breaks: [], cells: [9], population: [90] })).toEqual([

@@ -43,6 +43,20 @@ const FIXED_SCALES: Record<string, FixedScale> = {
 	score_0_100: { domain: [0, 100], classification: { method: 'equal', classes: 5 } }
 };
 
+/** Whether a unit counts things in a cell. Its values are whole numbers, and on a
+ *  100 m grid nearly all 0: a restaurant is in 4 % of Turin's cells, a pub in 1 %. So
+ *  its classes break on whole numbers, its empty cells stay unpainted, and an
+ *  overview block shows its busiest cell (`block_rule` on the server). */
+export const isCount = (unit: string | null | undefined): boolean => unit === 'count';
+
+/** The floor below which a map leaves a cell unpainted, or `null` to paint them all:
+ *  0 people/km² is empty ground, and a cell that counts nothing has nothing to show.
+ *  The summary and the legend stop at the same floor, so a count's classes divide
+ *  the cells that hold something. */
+export const emptyBelowFor = (
+	item: { slug: string; unit?: string | null } | null | undefined
+): number | null => (item?.slug === 'population_per_sqkm' || isCount(item?.unit) ? 1 : null);
+
 /** The fixed scale for a unit token, or `null` to classify from the data. */
 export function fixedScaleFor(unit: string | null | undefined): FixedScale | null {
 	if (!unit) return null;
