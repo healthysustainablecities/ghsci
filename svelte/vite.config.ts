@@ -188,6 +188,12 @@ export default defineConfig({
 						locators: { exact: false }
 					},
 					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],
+					// Vitest's browser default is 15 s, and a click may only spend what is
+					// left of it. Interactive tests that take under a second here take 5-13 s
+					// on the CI box, shared with the other runners and production. The two
+					// longest ran out at 15 s and failed main three pushes running, one of
+					// them on its last click, with nothing wrong.
+					testTimeout: 30_000,
 					// The browser server's port. Vitest gives every browser project the same
 					// fixed default (63315) and refuses a second suite on the host, so CI —
 					// several runners on one box — passes each run a free one rather than

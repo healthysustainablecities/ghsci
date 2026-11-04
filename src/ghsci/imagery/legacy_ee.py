@@ -41,7 +41,7 @@ from rasterio.io import MemoryFile
 from rasterio.mask import raster_geometry_mask
 from rasterio.windows import Window
 
-from ghsci.imagery.composite import normalised_difference, reflectance
+from ghsci.imagery.composite import Layers, normalised_difference, reflectance
 from ghsci.imagery.read import READ_RETRY, Grid, read_with_retry
 from ghsci.imagery.stac import item_crs
 from ghsci.retrying import retry_transient
@@ -164,18 +164,14 @@ def _band(
 
 def scene_reader(
     g: Grid, without_mask: list[str]
-) -> Callable[
-    [dict[str, Any]], tuple[npt.NDArray[np.float64], npt.NDArray[np.bool_]] | None
-]:
-    """A function from a scene to its NDVI on ``g`` and the pixels not masked, or
-    ``None`` when no pixel is left. A scene with no mask joins ``without_mask``."""
+) -> Callable[[dict[str, Any]], Layers | None]:
+    """A function from a scene to its one layer, NDVI on ``g`` and the pixels not
+    masked; ``None`` when no pixel is left. A scene with no mask joins ``without_mask``."""
     east = g.west + (np.arange(g.width) + 0.5) * g.res
     north = g.north - (np.arange(g.height) + 0.5) * g.res
     centres = np.meshgrid(east, north)
 
-    def scene(
-        item: dict[str, Any],
-    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.bool_]] | None:
+    def scene(item: dict[str, Any]) -> Layers | None:
         px, py = Transformer.from_crs(g.crs, item_crs(item), always_xy=True).transform(
             *centres
         )
@@ -188,7 +184,7 @@ def scene_reader(
         if flagged.all():
             return None
         ndvi = normalised_difference(_band(item, "nir", x, y), _band(item, "red", x, y))
-        return ndvi, ~flagged
+        return [(ndvi, ~flagged)]
 
     return scene
 

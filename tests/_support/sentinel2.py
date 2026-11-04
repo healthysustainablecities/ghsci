@@ -3,8 +3,9 @@ fake copy of the public bucket, for the GreennessLoader tests.
 
 Scene A is clear: the west half has NDVI 2/3, the east half 0. Scene B has cloud
 over the west half and NDVI 1/3 in the east half. So the composite is 2/3 in the
-west (one observation per pixel) and 1/6 in the east (two). Scene B's ``MSK_CLASSI``
-flags the same half; scene A has none flagged.
+west (one observation per pixel) and 1/6 in the east (two). Their NDBI comes to -1/4 in
+the west and 1/10 in the east. Scene B's ``MSK_CLASSI`` flags the same half; scene A has
+none flagged.
 """
 
 from __future__ import annotations
@@ -46,17 +47,17 @@ def utm_box(x0: float, x1: float) -> Any:
     return gpd.GeoSeries([utm], crs=CRS).to_crs(4326).iloc[0]
 
 
-def _tif(path: Path, pixels: np.ndarray) -> str:
+def _tif(path: Path, pixels: np.ndarray, res: float = 10) -> str:
     with rasterio.open(
         path,
         "w",
         driver="GTiff",
-        width=SIZE,
-        height=SIZE,
+        width=pixels.shape[1],
+        height=pixels.shape[0],
         count=1,
         dtype=pixels.dtype,
         crs=CRS,
-        transform=from_origin(WEST, NORTH, 10, 10),
+        transform=from_origin(WEST, NORTH, res, res),
     ) as dst:
         dst.write(pixels, 1)
     return str(path)
@@ -67,7 +68,12 @@ def _dn(reflectance: np.ndarray) -> np.ndarray:
 
 
 def _item(
-    tmp: Path, name: str, scl: np.ndarray, nir: np.ndarray, red: np.ndarray
+    tmp: Path,
+    name: str,
+    scl: np.ndarray,
+    nir: np.ndarray,
+    red: np.ndarray,
+    swir16: np.ndarray,
 ) -> dict[str, Any]:
     band = {
         "raster:bands": [{"scale": SCALE, "offset": OFFSET}],
@@ -85,6 +91,7 @@ def _item(
             "scl": {"href": _tif(tmp / f"{name}_scl.tif", scl.astype(np.uint8))},
             "nir": {"href": _tif(tmp / f"{name}_nir.tif", _dn(nir))} | band,
             "red": {"href": _tif(tmp / f"{name}_red.tif", _dn(red))} | band,
+            "swir16": {"href": _tif(tmp / f"{name}_swir16.tif", _dn(swir16))} | band,
         },
     }
 
@@ -104,25 +111,34 @@ def scenes(tmp: Path) -> list[dict[str, Any]]:
         np.full((SIZE, SIZE), 4),
         np.where(west, 0.5, 0.2),
         np.where(west, 0.1, 0.2),
+        0.3 * full,
     )
-    b = _item(tmp, "S2B_b", np.where(west, 9, 4), 0.4 * full, 0.2 * full)
+    b = _item(tmp, "S2B_b", np.where(west, 9, 4), 0.4 * full, 0.2 * full, 0.4 * full)
     return [b, a]
 
 
 def cloudy_scene(tmp: Path) -> dict[str, Any]:
     """A scene as a STAC item with cloud over every pixel."""
     full = np.full((SIZE, SIZE), 1.0)
-    return _item(tmp, "S2C_c", np.full((SIZE, SIZE), 9), 0.4 * full, 0.2 * full)
+    return _item(
+        tmp, "S2C_c", np.full((SIZE, SIZE), 9), 0.4 * full, 0.2 * full, 0.2 * full
+    )
 
 
-def fake_search(items: list[dict[str, Any]], bodies: list[dict[str, Any]]) -> Any:
-    """``httpx.post`` against a STAC API that answers ``items`` in one page."""
+def fake_search(
+    items: list[dict[str, Any]],
+    bodies: list[dict[str, Any]],
+    others: dict[str, list[dict[str, Any]]] | None = None,
+) -> Any:
+    """``httpx.post`` against a STAC API that answers ``items`` in one page, or the
+    ``others`` of the collection asked for."""
 
     def search(url: str, *, json: dict[str, Any], timeout: float) -> httpx.Response:
         bodies.append(json)
+        found = (others or {}).get(json["collections"][0], items)
         return httpx.Response(
             200,
-            json={"features": items, "links": []},
+            json={"features": found, "links": []},
             request=httpx.Request("POST", url),
         )
 
@@ -221,3 +237,71 @@ def context(tmp_path: Path, **params: Any) -> LoaderContext:
         params={"year": 2025} | params,
         started_at=datetime.now(UTC),
     )
+
+
+LANDSAT_SIZE = 14  # 420 m at 30 m
+LANDSAT_LST_DN = 48000  # about 39.9 °C
+LANDSAT_SR_DN = 14545  # surface reflectance 0.2
+
+
+def landsat_scene(
+    tmp: Path,
+    *,
+    qa: np.ndarray | None = None,
+    radsat: np.ndarray | None = None,
+    thermal: np.ndarray | None = None,
+    category: str = "T1",
+) -> dict[str, Any]:
+    """A Landsat scene of the square, by default clear, one temperature and one
+    reflectance everywhere."""
+    shape = (LANDSAT_SIZE, LANDSAT_SIZE)
+    bands = {
+        "qa_pixel": np.zeros(shape, np.uint16) if qa is None else qa,
+        "qa_radsat": np.zeros(shape, np.uint16) if radsat is None else radsat,
+        "lwir11": np.full(shape, LANDSAT_LST_DN, np.uint16)
+        if thermal is None
+        else thermal,
+        **{
+            band: np.full(shape, LANDSAT_SR_DN, np.uint16)
+            for band in ("blue", "red", "nir08", "swir16", "swir22")
+        },
+    }
+    return {
+        "id": f"LC09_{category}",
+        "properties": {
+            "proj:code": CRS,
+            "landsat:collection_category": category,
+            "landsat:correction": "L2SP",
+        },
+        "assets": {
+            band: {
+                "href": _tif(
+                    tmp / f"{category}_{band}.tif", pixels.astype(np.uint16), 30
+                )
+            }
+            for band, pixels in bands.items()
+        },
+    }
+
+
+def chelsa_months(tmp: Path, hottest_first: int) -> str:
+    """Twelve months of a world of one temperature each, warmest in the four months
+    from ``hottest_first``, and a nodata sea west of 0°; the URL template to read them."""
+    for month in range(1, 13):
+        warm = (month - hottest_first) % 12 < 4
+        pixels = np.full((180, 360), 3100 if warm else 2900, np.int16)
+        pixels[:, :180] = -32768
+        with rasterio.open(
+            tmp / f"tasmax_{month:02d}.tif",
+            "w",
+            driver="GTiff",
+            width=360,
+            height=180,
+            count=1,
+            dtype="int16",
+            crs="EPSG:4326",
+            transform=from_origin(-180, 90, 1, 1),
+            nodata=-32768,
+        ) as dst:
+            dst.write(pixels, 1)
+    return str(tmp / "tasmax_{month:02d}.tif")
