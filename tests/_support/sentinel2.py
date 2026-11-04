@@ -1,22 +1,38 @@
-"""Two synthetic Sentinel-2 L2A scenes over a 400 m square and a fake STAC search,
-for the GreennessLoader tests.
+"""Two synthetic Sentinel-2 L2A scenes over a 400 m square, a fake STAC search and a
+fake copy of the public bucket, for the GreennessLoader tests.
 
 Scene A is clear: the west half has NDVI 2/3, the east half 0. Scene B has cloud
 over the west half and NDVI 1/3 in the east half. So the composite is 2/3 in the
-west (one observation per pixel) and 1/6 in the east (two).
+west (one observation per pixel) and 1/6 in the east (two). Scene B's ``MSK_CLASSI``
+flags the same half; scene A has none flagged.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import geopandas as gpd
 import httpx
 import numpy as np
 import rasterio
+import shapely.wkb
 from rasterio.transform import from_origin
 from shapely.geometry import box
+
+from ghsci.loaders.decorator import LoaderSpec
+from ghsci.loaders.result import LoaderRunResult
+from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    DataSourceId,
+    FeatureTypeId,
+    IngestionRunId,
+    ProjectId,
+)
+from ghsci.storage.interfaces.feature import FeatureRow
 
 CRS = "EPSG:32632"
 WEST, NORTH, SIZE = 500_000.0, 5_000_400.0, 40  # 400 m square at 10 m
@@ -53,16 +69,28 @@ def _dn(reflectance: np.ndarray) -> np.ndarray:
 def _item(
     tmp: Path, name: str, scl: np.ndarray, nir: np.ndarray, red: np.ndarray
 ) -> dict[str, Any]:
-    band = {"raster:bands": [{"scale": SCALE, "offset": OFFSET}]}
+    band = {
+        "raster:bands": [{"scale": SCALE, "offset": OFFSET}],
+        "proj:transform": [10, 0, WEST, 0, -10, NORTH],
+    }
     return {
         "id": name,
-        "properties": {"proj:code": CRS, "eo:cloud_cover": 10.0},
+        "properties": {
+            "proj:code": CRS,
+            "eo:cloud_cover": 10.0,
+            "datetime": "2025-06-01T10:00:00Z",
+            "s2:product_uri": product_uri(name),
+        },
         "assets": {
             "scl": {"href": _tif(tmp / f"{name}_scl.tif", scl.astype(np.uint8))},
             "nir": {"href": _tif(tmp / f"{name}_nir.tif", _dn(nir))} | band,
             "red": {"href": _tif(tmp / f"{name}_red.tif", _dn(red))} | band,
         },
     }
+
+
+def product_uri(name: str) -> str:
+    return f"S2A_MSIL2A_20250601T100000_N0511_R022_T32TQM_{name}.SAFE"
 
 
 def scenes(tmp: Path) -> list[dict[str, Any]]:
@@ -93,3 +121,97 @@ def fake_search(items: list[dict[str, Any]], bodies: list[dict[str, Any]]) -> An
         )
 
     return search
+
+
+def classi(west_flagged: bool) -> bytes:
+    """A 60 m ``MSK_CLASSI_B00.jp2`` of the square: opaque, cirrus and snow bands; cloud
+    over its west half when ``west_flagged``. 60 m pixels straddle the 200 m line, so
+    the last flagged column ends at 180 m."""
+    size = 7  # 420 m
+    opaque, cirrus = np.zeros((2, size, size), np.uint8)
+    if west_flagged:
+        opaque[:, :2] = 1  # 0-120 m
+        cirrus[:, 2] = 1  # 120-180 m
+    with rasterio.MemoryFile() as memory:
+        with memory.open(
+            driver="JP2OpenJPEG",
+            width=size,
+            height=size,
+            count=3,
+            dtype="uint8",
+            crs=CRS,
+            transform=from_origin(WEST, NORTH, 60, 60),
+            QUALITY=100,
+            REVERSIBLE=True,
+        ) as dst:
+            dst.write(np.stack([opaque, cirrus, np.zeros_like(opaque)]))
+        return bytes(memory.read())
+
+
+def classi_key(name: str) -> str:
+    """Where the public bucket holds a scene's ``MSK_CLASSI``."""
+    granule = "GRANULE/L2A_T32TQM/QI_DATA/MSK_CLASSI_B00.jp2"
+    return f"L2/tiles/32/T/QM/{product_uri(name)}/{granule}"
+
+
+def fake_bucket(objects: dict[str, bytes]) -> Any:
+    """``httpx.get`` against the public bucket holding ``objects`` by key."""
+
+    def get(url: str, *, timeout: float, params: Any = None) -> httpx.Response:
+        request = httpx.Request("GET", url)
+        if params is None:
+            key = url.split("gcp-public-data-sentinel-2/")[1]
+            return httpx.Response(200, content=objects[key], request=request)
+        names = [{"name": k} for k in objects if k.startswith(params["prefix"])]
+        return httpx.Response(200, json={"items": names}, request=request)
+
+    return get
+
+
+def feature(slug: str, ref: str, geometry: Any) -> FeatureRow:
+    return FeatureRow(
+        id=uuid4(),
+        feature_type_id=FeatureTypeId(uuid4()),
+        type_slug=slug,
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        geometry_wkb_hex=shapely.wkb.dumps(geometry).hex().upper(),
+        name=None,
+        source_record_ref=ref,
+        attributes_json={},
+        valid_from=datetime.now(UTC),
+        valid_to=None,
+        is_current=True,
+        created_at=datetime.now(UTC),
+    )
+
+
+def upstream(role: str, features: list[FeatureRow]) -> LoaderRunResult:
+    return LoaderRunResult(
+        loader_cls=type(f"Fake{role}", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role=role,
+            transformation_steps=["derive"],
+            standardized_contract="vector_v1",
+        ),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": features},
+    )
+
+
+def context(tmp_path: Path, **params: Any) -> LoaderContext:
+    return LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        artifact_dir=tmp_path / "art",
+        params={"year": 2025} | params,
+        started_at=datetime.now(UTC),
+    )

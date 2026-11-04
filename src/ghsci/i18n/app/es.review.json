@@ -164,5 +164,9 @@
 	"schema.GreenSpaceConfig.ndvi_threshold.title": "draft",
 	"schema.GreenSpaceConfig.ndvi_threshold.description": "draft",
 	"schema.GreenSpaceConfig.max_scene_cloud_pct.title": "draft",
-	"schema.GreenSpaceConfig.max_scene_cloud_pct.description": "draft"
+	"schema.GreenSpaceConfig.max_scene_cloud_pct.description": "draft",
+	"schema.GreenSpaceConfig.method.title": "draft",
+	"schema.GreenSpaceConfig.method.description": "draft",
+	"schema.GreenSpaceConfig.method.option.reviewed": "draft",
+	"schema.GreenSpaceConfig.method.option.legacy_ee": "draft"
 }

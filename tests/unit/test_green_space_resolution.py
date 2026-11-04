@@ -13,6 +13,7 @@ from ghsci.orchestration.resolver.apply_resolution import (
     planned_loader_classes,
 )
 from ghsci.settings.green_space import GreenSpaceConfig
+from ghsci.settings.project_config import CRSReference
 from ghsci.testing import make_project_config
 
 pytestmark = pytest.mark.unit
@@ -35,6 +36,34 @@ def test_enabled_plans_the_loader_after_open_space() -> None:
     assert params["ndvi_threshold"] == 0.3
     assert params["year"] == imagery_year(config.target_year)
     assert params["region_record_ref"] == "project_region"
+
+
+def test_the_reviewed_composite_reads_the_buffered_region_on_no_project_grid() -> None:
+    config = make_project_config().model_copy(
+        update={
+            "green_space": GreenSpaceConfig(enabled=True),
+            "metric_crs": CRSReference(id="EPSG:32633"),
+        }
+    )
+    config.region.buffer_m = 1600
+    params = loader_settings_identities(config)["greenness"]
+    assert params["method"] == "reviewed"
+    assert params["acquisition_region_record_ref"] != "project_region"
+    assert "metric_crs" not in params
+
+
+def test_the_replica_reads_the_region_only_on_the_project_grid() -> None:
+    config = make_project_config().model_copy(
+        update={
+            "green_space": GreenSpaceConfig(enabled=True, method="legacy_ee"),
+            "metric_crs": CRSReference(id="EPSG:32633"),
+        }
+    )
+    config.region.buffer_m = 1600
+    params = loader_settings_identities(config)["greenness"]
+    assert params["method"] == "legacy_ee"
+    assert params["acquisition_region_record_ref"] == "project_region"
+    assert params["metric_crs"] == "EPSG:32633"
 
 
 def test_an_explicit_year_is_used_as_given() -> None:
