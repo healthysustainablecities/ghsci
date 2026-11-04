@@ -117,6 +117,14 @@ def scenes(tmp: Path) -> list[dict[str, Any]]:
     return [b, a]
 
 
+def cloudy_scene(tmp: Path) -> dict[str, Any]:
+    """A scene as a STAC item with cloud over every pixel."""
+    full = np.full((SIZE, SIZE), 1.0)
+    return _item(
+        tmp, "S2C_c", np.full((SIZE, SIZE), 9), 0.4 * full, 0.2 * full, 0.2 * full
+    )
+
+
 def fake_search(
     items: list[dict[str, Any]],
     bodies: list[dict[str, Any]],

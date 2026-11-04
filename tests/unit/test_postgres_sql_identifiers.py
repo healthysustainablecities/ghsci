@@ -73,5 +73,5 @@ def test_a_tile_indicator_slug_is_one_whole_identifier(name: str) -> None:
             x=0,
             y=0,
             pyramid_key="key",
-            indicator=TileIndicator(IndicatorResultSetId(uuid4()), name, False),
+            indicator=TileIndicator(IndicatorResultSetId(uuid4()), name, "mean"),
         )

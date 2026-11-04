@@ -4,10 +4,10 @@ import { classify, dedupeBreaks, type ClassMethod } from './classification';
 const SEQ = Array.from({ length: 100 }, (_, i) => i + 1); // 1..100
 
 describe('dedupeBreaks — isolated, swappable break post-processing', () => {
-	it('de-duplicates, drops breaks at/outside (min, max), and sorts ascending', () => {
+	it('de-duplicates, keeps a break at max, drops the rest outside, and sorts ascending', () => {
 		// raw with dups (2), boundary hits (0 == min, 10 == max), out-of-range (-1, 11),
 		// and out-of-order (7 before 3).
-		expect(dedupeBreaks([2, 2, 0, 10, -1, 11, 7, 3], 0, 10)).toEqual([2, 3, 7]);
+		expect(dedupeBreaks([2, 2, 0, 10, -1, 11, 7, 3], 0, 10)).toEqual([2, 3, 7, 10]);
 	});
 
 	it('a degenerate (all-equal) raw set collapses to no interior breaks', () => {
@@ -40,7 +40,7 @@ describe('classify — common invariants across methods', () => {
 
 		it(`${method}: drops non-finite values`, () => {
 			const breaks = classify([NaN, 1, Infinity, 50, 100], { method, classes: 3 });
-			expect(breaks.every((b) => b > 1 && b < 100)).toBe(true);
+			expect(breaks.every((b) => b > 1 && b <= 100)).toBe(true);
 		});
 
 		it(`${method}: empty input → no breaks`, () => {
@@ -84,6 +84,27 @@ describe('classify — a quantile scale over a heavy floor', () => {
 			return values[lo] + (h - lo) * (values[lo + 1] - values[lo]);
 		});
 		expect(classify(light, { method: 'quantile', classes: 7 })).toEqual(expected);
+	});
+});
+
+describe('classify — a top value that holds a class of its own', () => {
+	// Five food courts in 13,447 cells: 0s, and a 1 at the very top of the summary.
+	const presence = [...Array.from({ length: 100 }, () => 0), 1];
+
+	it.each(['quantile', 'natural'] as const)('%s keeps the class of the top value', (method) => {
+		expect(classify(presence, { method, classes: 7 })).toEqual([1]);
+	});
+});
+
+describe('classify — breaks in float noise', () => {
+	it('merges breaks that only separate the noise around one value', () => {
+		// Intersections per km² over cells of nearly 0.01 km²: 0, ~100 and ~200, and 800.
+		const noisy = [99.998, 99.999, 100, 100.001, 199.999, 200.001];
+		expect(dedupeBreaks(noisy, 0, 800)).toEqual([99.998, 199.999]);
+	});
+
+	it('keeps the low breaks of a skewed metric, close as they are next to its range', () => {
+		expect(dedupeBreaks([0.1, 1, 5, 30], 0, 100000)).toEqual([0.1, 1, 5, 30]);
 	});
 });
 
