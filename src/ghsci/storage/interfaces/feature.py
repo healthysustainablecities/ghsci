@@ -12,7 +12,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NamedTuple, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -74,15 +74,29 @@ class GridBlock(NamedTuple):
     population_total: float | None
 
 
+BlockRule = Literal["mean", "weighted", "peak"]
+
+
+def block_rule(unit: str | None, aggregation_method: str | None) -> BlockRule:
+    """How an overview block shows its members' values: the one rule of the bake
+    and of dynamic tiles. It stays on the per-cell scale the map's classes are cut
+    on. A count takes its busiest cell: the mean of a sparse count is a fraction
+    under every class, so a block holding restaurants would read as empty, and a
+    sum would leave the scale as the blocks grow. A slug declaring
+    ``weighted_mean`` is averaged over residents; the rest over cells."""
+    if unit == "count":
+        return "peak"
+    return "weighted" if aggregation_method == "weighted_mean" else "mean"
+
+
 class TileIndicator(NamedTuple):
     """One indicator result set a dynamic grid tile carries, as an attribute
     named by its slug — the same name the baked archive gives it, so one paint
-    expression reads either. ``weighted`` follows the slug's aggregation
-    method (``weighted_mean``), as the bake's overview blocks do."""
+    expression reads either. ``block`` is the slug's :func:`block_rule`."""
 
     result_set_id: IndicatorResultSetId
     slug: str
-    weighted: bool
+    block: BlockRule
 
 
 class GridPyramidBuild(NamedTuple):
@@ -351,7 +365,8 @@ class FeatureRepository(Protocol):
         result set's values exactly as the bake does: a native cell carries its
         own value, an overview block the sum over count of its members — the
         population-weighted mean for a weighted slug, falling back to the plain
-        mean when the block's weight is zero. Only ``ok`` values of cells inside
+        mean when the block's weight is zero, or the largest member's value for
+        a count (:func:`block_rule`). Only ``ok`` values of cells inside
         the reporting scope count; a cell or block with none carries no value.
 
         ``include_observation`` bakes that ``curated.observation``
@@ -449,7 +464,8 @@ class FeatureRepository(Protocol):
         averaged, and each indicator is averaged. Slugs whose definition
         declares ``aggregation_method = 'weighted_mean'`` are weighted by the
         members' ``population_total`` instead, falling back to the plain mean
-        where a block has no population. These levels feed the pyramid
+        where a block has no population, and a count takes its largest member
+        (:func:`block_rule`). These levels feed the pyramid
         archive's overview zooms, whose per-tile cost is then bounded however
         large the region is.
 
@@ -514,6 +530,7 @@ class FeatureRepository(Protocol):
 
 
 __all__ = [
+    "BlockRule",
     "FeatureCountRow",
     "FeatureGeoJSONRow",
     "FeatureRepository",
@@ -524,4 +541,5 @@ __all__ = [
     "PointFeatures",
     "SpatialFeature",
     "TileIndicator",
+    "block_rule",
 ]

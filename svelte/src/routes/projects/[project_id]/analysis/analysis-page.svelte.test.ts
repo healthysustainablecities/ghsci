@@ -1275,7 +1275,8 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 	});
 	const screen = await render(Harness, { client });
 	const legend = screen.getByTestId('results-legend');
-	await expect.element(legend.getByText('3k', { exact: true })).toBeVisible();
+	// The top value is a class of its own, so the range above it ends in the same label.
+	await expect.element(legend.getByText('3k', { exact: true }).first()).toBeVisible();
 
 	// Recompute: same slug, NEW result_set id. Re-wire the manifest + invalidate it
 	// (the app-shell completion bridge does this invalidation in production).
@@ -1287,7 +1288,7 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 
 	// The page repoints to the new generation automatically — no manual reload: the
 	// legend's range is the new result set's (5–7), not the old one's (1k–3k).
-	await expect.element(legend.getByText('7', { exact: true })).toBeVisible();
+	await expect.element(legend.getByText('7', { exact: true }).first()).toBeVisible();
 });
 
 test('a run that withdraws the chosen tool shows another, and the choice comes back', async () => {

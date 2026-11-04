@@ -1,25 +1,45 @@
 """Tier 2 — the asset graph is derived from the code, and complete.
 
-Checked on a project with every optional source (GTFS included): the graph is
-acyclic (building it sorts it), every feature type an indicator reads has a
-producer among the plan's loaders, every indicator the report draws is in the
-catalog, and a GTFS change reaches exactly the indicators that read transit
-stops, directly or through another indicator.
+Checked on a project with every optional source (GTFS and green space included):
+the graph is acyclic (building it sorts it), every feature type an indicator
+reads has a producer among the plan's loaders, every indicator the report draws
+is in the catalog, and a GTFS change reaches exactly the indicators that read
+transit stops, directly or through another indicator.
+
+Then against the run: the indicators of the graph are the ones
+``resolve_indicator_run_args`` schedules once the plan's loaders have written
+what they declare, whatever optional source a project goes without.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
 import pytest
 
 from ghsci.assets.graph import REPORT, indicator_node, loader_node, project_graph
+from ghsci.assets.impact import impact
 from ghsci.indicators import indicator_registry
+from ghsci.orchestration.resolver import resolve_indicator_run_args
+from ghsci.orchestration.resolver.apply_provisioning import provision_apply
+from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
 from ghsci.reports.build import REPORT_SLUGS
-from ghsci.settings import DatasetMetadata, SourceSelection
+from ghsci.settings import DatasetMetadata, ProjectConfig, SourceSelection
 from ghsci.settings.custom_areas import CustomAreasConfig
+from ghsci.settings.green_space import GreenSpaceConfig
+from ghsci.settings.indicators import IndicatorSettings
+from ghsci.storage.ids import IngestionRunId, ProjectId
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.testing import make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 
 pytestmark = pytest.mark.unit
 
+_POINT_WKB_HEX = "010100000000000000000000000000000000000000"  # POINT(0 0)
 _FEED = SourceSelection(
     loader="gtfs_loader",
     metadata=DatasetMetadata(
@@ -29,8 +49,14 @@ _FEED = SourceSelection(
 )
 
 
+def _project(*, gtfs: bool = False, green: bool = False) -> ProjectConfig:
+    return make_project_config(gtfs=[_FEED] if gtfs else []).model_copy(
+        update={"green_space": GreenSpaceConfig(enabled=green)}
+    )
+
+
 def _full_graph():  # type: ignore[no-untyped-def]
-    return project_graph(make_project_config(gtfs=[_FEED]))
+    return project_graph(_project(gtfs=True, green=True))
 
 
 def test_every_node_of_a_full_project_is_in_the_graph() -> None:
@@ -46,6 +72,7 @@ def test_every_node_of_a_full_project_is_in_the_graph() -> None:
             "sample_points",
             "poi",
             "open_space",
+            "greenness",
             "gtfs",
         )
     }
@@ -99,3 +126,78 @@ def test_a_transit_change_reaches_the_indicators_that_read_stops() -> None:
     # Through another indicator, and on to the report; never a loader.
     assert REPORT in reached
     assert not any(n.startswith("loader:") for n in reached)
+
+
+def _write_what_the_plan_writes(project: Any, config: ProjectConfig) -> None:
+    """A project as a data preparation leaves it: provisioned for real, then a row
+    of every feature type and observation key the plan's loaders write."""
+    provisioned = provision_apply(config, project)
+    specs = [cls.__loader_spec__ for cls in planned_loader_classes(config)]  # type: ignore[attr-defined]
+    run_id, now = IngestionRunId(uuid4()), datetime.now(UTC)
+    source_id = provisioned.sources["osm"]
+    features = project.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=provisioned.feature_type_ids[slug],
+                type_slug=slug,
+                source_id=source_id,
+                ingestion_run_id=run_id,
+                geometry_wkb_hex=_POINT_WKB_HEX,
+                source_record_ref=slug,
+                valid_from=now,
+            )
+            for spec in specs
+            for slug in spec.produces_feature_types
+        ]
+    )
+    project.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=feature.id,
+                attribute_key=key,
+                value_type="numeric",
+                value_numeric=1.0,
+                source_id=source_id,
+                ingestion_run_id=run_id,
+                valid_from=now,
+            )
+            for feature in features
+            for key in {
+                "population_total",  # the raster grid's, by its params
+                *(key for spec in specs for key in spec.produces_observation_keys),
+            }
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "lacks"),
+    [
+        pytest.param(_project(), ("pt_gtfs", "green"), id="neither"),
+        pytest.param(_project(gtfs=True), ("green",), id="no-greenness"),
+        pytest.param(_project(green=True), ("pt_gtfs",), id="no-gtfs"),
+        pytest.param(_project(gtfs=True, green=True), (), id="both"),
+        pytest.param(
+            _project(gtfs=True).model_copy(
+                update={"indicators": IndicatorSettings(disabled=["grid_population"])}
+            ),
+            ("green", "grid_population"),
+            id="disabled-producer",
+        ),
+    ],
+)
+def test_the_preview_counts_the_indicators_a_run_schedules(
+    tmp_path: Path, config: ProjectConfig, lacks: tuple[str, ...]
+) -> None:
+    with duckdb_backend(tmp_path) as db:
+        project = db.open_project_backend(ProjectId(uuid4()))
+        _write_what_the_plan_writes(project, config)
+        steps = resolve_indicator_run_args(config, project).indicator_slugs
+
+    assert not [slug for slug in steps if any(part in slug for part in lacks)]
+    previewed = impact(config, {}, code_version="v1")["indicator_computation"]
+    assert len(previewed) == len(steps)
+    assert {a.node for a in previewed} == {indicator_node(slug) for slug in steps}
+    assert {n for n in project_graph(config).parents if "indicator:" in n} == {
+        indicator_node(slug) for slug in steps
+    }

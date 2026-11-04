@@ -47,6 +47,8 @@ def apply_row_batch(backend: Any, batch: Any) -> dict[str, list[Any]]:
         # retire). Earlier applies swept their own, and the startup reconcile
         # audits any residue.
         backend.feature.retire_dependents_of(retired)
+        for attribute_key in {key for _, key in batch.retired_observation_scopes}:
+            backend.observation.retire_current_observations_of_key(attribute_key)
         observations = backend.observation.bulk_upsert_current_observations(
             resolve_observation_writes(batch.observations, ref_map)
         )

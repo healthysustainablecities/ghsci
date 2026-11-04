@@ -337,12 +337,14 @@ build:
 # Fast dev inner loop: API (auto-reload) + Vite dev server (proxies /api). No
 # build needed — open the Vite URL it prints (http://localhost:5180; the port is
 # pinned with strictPort in svelte/vite.config.ts so a clash fails loudly rather
-# than drifting to another project's dev server).
+# than drifting to another project's dev server). The API reloads on a change to
+# src/, and waits for a running analysis first (scripts/dev_api.py): a `git pull`
+# under a plain `uvicorn --reload` ended the run.
 dev: .env check-api-port
 	@set -a; . ./.env; set +a; \
 	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
 	trap 'kill 0' EXIT; trap 'exit 0' INT TERM; \
-	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --reload --host 127.0.0.1 --port $(API_PORT) & \
+	$(PY) scripts/dev_api.py --port $(API_PORT) & \
 	npm --prefix svelte run dev & \
 	wait
 
@@ -370,6 +372,7 @@ run: .env check-api-port
 stop:
 	@pkill -f 'ghsci\.orchestration\.worker$$' 2>/dev/null || true
 	@pkill -f 'uvicorn ghsci.api' 2>/dev/null || true
+	@pkill -f 'scripts/dev_api\.py' 2>/dev/null || true
 	@pkill -f 'svelte/node_modules/.bin/vite' 2>/dev/null || true
 	@pkill -f 'aiosmtpd -n -l localhost' 2>/dev/null || true
 	@pkill -x mailpit 2>/dev/null || true
