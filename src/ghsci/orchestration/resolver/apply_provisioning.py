@@ -331,6 +331,27 @@ def provision_apply(
             },
         ).id
 
+    # ---- Urban heat imagery (only when enabled; ADR 0019) -------------
+    if project_config.urban_heat.enabled:
+        src["urban_heat"] = backend.source_catalog.register_or_get_source(
+            slot_name="urban_heat",
+            provider="derived",
+            storage_type="raster",
+            integration_role="custom",
+            loader="urban_heat",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "Landsat and Sentinel-2 hot-season composites",
+                "attribution": "Landsat 8-9 courtesy of the U.S. Geological Survey, "
+                "through Microsoft Planetary Computer. Contains modified Copernicus "
+                "Sentinel data, through Earth Search (Element 84). CHELSA V2.1 "
+                "(Karger et al.)",
+                "license": "USGS public domain; Copernicus Sentinel data terms; CC0",
+                "citations": [],
+            },
+        ).id
+
     # ---- GTFS source (only when configured) -----------------------
     if project_config.sources.gtfs:
         # Citation from the first entry's RESOLVED metadata (preset-backed
