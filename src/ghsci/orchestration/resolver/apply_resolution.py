@@ -722,6 +722,26 @@ def _shape_osm_chain(
             ),
         }
 
+    # ---- Urban heat from imagery (only when enabled; ADR 0019) --------
+    if project_config.urban_heat.enabled:
+        from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
+
+        heat = project_config.urban_heat
+        loader_classes.append(UrbanHeatLoader)
+        params_by_role["urban_heat"] = {
+            "year": heat.year or project_config.target_year,
+            "season": heat.season,
+            "season_start_month": heat.season_start_month,
+            "scale_m": heat.scale_m,
+            "metric_crs": (
+                project_config.metric_crs.id
+                if project_config.metric_crs is not None
+                else None
+            ),
+            "region_record_ref": REGION_SOURCE_RECORD_REF,
+            "acquisition_region_record_ref": acquisition_region_record_ref,
+        }
+
     # ---- GTFS (only when configured) ------------------------------
     gtfs_canonical = static_config.canonical_gtfs_params
     if not gtfs_canonical:

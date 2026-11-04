@@ -1,0 +1,73 @@
+"""Tier 4 (network-gated) — the urban-heat inputs from the real sources for Las Palmas,
+whose season and levels the parity study measured (E5, E6): July to October, 39 °C.
+
+The cells are the reference run's 1 km cells, on legacy's lattice.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import geopandas as gpd
+import numpy as np
+import pytest
+
+from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
+from tests._support import sentinel2 as s2
+
+pytestmark = [
+    pytest.mark.network,
+    pytest.mark.skipif(
+        not os.environ.get("GHSCI_NET_TESTS"),
+        reason="reads CHELSA, a season of Landsat from Planetary Computer and of "
+        "Sentinel-2 from Earth Search; set GHSCI_NET_TESTS=1 to run",
+    ),
+]
+
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "legacy_ee"
+
+
+def test_las_palmas_has_its_season_and_its_levels(tmp_path: Path) -> None:
+    region = gpd.read_file(FIXTURES / "lp_inputs.gpkg", layer="region")
+    cells = gpd.read_file(FIXTURES / "lp_R-A.gpkg", layer="guhvi_lst").to_crs(4326)
+    features = [
+        s2.feature("grid_cell", f"cell_{i}", geometry)
+        for i, geometry in enumerate(cells.geometry)
+    ]
+    upstreams = {
+        "region": s2.upstream(
+            "region",
+            [
+                s2.feature(
+                    "region", "project_region", region.to_crs(4326).geometry.iloc[0]
+                )
+            ],
+        ),
+        "raster_grid": s2.upstream("raster_grid", features),
+    }
+    batch = UrbanHeatLoader().derive(
+        s2.context(tmp_path, metric_crs="EPSG:5635"), upstreams
+    )
+
+    details = batch.details_json
+    assert details["hot_season"] == ["2025-07-01", "2025-11-01"]
+    assert len(details["landsat_scene_ids"]) >= 25
+    assert len(details["sentinel2_scene_ids"]) >= 25
+    assert set(details["keys_written"]) == {
+        "lst_c",
+        "albedo",
+        "ndvi_hot",
+        "ndbi",
+        "pop_density",
+    }
+
+    def mean(key: str) -> float:
+        values = [o.value_numeric for o in batch.observations if o.attribute_key == key]
+        assert len(values) == len(features)
+        return float(np.nanmean(np.array(values, float)))
+
+    assert 35 < mean("lst_c") < 45
+    assert 0.1 < mean("albedo") < 0.25
+    assert -0.1 < mean("ndvi_hot") < 0.5
+    assert -0.4 < mean("ndbi") < 0.3
