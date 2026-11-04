@@ -40,7 +40,9 @@ It has the two profiles of [ADR 0019](../../../adr/0019-green-space-and-urban-he
   LPUGS test, else 0), `ndvi_mean`, `green_share` (grid cells) and
   `green_share` (the region)
 - **Runs when** — the project's `green_space.enabled` is true (off by default); the
-  data source is registered with the `custom` role, as the other derived chain links
+  data source is registered with the `custom` role, as the other derived chain links.
+  Switched off, provisioning retires the observations an earlier run wrote, which sit
+  on features other loaders keep, so the indicators that read them leave the run
 
 ## 3. Configuration parameters
 
