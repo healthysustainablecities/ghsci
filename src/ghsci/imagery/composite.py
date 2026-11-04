@@ -8,16 +8,26 @@ composite (the annual mean NDVI of every clear observation), and it keeps memory
 Sentinel-2 L2A scene classification (SCL) decides which pixels are usable. The
 reviewed default masks the classes ``SCL_EXCLUDED`` (ADR 0019): no data (0),
 saturated or defective (1), cloud shadow (3), cloud of medium (8) or high (9)
-probability, and thin cirrus (10). Legacy's QA60 mask is the replica profile's.
+probability, and thin cirrus (10). Legacy's QA60 mask is ``ghsci.imagery.legacy_ee``'s.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
 #: SCL classes that are not a clear observation of the ground.
 SCL_EXCLUDED: frozenset[int] = frozenset({0, 1, 3, 8, 9, 10})
+
+
+def reflectance(
+    item: dict[str, Any], asset: str, dn: npt.NDArray[Any]
+) -> npt.NDArray[np.float64]:
+    """Digital numbers as reflectance, by the STAC asset's own scale and offset."""
+    band = item["assets"][asset].get("raster:bands", [{}])[0]
+    return dn * float(band.get("scale", 1e-4)) + float(band.get("offset", 0.0))
 
 
 def clear_pixels(

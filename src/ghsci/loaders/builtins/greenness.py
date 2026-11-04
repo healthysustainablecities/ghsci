@@ -1,11 +1,16 @@
 """GreennessLoader: the annual Sentinel-2 NDVI behind the green-space family.
 
-ADR 0019, reviewed profile. For the project's year the loader takes every
-Sentinel-2 L2A scene (Earth Search ``sentinel-2-c1-l2a``) over the acquisition
-region with less than ``max_scene_cloud_pct`` scene cloud, masks each scene's
-non-clear pixels by its scene classification (``ghsci.imagery.composite.SCL_EXCLUDED``),
-and averages every clear NDVI observation per 10 m pixel: the published LPUGS
-composite, on the buffered extent so open spaces at the region's edge are seen.
+ADR 0019. Two profiles build the composite, chosen by ``method``. ``legacy_ee`` is
+legacy's own raster, defects included: see ``ghsci.imagery.legacy_ee``, which also
+gives its grid, extent and zonal means. The rest of this docstring is ``reviewed``,
+the default.
+
+For the project's year the loader takes every Sentinel-2 L2A scene (Earth Search
+``sentinel-2-c1-l2a``) over the acquisition region with less than
+``max_scene_cloud_pct`` scene cloud, masks each scene's non-clear pixels by its scene
+classification (``ghsci.imagery.composite.SCL_EXCLUDED``), and averages every clear
+NDVI observation per 10 m pixel: the published LPUGS composite, on the buffered extent
+so open spaces at the region's edge are seen.
 
 The composite is built in the scenes' own UTM grid (the CRS most of them carry),
 so most reads are plain windows, and it is cached by its inputs: the grid, the
@@ -32,8 +37,9 @@ from __future__ import annotations
 import collections
 import concurrent.futures as cf
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
@@ -59,6 +65,12 @@ OBSERVATION_KEYS = ("ndvi_mean", "ndvi_valid_share", "ndvi_green", "green_share"
 class GreennessLoaderParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    method: Literal["reviewed", "legacy_ee"] = "reviewed"
+    """The profile that builds the composite (ADR 0019)."""
+
+    metric_crs: str | None = None
+    """``legacy_ee``: the CRS of the 50 m grid (empty: the local UTM zone)."""
+
     year: int = Field(ge=2017, le=2100)
     """Calendar year of the scenes averaged (Sentinel-2 L2A is global from 2017)."""
 
@@ -82,7 +94,7 @@ class GreennessLoaderParams(BaseModel):
     """NDVI at or above which a pixel counts as green (published 0.2)."""
 
     resolution_m: float = Field(default=10.0, gt=0)
-    """Composite pixel size, in metres of the scenes' UTM grid."""
+    """``reviewed``: composite pixel size, in metres of the scenes' UTM grid."""
 
 
 class GreennessExpectations(ExpectationSet):
@@ -104,31 +116,18 @@ def _search(p: GreennessLoaderParams, bbox: tuple[float, ...]) -> list[dict[str,
     return sorted(items, key=lambda item: str(item["id"]))
 
 
-def _item_crs(item: dict[str, Any]) -> str:
-    props = item["properties"]
-    return str(props.get("proj:code") or f"EPSG:{props['proj:epsg']}")
-
-
-def _reflectance(item: dict[str, Any], asset: str, dn: np.ndarray) -> np.ndarray:
-    """Digital numbers as reflectance, by the asset's own scale and offset."""
-    band = item["assets"][asset].get("raster:bands", [{}])[0]
-    return dn * float(band.get("scale", 1e-4)) + float(band.get("offset", 0.0))
-
-
-def _build_composite(items: list[dict[str, Any]], grid: Any, out: Path) -> int:
-    """The annual mean NDVI and the clear-observation count, as a two-band GeoTIFF
-    at ``out``; returns how many scenes added a clear pixel."""
-    import rasterio
-
+def _reviewed_scene(
+    grid: Any,
+) -> Callable[[dict[str, Any]], tuple[np.ndarray, np.ndarray] | None]:
+    """A function from a scene to its NDVI on ``grid`` and its usable pixels."""
     from ghsci.imagery.composite import (
-        MeanComposite,
         clear_pixels,
         normalised_difference,
+        reflectance,
     )
     from ghsci.imagery.read import read_onto
 
     def scene(item: dict[str, Any]) -> tuple[np.ndarray, np.ndarray] | None:
-        raise_if_aborted()
         assets = item["assets"]
         # nearest (read_onto's default): scene classes must not blend
         clear = clear_pixels(read_onto(assets["scl"]["href"], grid))
@@ -137,21 +136,45 @@ def _build_composite(items: list[dict[str, Any]], grid: Any, out: Path) -> int:
         nir_dn = read_onto(assets["nir"]["href"], grid).astype(np.float64)
         red_dn = read_onto(assets["red"]["href"], grid).astype(np.float64)
         ndvi = normalised_difference(
-            _reflectance(item, "nir", nir_dn), _reflectance(item, "red", red_dn)
+            reflectance(item, "nir", nir_dn), reflectance(item, "red", red_dn)
         )
         return ndvi, clear & (nir_dn > 0) & (red_dn > 0)
+
+    return scene
+
+
+def _build_composite(
+    items: list[dict[str, Any]],
+    grid: Any,
+    scene: Callable[[dict[str, Any]], tuple[np.ndarray, np.ndarray] | None],
+    out: Path,
+    extent: np.ndarray | None = None,
+) -> int:
+    """The annual mean NDVI and the clear-observation count, within ``extent`` when
+    given, as a two-band GeoTIFF at ``out``; returns how many scenes added a clear
+    pixel."""
+    import rasterio
+
+    from ghsci.imagery.composite import MeanComposite
+
+    def checked(item: dict[str, Any]) -> tuple[np.ndarray, np.ndarray] | None:
+        raise_if_aborted()
+        return scene(item)
 
     comp = MeanComposite(grid.shape)
     # ponytail: whole-grid reads, ~24 B/px per scene in flight (about 0.7 GB per thread
     # at 3,000 km²); read block-wise if metropolitan regions outgrow the worker.
     with cf.ThreadPoolExecutor(_READ_THREADS) as pool:
         # map keeps the scenes' order, so the float sums are the same every run
-        for result in pool.map(scene, items):
+        for result in pool.map(checked, items):
             if result is not None:
                 comp.add(*result)
+    mean, count = comp.mean(), comp.count.astype(np.float32)
+    if extent is not None:
+        mean, count = np.where(extent, mean, np.nan), np.where(extent, count, 0)
     with rasterio.open(out, "w", **grid.profile(2, "float32", np.nan)) as dst:
-        dst.write(comp.mean(), 1)
-        dst.write(comp.count.astype(np.float32), 2)
+        dst.write(mean, 1)
+        dst.write(count, 2)
     return comp.scenes_used
 
 
@@ -216,8 +239,12 @@ class GreennessLoader:
     ) -> CuratedWriteBatch:
         from rasterio.warp import transform_bounds
 
+        from ghsci.imagery import legacy_ee
         from ghsci.imagery.read import Grid
+        from ghsci.imagery.stac import item_crs
         from ghsci.loaders import _artifact_cache as ac
+        from ghsci.roi._geometry import resolve_metric_crs
+        from ghsci.spatial.geo import reproject
 
         p = GreennessLoaderParams.model_validate(ctx.params)
         region_result: LoaderRunResult = upstreams["region"]
@@ -231,6 +258,7 @@ class GreennessLoader:
         )
         items = _search(p, acquisition.bounds)
         details: dict[str, Any] = {
+            "method": p.method,
             "stac_url": p.stac_url,
             "collection": p.collection,
             "year": p.year,
@@ -241,18 +269,30 @@ class GreennessLoader:
             _LOG.warning("greenness: no Sentinel-2 scene for %s", p.year)
             return CuratedWriteBatch(details_json=details | {"outcome": "no_scenes"})
 
-        crs = collections.Counter(_item_crs(i) for i in items).most_common(1)[0][0]
-        grid = Grid.covering(
-            crs, transform_bounds("EPSG:4326", crs, *acquisition.bounds), p.resolution_m
-        )
+        legacy = p.method == "legacy_ee"
+        extent = None
+        without_mask: list[str] = []
+        recipe: dict[str, Any] = {"recipe": RECIPE_VERSION}
+        if legacy:
+            crs = resolve_metric_crs(acquisition, p.metric_crs)
+            projected = reproject(acquisition, src_crs="EPSG:4326", dst_crs=crs)
+            grid = legacy_ee.grid(projected, crs)
+            extent = legacy_ee.inside(projected, grid)
+            scene = legacy_ee.scene_reader(grid, without_mask)
+            recipe |= {"method": p.method, "region": acquisition.wkb_hex}
+        else:
+            crs = collections.Counter(item_crs(i) for i in items).most_common(1)[0][0]
+            bounds = transform_bounds("EPSG:4326", crs, *acquisition.bounds)
+            grid = Grid.covering(crs, bounds, p.resolution_m)
+            scene = _reviewed_scene(grid)
         scene_ids = [str(i["id"]) for i in items]
-        key = canonical_digest(
-            {"recipe": RECIPE_VERSION, "grid": grid.__dict__, "scenes": scene_ids}
-        )
+        key = canonical_digest(recipe | {"grid": grid.__dict__, "scenes": scene_ids})
         used: list[int] = []
 
         def build(staging: Path) -> None:
-            used.append(_build_composite(items, grid, staging / "ndvi.tif"))
+            used.append(
+                _build_composite(items, grid, scene, staging / "ndvi.tif", extent)
+            )
 
         cached = ac.get_or_build_cached(
             ctx,
@@ -269,10 +309,15 @@ class GreennessLoader:
         composite = cached.root_path / "ndvi.tif"
         details |= {
             "crs": crs,
-            "resolution_m": p.resolution_m,
+            "resolution_m": grid.res,
             "scene_ids": scene_ids,
             "composite_cache": cached.outcome,
             **({"scenes_with_clear_pixels": used[0]} if used else {}),
+            **(
+                {"scenes_without_cloud_mask": sorted(without_mask)}
+                if used and legacy
+                else {}
+            ),
         }
 
         spaces = [
@@ -286,7 +331,8 @@ class GreennessLoader:
             if f.type_slug == "grid_cell"
         ]
         targets = [*spaces, *cells, region]
-        stats = _zonal_means(
+        zonal = legacy_ee.centre_means if legacy else _zonal_means
+        stats = zonal(
             composite,
             [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in targets],
             p.ndvi_threshold,

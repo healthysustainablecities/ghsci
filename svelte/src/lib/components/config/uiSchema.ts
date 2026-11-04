@@ -49,6 +49,10 @@ export function buildSectionUiSchema(full: JsonSchema, section: string): UiSchem
 	for (const [key, p] of Object.entries(props)) {
 		const widget = WIDGET_BY_REF[refName(p) ?? ''];
 		if (widget) ui[key] = objectFieldUi(widget, p);
+		const enumNames = (p['x-ui'] as { enumNames?: string[] } | undefined)?.enumNames;
+		// The basic resolver draws every string as text; a named choice is a select.
+		if (enumNames)
+			ui[key] = { 'ui:components': { stringField: 'enumField' }, 'ui:options': { enumNames } };
 	}
 	return ui as UiSchemaRoot;
 }

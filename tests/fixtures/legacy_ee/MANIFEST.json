@@ -1,0 +1,229 @@
+{
+ "reference": "legacy global-indicators earth-engine @ 9bdbad12, _earth_engine_indicators.py verbatim on Earth Engine, run A (R-A = R-B bit-identical)",
+ "cities": {
+  "lp": {
+   "name": "Las Palmas de Gran Canaria",
+   "database": "ee_lp_a",
+   "srid": 5635,
+   "rows": {
+    "guhvi_lst": 58,
+    "guhvi_lsa": 58,
+    "guhvi_ndvi": 58,
+    "guhvi_ndbi": 58,
+    "guhvi_lcz": 53,
+    "guhvi_popd": 58,
+    "guhvi_popv": 54,
+    "guhvi_cdr": 54,
+    "guhvi_shdi": 57,
+    "guhvi_imr": 57,
+    "guhvi_hei": 58,
+    "guhvi_hsi": 58,
+    "guhvi_aci": 58,
+    "guhvi_guhvi": 58,
+    "large_public_urban_green_space": 18,
+    "parks_at_least_1_ha": 34
+   },
+   "hot_season": [
+    "2025-05-01",
+    "2025-09-01"
+   ],
+   "files": {
+    "lp_R-A.gpkg": "ef277ba6247ea9699c70057f05b438100f7d5f31e9d26b692afb09cd60c958c4",
+    "lp_R-A_lpugs_ndvi50.tif": "b1f7df7cb3ae6cb8f03d01c5cb1517719afe16a950d8baa8cf401d23af2caae4",
+    "lp_inputs.gpkg": "cd45170f076ddb2237bab2b46c3d22d9db419a5e90d00442ef269a6c312d9db4"
+   }
+  },
+  "olo": {
+   "name": "Olomouc",
+   "database": "ee_olo_a",
+   "srid": 32633,
+   "rows": {
+    "guhvi_lst": 97,
+    "guhvi_lsa": 141,
+    "guhvi_ndvi": 141,
+    "guhvi_ndbi": 141,
+    "guhvi_lcz": 141,
+    "guhvi_popd": 141,
+    "guhvi_popv": 97,
+    "guhvi_cdr": 97,
+    "guhvi_shdi": 109,
+    "guhvi_imr": 109,
+    "guhvi_hei": 97,
+    "guhvi_hsi": 141,
+    "guhvi_aci": 141,
+    "guhvi_guhvi": 141,
+    "large_public_urban_green_space": 67,
+    "parks_at_least_1_ha": 103
+   },
+   "hot_season": [
+    "2025-06-01",
+    "2025-10-01"
+   ],
+   "files": {
+    "olo_R-A.gpkg": "a9fb3d2fa9009b1b5e2471b2e44256b7712c5c838c1140191d6925dec9c65dd9",
+    "olo_R-A_lpugs_ndvi50.tif": "d6a40e471ec47ec2c40f1569d079bf88c00e9975210117b0f37fd0c14f90fc1b",
+    "olo_inputs.gpkg": "a7c00e9bd738076472e52047f3254f96f4f3757ba6b5397dadc0785cc710dee2"
+   }
+  },
+  "wlg": {
+   "name": "Wellington",
+   "database": "ee_wlg_a",
+   "srid": 2193,
+   "rows": {
+    "guhvi_lst": 353,
+    "guhvi_lsa": 353,
+    "guhvi_ndvi": 353,
+    "guhvi_ndbi": 353,
+    "guhvi_lcz": 329,
+    "guhvi_popd": 353,
+    "guhvi_popv": 96,
+    "guhvi_cdr": 96,
+    "guhvi_shdi": 224,
+    "guhvi_imr": 224,
+    "guhvi_hei": 353,
+    "guhvi_hsi": 353,
+    "guhvi_aci": 353,
+    "guhvi_guhvi": 353,
+    "large_public_urban_green_space": 154,
+    "parks_at_least_1_ha": 173
+   },
+   "hot_season": [
+    "2025-11-01",
+    "2026-03-01"
+   ],
+   "files": {
+    "wlg_R-A.gpkg": "a073edf4078043e98f5490fefcf29c223a130f4677b56d35fa70438761c8d814",
+    "wlg_R-A_lpugs_ndvi50.tif": "322c4c6d050552d2fe0d89f4c5882d69adbd040ffc45eab8803ca455ab605e88",
+    "wlg_inputs.gpkg": "2023a30329bda85b46da0f6c2ae1d41252ed64c7970168d74cf403a7e7cc0a52"
+   }
+  },
+  "tll": {
+   "name": "Tallinn",
+   "database": "ee_tll_a",
+   "srid": 3301,
+   "rows": {
+    "guhvi_lst": 219,
+    "guhvi_lsa": 219,
+    "guhvi_ndvi": 219,
+    "guhvi_ndbi": 219,
+    "guhvi_lcz": 215,
+    "guhvi_popd": 219,
+    "guhvi_popv": 195,
+    "guhvi_cdr": 195,
+    "guhvi_shdi": 187,
+    "guhvi_imr": 187,
+    "guhvi_hei": 219,
+    "guhvi_hsi": 219,
+    "guhvi_aci": 219,
+    "guhvi_guhvi": 219,
+    "large_public_urban_green_space": 182,
+    "parks_at_least_1_ha": 266
+   },
+   "hot_season": [
+    "2025-05-01",
+    "2025-09-01"
+   ],
+   "files": {
+    "tll_R-A.gpkg": "3ac782466339b7aa70c6a629770d17aae24e249552fab910350987fa58f0f07c",
+    "tll_R-A_lpugs_ndvi50.tif": "d1a50bc637453e9d035992b31a54ce73684cba134a50bf8b5d6b37c59fdb07b3",
+    "tll_inputs.gpkg": "4223283d4eb2be8ced3ccbe7b727c1a3b8a9d384ff4fcf558f516e44c84089d3"
+   }
+  },
+  "sdq": {
+   "name": "Santo Domingo",
+   "database": "ee_sdq_a",
+   "srid": 32619,
+   "rows": {
+    "guhvi_lst": 79,
+    "guhvi_lsa": 115,
+    "guhvi_ndvi": 119,
+    "guhvi_ndbi": 119,
+    "guhvi_lcz": 118,
+    "guhvi_popd": 119,
+    "guhvi_popv": 113,
+    "guhvi_cdr": 113,
+    "guhvi_shdi": 112,
+    "guhvi_imr": 112,
+    "guhvi_hei": 79,
+    "guhvi_hsi": 119,
+    "guhvi_aci": 119,
+    "guhvi_guhvi": 119,
+    "large_public_urban_green_space": 35,
+    "parks_at_least_1_ha": 48
+   },
+   "hot_season": [
+    "2025-03-01",
+    "2025-07-01"
+   ],
+   "files": {
+    "sdq_R-A.gpkg": "2e0fb36b91ee53277726c9e1e9e9b5e6fd4c5dd08cb45a771fe59c3769310d14",
+    "sdq_R-A_lpugs_ndvi50.tif": "06f76da4da4410bc6f6d768078dbde6d83446c5020a9a62ef1761f088bf613c2",
+    "sdq_inputs.gpkg": "1f128570f71b282faceb83260b824019a1568d680db42b452afea7460670a697"
+   }
+  },
+  "cph": {
+   "name": "Copenhagen",
+   "database": "ee_cph_a",
+   "srid": 32633,
+   "rows": {
+    "guhvi_lst": 138,
+    "guhvi_lsa": 138,
+    "guhvi_ndvi": 138,
+    "guhvi_ndbi": 138,
+    "guhvi_lcz": 125,
+    "guhvi_popd": 136,
+    "guhvi_popv": 125,
+    "guhvi_cdr": 125,
+    "guhvi_shdi": 122,
+    "guhvi_imr": 122,
+    "guhvi_hei": 138,
+    "guhvi_hsi": 138,
+    "guhvi_aci": 138,
+    "guhvi_guhvi": 138,
+    "large_public_urban_green_space": 122,
+    "parks_at_least_1_ha": 187
+   },
+   "hot_season": [
+    "2025-05-01",
+    "2025-09-01"
+   ],
+   "files": {
+    "cph_R-A.gpkg": "0487e17d3a36e88b7b3beb07cbc1176a144ca18cd416ea5425547f5a93141177",
+    "cph_R-A_lpugs_ndvi50.tif": "7403f42cf3ff102b5d135a285235d744f47da9757e6e699c4c5adb847b1eafb3",
+    "cph_inputs.gpkg": "18f28e63380e6e6717685cc4b9dbfd49603ce3b6d0c7f3f61a3db17a22799e54"
+   }
+  },
+  "jib": {
+   "name": "Djibouti",
+   "database": "ee_jib_a",
+   "srid": 32638,
+   "rows": {
+    "guhvi_lst": 250,
+    "guhvi_lsa": 250,
+    "guhvi_ndvi": 250,
+    "guhvi_ndbi": 250,
+    "guhvi_lcz": 226,
+    "guhvi_popd": 236,
+    "guhvi_popv": 128,
+    "guhvi_cdr": 128,
+    "guhvi_shdi": 124,
+    "guhvi_imr": 124,
+    "guhvi_hei": 250,
+    "guhvi_hsi": 250,
+    "guhvi_aci": 250,
+    "guhvi_guhvi": 250,
+    "large_public_urban_green_space": 3,
+    "parks_at_least_1_ha": 7
+   },
+   "hot_season": [
+    "2025-06-01",
+    "2025-10-01"
+   ],
+   "files": {
+    "jib_R-A.gpkg": "e3f29d62255d87a9772ce63267d75d982ef5c16170ca41d85a537b514b9d5c42",
+    "jib_R-A_lpugs_ndvi50.tif": "f62d4bddbc3de2f1023132ad71c9cf7468c6cf19326b038ec154118cbcebdbd1",
+    "jib_inputs.gpkg": "d16facafa48ea4d1e105b357c6ecb2e7fe8d69b1c82d2dc0a822bad5e3df40e7"
+   }
+  }
+ }
+}

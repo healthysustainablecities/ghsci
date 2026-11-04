@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -72,6 +73,31 @@ class Grid:
         }
 
 
+def read_with_retry[T](
+    href: str, read: Callable[[Any], T], *, timeout_s: int = 120
+) -> T:
+    """``read(src)`` on the open file ``href``, the whole read retried."""
+
+    def attempt(cache: bool) -> T:
+        env = gdal_env(timeout_s)
+        if not cache:
+            # after a failure, bypass GDAL's block cache for this file: a truncated
+            # block would otherwise be served again
+            env |= {
+                "CPL_VSIL_CURL_NON_CACHED": f"/vsicurl/{href}",
+                "VSI_CACHE": "FALSE",
+            }
+        with rasterio.Env(**env), rasterio.open(href) as src:
+            return read(src)
+
+    attempts = iter(range(READ_RETRY.max_attempts))
+    return retry_transient(
+        lambda: attempt(next(attempts) == 0),
+        policy=READ_RETRY,
+        retry_on=rasterio.errors.RasterioIOError,
+    )
+
+
 def read_onto(
     href: str,
     grid: Grid,
@@ -82,32 +108,15 @@ def read_onto(
     """Band 1 of ``href`` warped onto ``grid`` (pixels outside the file read as the
     file's nodata, or 0)."""
 
-    def read(cache: bool) -> npt.NDArray[Any]:
-        env = gdal_env(timeout_s)
-        if not cache:
-            # after a failure, bypass GDAL's block cache for this file: a truncated
-            # block would otherwise be served again
-            env |= {
-                "CPL_VSIL_CURL_NON_CACHED": f"/vsicurl/{href}",
-                "VSI_CACHE": "FALSE",
-            }
-        with (
-            rasterio.Env(**env),
-            rasterio.open(href) as src,
-            WarpedVRT(
-                src,
-                crs=grid.crs,
-                transform=grid.transform,
-                width=grid.width,
-                height=grid.height,
-                resampling=resampling,
-            ) as vrt,
-        ):
+    def warped(src: Any) -> npt.NDArray[Any]:
+        with WarpedVRT(
+            src,
+            crs=grid.crs,
+            transform=grid.transform,
+            width=grid.width,
+            height=grid.height,
+            resampling=resampling,
+        ) as vrt:
             return np.asarray(vrt.read(1))
 
-    attempts = iter(range(READ_RETRY.max_attempts))
-    return retry_transient(
-        lambda: read(next(attempts) == 0),
-        policy=READ_RETRY,
-        retry_on=rasterio.errors.RasterioIOError,
-    )
+    return read_with_retry(href, warped, timeout_s=timeout_s)

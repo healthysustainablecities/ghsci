@@ -2225,9 +2225,9 @@ composite.
 - legacy reads the region only, not the buffer, so parks at the edge are never seen;
 - legacy averages pixel centres on a 50 m download grid; coverage weights at 10 m use every pixel.
 
-**The alternative.** Reproduce legacy's mask, extent and 50 m grid exactly. That is the `legacy_ee` profile, planned as
-an opt-in setting (ADR 0019), for anyone who needs legacy's own figures. A median or a growing-season composite is also
-defensible; the published method is the annual mean.
+**The alternative.** Reproduce legacy's mask, extent and 50 m grid exactly. That is the `legacy_ee` profile, an opt-in
+setting (below), for anyone who needs legacy's own figures. A median or a growing-season composite is also defensible;
+the published method is the annual mean.
 
 **Evidence.** Las Palmas 2025 and six more cities (parity study, 2026-10-17 to 2026-11-02):
 - with no cloud mask, as legacy runs in 2022-2024, Las Palmas's green share falls from 19.8 % to 4.6 % and its LPUGS
@@ -2240,6 +2240,29 @@ defensible; the published method is the annual mean.
 
 **What would change our mind.** A published validation showing that another composite (median, growing season) or
 another mask (s2cloudless, Cloud Score+) classifies public green space better against ground truth.
+
+## Green space can reproduce legacy's Earth Engine figures exactly, defects included
+
+**What we do.** `green_space.method` is `reviewed` by default. `legacy_ee` builds legacy's own 50 m raster without Earth
+Engine (`ghsci.imagery.legacy_ee`, `docs/architecture/specs/loaders/greenness.md`): legacy's `QA60` mask rebuilt from
+`MSK_CLASSI` in the public Sentinel-2 bucket, and not applied from 2022-01-25 to 2024-02-27, where `QA60` is empty; the
+40 m pyramid level sampled at 50 m in the project's metric CRS; reflectance clamped at 0; the unbuffered region; the
+unweighted mean of the pixels whose centre is inside each open space.
+
+**Why.** It is the only way to continue a legacy series or to compare with its published figures, and an Earth Engine
+path was rejected (ADR 0019). It is opt-in because it copies the defects listed in the entry above.
+
+**The alternative.** Port only the reviewed method. Then ghsci could never give legacy's figures.
+
+**Evidence.** The parity study (2026-10-17 to 2026-11-02) ran legacy's module verbatim on Earth Engine in seven cities
+from 41° S to 59° N, and this composite gave the same LPUGS sets and access in all seven, with the green share within
+0.04 percentage points. `tests/fixtures/legacy_ee` keeps those runs: `tests/unit/test_legacy_ee_fixtures.py` holds the
+grid, the extent, each park's mean and the green share to them, and `tests/integration/test_green_space_replica_live.py`
+rebuilds Olomouc and Djibouti from the scenes.
+
+**What would change our mind.** Earth Engine changing `QA60` or its pyramids for past scenes, which would move legacy's
+own results; the fixtures would then be re-run. For years before 2022 the replica writes nothing: their `QA60` came from
+GML masks, which it does not read. A legacy series that needs those years would need them ported.
 
 ## Large public green space is a public open space of at least 1 ha whose annual mean NDVI is green
 

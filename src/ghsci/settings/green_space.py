@@ -7,6 +7,8 @@ resolver wires the region refs and the imagery year into ``GreennessLoader``.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 _CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
@@ -20,6 +22,16 @@ class GreenSpaceConfig(BaseModel):
     # The annual NDVI of every open space, grid cell and the region, from Sentinel-2.
     enabled: bool = Field(default=False, title="Measure green space")
     """Downloads a year of Sentinel-2 satellite images, so a run takes longer."""
+
+    # ``legacy_ee`` is the exact replica of legacy's Earth Engine raster (ADR 0019).
+    method: Literal["reviewed", "legacy_ee"] = Field(
+        default="reviewed",
+        title="Method",
+        json_schema_extra={
+            "x-ui": {"advanced": True, "enumNames": ["Reviewed", "Legacy replica"]}
+        },
+    )
+    """Legacy replica repeats GHSCI's Earth Engine figures, known defects included."""
 
     year: int | None = Field(
         default=None,

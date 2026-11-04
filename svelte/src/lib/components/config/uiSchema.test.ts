@@ -17,7 +17,8 @@ describe('buildSectionUiSchema', () => {
 				properties: {
 					threshold: { $ref: '#/$defs/Threshold' },
 					origin_pop_threshold: { anyOf: [{ $ref: '#/$defs/Threshold' }, { type: 'null' }] },
-					name: { type: 'string' }
+					name: { type: 'string' },
+					method: { enum: ['a', 'b'], 'x-ui': { advanced: true, enumNames: ['First', 'Second'] } }
 				}
 			},
 			Threshold: { type: 'object' },
@@ -39,6 +40,14 @@ describe('buildSectionUiSchema', () => {
 		const ui = buildSectionUiSchema(full, 'open_space') as Ui;
 		expect(ui.threshold?.['ui:components']?.objectField).toBeTruthy();
 		expect(ui.origin_pop_threshold?.['ui:components']?.objectField).toBeTruthy();
+	});
+
+	it("names a field's options from its x-ui.enumNames", () => {
+		const ui = buildSectionUiSchema(full, 'open_space') as Record<string, unknown>;
+		expect(ui.method).toEqual({
+			'ui:components': { stringField: 'enumField' },
+			'ui:options': { enumNames: ['First', 'Second'] }
+		});
 	});
 
 	it('leaves plain fields untouched and unknown sections empty', () => {
