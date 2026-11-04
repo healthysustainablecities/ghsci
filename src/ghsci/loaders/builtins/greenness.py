@@ -17,6 +17,10 @@ so most reads are plain windows, and it is cached by its inputs: the grid, the
 recipe and the exact list of scene ids. A new or reprocessed scene therefore
 builds a new composite, and the run records which scenes it used.
 
+The scene list is also the loader's source (``resolve_source_with_context``), asked
+of the STAC API on every apply and in the reuse key. So an identical re-apply writes
+nothing and reads no pixel, and a new scene still re-derives.
+
 Observations (coverage-weighted means over valid pixels, exactextract):
 
 - ``open_space``: ``ndvi_mean``; ``ndvi_valid_share`` (the share of the space
@@ -36,17 +40,24 @@ from __future__ import annotations
 
 import collections
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci._hashing import canonical_digest
+from ghsci._hashing import canonical_digest, tagged_digest
+from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
-from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
+from ghsci.loaders.types import (
+    CuratedWriteBatch,
+    ExpectationSet,
+    LoaderContext,
+    ResolvedSource,
+)
 from ghsci.storage.interfaces.observation import ObservationWrite
 
 _LOG = logging.getLogger(__name__)
@@ -74,6 +85,10 @@ class GreennessLoaderParams(BaseModel):
     acquisition_region_record_ref: str = "project_region"
     """The region the composite covers (the buffered one when a buffer is set)."""
 
+    acquisition_bounds: tuple[float, float, float, float] | None = None
+    """Injected by ``resolve_runtime_params``: that region's bounds (EPSG:4326), which
+    the scene search needs before the reuse key, and which no setting knows."""
+
     stac_url: str = "https://earth-search.aws.element84.com/v1"
     """STAC API serving the scenes."""
 
@@ -94,6 +109,29 @@ class GreennessLoaderParams(BaseModel):
 class GreennessExpectations(ExpectationSet):
     expected_min_observations: int = 0
     """``0``: a year with no clear scene writes none (see the module docstring)."""
+
+
+def _scene_source(p: GreennessLoaderParams, bbox: tuple[float, ...]) -> ResolvedSource:
+    """The year's scenes over ``bbox``: one search, read by the reuse key (their ids)
+    and by ``derive`` (the items)."""
+    from ghsci.imagery import sentinel2
+
+    items = sentinel2.search(
+        p.stac_url,
+        p.collection,
+        bbox,
+        f"{p.year}-01-01",
+        f"{p.year + 1}-01-01",
+        p.max_scene_cloud_pct,
+    )
+    return ResolvedSource(
+        source_key=f"{p.collection}/{p.year}",
+        provider="stac",
+        source_uri=p.stac_url,
+        identity_sha256=tagged_digest("stac_scenes", [str(i["id"]) for i in items]),
+        resolved_at=datetime.now(UTC),
+        metadata={"items": items},
+    )
 
 
 def _zonal_means(
@@ -131,6 +169,39 @@ class GreennessLoader:
     """Annual Sentinel-2 NDVI as observations on open spaces, grid cells and the
     region (see the module docstring)."""
 
+    @classmethod
+    def resolve_runtime_params(
+        cls,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        p = GreennessLoaderParams.model_validate(params)
+        acquisition = _upstreams.region_polygon(
+            upstreams["region"],
+            p.acquisition_region_record_ref,
+            loader_name="GreennessLoader",
+        )
+        return params | {"acquisition_bounds": acquisition.bounds}
+
+    @classmethod
+    def resolve_source_with_context(
+        cls,
+        params: dict[str, Any],
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+        source_update_mode: SourceUpdateMode,
+    ) -> ResolvedSource:
+        """The scene list, searched whatever ``source_update_mode`` says: reuse
+        skips ``derive``, so a list read only there could never move the key, and
+        a new scene would go unseen."""
+        p = GreennessLoaderParams.model_validate(params)
+        if p.acquisition_bounds is None:
+            raise ValueError("GreennessLoader: resolve_runtime_params must run first")
+        return _scene_source(p, p.acquisition_bounds)
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
@@ -154,14 +225,9 @@ class GreennessLoader:
             p.acquisition_region_record_ref,
             loader_name="GreennessLoader",
         )
-        items = sentinel2.search(
-            p.stac_url,
-            p.collection,
-            acquisition.bounds,
-            f"{p.year}-01-01",
-            f"{p.year + 1}-01-01",
-            p.max_scene_cloud_pct,
-        )
+        # The runner always supplies it; a direct caller resolves it here.
+        source = ctx.resolved_source or _scene_source(p, acquisition.bounds)
+        items: list[dict[str, Any]] = source.metadata["items"]
         details: dict[str, Any] = {
             "method": p.method,
             "stac_url": p.stac_url,
