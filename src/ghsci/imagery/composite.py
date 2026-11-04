@@ -13,13 +13,28 @@ probability, and thin cirrus (10). Legacy's QA60 mask is ``ghsci.imagery.legacy_
 
 from __future__ import annotations
 
-from typing import Any
+import concurrent.futures as cf
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
+import rasterio
+
+from ghsci._abort import raise_if_aborted
+
+if TYPE_CHECKING:
+    from ghsci.imagery.read import Grid
 
 #: SCL classes that are not a clear observation of the ground.
 SCL_EXCLUDED: frozenset[int] = frozenset({0, 1, 3, 8, 9, 10})
+
+#: Scenes read at once. Each holds its bands of the grid in memory.
+_READ_THREADS = 6
+
+#: One scene as a composite takes it: per layer, the values and which are usable.
+Layers = Sequence[tuple[npt.NDArray[np.floating], npt.NDArray[np.bool_]]]
 
 
 def reflectance(
@@ -81,3 +96,39 @@ class MeanComposite:
         with np.errstate(invalid="ignore", divide="ignore"):
             m = self._sum / self._count
         return np.where(self._count > 0, m, np.nan).astype(np.float32)
+
+
+def build_composite(
+    items: list[dict[str, Any]],
+    grid: Grid,
+    scene: Callable[[dict[str, Any]], Layers | None],
+    out: Path,
+    *,
+    layers: int = 1,
+    extent: npt.NDArray[np.bool_] | None = None,
+) -> int:
+    """The mean of each of ``scene``'s layers over ``items``, within ``extent`` when
+    given, as a GeoTIFF at ``out``: a band per layer, then each layer's observation
+    count. Returns how many scenes added a usable pixel."""
+
+    def checked(item: dict[str, Any]) -> Layers | None:
+        raise_if_aborted()
+        return scene(item)
+
+    composites = [MeanComposite(grid.shape) for _ in range(layers)]
+    # ponytail: whole-grid reads, ~24 B/px per scene in flight (about 0.7 GB per thread
+    # at 3,000 km²); read block-wise if metropolitan regions outgrow the worker.
+    with cf.ThreadPoolExecutor(_READ_THREADS) as pool:
+        # map keeps the scenes' order, so the float sums are the same every run
+        for result in pool.map(checked, items):
+            if result is not None:
+                for composite, (values, usable) in zip(composites, result, strict=True):
+                    composite.add(values, usable)
+    means = [composite.mean() for composite in composites]
+    counts = [composite.count.astype(np.float32) for composite in composites]
+    if extent is not None:
+        means = [np.where(extent, mean, np.nan) for mean in means]
+        counts = [np.where(extent, count, 0) for count in counts]
+    with rasterio.open(out, "w", **grid.profile(2 * layers, "float32", np.nan)) as dst:
+        dst.write(np.stack(means + counts))
+    return max(composite.scenes_used for composite in composites)

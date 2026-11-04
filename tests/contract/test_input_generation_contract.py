@@ -14,7 +14,7 @@ from ghsci.storage.duckdb.input_generation import (
     feature_term,
     read_generation,
 )
-from ghsci.storage.ids import ConfigSnapshotId, RunId
+from ghsci.storage.ids import ConfigSnapshotId, DataSourceId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -313,6 +313,99 @@ def test_retiring_what_depends_on_a_retired_feature_moves_its_generation(
         assert (ops.read(obs_term), ops.read(rel_term)) == settled
 
 
+@pytest.mark.contract
+def test_retiring_a_key_moves_its_generations_and_keeps_its_history(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    """A key whose loader left the plan goes from every feature type it sits on,
+    with no row deleted, and the generations of what went move: a reuse key that
+    read those rows sees them gone. Nothing else moves, and a second pass finds
+    nothing to do."""
+    from ghsci.storage.input_generation import observation_term
+
+    with open_backend(backend_kind, tmp_path) as backend:
+        pb = open_project(backend).backend
+        grid, point, _, source, run = _seed(pb)
+        ops = _GenerationOps(pb, backend_kind)
+
+        def on(feature: Any, attribute_key: str) -> ObservationWrite:
+            return ObservationWrite(
+                feature_id=feature.id,
+                source_id=source.id,
+                ingestion_run_id=run.id,
+                attribute_key=attribute_key,
+                value_type="numeric",
+                value_numeric=1.0,
+                quality_flag="ok",
+                valid_from=_NOW,
+            )
+
+        pb.observation.bulk_upsert_current_observations(
+            [on(grid, "a"), on(point, "a"), on(point, "b")]
+        )
+        retired = [
+            observation_term("grid_cell", "a"),
+            observation_term("sample_point", "a"),
+        ]
+        kept = observation_term("sample_point", "b")
+        before = [ops.read(term) for term in retired], ops.read(kept)
+
+        assert pb.observation.retire_current_observations_of_key("a") == 2
+
+        probe = pb.observation.exists_current_observation
+        assert not probe(attribute_key="a", feature_type_slug="grid_cell")
+        assert not probe(attribute_key="a", feature_type_slug="sample_point")
+        assert probe(attribute_key="b", feature_type_slug="sample_point")
+        assert ops.observation_rows("a") == (2, 0)
+        moved = [ops.read(term) for term in retired]
+        assert all(m != b for m, b in zip(moved, before[0], strict=True))
+        assert ops.read(kept) == before[1]
+
+        # Nothing left of the key: nothing retires, nothing moves.
+        assert pb.observation.retire_current_observations_of_key("a") == 0
+        assert [ops.read(term) for term in retired] == moved
+
+
+@pytest.mark.contract
+def test_current_observation_scopes_of_a_source(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    """One ``(feature type, attribute key)`` per scope a source's current
+    observations sit in, however many rows it holds: a retired key is gone, and
+    another source holds none of them."""
+    with open_backend(backend_kind, tmp_path) as backend:
+        pb = open_project(backend).backend
+        grid, point, _, source, run = _seed(pb)
+
+        def on(feature: Any, attribute_key: str) -> ObservationWrite:
+            return ObservationWrite(
+                feature_id=feature.id,
+                source_id=source.id,
+                ingestion_run_id=run.id,
+                attribute_key=attribute_key,
+                value_type="numeric",
+                value_numeric=1.0,
+                quality_flag="ok",
+                valid_from=_NOW,
+            )
+
+        scopes = pb.observation.list_current_observation_scopes
+        assert scopes(source_id=source.id) == set()
+
+        pb.observation.bulk_upsert_current_observations(
+            [on(grid, "a"), on(point, "a"), on(point, "b")]
+        )
+        assert scopes(source_id=source.id) == {
+            ("grid_cell", "a"),
+            ("sample_point", "a"),
+            ("sample_point", "b"),
+        }
+        assert scopes(source_id=DataSourceId(uuid4())) == set()
+
+        pb.observation.retire_current_observations_of_key("b")
+        assert ("sample_point", "b") not in scopes(source_id=source.id)
+
+
 class _GenerationOps:
     """The raw plumbing these two tests need, per engine: read/bump a
     generation term, and run engine-dialect SQL. The invariants under test are
@@ -342,6 +435,23 @@ class _GenerationOps:
 
         with self._pb._connections.connection() as conn:
             pg_bump(conn, self._pb.project_id, terms)
+
+    def observation_rows(self, attribute_key: str) -> tuple[int, int]:
+        """How many rows of the key exist, and how many of them are current."""
+        if self._kind == "duckdb":
+            row = self._pb.indicator_result._con.execute(
+                "SELECT count(*), count(*) FILTER (is_current) "
+                "FROM curated.observation WHERE attribute_key = ?",
+                [attribute_key],
+            ).fetchone()
+        else:
+            with self._pb._connections.connection() as conn:
+                row = conn.execute(
+                    "SELECT count(*), count(*) FILTER (WHERE is_current) "
+                    "FROM observation WHERE project_id = %s AND attribute_key = %s",
+                    (self._pb.project_id, attribute_key),
+                ).fetchone()
+        return int(row[0]), int(row[1])
 
     def delete_generation_row(self, domain: str, scope_key: str) -> None:
         if self._kind == "duckdb":

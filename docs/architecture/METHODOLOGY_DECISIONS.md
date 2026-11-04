@@ -2291,3 +2291,41 @@ figure exactly in seven cities (the parity study, 2026-11-02). `tests/unit/test_
 **What would change our mind.** Evidence that a different area or NDVI rule (the WHO 0.5 ha within 300 m, a
 growing-season composite) reads green-space access better for health outcomes; it would be another destination row,
 not a change to this one.
+
+## The heat season is the climate's hottest four months, and the heat inputs fix legacy's defects
+
+**What we do.** With `urban_heat.enabled` (off by default, so no imagery is fetched), `UrbanHeatLoader` writes the
+satellite and population inputs of the heat vulnerability index onto the project's grid cells (ADR 0019,
+`docs/architecture/specs/loaders/urban_heat.md`):
+- the hot season is the four consecutive months with the highest CHELSA V2.1 1981-2010 maximum air temperature over the
+  region, on the last such season that has ended, or four months the project fixes;
+- land surface temperature and albedo come from every Tier 1 Landsat 8 and 9 scene of the season, on pixels clear of
+  cloud, cirrus, shadow, water and saturation; albedo is computed from surface reflectance with Liang's published
+  constant, −0.0018;
+- NDVI and NDBI come from every Sentinel-2 L2A scene of the season, masked by scene classification, water included;
+- population density is the project's own population grid;
+- every layer is averaged over 1 km squares in the project's metric CRS, and a grid cell takes the coverage-weighted
+  mean of the squares it touches.
+
+**Why.** It is legacy's method (branch `earth-engine` @ `9bdbad12`) with these defects fixed:
+- legacy finds the season from clear-sky MODIS surface temperature, which peaks with sun and dryness rather than with
+  the air people breathe, and MODIS ends in late 2026 or early 2027;
+- legacy applies the season to the target year even when it has not ended;
+- legacy uses Landsat 8 only;
+- legacy computes albedo from top-of-atmosphere reflectance, with a constant ten times too large and a mask that misses
+  cloud shadow and cirrus;
+- legacy lets water pixels into NDVI and albedo, where they then score as maximally sensitive;
+- legacy reads a fixed 1 km GHS-POP asset whatever the project's population source and year.
+
+**The alternative.** Legacy's MODIS rule. It is the published definition, and it arrives as a setting with the `legacy_ee`
+profile, but it measures surface rather than air temperature, and it cannot run once MODIS ends. Fixed months stay a
+setting.
+
+**Evidence.** In Las Palmas (parity study, E5, E6) legacy's rule gives May to August and air temperature gives July to
+October, in CHELSA and in ERA5 2020-2024, so the gap comes from surface against air temperature and not from the choice
+of statistic. Landsat 8 and 9 together raise the clear observations per pixel from 6 to 9.
+`tests/unit/test_urban_heat_loader.py` and `tests/unit/test_imagery_heat_inputs.py` pin each rule, and
+`tests/integration/test_urban_heat_live.py` runs the real sources on Las Palmas.
+
+**What would change our mind.** Evidence that the surface-temperature season predicts heat health outcomes better than
+the air-temperature one.
