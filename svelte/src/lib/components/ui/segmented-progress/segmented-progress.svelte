@@ -1,18 +1,16 @@
 <script lang="ts" module>
 	export type ProgressSegment = {
-		/** Relative width. */
-		weight: number;
 		/** 0–1. */
 		fill: number;
 		tone?: 'busy' | 'ok' | 'attention' | 'muted' | 'destructive';
-		/** `live` sweeps a sheen over the fill, `parked` moves stripes on it, and
-		 *  `sweep` replaces the fill with the indeterminate chip. */
-		motion?: 'live' | 'parked' | 'sweep';
+		/** `live` sweeps a sheen over the fill; `sweep` replaces the fill with the
+		 *  indeterminate chip. */
+		motion?: 'live' | 'sweep';
 	};
 </script>
 
 <script lang="ts">
-	// One progress bar made of weighted segments: ONE `progressbar` for one fact
+	// One progress bar made of equal segments: ONE `progressbar` for one fact
 	// (three Progress components would announce three). The segments are drawing
 	// only; `value` and `valueText` are what assistive technology reads.
 	import { Progress as ProgressPrimitive } from 'bits-ui';
@@ -52,10 +50,7 @@
 >
 	{#each segments as segment, index (index)}
 		{@const tone = TONE[segment.tone ?? 'busy']}
-		<div
-			class="bg-foreground/10 relative h-1.5 min-w-0 basis-0 overflow-hidden rounded-full"
-			style:flex-grow={segment.weight}
-		>
+		<div class="bg-foreground/10 relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full">
 			{#if segment.motion === 'sweep'}
 				<div
 					class={cn('animate-progress-indeterminate absolute inset-y-0 w-2/5 rounded-full', tone)}
@@ -65,8 +60,7 @@
 					class={cn(
 						'h-full rounded-full transition-[width] duration-300',
 						tone,
-						segment.motion === 'live' && 'animate-progress-sheen',
-						segment.motion === 'parked' && 'animate-progress-stripes'
+						segment.motion === 'live' && 'animate-progress-sheen'
 					)}
 					style:width="{Math.min(Math.max(segment.fill, 0), 1) * 100}%"
 				></div>

@@ -52,13 +52,13 @@
 	// One bar in every state, the same two rows at the same height: what is going
 	// on, then one equal cell per phase. Starting, running and finishing a run
 	// change words, colours and fills, never the layout, so the map below never
-	// moves. While a run goes its figures come from the time model
-	// (lib/workflow/progress.ts), read against the shared clock.
+	// moves. While a run goes its figures are its step counts
+	// (lib/workflow/progress.ts); the shared clock ticks only its elapsed time.
 	const view = $derived.by(() => {
 		if (!active) return null;
 		const now = clock.now;
 		return runView(
-			runProgress(phases, now),
+			runProgress(phases),
 			phases.map((phase) => ({
 				key: phase.key,
 				startedAt: phase.startedAt,

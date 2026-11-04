@@ -1,25 +1,24 @@
-// One run-wide progress figure, weighted by time.
+// One run-wide progress figure, counted in steps.
 //
-// The phases count different things — source steps, indicators, one report —
-// so a tally of tasks says 44 % while a single step runs for four minutes, 100 %
-// while tiles still bake, and 0 % for the whole report. Time is the unit they
-// share: each phase weighs what it takes for this project (`expected_seconds`,
-// the median of its last three runs), and fills by its own elapsed time against
-// that.
+// The bar names steps ("5 of 11 done"), so it measures steps: a phase fills by
+// the share of its steps finished, and the run is the average of its phases,
+// the equal cells the bar draws. The fill, the percent and the count are one
+// number, on a first run too. An estimate from earlier runs cannot be that: a
+// cached run of a phase takes a hundredth of a cold one, and a percent paced by
+// it strayed 50 points from the steps. A long step holds the fill still; its
+// name and the clock say the run is going.
 //
-// Pure: the reading clock is a parameter, so the tests replay a real run.
+// Pure: everything it needs is on the phases.
 import type { WorkflowPhase } from '#lib/api/workflow.js';
 
 /** What the model reads from a phase. The API summary and the analysis view
  *  both carry it. */
-export type TimedPhase = {
+export type CountedPhase = {
 	key: string;
 	status: string;
 	startedAt?: string | null;
-	completedAt?: string | null;
-	/** How long the phase takes here (median of its last three runs); null when
-	 *  it never ran here. */
-	expectedSeconds?: number | null;
+	tasksTotal?: number;
+	tasksSucceeded?: number;
 	/** False for a phase shown from an earlier run, or a placeholder: not work
 	 *  this run does. Absent counts as in the run. */
 	inRun?: boolean;
@@ -29,70 +28,46 @@ export type SegmentState = 'done' | 'running' | 'queued' | 'stopped';
 
 export type RunSegment = {
 	key: string;
-	/** Its share of the run's figures: the phase's expected seconds, or 1 when
-	 *  unknown. Not a width: the bar draws every phase the same width. */
-	weight: number;
 	/** 0–1. Never 1 before the phase has really ended. */
 	fill: number;
 	state: SegmentState;
-	/** Running past its estimate: held short of full until it ends. */
-	parked: boolean;
 };
 
 export type RunProgress = {
 	segments: RunSegment[];
-	/** 0–1 of the whole run, or null without an estimate (a first run). */
+	/** 0–1 of the whole run, or null while it has no phases to count. */
 	fraction: number | null;
 };
 
-/** A running phase never fills past this before it ends. */
-export const PARK = 0.95;
+/** Every step finished, results still publishing (up to minutes of tiles): the
+ *  most a phase, or the run, reads before it has really ended. */
+export const HOLD = 0.99;
 
 const DONE = new Set(['succeeded', 'skipped']);
 const EXECUTING = new Set(['running', 'cancelling']);
 const STOPPED = new Set(['failed', 'cancelled', 'unavailable']);
 
-export function fromSummary(phase: WorkflowPhase): TimedPhase {
+export function fromSummary(phase: WorkflowPhase): CountedPhase {
 	return {
 		key: phase.phase_key,
 		status: phase.status,
 		startedAt: phase.started_at,
-		completedAt: phase.completed_at,
-		expectedSeconds: phase.expected_seconds,
+		tasksTotal: phase.tasks_total,
+		tasksSucceeded: phase.tasks_succeeded,
 		inRun: phase.in_run
 	};
 }
 
-export function runProgress(phases: readonly TimedPhase[], now: number): RunProgress {
+export function runProgress(phases: readonly CountedPhase[]): RunProgress {
 	const own = phases.filter((phase) => phase.inRun !== false);
-	// One phase without history leaves the weights a guess, and a guessed
-	// fraction is worse than none: the bar sweeps and shows the step tally.
-	const estimated = own.length > 0 && own.every((phase) => (phase.expectedSeconds ?? 0) > 0);
-	let filled = 0;
-	let total = 0;
 	const segments = own.map((phase): RunSegment => {
-		const weight = estimated ? (phase.expectedSeconds as number) : 1;
-		const started = phase.startedAt ? Date.parse(phase.startedAt) : NaN;
-		const ended = phase.completedAt ? Date.parse(phase.completedAt) : now;
-		const elapsed = Number.isNaN(started) ? 0 : Math.max(0, (ended - started) / 1000);
-		const share = estimated ? Math.min(elapsed / weight, PARK) : 0;
-		let state: SegmentState;
-		let fill = 0;
-		if (DONE.has(phase.status)) {
-			state = 'done';
-			fill = 1;
-		} else if (STOPPED.has(phase.status)) {
-			state = 'stopped';
-			fill = share;
-		} else if (EXECUTING.has(phase.status) || !Number.isNaN(started)) {
-			state = 'running';
-			fill = share;
-		} else {
-			state = 'queued';
-		}
-		filled += fill * weight;
-		total += weight;
-		return { key: phase.key, weight, fill, state, parked: state === 'running' && share >= PARK };
+		const { key, status, tasksTotal, tasksSucceeded = 0 } = phase;
+		const fill = tasksTotal ? Math.min(tasksSucceeded / tasksTotal, HOLD) : 0;
+		if (DONE.has(status)) return { key, fill: 1, state: 'done' };
+		if (STOPPED.has(status)) return { key, fill, state: 'stopped' };
+		return { key, fill, state: EXECUTING.has(status) || phase.startedAt ? 'running' : 'queued' };
 	});
-	return { segments, fraction: estimated && total > 0 ? filled / total : null };
+	if (segments.length === 0) return { segments, fraction: null };
+	const mean = segments.reduce((sum, segment) => sum + segment.fill, 0) / segments.length;
+	return { segments, fraction: mean < 1 ? Math.min(mean, HOLD) : 1 };
 }

@@ -128,7 +128,6 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 		error: phase.error,
 		startedAt: phase.started_at,
 		completedAt: phase.completed_at,
-		expectedSeconds: phase.expected_seconds,
 		inRun: phase.in_run,
 		tasks: taskViews(detailTasks.get(phase.phase_key) ?? [], input.indicatorCatalog, input.topics)
 	}));

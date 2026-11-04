@@ -24,7 +24,7 @@ import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 
-// London, 9 min 41 s into its run, the previous run's phase times as the estimate.
+// London, 9 min 41 s into its run.
 const NOW = Date.parse('2026-10-16T22:15:31Z');
 const at = (seconds: number) => new Date(NOW + seconds * 1000).toISOString();
 function phase(
@@ -32,20 +32,20 @@ function phase(
 	status: string,
 	start: number | null,
 	end: number | null,
-	expected: number
+	done = 0,
+	total = 0
 ) {
 	return {
 		id: key,
 		phase_key: key,
 		position: 0,
 		status,
-		tasks_total: 0,
-		tasks_succeeded: 0,
+		tasks_total: total,
+		tasks_succeeded: done,
 		warning_count: 0,
 		error: null,
 		started_at: start === null ? null : at(start),
 		completed_at: end === null ? null : at(end),
-		expected_seconds: expected,
 		in_run: true,
 		freshness: 'stale',
 		tasks: []
@@ -62,14 +62,14 @@ function run(status: string, phases: ReturnType<typeof phase>[]): WorkflowState 
 	} as WorkflowState;
 }
 const RUNNING = run('running', [
-	phase('data_preparation', 'succeeded', -580, -137, 420),
-	phase('indicator_computation', 'running', -134, null, 400),
-	phase('report_generation', 'blocked', null, null, 370)
+	phase('data_preparation', 'succeeded', -580, -137, 11, 11),
+	phase('indicator_computation', 'running', -134, null, 29, 58),
+	phase('report_generation', 'blocked', null, null, 0, 1)
 ]);
 const DONE = run('succeeded', [
-	phase('data_preparation', 'succeeded', -580, -137, 420),
-	phase('indicator_computation', 'succeeded', -134, 250, 400),
-	phase('report_generation', 'succeeded', 251, 640, 370)
+	phase('data_preparation', 'succeeded', -580, -137, 11, 11),
+	phase('indicator_computation', 'succeeded', -134, 250, 58, 58),
+	phase('report_generation', 'succeeded', 251, 640, 1, 1)
 ]);
 
 let hidden = false;
@@ -97,7 +97,7 @@ afterEach(() => vi.useRealTimers());
 test('a run in flight puts its share in the tab title and draws it in the tab icon', async () => {
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
-	await expect.poll(() => document.title).toBe('(47%) Settings — GHSCI');
+	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
 	expect(icon()).toMatch(/^data:image\/svg\+xml,/);
 
 	// Cancelled: someone's choice, nothing to tell. The tab returns to itself.
@@ -110,7 +110,7 @@ test('a run in flight puts its share in the tab title and draws it in the tab ic
 test('a run that ends in a hidden tab keeps a tick in the title and says so on return', async () => {
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
-	await expect.poll(() => document.title).toBe('(47%) Settings — GHSCI');
+	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
 
 	hidden = true;
 	workflowActivity.state = DONE;
@@ -129,7 +129,7 @@ test('a run that ends in a hidden tab keeps a tick in the title and says so on r
 test('seen as it ends on a page that does not show the run, a toast says it', async () => {
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
-	await expect.poll(() => document.title).toBe('(47%) Settings — GHSCI');
+	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
 	workflowActivity.state = { ...DONE, status: 'failed' };
 	await expect.poll(() => toast.error.mock.calls.length).toBe(1);
 	expect(toast.error.mock.calls[0][0]).toBe('The analysis stopped.');
@@ -139,23 +139,20 @@ test('on the page that shows the run, its end is left to that page', async () =>
 	pageState.url.pathname = '/projects/p1/analysis';
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
-	await expect.poll(() => document.title).toBe('(47%) Settings — GHSCI');
+	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
 	workflowActivity.state = DONE;
 	await expect.poll(() => document.title).toBe('Settings — GHSCI');
 	expect(toast.success).not.toHaveBeenCalled();
 });
 
 test('the tab title keeps one prefix while it ticks, in any language', async () => {
-	// A first run has no estimate, so the title says the run is going in words;
+	// Before its phases are listed, the title says the run is going in words;
 	// Spanish puts a space inside the parentheses ("(En curso) ").
 	const locale = getLocale;
 	overwriteGetLocale(() => 'es');
 	try {
 		render(RunSignals);
-		workflowActivity.state = {
-			...RUNNING,
-			phases: (RUNNING.phases ?? []).map((phase) => ({ ...phase, expected_seconds: null }))
-		};
+		workflowActivity.state = { ...RUNNING, phases: [] };
 		await expect.poll(() => document.title).toBe('(En curso) Settings — GHSCI');
 		await new Promise((resolve) => setTimeout(resolve, 2500));
 		expect(document.title).toBe('(En curso) Settings — GHSCI');
