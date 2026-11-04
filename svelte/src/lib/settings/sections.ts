@@ -14,6 +14,7 @@ export const SECTION_LABEL = {
 	'open-space': m.settings_section_open_space,
 	'green-space': m.settings_section_green_space,
 	gtfs: m.settings_section_gtfs,
+	'custom-areas': m.settings_section_custom_areas,
 	indicators: m.settings_section_indicators,
 	report: m.settings_section_report,
 	config: m.settings_section_config,

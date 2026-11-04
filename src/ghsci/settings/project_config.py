@@ -3,9 +3,9 @@
 The user-facing typed model. M1's first slice covers identity, region,
 sources, and documentation — enough to round-trip a project, save
 intent, and create a snapshot. Indicator selection, report selection,
-scenarios, custom aggregations, custom destinations, and parameter
-overrides land in follow-up M1 PRs alongside the catalog API, scenario
-CRUD, and the indicator selection UI.
+scenarios, custom destinations, and parameter overrides land in follow-up
+M1 PRs alongside the catalog API, scenario CRUD, and the indicator selection
+UI.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from ghsci.settings.accessibility import (
     SamplePointsConfig,
 )
 from ghsci.settings.aggregation import AggregationConfig, LegacyGridAggregation
+from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.population import PopulationConfig
@@ -178,6 +179,15 @@ class ProjectConfig(BaseModel):
     green_space: GreenSpaceConfig = GreenSpaceConfig()
     """Green space from Sentinel-2 imagery (annual NDVI of open spaces, grid cells
     and the region). Off by default: no imagery is fetched unless enabled."""
+
+    custom_areas: CustomAreasConfig | None = Field(
+        default=None,
+        # Left out of every dump while unset, so the config hash of every project
+        # without a file stays byte-identical.
+        exclude_if=lambda value: value is None,
+    )
+    """The user's own polygons (school districts, suburbs), whose indicators are
+    computed per polygon. Unset: no such grain. See ``ghsci.settings.custom_areas``."""
 
     urban_heat: UrbanHeatConfig = UrbanHeatConfig()
     """Urban heat from Landsat and Sentinel-2 imagery (the inputs of the heat

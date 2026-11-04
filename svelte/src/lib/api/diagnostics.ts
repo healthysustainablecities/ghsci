@@ -115,6 +115,18 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 			return m.run_failure_edit_osm();
 		}
 	},
+	custom_areas_source_invalid: {
+		get title() {
+			return m.run_failure_custom_areas_title();
+		},
+		get message() {
+			return m.run_failure_custom_areas_message();
+		},
+		section: 'custom-areas',
+		get label() {
+			return m.run_failure_edit_custom_areas();
+		}
+	},
 	directed_network_profile: {
 		title: 'Indicators need a walking street network',
 		message:

@@ -8,10 +8,11 @@ The param-shaping half (``apply_resolution``) then consumes those ids without
 touching the backend, so resolution is a pure function and unit-testable.
 
 OSM is a mandatory source (``ProjectSources.osm`` is required), so the OSM
-feature types + sources are always provisioned; only the GTFS, greenness and
-urban heat sources are conditional (on ``sources.gtfs``, ``green_space.enabled``,
-``urban_heat.enabled``). Without GTFS or greenness, provisioning retires what an
-earlier run wrote for it, since no loader in the plan will.
+feature types + sources are always provisioned; only the GTFS, greenness,
+urban heat and custom-area sources are conditional (on ``sources.gtfs``,
+``green_space.enabled``, ``urban_heat.enabled``, ``custom_areas``). Without
+GTFS, greenness or custom areas, provisioning retires what an earlier run wrote
+for it, since no loader in the plan will.
 """
 
 from __future__ import annotations
@@ -253,6 +254,12 @@ def provision_apply(
         geometry_family="point",
     ).id
 
+    ft["custom_area"] = backend.feature_type.upsert_feature_type(
+        type_slug="custom_area",
+        name="Custom Area",
+        geometry_family="polygon",
+    ).id
+
     # Layer A walkability benchmark: the 25-city reference that
     # all_cities_walkability requires (and sp_walkability_index reads under
     # ``reference="benchmark"``).
@@ -341,6 +348,27 @@ def provision_apply(
 
         for attribute_key in OBSERVATION_KEYS:
             backend.observation.retire_current_observations_of_key(attribute_key)
+
+    # ---- The user's own polygons (only when configured; ADR 0020) --
+    if project_config.custom_areas is not None:
+        src["custom_areas"] = backend.source_catalog.register_or_get_source(
+            slot_name="custom_areas",
+            provider="derived",
+            storage_type="vector",
+            # no first-class enum entry, as for the other derived chain links
+            integration_role="custom",
+            loader="custom_areas",
+            upstream_version="v1",
+            preset_id=None,
+            citation=_derived_citation(
+                "Custom areas", "Supplied with the project configuration"
+            ),
+        ).id
+    else:
+        # No file left: the loader leaves the plan, so the areas of an earlier run
+        # would stay current and keep their indicators scheduled, as GTFS stops
+        # would below.
+        backend.feature.retire_current_features_of_type("custom_area")
 
     # ---- Urban heat imagery (only when enabled; ADR 0019) -------------
     if project_config.urban_heat.enabled:

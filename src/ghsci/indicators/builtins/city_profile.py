@@ -817,7 +817,7 @@ class Ratio(NamedTuple):
     slug: str
     name: str
     description: str
-    grain: Literal["grid_cell", "region"]
+    grain: Literal["grid_cell", "region", "custom_area"]
     unit: str
     numerator: tuple[str, str]
     """``(input alias, slug)``."""

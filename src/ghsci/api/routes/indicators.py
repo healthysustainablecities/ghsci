@@ -1,6 +1,7 @@
 """``GET /api/v1/projects/{project_id}/indicators`` — the catalog listing,
-``GET …/city-summary`` — the city's whole-city figures, and ``GET …/city-card``
-— the same figures as a shareable card.
+``GET …/city-summary`` — the city's whole-city figures, ``GET …/area-summary`` — the
+same for each custom area, and ``GET …/city-card`` — the city's figures as a
+shareable card.
 
 The catalog listing joins the unified indicator catalog with this project's
 computed status. Indicator computation itself is launched through the workflow
@@ -15,6 +16,7 @@ from uuid import UUID
 import shapely.geometry
 from fastapi import APIRouter, Query, Request, Response, status
 
+from ghsci.api.area_summary import AreaSummaryResponse, area_summary
 from ghsci.api.city_summary import CitySummaryResponse, city_figures
 from ghsci.api.dependencies import ProjectConfigRepoDep, get_control_plane, get_db_gate
 from ghsci.api.downloads import file_response
@@ -93,6 +95,35 @@ async def get_city_summary(
     return await get_db_gate(request).run(_build, label="indicators:city-summary")
 
 
+@router.get("/{project_id}/area-summary", status_code=status.HTTP_200_OK)
+async def get_area_summary(
+    project_id: UUID,
+    repo: ProjectConfigRepoDep,
+    request: Request,
+) -> AreaSummaryResponse:
+    """Every custom area with its published figures, as GeoJSON (see
+    ``ghsci.api.area_summary``). Empty for a project without areas.
+
+    - 404 ``not_found`` for an unknown project.
+    - 409 ``pipeline_running`` while a run holds the project DB.
+    """
+    ensure_project_readable(request, project_id)
+
+    def _build() -> AreaSummaryResponse:
+        backend = open_project_backend_or_404(request, project_id)
+        return area_summary(
+            _listing(request, repo, project_id, backend).items,
+            lambda rsid: backend.indicator_result.list_values_for_set(
+                IndicatorResultSetId(rsid)
+            ),
+            backend.feature.list_current_features_geojson(
+                feature_type_slug="custom_area"
+            ),
+        )
+
+    return await get_db_gate(request).run(_build, label="indicators:area-summary")
+
+
 @router.get(
     "/{project_id}/city-card",
     status_code=status.HTTP_200_OK,
@@ -165,12 +196,7 @@ def _city_summary(
     backend: ProjectBackend,
     scope: set[FeatureId] | None,
 ) -> CitySummaryResponse:
-    listing = build_indicator_list(
-        project_id=ProjectId(project_id),
-        repo=repo,
-        control_plane=get_control_plane(request),
-        project_backend_factory=lambda: backend,
-    )
+    listing = _listing(request, repo, project_id, backend)
     return city_figures(
         listing.items,
         lambda rsid: backend.indicator_result.list_values_for_set(
@@ -178,6 +204,20 @@ def _city_summary(
         ),
         scope,
         listing.methodology,
+    )
+
+
+def _listing(
+    request: Request,
+    repo: ProjectConfigRepository,
+    project_id: UUID,
+    backend: ProjectBackend,
+) -> IndicatorListResponse:
+    return build_indicator_list(
+        project_id=ProjectId(project_id),
+        repo=repo,
+        control_plane=get_control_plane(request),
+        project_backend_factory=lambda: backend,
     )
 
 

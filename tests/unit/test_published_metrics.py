@@ -134,7 +134,12 @@ def test_distance_producers_are_the_only_thing_dropped() -> None:
     reports one. If this list ever changes, the publication rule has started
     swallowing something users can see."""
     published = {m.key for m in published_metrics()}
-    dropped = sorted(f.key for f in metric_families() if f.key not in published)
+    dropped = sorted(
+        f.key
+        for f in metric_families()
+        # Outside the portal by design: an area's figures are read in its own panel.
+        if f.key not in published and f.grains[0].grain != "custom_area"
+    )
     assert dropped == [
         "sp_distance_convenience_m",
         "sp_distance_fresh_food_market_m",

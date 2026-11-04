@@ -1,0 +1,66 @@
+"""Tier 1 — what the custom-area grain declares (ADR 0020)."""
+
+from __future__ import annotations
+
+import pytest
+
+import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
+from ghsci.indicators import indicator_registry
+from ghsci.indicators.builtins._rollups import ROLLUPS
+from ghsci.indicators.builtins.custom_areas import AREA_TWINS, area_slug
+from ghsci.indicators.idl import IndicatorResultInput
+
+pytestmark = pytest.mark.decorator
+
+# Read at import: this tier's fixture empties the registry around every test.
+SPECS = {spec.slug: spec for spec in indicator_registry.all_specs()}
+AREA_SPECS = [spec for spec in SPECS.values() if spec.result_grain == "custom_area"]
+
+
+def test_the_grain_has_its_39_indicators_under_one_prefix() -> None:
+    assert len(AREA_SPECS) == 39
+    assert all(spec.slug.startswith("area_") for spec in AREA_SPECS)
+
+
+def test_every_weighted_region_rollup_has_a_twin_with_its_unit_and_topic() -> None:
+    weighted = [
+        rollup
+        for rollup in ROLLUPS
+        if rollup.to_grain == "region" and rollup.weighting == "population"
+    ]
+    assert len(weighted) == 18
+    for rollup in weighted:
+        twin = SPECS[area_slug(rollup.slug)]
+        assert twin.unit == rollup.unit
+        assert twin.category == rollup.category
+        assert twin.valid_min == rollup.valid_min
+        assert twin.valid_max == rollup.valid_max
+        assert twin.inputs["value"].dependency_indicator_slug == rollup.base_slug
+
+
+def test_twins_are_exactly_the_per_person_and_per_km2_figures() -> None:
+    """The figures a map may colour by: anything summed would paint polygon size."""
+    weighted = {
+        spec.slug for spec in AREA_SPECS if spec.aggregation_method == "weighted_mean"
+    }
+    assert set(AREA_TWINS) == weighted
+    assert len(AREA_TWINS) == 20
+    for region_slug in AREA_TWINS.values():
+        assert SPECS[region_slug].result_grain == "region"
+
+
+def test_nothing_groups_by_the_grain() -> None:
+    """Nothing can: a cell has several areas and containment one parent."""
+    for spec in AREA_SPECS:
+        assert not any(inp.grouped_by for inp in spec.inputs.values())
+
+
+def test_no_area_figure_is_published_in_the_portal_catalog() -> None:
+    assert not any(spec.publication for spec in AREA_SPECS)
+
+
+def test_the_sample_point_means_read_their_base_by_value() -> None:
+    value = SPECS["area_local_walkability"].inputs["value"]
+    assert isinstance(value, IndicatorResultInput)
+    assert value.dependency_indicator_slug == "sp_walkability_index"
+    assert value.projection == "values"

@@ -137,6 +137,7 @@ class ProjectWorkspaceManifest(BaseModel):
     prepared_layers: WorkspaceLayerArtifacts
     map_indicators: WorkspaceIndicatorArtifacts
     city_indicators: WorkspaceIndicatorArtifacts
+    area_indicators: WorkspaceIndicatorArtifacts
     reports: WorkspaceReportArtifacts
 
 
@@ -307,6 +308,7 @@ def build_workspace_manifest(
     ]
     map_items = [item for item in descriptors if item.result_grain == "grid_cell"]
     city_items = [item for item in descriptors if item.result_grain == "region"]
+    area_items = [item for item in descriptors if item.result_grain == "custom_area"]
     result_status = _artifact_status(state.results)
 
     def indicator_artifacts(
@@ -348,6 +350,7 @@ def build_workspace_manifest(
         ),
         map_indicators=indicator_artifacts(map_items),
         city_indicators=indicator_artifacts(city_items),
+        area_indicators=indicator_artifacts(area_items),
         reports=_reports(
             control_plane=control_plane,
             project_id=project_id,

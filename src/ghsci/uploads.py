@@ -31,6 +31,7 @@ _SOURCE_ERROR_CODES = (
     ("sources.population.", "population_source_invalid"),
     ("sources.osm.", "osm_source_invalid"),
     ("sources.gtfs[", "gtfs_source_invalid"),
+    ("custom_areas.", "custom_areas_source_invalid"),
 )
 
 

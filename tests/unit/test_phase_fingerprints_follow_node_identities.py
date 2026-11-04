@@ -40,6 +40,7 @@ from ghsci.settings.aggregation import (
     LegacyGridAggregation,
     RegularGridAggregation,
 )
+from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.metadata import DatasetMetadata
@@ -87,6 +88,13 @@ _SECTIONS: dict[str, st.SearchStrategy[Any]] = {
         [
             OpenSpaceConfig(),
             OpenSpaceConfig(threshold=Threshold(enabled=True, value=5e3)),
+        ]
+    ),
+    "custom_areas": st.sampled_from(
+        [
+            None,
+            CustomAreasConfig(path="/uploads/areas.gpkg"),
+            CustomAreasConfig(path="/uploads/areas.gpkg", name_column="barrio"),
         ]
     ),
     "green_space": st.sampled_from(

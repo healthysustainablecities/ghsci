@@ -60,6 +60,806 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "area_grid_cell_count": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "city_profile",
+      "computation_kind": "direct",
+      "description": "Number of grid cells with any of their area inside the custom area.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid cells in each custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_intersection_count": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "city_profile",
+      "computation_kind": "direct",
+      "description": "Consolidated street intersections inside the custom area, its edge included (legacy ``ST_Intersects``; the region's own count leaves the edge out).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Street intersections in each custom area",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` cluster centroids counted directly, never snapped to\nnodes), so the covariate count matches the published reference. ``None``\n(opt-in) counts every degree\u22653 node. Seeded from\n``street_network.intersection_count_tolerance_m``; a per-slug\n``indicators.overrides`` entry wins.",
+        "properties": {
+          "intersection_count_tolerance_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 12.0,
+            "title": "Intersection Count Tolerance M"
+          }
+        },
+        "title": "IntersectionCountParams",
+        "type": "object"
+      },
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_intersections_per_sqkm": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "city_profile",
+      "computation_kind": "composite",
+      "description": "'area_intersection_count' over 'area_sqkm': street intersections per km\u00b2 of the part of each custom area inside the analysis region.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Intersection density per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "intersections_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_local_daily_living": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_daily_living_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point mean daily living score, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "index",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_local_nh_intersection_density": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "density",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_local_nh_avg_intersection_density' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point mean local-neighbourhood intersection density, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "intersections_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_local_nh_population_density": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "density",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_local_nh_avg_pop_density' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point mean local-neighbourhood population density, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "people_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_local_walkability": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_walkability_index' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point mean walkability index, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "index",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pct_access_500m_convenience_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_access_convenience_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample points with access to convenience store, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pct_access_500m_fresh_food_market_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_access_fresh_food_market_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample points with access to fresh food market, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pct_access_500m_large_public_green_space_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_access_large_public_green_space_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample points with access to large public green space (>=1 ha, NDVI >=0.2), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pct_access_500m_pt_any_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_access_pt_any_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample points with access to public transport (any source), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pct_access_500m_pt_gtfs_any_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_access_pt_gtfs_any_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample points with access to transit stop (GTFS), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pct_access_500m_pt_gtfs_freq_20_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_access_pt_gtfs_freq_20_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample points with access to transit stop (GTFS, headway <=20min), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pct_access_500m_pt_gtfs_freq_30_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_access_pt_gtfs_freq_30_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample points with access to transit stop (GTFS, headway <=30min), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pct_access_500m_pt_osm_any_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_access_pt_osm_any_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample points with access to public transport (OSM), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pct_access_500m_public_open_space_any_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_access_public_open_space_any_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample points with access to public open space (any size), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pct_access_500m_public_open_space_large_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_access_public_open_space_large_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample points with access to public open space (>=1.5 ha), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_daily_living": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'local_daily_living': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_daily_living'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional daily living score, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "index",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_nh_intersection_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "density",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_intersection_density': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_intersection_density'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional neighbourhood intersection density, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "intersections_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_nh_pop_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "density",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_population_density': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_pop_density'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional neighbourhood population density, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "people_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_access_500m_convenience_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_convenience_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_convenience_score'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to convenience store, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_access_500m_fresh_food_market_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_fresh_food_market_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_fresh_food_market_score'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to fresh food market, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_access_500m_large_public_green_space_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_large_public_green_space_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_large_public_green_space_score'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to large public green space (>=1 ha, NDVI >=0.2), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_access_500m_pt_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_any_score'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to public transport (any source), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_access_500m_pt_gtfs_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_any_score'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to transit stop (GTFS), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_access_500m_pt_gtfs_freq_20_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_20_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_freq_20_score'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to transit stop (GTFS, headway <=20min), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_access_500m_pt_gtfs_freq_30_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_30_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_freq_30_score'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to transit stop (GTFS, headway <=30min), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_access_500m_pt_osm_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_osm_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_osm_any_score'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to public transport (OSM), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_access_500m_public_open_space_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_public_open_space_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_public_open_space_any_score'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to public open space (any size), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_access_500m_public_open_space_large_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_public_open_space_large_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_public_open_space_large_score'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to public open space (>=1.5 ha), per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_all_cities_walkability_above_median": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'all_cities_walkability_above_median': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_cities_walkability_above_median'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population share with walkability above the 25-city median, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_all_cities_walkability_below_median": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'all_cities_walkability_below_median': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_cities_walkability_below_median'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population share with walkability below the 25-city median, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_nh_intersection_density_meets_threshold": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_intersection_density_meets_threshold': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_nh_intersection_density_meets_threshold'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population share in neighbourhoods meeting the connectivity threshold, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_pct_nh_population_density_meets_threshold": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_population_density_meets_threshold': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_nh_population_density_meets_threshold'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population share in neighbourhoods meeting the density threshold, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_per_sqkm": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "density",
+      "computation_kind": "composite",
+      "description": "'area_population' over 'area_sqkm': people per km\u00b2 of the part of each custom area inside the analysis region.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population density per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "people_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_walkability": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'local_walkability': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_walkability'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional walkability, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "index",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_population": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "city_profile",
+      "computation_kind": "direct",
+      "description": "People in each custom area: every overlapping grid cell's 'population_total' times the share of its area inside the custom area. Assumes people are spread evenly within a cell. Counts every cell, under every methodology; legacy's ``pop_est`` stops at the cells of its grid table.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population of each custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "people",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_sample_point_count": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "city_profile",
+      "computation_kind": "direct",
+      "description": "Number of sample points inside the custom area, its edge included.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample points in each custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_sqkm": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "city_profile",
+      "computation_kind": "direct",
+      "description": "Area in km\u00b2 of the part of each custom area inside the analysis region, measured as the region is: geodesic, or planar in the project's metric CRS under a methodology that asks.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Area of each custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "dest_count_bar": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -3254,6 +4054,290 @@
         "weight": null
       }
     ],
+    "area_intersections_per_sqkm": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "count",
+        "depends_on_slug": "area_intersection_count",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_local_daily_living": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_daily_living_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_local_nh_intersection_density": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_local_nh_avg_intersection_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_local_nh_population_density": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_local_nh_avg_pop_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_local_walkability": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_walkability_index",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pct_access_500m_convenience_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_access_convenience_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pct_access_500m_fresh_food_market_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_access_fresh_food_market_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pct_access_500m_large_public_green_space_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_access_large_public_green_space_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pct_access_500m_pt_any_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_access_pt_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pct_access_500m_pt_gtfs_any_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_access_pt_gtfs_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pct_access_500m_pt_gtfs_freq_20_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_access_pt_gtfs_freq_20_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pct_access_500m_pt_gtfs_freq_30_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_access_pt_gtfs_freq_30_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pct_access_500m_pt_osm_any_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_access_pt_osm_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pct_access_500m_public_open_space_any_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_access_public_open_space_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pct_access_500m_public_open_space_large_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_access_public_open_space_large_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_daily_living": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "local_daily_living",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_nh_intersection_density": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "local_nh_intersection_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_nh_pop_density": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "local_nh_population_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_access_500m_convenience_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_access_500m_convenience_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_access_500m_fresh_food_market_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_access_500m_fresh_food_market_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_access_500m_large_public_green_space_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_access_500m_large_public_green_space_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_access_500m_pt_any_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_access_500m_pt_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_access_500m_pt_gtfs_any_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_access_500m_pt_gtfs_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_access_500m_pt_gtfs_freq_20_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_access_500m_pt_gtfs_freq_20_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_access_500m_pt_gtfs_freq_30_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_access_500m_pt_gtfs_freq_30_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_access_500m_pt_osm_any_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_access_500m_pt_osm_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_access_500m_public_open_space_any_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_access_500m_public_open_space_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_access_500m_public_open_space_large_score": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_access_500m_public_open_space_large_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_all_cities_walkability_above_median": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "all_cities_walkability_above_median",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_all_cities_walkability_below_median": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "all_cities_walkability_below_median",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_nh_intersection_density_meets_threshold": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "local_nh_intersection_density_meets_threshold",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_nh_population_density_meets_threshold": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "local_nh_population_density_meets_threshold",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_per_sqkm": [
+      {
+        "dependency_role": "area",
+        "depends_on_slug": "area_sqkm",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "population",
+        "depends_on_slug": "area_population",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_walkability": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "local_walkability",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "dest_per_sqkm_bar": [
       {
         "dependency_role": "area",
@@ -4045,6 +5129,2040 @@
         "filters_json": {},
         "input_alias": "value",
         "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_grid_cell_count": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_intersection_count": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_intersections_per_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "area_sqkm",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "area_intersection_count",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "count",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_local_daily_living": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_daily_living_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_local_nh_intersection_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_local_nh_avg_intersection_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_local_nh_population_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_local_nh_avg_pop_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_local_walkability": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_walkability_index",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pct_access_500m_convenience_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_convenience_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pct_access_500m_fresh_food_market_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_fresh_food_market_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pct_access_500m_large_public_green_space_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_large_public_green_space_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pct_access_500m_pt_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pct_access_500m_pt_gtfs_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_gtfs_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pct_access_500m_pt_gtfs_freq_20_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_gtfs_freq_20_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pct_access_500m_pt_gtfs_freq_30_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_gtfs_freq_30_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pct_access_500m_pt_osm_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_osm_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pct_access_500m_public_open_space_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_public_open_space_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pct_access_500m_public_open_space_large_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_public_open_space_large_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_daily_living": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_daily_living",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_nh_intersection_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_intersection_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_nh_pop_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_population_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_access_500m_convenience_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_convenience_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_access_500m_fresh_food_market_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_fresh_food_market_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_access_500m_large_public_green_space_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_large_public_green_space_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_access_500m_pt_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_pt_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_access_500m_pt_gtfs_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_pt_gtfs_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_access_500m_pt_gtfs_freq_20_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_pt_gtfs_freq_20_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_access_500m_pt_gtfs_freq_30_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_pt_gtfs_freq_30_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_access_500m_pt_osm_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_pt_osm_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_access_500m_public_open_space_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_public_open_space_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_access_500m_public_open_space_large_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_public_open_space_large_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_all_cities_walkability_above_median": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "all_cities_walkability_above_median",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_all_cities_walkability_below_median": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "all_cities_walkability_below_median",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_nh_intersection_density_meets_threshold": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_intersection_density_meets_threshold",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_nh_population_density_meets_threshold": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_population_density_meets_threshold",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_per_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "area_sqkm",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "area",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "area_population",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "population",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_walkability": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_walkability",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_population": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      }
+    ],
+    "area_sample_point_count": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true

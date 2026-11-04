@@ -5240,6 +5240,71 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/area-summary": {
+      "get": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "Get Area Summary",
+        "description": "Every custom area with its published figures, as GeoJSON (see\n``ghsci.api.area_summary``). Empty for a project without areas.\n\n- 404 ``not_found`` for an unknown project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
+        "operationId": "get_area_summary",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AreaSummaryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/city-card": {
       "get": {
         "tags": [
@@ -7524,6 +7589,82 @@
           "overall_status"
         ],
         "title": "AnalysisState"
+      },
+      "AreaIndicator": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "region_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Slug"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "title": "AreaIndicator"
+      },
+      "AreaSummaryResponse": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "FeatureCollection",
+            "title": "Type",
+            "default": "FeatureCollection"
+          },
+          "indicators": {
+            "items": {
+              "$ref": "#/components/schemas/AreaIndicator"
+            },
+            "type": "array",
+            "title": "Indicators"
+          },
+          "file_overlaps": {
+            "type": "boolean",
+            "title": "File Overlaps"
+          },
+          "features": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Features"
+          }
+        },
+        "type": "object",
+        "required": [
+          "indicators",
+          "file_overlaps",
+          "features"
+        ],
+        "title": "AreaSummaryResponse"
       },
       "AssetIngest": {
         "properties": {
@@ -12671,6 +12812,9 @@
           "city_indicators": {
             "$ref": "#/components/schemas/WorkspaceIndicatorArtifacts"
           },
+          "area_indicators": {
+            "$ref": "#/components/schemas/WorkspaceIndicatorArtifacts"
+          },
           "reports": {
             "$ref": "#/components/schemas/WorkspaceReportArtifacts"
           }
@@ -12686,6 +12830,7 @@
           "prepared_layers",
           "map_indicators",
           "city_indicators",
+          "area_indicators",
           "reports"
         ],
         "title": "ProjectWorkspaceManifest",

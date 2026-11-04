@@ -213,7 +213,8 @@ When a project doesn't override a default, the catalog default is used. When a p
 | `indicators: IndicatorSettings` | **implemented** | Per-indicator method/parameter configuration (`overrides` + `disabled`). Accessibility routing radius, density buffer, sample-point snap, and access-score thresholds live here as per-slug overrides. Indicator *selection* is still resolver-driven (auto-schedules the catalog; 44/45 when `sources.osm` is set). |
 | `reports: ReportSelection` (and `LanguageContext`, `ProjectImage`) | planned (M12) | Lands with the `@report` decorator + multilingual rendering. |
 | `scenarios: list[ScenarioDeclaration]` | data model only | Scenario tables/overlays/worker plumbing ship; the config + API surface is parked (slice 2c). |
-| `custom_aggregations`, `custom_destinations`, `overrides: ProjectOverrides` | planned | Target-design sub-models; not yet fields on the model. |
+| `custom_areas: CustomAreasConfig \| None` | **implemented** | One uploaded file of polygons reported area by area ([ADR 0020](../adr/0020-custom-area-grain.md)). Legacy's `custom_aggregations`, without its options. |
+| `custom_destinations`, `overrides: ProjectOverrides` | planned | Target-design sub-models; not yet fields on the model. |
 
 ```text
 ProjectConfig
@@ -235,6 +236,7 @@ ProjectConfig
   sources                   ProjectSources    # population (req) + osm (req) + gtfs + custom_data
 
   # ---- Processing config (typed top-level sections; IMPLEMENTED) ----
+  custom_areas              CustomAreasConfig | None = None   # your own polygons, reported area by area
   aggregation               AggregationConfig   = LegacyGridAggregation(method="legacy_grid")  # the analysis lattice (discriminated union: legacy_grid, legacy GHSCI's 100 m grid (the default since 2026-10-08) | canonical g1 ladder 100/200/500/1000 m (ADR 0009) | metric_regular custom fishnet | raster_pixels legacy-parity; a zones variant is the planned custom-aggregation surface)
   population                PopulationConfig    = PopulationConfig()     # population value knobs (round_value + map display threshold)
   street_network            StreetNetworkConfig = StreetNetworkConfig()  # travel-mode profile, origin model, topology, construction backend
@@ -249,7 +251,6 @@ ProjectConfig
   # scenarios               list[ScenarioDeclaration]    = []   # data model exists; config/API surface parked (slice 2c)
 
   # ---- Project-specific extensions (PLANNED — not yet fields) ----
-  # custom_aggregations     → lands as the ``aggregation`` union's ``zones`` variant (uploaded polygons)
   # custom_destinations     list[CustomDestinations]     = []
   # overrides               ProjectOverrides | None = None
 

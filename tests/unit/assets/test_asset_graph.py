@@ -28,6 +28,7 @@ from ghsci.orchestration.resolver.apply_provisioning import provision_apply
 from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
 from ghsci.reports.build import REPORT_SLUGS
 from ghsci.settings import DatasetMetadata, ProjectConfig, SourceSelection
+from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.storage.ids import IngestionRunId, ProjectId
@@ -48,14 +49,21 @@ _FEED = SourceSelection(
 )
 
 
-def _project(*, gtfs: bool = False, green: bool = False) -> ProjectConfig:
+def _project(
+    *, gtfs: bool = False, green: bool = False, areas: bool = False
+) -> ProjectConfig:
     return make_project_config(gtfs=[_FEED] if gtfs else []).model_copy(
-        update={"green_space": GreenSpaceConfig(enabled=green)}
+        update={
+            "green_space": GreenSpaceConfig(enabled=green),
+            "custom_areas": (
+                CustomAreasConfig(path="/uploads/areas.gpkg") if areas else None
+            ),
+        }
     )
 
 
 def _full_graph():  # type: ignore[no-untyped-def]
-    return project_graph(_project(gtfs=True, green=True))
+    return project_graph(_project(gtfs=True, green=True, areas=True))
 
 
 def test_every_node_of_a_full_project_is_in_the_graph() -> None:
@@ -72,6 +80,7 @@ def test_every_node_of_a_full_project_is_in_the_graph() -> None:
             "poi",
             "open_space",
             "greenness",
+            "custom_areas",
             "gtfs",
         )
     }
@@ -86,7 +95,11 @@ def test_every_input_type_has_a_producer() -> None:
 
     produced = {
         t
-        for cls in planned_loader_classes(make_project_config(gtfs=[_FEED]))
+        for cls in planned_loader_classes(
+            make_project_config(gtfs=[_FEED]).model_copy(
+                update={"custom_areas": CustomAreasConfig(path="/uploads/areas.gpkg")}
+            )
+        )
         for t in cls.__loader_spec__.produces_feature_types  # type: ignore[attr-defined]
     }
     unproduced = {
