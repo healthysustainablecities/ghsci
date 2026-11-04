@@ -43,7 +43,7 @@ class _Recording:
 
 
 def test_a_native_indicator_tile_hashes_its_value_join(project_backend: Any) -> None:
-    _, key, plain, _ = _seed_city(project_backend)
+    _, key, plain, _, _ = _seed_city(project_backend)
     tiles = project_backend.feature._tiles  # noqa: SLF001 - the plan is the subject
     recording = _Recording(tiles._con)  # noqa: SLF001
     tiles._con = recording  # noqa: SLF001

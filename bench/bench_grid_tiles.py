@@ -199,7 +199,7 @@ def _leg(kind: str, n: int) -> dict[str, Any]:
         build_s = time.perf_counter() - t0
         key = current_grid_pyramid(handle)
         assert built is not None and key is not None
-        indicator = TileIndicator(IndicatorResultSetId(rsid), "walkability", True)
+        indicator = TileIndicator(IndicatorResultSetId(rsid), "walkability", "weighted")
 
         # One pass per variant, so the per-request blocks (seconds each at
         # overview zooms) do not evict the pages the other two read: with a

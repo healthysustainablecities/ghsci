@@ -71,17 +71,31 @@ const METHODS: Record<ClassMethod, BreakFn> = {
 };
 
 /** Post-process raw method breaks into valid, strictly-increasing MapLibre `step`
- *  stops: de-duplicate, drop any at/outside the (min, max) interior, sort ascending.
+ *  stops: de-duplicate, drop any at or below `min` or past `max`, sort ascending. A
+ *  break AT `max` stays: `step` paints a value at a break in the class above it, so
+ *  it is the class of the top value, and without it `{0, 1}` is one class.
+ *  Breaks within a thousandth of each other merge into the lowest: they separate
+ *  float noise around one value (one intersection in a cell of 0.01 km² is 99.998 to
+ *  100.001 per km²), not anything a reader can see. Relative to the break, not to the
+ *  range: on a skewed metric the low breaks are close in absolute terms, and they are
+ *  the ones that show the most.
  *  A near-constant metric collapses to fewer classes HERE rather than emitting
  *  equal/duplicate breaks. Isolated + swappable — change the collapse policy in this
  *  one function; `classify`'s method dispatch and every downstream stage
  *  (`choroplethScale`, paint, legend) are untouched. */
 export function dedupeBreaks(raw: number[], min: number, max: number): number[] {
-	return [...new Set(raw)].filter((b) => b > min && b < max).sort((a, b) => a - b);
+	const kept: number[] = [];
+	for (const b of [...raw].sort((x, y) => x - y)) {
+		const last = kept.at(-1);
+		if (b > min && b <= max && (last === undefined || b - last > Math.abs(b) / 1000)) {
+			kept.push(b);
+		}
+	}
+	return kept;
 }
 
-/** Interior class breaks (count ≤ `classes - 1`) for `values` under `method`.
- *  Always strictly increasing and strictly inside (min, max), de-duplicated (via
+/** Class breaks (count ≤ `classes - 1`) for `values` under `method`.
+ *  Always strictly increasing, above min and at most max, de-duplicated (via
  *  `dedupeBreaks`) — so the MapLibre `step` stops are valid and a near-constant
  *  metric collapses to fewer classes rather than emitting equal/duplicate breaks.
  *  Empty or single-valued input → `[]` (one class). Non-finite values are dropped.

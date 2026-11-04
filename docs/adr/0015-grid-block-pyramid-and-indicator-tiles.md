@@ -31,7 +31,7 @@ Overview zooms were the obstacle. Below `PYRAMID_NATIVE_Z` a grid tile is drawn 
 ## Decision
 
 1. **Store the overview blocks once per grid.** `grid_cell_block` holds each current cell's finest block key (z11), its population and whether it is in the reporting scope. `grid_block` holds every block at z0–11, dissolved in EPSG:3857, with its first member's real id.
-   - The rules are exactly the bake's: the 3857 centroid, `floor` of the key, and the block mean.
+   - The rules are exactly the bake's: the 3857 centroid, `floor` of the key, and the block mean (a count takes its largest member; see decision 7).
    - A contract test holds the two engines and the bake to the same rows at every zoom.
 2. **Key the pyramid by its inputs, not by a run.**
    - The key is a digest of the input-generation identities of the grid cells, their population, the region features and the region's containment edges.
@@ -44,6 +44,8 @@ Overview zooms were the obstacle. Below `PYRAMID_NATIVE_Z` a grid tile is drawn 
 5. **Values ride dynamic tiles** (`?indicator=<result_set_id>`), named by the slug as on the baked archive. The browser therefore paints every grid indicator through one path, `["get", slug]`, and the feature-state join is removed, with its `format=arrays` and `/indicator-results/feature-ids` transport. A switch to tiles not yet on screen loads them into a second, invisible source and flips the two once every tile in view is in, so it never paints a blank frame. A result set asked for before its grid's pyramid exists answers 409; the map says "Not on the map yet" and asks again, backing off to a minute.
 
 6. **The bake keeps blocks smaller than a pixel.** tippecanoe folds such polygons into squares standing for their summed area by default, and drops a lone one; a city is a few pixels at low zooms, so the archive lost whole blocks there (one at each of z0, z1, z6 and z7 on Las Palmas, z5–z7 on Rome) that the dynamic route serves. Pyramid stages pass `--no-tiny-polygon-reduction`, and bake plan version 3 rebuilds each baked archive once, on its project's next run.
+
+7. **An overview block of a count shows its busiest cell.** Added 2026-11-04. A block's value stays on the per-cell scale the map's classes are cut on, and a mean does not hold that for a sparse count: on a 100 m grid Turin's cells rarely hold a bar, so a block's mean was a fraction under every class, and 179 of the 188 blocks holding a bar painted as empty at z10. A sum would leave the scale as blocks grow. `block_rule` (`storage/interfaces/feature.py`) is the one rule of the bake and of dynamic tiles, on both engines: `unit = 'count'` takes the largest member, `weighted_mean` the population-weighted mean, and the rest the plain mean.
 
 ## Consequences
 
