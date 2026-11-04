@@ -3,6 +3,11 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
 import WorkflowStatusTestHarness from './WorkflowStatusTestHarness.svelte';
+// Both open behind a dynamic import, so on a cold Vite server the first test to
+// open one also pays for compiling it. This file runs among the first, when the
+// server is busiest: importing them here spends that outside any test's budget.
+import './RunSheet.svelte';
+import WorkflowInspectorImplementation from './WorkflowInspectorImplementation.svelte';
 
 // A running row shows `now - startedAt`, with `now` read at mount and on a 1s
 // tick. Against the real clock the expected text holds for under a second after
@@ -138,9 +143,20 @@ test('a run names the phase and the step running now, and opens reusable details
 
 	// Runs start from the bar's menu only; the panel reports.
 	expect(details.getByRole('button', { name: /^Run / }).elements()).toHaveLength(0);
+});
+
+test('Escape closes the details', async () => {
+	const onClose = vi.fn();
+	const screen = await render(WorkflowInspectorImplementation, {
+		open: true,
+		summary: 'Compute indicators',
+		phases,
+		onClose
+	});
+	await expect.element(screen.getByTestId('workflow-inspector')).toBeInTheDocument();
 
 	await userEvent.keyboard('{Escape}');
-	await expect.poll(() => screen.getByTestId('workflow-inspector').elements()).toHaveLength(0);
+	await expect.poll(() => onClose.mock.calls.length).toBe(1);
 });
 
 test('one split control offers the complete workflow and every lifecycle phase', async () => {
