@@ -423,7 +423,9 @@
   data_type_id	BIGINT	NULL
   database_name	VARCHAR	NULL
   database_oid	BIGINT	NULL
+  generation_expression	VARCHAR	NULL
   internal	BOOLEAN	NULL
+  is_generated	BOOLEAN	NULL
   is_nullable	BOOLEAN	NULL
   numeric_precision	INTEGER	NULL
   numeric_precision_radix	INTEGER	NULL
@@ -432,6 +434,7 @@
   schema_oid	BIGINT	NULL
   table_name	VARCHAR	NULL
   table_oid	BIGINT	NULL
+  tags	MAP(VARCHAR, VARCHAR)	NULL
 
 # VIEW main.duckdb_constraints
   constraint_column_indexes	BIGINT[]	NULL
@@ -497,6 +500,8 @@
   database_oid	BIGINT	NULL
   internal	BOOLEAN	NULL
   oid	BIGINT	NULL
+  parent_schema	VARCHAR	NULL
+  parent_schema_oid	BIGINT	NULL
   schema_name	VARCHAR	NULL
   sql	VARCHAR	NULL
   tags	MAP(VARCHAR, VARCHAR)	NULL
@@ -523,9 +528,12 @@
   comment	VARCHAR	NULL
   database_name	VARCHAR	NULL
   database_oid	BIGINT	NULL
+  extension_name	VARCHAR	NULL
   internal	BOOLEAN	NULL
   labels	VARCHAR[]	NULL
   logical_type	VARCHAR	NULL
+  parameter_types	VARCHAR[]	NULL
+  parameters	VARCHAR[]	NULL
   schema_name	VARCHAR	NULL
   schema_oid	BIGINT	NULL
   tags	MAP(VARCHAR, VARCHAR)	NULL
@@ -533,6 +541,7 @@
   type_name	VARCHAR	NULL
   type_oid	BIGINT	NULL
   type_size	BIGINT	NULL
+  varargs	VARCHAR	NULL
 
 # VIEW main.duckdb_views
   column_count	BIGINT	NULL

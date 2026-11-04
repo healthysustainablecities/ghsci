@@ -90,7 +90,7 @@ def test_the_guard_never_loads_the_provider_index(monkeypatch) -> None:
     def _boom(source):
         raise AssertionError("index consulted by the size guard")
 
-    monkeypatch.setattr("quackosm.osm_extracts._get_index_for_sources", _boom)
+    monkeypatch.setattr("osmfinder.finder._get_index_for_sources", _boom)
 
     _refuse_extract_that_dwarfs_the_aoi(_extract("geofabrik_alps", ALPS), ANDORRA_AOI)
 

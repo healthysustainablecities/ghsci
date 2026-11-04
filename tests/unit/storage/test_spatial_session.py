@@ -99,11 +99,12 @@ def test_cached_extensions_are_loaded_without_install(failure: str | None) -> No
     else:
         _load_spatial(Connection())
         assert calls == (
-            ["LOAD spatial;"]
+            ["LOAD spatial;", "SET GLOBAL geometry_always_xy = true;"]
             if failure is None
             else [
                 "LOAD spatial;",
                 "INSTALL spatial;",
                 "LOAD spatial;",
+                "SET GLOBAL geometry_always_xy = true;",
             ]
         )

@@ -731,8 +731,6 @@ class DuckdbBackend(IncidentCompletionMixin):
         the old file still named ``project.duckdb`` or a complete new one, never
         neither.
         """
-        import duckdb as _duckdb
-
         path = _resolve_project_path(self._deployment, project_id)
         if not path.exists():
             raise NotFoundError(f"project database {path} does not exist")
@@ -748,7 +746,7 @@ class DuckdbBackend(IncidentCompletionMixin):
             # the SAME migrations that built the original — schema, views,
             # RTREE indexes and constraints all correct by construction — then
             # move data table-by-table, parents before children.
-            con = _duckdb.connect(str(fresh))
+            con = open_connection(fresh, deployment=self._deployment)
             try:
                 MigrationRunner(con).apply_directory(_PROJECT_MIGRATIONS)
                 copy_project_tables(con, path)

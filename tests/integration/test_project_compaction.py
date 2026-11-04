@@ -122,6 +122,37 @@ def test_compaction_shrinks_the_file_and_keeps_the_data(tmp_path: Path) -> None:
         assert len(rows) == 1
 
 
+def test_compaction_leaves_geometry_unshredded(tmp_path: Path) -> None:
+    """The fresh file is opened like every project file: DuckDB 2.0 creates
+    files that can shred, and past 30,000 uniform rows its default would."""
+    from tests.contract.test_indicator_report_serving_contract import _seed_feature
+
+    with open_backend("duckdb", tmp_path) as backend:
+        opened = open_project(backend)
+        project_id = ProjectId(opened.project_id)
+        _seed_feature(opened.backend)
+        opened.backend.feature._con.execute(  # noqa: SLF001
+            "INSERT INTO curated.feature SELECT f.* REPLACE ("
+            " uuid() AS id, 'copy_' || i AS source_record_ref,"
+            " ST_Point(-15.4 + i * 1e-5, 28.1 + i * 1e-5) AS geometry)"
+            " FROM curated.feature f, range(33600) r(i)"
+        )
+        # Only a uniformly typed column shreds, so the seed polygon goes.
+        opened.backend.feature._con.execute(  # noqa: SLF001
+            "DELETE FROM curated.feature WHERE source_record_ref NOT LIKE 'copy_%'"
+        )
+        backend.close_project_backend(project_id)
+
+        backend.compact_project_storage(project_id)
+
+        reopened = backend.open_project_backend(project_id)
+        segments = reopened.feature._con.execute(  # noqa: SLF001
+            "SELECT DISTINCT segment_type FROM pragma_storage_info('curated.feature')"
+            " WHERE column_name = 'geometry'"
+        ).fetchall()
+        assert ("GEOMETRY",) in segments and ("DOUBLE",) not in segments
+
+
 def test_compaction_refuses_a_busy_project(tmp_path: Path) -> None:
     """Busy means ANOTHER holder (a worker in a different process). An
     in-process open backend is not busy — the exclusive claim closes it, the

@@ -33,6 +33,7 @@ from ghsci.storage.duckdb._shared import (
     fetch_all_dicts,
     fetch_one_dict,
     json_field,
+    quote_literal,
     validate_feature_ids_exist,
 )
 from ghsci.storage.duckdb.geoparquet import PARQUET_COPY_OPTIONS
@@ -1166,8 +1167,7 @@ class DuckdbIndicatorResultRepository:
             " v.value_numeric FROM serving.indicator_result_current_v v"
             " WHERE v.scenario_id IS NULL"
             " ORDER BY v.indicator_slug, v.network_mode, feature_id"
-            f") TO ? WITH ({PARQUET_COPY_OPTIONS})",
-            [str(output_path)],
+            f") TO {quote_literal(str(output_path))} WITH ({PARQUET_COPY_OPTIONS})"
         )
 
 

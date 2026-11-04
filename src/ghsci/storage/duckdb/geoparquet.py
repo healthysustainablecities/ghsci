@@ -27,6 +27,7 @@ from ghsci.spatial.geoparquet import (
     PARQUET_ROW_GROUP_SIZE,
     layer_file_metadata,
 )
+from ghsci.storage.duckdb._shared import quote_literal
 
 #: The COPY options of every parquet file written through DuckDB, the
 #: snapshot's long tables included.
@@ -74,12 +75,10 @@ def write_geoparquet(
         f"SELECT * REPLACE (ST_SetCRS({geometry}, '{EXPORT_CRS}') AS {geometry}) "
         f"FROM layer ORDER BY ST_Hilbert(layer.{geometry}, "
         f"(SELECT box FROM extent)){tiebreak}"
-        f") TO ? ({PARQUET_COPY_OPTIONS}, "
+        f") TO {quote_literal(str(output_path))} ({PARQUET_COPY_OPTIONS}, "
         f"GEOPARQUET_VERSION '{GEOPARQUET_VERSION}'{kv})"
     )
-    # COPY binds its destination before the query's own parameters,
-    # irrespective of textual order (see `network_flatgeobuf_from_parquet`).
-    con.execute(sql, [str(output_path), *params, *metadata.values()])
+    con.execute(sql, [*params, *metadata.values()])
 
 
 def write_arrow_geoparquet(

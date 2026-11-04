@@ -285,9 +285,9 @@ def _apply_pragmas(
     # which declares no GEOMETRY columns. Scope is GLOBAL = per DuckDB instance,
     # so this one SET covers every per-thread cursor derived from `con`.
     #
-    # Belt-and-braces, not the load-bearing fix: shredding is only WRITTEN when
-    # `storage_compatibility_version` is v1.5.0+, and DuckDB defaults to v0.10.2,
-    # which nothing here raises. This keeps shredding off if that ever changes.
+    # Load-bearing since DuckDB 2.0: `storage_compatibility_version` now defaults
+    # to `latest`, which allows shredding in every file 2.0 creates. A file that
+    # predates 2.0 keeps its own storage version.
     con.execute(
         "SET geometry_minimum_shredding_size = "
         f"{int(deployment.storage.geometry_shredding_min_rows)}"
@@ -299,6 +299,12 @@ def _load_spatial(con: Any) -> None:
 
     Production should preinstall before opening workers. Only a missing binary
     triggers installation: ABI, configuration and other load errors propagate.
+
+    Every geometry GHSCI holds is (x, y), so the axis order is declared here,
+    where every spatial connection passes: DuckDB 2.0 refuses an axis-sensitive
+    statement (a GDAL COPY with an SRS) until it is. GLOBAL is load-bearing, as
+    for ``TimeZone`` above: a plain ``SET`` does not reach the per-thread
+    cursors every statement runs on.
     """
     try:
         con.execute("LOAD spatial;")
@@ -307,6 +313,7 @@ def _load_spatial(con: Any) -> None:
             raise
         con.execute("INSTALL spatial;")
         con.execute("LOAD spatial;")
+    con.execute("SET GLOBAL geometry_always_xy = true;")
 
 
 def open_connection(

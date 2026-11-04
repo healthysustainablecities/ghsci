@@ -19,7 +19,8 @@ import shapely
 from shapely.geometry import box
 
 from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE
-from ghsci.storage.duckdb.geoparquet import write_arrow_geoparquet
+from ghsci.storage.duckdb.geoparquet import write_arrow_geoparquet, write_geoparquet
+from ghsci.storage.duckdb.spatial_session import spatial_session
 from tests._support.geoparquet import (
     assert_geoparquet,
     assert_hilbert_order,
@@ -133,3 +134,25 @@ def test_an_empty_stream_still_writes_the_file(tmp_path: Path) -> None:
     assert geo_keys(output) == 0
     assert native_geometry_crs(output).to_string() == "OGC:CRS84"
     assert gdal_info(output)["features"] == 0
+
+
+def test_a_query_parameter_never_lands_in_the_destination(tmp_path: Path) -> None:
+    """COPY's destination binds at a position DuckDB moved between releases, and
+    a value bound there writes a file under that name with no error. It is a
+    literal, so the path may carry a quote and the parameters stay the query's."""
+    output = tmp_path / "o'brien's data" / "layer.parquet"
+    output.parent.mkdir()
+
+    with spatial_session() as con:
+        write_geoparquet(
+            con,
+            select_sql="SELECT ? AS id, ST_Point(1, 2) AS geometry",
+            params=["cell-1"],
+            output_path=output,
+            file_metadata={"attribution": "OpenStreetMap"},
+        )
+
+    table = pq.read_table(output)
+    assert table.column("id").to_pylist() == ["cell-1"]
+    assert pq.read_metadata(output).metadata[b"attribution"] == b"OpenStreetMap"
+    assert sorted(path.name for path in output.parent.iterdir()) == ["layer.parquet"]

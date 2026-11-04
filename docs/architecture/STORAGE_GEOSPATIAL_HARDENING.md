@@ -1,6 +1,7 @@
 # Storage and geospatial hardening; DuckDB 2.0 qualification
 
-Date: 2026-10-29. Runtime decision: **retain the exact DuckDB 1.5.6 pin**.
+Date: 2026-10-29. Runtime decision on that date: retain the exact DuckDB 1.5.6
+pin. [The 2.0.0 port](#duckdb-200-port) below supersedes it.
 This is a working implementation/qualification record, not a replacement for
 ADR 0007's two-edition architecture.
 
@@ -83,6 +84,43 @@ unambiguous SQL parameter binding and preserve all scientific/export contracts.
 
 Python 2.0 migration also requires checking Arrow extraction, open-result ownership,
 thread use and transaction-abort semantics even where the current tests pass.
+
+### DuckDB 2.0.0 port
+
+Date: 2026-11-04. The three confirmed incompatibilities above are fixed:
+
+1. Network-tile SQL uses `lambda p: ...`.
+2. `_load_spatial`, the step every spatial connection passes, sets
+   `geometry_always_xy` GLOBAL; a plain `SET` does not reach the per-thread cursors.
+   A FlatGeobuf with an SRS is byte-identical to the one 1.5.6 writes.
+3. A COPY destination is a quoted literal. 1.5.6 binds that `?` first and 2.0 in
+   textual order, and the wrong list writes a file under a value's name with no
+   error, so no COPY in the DuckDB adapter depends on the position any more.
+
+Compaction used to open its fresh file with a bare `duckdb.connect`, which skipped
+`geometry_minimum_shredding_size = -1` and shredded on 2.0. It now goes through
+`open_connection`. QuackOSM moved to 0.20 and the extract lookup to `osmfinder`'s
+public `find_extracts_by_geometry`, so nothing here imports a private name of it.
+
+Measured against 1.5.6 with QuackOSM 0.18.2, in two virtualenvs:
+
+- The Las Palmas reference project end to end, three runs each under the default
+  methodology: every one of 685,671 values, 41,924 geometries and 10,832
+  observations matches, except 9 to 11 regional `pop_*` rollups by at most 5.8e-15,
+  and each of those rows also moves between two runs of the same stack (parallel
+  `sum`). Network digests are equal.
+- QuackOSM on both bundled PBFs: same rows, tags and WKB. One relation's inner
+  rings reorder, and they reorder between two runs of the old stack as well.
+- Files: a file 1.5.6 wrote keeps its storage version when 2.0 writes and
+  checkpoints it, and 1.5.6 reopens it with the same contents, a WAL from 2.0
+  included. **A file 2.0 creates is storage version 69 and 1.5.6 refuses it.** That
+  covers new projects and compacted ones, and `switch.sh --rollback` restores no
+  database, so a rollback flip does not reach them. The default was left in place:
+  this is decision 4 of the list below.
+
+Still open from that list: decision 4, repeated workload trials (gate 3), worker
+restart and cancellation on 2.0 beyond the test tiers, and the restricted-role
+PostgreSQL tests.
 
 ### Performance scope
 

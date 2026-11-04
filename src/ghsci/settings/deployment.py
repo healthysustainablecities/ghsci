@@ -313,12 +313,10 @@ class StorageSettings(BaseModel):
     threshold with uniform POINTs (33,598 ``sample_point`` features at Las
     Palmas).
 
-    Today this is belt-and-braces rather than load-bearing: shredding is only
-    ever WRITTEN when DuckDB's ``storage_compatibility_version`` is v1.5.0+,
-    and it defaults to v0.10.2, which GHSCI never raises — so project DBs are
-    unshredded either way (verified via ``pragma_storage_info``). Keeping this
-    at ``-1`` means raising the storage version later cannot silently switch
-    shredding on. Re-enable with
+    Load-bearing for every file DuckDB 2.0 creates: shredding is only ever
+    WRITTEN when ``storage_compatibility_version`` is v1.5.0+, 2.0 defaults
+    that to ``latest``, and a file from before 2.0 keeps its own version.
+    Re-enable with
     ``GHSCI_STORAGE__GEOMETRY_SHREDDING_MIN_ROWS=30000``; no code change."""
 
     auth_db_path: Path | None = None

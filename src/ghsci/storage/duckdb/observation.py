@@ -24,6 +24,7 @@ from ghsci.storage.duckdb._shared import (
     fetch_one_row,
     json_field,
     placeholders,
+    quote_literal,
     retire_current_by_ids,
     validate_feature_ids_current,
 )
@@ -503,8 +504,7 @@ class DuckdbObservationRepository:
             " o.quality_flag FROM curated.observation o"
             " WHERE o.is_current = TRUE"
             " ORDER BY o.attribute_key, feature_id"
-            f") TO ? WITH ({PARQUET_COPY_OPTIONS})",
-            [str(output_path)],
+            f") TO {quote_literal(str(output_path))} WITH ({PARQUET_COPY_OPTIONS})"
         )
 
 
