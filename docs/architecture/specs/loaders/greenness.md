@@ -78,7 +78,8 @@ The single `derive` step, reading the items that search found:
 
 1. Read the region feature (`region_record_ref`) and the acquisition polygon from
    the upstream region loader.
-2. No scene: write no observation, `details_json.outcome = "no_scenes"`.
+2. No scene: write no observation, retire what an earlier run wrote (section 5),
+   `details_json.outcome = "no_scenes"`.
 3. Build the composite in the CRS most scenes carry, on a 10 m grid aligned on
    multiples of 10 m covering the acquisition polygon. Each scene's scene
    classification, near infrared and red are read onto it (nearest); a pixel is an
@@ -92,8 +93,8 @@ The single `derive` step, reading the items that search found:
 5. Zonal statistics (exactextract, coverage-weighted, the geometries reprojected
    into the composite's CRS): per geometry the mean NDVI over valid pixels, the
    valid share of its area, and the share of its valid pixels at or above
-   `ndvi_threshold`. No valid pixel anywhere: no observation,
-   `outcome = "no_clear_pixel"`.
+   `ndvi_threshold`. No valid pixel anywhere: no observation, retire what an earlier
+   run wrote (section 5), `outcome = "no_clear_pixel"`.
 6. Write the observations (a geometry with no valid pixel gets `quality_flag="null"`),
    with `details_json`: the STAC URL, collection, year, CRS, resolution, scene ids,
    scenes with a clear pixel, the median clear observations per pixel, the cache
@@ -139,6 +140,12 @@ composite from the real scenes for Olomouc and Djibouti and requires legacy's LP
 
 `GreennessExpectations.expected_min_observations = 0`: a year with no clear scene
 writes none, and the indicators that need them are then not scheduled.
+
+Such a run's batch is empty, but it sits on features other loaders keep, so it would
+replace nothing and leave another year's rows current. It names every scope it wrote
+in `retired_observation_scopes` instead: the apply retires those keys, moving their
+generations, and the output manifest digests the emptied scopes. So an identical
+re-apply writes nothing, and a return to that year after a good one retires them again.
 
 ## 6. Error conditions
 

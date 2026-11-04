@@ -82,8 +82,8 @@ _RELATIONSHIP_DIGEST_PREFIX = "relationship:"
 
 
 def _observation_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | None:
-    """``(feature type, attribute key)`` of every observation ``batch`` wrote, or
-    ``None`` when a type cannot be resolved from the batch itself."""
+    """``(feature type, attribute key)`` of every observation ``batch`` wrote or
+    retired, or ``None`` when a type cannot be resolved from the batch itself."""
     if columnar:
         return (
             {(batch.features.type_slug, batch.observations.attribute_key)}
@@ -91,7 +91,7 @@ def _observation_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | Non
             else set()
         )
     type_of = {f.id: f.type_slug for f in batch.features}
-    pairs: set[tuple[str, str]] = set()
+    pairs = set(batch.retired_observation_scopes)
     for observation in batch.observations:
         type_slug = type_of.get(observation.feature_id)
         if type_slug is None:

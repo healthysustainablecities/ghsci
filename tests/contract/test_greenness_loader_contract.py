@@ -20,7 +20,11 @@ import ghsci.indicators.builtins  # noqa: F401 - the catalog the planner reads
 from ghsci.indicators.idl import ObservationInput
 from ghsci.indicators.planner import resolve_indicator_run_args
 from ghsci.indicators.registry import indicator_registry
-from ghsci.loaders.builtins.greenness import OBSERVATION_KEYS, GreennessLoader
+from ghsci.loaders.builtins.greenness import (
+    OBSERVATION_KEYS,
+    OBSERVATION_SCOPES,
+    GreennessLoader,
+)
 from ghsci.loaders.decorator import LoaderSpec
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
@@ -187,14 +191,15 @@ def _observation_inputs(keys: set[str]) -> set[tuple[str, str]]:
 
 
 @pytest.mark.contract
-def test_switching_green_space_off_takes_its_indicators_out_of_the_run(
+def test_retiring_green_observations_takes_its_indicators_out_of_the_run(
     project_backend: tuple[Any, ProjectId],
 ) -> None:
     """``GreennessLoader`` writes only observations, on features other loaders
     keep. Switched off, those used to stay current, and the planner's probe of
     prior state kept scheduling the six indicators from a source the project had
     turned off. Provisioning now retires them, so the run is the one a project
-    that never had green space gets, and switching back on brings them back."""
+    that never had green space gets, and switching back on brings them back. A year
+    that finds nothing does the same through the loader's empty batch."""
     backend, _ = project_backend
     off = make_project_config()
     on = off.model_copy(update={"green_space": GreenSpaceConfig(enabled=True)})
@@ -265,3 +270,8 @@ def test_switching_green_space_off_takes_its_indicators_out_of_the_run(
     assert run(on) == never_green
     write(set(OBSERVATION_KEYS))
     assert run(on) == green
+
+    backend.apply_curated_write_batch(
+        CuratedWriteBatch(retired_observation_scopes=list(OBSERVATION_SCOPES))
+    )
+    assert run(on) == never_green
