@@ -2,8 +2,8 @@
 
 Both engines, decoded from the tile bytes they serve: a native cell carries its
 own value; an overview block carries the bake's own aggregate of its members —
-plain mean, or population-weighted for a weighted slug — read back from the
-bake's overview export at every zoom. Only cells inside the reporting scope
+plain mean, population-weighted for a weighted slug, the largest for a count —
+read back from the bake's overview export at every zoom. Only cells inside the reporting scope
 count. The cells straddle (0, 0), so blocks sit on negative keys too.
 """
 
@@ -56,7 +56,9 @@ def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
         yield open_project(backend).backend
 
 
-def _seed_city(backend: Any) -> tuple[list[Any], str, TileIndicator, TileIndicator]:
+def _seed_city(
+    backend: Any,
+) -> tuple[list[Any], str, TileIndicator, TileIndicator, TileIndicator]:
     ftype, src, run = _seed(backend)
     features = backend.feature.bulk_insert_features(
         [
@@ -98,6 +100,13 @@ def _seed_city(backend: Any) -> tuple[list[Any], str, TileIndicator, TileIndicat
         values=[(f.id, cell[5]) for f, cell in zip(features, _CELLS, strict=True)],
         aggregation_method="weighted_mean",
     )
+    _seed_indicator_values(
+        backend,
+        slug="count_c",
+        values=[(f.id, cell[4]) for f, cell in zip(features, _CELLS, strict=True)],
+        unit="count",
+        aggregation_method="sum",
+    )
     sets = backend.indicator_result.current_succeeded_sets_by_slug(
         network_mode="walking"
     )
@@ -107,8 +116,9 @@ def _seed_city(backend: Any) -> tuple[list[Any], str, TileIndicator, TileIndicat
     return (
         list(features),
         key,
-        TileIndicator(IndicatorResultSetId(sets["plain_b"].id), "plain_b", False),
-        TileIndicator(IndicatorResultSetId(sets["score_a"].id), "score_a", True),
+        TileIndicator(IndicatorResultSetId(sets["plain_b"].id), "plain_b", "mean"),
+        TileIndicator(IndicatorResultSetId(sets["score_a"].id), "score_a", "weighted"),
+        TileIndicator(IndicatorResultSetId(sets["count_c"].id), "count_c", "peak"),
     )
 
 
@@ -149,10 +159,10 @@ def _served(backend: Any, key: str, indicator: TileIndicator, z: int) -> dict[st
 
 
 def test_a_native_tile_carries_each_cells_own_value(project_backend: Any) -> None:
-    features, key, plain, weighted = _seed_city(project_backend)
+    features, key, plain, weighted, count = _seed_city(project_backend)
     ids = [str(f.id) for f in features]
 
-    for indicator, column in ((plain, 4), (weighted, 5)):
+    for indicator, column in ((plain, 4), (weighted, 5), (count, 4)):
         served = _served(project_backend, key, indicator, PYRAMID_NATIVE_Z)
         assert set(served) == set(ids)
         for i, cell in enumerate(_CELLS):
@@ -163,23 +173,23 @@ def test_a_native_tile_carries_each_cells_own_value(project_backend: Any) -> Non
 def test_overview_blocks_carry_the_values_the_bake_exports(
     project_backend: Any, tmp_path: Path
 ) -> None:
-    _, key, plain, weighted = _seed_city(project_backend)
+    _, key, plain, weighted, count = _seed_city(project_backend)
     paths = [tmp_path / f"level{i}.fgb" for i in range(PYRAMID_NATIVE_Z)]
     project_backend.feature.export_layer_overviews_flatgeobuf(
         type_slug="grid_cell",
         finest_block_m=pyramid_block_m(PYRAMID_NATIVE_Z - 1),
         output_paths=paths,
         include_observation="population_total",
-        include_indicators=("plain_b", "score_a"),
+        include_indicators=("plain_b", "score_a", "count_c"),
         indicator_scope=reporting_scope_feature_ids(project_backend, "grid_cell"),
     )
     from pyogrio.raw import read
 
     for level, path in enumerate(paths):
         z = PYRAMID_NATIVE_Z - 1 - level
-        meta, _, _, fields = read(path, columns=["id", "plain_b", "score_a"])
+        meta, _, _, fields = read(path, columns=["id", "plain_b", "score_a", "count_c"])
         bake = dict(zip(meta["fields"], fields, strict=True))
-        for indicator in (plain, weighted):
+        for indicator in (plain, weighted, count):
             served = _served(project_backend, key, indicator, z)
             expected = {
                 str(i): (None if v != v else float(v))
@@ -197,8 +207,18 @@ def test_overview_blocks_carry_the_values_the_bake_exports(
                     assert value == pytest.approx(want, rel=1e-12), (indicator.slug, z)
 
 
+def test_a_block_of_a_count_shows_its_busiest_cell(project_backend: Any) -> None:
+    """a (1) and b (2) share a block at z3. The mean of the same values is 1.5: on a
+    sparse count, a fraction under every class of the map."""
+    _, key, plain, _, count = _seed_city(project_backend)
+    assert 1.5 in _served(project_backend, key, plain, 3).values()
+    shown = set(_served(project_backend, key, count, 3).values())
+    assert 2.0 in shown
+    assert 1.5 not in shown
+
+
 def test_an_indicator_tile_needs_the_stored_pyramid(project_backend: Any) -> None:
-    _, _, plain, _ = _seed_city(project_backend)
+    _, _, plain, _, _ = _seed_city(project_backend)
     with pytest.raises(ValueError, match="stored pyramid"):
         project_backend.feature.read_layer_tile(
             type_slug="grid_cell", z=12, x=2047, y=2047, indicator=plain

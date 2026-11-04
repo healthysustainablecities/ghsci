@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { choroplethScale, sampleRamp } from './scale';
-import { fixedScaleFor } from './fixedScales';
+import { emptyBelowFor, fixedScaleFor, isCount } from './fixedScales';
 
 const RAMP = ['#000', '#222', '#444', '#666', '#888', '#aaa', '#fff'];
 
@@ -77,11 +77,10 @@ describe('fixed domain — one ruler per unit, not one per city', () => {
 		expect([b.min, b.max]).toEqual([0, 100]);
 	});
 
-	it('without the domain, the same data collapses to one class — the reported bug', () => {
-		// Quantile-7 breaks all land on 100, `dedupeBreaks` drops them, every cell
-		// paints the ramp's high colour — including the 764 with zero access.
-		const collapsed = choroplethScale(TURIN_TRANSIT, { method: 'quantile', classes: 7 }, RAMP);
-		expect(collapsed.breaks).toEqual([]);
+	it('without the domain, the same data keeps two classes, but on its own ruler', () => {
+		// Quantile-7 breaks all land on 100: one class of the top value, over the rest.
+		const own = choroplethScale(TURIN_TRANSIT, { method: 'quantile', classes: 7 }, RAMP);
+		expect(own.breaks).toEqual([100]);
 
 		// With the fixed domain the zero-access cells separate from the saturated ones:
 		// 0 sits below the first break, 100 above the last.
@@ -93,6 +92,62 @@ describe('fixed domain — one ruler per unit, not one per city', () => {
 		const s = choroplethScale([], PCT.classification, RAMP, PCT.domain);
 		expect(s.breaks).toEqual([20, 40, 60, 80]);
 		expect([s.min, s.max]).toEqual([0, 100]);
+	});
+});
+
+describe('whole numbers', () => {
+	// The bar counts of the cells that hold one, as the 101-point summary gives them.
+	const bars = [...Array.from({ length: 80 }, () => 1), ...Array.from({ length: 15 }, () => 2)];
+	const counts = [...bars, 3, 3, 3.4, 4, 4.6, 5];
+
+	it('breaks on whole numbers, so no class falls between two values', () => {
+		const scale = choroplethScale(
+			counts,
+			{ method: 'quantile', classes: 7 },
+			RAMP,
+			undefined,
+			true
+		);
+		expect(scale.breaks.every(Number.isInteger)).toBe(true);
+		expect(scale.breaks).toEqual([...new Set(scale.breaks)]);
+		expect(scale.colors).toHaveLength(scale.breaks.length + 1);
+	});
+
+	it('leaves other scales where the data puts them', () => {
+		const scale = choroplethScale(counts, { method: 'equal', classes: 5 }, RAMP);
+		expect(scale.breaks).toHaveLength(4);
+		expect(scale.breaks[0]).toBeCloseTo(1.8);
+	});
+
+	it('a count of one value is a single class', () => {
+		const scale = choroplethScale(
+			[1, 1, 1],
+			{ method: 'quantile', classes: 7 },
+			RAMP,
+			undefined,
+			true
+		);
+		expect(scale).toMatchObject({ breaks: [], min: 1, max: 1 });
+	});
+});
+
+describe('isCount', () => {
+	it('is the count unit only', () => {
+		expect(isCount('count')).toBe(true);
+		expect(isCount('percent_0_100')).toBe(false);
+		expect(isCount(null)).toBe(false);
+	});
+});
+
+describe('emptyBelowFor', () => {
+	it('hides the cells of a count that hold nothing, and of the density map', () => {
+		expect(emptyBelowFor({ slug: 'grid_dest_count_bar', unit: 'count' })).toBe(1);
+		expect(emptyBelowFor({ slug: 'population_per_sqkm', unit: 'people_per_km2' })).toBe(1);
+	});
+
+	it('paints every other metric, and nothing selected', () => {
+		expect(emptyBelowFor({ slug: 'pct_access_500m_cafe_score', unit: 'score_0_100' })).toBeNull();
+		expect(emptyBelowFor(null)).toBeNull();
 	});
 });
 

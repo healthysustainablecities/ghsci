@@ -38,7 +38,13 @@ from pyogrio.raw import write_arrow
 from ghsci.spatial.geoparquet import GEOMETRY_COLUMN, layer_file_metadata
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import FeatureId, ProjectId, ScenarioId
-from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild, TileIndicator
+from ghsci.storage.interfaces.feature import (
+    BlockRule,
+    GridBlock,
+    GridPyramidBuild,
+    TileIndicator,
+    block_rule,
+)
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._layer_crs import crs_srid as _srid
 from ghsci_server.storage_postgres._layer_crs import layer_geometry_crs
@@ -414,7 +420,8 @@ class PostgresTileReader:
         ``ok`` values of cells inside the reporting scope count, a native cell
         carries its own, a block the sum over count of its members — or, for a
         weighted slug, the population-weighted mean, plain when the weight is
-        zero. Population comes from the pyramid, keyed to the same grid."""
+        zero, and for a count its largest member. Population comes from the
+        pyramid, keyed to the same grid."""
         from ghsci.spatial.pmtiles import MAX_DYNAMIC_TILE_FEATURES, PYRAMID_NATIVE_Z
 
         # The slug names the attribute, as on the baked archive; quoted as an
@@ -462,7 +469,9 @@ class PostgresTileReader:
         # the negative keys west and south of (0, 0).
         divisor = 1 << (PYRAMID_NATIVE_Z - 1 - z)
         mean = "sum(r.value_numeric) / nullif(count(r.value_numeric), 0)"
-        if indicator.weighted:
+        if indicator.block == "peak":
+            value = "max(r.value_numeric)"
+        elif indicator.block == "weighted":
             weight = "sum(coalesce(c.population, 0)) FILTER (WHERE r.value_numeric IS NOT NULL)"
             weighted = (
                 "sum(r.value_numeric * coalesce(c.population, 0))"
@@ -871,24 +880,21 @@ class PostgresTileReader:
                 output_path=output_path,
             )
 
-    def _pop_weighted_slugs(self, slugs: tuple[str, ...]) -> frozenset[str]:
-        """Which of ``slugs`` declare ``aggregation_method = 'weighted_mean'``
-        — the DuckDB twin's policy (its docstring carries the rationale),
-        against this project's definition base table (not the status-filtered
-        view, so a deprecated-but-baked slug keeps its weighting). The column
-        is a Postgres ENUM; the quoted literal coerces, a text parameter
-        would need a cast."""
+    def _block_rules(self, slugs: tuple[str, ...]) -> dict[str, BlockRule]:
+        """Each of ``slugs``'s :func:`block_rule`: the DuckDB twin's policy (its
+        docstring carries the rationale), against this project's definition
+        base table (not the status-filtered view, so a deprecated-but-baked
+        slug keeps its rule). The method is a Postgres ENUM, read as text."""
         if not slugs:
-            return frozenset()
+            return {}
         slug_ph = ", ".join("%s" for _ in slugs)
         with self._connections.connection() as conn:
             rows = conn.execute(
-                "SELECT slug FROM indicator_definition "
-                f"WHERE slug IN ({slug_ph}) "
-                "AND aggregation_method = 'weighted_mean'",
+                "SELECT slug, unit, aggregation_method::text "
+                f"FROM indicator_definition WHERE slug IN ({slug_ph})",
                 [*slugs],
             ).fetchall()
-        return frozenset(str(r[0]) for r in rows)
+        return {str(slug): block_rule(unit, method) for slug, unit, method in rows}
 
     def _projection(
         self,
@@ -1096,15 +1102,18 @@ class PostgresTileReader:
         ``aggregation_method = 'weighted_mean'`` are weighted by
         ``population_total``, the rule of ``pop_weighted_block_agg_sql``: members
         whose value is NULL stay out of both sums, and a block with no
-        population takes the plain mean."""
+        population takes the plain mean. A count carries its largest member up
+        the levels instead (``block_rule``)."""
         ind_cte, ind_join, obs_join, params = self._projection(
             include_observation, include_indicators, indicator_scope
         )
         observed = include_observation is not None
+        rules = self._block_rules(include_indicators)
+        peak = {slug for slug, rule in rules.items() if rule == "peak"}
         weighted = (
-            self._pop_weighted_slugs(include_indicators)
-            if include_indicators and include_observation == "population_total"
-            else frozenset()
+            {slug for slug, rule in rules.items() if rule == "weighted"}
+            if include_observation == "population_total"
+            else set()
         )
         member = (
             "member AS (SELECT f.id::text AS id, f.name AS name"
@@ -1125,6 +1134,9 @@ class PostgresTileReader:
                 if observed:
                     sums += ["sum(obs_value) AS obs_s", "count(obs_value) AS obs_n"]
                 for slug in include_indicators:
+                    if slug in peak:
+                        sums.append(f"max({slug}) AS {slug}__p")
+                        continue
                     sums += [f"sum({slug}) AS {slug}__s", f"count({slug}) AS {slug}__n"]
                     if slug in weighted:
                         sums += [
@@ -1143,6 +1155,9 @@ class PostgresTileReader:
             if observed:
                 sums += ["sum(obs_s) AS obs_s", "sum(obs_n)::bigint AS obs_n"]
             for slug in include_indicators:
+                if slug in peak:
+                    sums.append(f"max({slug}__p) AS {slug}__p")
+                    continue
                 sums += [
                     f"sum({slug}__s) AS {slug}__s",
                     f"sum({slug}__n)::bigint AS {slug}__n",
@@ -1163,6 +1178,9 @@ class PostgresTileReader:
             if observed:
                 cols.append(f"obs_s / nullif(obs_n, 0) AS {include_observation}")
             for slug in include_indicators:
+                if slug in peak:
+                    cols.append(f"{slug}__p AS {slug}")
+                    continue
                 mean = f"{slug}__s / nullif({slug}__n, 0)"
                 cols.append(
                     f"CASE WHEN {slug}__w > 0 THEN {slug}__wv / {slug}__w"

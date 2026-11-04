@@ -260,7 +260,7 @@ def test_an_indicator_overview_tile_never_probes_a_value_per_member(rig: Any) ->
     assert ensure_grid_pyramid(handle) is not None
     key = current_grid_pyramid(handle)
     assert key is not None
-    indicator = TileIndicator(IndicatorResultSetId(rsid), "walkability", True)
+    indicator = TileIndicator(IndicatorResultSetId(rsid), "walkability", "weighted")
     src, params = handle.feature._tiles._indicator_tile_src(  # noqa: SLF001
         indicator=indicator,
         pyramid_key=key,
