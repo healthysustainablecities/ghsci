@@ -114,6 +114,17 @@ class ObservationRepository(Protocol):
         observations don't outlive their feature. Idempotent."""
         ...
 
+    def retire_current_observations_of_key(self, attribute_key: str) -> int:
+        """Retire every current observation of one key, on any feature type, and
+        move the generations those retirements touch. Returns the number retired;
+        0 (and no generation change) when none was current.
+
+        For a key whose producing loader is no longer in the plan, on features
+        other loaders keep (green space switched off): no write batch will name
+        it again, and those features stay current, so neither the batch's
+        replacement nor the orphan sweep can reach it.
+        """
+
     def exists_current_observation(
         self,
         *,

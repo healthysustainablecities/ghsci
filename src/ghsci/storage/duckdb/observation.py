@@ -260,6 +260,26 @@ class DuckdbObservationRepository:
             bump_generations(self._con, moved)
         return int(row[0]) if row else 0
 
+    def retire_current_observations_of_key(self, attribute_key: str) -> int:
+        with atomic(self._con):
+            # Read before the update: afterwards the rows no longer match.
+            moved = [
+                observation_term(type_slug, attribute_key)
+                for (type_slug,) in self._con.execute(
+                    "SELECT DISTINCT f.type_slug FROM curated.observation o "
+                    "JOIN curated.feature f ON f.id = o.feature_id "
+                    "WHERE o.is_current = TRUE AND o.attribute_key = ?",
+                    [attribute_key],
+                ).fetchall()
+            ]
+            row = self._con.execute(
+                "UPDATE curated.observation SET valid_to = ?, is_current = FALSE "
+                "WHERE is_current = TRUE AND attribute_key = ?",
+                [datetime.now(UTC), attribute_key],
+            ).fetchone()
+            bump_generations(self._con, moved)
+        return int(row[0]) if row else 0
+
     def exists_current_observation(
         self,
         *,

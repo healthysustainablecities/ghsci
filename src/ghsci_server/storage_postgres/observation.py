@@ -237,6 +237,28 @@ class PostgresObservationRepository:
             bump_generations(conn, self._project_id, moved)
             return int(cur.rowcount or 0)
 
+    def retire_current_observations_of_key(self, attribute_key: str) -> int:
+        with self._connections.unit_of_work(), self._connections.connection() as conn:
+            # Read before the update: afterwards the rows no longer match.
+            moved = [
+                observation_term(type_slug, attribute_key)
+                for (type_slug,) in conn.execute(
+                    "SELECT DISTINCT f.type_slug FROM observation o "
+                    "JOIN feature f ON f.project_id = o.project_id "
+                    "  AND f.id = o.feature_id "
+                    "WHERE o.project_id = %s AND o.is_current "
+                    "AND o.attribute_key = %s",
+                    (self._project_id, attribute_key),
+                ).fetchall()
+            ]
+            cur = conn.execute(
+                "UPDATE observation SET valid_to = %s, is_current = false "
+                "WHERE project_id = %s AND is_current AND attribute_key = %s",
+                (datetime.now(UTC), self._project_id, attribute_key),
+            )
+            bump_generations(conn, self._project_id, moved)
+            return int(cur.rowcount or 0)
+
     # -- reads -------------------------------------------------------
 
     def exists_current_observation(
