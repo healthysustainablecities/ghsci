@@ -59,6 +59,7 @@ const STEPS: Record<string, string> = {
 	network: 'Build street network',
 	open_space: 'Extract open space',
 	greenness: 'Measure greenery',
+	custom_areas: 'Load custom areas',
 	urban_heat: 'Measure urban heat',
 	poi: 'Extract destinations',
 	raster_grid: 'Build population grid',
@@ -81,6 +82,7 @@ export const LOADER_ORDER = [
 	'network',
 	'open_space',
 	'greenness',
+	'custom_areas',
 	'poi',
 	'raster_grid',
 	'urban_heat',
@@ -255,13 +257,13 @@ export function reasonText(code: string): string {
 type AffectedNode = components['schemas']['AffectedNode'];
 
 /** A data-preparation step by what it makes: the map layer's own name, so this
- *  line and the layer list agree; greenness and urban heat, which draw no layer,
- *  by their subject. */
+ *  line and the layer list agree; the three that draw no layer by their subject. */
 const LOADER_NOUNS: Record<string, () => string> = {
 	region: m.map_layer_region,
 	network: m.map_layer_network,
 	open_space: m.map_layer_open_space,
 	greenness: m.settings_section_green_space,
+	custom_areas: m.settings_section_custom_areas,
 	urban_heat: m.urban_heat_label,
 	poi: m.map_layer_poi,
 	raster_grid: m.map_layer_population,

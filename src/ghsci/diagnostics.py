@@ -86,6 +86,7 @@ _DEFAULT_USER_MESSAGE = "An unexpected error stopped the build."
 # shared-core hash). Give them a code when that code changes anyway.
 _MESSAGE_SUBTYPES = (
     ("metric_crs ", "metric_crs_invalid"),
+    ("CustomAreasLoader: ", "custom_areas_source_invalid"),
     ("RasterGridLoader: region bounds ", "population_source_invalid"),
     ("RasterGridLoader: grid cell ", "population_source_invalid"),
     ("indicator run rejected: street_network.profile=", "directed_network_profile"),

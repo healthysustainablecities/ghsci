@@ -189,6 +189,7 @@ _SETTINGS_ONLY_IDS = Provisioned(
             "poi",
             "open_space",
             "pt_stop",
+            "custom_area",
         )
     },
     sources={},
@@ -753,6 +754,31 @@ def _shape_osm_chain(
             **(
                 {"metric_crs": project_config.metric_crs.id}
                 if legacy_ee and project_config.metric_crs is not None
+                else {}
+            ),
+        }
+
+    # ---- The user's own polygons (only when configured; ADR 0020) --
+    areas_canonical = static_config.canonical_custom_areas_params
+    if areas_canonical is not None:
+        from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
+
+        loader_classes.append(CustomAreasLoader)
+        params_by_role["custom_areas"] = {
+            **areas_canonical,
+            "feature_type_id": str(ft["custom_area"]),
+            "region_record_ref": REGION_SOURCE_RECORD_REF,
+            # Measured as the region is, so an area and its city share one rule.
+            **(
+                {
+                    "planar_area": True,
+                    "metric_crs": (
+                        project_config.metric_crs.id
+                        if project_config.metric_crs is not None
+                        else None
+                    ),
+                }
+                if policy.region_area == "planar"
                 else {}
             ),
         }

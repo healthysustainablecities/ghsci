@@ -157,6 +157,10 @@ function wireGet(
 		indicatorsAffected?: Record<string, unknown>[];
 		/** The workspace's `reports`; none by default. */
 		reports?: { status: string; items: Record<string, unknown>[] };
+		/** GET /area-summary. */
+		areaSummary?: Record<string, unknown>;
+		/** GET /city-summary's figures. */
+		cityFigures?: { slug: string; value: number }[];
 	} = {}
 ) {
 	const resultsStatus = opts.resultsStatus ?? 'current';
@@ -234,6 +238,11 @@ function wireGet(
 						reason_codes: resultsReasonCodes,
 						items: descriptors.filter((item) => item.result_grain === 'region')
 					},
+					area_indicators: {
+						status: artifactStatus(resultsStatus),
+						reason_codes: resultsReasonCodes,
+						items: descriptors.filter((item) => item.result_grain === 'custom_area')
+					},
 					reports: opts.reports ?? { status: 'absent', items: [] }
 				},
 				error: undefined
@@ -308,6 +317,12 @@ function wireGet(
 					]
 				}));
 			return Promise.resolve({ data: { items: families }, error: undefined });
+		}
+		if (path.endsWith('/area-summary')) {
+			return Promise.resolve({ data: opts.areaSummary, error: undefined });
+		}
+		if (path.endsWith('/city-summary')) {
+			return Promise.resolve({ data: { figures: opts.cityFigures ?? [] }, error: undefined });
 		}
 		// The /values columns transport is mocked at the module seam below, not here.
 		// Run progress — the chain effect waits on a TERMINAL status here.
@@ -842,6 +857,99 @@ test('the first computed indicator is auto-selected', async () => {
 	await expect
 		.element(screen.getByTestId('results-legend').getByText('Population density'))
 		.toBeVisible();
+});
+
+test('a measure moves the map to the areas, and a grid metric moves it back', async () => {
+	const areaItem = {
+		...densityItem,
+		slug: 'area_pop_per_sqkm',
+		name: 'Population density per custom area',
+		result_grain: 'custom_area',
+		result_set_id: 'rs-area'
+	};
+	const area = (id: string, name: string, density: number) => ({
+		type: 'Feature',
+		id,
+		geometry: null,
+		properties: { name, area_pop_per_sqkm: density, area_population: 1000, analysed_share: 1 }
+	});
+	const twin = {
+		key: 'density-city',
+		label: 'City density',
+		summary: '',
+		unit_label: 'people per km²',
+		topic: 'density',
+		topic_label: 'Density',
+		grains: [
+			{
+				grain: 'region',
+				slug: 'pop_per_sqkm',
+				label: 'Whole city',
+				unit_label: 'x',
+				basis_note: ''
+			}
+		]
+	};
+	const grid = {
+		key: 'population_per_sqkm',
+		label: 'Population density',
+		summary: '',
+		unit_label: 'people per km²',
+		topic: 'density',
+		topic_label: 'Density',
+		grains: [
+			{
+				grain: 'grid_cell',
+				slug: 'population_per_sqkm',
+				label: 'Map',
+				unit_label: 'x',
+				basis_note: ''
+			}
+		]
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [
+			densityItem,
+			areaItem,
+			{ ...densityItem, slug: 'pop_per_sqkm', result_grain: 'region', result_set_id: 'rs-city' }
+		],
+		families: [grid, twin],
+		values: { c0: 1000, c1: 3000 },
+		cityFigures: [{ slug: 'pop_per_sqkm', value: 5000 }],
+		areaSummary: {
+			type: 'FeatureCollection',
+			file_overlaps: false,
+			indicators: [
+				{
+					slug: 'area_pop_per_sqkm',
+					name: 'Population density per custom area',
+					unit: 'people_per_km2',
+					region_slug: 'pop_per_sqkm'
+				}
+			],
+			features: [area('a', 'North', 8000), area('b', 'South', 2000)]
+		}
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+
+	await screen.getByTestId('rail-icon-areas').click();
+	await screen.getByRole('combobox').selectOptions('City density');
+
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-visible', 'false');
+	expect(screen.getByTestId('results-legend').query()).toBeNull();
+	const legend = screen.getByTestId('areas-legend');
+	await expect.element(legend.getByText('City density')).toBeVisible();
+	await expect.element(legend.getByText('Whole city:', { exact: false })).toBeVisible();
+	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
+
+	await screen.getByTestId('rail-icon-indicators').click();
+	await screen.getByRole('button', { name: 'Population density' }).click();
+
+	await expect.element(map).toHaveAttribute('data-visible', 'true');
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+	expect(screen.getByTestId('areas-legend').query()).toBeNull();
 });
 
 test('nothing is painted until the values arrive, then they are applied to the map', async () => {

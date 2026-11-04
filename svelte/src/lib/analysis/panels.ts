@@ -10,9 +10,10 @@
 // every user's open/closed state. Order here is the order on screen, in both the
 // expanded rail and the collapsed icon strip. Labels are getters: a message
 // resolves when read, once the app's language is known.
-import { Download, Layers, ListTree } from '@lucide/svelte';
+import { Download, Layers, ListTree, Shapes } from '@lucide/svelte';
 import { panelAvailability } from '#lib/analysis/panelAvailability.js';
 import type { AnalysisPanel } from '#lib/analysis/workspace.js';
+import AreasPanel from '#lib/components/analysis/panels/AreasPanel.svelte';
 import DownloadPanel from '#lib/components/analysis/panels/DownloadPanel.svelte';
 import IndicatorsPanel from '#lib/components/analysis/panels/IndicatorsPanel.svelte';
 import MapLayersPanel from '#lib/components/analysis/panels/MapLayersPanel.svelte';
@@ -28,6 +29,15 @@ export const analysisPanelRegistry: AnalysisPanel[] = [
 		icon: ListTree,
 		component: IndicatorsPanel,
 		isAvailable: panelAvailability.indicators
+	},
+	{
+		id: 'areas',
+		get label() {
+			return m.analysis_tool_areas();
+		},
+		icon: Shapes,
+		component: AreasPanel,
+		isAvailable: panelAvailability.areas
 	},
 	{
 		id: 'layers',

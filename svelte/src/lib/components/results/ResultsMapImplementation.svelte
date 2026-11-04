@@ -20,6 +20,8 @@
 	} from '#lib/components/layers/layerCatalog.js';
 	import { ensurePmtilesProtocol } from '#lib/components/layers/pmtilesProtocol.js';
 	import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
+	import type { AreaFrame } from '#lib/components/analysis/areaModel.js';
+	import AreaChoroplethLayer, { AREA_FILL } from './AreaChoroplethLayer.svelte';
 	import { choroplethOpacityExpr } from './choroplethOpacity';
 	import { whenSourceReady } from './sourceSwap';
 	import { browser } from '$app/env';
@@ -53,7 +55,8 @@
 		visible = true,
 		manifestLayers = [],
 		manifestVersion = null,
-		coverageGate = null
+		coverageGate = null,
+		areas = null
 
 		/** The manifest entry for the grain being painted — the zoom range and the
 		 *  native zoom. `null` before the manifest resolves. */
@@ -109,6 +112,8 @@
 		/** The built methodology's transit coverage gate: a stop's card states what the
 		 *  frequent-service indicators count. */
 		coverageGate?: number | null;
+		/** The user's areas, coloured by a measure, over everything else. */
+		areas?: AreaFrame | null;
 	} = $props();
 
 	// The key the tooltip reads the hovered value from.
@@ -351,6 +356,33 @@
 				}
 			]);
 		}
+		if (areas && !areas.summary.file_overlaps) {
+			const { slug, label, unitLabel } = areas.measure;
+			entries.unshift([
+				AREA_FILL,
+				{
+					tooltip: {
+						title: (props) => String(props.name ?? ''),
+						fields: [
+							{
+								key: ATTR,
+								label,
+								format: (value) => `${formatHeadline(Number(value), unitLabel)} ${unitLabel}`
+							},
+							{
+								key: 'area_population',
+								label: m.legend_column_people(),
+								format: (value) => formatHeadline(Number(value), 'people')
+							}
+						]
+					},
+					resolve: (feature) => {
+						const value = hoverValue(feature, slug);
+						return value === null ? null : { ...feature.properties, [ATTR]: value };
+					}
+				}
+			]);
+		}
 		return new Map([...entries, ...manifestHoverLayers(manifestLayers, coverageGate)]);
 	});
 </script>
@@ -413,6 +445,10 @@
 			{/if}
 		{/each}
 	{/key}
+
+	{#if areas}
+		<AreaChoroplethLayer frame={areas} />
+	{/if}
 
 	<!-- The boundary STAND-IN, for a project whose manifest has no `region` entry —
 		 before the first run, or while one is being rebuilt. Nothing to toggle then,

@@ -53,12 +53,15 @@ export function compareSections(
 	return cityProfileFirst([...sections.values()]);
 }
 
+/** One CSV field, quoted when it has to be. */
+export const csvCell = (text: string) =>
+	/[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+
 /** The comparison as CSV: topic, measure and unit, then one column per city. */
 export function compareCsv(
 	sections: readonly { label: string; rows: readonly CompareRow[] }[],
 	cities: readonly string[]
 ): string {
-	const cell = (text: string) => (/[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
 	const lines = [['Topic', 'Measure', 'Unit', ...cities]];
 	for (const section of sections) {
 		for (const row of section.rows) {
@@ -70,5 +73,5 @@ export function compareCsv(
 			]);
 		}
 	}
-	return lines.map((line) => line.map(cell).join(',')).join('\n') + '\n';
+	return lines.map((line) => line.map(csvCell).join(',')).join('\n') + '\n';
 }

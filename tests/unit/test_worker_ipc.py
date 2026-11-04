@@ -324,6 +324,35 @@ def test_worker_threads_population_cache_dir_into_resolve(
 
 
 @pytest.mark.unit
+def test_worker_threads_the_staged_custom_areas_file_into_resolve(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The worker reassembles the static config field by field, so a field left out
+    here reaches the loader as no file, and only the worker path shows it."""
+    params = {
+        "source_path": str(tmp_path / "staging" / "areas.gpkg"),
+        "name_column": None,
+    }
+    job = _job(tmp_path).model_copy(update={"canonical_custom_areas_params": params})
+    job = WorkerJob.model_validate_json(job.model_dump_json())
+
+    captured: dict[str, Any] = {}
+
+    def _fake_resolve(config: Any, project_backend: Any, **kwargs: Any) -> object:
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(
+        "ghsci.orchestration.resolver.resolve_apply_args", _fake_resolve
+    )
+
+    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
+    _resolve_worker_apply_args(deployment, object(), object(), job)
+
+    assert captured["static_config"].canonical_custom_areas_params == params
+
+
+@pytest.mark.unit
 def test_worker_threads_canonical_gtfs_params_into_resolve(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

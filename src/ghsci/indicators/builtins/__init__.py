@@ -27,6 +27,8 @@ The catalog is organised one home per concept:
                                greenness loader's NDVI
 - ``_rollups``               — every grid_cell + region rollup (a coarser-grain
                                indicator = the finer grain aggregated up), one table
+- ``custom_areas``           — the indicators of the user's own polygons, a grain
+                               whose members come from geometry, not containment
 - ``_spatial_ops``           — the shared spatial primitives (CRS, region, cell
                                polygons, point counting, areas), one copy each
 
@@ -51,5 +53,6 @@ from ghsci.indicators.builtins import (  # noqa: F401  (side-effect imports)
     accessibility,
     city_profile,
     composites,
+    custom_areas,
     green_space,
 )

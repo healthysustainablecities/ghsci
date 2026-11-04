@@ -27,11 +27,24 @@
 	import { projectPath } from '#lib/nav/paths.js';
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+	import { areaSummaryQuery } from '#lib/api/areaSummary.js';
+	import { citySummaryQuery } from '#lib/api/citySummary.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { catalogMetricsQuery } from '#lib/api/metrics.js';
+	import {
+		areaCsv,
+		areaMeasures,
+		areaRows,
+		areaScale,
+		areaTally,
+		type AreaFrame
+	} from '#lib/components/analysis/areaModel.js';
 	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
+	import { paletteRamp } from '#lib/components/layers/palettes.js';
 	import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { formatHeadline } from '#lib/utils.js';
 
 	const projectId = () => projectStore.id;
 	const projectWorkspace = projectWorkspaceQuery(projectId);
@@ -99,6 +112,42 @@
 		new Set((indicatorPhase?.tasks ?? []).map((task) => task.key))
 	);
 
+	// --- the user's areas ---------------------------------------------------
+	// One surface at a time: while a measure is chosen the areas are on the map and
+	// the grid and its legend are off, so the grid's eye cannot bring it back under
+	// them. Choosing a grid metric clears the measure.
+	const resultSets = (items: { result_set_id: string }[] | undefined) =>
+		(items ?? []).map((item) => item.result_set_id).join(',') || null;
+	const areaVersion = $derived(resultSets(projectWorkspace.data?.area_indicators.items));
+	const areaSummary = areaSummaryQuery(projectId, () => areaVersion);
+	const citySummary = citySummaryQuery(projectId, () =>
+		areaVersion ? resultSets(projectWorkspace.data?.city_indicators.items) : null
+	);
+	const areaCatalog = catalogMetricsQuery(() => areaVersion !== null);
+	const measures = $derived(
+		areaMeasures(areaSummary.data, areaCatalog.data?.items ?? [], citySummary.data?.figures ?? [])
+	);
+	let areaSlug = $state<string | null>(null);
+	$effect(() => {
+		projectId();
+		areaSlug = null;
+	});
+	const areaMeasure = $derived(measures.find((item) => item.slug === areaSlug) ?? null);
+	const rows = $derived(areaRows(areaSummary.data, areaMeasure?.slug ?? null));
+	const areaFrame = $derived.by<AreaFrame | null>(() => {
+		const summary = areaSummary.data;
+		if (!summary || !areaMeasure) return null;
+		const ramp = (classes: number) => paletteRamp(prefsStore.prefs.palette, classes);
+		return { summary, measure: areaMeasure, scale: areaScale(rows, areaMeasure.unit, ramp) };
+	});
+	const areaReference = $derived(
+		areaMeasure?.cityValue != null
+			? msg.legend_city_reference({
+					value: `${formatHeadline(areaMeasure.cityValue, areaMeasure.unitLabel)} ${areaMeasure.unitLabel}`
+				})
+			: null
+	);
+
 	const workspace: AnalysisWorkspace = {
 		get projectId() {
 			return projectStore.id;
@@ -121,7 +170,26 @@
 		get upcomingTopics() {
 			return upcomingTopics(upcomingCatalog.data?.items ?? [], scheduledIndicators);
 		},
-		selectFamily: results.selectFamily,
+		selectFamily(key) {
+			areaSlug = null;
+			results.selectFamily(key);
+		},
+		get areaMeasures() {
+			return measures;
+		},
+		get areaMeasure() {
+			return areaMeasure;
+		},
+		get areaRows() {
+			return rows;
+		},
+		get areasOverlap() {
+			return areaSummary.data?.file_overlaps ?? false;
+		},
+		selectAreaMeasure(slug) {
+			areaSlug = slug;
+		},
+		areaCsv: () => (areaSummary.data ? areaCsv(areaSummary.data) : ''),
 		get layers() {
 			return layerState.layers;
 		},
@@ -332,7 +400,8 @@
 						regionFetchable={ready}
 						regionFallback={!layerState.regionInManifest}
 						regionFallbackGeometry={layerState.regionPreviewGeometry}
-						visible={results.indicatorVisible}
+						visible={results.indicatorVisible && !areaFrame}
+						areas={areaFrame}
 						manifestLayers={layerState.activeLayers}
 						manifestVersion={prepared?.generation ?? null}
 						coverageGate={workflow.coverageGate}
@@ -360,7 +429,7 @@
 				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
 					 a chip at the top of the map, clear of the city, gone as soon as the
 					 tiles arrive. There is nothing to do but wait. -->
-				{#if frame && results.indicatorVisible && tilesUnavailable && !switching}
+				{#if frame && !areaFrame && results.indicatorVisible && tilesUnavailable && !switching}
 					<p
 						role="status"
 						data-testid="map-blocked"
@@ -375,7 +444,23 @@
 						 with the map while a newer metric is loading. It carries the layer's ⓘ
 						 and eye, so it stays when the surface is hidden — it is how the surface
 						 comes back. -->
-				{#if frame}
+				{#if areaFrame}
+					<!-- No colours to key when the areas overlap: the map draws outlines. -->
+					{#if !areaFrame.summary.file_overlaps}
+						<div
+							data-testid="areas-legend"
+							class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md"
+						>
+							<GraduatedLegend
+								scale={areaFrame.scale}
+								classes={areaTally(rows, areaFrame.scale)}
+								label={areaFrame.measure.label}
+								countLabel={msg.legend_column_areas()}
+								reference={areaReference}
+							/>
+						</div>
+					{/if}
+				{:else if frame}
 					{@const painted = results.paintedMetric}
 					<!-- Opaque, so its small text keeps its contrast over any map (WCAG 1.4.3). -->
 					<div

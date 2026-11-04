@@ -1,0 +1,74 @@
+import { render } from 'vitest-browser-svelte';
+import { expect, test, vi } from 'vitest';
+import AreasPanel from './AreasPanel.svelte';
+import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+import type { AreaMeasure, AreaRow } from '#lib/components/analysis/areaModel.js';
+
+const measure: AreaMeasure = {
+	slug: 'area_pop_food',
+	regionSlug: 'pop_food',
+	label: 'Food market',
+	unit: 'percent_0_100',
+	unitLabel: '% with access',
+	cityValue: 69.5
+};
+
+const row = (name: string, value: number | null, analysedShare = 1): AreaRow => ({
+	id: name,
+	name,
+	value,
+	people: 1200,
+	analysedShare
+});
+
+function workspace(overrides: Partial<AnalysisWorkspace>): AnalysisWorkspace {
+	return {
+		areaMeasures: [measure],
+		areaMeasure: null,
+		areaRows: [row('North', null)],
+		areasOverlap: false,
+		selectAreaMeasure: () => {},
+		areaCsv: () => 'name\n',
+		...overrides
+	} as AnalysisWorkspace;
+}
+
+test('without a measure the list is the areas and their people', async () => {
+	const screen = await render(AreasPanel, { workspace: workspace({}) });
+
+	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
+	await expect.element(screen.getByText('1,200')).toBeVisible();
+	await expect.element(screen.getByTestId('areas-city')).not.toBeInTheDocument();
+});
+
+test('picking a measure reports it, and the empty choice goes back to the grid', async () => {
+	const selectAreaMeasure = vi.fn();
+	const screen = await render(AreasPanel, { workspace: workspace({ selectAreaMeasure }) });
+
+	await screen.getByRole('combobox').selectOptions('Food market');
+	expect(selectAreaMeasure).toHaveBeenLastCalledWith('area_pop_food');
+
+	await screen.getByRole('combobox').selectOptions('Show the grid instead');
+	expect(selectAreaMeasure).toHaveBeenLastCalledWith(null);
+});
+
+test('with a measure the list reads against the whole city and says what lies outside', async () => {
+	const screen = await render(AreasPanel, {
+		workspace: workspace({
+			areaMeasure: measure,
+			areaRows: [row('North', 74.4), row('Coast', 52.8, 0.2)]
+		})
+	});
+
+	await expect.element(screen.getByTestId('areas-city').getByText('69.5')).toBeVisible();
+	await expect.element(screen.getByText('74.4')).toBeVisible();
+	await expect.element(screen.getByText('20% inside the study region')).toBeVisible();
+});
+
+test('overlapping areas say why the map shows outlines', async () => {
+	const screen = await render(AreasPanel, {
+		workspace: workspace({ areaMeasure: measure, areasOverlap: true })
+	});
+
+	await expect.element(screen.getByTestId('areas-overlap')).toBeVisible();
+});

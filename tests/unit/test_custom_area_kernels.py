@@ -1,0 +1,267 @@
+"""Tier 2 — the custom-area kernels: who is in which area, and what they add up to.
+
+Geometry runs in the network's CRS. These use EPSG:4326 as that CRS so a cell's shares
+are the exact fractions a reader can work out: the unit square is one cell.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import numpy as np
+import pytest
+import shapely
+from shapely import affinity
+from shapely.geometry import box
+
+from ghsci.indicators._artifact_cache import RunScopedArtifactCache
+from ghsci.indicators.builtins.custom_areas import (
+    _cell_shares,
+    _point_mean_kernel,
+    _points_in_areas,
+    _weighted_mean,
+    compute_area_grid_cell_count,
+    compute_area_population,
+    compute_area_sample_point_count,
+    compute_area_sqkm,
+)
+from ghsci.spatial.geo import reproject
+from ghsci.storage.errors import PreconditionFailedError
+from ghsci.storage.interfaces.feature import PointFeatures
+
+pytestmark = pytest.mark.unit
+
+
+def _feature(geom: Any, **attributes: Any) -> Any:
+    return SimpleNamespace(
+        id=uuid4(),
+        geometry_wkb_hex=shapely.to_wkb(geom, hex=True),
+        attributes_json=attributes,
+    )
+
+
+def _network(crs: str = "EPSG:4326") -> list[Any]:
+    return [SimpleNamespace(type_slug="network", attributes_json={"target_crs": crs})]
+
+
+def _points(xy: list[tuple[float, float]]) -> PointFeatures:
+    return PointFeatures(
+        ids=[uuid4() for _ in xy],
+        ingestion_run_ids=[uuid4() for _ in xy],
+        x=np.array([x for x, _ in xy]),
+        y=np.array([y for _, y in xy]),
+        attributes={},
+    )
+
+
+def _ctx(**methodology: Any) -> Any:
+    return SimpleNamespace(
+        methodology=SimpleNamespace(**methodology),
+        shared_artifacts=None,
+        scenario_id=None,
+    )
+
+
+# Two cells side by side, the east one cut in half by the areas' shared edge.
+WEST, EAST = _feature(box(0, 0, 1, 1)), _feature(box(1, 0, 2, 1))
+NEAR, FAR = _feature(box(0, 0, 1.5, 1)), _feature(box(1.5, 0, 2, 1))
+
+
+def _inputs(**overrides: Any) -> dict[str, Any]:
+    return {
+        "areas": [NEAR, FAR],
+        "cells": [WEST, EAST],
+        "network": _network(),
+        "value": {WEST.id: 10.0, EAST.id: 40.0},
+        "people": {WEST.id: 100.0, EAST.id: 200.0},
+        **overrides,
+    }
+
+
+def _by_area(rows: Any) -> dict[Any, float]:
+    return {row.feature_id: row.value for row in rows}
+
+
+def test_a_straddling_cell_splits_its_people_not_its_value() -> None:
+    shares = _cell_shares(None, _inputs())
+    assert shares == {NEAR.id: {WEST.id: 1.0, EAST.id: 0.5}, FAR.id: {EAST.id: 0.5}}
+
+    means = _by_area(_weighted_mean(None, _inputs(), None))
+    assert means[NEAR.id] == pytest.approx((10 * 100 + 40 * 100) / 200)
+    assert means[FAR.id] == pytest.approx(40.0)
+
+
+def test_tiled_areas_count_every_person_once() -> None:
+    people = _by_area(compute_area_population(None, _inputs(), None))
+    assert people == {NEAR.id: 200.0, FAR.id: 100.0}
+    assert sum(people.values()) == 300.0
+
+
+def test_one_area_over_all_cells_is_the_plain_population_weighted_mean() -> None:
+    whole = _feature(box(0, 0, 2, 1))
+    means = _by_area(_weighted_mean(None, _inputs(areas=[whole]), None))
+    assert means[whole.id] == pytest.approx((10 * 100 + 40 * 200) / 300)
+
+
+def test_overlapping_areas_each_count_the_cell() -> None:
+    other = _feature(box(0, 0, 1, 1))
+    people = _by_area(compute_area_population(None, _inputs(areas=[NEAR, other]), None))
+    assert people == {NEAR.id: 200.0, other.id: 100.0}
+
+
+def test_a_cell_only_touching_an_area_is_not_in_it() -> None:
+    touching = _feature(box(2, 0, 3, 1))
+    assert _cell_shares(None, _inputs(areas=[touching])) == {}
+
+
+def test_a_cell_inside_an_area_is_capped_at_all_of_it() -> None:
+    """A rotated footprint's intersection can come out a rounding error larger than
+    the footprint, and ``validated_multiplier`` refuses a share above 1."""
+    rng = random.Random(0)
+    area = box(-10, -10, 10, 10)
+    cells = [
+        _feature(
+            affinity.rotate(
+                box(
+                    x := rng.uniform(-5, 5), y := rng.uniform(-5, 5), x + 0.01, y + 0.01
+                ),
+                rng.uniform(0, 90),
+            )
+        )
+        for _ in range(500)
+    ]
+    footprints = shapely.from_wkb([cell.geometry_wkb_hex for cell in cells])
+    raw = shapely.area(shapely.intersection(footprints, area)) / shapely.area(
+        footprints
+    )
+    assert (raw > 1).any(), "the case this guards must occur"
+
+    feature = _feature(area)
+    inputs = _inputs(
+        areas=[feature],
+        cells=cells,
+        people={cell.id: 1.0 for cell in cells},
+    )
+    assert max(_cell_shares(None, inputs)[feature.id].values()) == 1.0
+    people = _by_area(compute_area_population(None, inputs, None))
+    assert people[feature.id] == pytest.approx(500.0)
+
+
+def test_a_reordered_set_of_cells_gives_the_same_bits() -> None:
+    forward = _by_area(_weighted_mean(None, _inputs(), None))
+    shuffled = _inputs(cells=[EAST, WEST], areas=[FAR, NEAR])
+    assert _by_area(_weighted_mean(None, shuffled, None)) == forward
+    assert list(_cell_shares(None, shuffled)) == list(_cell_shares(None, _inputs()))
+
+
+def test_the_overlaps_run_once_per_scenario_across_the_slugs() -> None:
+    cache = RunScopedArtifactCache()
+    ctx = SimpleNamespace(methodology=None, shared_artifacts=cache, scenario_id=None)
+    first = _cell_shares(ctx, _inputs())
+    assert _cell_shares(ctx, _inputs()) is first
+    other = SimpleNamespace(
+        methodology=None, shared_artifacts=cache, scenario_id=uuid4()
+    )
+    assert _cell_shares(other, _inputs()) is not first
+
+
+def test_missing_population_is_refused_not_counted_as_nobody() -> None:
+    inputs = _inputs(people={WEST.id: 100.0})
+    with pytest.raises(PreconditionFailedError, match="no population observation"):
+        list(compute_area_population(None, inputs, None))
+    with pytest.raises(PreconditionFailedError, match="no population observation"):
+        list(_weighted_mean(None, inputs, None))
+
+
+def test_a_cell_without_a_value_stays_in_the_denominator_only_under_legacy() -> None:
+    inputs = _inputs(value={WEST.id: 10.0, EAST.id: None})
+    assert _by_area(_weighted_mean(None, inputs, None))[NEAR.id] == pytest.approx(10.0)
+    legacy = _ctx(regional_mean_missing_cells="count_weight")
+    assert _by_area(_weighted_mean(legacy, inputs, None))[NEAR.id] == pytest.approx(
+        10 * 100 / 200
+    )
+
+
+def test_whole_border_cells_are_a_region_rule_and_areas_ignore_it() -> None:
+    whole = _ctx(population_border_cells="whole")
+    assert _by_area(compute_area_population(whole, _inputs(), None)) == {
+        NEAR.id: 200.0,
+        FAR.id: 100.0,
+    }
+
+
+def test_a_row_says_how_its_border_cells_were_apportioned() -> None:
+    [row, *_] = _weighted_mean(None, _inputs(), None)
+    assert row.lineage_json == {
+        "population_boundary_method": "cell_area_share",
+        "boundary_allocation_assumption": (
+            "uniform_population_distribution_within_grid_cell"
+        ),
+    }
+
+
+def test_an_area_with_no_people_has_no_weighted_figure() -> None:
+    inputs = _inputs(people={WEST.id: 0.0, EAST.id: 0.0})
+    assert _by_area(_weighted_mean(None, inputs, None)) == {}
+
+
+def test_a_share_of_a_cell_counts_as_a_cell_in_the_count() -> None:
+    counts = _by_area(compute_area_grid_cell_count(None, _inputs(), None))
+    assert counts == {NEAR.id: 2, FAR.id: 1}
+
+
+def test_sample_points_are_read_in_the_networks_metric_crs() -> None:
+    """They are stored in it, unlike every other layer: the areas move, not the points."""
+    crs = "EPSG:32628"
+    area = _feature(box(-15.5, 28.0, -15.4, 28.1))
+    inside = reproject(shapely.Point(-15.45, 28.05), src_crs="EPSG:4326", dst_crs=crs)
+    outside = reproject(shapely.Point(-15.3, 28.05), src_crs="EPSG:4326", dst_crs=crs)
+    points = _points([(inside.x, inside.y), (outside.x, outside.y)])
+    found = _points_in_areas(
+        None, {"areas": [area], "points": points, "network": _network(crs)}
+    )
+    assert found == {area.id: [points.ids[0]]}
+
+
+def test_a_point_on_the_edge_is_inside_as_legacy_counts_it() -> None:
+    area = _feature(box(0, 0, 1, 1))
+    points = _points([(1.0, 0.5)])
+    inputs = {"areas": [area], "points": points, "network": _network()}
+    assert _by_area(compute_area_sample_point_count(None, inputs, None)) == {area.id: 1}
+
+
+def test_an_area_without_sample_points_says_zero() -> None:
+    area = _feature(box(0, 0, 1, 1))
+    inputs = {"areas": [area], "points": _points([]), "network": _network()}
+    assert _by_area(compute_area_sample_point_count(None, inputs, None)) == {area.id: 0}
+
+
+def test_access_means_are_percentages_of_the_points_with_a_value() -> None:
+    area = _feature(box(0, 0, 1, 1))
+    points = _points([(0.1, 0.1), (0.2, 0.2), (0.3, 0.3), (0.4, 0.4)])
+    values = dict(
+        zip(points.ids, [1.0, 0.0, 1.0, math.nan], strict=True),
+    )
+    rows = _point_mean_kernel(100.0)(
+        None,
+        {"areas": [area], "points": points, "network": _network(), "value": values},
+        None,
+    )
+    assert _by_area(rows)[area.id] == pytest.approx(100 * 2 / 3)
+
+
+def test_area_is_measured_as_the_region_is() -> None:
+    area = _feature(box(0, 0, 0.1, 0.1), planar_area_km2=123.0, planar_area_crs="X")
+    planar = _ctx(region_area="planar")
+    [row] = compute_area_sqkm(planar, {"areas": [area]}, None)
+    assert row.value == 123.0
+    assert row.lineage_json == {
+        "method": "planar_area_in_metric_crs",
+        "area_crs": "X",
+    }
+    [row] = compute_area_sqkm(_ctx(region_area="geodesic"), {"areas": [area]}, None)
+    assert row.value == pytest.approx(123.0, rel=0.01)

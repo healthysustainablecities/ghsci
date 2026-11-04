@@ -68,6 +68,8 @@ class StaticApplyConfigResult(BaseModel):
     # ``source_path`` replaced by a staged sandbox copy when ``uploads_dir``
     # is set — the same TOCTOU/symlink protection OSM and population get.
     canonical_gtfs_params: list[dict[str, Any]] = Field(default_factory=list)
+    # The custom-areas file and its name column; ``None`` without a file.
+    canonical_custom_areas_params: dict[str, Any] | None = None
     content_sha256: str | None = None
     staged_paths: list[str] = Field(default_factory=list)
 
@@ -397,9 +399,21 @@ def validate_static_apply_config(
     if isinstance(project_config.region, RegionFromFile):
         region_params = _region_file_spec(project_config)
 
+    custom_areas = project_config.custom_areas
+    custom_areas_params: dict[str, Any] | None = None
+    if custom_areas is not None:
+        ensure_single_file_vector_upload(
+            custom_areas.path, field_label="custom_areas.path"
+        )
+        custom_areas_params = {
+            "source_path": custom_areas.path,
+            "name_column": custom_areas.name_column,
+        }
+
     pop_sha256: str | None = None
     osm_sha256: str | None = None
     region_sha256: str | None = None
+    custom_areas_sha256: str | None = None
     staged_paths: list[str] = []
     if uploads_dir is not None:
         if staging_dir is None:
@@ -455,6 +469,17 @@ def validate_static_apply_config(
             region_params["path"] = staged_region
             staged_paths.append(staged_region)
 
+        if custom_areas_params is not None:
+            staged_areas, custom_areas_sha256 = stage_source_file(
+                custom_areas_params["source_path"],
+                uploads_dir=uploads_dir,
+                staging_dir=staging_dir,
+                field_label="custom_areas.path",
+                max_size_bytes=uploads_max_size_bytes,
+            )
+            custom_areas_params["source_path"] = staged_areas
+            staged_paths.append(staged_areas)
+
     if project_config.aggregation.method == "canonical":
         dataset_id = pop_params.get("dataset_id")
         semantics = pop_params.get("value_semantics")
@@ -502,6 +527,7 @@ def validate_static_apply_config(
             ("population", pop_sha256),
             ("osm", osm_sha256),
             ("region", region_sha256),
+            ("custom_areas", custom_areas_sha256),
             *gtfs_hash_parts,
         ]
     )
@@ -511,6 +537,7 @@ def validate_static_apply_config(
         canonical_osm_params=osm_params,
         canonical_region_params=region_params,
         canonical_gtfs_params=gtfs_params,
+        canonical_custom_areas_params=custom_areas_params,
         content_sha256=content_sha256,
         staged_paths=staged_paths,
     )

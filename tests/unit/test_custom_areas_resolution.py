@@ -1,0 +1,90 @@
+"""The custom-areas section in the data preparation plan (ADR 0020)."""
+
+from __future__ import annotations
+
+import pytest
+
+from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
+from ghsci.orchestration.resolver import validate_static_apply_config
+from ghsci.orchestration.resolver.apply_resolution import (
+    loader_settings_identities,
+    planned_loader_classes,
+)
+from ghsci.settings.custom_areas import CustomAreasConfig
+from ghsci.settings.project_config import CRSReference
+from ghsci.storage.errors import UnresolvableConfigError
+from ghsci.testing import make_project_config
+
+pytestmark = pytest.mark.unit
+
+
+def _with_areas(path: str = "/uploads/areas.gpkg", **fields: str) -> object:
+    return make_project_config().model_copy(
+        update={"custom_areas": CustomAreasConfig(path=path, **fields)}
+    )
+
+
+def test_unset_keeps_the_loader_out_of_the_plan() -> None:
+    assert CustomAreasLoader not in planned_loader_classes(make_project_config())
+
+
+def test_a_file_plans_the_loader_after_the_region() -> None:
+    plan = planned_loader_classes(_with_areas())  # type: ignore[arg-type]
+    roles = [c.__loader_spec__.integration_role for c in plan]  # type: ignore[attr-defined]
+    assert roles.index("custom_areas") > roles.index("region")
+
+
+def test_it_is_planned_in_a_project_with_no_transit_feeds() -> None:
+    """The GTFS block ends the chain's shaping early when there are no feeds, so a
+    block written after it would silently never run."""
+    config = _with_areas()
+    assert not config.sources.gtfs  # type: ignore[attr-defined]
+    assert CustomAreasLoader in planned_loader_classes(config)  # type: ignore[arg-type]
+
+
+def test_the_freshness_path_resolves_without_a_project_database() -> None:
+    """Its stand-in ids must include the feature type, or every poll raises."""
+    params = loader_settings_identities(_with_areas(name_column="barrio"))[  # type: ignore[arg-type]
+        "custom_areas"
+    ]
+    assert params["name_column"] == "barrio"
+    assert params["source_path"] == "/uploads/areas.gpkg"
+
+
+def test_the_file_identifies_the_step_but_the_upload_name_does_not() -> None:
+    identity = loader_settings_identities
+    assert (
+        identity(_with_areas("/uploads/a.gpkg", original_filename="x.gpkg"))[  # type: ignore[arg-type]
+            "custom_areas"
+        ]
+        == identity(_with_areas("/uploads/a.gpkg", original_filename="y.gpkg"))[  # type: ignore[arg-type]
+            "custom_areas"
+        ]
+    )
+    assert (
+        identity(_with_areas("/uploads/a.gpkg"))["custom_areas"]
+        != identity(  # type: ignore[arg-type]
+            _with_areas("/uploads/b.gpkg")  # type: ignore[arg-type]
+        )["custom_areas"]
+    )
+
+
+def test_a_planar_methodology_asks_for_the_planar_area() -> None:
+    config = _with_areas().model_copy(  # type: ignore[attr-defined]
+        update={
+            "methodology": "legacy_v4_16",
+            "metric_crs": CRSReference(id="EPSG:5635"),
+        }
+    )
+    params = loader_settings_identities(config)["custom_areas"]
+    assert params["planar_area"] is True
+    assert params["metric_crs"] == "EPSG:5635"
+
+    plain = config.model_copy(update={"methodology": "v1"})
+    assert "planar_area" not in loader_settings_identities(plain)["custom_areas"]
+
+
+def test_a_shapefile_is_refused_at_the_section_that_supplied_it() -> None:
+    with pytest.raises(UnresolvableConfigError) as refused:
+        validate_static_apply_config(_with_areas("/uploads/areas.shp"))  # type: ignore[arg-type]
+    assert refused.value.context["error_code"] == "custom_areas_source_invalid"

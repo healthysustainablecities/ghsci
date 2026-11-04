@@ -43,6 +43,7 @@ _PROJECTS_READ: Final[tuple[str, ...]] = (
     "/api/v1/projects",
     "/api/v1/projects/cards",
     f"{_PROJECT}/analysis/state",
+    f"{_PROJECT}/area-summary",
     f"{_PROJECT}/assets",
     f"{_PROJECT}/attribution",
     f"{_PROJECT}/city-card",

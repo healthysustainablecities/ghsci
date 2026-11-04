@@ -1,0 +1,117 @@
+---
+loader_class: CustomAreasLoader
+module: ghsci.loaders.builtins.custom_areas
+integration_role: custom_areas
+provider: derived
+standardized_contract: vector_v1
+transformation_steps: [derive]
+upstream_loaders: [region]
+produces_feature_types: [custom_area]
+produces_relationship_kinds: []
+produces_observation_keys: []
+parameters_model: CustomAreasLoaderParams
+parameters_fields:
+  [feature_type_id, metric_crs, name_column, planar_area, region_record_ref, source_path]
+expectation_set: CustomAreasExpectations
+expectation_fields:
+  [expected_min_features, expected_min_observations, expected_min_relationships]
+---
+
+# CustomAreasLoader specification
+
+## 1. Purpose
+
+`CustomAreasLoader` turns one uploaded file of polygons (school districts, suburbs,
+census tracts) into `custom_area` features, the fourth result grain. See
+[ADR 0020](../../../adr/0020-custom-area-grain.md).
+
+## 2. Identity
+
+- **Integration role** — `custom_areas`
+- **Provider** — `derived` (reads the uploaded file during `derive`)
+- **Standardized contract** — `vector_v1`
+- **Required upstreams** — `region`
+- **Optional upstreams** — none
+- **Produces** — `custom_area` features, in EPSG:4326, clipped to the analysis region.
+  No relationships and no observations.
+- **Runs when** — the project's `custom_areas` section is set. The data source is
+  registered with the `custom` role, as the other derived chain links. Without the
+  section, provisioning retires any `custom_area` features an earlier run wrote.
+
+## 3. Configuration parameters
+
+`CustomAreasLoaderParams` (Pydantic v2, `extra="forbid"`, frozen). The resolver sets
+them from the `custom_areas` section and the methodology.
+
+| Field | Type | Default | Required when | Semantics |
+| ----- | ---- | ------- | ------------- | --------- |
+| `source_path` | `str` | — | always | The staged copy of the uploaded file. Out of the reuse key: the bytes are in `source_fingerprint`. |
+| `name_column` | `str \| None` | `None` | — | Column holding each area's name. `None` numbers the areas in file order. |
+| `feature_type_id` | `str` | — | always | The provisioned `custom_area` feature type. |
+| `region_record_ref` | `str` | `project_region` | — | The unbuffered region the areas are clipped to. |
+| `planar_area` | `bool` | `false` | — | Stamp `planar_area_km2` and `planar_area_crs` on each area, as `RegionLoader` stamps the region. Set under a methodology whose `region_area` is `planar`. |
+| `metric_crs` | `str \| None` | `None` | — | The CRS of `planar_area`; `None` is an auto-picked UTM zone. |
+
+## 4. Behavior
+
+The single `derive` step:
+
+1. Read the file: one layer, in its own CRS, reprojected to EPSG:4326.
+2. Make each row's geometry valid and reduce it to its polygons. A row with none is
+   skipped and counted.
+3. Clip each polygon to the analysis region. An area outside it, or touching it only
+   along an edge, is skipped and counted.
+4. Name each area from `name_column`, or `Area <row + 1>` where that is empty or unset.
+5. Write one feature per remaining polygon, `source_record_ref = "area:<row>"`, with the
+   attributes `analysed_share` (clipped area over the area as uploaded) and
+   `file_overlaps` (see below).
+
+`file_overlaps` is true on every area when the clipped polygons sum to more than their
+union by over 0.1 %. Boundary files rarely share edges exactly, so slivers do not count.
+
+`details_json` records `areas`, `skipped_no_polygon`, `skipped_outside_region` and
+`file_overlaps`.
+
+**Why no relationship rows.** A grid cell can sit in several areas and containment is
+one parent per child: a cell→area edge would retire the cell→region edge. An area→region
+edge would reach the region's scenario rollups, which read every containment edge
+whatever its child type, as a cell with no people. The indicators resolve membership
+from geometry when they run (`indicators/builtins/custom_areas.py`).
+
+**Clipped once.** A scenario that replaced the region would keep areas clipped to the old
+one. Scenario runs are refused today (`CreateWorkflowRequest`); clip in the kernels when
+they open.
+
+## 5. Validation & expectations
+
+`CustomAreasExpectations.expected_min_features = 1`: `derive` writes at least one area
+or raises.
+
+## 6. Error conditions
+
+Each message starts `CustomAreasLoader: `, which `diagnostics.py` maps to
+`custom_areas_source_invalid`, so the failure links to Settings › Custom areas.
+
+- The file has more or fewer than one layer.
+- The file states no coordinate system.
+- `name_column` is not a column of the file. The message lists the columns.
+- The file has no polygons.
+- No area touches the study region, usually a wrong CRS or the wrong city's file.
+
+A file with an unsupported extension is refused before the run, at
+`ensure_single_file_vector_upload`.
+
+## 7. Status & roadmap
+
+| Capability | Status |
+| ---------- | ------ |
+| One file, optional name column, clipped to the region | Shipped |
+| Several named files | Planned, on demand |
+| `clip: false`, `aggregate_within_distance`, `weight`, `area_weighted: false`, `join`, `keep_columns`, `OSM:` polygons, area-from-area | Not built; legacy options left out of the first version |
+
+## 8. References
+
+- [ADR 0020](../../../adr/0020-custom-area-grain.md)
+- [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
+- Legacy: `process/subprocesses/_12_aggregation.py` `custom_aggregation`, branch
+  `cycling-2025`

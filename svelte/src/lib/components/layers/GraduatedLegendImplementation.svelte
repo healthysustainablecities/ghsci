@@ -28,7 +28,9 @@
 		label = '',
 		about = null,
 		visible = true,
-		onToggleVisible
+		onToggleVisible,
+		countLabel = null,
+		reference = null
 	}: {
 		scale: ChoroplethScale;
 		/** Each class's cells and people; null until counted, or if they cannot be. */
@@ -40,6 +42,10 @@
 		about?: { summary: string; detail: string; basis: string } | null;
 		visible?: boolean;
 		onToggleVisible?: () => void;
+		/** What the count column counts; map squares unless said. */
+		countLabel?: string | null;
+		/** A figure to read the classes against, such as the whole city's. */
+		reference?: string | null;
 	} = $props();
 
 	const rows = $derived(legendClasses(scale, classes));
@@ -116,7 +122,9 @@
 		<thead class="text-muted-foreground text-[10px]">
 			<tr>
 				<th scope="col" class="pb-0.5 text-left font-medium">{m.legend_column_value()}</th>
-				<th scope="col" class="pb-0.5 text-right font-medium">{m.legend_column_cells()}</th>
+				<th scope="col" class="pb-0.5 text-right font-medium">
+					{countLabel ?? m.legend_column_cells()}
+				</th>
 				<th scope="col" class="pb-0.5 pl-2 text-right font-medium">{m.legend_column_people()}</th>
 			</tr>
 		</thead>
@@ -146,4 +154,7 @@
 			{/each}
 		</tbody>
 	</table>
+	{#if reference}
+		<p class="text-muted-foreground text-[11px] tabular-nums">{reference}</p>
+	{/if}
 </div>

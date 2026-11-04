@@ -123,6 +123,7 @@ def _resolve_worker_apply_args(
         canonical_osm_params=job.canonical_osm_params,
         canonical_region_params=job.canonical_region_params,
         canonical_gtfs_params=job.canonical_gtfs_params or [],
+        canonical_custom_areas_params=job.canonical_custom_areas_params,
     )
     from ghsci.orchestration.network_rollout import select_network_backend
 
