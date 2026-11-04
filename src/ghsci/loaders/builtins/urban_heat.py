@@ -12,6 +12,11 @@ has ended in the project's year. Over the acquisition region it composites:
 Each composite is cached by its grid and exact list of scene ids, so a new or reprocessed
 scene builds a new composite, and the run records which scenes it used.
 
+The season and both scene lists are also the loader's source
+(``resolve_source_with_context``), asked for on every apply and in the reuse key. So an
+identical re-apply writes nothing and reads no pixel, and a new scene or a season that has
+since ended still re-derives.
+
 Each layer is then averaged over the squares of a ``scale_m`` lattice on multiples of
 ``scale_m`` in the project's metric CRS, which is the published 1 km scale and shares the
 corners of a legacy grid. Population density is the project's own ``population_total``
@@ -31,17 +36,24 @@ run's details, and the indicators that need them are not scheduled.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci._hashing import canonical_digest
+from ghsci._hashing import canonical_digest, tagged_digest
+from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
-from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
+from ghsci.loaders.types import (
+    CuratedWriteBatch,
+    ExpectationSet,
+    LoaderContext,
+    ResolvedSource,
+)
 from ghsci.storage.interfaces.observation import ObservationWrite
 
 _LOG = logging.getLogger(__name__)
@@ -86,6 +98,14 @@ class UrbanHeatLoaderParams(BaseModel):
 
     acquisition_region_record_ref: str = "project_region"
     """The region the composites cover (the buffered one when a buffer is set)."""
+
+    acquisition_bounds: tuple[float, float, float, float] | None = None
+    """Injected by ``resolve_runtime_params``: that region's bounds (EPSG:4326), which
+    the scene searches need before the reuse key, and which no setting knows."""
+
+    monthly_tasmax: list[float] | None = None
+    """Injected by ``resolve_runtime_params`` under ``chelsa_tasmax``: the region's twelve
+    monthly means, which the season needs before the reuse key."""
 
     sentinel2_stac_url: str = "https://earth-search.aws.element84.com/v1"
     """STAC API serving the Sentinel-2 scenes."""
@@ -135,6 +155,47 @@ def _density(
     return np.asarray(density / (lattice.res / 1000) ** 2)
 
 
+def _scene_source(p: UrbanHeatLoaderParams, today: date) -> ResolvedSource:
+    """The season that has ended by ``today`` and its scenes: one search of each sensor,
+    read by the reuse key (the season, the ids) and by ``derive`` (the items)."""
+    from ghsci.imagery import chelsa, landsat, sentinel2
+
+    if p.acquisition_bounds is None:
+        raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
+    start_month = p.season_start_month
+    if p.monthly_tasmax is not None:
+        start_month = chelsa.hottest_start_month(p.monthly_tasmax)
+    first, after = chelsa.season_window(start_month, p.year, today)
+    start, end = first.isoformat(), after.isoformat()
+    landsat_items = landsat.search(p.acquisition_bounds, start, end)
+    sentinel2_items = sentinel2.search(
+        p.sentinel2_stac_url,
+        p.sentinel2_collection,
+        p.acquisition_bounds,
+        start,
+        end,
+        p.max_scene_cloud_pct,
+    )
+    return ResolvedSource(
+        source_key=f"urban_heat/{p.year}",
+        provider="stac",
+        source_uri=p.sentinel2_stac_url,
+        identity_sha256=tagged_digest(
+            "hot_season_scenes",
+            [start, end],
+            [str(i["id"]) for i in landsat_items],
+            [str(i["id"]) for i in sentinel2_items],
+        ),
+        resolved_at=datetime.now(UTC),
+        metadata={
+            "hot_season": [start, end],
+            "monthly_tasmax": p.monthly_tasmax,
+            "landsat": landsat_items,
+            "sentinel2": sentinel2_items,
+        },
+    )
+
+
 @source_loader(
     provider="derived",
     integration_role="urban_heat",
@@ -149,12 +210,54 @@ class UrbanHeatLoader:
     """The heat index's satellite and population inputs as observations on grid cells
     and the region (see the module docstring)."""
 
+    @classmethod
+    def resolve_runtime_params(
+        cls,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        from ghsci.imagery import chelsa
+
+        p = UrbanHeatLoaderParams.model_validate(params)
+        region_result: LoaderRunResult = upstreams["region"]
+        acquisition = _upstreams.region_polygon(
+            region_result,
+            p.acquisition_region_record_ref,
+            loader_name="UrbanHeatLoader",
+        )
+        resolved: dict[str, Any] = {"acquisition_bounds": acquisition.bounds}
+        if p.season == "chelsa_tasmax":
+            region = _upstreams.region_feature(
+                region_result, p.region_record_ref, loader_name="UrbanHeatLoader"
+            )
+            resolved["monthly_tasmax"] = chelsa.monthly_tasmax(
+                _upstreams.decode_wkb_hex(region.geometry_wkb_hex)
+            )
+        return params | resolved
+
+    @classmethod
+    def resolve_source_with_context(
+        cls,
+        params: dict[str, Any],
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+        source_update_mode: SourceUpdateMode,
+    ) -> ResolvedSource:
+        """The season and its scenes, searched whatever ``source_update_mode`` says:
+        reuse skips ``derive``, so lists read only there could never move the key, and
+        a new scene would go unseen."""
+        p = UrbanHeatLoaderParams.model_validate(params)
+        return _scene_source(p, datetime.now(UTC).date())
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
         from rasterio.warp import transform_bounds
 
-        from ghsci.imagery import chelsa, landsat, sentinel2
+        from ghsci.imagery import landsat, sentinel2
         from ghsci.imagery.composite import SCL_EXCLUDED, build_composite
         from ghsci.imagery.read import Grid
         from ghsci.imagery.zonal import band_means, block_means
@@ -171,16 +274,20 @@ class UrbanHeatLoader:
             p.acquisition_region_record_ref,
             loader_name="UrbanHeatLoader",
         )
-        details: dict[str, Any] = {"recipe_version": RECIPE_VERSION, "season": p.season}
-        start_month = p.season_start_month
-        if p.season == "chelsa_tasmax":
-            monthly = chelsa.monthly_tasmax(
-                _upstreams.decode_wkb_hex(region.geometry_wkb_hex)
-            )
-            start_month = chelsa.hottest_start_month(monthly)
-            details["monthly_tasmax"] = monthly
-        start, end = chelsa.season_window(start_month, p.year, ctx.started_at.date())
-        details["hot_season"] = [start.isoformat(), end.isoformat()]
+        # The runner always supplies it; a direct caller resolves it here.
+        source = ctx.resolved_source or _scene_source(
+            UrbanHeatLoaderParams.model_validate(
+                self.resolve_runtime_params(ctx.params, upstreams)
+            ),
+            ctx.started_at.date(),
+        )
+        start, end = source.metadata["hot_season"]
+        details: dict[str, Any] = {
+            "recipe_version": RECIPE_VERSION,
+            "season": p.season,
+            "hot_season": [start, end],
+            "monthly_tasmax": source.metadata["monthly_tasmax"],
+        }
         # the composites share the lattice's CRS: an average across CRSs takes each
         # square's bounding box in the source, a wider area wherever the two are rotated
         metric_crs = resolve_metric_crs(acquisition, p.metric_crs)
@@ -232,18 +339,15 @@ class UrbanHeatLoader:
                 details[f"{name}_scenes_with_clear_pixels"] = used[0]
             return block_means(cached.root_path / f"{name}.tif", 2, lattice)
 
-        window = (acquisition.bounds, start.isoformat(), end.isoformat())
         thermal = composite(
-            "landsat", landsat.search(*window), _LANDSAT_RES_M, landsat.scene_reader
+            "landsat",
+            source.metadata["landsat"],
+            _LANDSAT_RES_M,
+            landsat.scene_reader,
         )
         indices = composite(
             "sentinel2",
-            sentinel2.search(
-                p.sentinel2_stac_url,
-                p.sentinel2_collection,
-                *window,
-                p.max_scene_cloud_pct,
-            ),
+            source.metadata["sentinel2"],
             _SENTINEL2_RES_M,
             lambda grid: sentinel2.index_scene(
                 grid,
@@ -278,7 +382,7 @@ class UrbanHeatLoader:
             )
 
         out = [
-            obs(region, key, value_type="text", value_text=day.isoformat())
+            obs(region, key, value_type="text", value_text=day)
             for key, day in zip(_SEASON_KEYS, (start, end), strict=True)
         ]
         written = []

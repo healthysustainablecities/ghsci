@@ -163,6 +163,28 @@ def test_the_season_comes_from_the_climate_of_the_region(
     assert len(batch.details_json["monthly_tasmax"]) == 12
 
 
+def test_the_source_is_the_season_and_both_scene_lists(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chelsa, "URL", s2.chelsa_months(tmp_path, hottest_first=7))
+    params = UrbanHeatLoader.resolve_runtime_params({"year": 2025}, setup["upstreams"])
+
+    def source() -> Any:
+        return UrbanHeatLoader.resolve_source_with_context(
+            params,
+            cache_catalog_path=None,
+            cache_enabled=False,
+            source_update_mode="use_available",
+        )
+
+    found = source()
+    assert found.metadata["hot_season"] == ["2025-07-01", "2025-11-01"]
+    assert source().identity_sha256 == found.identity_sha256
+    for sensor in ("landsat-c2-l2", "sentinel-2-c1-l2a"):
+        setup["scenes"][sensor] = []
+        assert source().identity_sha256 != found.identity_sha256
+
+
 def test_a_later_year_takes_the_last_season_that_has_ended(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
