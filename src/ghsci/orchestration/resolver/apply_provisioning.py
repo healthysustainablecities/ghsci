@@ -8,10 +8,11 @@ The param-shaping half (``apply_resolution``) then consumes those ids without
 touching the backend, so resolution is a pure function and unit-testable.
 
 OSM is a mandatory source (``ProjectSources.osm`` is required), so the OSM
-feature types + sources are always provisioned; only the GTFS, greenness and
-custom-area sources are conditional (on ``sources.gtfs``,
-``green_space.enabled``, ``custom_areas``). Without one, provisioning retires
-what an earlier run wrote for it, since no loader in the plan will.
+feature types + sources are always provisioned; only the GTFS, greenness,
+urban heat and custom-area sources are conditional (on ``sources.gtfs``,
+``green_space.enabled``, ``urban_heat.enabled``, ``custom_areas``). Without
+GTFS, greenness or custom areas, provisioning retires what an earlier run wrote
+for it, since no loader in the plan will.
 """
 
 from __future__ import annotations
@@ -368,6 +369,27 @@ def provision_apply(
         # would stay current and keep their indicators scheduled, as GTFS stops
         # would below.
         backend.feature.retire_current_features_of_type("custom_area")
+
+    # ---- Urban heat imagery (only when enabled; ADR 0019) -------------
+    if project_config.urban_heat.enabled:
+        src["urban_heat"] = backend.source_catalog.register_or_get_source(
+            slot_name="urban_heat",
+            provider="derived",
+            storage_type="raster",
+            integration_role="custom",
+            loader="urban_heat",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "Landsat and Sentinel-2 hot-season composites",
+                "attribution": "Landsat 8-9 courtesy of the U.S. Geological Survey, "
+                "through Microsoft Planetary Computer. Contains modified Copernicus "
+                "Sentinel data, through Earth Search (Element 84). CHELSA V2.1 "
+                "(Karger et al.)",
+                "license": "USGS public domain; Copernicus Sentinel data terms; CC0",
+                "citations": [],
+            },
+        ).id
 
     # ---- GTFS source (only when configured) -----------------------
     if project_config.sources.gtfs:

@@ -39,6 +39,7 @@ from ghsci.loaders.builtins.poi import PoiLoader
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.loaders.builtins.sample_point import SamplePointLoader
+from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
 
 # Every builtin loader. Imported explicitly so the test never depends on
 # registry population order (see module docstring). The accessibility
@@ -55,6 +56,7 @@ BUILTIN_LOADERS: list[type] = [
     SamplePointLoader,
     GreennessLoader,
     CustomAreasLoader,
+    UrbanHeatLoader,
 ]
 
 SPEC_DIR = Path(__file__).resolve().parents[2] / "docs/architecture/specs/loaders"

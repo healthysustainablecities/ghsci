@@ -101,6 +101,7 @@ export type ProjectDraftConfig = {
 	// The user's own polygons (backend CustomAreasConfig). Edited by the Custom
 	// areas settings page; absent = none.
 	custom_areas?: CustomAreasCfg;
+	urban_heat?: Record<string, unknown>;
 	population?: PopulationCfg;
 	// The analysis lattice results report on (backend AggregationConfig — a
 	// discriminated union on `method`). Edited by the Aggregation settings page.

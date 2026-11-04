@@ -1061,6 +1061,7 @@
 	"upload_failed": "No se ha podido subir el archivo",
 	"upload_replace": "Sustituir",
 	"upload_uploading": "Subiendo {filename}…",
+	"urban_heat_label": "Calor urbano",
 	"user_deletion_done": "Eliminada",
 	"user_deletion_failed": "Detenida",
 	"user_deletion_frozen": "Eliminando proyectos",

@@ -30,6 +30,7 @@ from ghsci.settings.region import RegionDefinition
 from ghsci.settings.reporting import ReportingConfig
 from ghsci.settings.sources import ProjectSources
 from ghsci.settings.street_network import StreetNetworkConfig
+from ghsci.settings.urban_heat import UrbanHeatConfig
 
 _CODENAME_RE = re.compile(r"^[a-z][a-z0-9_-]*[a-z0-9]$|^[a-z]$")
 
@@ -187,6 +188,10 @@ class ProjectConfig(BaseModel):
     )
     """The user's own polygons (school districts, suburbs), whose indicators are
     computed per polygon. Unset: no such grain. See ``ghsci.settings.custom_areas``."""
+
+    urban_heat: UrbanHeatConfig = UrbanHeatConfig()
+    """Urban heat from Landsat and Sentinel-2 imagery (the inputs of the heat
+    vulnerability index). Off by default: no imagery is fetched unless enabled."""
 
     aggregation: AggregationConfig = LegacyGridAggregation(method="legacy_grid")
     """The project's aggregation support — the analysis lattice every

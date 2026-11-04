@@ -1501,6 +1501,61 @@
       },
       "title": "Threshold",
       "type": "object"
+    },
+    "UrbanHeatConfig": {
+      "additionalProperties": false,
+      "description": "Urban heat from Landsat and Sentinel-2 imagery.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Downloads a season of Landsat and Sentinel-2 images, so a run takes longer.",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "scale_m": {
+          "default": 1000.0,
+          "description": "Each layer is averaged over squares of this side, in metres (published 1000).",
+          "maximum": 10000,
+          "minimum": 100,
+          "title": "Scale M",
+          "type": "number"
+        },
+        "season": {
+          "default": "chelsa_tasmax",
+          "description": "The hottest four months of the local climate, or four months chosen here.",
+          "enum": [
+            "chelsa_tasmax",
+            "fixed"
+          ],
+          "title": "Season",
+          "type": "string"
+        },
+        "season_start_month": {
+          "default": 6,
+          "description": "With a fixed season: its first month.",
+          "maximum": 12,
+          "minimum": 1,
+          "title": "Season Start Month",
+          "type": "integer"
+        },
+        "year": {
+          "anyOf": [
+            {
+              "maximum": 2100,
+              "minimum": 2017,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Empty: the target year, or the year before if that hot season has not ended.",
+          "title": "Year"
+        }
+      },
+      "title": "UrbanHeatConfig",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -1780,6 +1835,17 @@
       "minimum": 1900,
       "title": "Target Year",
       "type": "integer"
+    },
+    "urban_heat": {
+      "$ref": "#/$defs/UrbanHeatConfig",
+      "default": {
+        "enabled": false,
+        "scale_m": 1000.0,
+        "season": "chelsa_tasmax",
+        "season_start_month": 6,
+        "year": null
+      },
+      "description": "Urban heat from Landsat and Sentinel-2 imagery (the inputs of the heat\nvulnerability index). Off by default: no imagery is fetched unless enabled."
     }
   },
   "required": [

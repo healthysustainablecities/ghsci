@@ -61,6 +61,7 @@ test('Restore default settings puts every option back and keeps what describes t
 		population: { round_value: true },
 		open_space: { threshold: { enabled: true, value: 5 } },
 		green_space: { enabled: true, ndvi_threshold: 0.3 },
+		urban_heat: { enabled: true, scale_m: 500 },
 		access_scores: { scoring: 'soft_threshold' }
 	});
 	const timetable = {
@@ -100,7 +101,13 @@ test('Restore default settings puts every option back and keeps what describes t
 		sample_points: fresh.sample_points,
 		indicators: fresh.indicators
 	});
-	for (const key of ['population', 'open_space', 'green_space', 'access_scores'] as const) {
+	for (const key of [
+		'population',
+		'open_space',
+		'green_space',
+		'urban_heat',
+		'access_scores'
+	] as const) {
 		expect(projectStore.config).not.toHaveProperty(key);
 	}
 	expect(projectStore.config.region).toEqual({ kind: 'bounds', bbox: region.bbox });

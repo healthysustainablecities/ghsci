@@ -29,6 +29,7 @@ from ghsci.settings import ProjectConfig
 from ghsci.settings.accessibility import AccessScoresConfig, OpenSpaceConfig
 from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.settings.green_space import GreenSpaceConfig
+from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.errors import (
     DbConnectionClosedError,
     DbLockedError,
@@ -302,6 +303,8 @@ def legacy_fingerprints(
         map_payload["green_space"] = _model_dict(config.green_space)
     if config.custom_areas is not None:
         map_payload["custom_areas"] = _model_dict(config.custom_areas)
+    if config.urban_heat != UrbanHeatConfig():
+        map_payload["urban_heat"] = _model_dict(config.urban_heat)
     if population_revisions:
         if revision := _population_fetch_revision(config):
             map_payload["population_fetch_revision"] = revision
