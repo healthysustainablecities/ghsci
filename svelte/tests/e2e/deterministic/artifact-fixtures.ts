@@ -639,6 +639,7 @@ export async function installArtifactFixture(
 							? [indicator('region')]
 							: []
 				},
+				area_indicators: { status: 'absent', reason_codes: [], items: [] },
 				reports: scenario.reports ?? { status: 'absent', items: [] }
 			});
 		}
