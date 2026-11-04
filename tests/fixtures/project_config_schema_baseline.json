@@ -354,6 +354,23 @@
             "advanced": true
           }
         },
+        "method": {
+          "default": "reviewed",
+          "description": "Legacy replica repeats GHSCI's Earth Engine figures, known defects included.",
+          "enum": [
+            "reviewed",
+            "legacy_ee"
+          ],
+          "title": "Method",
+          "type": "string",
+          "x-ui": {
+            "advanced": true,
+            "enumNames": [
+              "Reviewed",
+              "Legacy replica"
+            ]
+          }
+        },
         "ndvi_threshold": {
           "default": 0.2,
           "description": "Land counts as green at or above this vegetation index (NDVI).",
@@ -1540,6 +1557,7 @@
       "default": {
         "enabled": false,
         "max_scene_cloud_pct": 90.0,
+        "method": "reviewed",
         "ndvi_threshold": 0.2,
         "year": null
       },

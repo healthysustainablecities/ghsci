@@ -164,5 +164,9 @@
 	"schema.GreenSpaceConfig.ndvi_threshold.title": "Umbral de verdor",
 	"schema.GreenSpaceConfig.ndvi_threshold.description": "El suelo cuenta como verde a partir de este índice de vegetación (NDVI).",
 	"schema.GreenSpaceConfig.max_scene_cloud_pct.title": "Nubosidad máxima",
-	"schema.GreenSpaceConfig.max_scene_cloud_pct.description": "Deja fuera las imágenes de satélite con al menos este porcentaje de nubes."
+	"schema.GreenSpaceConfig.max_scene_cloud_pct.description": "Deja fuera las imágenes de satélite con al menos este porcentaje de nubes.",
+	"schema.GreenSpaceConfig.method.title": "Método",
+	"schema.GreenSpaceConfig.method.description": "La réplica heredada repite las cifras de GHSCI en Earth Engine, con sus defectos conocidos.",
+	"schema.GreenSpaceConfig.method.option.reviewed": "Revisado",
+	"schema.GreenSpaceConfig.method.option.legacy_ee": "Réplica heredada"
 }

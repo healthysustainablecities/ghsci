@@ -123,9 +123,13 @@ const defs = structuredClone(schema.$defs) as Record<
 	{ properties: Record<string, Record<string, unknown>> }
 >;
 for (const model of FORM_SECTIONS)
-	for (const field of Object.values(defs[model].properties))
+	for (const field of Object.values(defs[model].properties)) {
 		for (const part of ['title', 'description'])
 			if (typeof field[part] === 'string') field[part] = `⟦${field[part]}⟧`;
+		const ui = field['x-ui'] as { enumNames?: string[] } | undefined;
+		if (ui?.enumNames)
+			field['x-ui'] = { ...ui, enumNames: ui.enumNames.map((name) => `⟦${name}⟧`) };
+	}
 SCHEMA.value = { ...schema, $defs: defs };
 // The browser's own names (languages, countries) are already in the reader's
 // language: marked, like catalogue messages.

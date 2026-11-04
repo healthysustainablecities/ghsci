@@ -33,6 +33,12 @@ def search(url: str, body: dict[str, Any], timeout_s: float) -> list[dict[str, A
     return items
 
 
+def item_crs(item: dict[str, Any]) -> str:
+    """The CRS of an item's pixels."""
+    props = item["properties"]
+    return str(props.get("proj:code") or f"EPSG:{props['proj:epsg']}")
+
+
 def gdal_env(timeout_s: int) -> dict[str, str]:
     """GDAL's settings for reading imagery over HTTP."""
     return {

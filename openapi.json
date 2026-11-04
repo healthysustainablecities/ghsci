@@ -11425,17 +11425,6 @@
             ],
             "title": "Completed At"
           },
-          "expected_seconds": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Seconds"
-          },
           "in_run": {
             "type": "boolean",
             "title": "In Run",
@@ -15202,7 +15191,7 @@
           "target_phase"
         ],
         "title": "WorkflowStateResponse",
-        "description": "What a client polls while a workflow runs.\n\nCarries execution and freshness separately for every phase, and task counts\nrather than a single percentage: the phases count different things (source\nsteps for data preparation, indicators for computation), so a bar of tasks\nspanning both would be a fiction. Time is what they share: each phase's\n``expected_seconds`` lets the client weight one run-wide bar honestly."
+        "description": "What a client polls while a workflow runs.\n\nCarries execution and freshness separately for every phase, and task counts\nrather than a single percentage: the phases count different things (source\nsteps for data preparation, indicators for computation), so the client fills\none cell per phase from its counts and reads the run as the average of the\ncells. The bar and the step tally are then one number."
       },
       "WorkspaceIndicatorArtifacts": {
         "properties": {

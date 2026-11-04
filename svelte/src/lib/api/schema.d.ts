@@ -4173,8 +4173,6 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
-            /** Expected Seconds */
-            expected_seconds?: number | null;
             /**
              * In Run
              * @default true
@@ -5610,9 +5608,9 @@ export interface components {
          *
          *     Carries execution and freshness separately for every phase, and task counts
          *     rather than a single percentage: the phases count different things (source
-         *     steps for data preparation, indicators for computation), so a bar of tasks
-         *     spanning both would be a fiction. Time is what they share: each phase's
-         *     ``expected_seconds`` lets the client weight one run-wide bar honestly.
+         *     steps for data preparation, indicators for computation), so the client fills
+         *     one cell per phase from its counts and reads the run as the average of the
+         *     cells. The bar and the step tally are then one number.
          */
         WorkflowStateResponse: {
             /** Workflow Run Id */

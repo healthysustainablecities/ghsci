@@ -220,6 +220,18 @@ def test_the_grid_warning_writes_numbers_the_reader_s_way(
     assert grid_cell_warning(1_234_567, 12.5, "es") == "12,5 m: 1.234.567 > 500.000"
 
 
+def test_a_field_s_option_names_follow_the_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = "schema.GreenSpaceConfig.method.option.legacy_ee"
+    _translating(monkeypatch, es={key: "Réplica"})
+    assert key in vocabulary.english()
+    schema = ProjectConfig.model_json_schema()
+    spanish = vocabulary.localized_schema(schema, "es")
+    ui = spanish["$defs"]["GreenSpaceConfig"]["properties"]["method"]["x-ui"]
+    assert ui == {"advanced": True, "enumNames": ["Reviewed", "Réplica"]}
+
+
 def test_the_schema_s_form_words_follow_the_reader(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

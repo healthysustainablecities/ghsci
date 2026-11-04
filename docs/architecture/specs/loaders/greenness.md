@@ -11,7 +11,7 @@ produces_relationship_kinds: []
 produces_observation_keys: [green_share, ndvi_green, ndvi_mean, ndvi_valid_share]
 parameters_model: GreennessLoaderParams
 parameters_fields:
-  [acquisition_region_record_ref, collection, max_scene_cloud_pct, ndvi_threshold, region_record_ref, resolution_m, stac_url, year]
+  [acquisition_region_record_ref, collection, max_scene_cloud_pct, method, metric_crs, ndvi_threshold, region_record_ref, resolution_m, stac_url, year]
 expectation_set: GreennessExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -24,7 +24,8 @@ expectation_fields:
 `GreennessLoader` builds the annual Sentinel-2 NDVI composite behind the green-space
 family (large public urban green space, LPUGS) and writes it as observations on
 features other loaders already made: the open spaces, the grid cells and the region.
-It is the reviewed profile of [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md).
+It has the two profiles of [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md):
+`reviewed` (the default) and `legacy_ee`, an exact replica of legacy's Earth Engine raster.
 
 ## 2. Identity
 
@@ -48,14 +49,16 @@ them from the `green_space` section.
 
 | Field | Type | Default | Required when | Semantics |
 | ----- | ---- | ------- | ------------- | --------- |
+| `method` | `reviewed` \| `legacy_ee` | `reviewed` | — | The profile that builds the composite. Resolver: `green_space.method`. |
+| `metric_crs` | `str` \| `None` | `None` | — | `legacy_ee`: the CRS of the 50 m grid, or the local UTM zone. Resolver: the project's `metric_crs`, passed for `legacy_ee` only. Legacy's lattice needs legacy's `crs_srid` here. |
 | `year` | `int` (2017-2100) | — | always | The calendar year of the scenes. Resolver: `green_space.year`, else the project's target year, else (target year not ended) the last complete year. |
 | `region_record_ref` | `str` | `project_region` | — | The unbuffered region, whose `green_share` is written. |
-| `acquisition_region_record_ref` | `str` | `project_region` | — | The region the composite covers; the resolver passes the buffered region when a buffer is set, so open spaces at the edge are seen. |
+| `acquisition_region_record_ref` | `str` | `project_region` | — | The region the composite covers. For `reviewed` the resolver passes the buffered region when a buffer is set, so open spaces at the edge are seen; for `legacy_ee` the unbuffered region, as legacy. |
 | `stac_url` | `str` | Earth Search v1 | — | The STAC API serving the scenes. |
 | `collection` | `str` | `sentinel-2-c1-l2a` | — | The Sentinel-2 L2A collection (Collection 1: reflectance offset in the asset metadata). |
 | `max_scene_cloud_pct` | `float` (0-100) | `90` | — | Scenes at or above this `eo:cloud_cover` are skipped (legacy's 90). |
 | `ndvi_threshold` | `float` (-1-1) | `0.2` | — | NDVI at or above which a pixel is green (published 0.2). |
-| `resolution_m` | `float` > 0 | `10` | — | Composite pixel size in the scenes' UTM grid. Not a setting. |
+| `resolution_m` | `float` > 0 | `10` | — | `reviewed`: composite pixel size in the scenes' UTM grid. Not a setting. |
 
 ## 4. Behavior
 
@@ -86,6 +89,42 @@ The single `derive` step:
    scenes with a clear pixel, the median clear observations per pixel, the cache
    outcome and the outcome.
 
+### The `legacy_ee` profile
+
+Steps 3 to 5 change; the search, the cache and the observations do not.
+`ghsci.imagery.legacy_ee` reproduces legacy's `lpugs_analysis` (`global-indicators` branch
+`earth-engine` @ `9bdbad12`) as Earth Engine evaluates it, each rule measured in the parity
+study:
+
+- **Grid:** 50 m in `metric_crs`, on multiples of 50 m, over the bounds of the region
+  simplified by a 50 m Douglas-Peucker (Earth Engine's `simplify(100)` of the planar region).
+- **Cloud mask:** bits 10 and 11 of `QA60`, which are bands 1 and 2 of `MSK_CLASSI_B00` in the
+  public bucket `gcp-public-data-sentinel-2` (the same product, else the same datatake and
+  tile), at 60 m at each output pixel's centre. Scenes sensed from 2022-01-25 to 2024-02-27
+  are not masked: `QA60` is empty there, in legacy too. A scene with no `MSK_CLASSI` is left
+  out and named in `details_json.scenes_without_cloud_mask`.
+- **Values:** the 40 m pyramid level of near infrared and red, taken at each output pixel's
+  centre: the mean of each 4 x 4 block of 10 m pixels from the tile's corner, over the
+  pixels with a digital number above 0, of reflectance clamped at 0 (`S2_SR_HARMONIZED`).
+- **Composite:** NDVI per scene, then the mean of the scenes not masked at each pixel.
+- **Extent:** pixels whose centre is inside the exact region.
+- **Zonal statistics:** over the pixels whose centre is inside the geometry, unweighted
+  (`ST_Clip` in legacy).
+
+The tile's cloud limit, the threshold and the year stay settings. Scenes are searched over
+the region, not over legacy's 1,600 m buffer: a scene that does not reach the region adds no
+pixel. The cache key also holds the method and the region, which the clip depends on.
+
+Years before 2022 are not reproduced: their `QA60` came from GML masks, those scenes have no
+`MSK_CLASSI`, so every one is left out and the run writes no observation
+(`outcome = "no_clear_pixel"`). Most of 2022 is missing from `sentinel-2-c1-l2a` under either
+profile.
+
+`tests/unit/test_legacy_ee_fixtures.py` holds the grid, the extent, the parks' means and the
+green share to the seven reference runs in `tests/fixtures/legacy_ee`, and
+`tests/integration/test_green_space_replica_live.py` (`GHSCI_NET_TESTS=1`) builds the
+composite from the real scenes for Olomouc and Djibouti and requires legacy's LPUGS sets.
+
 ## 5. Validation & expectations
 
 `GreennessExpectations.expected_min_observations = 0`: a year with no clear scene
@@ -96,7 +135,9 @@ writes none, and the indicators that need them are then not scheduled.
 - The region refs are absent from the upstream region loader's results (`ValueError`
   from `_upstreams.region_feature`).
 - The STAC search fails (`httpx.HTTPError`) or a scene read fails after its retries
-  (`rasterio.errors.RasterioIOError`, `ghsci.imagery.read.READ_RETRY`).
+  (`rasterio.errors.RasterioIOError`, `ghsci.imagery.read.READ_RETRY`). Under `legacy_ee`, so
+  does a request to the public bucket that fails after its retries (`httpx.HTTPError`).
+- `metric_crs` is not metric or does not cover the region (`resolve_metric_crs`).
 - An abort request stops the composite between scenes (`raise_if_aborted`).
 
 ## 7. Status & roadmap
@@ -105,7 +146,7 @@ writes none, and the indicators that need them are then not scheduled.
 | ---------- | ------ |
 | Reviewed profile: Earth Search C1, SCL mask, 10 m, buffered extent, annual mean | Shipped |
 | Planetary Computer for 2022 (Earth Search C1 lacks most of it) | Planned |
-| `legacy_ee` profile (legacy's QA60 mask, 40 m pyramid at 50 m) | Planned (PR 4b) |
+| `legacy_ee` profile (legacy's QA60 mask, 40 m pyramid at 50 m) | Shipped |
 | LPUGS access indicators (destination `large_public_green_space`, reading `ndvi_green`) | Shipped |
 | Block-wise composite for metropolitan regions | Planned, if memory requires |
 

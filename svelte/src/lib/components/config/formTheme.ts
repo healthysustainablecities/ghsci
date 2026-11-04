@@ -7,6 +7,8 @@
 // The `components` for the theme context are imported separately by ConfigForm (from the
 // `/new-york` entry) and installed via `setThemeContext` — keeping them out of this bundle is
 // what avoids the documented shadcn bundle-duplication.
+import '@sjsf/form/fields/extra/enum-include';
+
 export { resolver } from '@sjsf/form/resolvers/basic';
 export { theme } from '@sjsf/shadcn4-theme';
 export { translation } from '@sjsf/form/translations/en';

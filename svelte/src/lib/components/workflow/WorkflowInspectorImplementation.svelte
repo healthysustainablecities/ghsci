@@ -16,6 +16,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import {
@@ -172,7 +173,7 @@
 										{elapsed ? `Phase progress · ${elapsed}` : 'Phase progress'}
 									</span>
 									<span class="text-muted-foreground tabular-nums">
-										{phase.tasksSucceeded ?? 0} of {phase.tasksTotal ?? 0} tasks
+										{m.run_step({ done: phase.tasksSucceeded ?? 0, total: phase.tasksTotal ?? 0 })}
 									</span>
 								</div>
 								<Progress value={phaseProgress(phase)} />
