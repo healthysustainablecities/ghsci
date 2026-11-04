@@ -154,11 +154,6 @@ class PhaseSummary(BaseModel):
     # of restarting at zero — and a settled phase can still report its total.
     started_at: datetime | None = None
     completed_at: datetime | None = None
-    # How long this phase takes for the project: the median of its last three
-    # runs to success, outside this run (null: never). Time is the one unit the phases share —
-    # they count different kinds of task — so the client weights its run-wide
-    # progress by it.
-    expected_seconds: float | None = None
     # False for a phase backfilled from an earlier run: it is history shown
     # beside this run, not work this run will do, so it stays out of progress.
     in_run: bool = True
@@ -173,9 +168,9 @@ class WorkflowStateResponse(BaseModel):
 
     Carries execution and freshness separately for every phase, and task counts
     rather than a single percentage: the phases count different things (source
-    steps for data preparation, indicators for computation), so a bar of tasks
-    spanning both would be a fiction. Time is what they share: each phase's
-    ``expected_seconds`` lets the client weight one run-wide bar honestly.
+    steps for data preparation, indicators for computation), so the client fills
+    one cell per phase from its counts and reads the run as the average of the
+    cells. The bar and the step tally are then one number.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -276,11 +271,6 @@ def _workflow_state_response(
     # 100, 200, … within a run), so rows drawn from different runs collide.
     order = {key: index for index, key in enumerate(registry.keys())}
     rows.sort(key=lambda row: order.get(row.phase_key, len(order)))
-    expected = plane.workflow.last_phase_durations(
-        str(workflow.project_id),
-        workflow.scenario_key,
-        excluding_workflow_run_id=workflow.id,
-    )
     phases: list[PhaseSummary] = []
     for phase in rows:
         total, succeeded = stats.get(phase.id, (0, 0))
@@ -300,7 +290,6 @@ def _workflow_state_response(
                 error=phase.error,
                 started_at=phase.started_at,
                 completed_at=phase.completed_at,
-                expected_seconds=expected.get(phase.phase_key),
                 in_run=phase.workflow_run_id == workflow.id,
                 freshness=freshness.get(phase.phase_key, "unavailable"),
                 tasks=[

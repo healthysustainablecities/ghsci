@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import datetime
-from statistics import median
 from typing import Any
 
 from ghsci.performance import TaskPerformanceMetrics
@@ -86,9 +85,6 @@ _OUTPUT_COLUMNS = (
     "upstream_output_ids_json, artifact_manifest_json, validation_result_json, "
     "created_at"
 )
-# A phase's expected time is the median of its last three executions: one slow
-# or fast run (a cold cache, a first report in a new language) does not swing it.
-_DURATION_HISTORY = 3
 _STATE_COLUMNS = (
     "project_id, scenario_key, phase_key, current_output_id, generation, "
     "input_fingerprint, stale_since, invalidated_by_output_id, invalidation_reason, "
@@ -512,36 +508,6 @@ class SqliteWorkflowRepository:
             row["phase_run_id"]: (int(row["total"]), int(row["done"] or 0))
             for row in rows
         }
-
-    def last_phase_durations(
-        self, project_id: str, scenario_key: str, *, excluding_workflow_run_id: str
-    ) -> dict[str, float]:
-        rows = fetch_all(
-            self._con,
-            "SELECT phase_key, started_at, completed_at FROM ("
-            "SELECT p.phase_key, p.started_at, p.completed_at, ROW_NUMBER() OVER ("
-            "PARTITION BY p.phase_key ORDER BY p.completed_at DESC, p.rowid DESC"
-            ") AS n FROM phase_runs p JOIN workflow_runs w ON w.id = p.workflow_run_id "
-            "WHERE w.project_id = ? AND w.scenario_key = ? AND w.id != ? "
-            "AND p.status = 'succeeded' AND p.reused_output_id IS NULL "
-            "AND p.started_at IS NOT NULL AND p.completed_at IS NOT NULL"
-            ") WHERE n <= ?",
-            (
-                to_uuid_text(project_id),
-                scenario_key,
-                to_uuid_text(excluding_workflow_run_id),
-                _DURATION_HISTORY,
-            ),
-        )
-        durations: dict[str, list[float]] = {}
-        for row in rows:
-            started = from_timestamp_text(row["started_at"])
-            completed = from_timestamp_text(row["completed_at"])
-            if started is not None and completed is not None and completed > started:
-                durations.setdefault(row["phase_key"], []).append(
-                    (completed - started).total_seconds()
-                )
-        return {key: median(values) for key, values in durations.items()}
 
     def increment_publication_attempts(self, phase_run_id: str) -> int:
         return self._increment(phase_run_id, column="publication_attempts")

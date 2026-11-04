@@ -14,7 +14,7 @@ route be tested before that migration rather than after it.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -495,78 +495,6 @@ def test_state_backfills_phases_the_served_run_does_not_carry(
     detail = client.get(f"/api/v1/workflow-runs/{second['workflow_run_id']}").json()
     assert [p["phase_key"] for p in detail["phases"]] == [DATA, INDICATORS]
     assert "tasks" in detail["phases"][0]
-
-
-def test_each_phase_carries_how_long_it_took_last_time(
-    app: FastAPI, client: TestClient, project: str
-) -> None:
-    """Time is the one unit the phases share, so it is what a run-wide progress
-    bar can weigh them by. The served run never counts as its own history: its
-    phases finishing would otherwise reweigh the bar halfway through."""
-    first = _post(client, project).json()
-    plane = app.state.control_plane
-    phases = {
-        p.phase_key: p for p in plane.workflow.list_phases(first["workflow_run_id"])
-    }
-    start = datetime(2026, 10, 16, 22, 5, tzinfo=UTC)
-    for key, seconds in ((DATA, 443), (INDICATORS, 384)):
-        phase = phases[key]
-        plane.workflow.set_phase_ready(phase.id)
-        plane.workflow.claim_phase_start(phase.id, now=start, fingerprint="fp")
-        plane.workflow.complete_phase(
-            phase.id, status="succeeded", now=start + timedelta(seconds=seconds)
-        )
-    plane.workflow.set_workflow_status(
-        first["workflow_run_id"],
-        status="succeeded",
-        expected="running",
-        completed_at=start + timedelta(seconds=827),
-    )
-    own = client.get(f"/api/v1/projects/{project}/workflow-state").json()
-    assert [p["expected_seconds"] for p in own["phases"]] == [None, None]
-
-    second = _post(client, project).json()
-
-    state = client.get(f"/api/v1/projects/{project}/workflow-state").json()
-    assert state["workflow_run_id"] == second["workflow_run_id"]
-    assert {p["phase_key"]: p["expected_seconds"] for p in state["phases"]} == {
-        DATA: 443.0,
-        INDICATORS: 384.0,
-    }
-    assert all(p["in_run"] for p in state["phases"])
-
-
-def test_a_phase_is_expected_to_take_the_median_of_its_last_three_runs(
-    app: FastAPI, client: TestClient, project: str
-) -> None:
-    """One run seldom says how long a phase takes: a report once took 168 s
-    between runs of 35 and 69 s. The median of the last three holds still (not
-    the last run's 20 s); a fourth, older run is out of the window."""
-    plane = app.state.control_plane
-    start = datetime(2026, 10, 16, 22, 5, tzinfo=UTC)
-    for index, seconds in enumerate((900, 35, 168, 20)):
-        run = _post(client, project).json()
-        began = start + timedelta(hours=index)
-        for phase in plane.workflow.list_phases(run["workflow_run_id"]):
-            plane.workflow.set_phase_ready(phase.id)
-            plane.workflow.claim_phase_start(phase.id, now=began, fingerprint="fp")
-            plane.workflow.complete_phase(
-                phase.id, status="succeeded", now=began + timedelta(seconds=seconds)
-            )
-        plane.workflow.set_workflow_status(
-            run["workflow_run_id"],
-            status="succeeded",
-            expected="running",
-            completed_at=began + timedelta(seconds=seconds),
-        )
-
-    _post(client, project)
-
-    state = client.get(f"/api/v1/projects/{project}/workflow-state").json()
-    assert {p["phase_key"]: p["expected_seconds"] for p in state["phases"]} == {
-        DATA: 35.0,
-        INDICATORS: 35.0,
-    }
 
 
 def test_the_summary_poll_carries_counts_not_task_rows(

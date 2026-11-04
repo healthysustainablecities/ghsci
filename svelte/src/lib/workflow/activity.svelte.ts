@@ -4,7 +4,6 @@
 // single-writer shape the legacy SSE activeRun store had, minus the SSE and
 // minus the second source of truth.
 import { isWorkflowTerminal, type WorkflowState } from '#lib/api/workflow.js';
-import { clock } from '#lib/workflow/clock.svelte.js';
 import { fromSummary, runProgress, type RunProgress } from '#lib/workflow/progress.js';
 
 class WorkflowActivity {
@@ -15,10 +14,10 @@ class WorkflowActivity {
 	}
 
 	/** Run-wide progress, the one figure every surface showing the run reads;
-	 *  null at rest. Ticks with the shared clock while something reads it. */
+	 *  null at rest. */
 	get progress(): RunProgress | null {
 		if (!this.running) return null;
-		return runProgress((this.state?.phases ?? []).map(fromSummary), clock.now);
+		return runProgress((this.state?.phases ?? []).map(fromSummary));
 	}
 
 	clear(): void {

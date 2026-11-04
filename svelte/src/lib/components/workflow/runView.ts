@@ -35,13 +35,13 @@ export type RunLabel = {
 export type RunView = {
 	/** "Computing indicators" — the one part announced to screen readers. */
 	headline: string;
-	/** "Step 12 of 58 · Grid-cell access…", or a phase's closing words. */
+	/** "11 of 58 done · Grid-cell access…", or a phase's closing words. */
 	step: string | null;
-	/** "Step 12 of 58" alone, for narrow screens. */
+	/** "11 of 58 done" alone, for narrow screens. */
 	stepShort: string | null;
 	/** Since the run's first phase began. */
 	elapsed: string | null;
-	/** Whole percent, or null without an estimate. */
+	/** Whole percent, or null while the run has no phases to count. */
 	percent: number | null;
 	/** The same, written for the UI locale ("47%", "47 %"). */
 	percentText: string | null;
@@ -50,8 +50,6 @@ export type RunView = {
 	labels: RunLabel[];
 	/** The ISO instant the run began, for "Started 23:05". */
 	startedAt: string | null;
-	/** Run-wide progress is a guess no better than the step tally. */
-	estimated: boolean;
 };
 
 export function runView(
@@ -61,7 +59,6 @@ export function runView(
 	{ cancelling = false }: { cancelling?: boolean } = {}
 ): RunView {
 	const info = new Map(phases.map((phase) => [phase.key, phase]));
-	const estimated = progress.fraction !== null;
 	const running = progress.segments.find((segment) => segment.state === 'running');
 	const next = progress.segments.find((segment) => segment.state === 'queued');
 	const started = progress.segments
@@ -77,8 +74,9 @@ export function runView(
 		headline = phaseActivity(running.key);
 		const phase = info.get(running.key);
 		if (phase?.tasksTotal) {
-			const done = Math.min((phase.tasksSucceeded ?? 0) + 1, phase.tasksTotal);
-			stepShort = m.run_step({ done, total: phase.tasksTotal });
+			const done = phase.tasksSucceeded ?? 0;
+			const total = phase.tasksTotal;
+			stepShort = done < total ? m.run_step({ done, total }) : m.run_publishing();
 			step = phase.stepLabel ? `${stepShort} · ${phase.stepLabel}` : stepShort;
 		}
 	} else if (next && started) {
@@ -86,31 +84,23 @@ export function runView(
 		step = m.run_starting();
 	} else headline = m.run_waiting();
 
-	const percent = estimated ? Math.round((progress.fraction as number) * 100) : null;
-	const percentText = formatNumber(progress.fraction ?? 0, { style: 'percent' });
+	const { fraction } = progress;
+	const percentText = fraction === null ? null : formatNumber(fraction, { style: 'percent' });
 	return {
 		headline,
 		step,
 		stepShort,
 		elapsed: started ? formatElapsed(started, now) : null,
-		percent,
-		percentText: estimated ? percentText : null,
-		valueText: estimated ? m.run_value_text({ percent: percentText }) : headline,
-		// Equal widths: the model's weights are times, and a phase's last time can
-		// be 2 s beside a report's 168 s, too narrow for its name. Time still sets
-		// each fill and the run's percent.
+		percent: fraction === null ? null : Math.round(fraction * 100),
+		percentText,
+		valueText: percentText ? m.run_value_text({ percent: percentText }) : headline,
 		segments: progress.segments.map((segment) => ({
-			weight: 1,
 			fill: segment.fill,
 			tone: segment.state === 'stopped' ? 'muted' : segment.state === 'done' ? 'ok' : 'busy',
+			// A step can hold the fill still for minutes, and at nothing done there
+			// is no fill to animate: the motion says the phase is going.
 			motion:
-				segment.state !== 'running' || cancelling
-					? undefined
-					: !estimated
-						? 'sweep'
-						: segment.parked
-							? 'parked'
-							: 'live'
+				segment.state !== 'running' || cancelling ? undefined : segment.fill > 0 ? 'live' : 'sweep'
 		})),
 		labels: progress.segments.map((segment) => {
 			const phase = info.get(segment.key);
@@ -119,15 +109,10 @@ export function runView(
 				meta = formatElapsed(phase?.startedAt, Date.parse(phase?.completedAt ?? '')) ?? '';
 			else if (segment.state === 'stopped') meta = runLabel('failed');
 			else if (segment.state === 'running')
-				meta = estimated
-					? formatNumber(segment.fill, { style: 'percent' })
-					: phase?.tasksTotal
-						? `${phase.tasksSucceeded ?? 0}/${phase.tasksTotal}`
-						: '';
+				meta = phase?.tasksTotal ? `${phase.tasksSucceeded ?? 0}/${phase.tasksTotal}` : '';
 			return { key: segment.key, name: phaseName(segment.key), meta, state: segment.state };
 		}),
-		startedAt: started ?? null,
-		estimated
+		startedAt: started ?? null
 	};
 }
 
@@ -149,7 +134,7 @@ export type TrackCell = {
 	/** "Up to date", "Out of date"… for a phase at rest; null for one the run does. */
 	status: string | null;
 	condition: Condition;
-	/** Its time, or the running phase's share. */
+	/** Its time, or the running phase's count. */
 	meta: string;
 	segment: ProgressSegment;
 };
@@ -202,7 +187,6 @@ export function barTrack(
 			condition: state.condition,
 			meta: (showsDuration(phase) && runDuration(phase, now)) || '',
 			segment: {
-				weight: 1,
 				fill: state.condition === 'none' ? 0 : 1,
 				tone: TONES[state.condition]
 			}

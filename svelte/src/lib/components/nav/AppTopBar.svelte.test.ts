@@ -209,12 +209,12 @@ test('the run badge says the run and opens its card, which leads to Analysis', a
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	const badge = screen.getByTestId('run-badge');
-	// No phase has a previous run here: no figure and no time are invented.
-	await expect.element(badge).toHaveAccessibleName('Computing indicators. Show the run');
+	// The run's own count, with no history behind it.
+	await expect.element(badge).toHaveAccessibleName('Computing indicators, 30%. Show the run');
 	await badge.click();
 	// A phone-width window: the card comes up in a sheet.
 	const card = screen.getByRole('dialog', { name: 'Analysis run' });
-	await expect.element(card.getByText('Step 4 of 10')).toBeInTheDocument();
+	await expect.element(card.getByText('3 of 10 done')).toBeInTheDocument();
 	await card.getByRole('button', { name: 'Open Analysis' }).click();
 	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis');
 });

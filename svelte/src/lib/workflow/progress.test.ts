@@ -1,96 +1,110 @@
 import { describe, expect, test } from 'vitest';
-import { PARK, runProgress, type TimedPhase } from './progress';
+import { HOLD, runProgress, type CountedPhase } from './progress';
 
-// The London run of 16 Oct 2026, phase by phase, in seconds from its start
-// (control DB phase_runs). Its previous run is the estimate: 420 / 400 / 370 s,
-// each within 10 % of what this run then took.
-const T0 = Date.parse('2026-10-16T22:05:51Z');
-const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
-const LONDON = [
-	{ key: 'data_preparation', start: 1, end: 444.3, expected: 420 },
-	{ key: 'indicator_computation', start: 447.1, end: 830.8, expected: 400 },
-	{ key: 'report_generation', start: 830.9, end: 1222, expected: 370 }
-];
+const STARTED = '2026-11-03T10:00:00Z';
 
-function londonAt(t: number, expected = true): TimedPhase[] {
-	return LONDON.map((phase) => ({
-		key: phase.key,
-		status: t >= phase.end ? 'succeeded' : t >= phase.start ? 'running' : 'blocked',
-		startedAt: t >= phase.start ? at(phase.start) : null,
-		completedAt: t >= phase.end ? at(phase.end) : null,
-		expectedSeconds: expected ? phase.expected : null,
+function phase(key: string, status: string, done = 0, total = 0): CountedPhase {
+	const started = status === 'running' || status === 'failed' || status === 'succeeded';
+	return {
+		key,
+		status,
+		tasksSucceeded: done,
+		tasksTotal: total,
+		startedAt: started ? STARTED : null,
 		inRun: true
-	}));
+	};
 }
 
+const DATA = 'data_preparation';
+const INDICATORS = 'indicator_computation';
+const REPORT = 'report_generation';
+
 describe('runProgress', () => {
-	test('replayed over the London run it rises steadily and never claims the end early', () => {
+	test('a phase fills by the share of its steps finished', () => {
+		const { segments } = runProgress([phase(DATA, 'running', 5, 11)]);
+		expect(segments[0]).toEqual({ key: DATA, fill: 5 / 11, state: 'running' });
+	});
+
+	test('the run is the average of its phases, the equal cells the bar draws', () => {
+		const progress = runProgress([
+			phase(DATA, 'succeeded', 11, 11),
+			phase(INDICATORS, 'running', 58, 117),
+			phase(REPORT, 'blocked', 0, 1)
+		]);
+		expect(progress.segments.map((s) => s.state)).toEqual(['done', 'running', 'queued']);
+		expect(progress.fraction).toBeCloseTo((1 + 58 / 117 + 0) / 3, 10);
+	});
+
+	test('the figure follows the steps of a whole run, and never falls', () => {
+		// What the time model could not do: Chivasso read 2 % with 11 of 11 steps
+		// done, and Mexico City 95 % of a phase with 13 of 70.
 		let previous = 0;
-		for (let t = 0; t < 1222; t += 1) {
-			const { fraction } = runProgress(londonAt(t), T0 + t * 1000);
-			expect(fraction).not.toBeNull();
+		for (let done = 0; done <= 70; done += 1) {
+			const { segments, fraction } = runProgress([
+				phase(DATA, 'succeeded', 11, 11),
+				phase(INDICATORS, 'running', done, 70),
+				phase(REPORT, 'blocked', 0, 1)
+			]);
+			expect(segments[1].fill).toBeCloseTo(Math.min(done / 70, HOLD), 10);
 			expect(fraction!).toBeGreaterThanOrEqual(previous);
-			expect(fraction!).toBeLessThan(1);
-			// Within 3 points of the truth (elapsed ÷ total) the whole way.
-			expect(Math.abs(fraction! - t / 1222)).toBeLessThan(0.03);
 			previous = fraction!;
 		}
-		expect(runProgress(londonAt(1222), T0 + 1222 * 1000).fraction).toBe(1);
 	});
 
-	test('two minutes in: a tenth done', () => {
-		const progress = runProgress(londonAt(120), T0 + 120 * 1000);
-		expect(progress.fraction).toBeCloseTo(0.1, 2);
-		expect(progress.segments.map((s) => s.state)).toEqual(['running', 'queued', 'queued']);
-		expect(progress.segments.map((s) => s.weight)).toEqual([420, 400, 370]);
+	test('every step finished, results still publishing: held short of full', () => {
+		const { segments } = runProgress([phase(INDICATORS, 'running', 117, 117)]);
+		expect(segments[0]).toMatchObject({ state: 'running', fill: HOLD });
 	});
 
-	test('a phase past its estimate is held short of full until it ends', () => {
-		const progress = runProgress(londonAt(440), T0 + 440 * 1000);
-		expect(progress.segments[0]).toMatchObject({ state: 'running', fill: PARK, parked: true });
+	test('the run is held too, where the average of its cells would round to 100 %', () => {
+		const { fraction } = runProgress([
+			phase(DATA, 'succeeded', 11, 11),
+			phase(INDICATORS, 'running', 117, 117)
+		]);
+		expect(Math.round(fraction! * 100)).toBe(99);
 	});
 
-	test('the last phase past its estimate never reads as done', () => {
-		const progress = runProgress(londonAt(1210), T0 + 1210 * 1000);
-		expect(progress.segments[2]).toMatchObject({ state: 'running', parked: true });
-		expect(progress.fraction).toBeLessThan(1);
+	test('only a run whose phases have all ended reads 1', () => {
+		const ended = [phase(DATA, 'succeeded', 11, 11), phase(INDICATORS, 'succeeded', 117, 117)];
+		expect(runProgress(ended).fraction).toBe(1);
 	});
 
-	test('a first run has no estimate: equal widths, no fraction', () => {
-		const progress = runProgress(londonAt(120, false), T0 + 120 * 1000);
-		expect(progress.fraction).toBeNull();
-		expect(progress.segments.map((s) => s.weight)).toEqual([1, 1, 1]);
-		expect(progress.segments[0]).toMatchObject({ state: 'running', fill: 0 });
+	test('a phase that reused its output has no steps and is done', () => {
+		const { segments } = runProgress([phase(DATA, 'skipped')]);
+		expect(segments[0]).toEqual({ key: DATA, fill: 1, state: 'done' });
 	});
 
-	test('one phase without history is enough to withhold the estimate', () => {
-		const phases = londonAt(120);
-		phases[2].expectedSeconds = null;
-		expect(runProgress(phases, T0 + 120 * 1000).fraction).toBeNull();
+	test('a phase whose steps are not listed yet reads zero, not a guess', () => {
+		const { segments, fraction } = runProgress([phase(DATA, 'running')]);
+		expect(segments[0]).toEqual({ key: DATA, fill: 0, state: 'running' });
+		expect(fraction).toBe(0);
 	});
 
 	test('a phase shown from an earlier run is not part of this run', () => {
 		// An indicators-only rerun: data preparation is history beside it.
-		const phases = londonAt(600).map((phase, index) => ({ ...phase, inRun: index > 0 }));
-		const progress = runProgress(phases, T0 + 600 * 1000);
-		expect(progress.segments.map((s) => s.key)).toEqual([
-			'indicator_computation',
-			'report_generation'
+		const progress = runProgress([
+			{ ...phase(DATA, 'succeeded', 11, 11), inRun: false },
+			phase(INDICATORS, 'running', 29, 58),
+			phase(REPORT, 'blocked', 0, 1)
 		]);
-		expect(progress.fraction).toBeCloseTo((152.9 / 400) * (400 / 770), 3);
+		expect(progress.segments.map((s) => s.key)).toEqual([INDICATORS, REPORT]);
+		expect(progress.fraction).toBeCloseTo(0.25, 10);
 	});
 
 	test('a phase the server calls running is running, start instant or not', () => {
-		const phases = londonAt(0);
-		phases[0] = { ...phases[0], status: 'running' };
-		expect(runProgress(phases, T0).segments[0]).toMatchObject({ state: 'running', fill: 0 });
+		const { segments } = runProgress([{ ...phase(DATA, 'running'), startedAt: null }]);
+		expect(segments[0].state).toBe('running');
 	});
 
 	test('a stopped phase keeps the share it reached', () => {
-		const phases = londonAt(231);
-		phases[0] = { ...phases[0], status: 'failed', completedAt: at(231) };
-		const progress = runProgress(phases, T0 + 300 * 1000);
-		expect(progress.segments[0]).toMatchObject({ state: 'stopped' });
-		expect(progress.segments[0].fill).toBeCloseTo(230 / 420, 5);
+		const { segments } = runProgress([phase(DATA, 'failed', 4, 11)]);
+		expect(segments[0]).toEqual({ key: DATA, fill: 4 / 11, state: 'stopped' });
+	});
+
+	test('a run with no phases of its own has nothing to count', () => {
+		expect(
+			runProgress([{ ...phase(DATA, 'succeeded', 11, 11), inRun: false }]).fraction
+		).toBeNull();
+		expect(runProgress([]).fraction).toBeNull();
 	});
 });
