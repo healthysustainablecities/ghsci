@@ -17,7 +17,6 @@ IndicatorWorker all run for real against DuckDB.
 
 from __future__ import annotations
 
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -227,16 +226,8 @@ def test_an_indicator_phase_finishes_with_nobody_watching(
     accepted, created = start_workflow(workflow_client, pid, **_INDICATORS)
     assert accepted == 202, created
 
-    deadline = time.monotonic() + 15.0
-    final = None
-    while time.monotonic() < deadline:
-        final = workflow_client.get(f"/api/v1/projects/{pid}/workflow-state").json()[
-            "status"
-        ]
-        if final in ("succeeded", "failed", "cancelled"):
-            break
-        time.sleep(0.05)
-    assert final == "succeeded", f"the backgrounded phase did not finish: {final!r}"
+    final = wait_for_workflow(workflow_client, created["workflow_run_id"])
+    assert final["status"] == "succeeded", final
 
 
 def test_workflow_state_tracks_the_project_across_phases(
