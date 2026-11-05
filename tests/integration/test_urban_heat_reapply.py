@@ -128,3 +128,9 @@ def test_an_identical_reapply_writes_nothing_and_a_new_scene_rebuilds(
     _apply(backends, tmp_path, "new-scene")
     assert len(applies) == 1 and applies[0].observations
     assert applies[0].details_json["sentinel2_scene_ids"] == ["S2A_a", "S2B_b"]
+
+    # a copy of GRDI put on the server after the first run is seen, not skipped
+    s2.grdi_copy(tmp_path, monkeypatch)
+    _apply(backends, tmp_path, "grdi")
+    assert len(applies) == 2
+    assert {"shdi", "imr"} <= set(applies[1].details_json["keys_written"])

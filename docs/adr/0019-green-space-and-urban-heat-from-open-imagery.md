@@ -67,7 +67,7 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
    | Air-temperature hot season (default) | CHELSA V2.1 1981-2010 monthly `tasmax` (CC0) |
    | LCZ | Demuzere et al. v3, Zenodo |
    | Age structure | WorldPop R2025A 1 km, year-matched (default); WorldPop 2020 constrained (replica) |
-   | SHDI, IMR | CIESIN GRDI v1 components, through a mirror if the licence allows, otherwise a deployment Earthdata token; without either, ACI and GUHVI are not computed |
+   | SHDI, IMR | CIESIN GRDI v1 components, from a copy each deployment keeps, put there by hand once; without it, ACI and GUHVI are not computed |
    | Water | OSM water polygons (osmdata.openstreetmap.de) |
    | Population density | the project's own population grid |
 
@@ -132,7 +132,8 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
 6. **Credentials stay server-side:**
    - a USGS M2M token for the replica's TOA albedo and as the Landsat fallback (without it, the replica's albedo
      comes from surface reflectance and the run says so);
-   - an Earthdata token, unless GRDI is mirrored;
+   - none for GRDI: NASA serves it behind a login, whose tokens last 60 days, and the Global Data Lab's non-commercial
+     terms on its SHDI layer leave a public copy open, so an operator copies the files to the server once;
    - none for green space.
 
 ## Rejected

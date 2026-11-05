@@ -12,7 +12,7 @@ import rasterio
 
 from ghsci.imagery import chelsa, planetary
 from ghsci.loaders._download import DownloadHTTPError
-from ghsci.loaders.builtins import _age_structure, _population_countries
+from ghsci.loaders.builtins import _age_structure, _grdi, _population_countries
 from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.orchestration.resolver.apply_resolution import (
@@ -233,6 +233,81 @@ def test_a_region_no_country_reaches_writes_no_age_structure(
     batch = UrbanHeatLoader().derive(context, setup["upstreams"])
     assert batch.details_json["worldpop"]["countries"] == []
     assert not {"popv_pct", "cdr"} & set(batch.details_json["keys_written"])
+
+
+def test_without_its_grdi_copy_a_deployment_writes_neither_layer_and_says_why(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    assert batch.details_json["grdi"] == {
+        "version": "v1",
+        "missing_files": ["povmap-grdi-v1_SHDI.tif", "povmap-grdi-v1_IMR.tif"],
+    }
+    assert not {"shdi", "imr"} & set(batch.details_json["keys_written"])
+
+
+def test_the_deployments_grdi_copy_reaches_the_cells(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s2.grdi_copy(tmp_path, monkeypatch)
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    v, west, east = _values(batch), setup["west"], setup["east"]
+    assert v[west, "shdi"] == pytest.approx(s2.GRDI_SHDI)
+    assert v[west, "imr"] == pytest.approx(s2.GRDI_IMR)
+    assert v[east, "shdi"] is None
+    assert v[east, "imr"] is None
+    assert batch.details_json["grdi"]["missing_files"] == []
+
+
+def test_half_a_grdi_copy_writes_neither_layer(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = s2.grdi_copy(tmp_path, monkeypatch)
+    (root / "imr.tif").unlink()
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    assert batch.details_json["grdi"]["missing_files"] == ["imr.tif"]
+    assert not {"shdi", "imr"} & set(batch.details_json["keys_written"])
+
+
+def test_a_file_that_is_not_grdis_fails_the_run(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = s2.grdi_copy(tmp_path, monkeypatch)
+    with (root / "shdi.tif").open("ab") as file:
+        file.write(b"\0")
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    with pytest.raises(ValueError, match="sha256"):
+        UrbanHeatLoader().derive(context, setup["upstreams"])
+
+
+def test_a_region_outside_grdi_has_no_layers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = s2.grdi_copy(tmp_path, monkeypatch)
+    assert _grdi.read(root, (100.0, 0.0, 101.0, 1.0)) is None
+
+
+def test_a_grdi_copy_put_there_later_moves_the_source(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    params = UrbanHeatLoader.resolve_runtime_params(
+        {"year": 2025, **FIXED}, setup["upstreams"]
+    )
+
+    def source() -> Any:
+        return UrbanHeatLoader.resolve_source_with_context(
+            params,
+            cache_catalog_path=None,
+            cache_enabled=False,
+            source_update_mode="use_available",
+        )
+
+    before = source().identity_sha256
+    s2.grdi_copy(tmp_path, monkeypatch)
+    assert source().identity_sha256 != before
 
 
 def test_a_failed_download_fails_the_run(

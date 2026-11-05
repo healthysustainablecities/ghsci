@@ -23,25 +23,27 @@ corners of a legacy grid. Population density is the project's own ``population_t
 over the same squares. A project grid cell takes the coverage-weighted mean of the squares
 it touches (exactextract), so the published scale holds on any project grid.
 
-Two inputs do not depend on the season:
+Three inputs do not depend on the season:
 
 - ``lcz_rank``: the local climate zone covering most of each square, ranked by the heat
   it keeps (``ghsci.imagery.lcz``). A rank has no mean, so a cell takes the square under
   its centre;
 - ``popv_pct`` and ``cdr``: WorldPop's age structure of the year, on WorldPop's own 1 km
   pixels, as a ratio of coverage-weighted people, so that a pixel counts by how many
-  people live in it.
+  people live in it;
+- ``shdi`` and ``imr``: GRDI's components, from the copy the deployment keeps
+  (``_grdi``), as a coverage-weighted mean of GRDI's own pixels.
 
 Observations:
 
 - ``grid_cell``: ``lst_c``, ``albedo``, ``ndvi_hot``, ``ndbi``, ``pop_density``,
-  ``lcz_rank``, ``popv_pct``, ``cdr``;
+  ``lcz_rank``, ``popv_pct``, ``cdr``, ``shdi``, ``imr``;
 - the unbuffered region: ``hot_season_start`` and ``hot_season_end``, ISO dates, the end
   being the day after the season.
 
-A sensor with no scene or no clear pixel, or a region WorldPop does not cover, writes
-none of its keys and records why in the run's details, and the indicators that need them
-are not scheduled.
+A sensor with no scene or no clear pixel, a region WorldPop does not cover, or a
+deployment without its GRDI copy writes none of those keys and records why in the run's
+details, and the indicators that need them are not scheduled.
 """
 
 from __future__ import annotations
@@ -57,7 +59,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
-from ghsci.loaders.builtins import _age_structure, _upstreams
+from ghsci.loaders.builtins import _age_structure, _grdi, _upstreams
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
@@ -88,6 +90,7 @@ OBSERVATION_KEYS = (
     _LCZ_KEY,
     _VULNERABLE_KEY,
     _DEPENDENCY_KEY,
+    *_grdi.LAYERS,
     *_SEASON_KEYS,
 )
 
@@ -225,9 +228,32 @@ def _demography(
     }
 
 
+def _deprivation(
+    missing: list[str],
+    acquisition: Any,
+    geometries: list[Any],
+    details: dict[str, Any],
+) -> dict[str, tuple[str, np.ndarray]]:
+    """``shdi`` and ``imr`` per cell, and in ``details`` what kept them from being
+    written. None without the deployment's copy, or outside GRDI's extent."""
+    from ghsci.imagery.zonal import band_means
+
+    details["grdi"] = {"version": _grdi.VERSION, "missing_files": missing}
+    layers = None if missing else _grdi.read(_grdi.directory(), acquisition.bounds)
+    if layers is None:
+        _LOG.warning("urban_heat: no GRDI for the region: missing %s", missing)
+        return {}
+    means = band_means(*layers, geometries)
+    return {
+        key: ("score_0_100", means[:, column])
+        for column, key in enumerate(_grdi.LAYERS)
+    }
+
+
 def _scene_source(p: UrbanHeatLoaderParams, today: date) -> ResolvedSource:
-    """The season that has ended by ``today`` and its scenes: one search of each sensor,
-    read by the reuse key (the season, the ids) and by ``derive`` (the items)."""
+    """The season that has ended by ``today``, its scenes and whether this deployment
+    holds GRDI: read by the reuse key, so that a copy put there later is seen, and by
+    ``derive``."""
     from ghsci.imagery import chelsa, landsat, sentinel2
 
     if p.acquisition_bounds is None:
@@ -246,6 +272,7 @@ def _scene_source(p: UrbanHeatLoaderParams, today: date) -> ResolvedSource:
         end,
         p.max_scene_cloud_pct,
     )
+    grdi_missing = _grdi.missing_files(_grdi.directory())
     return ResolvedSource(
         source_key=f"urban_heat/{p.year}",
         provider="stac",
@@ -255,6 +282,7 @@ def _scene_source(p: UrbanHeatLoaderParams, today: date) -> ResolvedSource:
             [start, end],
             [str(i["id"]) for i in landsat_items],
             [str(i["id"]) for i in sentinel2_items],
+            grdi_missing,
         ),
         resolved_at=datetime.now(UTC),
         metadata={
@@ -262,6 +290,7 @@ def _scene_source(p: UrbanHeatLoaderParams, today: date) -> ResolvedSource:
             "monthly_tasmax": p.monthly_tasmax,
             "landsat": landsat_items,
             "sentinel2": sentinel2_items,
+            "grdi_missing": grdi_missing,
         },
     )
 
@@ -480,6 +509,9 @@ class UrbanHeatLoader:
         columns[_LCZ_KEY][1][inside] = ranks[row[inside], col[inside]]
 
         columns |= _demography(ctx, p.year, acquisition, geometries, details)
+        columns |= _deprivation(
+            source.metadata["grdi_missing"], acquisition, geometries, details
+        )
 
         def obs(feature: Any, attribute: str, **value: Any) -> ObservationWrite:
             return ObservationWrite(
