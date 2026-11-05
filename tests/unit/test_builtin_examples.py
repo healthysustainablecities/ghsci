@@ -9,8 +9,10 @@ of the example are never reconciled.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -261,6 +263,32 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
             _example_hash()
         )
         assert len(backend.project_config.list_projects()) == 1
+
+
+def test_reconcile_keeps_a_build_whose_snapshot_holds_a_removed_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        pid = _seed_applied_project(backend, las_palmas_template())
+        get_snapshot = backend.project_config.get_snapshot
+
+        def as_written_before_the_removal(snapshot_id: Any) -> Any:
+            snapshot = get_snapshot(snapshot_id)
+            raw = json.loads(snapshot.config_json)
+            raw["green_space"]["enabled"] = False
+            return snapshot.model_copy(update={"config_json": json.dumps(raw)})
+
+        monkeypatch.setattr(
+            backend.project_config, "get_snapshot", as_written_before_the_removal
+        )
+        plane = SqliteControlPlane(tmp_path / "control.sqlite")
+        try:
+            _publish_build(plane, backend, pid, las_palmas_template())
+            reconcile_builtin_examples(backend, plane)
+        finally:
+            plane.close()
+
+        assert _has_build(backend, pid)
 
 
 def test_reconcile_leaves_a_users_copy_alone(tmp_path: Path) -> None:

@@ -65,7 +65,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "access_scores.scoring": "binary = published GHSCI 0/1 at 500 m; soft_threshold = Higgs 2019 sigmoid.",
     "poi": "Per-project POI (destination) taxonomy overlays.",
     "open_space": "Open-space area filter (the definition is fixed-legacy; only the threshold is configurable).",
-    "green_space": "Green space from Sentinel-2 imagery (off by default; no imagery is fetched unless enabled).",
+    "green_space": "Green space from Sentinel-2 imagery, measured for every project.",
     "custom_areas": "Your own polygons (school districts, suburbs), reported area by area; unset = none.",
     "urban_heat": "Urban heat from satellite imagery (off by default; no imagery is fetched unless enabled).",
     "aggregation": "Analysis grid results report on; default = legacy GHSCI's 100 m grid.",

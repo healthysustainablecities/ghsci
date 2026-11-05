@@ -734,29 +734,28 @@ def _shape_osm_chain(
         ),
     }
 
-    # ---- Green space from imagery (only when enabled; ADR 0019) -------
-    if project_config.green_space.enabled:
-        from ghsci.loaders.builtins.greenness import GreennessLoader
+    # ---- Green space from imagery (ADR 0019) --------------------------
+    from ghsci.loaders.builtins.greenness import GreennessLoader
 
-        green = project_config.green_space
-        legacy_ee = green.method == "legacy_ee"
-        loader_classes.append(GreennessLoader)
-        params_by_role["greenness"] = {
-            "method": green.method,
-            "year": green.year or imagery_year(project_config.target_year),
-            "ndvi_threshold": green.ndvi_threshold,
-            "max_scene_cloud_pct": green.max_scene_cloud_pct,
-            "region_record_ref": REGION_SOURCE_RECORD_REF,
-            # legacy reads the region only, on the project's metric grid
-            "acquisition_region_record_ref": (
-                REGION_SOURCE_RECORD_REF if legacy_ee else acquisition_region_record_ref
-            ),
-            **(
-                {"metric_crs": project_config.metric_crs.id}
-                if legacy_ee and project_config.metric_crs is not None
-                else {}
-            ),
-        }
+    green = project_config.green_space
+    legacy_ee = green.method == "legacy_ee"
+    loader_classes.append(GreennessLoader)
+    params_by_role["greenness"] = {
+        "method": green.method,
+        "year": green.year or imagery_year(project_config.target_year),
+        "ndvi_threshold": green.ndvi_threshold,
+        "max_scene_cloud_pct": green.max_scene_cloud_pct,
+        "region_record_ref": REGION_SOURCE_RECORD_REF,
+        # legacy reads the region only, on the project's metric grid
+        "acquisition_region_record_ref": (
+            REGION_SOURCE_RECORD_REF if legacy_ee else acquisition_region_record_ref
+        ),
+        **(
+            {"metric_crs": project_config.metric_crs.id}
+            if legacy_ee and project_config.metric_crs is not None
+            else {}
+        ),
+    }
 
     # ---- The user's own polygons (only when configured; ADR 0020) --
     areas_canonical = static_config.canonical_custom_areas_params

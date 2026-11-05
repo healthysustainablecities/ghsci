@@ -51,7 +51,7 @@ __all__ = [
 
 
 def _install_stub_resolver(
-    monkeypatch: pytest.MonkeyPatch, *, failing: bool
+    monkeypatch: pytest.MonkeyPatch, *, failing: bool, optional: bool = False
 ) -> Iterator[dict[str, Any]]:
     """Monkeypatch the workflow thunk's ``resolve_apply_args`` to return the
     stub chain, seeding the project backend it is handed (per project,
@@ -64,7 +64,7 @@ def _install_stub_resolver(
     ) -> ResolvedApplyArgs:
         if "args" not in state:
             seeded = seed_backend_for_stub_chain(project_backend)
-            state["args"] = stub_apply_args(seeded, failing=failing)
+            state["args"] = stub_apply_args(seeded, failing=failing, optional=optional)
         return ResolvedApplyArgs(**state["args"])
 
     with isolate_loaders():
@@ -99,6 +99,14 @@ def stub_apply_chain_failing(
     """The stub chain whose grid loader raises — for tests asserting a loader
     failure fails the phase and skips descendants."""
     yield from _install_stub_resolver(monkeypatch, failing=True)
+
+
+@pytest.fixture
+def stub_apply_chain_optional_failing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[dict[str, Any]]:
+    """The stub chain whose grid loader raises and is declared optional."""
+    yield from _install_stub_resolver(monkeypatch, failing=True, optional=True)
 
 
 # --- Driving a workflow over HTTP -------------------------------------

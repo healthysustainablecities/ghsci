@@ -17,8 +17,8 @@ them (`phase.py`; see "Triggering reports"), the workspace lists them and
 language and, when the report is out of date, missing or failed, makes it again
 (the report step alone). Settings › Report edits `reporting` (on or off, the
 languages, the city's own text in each, the photographs, the publication
-details, the study-area map's layers) and the authors. A project with green space or urban heat
-gets legacy's four further pages (see "Green space and urban heat pages" below). After legacy's pages
+details, the study-area map's layers) and the authors. A report has legacy's two green space pages
+and, with urban heat, its two heat pages (see "Green space and urban heat pages" below). After legacy's pages
 the report has one of its own, "About these figures" (see "About these figures" below). Not built: the `@report` decorator, the report
 registry and report catalog-sync described below. Treat the code references below as the intended
 layout, not current files.
@@ -372,7 +372,8 @@ This is a **v2 surface reservation** — the column / typed-input is documented 
 
 **Built.** `layout.yaml` is legacy's `spatial_ee` sheet (branch `earth-engine`), which adds four pages
 before the back page. A page prints only when its map exists (`view._OPTIONAL_PAGES`), so a project
-with neither family has legacy's twelve, unchanged, and its report is not rendered again.
+with no green space or heat values has legacy's twelve, unchanged, and its report is not rendered
+again.
 
 | Page | Map | Its sentence |
 |---|---|---|

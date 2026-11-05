@@ -171,9 +171,9 @@ def build_apply_dag(
                 kind=_LOADER,
                 node_ref=node_ref,
                 depends_on_task_ids=depends,
-                # A failed loader invalidates everything downstream; loaders
-                # are always required (ADR D6).
-                required=True,
+                # A failed loader invalidates everything downstream, unless it
+                # says it is optional (ADR D6).
+                required=cls.__loader_spec__.required,  # type: ignore[attr-defined]
             )
         )
 

@@ -248,8 +248,8 @@ def las_palmas_2025_reference_template(
     ``process/data/examples/ES_Las_Palmas_2025/configuration/ES_Las_Palmas_2025.yml``)
     is the run the parity evidence in ``METHODOLOGY_DECISIONS.md`` was measured
     against. This example carries its inputs, bundled and pinned by SHA-256
-    (``pinned_bundled_data_locator``): nothing is downloaded, so every instance
-    reads the same bytes. Each source's ``metadata.notes`` names the legacy file
+    (``pinned_bundled_data_locator``), so every instance reads the same bytes. Only
+    green space, which legacy's run has not, reads Sentinel-2 images. Each source's ``metadata.notes`` names the legacy file
     and its digest; the licences are legacy's.
 
     - **Year** 2025 (``year``), **CRS** EPSG:5635 (``crs.srid``), and legacy's
@@ -279,8 +279,8 @@ def las_palmas_2025_reference_template(
         description=(
             "Reference run: legacy GHSCI 4.16's own Las Palmas worked example "
             "(global-indicators 08f9614e, ES_Las_Palmas_2025). Every input is "
-            "bundled and pinned by SHA-256, so it runs offline and reads the same "
-            "data on every instance. Map: the OpenStreetMap.fr extract of 2026-07-28 "
+            "bundled and pinned by SHA-256, so it reads the same data on every "
+            "instance; only green space downloads satellite images. Map: the OpenStreetMap.fr extract of 2026-07-28 "
             "(ODbL 1.0). Population: GHS-POP E2025 R2023A (CC BY 4.0). Timetable: "
             "the Guaguas 2025 feed, weekdays 5 April to 4 June 2025, 07:00-19:00; "
             "the feed carries no licence statement (legacy describes it as published "

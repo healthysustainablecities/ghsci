@@ -39,10 +39,11 @@ It has the two profiles of [ADR 0019](../../../adr/0019-green-space-and-urban-he
   `ndvi_valid_share`, `ndvi_green` (open spaces; 1 when `ndvi_mean` ≥ `ndvi_threshold`, the
   LPUGS test, else 0), `ndvi_mean`, `green_share` (grid cells) and
   `green_share` (the region)
-- **Runs when** — the project's `green_space.enabled` is true (off by default); the
-  data source is registered with the `custom` role, as the other derived chain links.
-  Switched off, provisioning retires the observations an earlier run wrote, which sit
-  on features other loaders keep, so the indicators that read them leave the run
+- **Runs when** — always; the data source is registered with the `custom` role, as the
+  other derived chain links
+- **Fails how** — optional (`required=False`): a catalogue or image outage fails this
+  step only. The phase succeeds with a warning, earlier observations stay current, and
+  the next run tries again
 
 ## 3. Configuration parameters
 

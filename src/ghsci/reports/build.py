@@ -405,7 +405,6 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
         "aggregation": dump(project.aggregation),
         "version": 1,
         # only when on: every other project's report stays as it is
-        **({"green_space": True} if project.green_space.enabled else {}),
         **({"urban_heat": True} if project.urban_heat.enabled else {}),
     }
 

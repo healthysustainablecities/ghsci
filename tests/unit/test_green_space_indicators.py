@@ -24,7 +24,6 @@ from ghsci.indicators.builtins.green_space import (
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
-from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
@@ -48,22 +47,13 @@ def empty_backend(tmp_path: Path) -> Iterator[Any]:
         yield db.open_project_backend(ProjectId(uuid4()))
 
 
-def _schedulable(backend: Any, enabled: bool) -> set[str]:
-    config = make_project_config().model_copy(
-        update={"green_space": GreenSpaceConfig(enabled=enabled)}
+def test_every_project_schedules_the_family(empty_backend: Any) -> None:
+    schedulable = _resolve_schedulable_indicator_slugs(
+        loader_classes=planned_loader_classes(make_project_config()),
+        project_backend=empty_backend,
+        params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
-    return set(
-        _resolve_schedulable_indicator_slugs(
-            loader_classes=planned_loader_classes(config),
-            project_backend=backend,
-            params_by_role={"raster_grid": {"attribute_key": "population_total"}},
-        )
-    )
-
-
-def test_the_family_is_scheduled_only_with_green_space(empty_backend: Any) -> None:
-    assert not FAMILY & _schedulable(empty_backend, enabled=False)
-    assert FAMILY <= _schedulable(empty_backend, enabled=True)
+    assert FAMILY <= set(schedulable)
 
 
 def _space(area_ha: float) -> Any:

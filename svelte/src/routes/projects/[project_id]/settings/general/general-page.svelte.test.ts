@@ -60,7 +60,7 @@ test('Restore default settings puts every option back and keeps what describes t
 		indicators: { overrides: { walkability: { enabled: false } }, disabled: ['walkability'] },
 		population: { round_value: true },
 		open_space: { threshold: { enabled: true, value: 5 } },
-		green_space: { enabled: true, ndvi_threshold: 0.3 },
+		green_space: { ndvi_threshold: 0.3 },
 		urban_heat: { enabled: true, scale_m: 500 },
 		access_scores: { scoring: 'soft_threshold' }
 	});

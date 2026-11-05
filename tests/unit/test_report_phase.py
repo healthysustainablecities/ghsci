@@ -134,6 +134,8 @@ class _ProjectBackend:
             for role in ("osm", "population", "gtfs")
         }
         self.source_catalog = SimpleNamespace(list=lambda: list(sources.values()))
+        self.observation = SimpleNamespace(list_current_observations=lambda **_: [])
+        self.feature = SimpleNamespace(list_current_features=lambda **_: [])
         runs = {
             "osm": {},
             "population": {

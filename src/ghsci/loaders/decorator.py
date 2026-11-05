@@ -93,6 +93,11 @@ class LoaderSpec(BaseModel):
     project; the orphan sweep retires the prior generation on the next apply
     (docs/architecture/PERF_VECTORIZED_LOADERS_PLAN.md, decision D2)."""
 
+    required: bool = True
+    """Whether a run stops when this loader fails. ``False`` makes the failure a
+    warning on a succeeded phase (ADR 0003, D6): what the loader wrote earlier stays
+    current, and the next run tries again."""
+
     @field_validator("provider", "integration_role")
     @classmethod
     def _non_empty(cls, value: str) -> str:
@@ -207,6 +212,7 @@ def source_loader(
     parameters: type[BaseModel] | None = None,
     expectation_set: type[ExpectationSet] | None = None,
     impl_version: str = "1",
+    required: bool = True,
 ) -> Any:
     """Register a loader class.
 
@@ -234,6 +240,7 @@ def source_loader(
             parameters_model=parameters,
             expectation_set=expectation_set,
             impl_version=impl_version,
+            required=required,
         )
     except ValidationError as exc:
         # The first error message carries the salient detail; re-

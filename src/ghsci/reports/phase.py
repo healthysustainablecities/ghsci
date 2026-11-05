@@ -283,11 +283,7 @@ class ReportPhase:
                 self._project,
                 imagery=self._imagery,
                 local_path=local_path,
-                green_spaces=(
-                    large_green_spaces(self._project_backend)
-                    if self._project.green_space.enabled
-                    else ()
-                ),
+                green_spaces=large_green_spaces(self._project_backend),
             )
         result_sets = result_set_ids(snapshot, self._project.street_network.profile)
         # dated by its results, not by the snapshot rewritten above: the date

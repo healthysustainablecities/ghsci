@@ -3,9 +3,9 @@
 Legacy's worked example (global-indicators 08f9614e,
 ``process/data/examples/ES_Las_Palmas_2025``) is the run the parity evidence in
 ``METHODOLOGY_DECISIONS.md`` was measured against. This built-in example carries
-the same inputs, bundled and pinned by SHA-256, so an instance runs it offline
-and every instance reads the same bytes. The headline figures (379,235 people,
-837 stops) need a full apply; the nightly certification holds them.
+the same inputs, bundled and pinned by SHA-256, so every instance reads the same
+bytes. The headline figures (379,235 people, 837 stops) need a full apply; the
+nightly certification holds them.
 """
 
 from __future__ import annotations

@@ -102,6 +102,7 @@ FULL_CHAIN = [
     "SamplePointLoader",
     "PoiLoader",
     "OpenSpaceLoader",
+    "GreennessLoader",
 ]
 
 
@@ -168,6 +169,7 @@ def test_resolved_sources_keys_cover_the_full_chain(
         "sample_points",
         "poi",
         "open_space",
+        "greenness",
     }
     assert set(args.sources.keys()) == expected, (
         f"sources keys {set(args.sources.keys())!r} != {expected!r}"
@@ -750,6 +752,7 @@ def test_resolver_extends_chain_when_osm_source_configured(
         "SamplePointLoader",
         "PoiLoader",
         "OpenSpaceLoader",
+        "GreennessLoader",
     ], f"chain mismatch: {chain}"
 
     # Sources dict carries every new slot; params_by_role too.
@@ -886,6 +889,7 @@ def test_resolver_wires_gtfs_when_feed_configured(
         "SamplePointLoader",
         "PoiLoader",
         "OpenSpaceLoader",
+        "GreennessLoader",
         "GtfsLoader",
     ], f"chain mismatch: {chain}"
     assert "gtfs" in args.sources

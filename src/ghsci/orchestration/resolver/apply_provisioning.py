@@ -8,11 +8,11 @@ The param-shaping half (``apply_resolution``) then consumes those ids without
 touching the backend, so resolution is a pure function and unit-testable.
 
 OSM is a mandatory source (``ProjectSources.osm`` is required), so the OSM
-feature types + sources are always provisioned; only the GTFS, greenness,
-urban heat and custom-area sources are conditional (on ``sources.gtfs``,
-``green_space.enabled``, ``urban_heat.enabled``, ``custom_areas``). Without
-GTFS, greenness or custom areas, provisioning retires what an earlier run wrote
-for it, since no loader in the plan will.
+feature types + sources are always provisioned, as is the greenness source;
+only the GTFS, urban heat and custom-area sources are conditional (on
+``sources.gtfs``, ``urban_heat.enabled``, ``custom_areas``). Without GTFS, urban
+heat or custom areas, provisioning retires what an earlier run wrote for it, since
+no loader in the plan will.
 """
 
 from __future__ import annotations
@@ -319,35 +319,24 @@ def provision_apply(
             citation=_derived_citation(title),
         ).id
 
-    # ---- Green space imagery (only when enabled; ADR 0019) ------------
-    if project_config.green_space.enabled:
-        src["greenness"] = backend.source_catalog.register_or_get_source(
-            slot_name="greenness",
-            provider="derived",
-            storage_type="raster",
-            # no first-class enum entry, as for the other derived chain links
-            integration_role="custom",
-            loader="greenness",
-            upstream_version="v1",
-            preset_id=None,
-            citation={
-                "title": "Sentinel-2 L2A annual NDVI",
-                "attribution": "Contains modified Copernicus Sentinel data, "
-                "through Earth Search (Element 84)",
-                "license": "Copernicus Sentinel data terms",
-                "citations": [],
-            },
-        ).id
-    else:
-        # Switched off: ``GreennessLoader`` leaves the plan, and its observations
-        # sit on features other loaders keep (and reuse), so nothing else retires
-        # them. Left current, they keep the green-space indicators schedulable.
-        # Idempotent, as for the stops below. Switched back on, the loader's
-        # manifest no longer matches the store, so it writes them again.
-        from ghsci.loaders.builtins.greenness import OBSERVATION_KEYS
-
-        for attribute_key in OBSERVATION_KEYS:
-            backend.observation.retire_current_observations_of_key(attribute_key)
+    # ---- Green space imagery (ADR 0019) -------------------------------
+    src["greenness"] = backend.source_catalog.register_or_get_source(
+        slot_name="greenness",
+        provider="derived",
+        storage_type="raster",
+        # no first-class enum entry, as for the other derived chain links
+        integration_role="custom",
+        loader="greenness",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "Sentinel-2 L2A annual NDVI",
+            "attribution": "Contains modified Copernicus Sentinel data, "
+            "through Earth Search (Element 84)",
+            "license": "Copernicus Sentinel data terms",
+            "citations": [],
+        },
+    ).id
 
     # ---- The user's own polygons (only when configured; ADR 0020) --
     if project_config.custom_areas is not None:
@@ -396,11 +385,14 @@ def provision_apply(
             },
         ).id
     else:
-        # As for green space above: left current, its observations would keep the
-        # heat indicators schedulable from a source the project has turned off.
-        from ghsci.loaders.builtins.urban_heat import OBSERVATION_KEYS as HEAT_KEYS
+        # Switched off: ``UrbanHeatLoader`` leaves the plan, and its observations
+        # sit on features other loaders keep (and reuse), so nothing else retires
+        # them. Left current, they keep the heat indicators schedulable. Idempotent,
+        # as for the stops below. Switched back on, the loader's manifest no longer
+        # matches the store, so it writes them again.
+        from ghsci.loaders.builtins.urban_heat import OBSERVATION_KEYS
 
-        for attribute_key in HEAT_KEYS:
+        for attribute_key in OBSERVATION_KEYS:
             backend.observation.retire_current_observations_of_key(attribute_key)
 
     # ---- GTFS source (only when configured) -----------------------

@@ -33,7 +33,6 @@ from ghsci.orchestration.resolver.apply_resolution import (
 from ghsci.reports.build import REPORT_SLUGS
 from ghsci.settings import DatasetMetadata, ProjectConfig, SourceSelection
 from ghsci.settings.custom_areas import CustomAreasConfig
-from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.ids import IngestionRunId, ProjectId
@@ -55,15 +54,10 @@ _FEED = SourceSelection(
 
 
 def _project(
-    *,
-    gtfs: bool = False,
-    green: bool = False,
-    heat: bool = False,
-    areas: bool = False,
+    *, gtfs: bool = False, heat: bool = False, areas: bool = False
 ) -> ProjectConfig:
     return make_project_config(gtfs=[_FEED] if gtfs else []).model_copy(
         update={
-            "green_space": GreenSpaceConfig(enabled=green),
             "urban_heat": UrbanHeatConfig(enabled=heat),
             "custom_areas": (
                 CustomAreasConfig(path="/uploads/areas.gpkg") if areas else None
@@ -73,7 +67,7 @@ def _project(
 
 
 def _full_graph():  # type: ignore[no-untyped-def]
-    return project_graph(_project(gtfs=True, green=True, heat=True, areas=True))
+    return project_graph(_project(gtfs=True, heat=True, areas=True))
 
 
 def test_every_node_of_a_full_project_is_in_the_graph() -> None:
@@ -192,15 +186,13 @@ def _write_what_the_plan_writes(project: Any, config: ProjectConfig) -> None:
 @pytest.mark.parametrize(
     ("config", "lacks"),
     [
-        pytest.param(_project(), ("pt_gtfs", "green"), id="neither"),
-        pytest.param(_project(gtfs=True), ("green",), id="no-greenness"),
-        pytest.param(_project(green=True), ("pt_gtfs",), id="no-gtfs"),
-        pytest.param(_project(gtfs=True, green=True), (), id="both"),
+        pytest.param(_project(), ("pt_gtfs",), id="no-gtfs"),
+        pytest.param(_project(gtfs=True), (), id="gtfs"),
         pytest.param(
             _project(gtfs=True).model_copy(
                 update={"indicators": IndicatorSettings(disabled=["grid_population"])}
             ),
-            ("green", "grid_population"),
+            ("grid_population",),
             id="disabled-producer",
         ),
     ],
@@ -225,11 +217,9 @@ def test_the_preview_counts_the_indicators_a_run_schedules(
 @pytest.mark.parametrize(
     ("config", "indicators"),
     [
-        pytest.param(_project(), 33, id="neither"),
-        pytest.param(_project(gtfs=True), 36, id="no-greenness"),
-        pytest.param(_project(green=True), 35, id="no-gtfs"),
-        pytest.param(_project(gtfs=True, green=True), 38, id="both"),
-        pytest.param(_project(gtfs=True, green=True, areas=True), 38, id="areas"),
+        pytest.param(_project(), 35, id="no-gtfs"),
+        pytest.param(_project(gtfs=True), 38, id="gtfs"),
+        pytest.param(_project(gtfs=True, areas=True), 38, id="areas"),
     ],
 )
 def test_a_run_counts_the_indicators_results_will_list(
