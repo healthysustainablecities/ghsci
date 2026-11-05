@@ -3,6 +3,7 @@ import { TOPIC_KEYS } from '#lib/test/topics.js';
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { QueryClient } from '@tanstack/svelte-query';
+import { tick } from 'svelte';
 
 // Controllable GET/POST (hoisted so the mock factory can see it).
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -1195,6 +1196,89 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 	resolvePop({ c0: 1, c1: 2 });
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Population density');
 	await expect.element(map).toHaveAttribute('data-pending', 'false');
+});
+
+/** Population density's distribution cannot be read; every other metric's can. */
+function rejectPopulationSummary() {
+	const answer = fetchSummary.getMockImplementation()!;
+	fetchSummary.mockImplementation((projectId: string, rsid: string, ...rest: unknown[]) =>
+		rsid === 'rs-1' ? Promise.reject(new Error('unreadable')) : answer(projectId, rsid, ...rest)
+	);
+}
+
+const summaryFailed = (client: QueryClient) =>
+	client.getQueryCache().findAll({
+		queryKey: ['result-summary'],
+		predicate: (query) => query.state.status === 'error'
+	}).length > 0;
+
+test('an indicator whose distribution cannot be read says so, and the map stops loading', async () => {
+	const intersections: ListItem = {
+		...densityItem,
+		slug: 'intersection_density',
+		name: 'Intersection density',
+		result_set_id: 'rs-2'
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [intersections, densityItem],
+		valuesByRsid: { 'rs-2': { c0: 5, c1: 9 }, 'rs-1': { c0: 1, c1: 2 } }
+	});
+	rejectPopulationSummary();
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const screen = await render(Harness, { client });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-attribute', 'intersection_density');
+
+	analysisPanels.setActivePanel('indicators');
+	const panel = screen.getByTestId('indicators-panel');
+	await panel.getByRole('button', { name: 'Population density' }).click();
+
+	// Nothing more is coming, so nothing says it is, and the map does not go on
+	// showing the previous metric under the one the reader chose.
+	await expect.element(screen.getByTestId('map-failed')).toBeVisible();
+	await expect.element(map).toHaveAttribute('data-pending', 'false');
+	await expect.element(map).toHaveAttribute('data-attribute', '');
+	await expect.element(screen.getByText('Loading…')).not.toBeInTheDocument();
+	await expect.element(screen.getByTestId('results-legend')).not.toBeInTheDocument();
+
+	await panel.getByRole('button', { name: 'Intersection density' }).click();
+	await expect.element(map).toHaveAttribute('data-attribute', 'intersection_density');
+	await expect.element(screen.getByTestId('map-failed')).not.toBeInTheDocument();
+});
+
+test('a summary a run is holding back is waiting, not a failed indicator', async () => {
+	// A run that owns the project database answers every read 409. New values are
+	// on their way, so there is nothing to report.
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		resultsStatus: 'running'
+	});
+	rejectPopulationSummary();
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const screen = await render(Harness, { client });
+
+	await expect.poll(() => summaryFailed(client)).toBe(true);
+	await tick();
+	await expect.element(screen.getByTestId('map-failed')).not.toBeInTheDocument();
+});
+
+test('a summary a run held back is read again when the run ends', async () => {
+	// A set the run took from cache keeps its id, so no new key would ask again.
+	const published = { indicators: [densityItem], values: { c0: 1, c1: 2 } };
+	const opened = manifest({ has_data: true, data_state: 'current', layers: [gridLayer] });
+	wireGet(opened, { ...published, resultsStatus: 'running' });
+	rejectPopulationSummary();
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const screen = await render(Harness, { client });
+	await expect.poll(() => summaryFailed(client)).toBe(true);
+
+	wireGet(opened, published);
+	await client.invalidateQueries({ queryKey: ['project-workspace'] });
+
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-attribute', densityItem.slug as string);
+	await expect.element(screen.getByTestId('map-failed')).not.toBeInTheDocument();
 });
 
 test('a metric published at two grains is one entry, and the map paints the grid one', async () => {

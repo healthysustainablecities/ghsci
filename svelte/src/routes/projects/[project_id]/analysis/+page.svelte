@@ -10,7 +10,7 @@
 	//
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Clock } from '@lucide/svelte';
+	import { Clock, TriangleAlert } from '@lucide/svelte';
 	import { createAnalysisWorkflowController } from '#lib/analysis/workflowController.svelte.js';
 	import { createAnalysisResultsController } from '#lib/analysis/resultsController.svelte.js';
 	import { createAnalysisLayersController } from '#lib/analysis/layersController.svelte.js';
@@ -437,6 +437,16 @@
 					>
 						<Clock class="text-muted-foreground size-4" aria-hidden="true" />
 						{msg.map_not_yet()}
+					</p>
+				{/if}
+				{#if results.failed && !areaFrame && results.indicatorVisible}
+					<p
+						role="alert"
+						data-testid="map-failed"
+						class="bg-background/90 absolute top-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
+					>
+						<TriangleAlert class="text-destructive size-4" aria-hidden="true" />
+						{msg.map_failed()}
 					</p>
 				{/if}
 				<!-- Floating legend over the map (Felt/Kepler style). Shown once a frame is

@@ -83,6 +83,8 @@ interface AnalysisResultsController {
 	 *  loads them behind the visible surface and reports back through `tilesReady`. */
 	readonly stagedFrame: PaintFrame | null;
 	readonly switching: boolean;
+	/** The selected metric's distribution could not be read, so nothing will paint. */
+	readonly failed: boolean;
 	readonly paintedGrain: 'grid_cell';
 	/** The metric the committed frame paints — what the legend describes. */
 	readonly paintedMetric: PickableMetric | null;
@@ -258,6 +260,8 @@ export function createAnalysisResultsController(
 		}
 		return 'absent' as const;
 	});
+	// A run answers reads 409 while it owns the project database. That is a wait.
+	const failed = $derived(!target && summaryQuery.isError && indicatorStatus !== 'updating');
 
 	// A run is recomputing the indicators, so the frame on screen is showing
 	// values that are being replaced. `HeldFrame` holds the last frame on
@@ -282,9 +286,15 @@ export function createAnalysisResultsController(
 		const ids = published.map((item) => item.result_set_id);
 		if (ids.length && (status !== 'updating' || !replaced)) replaced = ids;
 		if (status !== lastIndicatorStatus) {
+			// A set from cache keeps its id, so no new key asks again for a read the
+			// run refused.
+			if (lastIndicatorStatus === 'updating' && summaryQuery.isError) void summaryQuery.refetch();
 			lastIndicatorStatus = status;
 			if (status === 'updating') heldFrame.reset();
 		}
+		// Nothing is coming for this selection, so no frame is held waiting for it:
+		// the previous metric must not go on painting under the one that was chosen.
+		if (failed) heldFrame.reset();
 		const url = urlOf(target?.tiles ?? []);
 		// No tiles at all (no grid layer yet): nothing to wait for.
 		const tilesIn =
@@ -332,6 +342,9 @@ export function createAnalysisResultsController(
 		},
 		get switching() {
 			return heldFrame.isStale;
+		},
+		get failed() {
+			return failed;
 		},
 		get paintedGrain() {
 			return frame?.grain ?? grain;

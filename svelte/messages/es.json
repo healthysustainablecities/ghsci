@@ -551,6 +551,7 @@
 	"map_behavior_title": "Comportamiento del mapa",
 	"map_credit_licence": "licencia",
 	"map_credit_licence_not_stated": "licencia no indicada",
+	"map_failed": "No se pudo cargar este indicador · recarga la página para reintentar",
 	"map_keys_hint": "Las flechas mueven el mapa; más y menos acercan y alejan. Intro lee lo que hay en el centro.",
 	"map_layer_network": "Red viaria",
 	"map_layer_open_space": "Espacios abiertos",

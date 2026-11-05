@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
-import statistics
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
+
+import numpy as np
 
 PERCENTILE_SAMPLE_SIZE = 101
 
@@ -21,14 +22,13 @@ def percentile_sample(
     """
     if stops < 2:
         raise ValueError("percentile sample requires at least two stops")
-    ordered = sorted(value for value in values if math.isfinite(value))
-    if not ordered:
+    finite = [value for value in values if math.isfinite(value)]
+    if not finite:
         return []
-    if len(ordered) == 1:
-        return [ordered[0]] * stops
-    # ``inclusive`` is R-7; it returns the inner cut points only.
-    inner = statistics.quantiles(ordered, n=stops - 1, method="inclusive")
-    return [ordered[0], *inner, ordered[-1]]
+    # NumPy's default is R-7, and it keeps a tied value exact. ``statistics.quantiles``
+    # weighs both neighbours, which rounds a tie a step off and makes the sample fall.
+    sample: list[float] = np.quantile(finite, np.linspace(0, 1, stops)).tolist()
+    return sample
 
 
 def class_totals[K](
