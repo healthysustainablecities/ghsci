@@ -3,6 +3,8 @@ from __future__ import annotations
 import math
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from ghsci.api.distributions import class_totals, percentile_sample
 
@@ -10,6 +12,30 @@ from ghsci.api.distributions import class_totals, percentile_sample
 def test_percentile_sample_is_fixed_bounded_and_r7_interpolated() -> None:
     sample = percentile_sample([0.0, 10.0], stops=5)
     assert sample == [0.0, 2.5, 5.0, 7.5, 10.0]
+
+
+# z-scores stored for real cities, each held by many cells. Weighing a tie's two
+# neighbours rounds these a step off, and the browser refuses a sample that falls.
+TIED_Z_SCORES = (2.155191256830601, -0.030601092896174884, -0.8134023566678155)
+
+
+@pytest.mark.parametrize("tied", TIED_Z_SCORES)
+def test_percentile_sample_keeps_a_tied_value_exact(tied: float) -> None:
+    assert percentile_sample([tied] * 3) == [tied] * 101
+
+
+@given(
+    st.lists(
+        st.sampled_from(TIED_Z_SCORES) | st.floats(min_value=-1e7, max_value=1e7),
+        min_size=2,
+    )
+)
+def test_percentile_sample_rises_from_the_lowest_to_the_highest(
+    values: list[float],
+) -> None:
+    sample = percentile_sample(values)
+    assert sample == sorted(sample)
+    assert (sample[0], sample[-1]) == (min(values), max(values))
 
 
 def test_percentile_sample_drops_non_finite_values() -> None:

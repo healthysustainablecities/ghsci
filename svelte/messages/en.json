@@ -605,6 +605,7 @@
 	"map_behavior_title": "Map behavior",
 	"map_credit_licence": "licence",
 	"map_credit_licence_not_stated": "licence not stated",
+	"map_failed": "Could not load this indicator · reload the page to try again",
 	"map_keys_hint": "Arrow keys move the map, plus and minus zoom. Enter reads what is at the centre.",
 	"map_layer_network": "Street network",
 	"map_layer_open_space": "Open spaces",
