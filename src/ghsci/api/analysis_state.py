@@ -14,9 +14,9 @@ state/status terms.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from ghsci._hashing import canonical_digest
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.indicators.methodology import DEFAULT_METHODOLOGY
+from ghsci.indicators.metrics import indicator_outputs
 from ghsci.launch.fingerprints import AnalysisFingerprints
 from ghsci.settings import ProjectConfig
 from ghsci.settings.accessibility import AccessScoresConfig, OpenSpaceConfig
@@ -51,6 +52,9 @@ from ghsci.workflow.freshness import (
 from ghsci.workflow.publication import current_publication
 from ghsci.workflow.registry import PhaseRegistry
 
+if TYPE_CHECKING:
+    from ghsci.assets.impact import Affected
+
 _log = logging.getLogger("ghsci.api.analysis_state")
 
 AnalysisStatus = Literal[
@@ -72,9 +76,10 @@ AnalysisReasonCode = Literal[
 
 class AffectedNode(BaseModel):
     """One node a run would touch (``assets.impact``): a loader, an indicator or
-    the report. ``will_update``: it is asked for something else; ``will_check``:
-    something it reads will update, or other code built it, and its own reuse
-    key decides."""
+    the report. An indicator is the reader's (``metrics.indicator_outputs``), one
+    node however many of its outputs are touched. ``will_update``: it is asked for
+    something else; ``will_check``: something it reads will update, or other code
+    built it, and its own reuse key decides."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -82,6 +87,45 @@ class AffectedNode(BaseModel):
     kind: Literal["loader", "indicator", "report"]
     status: Literal["will_update", "will_check"]
     reason_codes: list[AnalysisReasonCode]
+
+
+def _affected_nodes(affected: Sequence[Affected]) -> list[AffectedNode]:
+    """A phase's impact as a reader counts it: an indicator updates if any of its
+    outputs does, and a working step is no node of its own."""
+    from ghsci.assets.graph import indicator_node
+
+    outputs = {
+        a.node.removeprefix(indicator_node("")): a
+        for a in affected
+        if a.kind == "indicator"
+    }
+    nodes = [
+        AffectedNode(
+            node=a.node,
+            kind=a.kind,
+            status=a.status,
+            reason_codes=list(a.reason_codes),  # type: ignore[arg-type]
+        )
+        for a in affected
+        if a.kind != "indicator"
+    ]
+    for key, slugs in indicator_outputs(outputs).items():
+        members = [outputs[slug] for slug in slugs]
+        nodes.append(
+            AffectedNode(
+                node=indicator_node(key),
+                kind="indicator",
+                status=(
+                    "will_update"
+                    if any(a.status == "will_update" for a in members)
+                    else "will_check"
+                ),
+                reason_codes=list(
+                    dict.fromkeys(code for a in members for code in a.reason_codes)  # type: ignore[misc]
+                ),
+            )
+        )
+    return nodes
 
 
 class AnalysisComponentState(BaseModel):
@@ -709,17 +753,7 @@ class AnalysisStateService:
             component
             if component.status in ("current", "running", "incomplete")
             else component.model_copy(
-                update={
-                    "affected": [
-                        AffectedNode(
-                            node=a.node,
-                            kind=a.kind,
-                            status=a.status,
-                            reason_codes=list(a.reason_codes),  # type: ignore[arg-type]
-                        )
-                        for a in by_phase[phase]
-                    ]
-                }
+                update={"affected": _affected_nodes(by_phase[phase])}
             )
             for component, phase in zip(components, phases, strict=True)
         )

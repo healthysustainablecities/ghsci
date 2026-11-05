@@ -68,14 +68,14 @@ def terminal_status_ok(record: CaseRecord) -> InvariantResult:
     return _ok(name)
 
 
-def all_required_tasks_succeeded(record: CaseRecord) -> InvariantResult:
-    name = "all_required_tasks_succeeded"
+def all_required_steps_done(record: CaseRecord) -> InvariantResult:
+    name = "all_required_steps_done"
     problems = [
-        f"{phase.get('phase_key')}: {phase.get('tasks_succeeded')}/"
-        f"{phase.get('tasks_total')} ({phase.get('status')})"
+        f"{phase.get('phase_key')}: {phase.get('steps_done')}/"
+        f"{phase.get('steps_total')} ({phase.get('status')})"
         for phase in record.phases
         if phase.get("status") != "succeeded"
-        or phase.get("tasks_succeeded") != phase.get("tasks_total")
+        or phase.get("steps_done") != phase.get("steps_total")
     ]
     return _fail(name, "; ".join(problems)) if problems else _ok(name)
 
@@ -284,7 +284,7 @@ def duration_within_ceiling(record: CaseRecord) -> InvariantResult:
 #: Checks needing only the record.
 CASE_INVARIANTS: tuple[Callable[[CaseRecord], InvariantResult], ...] = (
     terminal_status_ok,
-    all_required_tasks_succeeded,
+    all_required_steps_done,
     some_indicators_computed,
     values_within_declared_bounds,
     idempotent_rerun_is_nothing_to_do,

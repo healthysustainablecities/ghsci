@@ -31,8 +31,8 @@
 			key: phase.phase_key,
 			startedAt: phase.started_at,
 			completedAt: phase.completed_at,
-			tasksTotal: phase.tasks_total,
-			tasksSucceeded: phase.tasks_succeeded
+			stepsTotal: phase.steps_total,
+			stepsDone: phase.steps_done
 		}));
 		return runView(progress, phases, clock.now);
 	});

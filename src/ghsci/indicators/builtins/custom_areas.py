@@ -229,6 +229,7 @@ def _build_weighted(rollup: Rollup) -> tuple[dict[str, Any], KernelBody]:
             f"share of the people. The custom-area twin of {rollup.slug!r}."
         ),
         category=rollup.category,
+        output_of=rollup.slug,
         version="1",
         computation_kind="composite",
         result_grain="custom_area",
@@ -294,6 +295,7 @@ def _build_point_mean(row: _PointMean) -> tuple[dict[str, Any], KernelBody]:
             "area where nobody lives has one."
         ),
         category=row.category,
+        output_of=row.base_slug,
         version="1",
         computation_kind="composite",
         result_grain="custom_area",
@@ -362,6 +364,7 @@ _AREA_RATIOS: tuple[Ratio, ...] = (
         denominator=("area", "area_sqkm"),
         category=Topic.DENSITY,
         aggregation_method="weighted_mean",
+        output_of="pop_per_sqkm",
     ),
     Ratio(
         slug="area_intersections_per_sqkm",
@@ -376,6 +379,7 @@ _AREA_RATIOS: tuple[Ratio, ...] = (
         denominator=("area", "area_sqkm"),
         category=Topic.CITY_PROFILE,
         aggregation_method="weighted_mean",
+        output_of="intersections_per_sqkm",
     ),
 )
 
@@ -398,6 +402,7 @@ own. The only ones a map may colour by: a count would paint polygon size."""
         "under a methodology that asks."
     ),
     category=Topic.CITY_PROFILE,
+    output_of="region_area_sqkm",
     version="1",
     computation_kind="direct",
     result_grain="custom_area",
@@ -426,6 +431,7 @@ def compute_area_sqkm(
         "every methodology; legacy's ``pop_est`` stops at the cells of its grid table."
     ),
     category=Topic.CITY_PROFILE,
+    output_of="region_population",
     version="1",
     computation_kind="direct",
     result_grain="custom_area",
@@ -488,6 +494,7 @@ def compute_area_grid_cell_count(
     name="Sample points in each custom area",
     description="Number of sample points inside the custom area, its edge included.",
     category=Topic.CITY_PROFILE,
+    output_of="urban_sample_point_count",
     version="1",
     computation_kind="direct",
     result_grain="custom_area",
@@ -513,6 +520,7 @@ def compute_area_sample_point_count(
         "(legacy ``ST_Intersects``; the region's own count leaves the edge out)."
     ),
     category=Topic.CITY_PROFILE,
+    output_of="intersection_count",
     version="1",
     computation_kind="direct",
     result_grain="custom_area",

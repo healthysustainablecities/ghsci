@@ -232,10 +232,10 @@ test('the state block neither runs work nor re-reports progress', async () => {
 	const screen = await render(ProjectStateBlock, {
 		title: 'Computing indicators',
 		detail: 'The workflow continues in the background.',
-		note: '12 of 34 tasks · 35%'
+		note: '12 of 34 done · 35%'
 	});
 
-	await expect.element(screen.getByText('12 of 34 tasks · 35%')).toBeInTheDocument();
+	await expect.element(screen.getByText('12 of 34 done · 35%')).toBeInTheDocument();
 	expect(document.querySelectorAll('[role="progressbar"]')).toHaveLength(0);
 	expect(screen.getByRole('button').query()).toBeNull();
 });

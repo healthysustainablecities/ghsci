@@ -72,6 +72,13 @@ class IndicatorSpec(BaseModel):
     family from the aggregate edges (``IndicatorResultInput(grouped_by=…)``) and
     leave this ``None``. Consumed by the metric-family projection backing ``GET
     /catalog/metrics``; deliberately NOT written to the catalog manifest."""
+    output_of: str | None = None
+    """The slug this one is another reading of: the same definition aggregated or
+    normalised another way (a simple average beside the per-person figure, per km²
+    beside a count, a custom area beside the city). It stays its own metric, and a
+    reader still counts one indicator (``metrics.indicator_outputs``). ``None`` for
+    a different quantity, even one computed from this slug: a threshold score reads
+    a distance, a z-score reads a local value. Not written to the manifest either."""
     version: str = "1"
     publication: MetricLabel | None = None
     """Editorial metadata, declared once per published metric family."""
@@ -319,6 +326,7 @@ def indicator(
     description: str | None = None,
     category: Topic | None = None,
     metric_family: str | None = None,
+    output_of: str | None = None,
     publication: MetricLabel | None = None,
     scientific_resources: tuple[str, ...] = (),
     result_storage: Literal["persisted", "intermediate"] = "persisted",
@@ -360,6 +368,7 @@ def indicator(
                 description=description,
                 category=category,
                 metric_family=metric_family,
+                output_of=output_of,
                 publication=publication,
                 scientific_resources=scientific_resources,
                 result_storage=result_storage,

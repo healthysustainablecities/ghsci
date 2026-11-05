@@ -2677,9 +2677,10 @@ export interface components {
         /**
          * AffectedNode
          * @description One node a run would touch (``assets.impact``): a loader, an indicator or
-         *     the report. ``will_update``: it is asked for something else; ``will_check``:
-         *     something it reads will update, or other code built it, and its own reuse
-         *     key decides.
+         *     the report. An indicator is the reader's (``metrics.indicator_outputs``), one
+         *     node however many of its outputs are touched. ``will_update``: it is asked for
+         *     something else; ``will_check``: something it reads will update, or other code
+         *     built it, and its own reuse key decides.
          */
         AffectedNode: {
             /** Node */
@@ -3864,6 +3865,10 @@ export interface components {
         IndicatorListResponse: {
             /** Items */
             items: components["schemas"]["IndicatorListItem"][];
+            /** Indicators Total */
+            indicators_total: number;
+            /** Indicators Computed */
+            indicators_computed: number;
             /** Ingested */
             ingested: boolean;
             /** Network Mode */
@@ -4205,15 +4210,15 @@ export interface components {
             /** Status */
             status: string;
             /**
-             * Tasks Total
+             * Steps Total
              * @default 0
              */
-            tasks_total: number;
+            steps_total: number;
             /**
-             * Tasks Succeeded
+             * Steps Done
              * @default 0
              */
-            tasks_succeeded: number;
+            steps_done: number;
             /**
              * Warning Count
              * @default 0
