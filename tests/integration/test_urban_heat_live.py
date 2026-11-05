@@ -65,6 +65,7 @@ def test_las_palmas_has_its_season_and_its_levels(tmp_path: Path) -> None:
         "ndvi_hot",
         "ndbi",
         "pop_density",
+        "heat_land_share",
         "lcz_rank",
         "popv_pct",
         "cdr",

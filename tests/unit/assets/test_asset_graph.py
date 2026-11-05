@@ -35,6 +35,7 @@ from ghsci.settings import DatasetMetadata, ProjectConfig, SourceSelection
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
+from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -54,11 +55,16 @@ _FEED = SourceSelection(
 
 
 def _project(
-    *, gtfs: bool = False, green: bool = False, areas: bool = False
+    *,
+    gtfs: bool = False,
+    green: bool = False,
+    heat: bool = False,
+    areas: bool = False,
 ) -> ProjectConfig:
     return make_project_config(gtfs=[_FEED] if gtfs else []).model_copy(
         update={
             "green_space": GreenSpaceConfig(enabled=green),
+            "urban_heat": UrbanHeatConfig(enabled=heat),
             "custom_areas": (
                 CustomAreasConfig(path="/uploads/areas.gpkg") if areas else None
             ),
@@ -67,7 +73,7 @@ def _project(
 
 
 def _full_graph():  # type: ignore[no-untyped-def]
-    return project_graph(_project(gtfs=True, green=True, areas=True))
+    return project_graph(_project(gtfs=True, green=True, heat=True, areas=True))
 
 
 def test_every_node_of_a_full_project_is_in_the_graph() -> None:
@@ -84,6 +90,7 @@ def test_every_node_of_a_full_project_is_in_the_graph() -> None:
             "poi",
             "open_space",
             "greenness",
+            "urban_heat",
             "custom_areas",
             "gtfs",
         )

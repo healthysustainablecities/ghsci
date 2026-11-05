@@ -7,13 +7,20 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import numpy as np
 import pytest
 import rasterio
 
 from ghsci.imagery import chelsa, planetary
+from ghsci.imagery.read import Grid
 from ghsci.loaders._download import DownloadHTTPError
 from ghsci.loaders.builtins import _age_structure, _grdi, _population_countries
-from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
+from ghsci.loaders.builtins.urban_heat import (
+    UrbanHeatLoader,
+    _block_mean,
+    _land,
+    _land_means,
+)
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.orchestration.resolver.apply_resolution import (
     loader_settings_identities,
@@ -97,6 +104,7 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
     # compact midrise keeps much heat, water the least
     assert v[west, "lcz_rank"] == 16
     assert v[east, "lcz_rank"] == 1
+    assert v[west, "heat_land_share"] > 0.9
     # 40 of 100 people are under 5 or 65 and over, 30 children per 40 of working age
     assert v[west, "popv_pct"] == pytest.approx(40.0)
     assert v[west, "cdr"] == pytest.approx(75.0)
@@ -104,7 +112,11 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
     assert v[east, "cdr"] is None
     assert v[region, "hot_season_start"] == "2025-06-01"
     assert v[region, "hot_season_end"] == "2025-10-01"
-    assert len(batch.observations) == 2 + 2 * 8
+    assert len(batch.observations) == 2 + 2 * 9
+    assert batch.retired_observation_scopes == [
+        ("grid_cell", "shdi"),
+        ("grid_cell", "imr"),
+    ]
 
     details = batch.details_json
     assert details["hot_season"] == ["2025-06-01", "2025-10-01"]
@@ -166,6 +178,7 @@ def test_a_sensor_with_no_scene_writes_none_of_its_keys(
         "ndvi_hot",
         "ndbi",
         "pop_density",
+        "heat_land_share",
         "lcz_rank",
         "popv_pct",
         "cdr",
@@ -176,10 +189,67 @@ def test_a_sensor_with_no_scene_writes_none_of_its_keys(
         "ndvi_hot",
         "ndbi",
         "pop_density",
+        "heat_land_share",
         "lcz_rank",
         "popv_pct",
         "cdr",
     ]
+    retired = {key for _, key in batch.retired_observation_scopes}
+    assert {"lst_c", "albedo"} <= retired
+
+
+def test_a_gap_in_landsat_is_still_land(tmp_path: Path, setup: dict[str, Any]) -> None:
+    thermal = np.full((s2.LANDSAT_SIZE, s2.LANDSAT_SIZE), s2.LANDSAT_LST_DN, np.uint16)
+    thermal[:, : s2.LANDSAT_SIZE // 2] = 0  # fill, as over land with no emissivity
+    setup["scenes"]["landsat-c2-l2"][:] = [s2.landsat_scene(tmp_path, thermal=thermal)]
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    v = _values(batch)
+    assert v[setup["west"], "lst_c"] is None
+    assert v[setup["west"], "heat_land_share"] > 0.9
+
+
+def _composite(path: Path, layer: np.ndarray, readings: np.ndarray) -> Path:
+    bands = np.stack([layer, layer, readings, readings]).astype(np.float32)
+    grid = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, layer.shape[1], layer.shape[0])
+    with rasterio.open(path, "w", **grid.profile(4, "float32", np.nan)) as out:
+        out.write(bands)
+    return path
+
+
+def test_land_is_what_sentinel_2_sees_regularly(tmp_path: Path) -> None:
+    readings = np.array([[50.0, 50.0], [5.0, 4.0]])
+    tif = _composite(tmp_path / "s.tif", np.ones((2, 2)), readings)
+    land, _, _ = _land(tif)
+    # 10 % of the most-seen pixels' 50 readings
+    assert land.tolist() == [[1, 1], [1, 0]]
+
+
+def test_tile_overlap_does_not_turn_land_into_water(tmp_path: Path) -> None:
+    readings = np.full((20, 20), 20.0)
+    readings[:, 18:] = 80.0  # seen four times as often where tiles overlap
+    tif = _composite(tmp_path / "s.tif", np.ones((20, 20)), readings)
+    assert _land(tif)[0].min() == 1
+
+
+def test_a_cold_reading_at_sea_stays_out_of_the_layer(tmp_path: Path) -> None:
+    layer = np.array([[30.0, 30.0], [-24.0, -24.0]])
+    readings = np.array([[40.0, 40.0], [1.0, 1.0]])
+    tif = _composite(tmp_path / "s.tif", layer, readings)
+    land = _land(tif)
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 20.0, 1, 1)
+    assert _land_means(tif, land, lattice)[0][0, 0] == pytest.approx(30.0)
+    assert _block_mean(*land, lattice)[0, 0] == pytest.approx(0.5)
+
+
+def test_a_land_share_reaches_the_cells_and_a_scene_free_season_has_none(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    setup["scenes"]["sentinel-2-c1-l2a"].clear()
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    assert ("grid_cell", "heat_land_share") in batch.retired_observation_scopes
+    assert "lst_c" in batch.details_json["keys_written"]
 
 
 def test_each_age_band_of_the_country_is_read(
@@ -308,6 +378,28 @@ def test_a_grdi_copy_put_there_later_moves_the_source(
     before = source().identity_sha256
     s2.grdi_copy(tmp_path, monkeypatch)
     assert source().identity_sha256 != before
+
+
+def test_a_stalled_download_is_tried_again(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    download = _age_structure._download_worldpop_member
+    stalls = ["once"]
+
+    def stalled(url: str, dest: Path, *, timeout_s: float) -> None:
+        if stalls:
+            stalls.clear()
+            raise httpx.ReadTimeout("stalled")
+        download(url, dest, timeout_s=timeout_s)
+
+    monkeypatch.setattr(_age_structure, "_download_worldpop_member", stalled)
+    monkeypatch.setattr(
+        _age_structure, "_RETRY", _age_structure.RetryPolicy(initial_delay_seconds=0.0)
+    )
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    assert not stalls
+    assert "popv_pct" in batch.details_json["keys_written"]
 
 
 def test_a_failed_download_fails_the_run(

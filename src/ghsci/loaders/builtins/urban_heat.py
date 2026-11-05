@@ -17,6 +17,12 @@ The season and both scene lists are also the loader's source
 identical re-apply writes nothing and reads no pixel, and a new scene or a season that has
 since ended still re-derives.
 
+Scene masks miss water: under thin cloud a sea pixel can pass as clear land, and with
+every other scene of it masked as water, that one reading is its whole season. So a pixel
+counts as land only if Sentinel-2 saw it as land regularly (``_land``), and only land
+pixels enter a layer. Landsat's own count cannot say this: its temperature has fixed gaps
+over dry land.
+
 Each layer is then averaged over the squares of a ``scale_m`` lattice on multiples of
 ``scale_m`` in the project's metric CRS, which is the published 1 km scale and shares the
 corners of a legacy grid. Population density is the project's own ``population_total``
@@ -37,13 +43,15 @@ Three inputs do not depend on the season:
 Observations:
 
 - ``grid_cell``: ``lst_c``, ``albedo``, ``ndvi_hot``, ``ndbi``, ``pop_density``,
+  ``heat_land_share`` (the share of the squares' pixels that are land),
   ``lcz_rank``, ``popv_pct``, ``cdr``, ``shdi``, ``imr``;
 - the unbuffered region: ``hot_season_start`` and ``hot_season_end``, ISO dates, the end
   being the day after the season.
 
 A sensor with no scene or no clear pixel, a region WorldPop does not cover, or a
-deployment without its GRDI copy writes none of those keys and records why in the run's
-details, and the indicators that need them are not scheduled.
+deployment without its GRDI copy writes none of those keys, retires what an earlier run
+wrote for them, and records why in the run's details, and the indicators that need them
+are not scheduled.
 """
 
 from __future__ import annotations
@@ -79,25 +87,34 @@ RECIPE_VERSION = "1"
 _LANDSAT_LAYERS = {"lst_c": "degC", "albedo": "fraction"}
 _SENTINEL2_LAYERS = {"ndvi_hot": "NDVI", "ndbi": "NDBI"}
 _DENSITY_KEY = "pop_density"
+_LAND_SHARE_KEY = "heat_land_share"
 _LCZ_KEY = "lcz_rank"
 _VULNERABLE_KEY, _DEPENDENCY_KEY = "popv_pct", "cdr"
 _SEASON_KEYS = ("hot_season_start", "hot_season_end")
 
-OBSERVATION_KEYS = (
+_CELL_KEYS = (
     *_LANDSAT_LAYERS,
     *_SENTINEL2_LAYERS,
     _DENSITY_KEY,
+    _LAND_SHARE_KEY,
     _LCZ_KEY,
     _VULNERABLE_KEY,
     _DEPENDENCY_KEY,
     *_grdi.LAYERS,
-    *_SEASON_KEYS,
 )
+OBSERVATION_KEYS = (*_CELL_KEYS, *_SEASON_KEYS)
 
 _SENTINEL2_RES_M = 10.0
 _LANDSAT_RES_M = 30.0
 #: Scene classification 6: water is masked here, not only cloud.
 _SCL_WATER = 6
+#: Land is seen at least this share of how often the region's most-seen pixels are, the
+#: top 5 % of them. Low because tiles overlap, so those can be seen four times as often.
+#: Over seven cities 0.1 and 0.25 give the same temperature range.
+_LAND_SEEN_SHARE = 0.1
+_MOST_SEEN_PERCENTILE = 95
+#: Sentinel-2 composites: band 3 counts the clear readings of band 1.
+_READINGS_BAND = 3
 
 
 class UrbanHeatLoaderParams(BaseModel):
@@ -187,6 +204,71 @@ def _density(
     people = np.array([population.get(cell.id, 0.0) for cell in cells])
     np.add.at(density, (row[inside], col[inside]), people[inside])
     return np.asarray(density / (lattice.res / 1000) ** 2)
+
+
+def _block_mean(
+    pixels: np.ndarray, transform: Any, crs: Any, lattice: Any
+) -> np.ndarray:
+    """``pixels``, NaN where empty, averaged over the squares of ``lattice``."""
+    from rasterio.enums import Resampling
+    from rasterio.warp import reproject
+
+    block = np.full(lattice.shape, np.nan, np.float32)
+    reproject(
+        pixels,
+        block,
+        src_transform=transform,
+        src_crs=crs,
+        src_nodata=np.nan,
+        dst_transform=lattice.transform,
+        dst_crs=lattice.crs,
+        dst_nodata=np.nan,
+        resampling=Resampling.average,
+    )
+    return block
+
+
+def _land(sentinel2: Path) -> tuple[np.ndarray, Any, Any]:
+    """The pixels of a Sentinel-2 composite that are land, 1 or 0, and their grid."""
+    import rasterio
+
+    with rasterio.open(sentinel2) as src:
+        readings = src.read(_READINGS_BAND)
+        seen = readings[readings > 0]
+        usual = np.percentile(seen, _MOST_SEEN_PERCENTILE) if seen.size else np.inf
+        land = (readings >= _LAND_SEEN_SHARE * usual).astype(np.float32)
+        return land, src.transform, src.crs
+
+
+def _land_means(
+    composite: Path, land: tuple[np.ndarray, Any, Any], lattice: Any
+) -> list[np.ndarray]:
+    """The two layers of a composite on the lattice, from its land pixels alone."""
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.warp import reproject
+
+    mask, land_transform, land_crs = land
+    with rasterio.open(composite) as src:
+        on_pixels = np.zeros(src.shape, np.float32)
+        reproject(
+            mask,
+            on_pixels,
+            src_transform=land_transform,
+            src_crs=land_crs,
+            dst_transform=src.transform,
+            dst_crs=src.crs,
+            resampling=Resampling.average,
+        )
+        return [
+            _block_mean(
+                np.where(on_pixels >= 0.5, src.read(band), np.nan),
+                src.transform,
+                src.crs,
+                lattice,
+            )
+            for band in (1, 2)
+        ]
 
 
 def _demography(
@@ -427,12 +509,12 @@ class UrbanHeatLoader:
 
         def composite(
             name: str, items: list[dict[str, Any]], res: float, reader: Any
-        ) -> list[np.ndarray]:
-            """The two layers of a sensor on the lattice, NaN with no scene."""
+        ) -> Path | None:
+            """A sensor's composite, ``None`` with no scene."""
             details[f"{name}_scene_ids"] = [str(i["id"]) for i in items]
             if not items:
                 _LOG.warning("urban_heat: no %s scene for %s to %s", name, start, end)
-                return [np.full(lattice.shape, np.nan, np.float32)] * 2
+                return None
             grid = Grid.covering(metric_crs, bounds, res)
             used: list[int] = []
 
@@ -453,15 +535,15 @@ class UrbanHeatLoader:
             details[f"{name}_composite_cache"] = artifact.outcome
             if used:
                 details[f"{name}_scenes_with_clear_pixels"] = used[0]
-            return block_means(artifact.root_path / f"{name}.tif", 2, lattice)
+            return Path(artifact.root_path) / f"{name}.tif"
 
-        thermal = composite(
+        landsat_tif = composite(
             "landsat",
             source.metadata["landsat"],
             _LANDSAT_RES_M,
             landsat.scene_reader,
         )
-        indices = composite(
+        sentinel2_tif = composite(
             "sentinel2",
             source.metadata["sentinel2"],
             _SENTINEL2_RES_M,
@@ -479,9 +561,25 @@ class UrbanHeatLoader:
         ]
         geometries = [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in cells]
         density = _density(upstreams["raster_grid"], cells, geometries, lattice)
-        keys = {**_LANDSAT_LAYERS, **_SENTINEL2_LAYERS, _DENSITY_KEY: "people/km2"}
+        empty = np.full(lattice.shape, np.nan, np.float32)
+        thermal, indices, land_share = [empty, empty], [empty, empty], empty
+        if sentinel2_tif is None:
+            if landsat_tif is not None:
+                thermal = block_means(landsat_tif, 2, lattice)
+        else:
+            land = _land(sentinel2_tif)
+            land_share = _block_mean(land[0], land[1], land[2], lattice)
+            indices = _land_means(sentinel2_tif, land, lattice)
+            if landsat_tif is not None:
+                thermal = _land_means(landsat_tif, land, lattice)
+        keys = {
+            **_LANDSAT_LAYERS,
+            **_SENTINEL2_LAYERS,
+            _DENSITY_KEY: "people/km2",
+            _LAND_SHARE_KEY: "fraction",
+        }
         stats = band_means(
-            np.stack([*thermal, *indices, density.astype(np.float32)]),
+            np.stack([*thermal, *indices, density.astype(np.float32), land_share]),
             lattice.profile(len(keys), "float32", np.nan),
             geometries,
         )
@@ -544,8 +642,14 @@ class UrbanHeatLoader:
                 )
                 for cell, value in zip(cells, values, strict=True)
             ]
+        # these rows sit on features other loaders keep: an unwritten key would otherwise
+        # stay current from an earlier run, and keep its indicators scheduled
         return CuratedWriteBatch(
-            observations=out, details_json=details | {"keys_written": written}
+            observations=out,
+            retired_observation_scopes=[
+                ("grid_cell", key) for key in _CELL_KEYS if key not in written
+            ],
+            details_json=details | {"keys_written": written},
         )
 
 
