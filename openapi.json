@@ -7419,7 +7419,7 @@
           "reason_codes"
         ],
         "title": "AffectedNode",
-        "description": "One node a run would touch (``assets.impact``): a loader, an indicator or\nthe report. ``will_update``: it is asked for something else; ``will_check``:\nsomething it reads will update, or other code built it, and its own reuse\nkey decides."
+        "description": "One node a run would touch (``assets.impact``): a loader, an indicator or\nthe report. An indicator is the reader's (``metrics.indicator_outputs``), one\nnode however many of its outputs are touched. ``will_update``: it is asked for\nsomething else; ``will_check``: something it reads will update, or other code\nbuilt it, and its own reuse key decides."
       },
       "AnalysisComponentState": {
         "properties": {
@@ -10575,6 +10575,14 @@
             "type": "array",
             "title": "Items"
           },
+          "indicators_total": {
+            "type": "integer",
+            "title": "Indicators Total"
+          },
+          "indicators_computed": {
+            "type": "integer",
+            "title": "Indicators Computed"
+          },
           "ingested": {
             "type": "boolean",
             "title": "Ingested"
@@ -10610,6 +10618,8 @@
         "type": "object",
         "required": [
           "items",
+          "indicators_total",
+          "indicators_computed",
           "ingested",
           "network_mode"
         ],
@@ -11516,14 +11526,14 @@
             "type": "string",
             "title": "Status"
           },
-          "tasks_total": {
+          "steps_total": {
             "type": "integer",
-            "title": "Tasks Total",
+            "title": "Steps Total",
             "default": 0
           },
-          "tasks_succeeded": {
+          "steps_done": {
             "type": "integer",
-            "title": "Tasks Succeeded",
+            "title": "Steps Done",
             "default": 0
           },
           "warning_count": {

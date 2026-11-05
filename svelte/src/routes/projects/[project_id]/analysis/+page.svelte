@@ -160,12 +160,12 @@
 		},
 		get indicatorProgress() {
 			const phase = indicatorPhase;
-			if (phase?.status !== 'running' || !phase.tasksTotal) return null;
-			const done = phase.tasksSucceeded ?? 0;
+			if (phase?.status !== 'running' || !phase.stepsTotal) return null;
+			const done = phase.stepsDone ?? 0;
 			// Every step done: the set publishes now, while the phase still bakes
 			// the map's tiles, and from then on it can be opened.
-			if (done === phase.tasksTotal && results.metrics.length) return null;
-			return { done, total: phase.tasksTotal };
+			if (done === phase.stepsTotal && results.metrics.length) return null;
+			return { done, total: phase.stepsTotal };
 		},
 		get upcomingTopics() {
 			return upcomingTopics(upcomingCatalog.data?.items ?? [], scheduledIndicators);
@@ -219,7 +219,7 @@
 	const indicatorsDue = $derived(
 		workflow.pendingPhases.includes('indicator_computation') ||
 			(indicatorPhase?.status === 'running' &&
-				(workspace.indicatorProgress !== null || !indicatorPhase.tasksTotal))
+				(workspace.indicatorProgress !== null || !indicatorPhase.stepsTotal))
 	);
 	let due = false;
 	$effect(() => {

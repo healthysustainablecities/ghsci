@@ -45,8 +45,8 @@ def test_a_workflow_runs_its_data_preparation_phase_to_success(
     assert state["status"] == "succeeded"
     phase = phase_of(state, "data_preparation")
     assert phase["status"] == "succeeded"
-    assert phase["tasks_total"] > 0
-    assert phase["tasks_succeeded"] == phase["tasks_total"]
+    assert phase["steps_total"] > 0
+    assert phase["steps_done"] == phase["steps_total"]
     assert all(task["status"] == "succeeded" for task in phase["tasks"])
 
 

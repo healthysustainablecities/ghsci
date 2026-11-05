@@ -17,8 +17,8 @@ export type CountedPhase = {
 	key: string;
 	status: string;
 	startedAt?: string | null;
-	tasksTotal?: number;
-	tasksSucceeded?: number;
+	stepsTotal?: number;
+	stepsDone?: number;
 	/** False for a phase shown from an earlier run, or a placeholder: not work
 	 *  this run does. Absent counts as in the run. */
 	inRun?: boolean;
@@ -52,8 +52,8 @@ export function fromSummary(phase: WorkflowPhase): CountedPhase {
 		key: phase.phase_key,
 		status: phase.status,
 		startedAt: phase.started_at,
-		tasksTotal: phase.tasks_total,
-		tasksSucceeded: phase.tasks_succeeded,
+		stepsTotal: phase.steps_total,
+		stepsDone: phase.steps_done,
 		inRun: phase.in_run
 	};
 }
@@ -61,8 +61,8 @@ export function fromSummary(phase: WorkflowPhase): CountedPhase {
 export function runProgress(phases: readonly CountedPhase[]): RunProgress {
 	const own = phases.filter((phase) => phase.inRun !== false);
 	const segments = own.map((phase): RunSegment => {
-		const { key, status, tasksTotal, tasksSucceeded = 0 } = phase;
-		const fill = tasksTotal ? Math.min(tasksSucceeded / tasksTotal, HOLD) : 0;
+		const { key, status, stepsTotal, stepsDone = 0 } = phase;
+		const fill = stepsTotal ? Math.min(stepsDone / stepsTotal, HOLD) : 0;
 		if (DONE.has(status)) return { key, fill: 1, state: 'done' };
 		if (STOPPED.has(status)) return { key, fill, state: 'stopped' };
 		return { key, fill, state: EXECUTING.has(status) || phase.startedAt ? 'running' : 'queued' };

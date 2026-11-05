@@ -19,8 +19,8 @@ export type RunPhaseInfo = {
 	key: string;
 	startedAt?: string | null;
 	completedAt?: string | null;
-	tasksTotal?: number;
-	tasksSucceeded?: number;
+	stepsTotal?: number;
+	stepsDone?: number;
 	/** The running step's name, where the surface has the task rows. */
 	stepLabel?: string | null;
 };
@@ -73,9 +73,9 @@ export function runView(
 	else if (running) {
 		headline = phaseActivity(running.key);
 		const phase = info.get(running.key);
-		if (phase?.tasksTotal) {
-			const done = phase.tasksSucceeded ?? 0;
-			const total = phase.tasksTotal;
+		if (phase?.stepsTotal) {
+			const done = phase.stepsDone ?? 0;
+			const total = phase.stepsTotal;
 			stepShort = done < total ? m.run_step({ done, total }) : m.run_publishing();
 			step = phase.stepLabel ? `${stepShort} · ${phase.stepLabel}` : stepShort;
 		}
@@ -109,7 +109,7 @@ export function runView(
 				meta = formatElapsed(phase?.startedAt, Date.parse(phase?.completedAt ?? '')) ?? '';
 			else if (segment.state === 'stopped') meta = runLabel('failed');
 			else if (segment.state === 'running')
-				meta = phase?.tasksTotal ? `${phase.tasksSucceeded ?? 0}/${phase.tasksTotal}` : '';
+				meta = phase?.stepsTotal ? `${phase.stepsDone ?? 0}/${phase.stepsTotal}` : '';
 			return { key: segment.key, name: phaseName(segment.key), meta, state: segment.state };
 		}),
 		startedAt: started ?? null

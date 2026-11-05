@@ -405,8 +405,8 @@ def test_task_counts_are_per_phase_not_a_single_percentage(
     ]
 
     for phase in phases:
-        assert "tasks_total" in phase
-        assert "tasks_succeeded" in phase
+        assert "steps_total" in phase
+        assert "steps_done" in phase
 
 
 def test_an_unknown_workflow_run_is_a_404(client: TestClient) -> None:
@@ -509,7 +509,7 @@ def test_the_summary_poll_carries_counts_not_task_rows(
 
     for phase in summary["phases"]:
         assert phase["tasks"] == []
-        assert "tasks_total" in phase
+        assert "steps_total" in phase
     assert detail["workflow_run_id"] == summary["workflow_run_id"]
     # The engine's fake launcher plans no tasks here; the contract is the
     # field's presence on the detail response, not its population.

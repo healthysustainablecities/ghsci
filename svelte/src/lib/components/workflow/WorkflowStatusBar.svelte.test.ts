@@ -26,8 +26,8 @@ const phases = [
 		label: 'Prepare data',
 		status: 'succeeded',
 		freshness: 'current',
-		tasksTotal: 4,
-		tasksSucceeded: 4,
+		stepsTotal: 4,
+		stepsDone: 4,
 		action: { label: 'Run data preparation' }
 	},
 	{
@@ -35,8 +35,8 @@ const phases = [
 		label: 'Compute indicators',
 		status: 'running',
 		freshness: 'missing',
-		tasksTotal: 10,
-		tasksSucceeded: 3,
+		stepsTotal: 10,
+		stepsDone: 3,
 		warningCount: 1,
 		tasks: [
 			{
@@ -325,7 +325,7 @@ test('a settled phase reports how long it took', async () => {
 
 	await screen.getByRole('button', { name: 'Details' }).click();
 	const details = screen.getByTestId('workflow-inspector');
-	await expect.element(details.getByText('4 of 4 tasks completed · 4m 32s')).toBeInTheDocument();
+	await expect.element(details.getByText('4 of 4 done · 4m 32s')).toBeInTheDocument();
 });
 
 // The raw error is for an operator: the status already says the step stopped and
@@ -449,8 +449,8 @@ const london = [
 		label: 'Compute indicators',
 		status: 'running',
 		freshness: 'stale',
-		tasksTotal: 58,
-		tasksSucceeded: 11,
+		stepsTotal: 58,
+		stepsDone: 11,
 		startedAt: new Date(RUN_START + 447_000).toISOString(),
 		inRun: true,
 		tasks: [
@@ -527,9 +527,7 @@ test('once its steps are done a phase says it is publishing, short of full', asy
 	const screen = await render(WorkflowStatusTestHarness, {
 		phases: london
 			.slice(0, 2)
-			.map((phase) =>
-				phase.status === 'running' ? { ...phase, tasksSucceeded: 58, tasks: [] } : phase
-			)
+			.map((phase) => (phase.status === 'running' ? { ...phase, stepsDone: 58, tasks: [] } : phase))
 	});
 	await expect
 		.element(screen.getByTestId('workflow-status-bar').getByText('Publishing results'))
