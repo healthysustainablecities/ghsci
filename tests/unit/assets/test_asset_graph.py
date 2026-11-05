@@ -23,9 +23,13 @@ import pytest
 from ghsci.assets.graph import REPORT, indicator_node, loader_node, project_graph
 from ghsci.assets.impact import impact
 from ghsci.indicators import indicator_registry
+from ghsci.indicators.metrics import indicator_outputs, published_metrics
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
-from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
+from ghsci.orchestration.resolver.apply_resolution import (
+    planned_indicator_slugs,
+    planned_loader_classes,
+)
 from ghsci.reports.build import REPORT_SLUGS
 from ghsci.settings import DatasetMetadata, ProjectConfig, SourceSelection
 from ghsci.settings.custom_areas import CustomAreasConfig
@@ -216,3 +220,29 @@ def test_the_preview_counts_the_indicators_a_run_schedules(
     assert {n for n in project_graph(config).parents if "indicator:" in n} == {
         indicator_node(slug) for slug in steps
     }
+
+
+@pytest.mark.parametrize(
+    ("config", "indicators"),
+    [
+        pytest.param(_project(), 33, id="neither"),
+        pytest.param(_project(gtfs=True), 36, id="no-greenness"),
+        pytest.param(_project(green=True), 35, id="no-gtfs"),
+        pytest.param(_project(gtfs=True, green=True), 38, id="both"),
+        pytest.param(_project(gtfs=True, green=True, areas=True), 38, id="areas"),
+    ],
+)
+def test_a_run_counts_the_indicators_results_will_list(
+    config: ProjectConfig, indicators: int
+) -> None:
+    """Custom areas add outputs, not indicators. The list is the picker's rule
+    (``upcomingTopics``): a metric whose map grain the run schedules."""
+    slugs = planned_indicator_slugs(config)
+    listed = {
+        metric.key
+        for metric in published_metrics()
+        for grain in metric.grains
+        if grain.grain == "grid_cell" and grain.slug in slugs
+    }
+    assert set(indicator_outputs(slugs)) == listed
+    assert len(listed) == indicators

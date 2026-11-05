@@ -28,8 +28,8 @@ export type WorkflowPhaseView = {
 	label: string;
 	status: string;
 	freshness?: string;
-	tasksTotal?: number;
-	tasksSucceeded?: number;
+	stepsTotal?: number;
+	stepsDone?: number;
 	warningCount?: number;
 	error?: string | null;
 	/** ISO instants the phase began and stopped executing; each absent until it

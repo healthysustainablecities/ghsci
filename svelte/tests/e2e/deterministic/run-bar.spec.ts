@@ -12,7 +12,7 @@ import {
 // so the map under it jumped three times every run. Measured with the real CSS.
 
 /** Seconds from the run's start; a phase without them has not started or ended. */
-type Phase = { key: string; status: string; seconds: number; start?: number; end?: number };
+type Phase = { key: string; status: string; start?: number; end?: number };
 
 function workflow(status: string, runStart: number, phases: Phase[]) {
 	const at = (offset: number | undefined) =>
@@ -29,13 +29,12 @@ function workflow(status: string, runStart: number, phases: Phase[]) {
 			phase_key: phase.key,
 			position: (index + 1) * 100,
 			status: phase.status,
-			tasks_total: 70,
-			tasks_succeeded: phase.status === 'succeeded' ? 70 : 36,
+			steps_total: 70,
+			steps_done: phase.status === 'succeeded' ? 70 : 36,
 			warning_count: 0,
 			error: null,
 			started_at: at(phase.start),
 			completed_at: at(phase.end),
-			expected_seconds: phase.seconds,
 			in_run: true,
 			freshness: phase.status === 'succeeded' ? 'current' : 'stale',
 			tasks: []
@@ -45,14 +44,14 @@ function workflow(status: string, runStart: number, phases: Phase[]) {
 
 // Florence's run of 18 Oct: 19 s, 22 s and a 168 s report last time.
 const RUNNING: Phase[] = [
-	{ key: 'data_preparation', status: 'succeeded', seconds: 19, start: 0, end: 2 },
-	{ key: 'indicator_computation', status: 'running', seconds: 22, start: 3 },
-	{ key: 'report_generation', status: 'blocked', seconds: 168 }
+	{ key: 'data_preparation', status: 'succeeded', start: 0, end: 2 },
+	{ key: 'indicator_computation', status: 'running', start: 3 },
+	{ key: 'report_generation', status: 'blocked' }
 ];
 const DONE: Phase[] = [
-	{ key: 'data_preparation', status: 'succeeded', seconds: 19, start: 0, end: 2 },
-	{ key: 'indicator_computation', status: 'succeeded', seconds: 22, start: 3, end: 18 },
-	{ key: 'report_generation', status: 'succeeded', seconds: 168, start: 19, end: 88 }
+	{ key: 'data_preparation', status: 'succeeded', start: 0, end: 2 },
+	{ key: 'indicator_computation', status: 'succeeded', start: 3, end: 18 },
+	{ key: 'report_generation', status: 'succeeded', start: 19, end: 88 }
 ];
 
 async function shape(page: Page) {

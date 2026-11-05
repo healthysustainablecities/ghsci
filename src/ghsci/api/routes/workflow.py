@@ -44,7 +44,9 @@ from ghsci.api.openapi import problem_responses
 from ghsci.api.workflow_service import (
     create_workflow_run as _create_workflow_run,
 )
+from ghsci.assets.impact import INDICATOR_COMPUTATION
 from ghsci.domain import RecomputePolicy, SourceUpdateMode
+from ghsci.indicators.metrics import indicator_progress
 from ghsci.performance import TaskPerformanceMetrics
 from ghsci.settings import ProjectConfig
 from ghsci.storage.errors import NotFoundError
@@ -144,8 +146,10 @@ class PhaseSummary(BaseModel):
     phase_key: str
     position: int
     status: str
-    tasks_total: int = 0
-    tasks_succeeded: int = 0
+    # What the phase counts for a reader: one data preparation step, one indicator
+    # however many outputs it has (`tasks` holds those), one report.
+    steps_total: int = 0
+    steps_done: int = 0
     warning_count: int = 0
     error: str | None = None
     # The wall clock the bar counts from, and the instant it stops. Sent by the
@@ -273,19 +277,27 @@ def _workflow_state_response(
     rows.sort(key=lambda row: order.get(row.phase_key, len(order)))
     phases: list[PhaseSummary] = []
     for phase in rows:
-        total, succeeded = stats.get(phase.id, (0, 0))
+        steps_total, steps_done = stats.get(phase.id, (0, 0))
         # The full task rows ride only on the per-run detail endpoint, polled
         # while the inspector is open. The always-on summary poll pays for two
-        # integers, not N serialized rows per tick.
+        # integers, not N serialized rows per tick: the indicator phase reads its
+        # rows to count them, and sends the integers.
         tasks = plane.workflow.list_tasks(phase.id) if include_tasks else []
+        if phase.phase_key == INDICATOR_COMPUTATION:
+            steps_total, steps_done = indicator_progress(
+                {
+                    task.node_ref: task.status
+                    for task in tasks or plane.workflow.list_tasks(phase.id)
+                }
+            )
         phases.append(
             PhaseSummary(
                 id=phase.id,
                 phase_key=phase.phase_key,
                 position=phase.position,
                 status=phase.status,
-                tasks_total=total,
-                tasks_succeeded=succeeded,
+                steps_total=steps_total,
+                steps_done=steps_done,
                 warning_count=phase.warning_count,
                 error=phase.error,
                 started_at=phase.started_at,

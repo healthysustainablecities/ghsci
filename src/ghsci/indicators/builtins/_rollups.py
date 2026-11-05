@@ -164,6 +164,7 @@ def _build(r: Rollup) -> tuple[dict[str, Any], KernelBody]:
                 "unweighted twin of the population-weighted regional figure."
             ),
             metric_family=r.slug,
+            output_of=r.base_slug,
             inputs={
                 "cell_value": IndicatorResultInput(
                     dependency_indicator_slug=r.base_slug,

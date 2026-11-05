@@ -63,8 +63,8 @@
 				key: phase.key,
 				startedAt: phase.startedAt,
 				completedAt: phase.completedAt,
-				tasksTotal: phase.tasksTotal,
-				tasksSucceeded: phase.tasksSucceeded,
+				stepsTotal: phase.stepsTotal,
+				stepsDone: phase.stepsDone,
 				stepLabel: phase.tasks?.find((task) => task.status === 'running')?.label
 			})),
 			now,

@@ -18,11 +18,18 @@ narrowing rather than an arbitrary list.
 It backs ``GET /api/v1/catalog/metrics``. Both are pure read projections;
 execution stays per-slug, and every indicator keeps running regardless of whether
 the portal indexes it.
+
+``indicator_outputs()`` is the count a reader is given. A family is one quantity
+across grains; a *reader's indicator* is one definition, however it is reported, so
+it also takes in the metrics that declare ``IndicatorSpec.output_of`` (a simple
+average, a per-km² figure, a custom area). Every surface that says how many
+indicators there are counts this: the preview, the run bar, the Overview.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from typing import cast
 
 from pydantic import BaseModel, ConfigDict
@@ -296,11 +303,42 @@ def published_metrics() -> list[PublishedMetric]:
     return sorted(published, key=lambda m: (topic_rank[m.topic], m.label))
 
 
+def indicator_outputs(slugs: Iterable[str]) -> dict[str, list[str]]:
+    """The indicators a reader counts among ``slugs``, each with its outputs among
+    them. A slug with no published indicator is a working step (a distance a score
+    reads) or one the catalog no longer holds, and is left out."""
+    import ghsci.indicators.builtins  # noqa: F401 - the catalog
+
+    specs = {s.slug: s for s in indicator_registry.all_specs()}
+    published = {metric.key for metric in published_metrics()}
+    family_of = {g.slug: f.key for f in metric_families() for g in f.grains}
+    indicators: dict[str, list[str]] = defaultdict(list)
+    for slug in slugs:
+        if slug in specs:
+            key = family_of[specs[slug].output_of or slug]
+            if key in published:
+                indicators[key].append(slug)
+    return dict(indicators)
+
+
+def indicator_progress(status_by_slug: Mapping[str, str]) -> tuple[int, int]:
+    """``(total, done)`` of a set of task statuses, in indicators: one is done when
+    all of its scheduled outputs have succeeded."""
+    indicators = indicator_outputs(status_by_slug)
+    done = sum(
+        all(status_by_slug[slug] == "succeeded" for slug in outputs)
+        for outputs in indicators.values()
+    )
+    return len(indicators), done
+
+
 __all__ = [
     "PORTAL_GRAINS",
     "PublishedGrain",
     "PublishedMetric",
     "PublishedMetricsResponse",
+    "indicator_outputs",
+    "indicator_progress",
     "metric_families",
     "metric_publications",
     "published_metrics",

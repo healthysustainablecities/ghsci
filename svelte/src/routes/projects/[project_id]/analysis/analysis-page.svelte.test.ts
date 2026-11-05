@@ -656,8 +656,8 @@ test('an indicator run keeps this run’s input layers and previews what is comi
 					phase_key: 'data_preparation',
 					position: 100,
 					status: 'succeeded',
-					tasks_total: 9,
-					tasks_succeeded: 9,
+					steps_total: 9,
+					steps_done: 9,
 					warning_count: 0,
 					freshness: 'current'
 				},
@@ -666,8 +666,8 @@ test('an indicator run keeps this run’s input layers and previews what is comi
 					phase_key: 'indicator_computation',
 					position: 200,
 					status: 'running',
-					tasks_total: 32,
-					tasks_succeeded: 14,
+					steps_total: 32,
+					steps_done: 14,
 					warning_count: 0,
 					freshness: 'stale',
 					tasks: [task('density_slug', 'succeeded'), task('walk_slug', 'running')]
@@ -707,8 +707,8 @@ test('indicators open as soon as the set publishes, while the phase still bakes 
 					phase_key: 'indicator_computation',
 					position: 200,
 					status: 'running',
-					tasks_total: 1,
-					tasks_succeeded: 1,
+					steps_total: 1,
+					steps_done: 1,
 					warning_count: 0,
 					freshness: 'stale'
 				}
@@ -739,8 +739,8 @@ test('a report generation in progress → the settled results view is untouched'
 					phase_key: 'report_generation',
 					position: 300,
 					status: 'running',
-					tasks_total: 1,
-					tasks_succeeded: 0,
+					steps_total: 1,
+					steps_done: 0,
 					warning_count: 0,
 					freshness: 'stale'
 				}
@@ -1369,8 +1369,8 @@ test('a run that computed indicators ends on the Indicators tool', async () => {
 			phase_key: 'data_preparation',
 			position: 100,
 			status: 'succeeded',
-			tasks_total: 9,
-			tasks_succeeded: 9,
+			steps_total: 9,
+			steps_done: 9,
 			warning_count: 0,
 			freshness: 'current'
 		},
@@ -1379,8 +1379,8 @@ test('a run that computed indicators ends on the Indicators tool', async () => {
 			phase_key: 'indicator_computation',
 			position: 200,
 			status: indicatorStatus,
-			tasks_total: 1,
-			tasks_succeeded: indicatorStatus === 'running' ? 0 : 1,
+			steps_total: 1,
+			steps_done: indicatorStatus === 'running' ? 0 : 1,
 			warning_count: 0,
 			freshness: indicatorStatus === 'running' ? 'stale' : 'current'
 		}
@@ -1425,8 +1425,8 @@ test('while data preparation runs, Indicators stays and the report waits for the
 		phase_key,
 		position,
 		status,
-		tasks_total: 0,
-		tasks_succeeded: 0,
+		steps_total: 0,
+		steps_done: 0,
 		warning_count: 0,
 		freshness: 'stale'
 	});
@@ -1476,8 +1476,8 @@ const runPhase = (phase_key: string, position: number, status: string) => ({
 	phase_key,
 	position,
 	status,
-	tasks_total: status === 'succeeded' ? 1 : 0,
-	tasks_succeeded: status === 'succeeded' ? 1 : 0,
+	steps_total: status === 'succeeded' ? 1 : 0,
+	steps_done: status === 'succeeded' ? 1 : 0,
 	warning_count: 0,
 	freshness: status === 'succeeded' ? 'current' : 'stale'
 });
@@ -1721,8 +1721,8 @@ test('the workflow bar keeps data preparation visible after indicators are recom
 					phase_key: 'indicator_computation',
 					position: 200,
 					status: 'succeeded',
-					tasks_total: 1,
-					tasks_succeeded: 1,
+					steps_total: 1,
+					steps_done: 1,
 					warning_count: 0,
 					error: null,
 					freshness: 'current'
@@ -2047,8 +2047,8 @@ test('a run the host cannot start yet says so, instead of spinning silently', as
 					phase_key: 'data_preparation',
 					position: 100,
 					status: 'pending',
-					tasks_total: 0,
-					tasks_succeeded: 0,
+					steps_total: 0,
+					steps_done: 0,
 					warning_count: 0,
 					freshness: 'stale'
 				}

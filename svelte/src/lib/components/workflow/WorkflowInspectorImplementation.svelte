@@ -83,7 +83,7 @@
 	} = $props();
 
 	function phaseProgress(phase: WorkflowPhaseView): number | null {
-		return phase.tasksTotal ? ((phase.tasksSucceeded ?? 0) / phase.tasksTotal) * 100 : null;
+		return phase.stepsTotal ? ((phase.stepsDone ?? 0) / phase.stepsTotal) * 100 : null;
 	}
 
 	// Only the running rows need a ticking clock; a settled duration is fixed, and
@@ -173,12 +173,12 @@
 										{elapsed ? `Phase progress · ${elapsed}` : 'Phase progress'}
 									</span>
 									<span class="text-muted-foreground tabular-nums">
-										{m.run_step({ done: phase.tasksSucceeded ?? 0, total: phase.tasksTotal ?? 0 })}
+										{m.run_step({ done: phase.stepsDone ?? 0, total: phase.stepsTotal ?? 0 })}
 									</span>
 								</div>
 								<Progress value={phaseProgress(phase)} />
 							</div>
-						{:else if phase.tasksTotal || elapsed}
+						{:else if phase.stepsTotal || elapsed}
 							<!-- The phase's own total, which only its rows carried before: a user
 								 asking "how long did preparing the data take?" had to add up eight
 								 task durations, and any gap between them went missing. Joined in
@@ -189,8 +189,8 @@
 								title={runTimes(phase)}
 							>
 								{[
-									phase.tasksTotal
-										? `${phase.tasksSucceeded ?? 0} of ${phase.tasksTotal} tasks completed`
+									phase.stepsTotal
+										? m.run_step({ done: phase.stepsDone ?? 0, total: phase.stepsTotal })
 										: null,
 									elapsed
 								]

@@ -108,6 +108,33 @@ const BRANCHES: { status: string; label: RegExp; autorun: boolean }[] = [
 	{ status: 'running', label: /^follow progress$/i, autorun: false }
 ];
 
+function wireIndicatorCounts(overallStatus: string) {
+	wireGet(overallStatus);
+	const answer = get.getMockImplementation()!;
+	get.mockImplementation((path: string) =>
+		path.endsWith('/indicators')
+			? Promise.resolve({
+					data: { items: [], indicators_total: 38, indicators_computed: 36 },
+					error: undefined
+				})
+			: answer(path)
+	);
+}
+
+test('results up to date: the link counts indicators, not their outputs', async () => {
+	wireIndicatorCounts('current');
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByRole('link', { name: '36 indicators' })).toBeInTheDocument();
+});
+
+test('results out of date: the state block counts indicators, not their outputs', async () => {
+	wireIndicatorCounts('stale');
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByText('36 of 38')).toBeInTheDocument();
+});
+
 for (const branch of BRANCHES) {
 	test(`${branch.status} → names the command the Analysis page names, and ${
 		branch.autorun ? 'issues it' : 'only navigates'
@@ -155,8 +182,8 @@ test('a re-run withholds the results during data preparation, then shows the pre
 		phase_key,
 		position,
 		status,
-		tasks_total: 0,
-		tasks_succeeded: 0,
+		steps_total: 0,
+		steps_done: 0,
 		warning_count: 0,
 		freshness: 'stale'
 	});

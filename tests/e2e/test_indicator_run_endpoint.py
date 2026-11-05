@@ -25,6 +25,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from ghsci.indicators.metrics import indicator_outputs
 from ghsci.settings.street_network import StreetNetworkConfig
 from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -253,7 +254,7 @@ def test_workflow_state_tracks_the_project_across_phases(
     assert settled is not None
     assert settled["workflow_run_id"] == ingest["workflow_run_id"]
     assert settled["status"] == "succeeded"
-    assert phase_of(settled, "data_preparation")["tasks_total"] > 0
+    assert phase_of(settled, "data_preparation")["steps_total"] > 0
 
 
 def test_workflow_state_for_an_unknown_project_is_404(
@@ -310,9 +311,19 @@ def test_the_indicator_listing_reflects_what_was_computed(
     assert "sp_access_fresh_food_market_score" in by_slug
     assert "sp_access_fresh_food_market_score__legacy" not in by_slug
 
-    assert run_workflow(workflow_client, pid, **_INDICATORS)["status"] == "succeeded"
+    assert before["indicators_total"] == len(indicator_outputs(by_slug))
+    assert before["indicators_computed"] == 0
+
+    state = run_workflow(workflow_client, pid, **_INDICATORS)
+    assert state["status"] == "succeeded"
+    # The run counts indicators, not their outputs: `tasks` holds those.
+    phase = phase_of(state, "indicator_computation")
+    tasks = [task["node_ref"] for task in phase["tasks"]]
+    assert 0 < phase["steps_total"] == len(indicator_outputs(tasks)) < len(tasks)
+    assert phase["steps_done"] == phase["steps_total"]
 
     after = workflow_client.get(f"/api/v1/projects/{pid}/indicators").json()
+    assert 0 < after["indicators_computed"] <= after["indicators_total"]
     item = {i["slug"]: i for i in after["items"]}["population_per_sqkm"]
     assert item["computed"] is True
     assert item["result_set_id"]
