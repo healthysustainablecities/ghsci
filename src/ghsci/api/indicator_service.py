@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.methodology import resolve_methodology
+from ghsci.indicators.metrics import indicator_outputs
 from ghsci.indicators.planner import catalog_execution_order
 from ghsci.settings import StreetNetworkConfig
 from ghsci.settings.draft import project_config_from_stored_json
@@ -65,6 +66,11 @@ class IndicatorListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[IndicatorListItem]
+    indicators_total: int
+    """How many indicators the catalog holds as a reader counts them: ``items`` has
+    one row per output (``metrics.indicator_outputs``)."""
+    indicators_computed: int
+    """How many of those have a result at any output."""
     ingested: bool
     """Whether the project has a successful ingest to compute against."""
     network_mode: str
@@ -183,6 +189,10 @@ def build_indicator_list(
 
     return IndicatorListResponse(
         items=items,
+        indicators_total=len(indicator_outputs(item.slug for item in items)),
+        indicators_computed=len(
+            indicator_outputs(item.slug for item in items if item.computed)
+        ),
         ingested=ingested,
         network_mode=network_mode,
         methodology=methodology,

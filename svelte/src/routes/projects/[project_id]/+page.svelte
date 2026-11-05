@@ -26,6 +26,7 @@
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { activePhase, progressPct } from '#lib/workflow/phase.js';
 	import { formatNumber } from '#lib/utils.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import {
 		freshnessLabel,
 		phaseActivity,
@@ -199,8 +200,7 @@
 	// --- the two outputs, at a glance ----------------------------------------
 
 	const layerCount = $derived(manifest.data?.has_data ? (manifest.data.layers.length ?? 0) : 0);
-	const indicatorItems = $derived(listing.data?.items ?? []);
-	const computedCount = $derived(indicatorItems.filter((item) => item.computed).length);
+	const computedCount = $derived(listing.data?.indicators_computed ?? 0);
 
 	// `undefined` is "not answered yet", distinct from any verdict the server can
 	// send. Without this the page states "Not run" / "Ready to run" during the first
@@ -232,7 +232,7 @@
 				// "Not run · 0 of 55" put a denominator on work that hasn't started, while
 				// Prepared data next to it said only "Not run". A count appears once there
 				// is one, exactly as `layerCount` does above.
-				detail: computedCount ? `${computedCount} of ${indicatorItems.length}` : '',
+				detail: computedCount ? `${computedCount} of ${listing.data?.indicators_total}` : '',
 				href: analysisHref,
 				condition: statusCondition(indicatorStatus)
 			}
@@ -284,8 +284,8 @@
 		const { condition, label: conditionLabel } = projectStatus(analysis?.overall_status);
 
 		if (running) {
-			const done = executingPhase?.tasks_succeeded ?? 0;
-			const total = executingPhase?.tasks_total ?? 0;
+			const done = executingPhase?.steps_done ?? 0;
+			const total = executingPhase?.steps_total ?? 0;
 			return {
 				condition: 'busy',
 				conditionLabel: 'Running',
@@ -295,7 +295,7 @@
 				// A tally, not a bar. The workflow bar owns progress and counts a
 				// different denominator per phase; a second bar here could only
 				// disagree with it.
-				note: total ? `${done} of ${total} tasks · ${progressPct(done, total)}%` : ''
+				note: total ? `${m.run_step({ done, total })} · ${progressPct(done, total)}%` : ''
 			};
 		}
 

@@ -829,6 +829,7 @@ class Ratio(NamedTuple):
     """A methodology field that, when true, rounds the value to a whole number (half
     to even, as PostgreSQL's integer cast and Python's ``round``)."""
     family: str | None = None
+    output_of: str | None = None
     publication: MetricLabel | None = None
 
 
@@ -868,6 +869,7 @@ def _build_ratio(ratio: Ratio) -> tuple[dict[str, Any], KernelBody]:
         description=ratio.description,
         category=ratio.category,
         metric_family=ratio.family,
+        output_of=ratio.output_of,
         version="1",
         computation_kind="composite",
         result_grain=ratio.grain,
@@ -902,6 +904,7 @@ def _destination_ratios(dest: Destination) -> tuple[Ratio, Ratio]:
             denominator=("area", "region_area_sqkm"),
             category=Topic.DESTINATIONS,
             aggregation_method="weighted_mean",
+            output_of=count,
             publication=MetricLabel(
                 label=f"{noun} per km²",
                 summary=f"{noun} per km² of the study area.",
@@ -923,6 +926,7 @@ def _destination_ratios(dest: Destination) -> tuple[Ratio, Ratio]:
             scale=10_000.0,
             category=Topic.DESTINATIONS,
             aggregation_method="weighted_mean",
+            output_of=count,
             publication=MetricLabel(
                 label=f"{noun} per km² per 10,000 residents",
                 summary=f"{noun} per km² for every 10,000 people living in the study area.",

@@ -8,8 +8,8 @@ function phase(key: string, status: string, done = 0, total = 0): CountedPhase {
 	return {
 		key,
 		status,
-		tasksSucceeded: done,
-		tasksTotal: total,
+		stepsDone: done,
+		stepsTotal: total,
 		startedAt: started ? STARTED : null,
 		inRun: true
 	};

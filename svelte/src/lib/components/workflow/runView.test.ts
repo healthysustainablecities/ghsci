@@ -8,8 +8,8 @@ function viewOf(done: number, total: number) {
 			key: 'indicator_computation',
 			status: 'running',
 			startedAt: '2026-11-03T10:00:00Z',
-			tasksTotal: total,
-			tasksSucceeded: done
+			stepsTotal: total,
+			stepsDone: done
 		}
 	];
 	return runView(runProgress(phases), phases, Date.parse('2026-11-03T10:10:00Z'));
