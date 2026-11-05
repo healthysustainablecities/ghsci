@@ -212,11 +212,9 @@ def test_the_preview_counts_the_indicators_a_run_schedules(
 @pytest.mark.parametrize(
     ("config", "indicators"),
     [
-        pytest.param(_project(), 33, id="neither"),
-        pytest.param(_project(gtfs=True), 36, id="no-greenness"),
-        pytest.param(_project(green=True), 35, id="no-gtfs"),
-        pytest.param(_project(gtfs=True, green=True), 38, id="both"),
-        pytest.param(_project(gtfs=True, green=True, areas=True), 38, id="areas"),
+        pytest.param(_project(), 35, id="no-gtfs"),
+        pytest.param(_project(gtfs=True), 38, id="gtfs"),
+        pytest.param(_project(gtfs=True, areas=True), 38, id="areas"),
     ],
 )
 def test_a_run_counts_the_indicators_results_will_list(
