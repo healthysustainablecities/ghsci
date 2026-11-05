@@ -12,18 +12,26 @@ from pathlib import Path
 
 import pytest
 
+from ghsci.i18n import Catalogue
 from ghsci.reports import figures as F
 from ghsci.reports.context import (
+    ReportImagery,
     ReportMap,
     ReportMethod,
     ReportPicture,
     ReportStudyRegion,
 )
-from ghsci.reports.view import build_view
+from ghsci.reports.view import _temperature, build_view
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
-from tests._support.reports import las_palmas_about, las_palmas_context
+from tests._support.reports import (
+    green_and_heat_maps,
+    las_palmas_about,
+    las_palmas_context,
+)
 
 pytestmark = pytest.mark.unit
+
+MESSAGES = Path(__file__).parents[2] / "src" / "ghsci" / "i18n" / "messages"
 
 
 def test_english_texts_are_legacys() -> None:
@@ -459,3 +467,130 @@ def test_results_computed_before_their_record_say_what_was_not_recorded() -> Non
 
 def test_a_report_without_its_about_block_prints_no_such_page() -> None:
     assert build_view(las_palmas_context(about=None), "en")["about"] is None
+
+
+GREEN_AND_HEAT_PAGES = {
+    "green_cover": 12,
+    "green_space_access": 13,
+    "land_surface_temperature": 14,
+    "heat_vulnerability": 15,
+}
+
+
+def test_a_project_without_them_skips_the_green_and_heat_pages() -> None:
+    view = build_view(las_palmas_context(), "en")
+    assert view["skipped_pages"] == [12, 13, 14, 15]
+
+
+@pytest.mark.parametrize("name", GREEN_AND_HEAT_PAGES)
+def test_each_page_prints_with_its_map(name: str) -> None:
+    base = las_palmas_context()
+    drawn = green_and_heat_maps()[name]
+    context = base.model_copy(update={"maps": {**base.maps, name: drawn}})
+    view = build_view(context, "en")
+    assert GREEN_AND_HEAT_PAGES[name] not in view["skipped_pages"]
+    assert len(view["skipped_pages"]) == 3
+
+
+def test_the_green_and_heat_sentences_are_the_projects_own() -> None:
+    base = las_palmas_context()
+    stats = base.stats.model_copy(
+        update={
+            "green_cover": 19.8,
+            "green_space_access": 42.3,
+            "heat_most_vulnerable": 17.6,
+            "hot_season_start": "2025-07-01",
+            "hot_season_end": "2025-10-31",
+        }
+    )
+    texts = build_view(base.model_copy(update={"stats": stats}), "en")["texts"]
+    assert texts["overall_greenery_label"].startswith("19.8% of study region land")
+    assert texts["green_space_accessibility_label"].startswith(
+        "42.3% of the population"
+    )
+    assert texts["global_urban_heat_vulnerability_index_label"].startswith("17.6%")
+    assert "(2025-07-01 to 2025-10-31)" in texts["land_surface_temperature_label"]
+
+
+@pytest.mark.parametrize(
+    ("tag", "text"), [("en", "30.0°C"), ("en-US", "86.0°F"), ("es", "30,0°C")]
+)
+def test_temperature_follows_the_reports_locale(tag: str, text: str) -> None:
+    assert _temperature(Catalogue(tag), 30.0) == text
+
+
+def test_the_temperature_map_names_its_unit_under_the_colour_bar() -> None:
+    base = las_palmas_context()
+    maps = {**base.maps, **green_and_heat_maps()}
+    view = build_view(base.model_copy(update={"maps": maps}), "en")
+    words = [t["body"] for t in view["figures"]["land_surface_temperature"]["texts"]]
+    assert "Land Surface Temperature (°C)" in words
+    words = [
+        t["body"]
+        for t in view["figures"]["global_urban_heat_vulnerability_index"]["texts"]
+    ]
+    assert {"Low", "High", "Heat vulnerability"} <= set(words)
+
+
+def test_only_a_project_with_imagery_cites_it() -> None:
+    base = las_palmas_context()
+    assert "Satellite imagery" not in build_view(base, "en")["texts"]["citations"]
+    citations = base.citations.model_copy(update={"imagery": "Turner et al."})
+    context = base.model_copy(update={"citations": citations})
+    assert (
+        "Satellite imagery and heat data: Turner et al."
+        in build_view(context, "en")["texts"]["citations"]
+    )
+
+
+def test_the_about_page_states_the_imagery_runs_inputs() -> None:
+    imagery = ReportImagery(
+        green_year=2025,
+        green_scenes=98,
+        hot_season=("2025-07-01", "2025-10-31"),
+        landsat_scenes=30,
+        sentinel2_scenes=36,
+        climate_zones="v3.0.0",
+        age_structure="R2025A, 2025",
+        deprivation=None,
+    )
+    about = las_palmas_about().model_copy(update={"imagery": imagery})
+    view = build_view(las_palmas_context(about=about), "en")
+    [body] = [
+        item["body"]
+        for item in view["about"]["items"]
+        if item["label"] == "Green space and urban heat inputs"
+    ]
+    assert body.splitlines() == [
+        "Sentinel-2 L2A 2025: 98 scenes",
+        "2025-07-01 to 2025-10-31: Landsat 8 and 9, 30 scenes; "
+        "Sentinel-2 L2A, 36 scenes",
+        "Local climate zones: v3.0.0; WorldPop age structure: R2025A, 2025; "
+        "GRDI: Not recorded",
+    ]
+
+
+def test_without_imagery_the_about_page_does_not_mention_it() -> None:
+    view = build_view(las_palmas_context(about=las_palmas_about()), "en")
+    labels = [item["label"] for item in view["about"]["items"]]
+    assert "Green space and urban heat inputs" not in labels
+
+
+@pytest.mark.parametrize("path", sorted(MESSAGES.glob("*.json")), ids=lambda p: p.stem)
+def test_every_language_can_fill_the_green_and_heat_phrases(path: Path) -> None:
+    """Translated phrases that kept English's placeholders: these went unused until
+    the pages arrived, and eight languages had renamed or lost one."""
+    if path.stem.endswith(".review"):
+        return
+    english = json.loads((MESSAGES / "en.json").read_text("utf-8"))
+    messages = json.loads(path.read_text("utf-8"))
+    for key in (
+        "land_surface_temperature",
+        "land_surface_temperature_label",
+        "overall_greenery_label",
+        "green_space_accessibility_label",
+        "global_urban_heat_vulnerability_index_label",
+    ):
+        assert set(re.findall(r"{(.+?)}", messages[key])) == set(
+            re.findall(r"{(.+?)}", english[key])
+        ), key

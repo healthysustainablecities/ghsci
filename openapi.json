@@ -8685,6 +8685,7 @@
               "osm",
               "population",
               "gtfs",
+              "imagery",
               "reference_benchmark"
             ],
             "title": "Role",

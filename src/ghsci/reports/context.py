@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ghsci.catalog.attribution import Credit
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -48,6 +48,9 @@ class ReportCitations(BaseModel):
     population: str = ""
     boundaries: str = ""
     osm: str = ""
+    imagery: str = ""
+    """The published methods and satellite data behind the green space and urban
+    heat pages; empty for a project with neither, which prints no such line."""
 
 
 class ReportStats(BaseModel):
@@ -69,6 +72,13 @@ class ReportStats(BaseModel):
     km², 25-city reference), named in its sentence."""
     intersection_density_threshold: float | None = None
     """Likewise for street intersections per km²."""
+    green_cover: float | None = None
+    green_space_access: float | None = None
+    heat_most_vulnerable: float | None = None
+    hot_season_start: str = ""
+    """ISO date; empty without urban heat."""
+    hot_season_end: str = ""
+    """ISO date, the season's last day."""
 
 
 AccessDestination = Literal[
@@ -113,6 +123,10 @@ MapName = Literal[
     "intersection_density",
     "public_transport",
     "public_open_space",
+    "green_cover",
+    "green_space_access",
+    "land_surface_temperature",
+    "heat_vulnerability",
 ]
 
 
@@ -174,6 +188,27 @@ class ReportTimetables(BaseModel):
     """Days of the week, 0 for Monday."""
 
 
+class ReportImagery(BaseModel):
+    """The inputs of the green space and urban heat pages, as their runs recorded
+    them. A field is None where the project has no such input."""
+
+    model_config = _CONFIG
+
+    green_year: int | None = None
+    green_scenes: int | None = None
+    """Sentinel-2 scenes in the annual composite."""
+    hot_season: tuple[str, str] | None = None
+    """ISO dates of the season's first and last day."""
+    landsat_scenes: int | None = None
+    sentinel2_scenes: int | None = None
+    climate_zones: str | None = None
+    """The local climate zone map's version."""
+    age_structure: str | None = None
+    """WorldPop's release and year."""
+    deprivation: str | None = None
+    """GRDI's version; None where the deployment has no copy."""
+
+
 class ReportAbout(BaseModel):
     """What the "About these figures" page states: how the figures were made,
     from what, at what grain, and who to credit for the data."""
@@ -196,6 +231,8 @@ class ReportAbout(BaseModel):
     coverage_gate: float | None = None
     """The share of the analysed days a stop needs service on to count as
     frequent (the methodology's ``gtfs_coverage_gate``); None when it has none."""
+    imagery: ReportImagery | None = None
+    """None for a project with no green space or urban heat run."""
     credits: list[Credit] = Field(default_factory=list)
     """The data the figures were computed from (``catalog.attribution``)."""
 
@@ -249,6 +286,7 @@ __all__ = [
     "ReportStudyRegion",
     "ReportCitations",
     "ReportContext",
+    "ReportImagery",
     "ReportPicture",
     "ReportStats",
     "ReportTimetables",

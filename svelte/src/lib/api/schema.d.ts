@@ -3167,7 +3167,7 @@ export interface components {
              *     population grid, a timetable, or a reference benchmark.
              * @enum {string}
              */
-            role: "osm" | "population" | "gtfs" | "reference_benchmark";
+            role: "osm" | "population" | "gtfs" | "imagery" | "reference_benchmark";
             /**
              * Name
              * @description The source as its publisher names it.

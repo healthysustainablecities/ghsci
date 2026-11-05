@@ -22,6 +22,7 @@ The sources are the project's ``catalog.data_source`` rows, by role:
   catalog holds a single GTFS row for all the feeds, frozen with the first feed
   the project registered, so the feeds are read from the settings the
   generation was computed with; without them none is credited.
+- **satellite imagery** (green space, urban heat): as registered.
 - **reference benchmarks** (the 25-city walkability reference): as registered.
 
 Region and the derived chain links (network, sample points, POIs, open space)
@@ -71,7 +72,12 @@ _NOT_STATED = frozenset({"", "unknown", "operator-declared"})
 _DOI = re.compile(r"doi:\s*(10\.\d{4,9}/[^\s,;]+)", re.IGNORECASE)
 _URL = re.compile(r"https?://\S+")
 
-CreditRole = Literal["osm", "population", "gtfs", "reference_benchmark"]
+CreditRole = Literal["osm", "population", "gtfs", "imagery", "reference_benchmark"]
+#: The slots whose credit is the source row's own, by the role it is credited in.
+_REGISTERED_SLOTS: dict[str, CreditRole] = {
+    "greenness": "imagery",
+    "urban_heat": "imagery",
+}
 
 
 class Credit(BaseModel):
@@ -203,7 +209,7 @@ def _population(
 def _registered(row: DataSourceRow) -> Credit:
     licence, stated, licence_url = _licence(row.license)
     return Credit(
-        role="reference_benchmark",
+        role=_REGISTERED_SLOTS.get(row.slot_name, "reference_benchmark"),
         name=row.title,
         attribution=row.attribution,
         licence=licence,
@@ -243,6 +249,7 @@ def project_credits(
             _from_metadata("gtfs", meta, f"Timetable {n}")
             for n, meta in enumerate(gtfs, start=1)
         ]
+    credits += [_registered(row) for row in rows if row.slot_name in _REGISTERED_SLOTS]
     credits += [
         _registered(row)
         for row in rows

@@ -149,7 +149,7 @@
 	"normalised_difference_vegetation_index_ndvi": "Indice di vegetazione normalizzato (NDVI)",
 	"large_public_green_space": "Ampio spazio verde pubblico",
 	"access_within_500m": "Accesso entro 500 m",
-	"land_surface_temperature": "Temperatura della superficie del suolo ({unità})",
+	"land_surface_temperature": "Temperatura della superficie del suolo ({units})",
 	"green_space_header": "Copertura vegetale",
 	"green_space_description": "Gli ampi spazi verdi pubblici possono offrire molteplici benefici collaterali per la salute e l'ambiente, mitigando il calore urbano, migliorando la qualità dell'aria e la biodiversità e promuovendo l'attività fisica, le interazioni sociali e il benessere mentale.",
 	"overall_greenery_label": "Il {percent} della superficie terrestre della regione di studio soddisfa la soglia di vegetazione con un NDVI medio annuo ≥ 0,2",
