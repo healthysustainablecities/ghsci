@@ -7,15 +7,23 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import shapely
 
 from ghsci.analytics.snapshots import open_generation_snapshot
-from ghsci.reports.build import build_context, result_set_ids, to_metric_layer
+from ghsci.reports.build import (
+    build_context,
+    large_green_spaces,
+    report_settings_identity,
+    result_set_ids,
+    to_metric_layer,
+)
 from ghsci.reports.context import ReportBasemap
 from ghsci.settings.examples import las_palmas_template
+from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.duckdb.geoparquet import write_geoparquet
 from ghsci.storage.duckdb.spatial_session import spatial_session
 
@@ -301,3 +309,117 @@ def test_a_boundary_filter_is_not_sql(tmp_path: Path, where: str) -> None:
     can edit a project writes it. It is the region file's filter, not SQL."""
     with pytest.raises(ValueError, match="where filter"):
         to_metric_layer(_boundaries(tmp_path), where, "EPSG:3857")
+
+
+HEAT_SLUGS = (
+    "grid_green_cover_pct",
+    "pct_access_500m_large_public_green_space_score",
+    "urban_heat_land_surface_temp_c",
+    "urban_heat_guhvi_class",
+)
+
+
+def _with_heat(root: Path) -> Path:
+    """The snapshot, with the green and heat results and the season's observations."""
+    write_snapshot(root, REGION_VALUES)
+    directory = root / "snapshots" / GENERATION
+    with spatial_session() as con:
+        rows = [
+            (cell, slug, 1.0 + (n % 5))
+            for n, cell in enumerate(sorted(_cells()))
+            for slug in HEAT_SLUGS
+        ] + [
+            (REGION_ID, "green_cover_pct", 19.8),
+            (REGION_ID, "pop_pct_access_500m_large_public_green_space_score", 42.3),
+            (REGION_ID, "pop_pct_urban_heat_guhvi_class_5_most_vulnerable", 17.6),
+        ]
+        extra = ", ".join(f"('{f}', '{s}', '{MODE}', {v}::DOUBLE)" for f, s, v in rows)
+        path = directory / "indicator_results.parquet"
+        con.execute(
+            f"COPY (SELECT * FROM read_parquet('{path}') UNION ALL "  # noqa: S608
+            f"SELECT col0, col1, col2, '{RESULT_SET}', col3 FROM (VALUES {extra})) "
+            f"TO '{directory / 'all.parquet'}' (FORMAT PARQUET)"
+        )
+        (directory / "all.parquet").replace(path)
+        con.execute(
+            "COPY (SELECT * FROM (VALUES "  # noqa: S608
+            f"('{REGION_ID}', 'hot_season_start', '2025-07-01'), "
+            f"('{REGION_ID}', 'hot_season_end', '2025-11-01')) "
+            "AS t(feature_id, attribute_key, value_text)) "
+            f"TO '{directory / 'observations.parquet'}' (FORMAT PARQUET)"
+        )
+    manifest = json.loads((directory / "manifest.json").read_text())
+    manifest["files"]["observations.parquet"] = {}
+    (directory / "manifest.json").write_text(json.dumps(manifest))
+    return root
+
+
+def test_the_green_and_heat_pages_are_the_projects_own(tmp_path: Path) -> None:
+    context = build_context(
+        open_generation_snapshot(_with_heat(tmp_path)), las_palmas_template()
+    )
+    assert {
+        "green_cover",
+        "green_space_access",
+        "land_surface_temperature",
+        "heat_vulnerability",
+    } <= set(context.maps)
+    stats = context.stats
+    assert (stats.green_cover, stats.green_space_access) == (19.8, 42.3)
+    assert stats.heat_most_vulnerable == 17.6
+    # the observation is the day after the season
+    assert (stats.hot_season_start, stats.hot_season_end) == (
+        "2025-07-01",
+        "2025-10-31",
+    )
+    assert "Urban Climate" in context.citations.imagery
+    assert "Geographical Analysis" in context.citations.imagery
+
+
+def test_a_project_without_them_cites_no_imagery(tmp_path: Path) -> None:
+    context = build_context(
+        open_generation_snapshot(write_snapshot(tmp_path, REGION_VALUES)),
+        las_palmas_template(),
+    )
+    assert context.citations.imagery == ""
+    assert context.stats.hot_season_start == ""
+
+
+def test_only_large_green_open_spaces_are_drawn() -> None:
+    def space(feature_id: str, area_ha: float) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=feature_id,
+            geometry_wkb_hex=shapely.box(0, 0, 1, 1).wkb_hex,
+            attributes_json={"area_ha": area_ha},
+        )
+
+    flag = SimpleNamespace(
+        feature_id="big", attribute_key="ndvi_green", value_numeric=1.0
+    )
+    brown = SimpleNamespace(
+        feature_id="brown", attribute_key="ndvi_green", value_numeric=0.0
+    )
+    small = SimpleNamespace(
+        feature_id="small", attribute_key="ndvi_green", value_numeric=1.0
+    )
+    backend = SimpleNamespace(
+        observation=SimpleNamespace(
+            list_current_observations=lambda **_: [flag, brown, small]
+        ),
+        feature=SimpleNamespace(
+            list_current_features=lambda **_: [
+                space("big", 2.0),
+                space("brown", 2.0),
+                space("small", 0.5),
+            ]
+        ),
+    )
+    assert len(large_green_spaces(backend)) == 1
+
+
+def test_only_a_project_with_urban_heat_moves_the_reports_identity() -> None:
+    plain = las_palmas_template()
+    identity = report_settings_identity(plain)
+    assert "urban_heat" not in identity
+    heat = plain.model_copy(update={"urban_heat": UrbanHeatConfig(enabled=True)})
+    assert report_settings_identity(heat) == identity | {"urban_heat": True}

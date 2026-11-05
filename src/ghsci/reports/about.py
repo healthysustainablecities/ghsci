@@ -12,13 +12,18 @@ and its methodology's transit coverage gate, and the data credits
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from ghsci.catalog.attribution import osm_replication_timestamp, read_credits, run_of
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.indicators.methodology import recorded_methodology, resolve_methodology
-from ghsci.reports.context import ReportAbout, ReportMethod, ReportTimetables
+from ghsci.reports.context import (
+    ReportAbout,
+    ReportImagery,
+    ReportMethod,
+    ReportTimetables,
+)
 from ghsci.settings import ProjectConfig
 
 
@@ -58,8 +63,46 @@ def about_figures(
         population=_population(run("population"), project),
         grain_m=_grain_m(project),
         coverage_gate=resolve_methodology(project.methodology).gtfs_coverage_gate,
+        imagery=_imagery(project_backend, data_generation),
         credits=read_credits(
             project_backend, data_generation=data_generation, project=project
+        ),
+    )
+
+
+def _imagery(project_backend: Any, data_generation: str) -> ReportImagery | None:
+    """What the green space and urban heat runs read, as they recorded it."""
+    details = {
+        row.slot_name: run.details_json
+        for row in project_backend.source_catalog.list()
+        if row.slot_name in ("greenness", "urban_heat")
+        and (run := run_of(project_backend, row, data_generation)) is not None
+    }
+    if not details:
+        return None
+    green, heat = details.get("greenness") or {}, details.get("urban_heat") or {}
+    season = heat.get("hot_season")
+    worldpop = heat.get("worldpop") or {}
+    grdi = heat.get("grdi") or {}
+    return ReportImagery(
+        green_year=green.get("year"),
+        green_scenes=green.get("scenes_found"),
+        hot_season=(
+            (
+                season[0],
+                (date.fromisoformat(season[1]) - timedelta(days=1)).isoformat(),
+            )
+            if season
+            else None
+        ),
+        landsat_scenes=len(heat.get("landsat_scene_ids") or ()),
+        sentinel2_scenes=len(heat.get("sentinel2_scene_ids") or ()),
+        climate_zones=heat.get("lcz_version"),
+        age_structure=(
+            f"{worldpop['release']}, {worldpop['year']}" if worldpop else None
+        ),
+        deprivation=(
+            grdi.get("version") if grdi and not grdi.get("missing_files") else None
         ),
     )
 

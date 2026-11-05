@@ -22,7 +22,12 @@ from ghsci.reports import render as R
 from ghsci.reports.context import SCHEMA_VERSION, ReportContext
 from ghsci.reports.figures import report_files
 from ghsci.reports.view import build_view
-from tests._support.reports import DEPLOYMENT_FONTS, las_palmas_context, render
+from tests._support.reports import (
+    DEPLOYMENT_FONTS,
+    green_and_heat_maps,
+    las_palmas_context,
+    render,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -252,3 +257,27 @@ def test_the_subprocess_renders_with_the_deployment_s_fonts(
         {"timestamp": 0}, {}, tmp_path / "x.pdf", font_paths=(fonts,)
     )
     assert f"--font-path={fonts}" in captured[0]
+
+
+def test_the_green_and_heat_pages_come_before_the_back_page() -> None:
+    base = las_palmas_context()
+    context = base.model_copy(
+        update={"maps": {**base.maps, **green_and_heat_maps()}, "about": None}
+    )
+    reader = pypdf.PdfReader(io.BytesIO(render(context, "en")))
+    assert len(reader.pages) == 16
+    assert "Vegetation cover" in reader.pages[11].extract_text()
+    assert "Urban heat vulnerability" in reader.pages[14].extract_text()
+    assert "Citation" in reader.pages[15].extract_text()
+
+
+def test_only_the_pages_with_a_map_print() -> None:
+    base = las_palmas_context()
+    drawn = green_and_heat_maps()["green_cover"]
+    context = base.model_copy(
+        update={"maps": {**base.maps, "green_cover": drawn}, "about": None}
+    )
+    reader = pypdf.PdfReader(io.BytesIO(render(context, "en")))
+    assert len(reader.pages) == 13
+    assert "Vegetation cover" in reader.pages[11].extract_text()
+    assert "Citation" in reader.pages[12].extract_text()

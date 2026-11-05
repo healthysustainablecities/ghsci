@@ -17,8 +17,9 @@ them (`phase.py`; see "Triggering reports"), the workspace lists them and
 language and, when the report is out of date, missing or failed, makes it again
 (the report step alone). Settings › Report edits `reporting` (on or off, the
 languages, the city's own text in each, the photographs, the publication
-details, the study-area map's layers) and the authors. After legacy's twelve pages the report has
-one of its own, "About these figures" (see "About these figures" below). Not built: the `@report` decorator, the report
+details, the study-area map's layers) and the authors. A report has legacy's two green space pages
+and, with urban heat, its two heat pages (see "Green space and urban heat pages" below). After legacy's pages
+the report has one of its own, "About these figures" (see "About these figures" below). Not built: the `@report` decorator, the report
 registry and report catalog-sync described below. Treat the code references below as the intended
 layout, not current files.
 
@@ -367,10 +368,30 @@ Comparison reports (city-vs-city benchmarking) are a v2 concern but the surface 
 
 This is a **v2 surface reservation** — the column / typed-input is documented now so v1 reports do not paint into a corner; cross-project behavior itself ships when multi-project deployments demand it. (Distinct from scenarios, whose *data model* is implemented in v1 though the authoring API is parked — see `14_SCENARIO_ARCHITECTURE.md` "Status".)
 
+## Green space and urban heat pages
+
+**Built.** `layout.yaml` is legacy's `spatial_ee` sheet (branch `earth-engine`), which adds four pages
+before the back page. A page prints only when its map exists (`view._OPTIONAL_PAGES`), so a project
+with no green space or heat values has legacy's twelve, unchanged, and its report is not rendered
+again.
+
+| Page | Map | Its sentence |
+|---|---|---|
+| 12 | `grid_green_cover_pct`, on legacy's green scale | `green_cover_pct` |
+| 13 | `pct_access_500m_large_public_green_space_score`, with the large public green spaces on top | `pop_pct_access_500m_large_public_green_space_score` |
+| 14 | `urban_heat_land_surface_temp_c`, batlow over the city's range, in °C or, for five countries, °F | the hot season, last day inclusive |
+| 15 | `urban_heat_guhvi_class`, five boxes from Low to High | `pop_pct_urban_heat_guhvi_class_5_most_vulnerable` |
+
+One deliberate difference from legacy: its green map draws annual NDVI at 50 m, and ghsci's draws
+each cell's green share, because reports draw grid cells and keep no raster. The sentence is
+legacy's, and the figure in it is the same quantity. The class 5 sentence is true within one city:
+by construction about a fifth of its area is class 5, so it must not be compared between cities.
+Without a deployment's GRDI copy, page 15 is left out.
+
 ## About these figures
 
 **Built.** The spatial report's last page (`reports/about.py` builds its `ReportAbout`, `view._about` its
-text, `report.typ` draws it after legacy's twelve) states how the figures were made, from what records
+text, `report.typ` draws it after legacy's pages) states how the figures were made, from what records
 the results and the data already keep, nothing computed again:
 
 | Line | From |
@@ -382,11 +403,12 @@ the results and the data already keep, nothing computed again:
 | Population data | the dataset the population run was certified as, with the year of the epoch a fetch read |
 | Analysis grain | the grid's cell size (`aggregation`), with its stated sensitivity: walkability fell 55% in Monaco from 100 m to 250 m cells (METHODOLOGY_DECISIONS.md, decision 2), so cities compare only at one cell size |
 | Public transport coverage gate | on, with its share of the analysed days, or off (the methodology's `gtfs_coverage_gate`) |
+| Green space and urban heat inputs | what those runs recorded in `details_json`: the year and Sentinel-2 scene count, the hot season and both scene counts, the zone map's version, WorldPop's release and year, and GRDI's version. Only with such a run |
 | Data credits and licences | the attribution registry (below) |
 
 Each source's run is the one the report's data-preparation phase made or reused, else the newest that
-succeeded. A context without the page (the parity harness's, from legacy's results) prints legacy's twelve
-pages alone.
+succeeded. A context without the page (the parity harness's, from legacy's results) prints legacy's pages
+alone.
 
 ## Citing data: one attribution registry over `data_source`
 

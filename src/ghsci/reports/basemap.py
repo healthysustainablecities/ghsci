@@ -21,7 +21,7 @@ first ten, the least cloudy. The scenes' true-colour asset (``visual``) is
 warped into the window, the clearest first. One day for the whole report: a
 window takes the day another window chose when that day covers it too.
 
-The five maps take it in grey, as legacy shows it: ``0.299 R + 0.587 G +
+The maps take it in grey, as legacy shows it: ``0.299 R + 0.587 G +
 0.114 B``, at 70% over white (composited here, so the PDF needs no image
 transparency). The study-region map takes it in colour.
 """

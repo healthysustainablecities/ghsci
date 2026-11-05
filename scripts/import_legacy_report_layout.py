@@ -1,8 +1,8 @@
 """Import legacy GHSCI's spatial report layout into ghsci's report template.
 
 Legacy positions every element of its PDF reports in a spreadsheet: the
-``spatial`` sheet of ``process/configuration/templates/_report_configuration.xlsx``
-(global-indicators), one row per element (fpdf2 ``FlexTemplate``: name, page,
+``spatial_ee`` sheet of ``process/configuration/templates/_report_configuration.xlsx``
+(global-indicators, branch ``earth-engine``), one row per element (fpdf2 ``FlexTemplate``: name, page,
 type, box in mm, font size and style, colours, alignment, draw priority). This
 script writes it out as ``src/ghsci/reports/templates/spatial/layout.yaml``,
 which the Typst template reads.
@@ -10,8 +10,7 @@ which the Typst template reads.
 What it changes, all as legacy's own code does before drawing (``_utils.py``
 ``pdf_template_setup`` :2254-2344, ``format_pages`` :2347-2360):
 
-- rows on page -999, and pages 13 and 15 (a lone running header each), are
-  never drawn, so they are left out;
+- rows on page -999 are never drawn, so they are left out;
 - every text element whose name ends in "blurb" is size 12;
 - a blank foreground is black, a blank background is no fill;
 - ``key`` is the message key for the element's name when the catalogue has one
@@ -35,17 +34,19 @@ from import_legacy_report_translations import legacy_key
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "src" / "ghsci" / "reports" / "templates" / "spatial" / "layout.yaml"
 MESSAGES = ROOT / "src" / "ghsci" / "i18n" / "messages" / "en.json"
-DRAWN_PAGES = range(1, 13)
+DRAWN_PAGES = range(1, 17)
 
 
 def main(workbook: Path) -> int:
-    sheet = openpyxl.load_workbook(workbook, read_only=True, data_only=True)["spatial"]
+    sheet = openpyxl.load_workbook(workbook, read_only=True, data_only=True)[
+        "spatial_ee"
+    ]
     rows = list(sheet.iter_rows(values_only=True))
     header = list(rows[0])
     keys = set(json.loads(MESSAGES.read_text(encoding="utf-8")))
     lines = [
-        "# Legacy GHSCI's spatial report layout (global-indicators 08f9614e,",
-        "# _report_configuration.xlsx, sheet 'spatial'), written by",
+        "# Legacy GHSCI's spatial report layout (global-indicators earth-engine 9bdbad12,",
+        "# _report_configuration.xlsx, sheet 'spatial_ee'), written by",
         "# scripts/import_legacy_report_layout.py. Units: mm from the top-left of an A4",
         "# page. A text box's height (y2 - y1) is its LINE height: text flows down past",
         "# y2, as fpdf2's multi_cell does. Elements draw in priority order (then sheet",
@@ -93,7 +94,7 @@ def main(workbook: Path) -> int:
         count += 1
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"{count} elements on pages 1-12 -> {OUT}")
+    print(f"{count} elements on pages 1-16 -> {OUT}")
     return 0
 
 

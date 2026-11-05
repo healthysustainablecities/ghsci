@@ -215,3 +215,14 @@ def test_the_generations_population_run_is_read() -> None:
     # a generation whose phase names no run: the newest that succeeded
     other = read_credits(backend, data_generation=str(uuid4()))
     assert other[1].doi == _GHS_POP_DOI
+
+
+def test_the_imagery_of_green_space_and_urban_heat_is_credited() -> None:
+    row = _row(
+        "custom",
+        title="Sentinel-2 L2A annual NDVI",
+        attribution="Contains modified Copernicus Sentinel data",
+    ).model_copy(update={"slot_name": "greenness"})
+    [credit] = project_credits([row])
+    assert credit.role == "imagery"
+    assert credit.attribution == "Contains modified Copernicus Sentinel data"

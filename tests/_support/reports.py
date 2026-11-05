@@ -120,6 +120,37 @@ def grid_maps() -> dict[str, ReportMap]:
     return {name: m.model_copy(update={"basemap": imagery}) for name, m in maps.items()}
 
 
+def green_and_heat_maps() -> dict[str, ReportMap]:
+    """The four maps of the green space and urban heat pages, over the same town,
+    with one large public green space on the access map."""
+    cells = []
+    for i in range(36):
+        for j in range(40):
+            if ((i - 18) / 18) ** 2 + ((j - 20) / 20) ** 2 > 1:
+                continue
+            x, y = 1_810_000 + 100 * i, 977_000 + 100 * j
+            cells.append((shapely.box(x, y, x + 100, y + 100), i, j))
+    boundary = shapely.union_all([c for c, *_ in cells]).convex_hull
+    park = shapely.box(1_811_500, 978_500, 1_812_000, 979_100)
+    values = {
+        "green_cover": lambda i, j: min(100.0, 3.0 * (i + j) / 2),
+        "green_space_access": lambda i, j: 100.0 * (abs(i - 18) + abs(j - 20) < 12),
+        "land_surface_temperature": lambda i, j: 30.0 + (i + j) / 8,
+        "heat_vulnerability": lambda i, j: float(1 + (i + j) // 15),
+    }
+    maps = {
+        name: F.report_map(
+            name,
+            [(g, f(i, j)) for g, i, j in cells],
+            boundary,
+            on_top=[park] if name == "green_space_access" else (),
+        )
+        for name, f in values.items()
+    }
+    imagery = frozen_imagery(maps["green_cover"].extent, greyscale=True)
+    return {name: m.model_copy(update={"basemap": imagery}) for name, m in maps.items()}
+
+
 @cache
 def grid_study_region() -> ReportStudyRegion:
     """The made-up town's study region, inside its administrative boundary,
