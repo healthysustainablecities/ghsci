@@ -86,11 +86,20 @@ The single `derive` step, reading the items that search found:
    classification, near infrared and red are read onto it (nearest); a pixel is an
    observation where the class is not in `SCL_EXCLUDED` (0, 1, 3, 8, 9, 10) and both
    bands are non-zero; NDVI is computed from reflectance by each asset's scale and
-   offset and kept within [-1, 1]. The composite is the mean of every observation
-   (`ghsci.imagery.composite.MeanComposite`), with the count per pixel.
+   offset and kept within [-1, 1]. Scenes of one satellite pass (`s2:datatake_id`) are
+   one observation: where their tiles overlap, a pixel comes from the tile that sees
+   most of the grid clear (`ghsci.imagery.sentinel2.index_pass`). The composite is the
+   mean of every observation (`ghsci.imagery.composite.MeanComposite`), with the count
+   per pixel. The classification is read first, and a band's block is downloaded only
+   if it holds a pixel to use; a band in another grid (another UTM zone) is warped whole.
 4. Cache the composite (Tier 2) under a key of the recipe version, the grid and the
    scene-id list: a re-run reads no scene, and a new or withdrawn scene builds a new
-   composite.
+   composite. It is a required artifact of the output manifest, so a reused run keeps it
+   from the pruning at the end of the run. Building one reads the bands' blocks through
+   the shared image block store (`CACHING.md`), so another grid, another project or a
+   changed scene list does not download them again. Only a `force_redownload` skips the
+   store: a composite the runner repairs reads it, since `force_refresh` alone asks for
+   no fresher bytes.
 5. Zonal statistics (exactextract, coverage-weighted, the geometries reprojected
    into the composite's CRS): per geometry the mean NDVI over valid pixels, the
    valid share of its area, and the share of its valid pixels at or above
@@ -98,8 +107,8 @@ The single `derive` step, reading the items that search found:
    run wrote (section 5), `outcome = "no_clear_pixel"`.
 6. Write the observations (a geometry with no valid pixel gets `quality_flag="null"`),
    with `details_json`: the STAC URL, collection, year, CRS, resolution, scene ids,
-   scenes with a clear pixel, the median clear observations per pixel, the cache
-   outcome and the outcome.
+   `scenes_with_clear_pixels` (satellite passes under `reviewed`), the median clear
+   observations per pixel, the cache outcome and the outcome.
 
 ### The `legacy_ee` profile
 

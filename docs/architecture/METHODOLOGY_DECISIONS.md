@@ -2209,7 +2209,8 @@ open spaces, grid cells and region (ADR 0019, `docs/architecture/specs/loaders/g
   acquisition region;
 - a pixel is an observation where its scene classification is not no data, saturated, cloud shadow, medium or high
   cloud, or thin cirrus (SCL 0, 1, 3, 8, 9, 10), and NDVI comes from reflectance by each band's own scale and offset;
-- the composite is the mean of every observation per 10 m pixel, the published LPUGS composite;
+- the composite is the mean of every observation per 10 m pixel, the published LPUGS composite; one satellite pass is one
+  observation, so where tiles overlap (`s2:datatake_id`) a pixel comes from one of them, not from each;
 - per open space and grid cell, the coverage-weighted mean NDVI of its valid pixels (exactextract), the valid share of
   each open space, and the share of valid pixels at NDVI ≥ 0.2 per cell and for the unbuffered region;
 - the imagery year is the target year, or the last complete year when the target year has not ended.
@@ -2236,6 +2237,10 @@ the published method is the annual mean.
 - reading the region only leaves 2 of Las Palmas's 34 qualifying parks unseen;
 - the annual mean and median agree in Las Palmas; the composite above, with legacy's mask, extent and grid emulated,
   gives legacy's LPUGS sets and access exactly in all seven cities.
+- a pass counted once per tile doubled it where tiles overlap, which only weighs that pass against the others: counting
+  it once moves Chivasso 2025 (four tiles, 311 scenes, 170 passes) by at most 0.02 NDVI per 100 m cell and 0.004 points of
+  green share, moves no large park, and takes the step from 170 s to 108 s on one connection. On one tile the composite
+  is bit-identical (Florence 2025).
 
 **What would change our mind.** A published validation showing that another composite (median, growing season) or
 another mask (s2cloudless, Cloud Score+) classifies public green space better against ground truth.
@@ -2301,7 +2306,8 @@ satellite and population inputs of the heat vulnerability index onto the project
 - land surface temperature and albedo come from every Tier 1 Landsat 8 and 9 scene of the season, on pixels clear of
   cloud, cirrus, shadow, water and saturation; albedo is computed from surface reflectance with Liang's published
   constant, −0.0018;
-- NDVI and NDBI come from every Sentinel-2 L2A scene of the season, masked by scene classification, water included;
+- NDVI and NDBI come from every Sentinel-2 L2A scene of the season, masked by scene classification, water included, one
+  satellite pass being one observation where tiles overlap;
 - population density is the project's own population grid;
 - every layer is averaged over 1 km squares in the project's metric CRS, and a grid cell takes the coverage-weighted
   mean of the squares it touches;

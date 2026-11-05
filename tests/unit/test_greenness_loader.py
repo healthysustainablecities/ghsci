@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
+import numpy as np
 import pytest
+import rasterio
 
+from ghsci.cache.maintenance import prune_stale_project_artifacts
+from ghsci.loaders._artifact_cache import required_artifacts_available
 from ghsci.loaders.builtins.greenness import GreennessLoader
 from ghsci.loaders.types import CuratedWriteBatch
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support import sentinel2 as s2
 
 pytestmark = pytest.mark.unit
@@ -83,6 +89,103 @@ def test_the_composite_is_reused_until_the_scene_list_changes(
     changed = loader.derive(s2.context(tmp_path), setup["upstreams"])
     assert changed.details_json["composite_cache"] == "built"
     assert changed.details_json["scene_ids"] == ["S2B_b"]
+
+
+def test_another_project_reads_the_images_the_first_downloaded(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    shared = tmp_path / "cache"
+    loader = GreennessLoader()
+    first = loader.derive(
+        s2.context(tmp_path / "one", cache_dir=shared), setup["upstreams"]
+    )
+    _blank_the_bands(setup["items"])
+    second = loader.derive(
+        s2.context(tmp_path / "two", cache_dir=shared), setup["upstreams"]
+    )
+    assert second.details_json["composite_cache"] == "built"
+    assert _values(second) == _values(first)
+
+
+def _blank_the_bands(items: list[dict[str, Any]]) -> None:
+    """Were the bands downloaded again, they would hold nothing."""
+    for item in items:
+        for band in ("nir", "red"):
+            with rasterio.open(item["assets"][band]["href"], "r+") as dst:
+                dst.write(np.zeros((s2.SIZE, s2.SIZE), np.uint16), 1)
+
+
+def test_a_repaired_composite_reads_the_images_already_kept(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """Green space off for a run, or a year and back, prunes the composite; the run
+    that wants it again repairs it with ``force_refresh``. That rebuilds an output, it
+    asks for no fresher bytes."""
+    shared = tmp_path / "cache"
+    loader = GreennessLoader()
+    first = loader.derive(s2.context(tmp_path, cache_dir=shared), setup["upstreams"])
+    _blank_the_bands(setup["items"])
+    repair = s2.context(tmp_path, cache_dir=shared).model_copy(
+        update={"force_refresh": True}
+    )
+    rebuilt = loader.derive(repair, setup["upstreams"])
+    assert rebuilt.details_json["composite_cache"] == "forced"
+    assert _values(rebuilt) == _values(first)
+
+
+def test_a_forced_redownload_goes_back_to_the_files(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    shared = tmp_path / "cache"
+    loader = GreennessLoader()
+    loader.derive(s2.context(tmp_path, cache_dir=shared), setup["upstreams"])
+    _blank_the_bands(setup["items"])
+    fresh = s2.context(tmp_path, cache_dir=shared).model_copy(
+        update={"force_refresh": True, "source_update_mode": "force_redownload"}
+    )
+    assert (
+        loader.derive(fresh, setup["upstreams"]).details_json["outcome"]
+        == "no_clear_pixel"
+    )
+
+
+def test_a_store_that_cannot_open_costs_the_run_nothing(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    shared = tmp_path / "cache"
+    shared.mkdir()
+    (shared / "imagery").write_text("a file where the store's directory goes")
+    batch = GreennessLoader().derive(
+        s2.context(tmp_path, cache_dir=shared), setup["upstreams"]
+    )
+    assert batch.details_json["outcome"] == "ok"
+
+
+def test_caching_off_keeps_no_images(tmp_path: Path, setup: dict[str, Any]) -> None:
+    ctx = s2.context(tmp_path).model_copy(update={"cache_enabled": False})
+    assert GreennessLoader().derive(ctx, setup["upstreams"]).observations
+    assert not list(tmp_path.rglob("blocks.sqlite"))
+
+
+def test_a_reused_run_keeps_the_composite(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """A reused run never opens the composite. Its manifest's proof is the access
+    that keeps it from the pruning at the run's end, which would otherwise delete it,
+    and the next change of open spaces would download a year of images again."""
+    catalog = tmp_path / "global.sqlite"
+    ctx = s2.context(tmp_path, cache_catalog_path=catalog)
+    batch = GreennessLoader().derive(ctx, setup["upstreams"])
+    run_started = datetime.now(UTC)
+    assert required_artifacts_available(batch.required_artifacts, catalog)
+    plane = SqliteControlPlane(catalog)
+    try:
+        prune_stale_project_artifacts(
+            ctx.artifact_dir, plane.cache_catalog, accessed_before=run_started
+        )
+    finally:
+        plane.close()
+    assert (batch.required_artifacts[0].root_path / "ndvi.tif").is_file()
 
 
 def test_no_scene_writes_no_observation(tmp_path: Path, setup: dict[str, Any]) -> None:
