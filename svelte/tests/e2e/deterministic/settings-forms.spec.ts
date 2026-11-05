@@ -20,6 +20,31 @@ async function sentDrafts(page: Page, section: string): Promise<() => unknown> {
 	return () => sent.at(-1)?.[section];
 }
 
+test('urban heat shows its defaults and an edit reaches the draft', async ({ page }) => {
+	const last = await sentDrafts(page, 'urban_heat');
+	const enabled = page.getByRole('checkbox', { name: 'Measure urban heat' });
+	await expect(enabled).not.toBeChecked();
+	await page.getByText('Advanced settings').click();
+	await expect(page.getByLabel('Minimum land')).toHaveValue('0.5');
+	await expect(page.getByLabel('Averaging square (m)')).toHaveValue('1000');
+	await expect(page.getByRole('combobox', { name: 'Scoring range' })).toContainText(
+		'Lowest to highest'
+	);
+	await expectNoViolations(page, 'urban heat, advanced settings open');
+
+	await enabled.click();
+	await expect.poll(last).toEqual({ enabled: true });
+	await page.getByLabel('Minimum land').fill('0.25');
+	await expect.poll(last).toEqual({
+		enabled: true,
+		season: 'chelsa_tasmax',
+		season_start_month: 6,
+		scale_m: 1000,
+		normalisation: 'min_max',
+		min_land_share: 0.25
+	});
+});
+
 test('green space shows its defaults and every edit reaches the draft', async ({ page }) => {
 	const last = await sentDrafts(page, 'green_space');
 	const enabled = page.getByRole('checkbox', { name: 'Measure green space' });

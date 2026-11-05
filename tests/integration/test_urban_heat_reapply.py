@@ -18,7 +18,7 @@ from ghsci.imagery import planetary
 from ghsci.indicators import indicator_registry
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
-from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
+from ghsci.loaders.builtins.urban_heat import OBSERVATION_KEYS, UrbanHeatLoader
 from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
 from ghsci.settings.urban_heat import UrbanHeatConfig
@@ -134,3 +134,56 @@ def test_an_identical_reapply_writes_nothing_and_a_new_scene_rebuilds(
     _apply(backends, tmp_path, "grdi")
     assert len(applies) == 2
     assert {"shdi", "imr"} <= set(applies[1].details_json["keys_written"])
+
+
+def _current_keys(project_backend: Any) -> set[str]:
+    rows = project_backend.observation.list_current_observations(
+        feature_type_slug="grid_cell"
+    )
+    return {row.attribute_key for row in rows}
+
+
+@pytest.mark.integration
+def test_a_sensor_that_finds_nothing_retires_what_it_wrote(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, project_backend, _ = backends
+    catalogue = {
+        "sentinel-2-c1-l2a": s2.scenes(tmp_path),
+        "landsat-c2-l2": [s2.landsat_scene(tmp_path)],
+    }
+    monkeypatch.setattr(httpx, "post", s2.fake_search([], [], catalogue))
+    monkeypatch.setattr(planetary, "signed", lambda href: href)
+    s2.static_layers(tmp_path, monkeypatch)
+    _apply(backends, tmp_path, "first")
+    assert {"lst_c", "ndvi_hot"} <= _current_keys(project_backend)
+
+    catalogue["landsat-c2-l2"] = []
+    _apply(backends, tmp_path, "no-landsat")
+    keys = _current_keys(project_backend)
+    assert not {"lst_c", "albedo"} & keys
+    assert "ndvi_hot" in keys
+
+
+@pytest.mark.integration
+def test_switching_it_off_retires_its_observations(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, project_backend, _ = backends
+    catalogue = {
+        "sentinel-2-c1-l2a": s2.scenes(tmp_path),
+        "landsat-c2-l2": [s2.landsat_scene(tmp_path)],
+    }
+    monkeypatch.setattr(httpx, "post", s2.fake_search([], [], catalogue))
+    monkeypatch.setattr(planetary, "signed", lambda href: href)
+    s2.static_layers(tmp_path, monkeypatch)
+    _apply(backends, tmp_path, "first")
+    assert "lst_c" in _current_keys(project_backend)
+
+    with project_backend.unit_of_work():
+        provision_apply(make_project_config(), project_backend)
+    assert not set(OBSERVATION_KEYS) & _current_keys(project_backend)

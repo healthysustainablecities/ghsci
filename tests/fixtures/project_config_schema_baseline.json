@@ -1504,39 +1504,80 @@
     },
     "UrbanHeatConfig": {
       "additionalProperties": false,
-      "description": "Urban heat from Landsat and Sentinel-2 imagery.",
+      "description": "Urban heat vulnerability from satellite imagery.",
       "properties": {
         "enabled": {
           "default": false,
-          "description": "Downloads a season of Landsat and Sentinel-2 images, so a run takes longer.",
-          "title": "Enabled",
+          "description": "Downloads a season of satellite images, so a run takes longer.",
+          "title": "Measure urban heat",
           "type": "boolean"
+        },
+        "min_land_share": {
+          "default": 0.5,
+          "description": "Squares with less land than this share, from 0 to 1, do not set the range.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Minimum land",
+          "type": "number",
+          "x-ui": {
+            "advanced": true
+          }
+        },
+        "normalisation": {
+          "default": "min_max",
+          "description": "Each input scores 0 to 100 over this range of the city's values.",
+          "enum": [
+            "min_max",
+            "robust"
+          ],
+          "title": "Scoring range",
+          "type": "string",
+          "x-ui": {
+            "advanced": true,
+            "enumNames": [
+              "Lowest to highest",
+              "Without the extremes"
+            ]
+          }
         },
         "scale_m": {
           "default": 1000.0,
-          "description": "Each layer is averaged over squares of this side, in metres (published 1000).",
+          "description": "Each input is averaged over squares of this side.",
           "maximum": 10000,
           "minimum": 100,
-          "title": "Scale M",
-          "type": "number"
+          "title": "Averaging square (m)",
+          "type": "number",
+          "x-ui": {
+            "advanced": true
+          }
         },
         "season": {
           "default": "chelsa_tasmax",
-          "description": "The hottest four months of the local climate, or four months chosen here.",
+          "description": "Read from the local climate, or fixed by the month below.",
           "enum": [
             "chelsa_tasmax",
             "fixed"
           ],
-          "title": "Season",
-          "type": "string"
+          "title": "Hot season",
+          "type": "string",
+          "x-ui": {
+            "advanced": true,
+            "enumNames": [
+              "Hottest four months",
+              "Four months from a set month"
+            ]
+          }
         },
         "season_start_month": {
           "default": 6,
-          "description": "With a fixed season: its first month.",
+          "description": "A number from 1 to 12, used only with a fixed season.",
           "maximum": 12,
           "minimum": 1,
-          "title": "Season Start Month",
-          "type": "integer"
+          "title": "First month of a fixed season",
+          "type": "integer",
+          "x-ui": {
+            "advanced": true
+          }
         },
         "year": {
           "anyOf": [
@@ -1551,7 +1592,10 @@
           ],
           "default": null,
           "description": "Empty: the target year, or the year before if that hot season has not ended.",
-          "title": "Year"
+          "title": "Season year",
+          "x-ui": {
+            "advanced": true
+          }
         }
       },
       "title": "UrbanHeatConfig",
@@ -1840,6 +1884,8 @@
       "$ref": "#/$defs/UrbanHeatConfig",
       "default": {
         "enabled": false,
+        "min_land_share": 0.5,
+        "normalisation": "min_max",
         "scale_m": 1000.0,
         "season": "chelsa_tasmax",
         "season_start_month": 6,

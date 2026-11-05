@@ -117,7 +117,7 @@ import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 // The schema's form sections arrive in the reader's language
 // (`ghsci.api.vocabulary.FORM_SECTIONS`): their words are marked, like the
 // server's other data.
-const FORM_SECTIONS = ['OpenSpaceConfig', 'GreenSpaceConfig'];
+const FORM_SECTIONS = ['OpenSpaceConfig', 'GreenSpaceConfig', 'UrbanHeatConfig'];
 const defs = structuredClone(schema.$defs) as Record<
 	string,
 	{ properties: Record<string, Record<string, unknown>> }

@@ -22,6 +22,7 @@ const SECTIONS = [
 	['network', 'network'],
 	['open-space', 'open_space'],
 	['green-space', 'green_space'],
+	['urban-heat', 'urban_heat'],
 	['gtfs', 'gtfs'],
 	['indicators', 'indicators'],
 	['report', 'report'],

@@ -38,6 +38,12 @@ from ghsci.indicators.builtins.destinations import (
     access_share_slug,
     grid_access_slug,
 )
+from ghsci.indicators.builtins.urban_heat import (
+    GUHVI_SLUG,
+    HEAT_INPUTS,
+    HEAT_SUB_INDICES,
+    MOST_VULNERABLE_SLUG,
+)
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
     IndicatorContext,
@@ -396,7 +402,62 @@ def _reference_shares() -> list[Rollup]:
     ]
 
 
-ROLLUPS: tuple[Rollup, ...] = (*_access_rollups(), *_OTHER, *_reference_shares())
+def _heat_rollups() -> list[Rollup]:
+    """The people's view of the heat index: each input, sub-index and the index, and
+    the share of people in its most vulnerable class, as population-weighted means."""
+    inputs = [
+        Rollup(
+            base_slug=spec.slug,
+            to_grain="region",
+            slug=f"pop_{spec.slug}",
+            category=Topic.URBAN_HEAT,
+            name=f"Population-weighted {spec.name.removeprefix('Grid cell ')}",
+            unit=spec.unit,
+            valid_min=spec.valid_min,
+            valid_max=spec.valid_max,
+        )
+        for spec in HEAT_INPUTS
+    ]
+    scores = [
+        Rollup(
+            base_slug=slug,
+            to_grain="region",
+            slug=f"pop_{slug}",
+            category=Topic.URBAN_HEAT,
+            name=name,
+            unit=unit,
+            valid_max=100.0,
+        )
+        for slug, name, unit in (
+            *(
+                (
+                    index.slug,
+                    f"Population-weighted {index.name.removeprefix('Grid cell ')}",
+                    "score_0_100",
+                )
+                for index in HEAT_SUB_INDICES
+            ),
+            (
+                GUHVI_SLUG,
+                "Population-weighted urban heat vulnerability index",
+                "score_0_100",
+            ),
+            (
+                MOST_VULNERABLE_SLUG,
+                "Share of people in the most vulnerable class of urban heat",
+                "percent_0_100",
+            ),
+        )
+    ]
+    return [*inputs, *scores]
+
+
+ROLLUPS: tuple[Rollup, ...] = (
+    *_access_rollups(),
+    *_OTHER,
+    *_reference_shares(),
+    *_heat_rollups(),
+)
 
 _REGISTERED = register_from_table(ROLLUPS, _build, module=__name__)
 

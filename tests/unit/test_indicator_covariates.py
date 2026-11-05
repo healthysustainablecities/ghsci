@@ -164,6 +164,7 @@ def _all_specs() -> list[Any]:
     import ghsci.indicators.builtins.composites as composites
     import ghsci.indicators.builtins.green_space as green_space
     import ghsci.indicators.builtins.grid_accessibility as grid_accessibility
+    import ghsci.indicators.builtins.urban_heat as urban_heat
 
     for module in (
         accessibility,
@@ -173,12 +174,13 @@ def _all_specs() -> list[Any]:
         rollups,
         city_profile,
         green_space,
+        urban_heat,
     ):
         importlib.reload(module)
     return indicator_registry.all_specs()
 
 
-def test_final_unified_catalog_count_is_111() -> None:
+def test_final_unified_catalog_count() -> None:
     """The unified catalog: 34 (post-Phase-1) + 14 grid/city promotions
     (Phase 2) + 4 region covariates (Phase 3) + 3 legacy-parity adds
     (``region_population``, ``region_area_sqkm``, ``grid_sample_point_count``)
@@ -195,9 +197,10 @@ def test_final_unified_catalog_count_is_111() -> None:
     ``all_cities_walkability`` (``z_*``) and the below-the-median flag with its regional
     share (G1, 5), and four destination summaries for each of the nine POI categories
     (G2, 36) = 111. Green space adds the four members of its access family
-    (``large_public_green_space``) and green cover at grid and region = 117."""
+    (``large_public_green_space``) and green cover at grid and region = 117. Urban heat
+    adds its 16 grid indicators and 15 of them at the region = 148."""
     specs = _all_specs()
-    assert len(specs) == 117
+    assert len(specs) == 148
     assert not [s for s in specs if "__legacy" in s.slug]
 
 

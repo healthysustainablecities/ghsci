@@ -113,6 +113,8 @@ def indicator_params_by_slug(
         seed_values["scoring"] = project_config.access_scores.scoring
     if project_config.access_scores.slope is not None:
         seed_values["slope"] = project_config.access_scores.slope
+    seed_values["heat_normalisation"] = project_config.urban_heat.normalisation
+    seed_values["heat_min_land_share"] = project_config.urban_heat.min_land_share
 
     seeds: dict[str, dict[str, Any]] = {}
     for slug in slugs:
