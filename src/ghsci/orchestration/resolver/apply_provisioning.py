@@ -385,8 +385,10 @@ def provision_apply(
                 "attribution": "Landsat 8-9 courtesy of the U.S. Geological Survey, "
                 "through Microsoft Planetary Computer. Contains modified Copernicus "
                 "Sentinel data, through Earth Search (Element 84). CHELSA V2.1 "
-                "(Karger et al.)",
-                "license": "USGS public domain; Copernicus Sentinel data terms; CC0",
+                "(Karger et al.). Global LCZ map v3 (Demuzere et al.). WorldPop "
+                "R2025A age structure (WorldPop, University of Southampton)",
+                "license": "USGS public domain; Copernicus Sentinel data terms; CC0; "
+                "CC BY 4.0",
                 "citations": [],
             },
         ).id

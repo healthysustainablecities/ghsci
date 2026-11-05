@@ -10,6 +10,7 @@ none flagged.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -242,6 +243,65 @@ def context(tmp_path: Path, **params: Any) -> LoaderContext:
 LANDSAT_SIZE = 14  # 420 m at 30 m
 LANDSAT_LST_DN = 48000  # about 39.9 °C
 LANDSAT_SR_DN = 14545  # surface reflectance 0.2
+
+
+def lcz_map(tmp: Path) -> str:
+    """The square in zones of 100 m: compact midrise in the west, water in the east."""
+    zones = np.zeros((4, 4), np.uint8)
+    zones[:, :2], zones[:, 2:] = 2, 17
+    return _tif(tmp / "lcz_map.tif", zones, res=100)
+
+
+#: A WorldPop pixel of 100 people, by the first age of each band: 10 under 5, 20 aged 5
+#: to 14, 40 aged 15 to 64 and 30 aged 65 and over.
+AGE_PEOPLE = {
+    **dict.fromkeys((0, 1), 5.0),
+    **dict.fromkeys((5, 10), 10.0),
+    **dict.fromkeys(range(15, 65, 5), 4.0),
+    **dict.fromkeys(range(65, 95, 5), 5.0),
+}
+
+
+def worldpop_download(urls: list[str]) -> Any:
+    """Stands for the download of a WorldPop file, recording its URL: two pixels of
+    0.01 degrees that meet in the middle of the square, people in the west and none
+    in the east."""
+    meeting = utm_box(200, 400).bounds[0]
+    north = utm_box(0, 200).bounds[3] + 0.005
+
+    def download(url: str, dest: Path, *, timeout_s: float) -> None:
+        urls.append(url)
+        age = re.search(r"_t_(\d\d)_", url)
+        assert age is not None
+        pixels = np.array([[AGE_PEOPLE[int(age[1])], -99999.0]], np.float32)
+        with rasterio.open(
+            dest,
+            "w",
+            driver="GTiff",
+            width=2,
+            height=1,
+            count=1,
+            dtype="float32",
+            crs="EPSG:4326",
+            nodata=-99999.0,
+            transform=from_origin(meeting - 0.01, north, 0.01, 0.01),
+        ) as dst:
+            dst.write(pixels, 1)
+
+    return download
+
+
+def static_layers(tmp: Path, monkeypatch: Any) -> list[str]:
+    """The zones and the age structure offline; returns the URLs asked for."""
+    from ghsci.imagery import lcz
+    from ghsci.loaders.builtins import _age_structure
+
+    urls: list[str] = []
+    monkeypatch.setattr(lcz, "URL", lcz_map(tmp))
+    monkeypatch.setattr(
+        _age_structure, "_download_worldpop_member", worldpop_download(urls)
+    )
+    return urls
 
 
 def landsat_scene(

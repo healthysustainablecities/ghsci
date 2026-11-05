@@ -8,7 +8,7 @@ transformation_steps: [derive]
 upstream_loaders: [raster_grid, region]
 produces_feature_types: []
 produces_relationship_kinds: []
-produces_observation_keys: [albedo, hot_season_end, hot_season_start, lst_c, ndbi, ndvi_hot, pop_density]
+produces_observation_keys: [albedo, cdr, hot_season_end, hot_season_start, lcz_rank, lst_c, ndbi, ndvi_hot, pop_density, popv_pct]
 parameters_model: UrbanHeatLoaderParams
 parameters_fields:
   [acquisition_bounds, acquisition_region_record_ref, max_scene_cloud_pct, metric_crs, monthly_tasmax, region_record_ref, scale_m, season, season_start_month, sentinel2_collection, sentinel2_stac_url, year]
@@ -21,21 +21,23 @@ expectation_fields:
 
 ## 1. Purpose
 
-`UrbanHeatLoader` builds the satellite and population inputs of the urban heat vulnerability
-index (GUHVI) and writes them as observations on the project's grid cells and region. It is
-part 1 of the reviewed profile of [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md):
-local climate zones, demography, SHDI and IMR come next, then the index.
+`UrbanHeatLoader` builds the satellite, land and population inputs of the urban heat
+vulnerability index (GUHVI) and writes them as observations on the project's grid cells and
+region, in the reviewed profile of [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md).
+SHDI and IMR come next, then the index.
 
 ## 2. Identity
 
 - **Integration role** — `urban_heat`
 - **Provider** — `derived` (reads CHELSA and the scene catalogues over HTTP before the reuse
-  key, and satellite scenes during `derive`; no download task)
+  key, and satellite scenes, the zone map and the age structure during `derive`; no download
+  task)
 - **Standardized contract** — `raster_v1`
 - **Required upstreams** — `region`, `raster_grid`
 - **Optional upstreams** — none
 - **Produces** — no features or relationships; observations `lst_c` (°C), `albedo`,
-  `ndvi_hot`, `ndbi`, `pop_density` (people per km²) on grid cells, and `hot_season_start`,
+  `ndvi_hot`, `ndbi`, `pop_density` (people per km²), `lcz_rank` (1 to 17), `popv_pct` (percent)
+  and `cdr` (children per 100 people aged 15 to 64) on grid cells, and `hot_season_start`,
   `hot_season_end` (text, ISO dates; the end is the day after the season) on the region
 - **Runs when** — the project's `urban_heat.enabled` is true (off by default); the data source
   is registered with the `custom` role, as the other derived chain links
@@ -102,14 +104,30 @@ The single `derive` step, reading the items those searches found:
    population source, not a fixed asset.
 8. Per project grid cell, the coverage-weighted mean of the squares it touches (exactextract), so a
    cell of any size or lattice takes the 1 km scale.
-9. Write the observations (a cell with no valid square gets `quality_flag="null"`). A key with no
-   value in any cell is not written. `details_json`: the season and how it was found, each sensor's
-   scene ids and cache outcome, the metric CRS, the scale and `keys_written`.
+9. `lcz_rank`: Demuzere et al.'s global map v3.0.0 read from Zenodo onto a 100 m grid in `metric_crs`
+   (nearest), cached (Tier 2) by its grid. Each square takes the zone covering most of it, and the
+   zone its rank by the heat it keeps, in legacy's order: 17, 11, 12, 13, 14, 9, 6, 16, 7, 4, 5, 10,
+   8, 1, 3, 2, 15, from rank 1 to rank 17 (`ghsci.imagery.lcz`). A rank has no mean, so a cell takes
+   the square under its centre. The 100 m grid is in the squares' CRS for the reason of step 6.
+10. `popv_pct` and `cdr`: WorldPop R2025A age structure, 1 km, constrained, both sexes, for `year`
+    or 2030 if later. It has no HTTP Range, so each country the acquisition region reaches
+    (`countries_reaching`) is downloaded whole, once per deployment (Tier 1): twenty files, one per
+    age band. A country WorldPop has no file for (404) is left out and named in `details_json`. The
+    windows are mosaicked on WorldPop's pixels without resampling, no value meaning no people,
+    and summed into four groups: under 5, 5 to 14, 15 to 64, 65 and over. A cell takes the
+    coverage-weighted mean of each group from WorldPop's pixels directly, not from the squares, and
+    `popv_pct` is 100 × (under 5 + 65 and over) / everyone, and `cdr` 100 × under 15 / 15 to 64.
+    Both are therefore ratios of people, and a cell with nobody has neither.
+11. Write the observations (a cell with no valid square gets `quality_flag="null"`). A key with no
+    value in any cell is not written. `details_json`: the season and how it was found, each sensor's
+    scene ids and cache outcome, the metric CRS, the scale, the zone map's version and cache outcome,
+    WorldPop's release, year and countries, and `keys_written`.
 
 ## 5. Validation & expectations
 
-`UrbanHeatExpectations.expected_min_observations = 0`: a sensor with no scene writes none of its
-keys, and the indicators that need them are not scheduled.
+`UrbanHeatExpectations.expected_min_observations = 0`: a sensor with no scene, or a region no
+WorldPop country reaches, writes none of its keys, and the indicators that need them are not
+scheduled.
 
 ## 6. Error conditions
 
@@ -118,6 +136,9 @@ keys, and the indicators that need them are not scheduled.
 - A CHELSA read or a STAC search fails, which fails the apply before any run opens and on an
   otherwise identical re-apply too; or a token request (`httpx.HTTPError`) or a scene read fails
   after its retries (`rasterio.errors.RasterioIOError`, `ghsci.imagery.read.READ_RETRY`).
+- A read of the zone map fails after its retries (`rasterio.errors.RasterioIOError`), or a WorldPop
+  download fails with anything but a 404 (`DownloadHTTPError`), or returns something that is not a
+  WGS84 GeoTIFF (`ValueError`).
 - `metric_crs` is not metric or does not cover the region (`resolve_metric_crs`).
 - An abort request stops a composite between scenes (`raise_if_aborted`).
 
@@ -126,7 +147,8 @@ keys, and the indicators that need them are not scheduled.
 | Capability | Status |
 | ---------- | ------ |
 | Season, Landsat LST and albedo, Sentinel-2 NDVI and NDBI, population density | Shipped |
-| LCZ, demography, SHDI, IMR | Planned (PR 6) |
+| LCZ rank, share aged under 5 or 65 and over, child dependency ratio | Shipped |
+| SHDI, IMR | Planned (PR 6), once the way to GRDI is decided (ADR 0019) |
 | GUHVI indicators and the Settings page | Planned (PR 7) |
 | `legacy_ee` profile, the MODIS season, TOA albedo | Planned (PR 8b) |
 | USGS M2M fallback for scenes Planetary Computer lacks | Planned (PR 8b, with its client) |
@@ -138,3 +160,5 @@ keys, and the indicators that need them are not scheduled.
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
 - Liang (2001), *Remote Sensing of Environment* 76:213; Smith (2010), *Landsat 7 albedo* note
 - Karger et al. (2017), *Scientific Data* 4:170122 (CHELSA)
+- Demuzere et al. (2022), *Earth System Science Data* 14:3835, [zenodo.8419340](https://doi.org/10.5281/zenodo.8419340)
+- WorldPop, [10.5258/SOTON/WP00842](https://doi.org/10.5258/SOTON/WP00842) (age structure)

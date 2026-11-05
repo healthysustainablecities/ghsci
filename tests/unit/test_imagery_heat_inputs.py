@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import rasterio
 
-from ghsci.imagery import chelsa, landsat, planetary
+from ghsci.imagery import chelsa, landsat, lcz, planetary
 from ghsci.imagery.composite import SCL_EXCLUDED, build_composite
 from ghsci.imagery.read import Grid
 from ghsci.imagery.sentinel2 import index_scene
@@ -207,6 +207,24 @@ def test_a_block_averages_its_valid_pixels(tmp_path: Path) -> None:
     lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 20.0, 2, 1)
     [block] = block_means(path, 1, lattice)
     np.testing.assert_allclose(block, [[3, 40 / 3]], rtol=1e-6)
+
+
+def test_a_square_takes_its_commonest_zone_and_the_rank_of_that_zone(
+    tmp_path: Path,
+) -> None:
+    fine = Grid(s2.CRS, s2.WEST, s2.NORTH, 100.0, 4, 4)
+    zones = np.zeros((4, 4), np.uint8)
+    zones[:2, :2] = [[2, 2], [2, 17]]  # 2 is the commonest, though 17 is present
+    zones[2:, :2] = [[15, 0], [0, 0]]  # a zone with no data beside it still counts
+    zones[:2, 2:] = 17
+    with rasterio.open(tmp_path / "z.tif", "w", **fine.profile(1, "uint8", 0)) as out:
+        out.write(zones, 1)
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 200.0, 2, 2)
+    ranks = lcz.heat_rank(tmp_path / "z.tif", lattice)
+    assert ranks[0, 0] == 16
+    assert ranks[1, 0] == 17
+    assert ranks[0, 1] == 1
+    assert np.isnan(ranks[1, 1])
 
 
 def test_a_cell_takes_the_coverage_weighted_mean_of_the_squares_it_touches() -> None:

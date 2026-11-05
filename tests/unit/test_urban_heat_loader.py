@@ -11,6 +11,8 @@ import pytest
 import rasterio
 
 from ghsci.imagery import chelsa, planetary
+from ghsci.loaders._download import DownloadHTTPError
+from ghsci.loaders.builtins import _age_structure, _population_countries
 from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.orchestration.resolver.apply_resolution import (
@@ -42,6 +44,7 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     bodies: list[dict] = []
     monkeypatch.setattr(httpx, "post", s2.fake_search([], bodies, scenes))
     monkeypatch.setattr(planetary, "signed", lambda href: href)
+    urls = s2.static_layers(tmp_path, monkeypatch)
     region = s2.feature("region", "project_region", s2.utm_box(0, 400))
     west = s2.feature("grid_cell", "px_0_0", s2.utm_box(0, 200))
     east = s2.feature("grid_cell", "px_0_1", s2.utm_box(200, 400))
@@ -50,6 +53,7 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return {
         "scenes": scenes,
         "bodies": bodies,
+        "urls": urls,
         "upstreams": {
             "region": s2.upstream("region", [region]),
             "raster_grid": raster_grid,
@@ -90,9 +94,17 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
     # 80 people over 0.08 km², and none in the east
     assert v[west, "pop_density"] == pytest.approx(1000.0, abs=1)
     assert v[east, "pop_density"] == pytest.approx(0.0, abs=1e-6)
+    # compact midrise keeps much heat, water the least
+    assert v[west, "lcz_rank"] == 16
+    assert v[east, "lcz_rank"] == 1
+    # 40 of 100 people are under 5 or 65 and over, 30 children per 40 of working age
+    assert v[west, "popv_pct"] == pytest.approx(40.0)
+    assert v[west, "cdr"] == pytest.approx(75.0)
+    assert v[east, "popv_pct"] is None
+    assert v[east, "cdr"] is None
     assert v[region, "hot_season_start"] == "2025-06-01"
     assert v[region, "hot_season_end"] == "2025-10-01"
-    assert len(batch.observations) == 2 + 2 * 5
+    assert len(batch.observations) == 2 + 2 * 8
 
     details = batch.details_json
     assert details["hot_season"] == ["2025-06-01", "2025-10-01"]
@@ -100,6 +112,13 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
     assert details["sentinel2_scene_ids"] == ["S2A_a", "S2B_b"]
     assert details["sentinel2_scenes_with_clear_pixels"] == 2
     assert details["metric_crs"] == s2.CRS
+    assert details["lcz_version"] == "v3.0.0"
+    assert details["worldpop"] == {
+        "release": "R2025A",
+        "year": 2025,
+        "countries": ["ITA"],
+        "countries_without_product": [],
+    }
     assert {b["collections"][0] for b in setup["bodies"]} == set(setup["scenes"])
     assert all(
         b["datetime"] == "2025-06-01T00:00:00Z/2025-10-01T00:00:00Z"
@@ -127,6 +146,8 @@ def test_the_composites_are_reused_until_a_scene_list_changes(
     first, again = run(), run()
     assert again.details_json["landsat_composite_cache"] == "hit"
     assert again.details_json["sentinel2_composite_cache"] == "hit"
+    assert again.details_json["lcz_cache"] == "hit"
+    assert len(setup["urls"]) == 20
     assert _values(again) == _values(first)
     setup["scenes"]["sentinel-2-c1-l2a"].pop()
     changed = run()
@@ -145,10 +166,85 @@ def test_a_sensor_with_no_scene_writes_none_of_its_keys(
         "ndvi_hot",
         "ndbi",
         "pop_density",
+        "lcz_rank",
+        "popv_pct",
+        "cdr",
         "hot_season_start",
         "hot_season_end",
     }
-    assert batch.details_json["keys_written"] == ["ndvi_hot", "ndbi", "pop_density"]
+    assert batch.details_json["keys_written"] == [
+        "ndvi_hot",
+        "ndbi",
+        "pop_density",
+        "lcz_rank",
+        "popv_pct",
+        "cdr",
+    ]
+
+
+def test_each_age_band_of_the_country_is_read(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    UrbanHeatLoader().derive(context, setup["upstreams"])
+    assert len(setup["urls"]) == 20
+    assert setup["urls"][2] == (
+        "https://data.worldpop.org/GIS/AgeSex_structures/Global_2015_2030/R2025A/2025/"
+        "ITA/v1/1km_ua/constrained/ita_t_05_2025_CN_1km_R2025A_UA_v1.tif"
+    )
+    assert setup["urls"][-1].endswith("ita_t_90_2025_CN_1km_R2025A_UA_v1.tif")
+
+
+def test_a_year_past_the_product_reads_its_last_year(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED | {"year": 2031})
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    assert batch.details_json["worldpop"]["year"] == 2030
+
+
+def test_a_neighbour_without_a_product_is_named_and_left_out(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    download = _age_structure._download_worldpop_member
+
+    def published(url: str, dest: Path, *, timeout_s: float) -> None:
+        if "/VAT/" in url:
+            raise DownloadHTTPError("no such file", status_code=404)
+        download(url, dest, timeout_s=timeout_s)
+
+    monkeypatch.setattr(_age_structure, "_download_worldpop_member", published)
+    monkeypatch.setattr(
+        _population_countries, "countries_reaching", lambda region: ["ITA", "VAT"]
+    )
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    worldpop = batch.details_json["worldpop"]
+    assert worldpop["countries"] == ["ITA"]
+    assert worldpop["countries_without_product"] == ["VAT"]
+    assert _values(batch)[setup["west"], "popv_pct"] == pytest.approx(40.0)
+
+
+def test_a_region_no_country_reaches_writes_no_age_structure(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_population_countries, "countries_reaching", lambda region: [])
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    assert batch.details_json["worldpop"]["countries"] == []
+    assert not {"popv_pct", "cdr"} & set(batch.details_json["keys_written"])
+
+
+def test_a_failed_download_fails_the_run(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(url: str, dest: Path, *, timeout_s: float) -> None:
+        raise DownloadHTTPError("server error", status_code=503)
+
+    monkeypatch.setattr(_age_structure, "_download_worldpop_member", refused)
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
+    with pytest.raises(DownloadHTTPError):
+        UrbanHeatLoader().derive(context, setup["upstreams"])
 
 
 def test_the_season_comes_from_the_climate_of_the_region(

@@ -1,6 +1,6 @@
 """UrbanHeatLoader: the satellite and population inputs of the heat vulnerability index.
 
-ADR 0019, reviewed profile, part 1. The loader finds the region's hot season
+ADR 0019, reviewed profile. The loader finds the region's hot season
 (``ghsci.imagery.chelsa``; or four months the project fixes) and takes the last one that
 has ended in the project's year. Over the acquisition region it composites:
 
@@ -23,19 +23,31 @@ corners of a legacy grid. Population density is the project's own ``population_t
 over the same squares. A project grid cell takes the coverage-weighted mean of the squares
 it touches (exactextract), so the published scale holds on any project grid.
 
+Two inputs do not depend on the season:
+
+- ``lcz_rank``: the local climate zone covering most of each square, ranked by the heat
+  it keeps (``ghsci.imagery.lcz``). A rank has no mean, so a cell takes the square under
+  its centre;
+- ``popv_pct`` and ``cdr``: WorldPop's age structure of the year, on WorldPop's own 1 km
+  pixels, as a ratio of coverage-weighted people, so that a pixel counts by how many
+  people live in it.
+
 Observations:
 
-- ``grid_cell``: ``lst_c``, ``albedo``, ``ndvi_hot``, ``ndbi``, ``pop_density``;
+- ``grid_cell``: ``lst_c``, ``albedo``, ``ndvi_hot``, ``ndbi``, ``pop_density``,
+  ``lcz_rank``, ``popv_pct``, ``cdr``;
 - the unbuffered region: ``hot_season_start`` and ``hot_season_end``, ISO dates, the end
   being the day after the season.
 
-A sensor with no scene or no clear pixel writes none of its keys and records why in the
-run's details, and the indicators that need them are not scheduled.
+A sensor with no scene or no clear pixel, or a region WorldPop does not cover, writes
+none of its keys and records why in the run's details, and the indicators that need them
+are not scheduled.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -45,7 +57,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
-from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins import _age_structure, _upstreams
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
@@ -65,9 +77,19 @@ RECIPE_VERSION = "1"
 _LANDSAT_LAYERS = {"lst_c": "degC", "albedo": "fraction"}
 _SENTINEL2_LAYERS = {"ndvi_hot": "NDVI", "ndbi": "NDBI"}
 _DENSITY_KEY = "pop_density"
+_LCZ_KEY = "lcz_rank"
+_VULNERABLE_KEY, _DEPENDENCY_KEY = "popv_pct", "cdr"
 _SEASON_KEYS = ("hot_season_start", "hot_season_end")
 
-OBSERVATION_KEYS = (*_LANDSAT_LAYERS, *_SENTINEL2_LAYERS, _DENSITY_KEY, *_SEASON_KEYS)
+OBSERVATION_KEYS = (
+    *_LANDSAT_LAYERS,
+    *_SENTINEL2_LAYERS,
+    _DENSITY_KEY,
+    _LCZ_KEY,
+    _VULNERABLE_KEY,
+    _DEPENDENCY_KEY,
+    *_SEASON_KEYS,
+)
 
 _SENTINEL2_RES_M = 10.0
 _LANDSAT_RES_M = 30.0
@@ -123,23 +145,15 @@ class UrbanHeatExpectations(ExpectationSet):
     """``0``: a season with no clear scene and no population writes none."""
 
 
-def _density(
-    grid_result: LoaderRunResult, cells: list[Any], geometries: list[Any], lattice: Any
-) -> np.ndarray:
-    """People per km² in each square of ``lattice``: the project's ``population_total``,
-    each cell counted in the square under its centre."""
+def _under_centres(
+    geometries: list[Any], lattice: Any
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The row and column of the square of ``lattice`` under each geometry's centre,
+    and whether there is one."""
     import shapely
 
     from ghsci.spatial.geo import reproject_coordinates
 
-    population = {
-        o.feature_id: float(o.value_numeric)
-        for o in grid_result.applied.get("observations", [])
-        if o.attribute_key == "population_total" and o.value_numeric is not None
-    }
-    density = np.zeros(lattice.shape)
-    if not cells:
-        return density
     centres = shapely.centroid(geometries)
     x, y = reproject_coordinates(
         shapely.get_x(centres),
@@ -150,9 +164,65 @@ def _density(
     col = ((x - lattice.west) // lattice.res).astype(np.int64)
     row = ((lattice.north - y) // lattice.res).astype(np.int64)
     inside = (0 <= row) & (row < lattice.height) & (0 <= col) & (col < lattice.width)
+    return row, col, inside
+
+
+def _density(
+    grid_result: LoaderRunResult, cells: list[Any], geometries: list[Any], lattice: Any
+) -> np.ndarray:
+    """People per km² in each square of ``lattice``: the project's ``population_total``,
+    each cell counted in the square under its centre."""
+    population = {
+        o.feature_id: float(o.value_numeric)
+        for o in grid_result.applied.get("observations", [])
+        if o.attribute_key == "population_total" and o.value_numeric is not None
+    }
+    density = np.zeros(lattice.shape)
+    if not cells:
+        return density
+    row, col, inside = _under_centres(geometries, lattice)
     people = np.array([population.get(cell.id, 0.0) for cell in cells])
     np.add.at(density, (row[inside], col[inside]), people[inside])
     return np.asarray(density / (lattice.res / 1000) ** 2)
+
+
+def _demography(
+    ctx: LoaderContext,
+    year: int,
+    acquisition: Any,
+    geometries: list[Any],
+    details: dict[str, Any],
+) -> dict[str, tuple[str, np.ndarray]]:
+    """``popv_pct`` and ``cdr`` per cell, and in ``details`` the countries they read.
+    None without a country WorldPop publishes."""
+    from ghsci.imagery.zonal import band_means
+    from ghsci.loaders.builtins._population_countries import countries_reaching
+
+    year = min(year, _age_structure.LAST_YEAR)
+    files = {
+        iso3: _age_structure.national_files(ctx, iso3, year)
+        for iso3 in countries_reaching(acquisition)
+    }
+    published = {iso3: found for iso3, found in files.items() if found is not None}
+    details["worldpop"] = {
+        "release": _age_structure.RELEASE,
+        "year": year,
+        "countries": list(published),
+        "countries_without_product": [i for i in files if i not in published],
+    }
+    if not published:
+        _LOG.warning("urban_heat: no WorldPop age structure reaches the region")
+        return {}
+    bands, profile = _age_structure.age_groups(
+        list(published.values()), acquisition.bounds
+    )
+    vulnerable, dependency = _age_structure.rates(
+        band_means(bands, profile, geometries)
+    )
+    return {
+        _VULNERABLE_KEY: ("percent_0_100", vulnerable),
+        _DEPENDENCY_KEY: ("percent", dependency),
+    }
 
 
 def _scene_source(p: UrbanHeatLoaderParams, today: date) -> ResolvedSource:
@@ -255,11 +325,13 @@ class UrbanHeatLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
+        import rasterio
+        from rasterio.transform import array_bounds
         from rasterio.warp import transform_bounds
 
-        from ghsci.imagery import landsat, sentinel2
+        from ghsci.imagery import landsat, lcz, sentinel2
         from ghsci.imagery.composite import SCL_EXCLUDED, build_composite
-        from ghsci.imagery.read import Grid
+        from ghsci.imagery.read import Grid, read_onto
         from ghsci.imagery.zonal import band_means, block_means
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.roi._geometry import resolve_metric_crs
@@ -295,6 +367,35 @@ class UrbanHeatLoader:
         lattice = Grid.covering(metric_crs, bounds, p.scale_m)
         details |= {"metric_crs": metric_crs, "scale_m": p.scale_m}
 
+        def cached(
+            name: str,
+            kind: str,
+            grid: Grid,
+            inputs: dict[str, Any],
+            build: Callable[[Path], None],
+        ) -> ac.CacheBuildResult:
+            """``<name>.tif`` on ``grid``, built once for ``inputs``."""
+            key = canonical_digest(
+                {
+                    "recipe": RECIPE_VERSION,
+                    "sensor": name,
+                    "grid": grid.__dict__,
+                    **inputs,
+                }
+            )
+            return ac.get_or_build_cached(
+                ctx,
+                ac.durable_base(ctx, "urban_heat", tier=2) / key[:16],
+                [f"{name}.tif"],
+                build,
+                artifact_key=key,
+                artifact_kind=kind,
+                producer="ghsci.loaders.urban_heat",
+                producer_version=RECIPE_VERSION,
+                input_manifest=inputs | {"grid": grid.__dict__},
+                force=ctx.force_refresh,
+            )
+
         def composite(
             name: str, items: list[dict[str, Any]], res: float, reader: Any
         ) -> list[np.ndarray]:
@@ -304,15 +405,6 @@ class UrbanHeatLoader:
                 _LOG.warning("urban_heat: no %s scene for %s to %s", name, start, end)
                 return [np.full(lattice.shape, np.nan, np.float32)] * 2
             grid = Grid.covering(metric_crs, bounds, res)
-            scene_ids = details[f"{name}_scene_ids"]
-            key = canonical_digest(
-                {
-                    "recipe": RECIPE_VERSION,
-                    "sensor": name,
-                    "grid": grid.__dict__,
-                    "scenes": scene_ids,
-                }
-            )
             used: list[int] = []
 
             def build(staging: Path) -> None:
@@ -322,22 +414,17 @@ class UrbanHeatLoader:
                     )
                 )
 
-            cached = ac.get_or_build_cached(
-                ctx,
-                ac.durable_base(ctx, "urban_heat", tier=2) / key[:16],
-                [f"{name}.tif"],
+            artifact = cached(
+                name,
+                f"{name}_hot_season_composite",
+                grid,
+                {"scenes": details[f"{name}_scene_ids"]},
                 build,
-                artifact_key=key,
-                artifact_kind=f"{name}_hot_season_composite",
-                producer="ghsci.loaders.urban_heat",
-                producer_version=RECIPE_VERSION,
-                input_manifest={"scene_ids": scene_ids, "grid": grid.__dict__},
-                force=ctx.force_refresh,
             )
-            details[f"{name}_composite_cache"] = cached.outcome
+            details[f"{name}_composite_cache"] = artifact.outcome
             if used:
                 details[f"{name}_scenes_with_clear_pixels"] = used[0]
-            return block_means(cached.root_path / f"{name}.tif", 2, lattice)
+            return block_means(artifact.root_path / f"{name}.tif", 2, lattice)
 
         thermal = composite(
             "landsat",
@@ -369,6 +456,30 @@ class UrbanHeatLoader:
             lattice.profile(len(keys), "float32", np.nan),
             geometries,
         )
+        columns = {
+            key: (unit, stats[:, column])
+            for column, (key, unit) in enumerate(keys.items())
+        }
+
+        zones_grid = Grid.covering(
+            metric_crs,
+            array_bounds(lattice.height, lattice.width, lattice.transform),
+            lcz.RES_M,
+        )
+
+        def read_zones(staging: Path) -> None:
+            profile = zones_grid.profile(1, "uint8", 0)
+            with rasterio.open(staging / "lcz.tif", "w", **profile) as zones:
+                zones.write(read_onto(lcz.URL, zones_grid), 1)
+
+        zones = cached("lcz", "lcz_zones", zones_grid, {"source": lcz.URL}, read_zones)
+        details |= {"lcz_version": lcz.VERSION, "lcz_cache": zones.outcome}
+        ranks = lcz.heat_rank(zones.root_path / "lcz.tif", lattice)
+        row, col, inside = _under_centres(geometries, lattice)
+        columns[_LCZ_KEY] = ("rank", np.full(len(cells), np.nan))
+        columns[_LCZ_KEY][1][inside] = ranks[row[inside], col[inside]]
+
+        columns |= _demography(ctx, p.year, acquisition, geometries, details)
 
         def obs(feature: Any, attribute: str, **value: Any) -> ObservationWrite:
             return ObservationWrite(
@@ -386,8 +497,7 @@ class UrbanHeatLoader:
             for key, day in zip(_SEASON_KEYS, (start, end), strict=True)
         ]
         written = []
-        for column, (key, unit) in enumerate(keys.items()):
-            values = stats[:, column]
+        for key, (unit, values) in columns.items():
             if not np.isfinite(values).any():
                 continue
             written.append(key)
