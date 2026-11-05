@@ -23,6 +23,7 @@ The catalog is organised one home per concept:
                                ratios (``Ratio``) at grid and region grain: the
                                legacy grid columns and city covariates, and the
                                destination counts and densities
+- ``urban_heat``             — the heat vulnerability index, from ``UrbanHeatLoader``
 - ``green_space``            — green cover of grid cells and the region, from the
                                greenness loader's NDVI
 - ``_rollups``               — every grid_cell + region rollup (a coarser-grain
@@ -55,4 +56,5 @@ from ghsci.indicators.builtins import (  # noqa: F401  (side-effect imports)
     composites,
     custom_areas,
     green_space,
+    urban_heat,
 )

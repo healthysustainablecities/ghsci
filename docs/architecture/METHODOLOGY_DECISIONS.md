@@ -2350,3 +2350,37 @@ same files.
 
 **What would change our mind.** Evidence that the surface-temperature season predicts heat health outcomes better than
 the air-temperature one.
+
+## Only land sets a city's heat scale
+
+**What we do.** A pixel enters a heat layer only if Sentinel-2 saw it as land regularly: at least a tenth as often as the
+region's most-seen pixels. Each input then scores 0 to 100 over the city's range, as published, but the range comes only
+from cells inside the region whose squares are at least `urban_heat.min_land_share` (0.5) land. Every cell still scores,
+clamped to that range. The share is a setting, and `normalisation: robust` takes the 5th to 95th percentile instead.
+
+**Why.** Scene masks miss water. Under thin cloud a sea pixel can pass as clear land, and with its other scenes masked as
+water, that one reading is its whole season, so the sea reads far below freezing in summer. Min-max then lets one such
+square stretch the scale and squeeze every other cell. A share of pixels with a Landsat value cannot say what is land,
+because Landsat's temperature has fixed gaps over dry land: in Olomouc, which is inland, 84 % of pixels have none, and
+legacy has the same gaps.
+
+**The alternative.** Legacy's range over every cell, which multiplies each score by the cell's land share to mute the
+coast instead (G6). A share of 0 keeps every cell in the range, without the multiplier.
+
+**Evidence.** On the seven reference cities the coolest 1 km square with land rises from -10.8 to 17.9 °C in Tallinn
+(legacy's coolest cell: 12.4 °C) and from -0.8 to 15.4 °C in Wellington, and Olomouc keeps its range of 23.9 to 38.4 °C
+(legacy: 22.4 to 38.7 °C) instead of losing 114 of its 132 cells. The temperature ranges are the same with the land rule at
+0.1 and 0.25; at 0.5 it starts to drop land where fewer tiles overlap. Over land pixels, a share of 0.5 raises a city's
+coolest value by 4.7 °C in Djibouti, 2.2 °C in Las Palmas and 0.8 °C in Tallinn, and by nothing in the other four. At least
+84 % of the cells with a temperature still set the range in every city. It changes the class of up to 28 % of cells
+(Las Palmas); there is no measured harm to judge that against, and legacy is not one, so 0.5 is a judgement: a square
+that is mostly sea should not define the city's coolest place.
+
+Over these cities the index ranks cells differently from legacy (rank correlation 0.43 to 0.79), by design. The inputs
+that describe the surface mostly agree (LST 0.65 to 0.97; NDVI 0.53 to 0.90; NDBI 0.74 to 0.94; zone rank 0.61 to 0.88).
+The gap comes from the age structure, nearly constant across a legacy city and varying by cell in WorldPop 2025, from
+legacy's land-share multiplier, and from the hot season, which differs in five of the seven cities. The `legacy_ee`
+profile is what reproduces legacy's figures.
+
+**What would change our mind.** A share that orders cells better against observed heat harm, or a city where 0.5 leaves too
+few cells to set a range.

@@ -63,14 +63,16 @@ def test_rollup_catalog_is_classified_by_shared_execution_pattern() -> None:
     # 13 + the two walking-threshold shares (S5.3) + the above-the-25-city-median
     # share (S5.2) + the below-the-median share (G1).
     # ... + the green space destination's regional share (LPUGS).
-    assert len(inventory["relational_rollup.weighted_mean"]) == 18
+    # ... + the population-weighted heat figures (15).
+    assert len(inventory["relational_rollup.weighted_mean"]) == 33
     # ... plus the four columns of legacy's population grid (S3.6): area, population,
     # intersection count and intersection density. ... plus each destination
     # category's per-cell count (G2, 9). -2 (ratios): ``population_per_sqkm`` and
     # ``grid_intersections_per_sqkm`` are composite ratios of stored results now
     # (``city_profile.RATIOS``), not direct grid kernels.
     # ... + the green space destination's grid access and the grid green cover (2).
-    assert len(inventory["kernel.direct.grid_cell"]) == 22
+    # ... + the 10 heat inputs and the 3 sub-indices, which read observations.
+    assert len(inventory["kernel.direct.grid_cell"]) == 35
     assert "grid_sample_point_count" in inventory["relational_feature.count"]
 
 

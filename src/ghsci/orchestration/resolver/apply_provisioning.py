@@ -395,6 +395,13 @@ def provision_apply(
                 "citations": [],
             },
         ).id
+    else:
+        # As for green space above: left current, its observations would keep the
+        # heat indicators schedulable from a source the project has turned off.
+        from ghsci.loaders.builtins.urban_heat import OBSERVATION_KEYS as HEAT_KEYS
+
+        for attribute_key in HEAT_KEYS:
+            backend.observation.retire_current_observations_of_key(attribute_key)
 
     # ---- GTFS source (only when configured) -----------------------
     if project_config.sources.gtfs:
