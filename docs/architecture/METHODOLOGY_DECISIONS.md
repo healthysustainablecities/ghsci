@@ -2305,7 +2305,11 @@ satellite and population inputs of the heat vulnerability index onto the project
 - NDVI and NDBI come from every Sentinel-2 L2A scene of the season, masked by scene classification, water included;
 - population density is the project's own population grid;
 - every layer is averaged over 1 km squares in the project's metric CRS, and a grid cell takes the coverage-weighted
-  mean of the squares it touches.
+  mean of the squares it touches;
+- the local climate zone is the one covering most of each square on Demuzere et al.'s v3 map, ranked by the heat it
+  keeps in legacy's order, and a cell takes the rank of the square under its centre, because a rank has no mean;
+- the share aged under 5 or 65 and over and the child dependency ratio come from WorldPop R2025A 1 km for the project's
+  year, as ratios of the people in WorldPop's own pixels.
 
 **Why.** It is legacy's method (branch `earth-engine` @ `9bdbad12`) with these defects fixed:
 - legacy finds the season from clear-sky MODIS surface temperature, which peaks with sun and dryness rather than with
@@ -2315,7 +2319,10 @@ satellite and population inputs of the heat vulnerability index onto the project
 - legacy computes albedo from top-of-atmosphere reflectance, with a constant ten times too large and a mask that misses
   cloud shadow and cirrus;
 - legacy lets water pixels into NDVI and albedo, where they then score as maximally sensitive;
-- legacy reads a fixed 1 km GHS-POP asset whatever the project's population source and year.
+- legacy reads a fixed 1 km GHS-POP asset whatever the project's population source and year;
+- legacy averages the zone rank over a cell and truncates the mean;
+- legacy reads WorldPop 2020 whatever the project's year, and its band reducer scales the vulnerable people by a
+  pixel's valid share but not the total, so the share reads too low.
 
 **The alternative.** Legacy's MODIS rule. It is the published definition, and it arrives as a setting with the `legacy_ee`
 profile, but it measures surface rather than air temperature, and it cannot run once MODIS ends. Fixed months stay a
@@ -2324,6 +2331,10 @@ setting.
 **Evidence.** In Las Palmas (parity study, E5, E6) legacy's rule gives May to August and air temperature gives July to
 October, in CHELSA and in ERA5 2020-2024, so the gap comes from surface against air temperature and not from the choice
 of statistic. Landsat 8 and 9 together raise the clear observations per pixel from 6 to 9.
+On the seven reference cities the share aged under 5 or 65 and over averages 14.7 % to 25.1 %, against 5.9 % to 18.5 %
+in legacy: Olomouc reads 25.1 % against legacy's 11.0 %. On UTM squares the rank of the zone matches legacy's in 61 % to
+89 % of legacy's cells, and a majority taken on those cells themselves does no better (59 % to 90 %), so what remains is
+legacy's coarser pyramid and not the squares.
 `tests/unit/test_urban_heat_loader.py` and `tests/unit/test_imagery_heat_inputs.py` pin each rule, and
 `tests/integration/test_urban_heat_live.py` runs the real sources on Las Palmas.
 

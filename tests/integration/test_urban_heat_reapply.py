@@ -107,6 +107,7 @@ def test_an_identical_reapply_writes_nothing_and_a_new_scene_rebuilds(
     searches: list[dict[str, Any]] = []
     monkeypatch.setattr(httpx, "post", s2.fake_search([], searches, catalogue))
     monkeypatch.setattr(planetary, "signed", lambda href: href)
+    s2.static_layers(tmp_path, monkeypatch)
     _apply(backends, tmp_path, "first")
 
     applies: list[Any] = []

@@ -124,6 +124,7 @@ def test_observations_land_and_a_rerun_replaces_them(
     }
     monkeypatch.setattr(httpx, "post", s2.fake_search([], [], scenes))
     monkeypatch.setattr(planetary, "signed", lambda href: href)
+    s2.static_layers(tmp_path, monkeypatch)
     upstreams = {
         "region": _upstream(
             backend, "region", "region", {"project_region": s2.utm_box(0, 400)}
@@ -142,7 +143,7 @@ def test_observations_land_and_a_rerun_replaces_them(
 
     cells = backend.observation.list_current_observations(feature_type_slug="grid_cell")
     season = backend.observation.list_current_observations(feature_type_slug="region")
-    assert len(cells) == 2 * 5  # not doubled
+    assert len(cells) == 2 * 8  # not doubled
     assert {o.attribute_key: o.value_text for o in season} == {
         "hot_season_start": "2025-06-01",
         "hot_season_end": "2025-10-01",
