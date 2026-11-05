@@ -10,6 +10,7 @@ none flagged.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -262,42 +263,71 @@ AGE_PEOPLE = {
 }
 
 
+def _west_pixel(dest: Path, value: float) -> None:
+    """Two pixels of 0.01 degrees that meet in the middle of the square, ``value`` in
+    the west and no value in the east."""
+    with rasterio.open(
+        dest,
+        "w",
+        driver="GTiff",
+        width=2,
+        height=1,
+        count=1,
+        dtype="float32",
+        crs="EPSG:4326",
+        nodata=-99999.0,
+        transform=from_origin(
+            utm_box(200, 400).bounds[0] - 0.01,
+            utm_box(0, 200).bounds[3] + 0.005,
+            0.01,
+            0.01,
+        ),
+    ) as dst:
+        dst.write(np.array([[value, -99999.0]], np.float32), 1)
+
+
 def worldpop_download(urls: list[str]) -> Any:
-    """Stands for the download of a WorldPop file, recording its URL: two pixels of
-    0.01 degrees that meet in the middle of the square, people in the west and none
-    in the east."""
-    meeting = utm_box(200, 400).bounds[0]
-    north = utm_box(0, 200).bounds[3] + 0.005
+    """Stands for the download of a WorldPop file, recording its URL: people in the
+    west of the square and none in the east."""
 
     def download(url: str, dest: Path, *, timeout_s: float) -> None:
         urls.append(url)
         age = re.search(r"_t_(\d\d)_", url)
         assert age is not None
-        pixels = np.array([[AGE_PEOPLE[int(age[1])], -99999.0]], np.float32)
-        with rasterio.open(
-            dest,
-            "w",
-            driver="GTiff",
-            width=2,
-            height=1,
-            count=1,
-            dtype="float32",
-            crs="EPSG:4326",
-            nodata=-99999.0,
-            transform=from_origin(meeting - 0.01, north, 0.01, 0.01),
-        ) as dst:
-            dst.write(pixels, 1)
+        _west_pixel(dest, AGE_PEOPLE[int(age[1])])
 
     return download
 
 
+GRDI_SHDI, GRDI_IMR = 30.0, 60.0
+
+
+def grdi_copy(tmp: Path, monkeypatch: Any) -> Path:
+    """A deployment's GRDI copy: values in the west of the square, none in the east."""
+    from ghsci.loaders.builtins import _grdi
+
+    root = tmp / "reference" / "grdi"
+    root.mkdir(parents=True)
+    layers = {}
+    for key, value in (("shdi", GRDI_SHDI), ("imr", GRDI_IMR)):
+        name = f"{key}.tif"
+        _west_pixel(root / name, value)
+        with (root / name).open("rb") as file:
+            layers[key] = (name, hashlib.file_digest(file, "sha256").hexdigest())
+    monkeypatch.setattr(_grdi, "LAYERS", layers)
+    monkeypatch.setattr(_grdi, "directory", lambda: root)
+    return root
+
+
 def static_layers(tmp: Path, monkeypatch: Any) -> list[str]:
-    """The zones and the age structure offline; returns the URLs asked for."""
+    """The zones and the age structure offline, on a deployment with no GRDI copy;
+    returns the URLs asked for."""
     from ghsci.imagery import lcz
-    from ghsci.loaders.builtins import _age_structure
+    from ghsci.loaders.builtins import _age_structure, _grdi
 
     urls: list[str] = []
     monkeypatch.setattr(lcz, "URL", lcz_map(tmp))
+    monkeypatch.setattr(_grdi, "directory", lambda: tmp / "reference" / "grdi")
     monkeypatch.setattr(
         _age_structure, "_download_worldpop_member", worldpop_download(urls)
     )

@@ -421,6 +421,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `data_dir` | `Path` | `Path("data")` | Root data directory. |
 | `global_db_path` | `Path` | `Path("data/global.duckdb")` | Path to the global orchestration DuckDB. Derived as `data_dir/global.duckdb` unless set explicitly. |
 | `project_db_dir` | `Path` | `Path("data/projects")` | Directory holding per-project DuckDB files. Derived as `data_dir/projects` unless set explicitly. |
+| `reference_dir` | `Path` | `Path("/opt/ghsci/reference")` | Files an operator keeps by hand, because a run cannot fetch them: GRDI, in `grdi/` ([`DEPLOY.md`](../DEPLOY.md)). Outside `data_dir`, so no reset takes them. |
 | `uploads_dir` | `Path \| None` | `None` | **Sandbox root** for client-supplied file paths (population, OSM, and file-based regions). When set, the resolver rejects paths outside this root, symlinks leaving the root, and files exceeding `uploads_max_size_bytes`. File-based regions additionally accept only single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`) in uploads mode. When `None`, no restriction — full filesystem access. **Production deployments MUST set this** unless `allow_unrestricted_uploads=True`. |
 | `uploads_max_size_bytes` | `int` | `1_073_741_824` (1 GiB) | Per-file size cap when `uploads_dir` is set. |
 | `uploads_quota_bytes` | `int \| None` | `21_474_836_480` (20 GiB) | The most one account's uploads may hold together; `None` for no limit. In `disabled` auth mode the deployment is the one account. An upload that would pass it is refused as it arrives (`413 upload_quota_exceeded`). Nothing deletes an upload yet, so an account at its quota stays there until this is raised or files are removed by hand. |
@@ -958,6 +959,7 @@ startup failure rather than a default, and `privacy`, listed in full in §8.2.
 |---|---|
 | `GHSCI_STORAGE__DATA_DIR` | `storage.data_dir` — the one knob that relocates the whole tree |
 | `GHSCI_STORAGE__GLOBAL_DB_PATH` | `storage.global_db_path` (derived from `data_dir` if unset) |
+| `GHSCI_STORAGE__REFERENCE_DIR` | `storage.reference_dir` |
 | `GHSCI_STORAGE__UPLOADS_DIR` | `storage.uploads_dir` |
 | `GHSCI_STORAGE__UPLOADS_QUOTA_BYTES` | `storage.uploads_quota_bytes` |
 | `GHSCI_STORAGE__UPLOADS_RESERVE_BYTES` | `storage.uploads_reserve_bytes` |

@@ -772,6 +772,17 @@ deploy/install-report-fonts.sh /path/to/fonts
 
 Then set `GHSCI_REPORTING__FONTS_DIR=/path/to/fonts`.
 
+**GRDI is copied by hand, once.** The urban heat index reads SHDI and IMR from CIESIN's
+[GRDI v1](https://doi.org/10.7927/3xxe-ap97), which NASA serves behind a login, so a run
+does not fetch it. Download `povmap-grdi-v1_SHDI.tif` and `povmap-grdi-v1_IMR.tif` (110 MB
+together, from the two GeoTIFF zips), and put them in `/opt/ghsci/reference/grdi`, readable by
+the service user. `GHSCI_STORAGE__REFERENCE_DIR` moves `/opt/ghsci/reference`, which is
+outside `data_dir` so that no reset takes it. The next run reads them without any setting,
+restart or re-import, and a file with the wrong sha256 fails that run. Without them the run
+skips SHDI and IMR and names the missing files in its details. Keep this copy on the server:
+the Global Data Lab's terms for the SHDI layer allow non-commercial use, and publishing a copy
+needs its own decision (ADR 0019).
+
 ### The drain barrier
 
 `switch.sh` creates `/opt/ghsci/.apply-blocked` and waits for quiescence before

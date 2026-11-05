@@ -2309,7 +2309,9 @@ satellite and population inputs of the heat vulnerability index onto the project
 - the local climate zone is the one covering most of each square on Demuzere et al.'s v3 map, ranked by the heat it
   keeps in legacy's order, and a cell takes the rank of the square under its centre, because a rank has no mean;
 - the share aged under 5 or 65 and over and the child dependency ratio come from WorldPop R2025A 1 km for the project's
-  year, as ratios of the people in WorldPop's own pixels.
+  year, as ratios of the people in WorldPop's own pixels;
+- SHDI and IMR are GRDI v1's own components, as a coverage-weighted mean of GRDI's pixels, from a copy each deployment
+  keeps; without it neither is written.
 
 **Why.** It is legacy's method (branch `earth-engine` @ `9bdbad12`) with these defects fixed:
 - legacy finds the season from clear-sky MODIS surface temperature, which peaks with sun and dryness rather than with
@@ -2334,7 +2336,9 @@ of statistic. Landsat 8 and 9 together raise the clear observations per pixel fr
 On the seven reference cities the share aged under 5 or 65 and over averages 14.7 % to 25.1 %, against 5.9 % to 18.5 %
 in legacy: Olomouc reads 25.1 % against legacy's 11.0 %. On UTM squares the rank of the zone matches legacy's in 61 % to
 89 % of legacy's cells, and a majority taken on those cells themselves does no better (59 % to 90 %), so what remains is
-legacy's coarser pyramid and not the squares.
+legacy's coarser pyramid and not the squares. On those cities' cells IMR differs from legacy's by an RMSE of 0.14 at
+most and SHDI by 0 to 5.6, on a 0 to 100 scale; the parity study's replica of legacy's pyramid reproduced both from the
+same files.
 `tests/unit/test_urban_heat_loader.py` and `tests/unit/test_imagery_heat_inputs.py` pin each rule, and
 `tests/integration/test_urban_heat_live.py` runs the real sources on Las Palmas.
 

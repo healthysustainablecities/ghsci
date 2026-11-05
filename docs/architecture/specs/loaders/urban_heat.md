@@ -8,7 +8,7 @@ transformation_steps: [derive]
 upstream_loaders: [raster_grid, region]
 produces_feature_types: []
 produces_relationship_kinds: []
-produces_observation_keys: [albedo, cdr, hot_season_end, hot_season_start, lcz_rank, lst_c, ndbi, ndvi_hot, pop_density, popv_pct]
+produces_observation_keys: [albedo, cdr, hot_season_end, hot_season_start, imr, lcz_rank, lst_c, ndbi, ndvi_hot, pop_density, popv_pct, shdi]
 parameters_model: UrbanHeatLoaderParams
 parameters_fields:
   [acquisition_bounds, acquisition_region_record_ref, max_scene_cloud_pct, metric_crs, monthly_tasmax, region_record_ref, scale_m, season, season_start_month, sentinel2_collection, sentinel2_stac_url, year]
@@ -24,20 +24,21 @@ expectation_fields:
 `UrbanHeatLoader` builds the satellite, land and population inputs of the urban heat
 vulnerability index (GUHVI) and writes them as observations on the project's grid cells and
 region, in the reviewed profile of [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md).
-SHDI and IMR come next, then the index.
+The index comes next.
 
 ## 2. Identity
 
 - **Integration role** — `urban_heat`
 - **Provider** — `derived` (reads CHELSA and the scene catalogues over HTTP before the reuse
   key, and satellite scenes, the zone map and the age structure during `derive`; no download
-  task)
+  task), and GRDI from a copy the deployment keeps
 - **Standardized contract** — `raster_v1`
 - **Required upstreams** — `region`, `raster_grid`
 - **Optional upstreams** — none
 - **Produces** — no features or relationships; observations `lst_c` (°C), `albedo`,
   `ndvi_hot`, `ndbi`, `pop_density` (people per km²), `lcz_rank` (1 to 17), `popv_pct` (percent)
-  and `cdr` (children per 100 people aged 15 to 64) on grid cells, and `hot_season_start`,
+  `cdr` (children per 100 people aged 15 to 64), `shdi` and `imr` (0 to 100, higher meaning
+  more deprived) on grid cells, and `hot_season_start`,
   `hot_season_end` (text, ISO dates; the end is the day after the season) on the region
 - **Runs when** — the project's `urban_heat.enabled` is true (off by default); the data source
   is registered with the `custom` role, as the other derived chain links
@@ -64,11 +65,12 @@ SHDI and IMR come next, then the index.
 
 ## 4. Behavior
 
-On every apply, before the reuse key is composed, the loader finds the season and searches both
-scene catalogues (steps 1-2, then the searches of steps 3 and 4). The season and the scene ids
-are the loader's source: `source_update_mode` does not pin them, and they are in the reuse key.
-So an identical re-apply writes nothing and reads no pixel, and a new or withdrawn scene, or a
-season that has since ended, runs `derive` again.
+On every apply, before the reuse key is composed, the loader finds the season, searches both
+scene catalogues (steps 1-2, then the searches of steps 3 and 4) and looks for the deployment's
+GRDI files. The season, the scene ids and which GRDI files are missing are the loader's source:
+`source_update_mode` does not pin them, and they are in the reuse key. So an identical re-apply
+writes nothing and reads no pixel, and a new or withdrawn scene, a season that has since ended,
+or a GRDI copy put there later runs `derive` again.
 
 1. Find the hot season. `chelsa_tasmax` reads CHELSA V2.1's twelve 1981-2010 monthly `tasmax`
    files over the region, takes each month's mean over the pixels the region touches, and starts
@@ -118,16 +120,21 @@ The single `derive` step, reading the items those searches found:
     coverage-weighted mean of each group from WorldPop's pixels directly, not from the squares, and
     `popv_pct` is 100 × (under 5 + 65 and over) / everyone, and `cdr` 100 × under 15 / 15 to 64.
     Both are therefore ratios of people, and a cell with nobody has neither.
-11. Write the observations (a cell with no valid square gets `quality_flag="null"`). A key with no
+11. `shdi` and `imr`: GRDI v1's two components, from `<storage.reference_dir>/grdi`, where an
+    operator copies them once ([`DEPLOY.md`](../../../DEPLOY.md)): NASA serves them behind a login,
+    so a run does not fetch them. Each file's sha256 is checked. A cell takes the coverage-weighted
+    mean of GRDI's own pixels, from its valid ones. Without both files, or outside GRDI's extent,
+    neither key is written and `details_json` names what is missing.
+12. Write the observations (a cell with no valid square gets `quality_flag="null"`). A key with no
     value in any cell is not written. `details_json`: the season and how it was found, each sensor's
     scene ids and cache outcome, the metric CRS, the scale, the zone map's version and cache outcome,
-    WorldPop's release, year and countries, and `keys_written`.
+    WorldPop's release, year and countries, GRDI's version and missing files, and `keys_written`.
 
 ## 5. Validation & expectations
 
-`UrbanHeatExpectations.expected_min_observations = 0`: a sensor with no scene, or a region no
-WorldPop country reaches, writes none of its keys, and the indicators that need them are not
-scheduled.
+`UrbanHeatExpectations.expected_min_observations = 0`: a sensor with no scene, a region no
+WorldPop country reaches, or a deployment without its GRDI copy writes none of those keys, and the
+indicators that need them are not scheduled.
 
 ## 6. Error conditions
 
@@ -139,6 +146,7 @@ scheduled.
 - A read of the zone map fails after its retries (`rasterio.errors.RasterioIOError`), or a WorldPop
   download fails with anything but a 404 (`DownloadHTTPError`), or returns something that is not a
   WGS84 GeoTIFF (`ValueError`).
+- A file in the GRDI copy is not GRDI v1's: its sha256 differs (`ValueError`).
 - `metric_crs` is not metric or does not cover the region (`resolve_metric_crs`).
 - An abort request stops a composite between scenes (`raise_if_aborted`).
 
@@ -147,8 +155,7 @@ scheduled.
 | Capability | Status |
 | ---------- | ------ |
 | Season, Landsat LST and albedo, Sentinel-2 NDVI and NDBI, population density | Shipped |
-| LCZ rank, share aged under 5 or 65 and over, child dependency ratio | Shipped |
-| SHDI, IMR | Planned (PR 6), once the way to GRDI is decided (ADR 0019) |
+| LCZ rank, share aged under 5 or 65 and over, child dependency ratio, SHDI, IMR | Shipped |
 | GUHVI indicators and the Settings page | Planned (PR 7) |
 | `legacy_ee` profile, the MODIS season, TOA albedo | Planned (PR 8b) |
 | USGS M2M fallback for scenes Planetary Computer lacks | Planned (PR 8b, with its client) |
@@ -162,3 +169,6 @@ scheduled.
 - Karger et al. (2017), *Scientific Data* 4:170122 (CHELSA)
 - Demuzere et al. (2022), *Earth System Science Data* 14:3835, [zenodo.8419340](https://doi.org/10.5281/zenodo.8419340)
 - WorldPop, [10.5258/SOTON/WP00842](https://doi.org/10.5258/SOTON/WP00842) (age structure)
+- CIESIN, Columbia University (2022), *Global Gridded Relative Deprivation Index (GRDI), Version 1*,
+  NASA SEDAC, [10.7927/3xxe-ap97](https://doi.org/10.7927/3xxe-ap97)
+- Global Data Lab, [Subnational Human Development Index](https://globaldatalab.org/shdi/), v4.0

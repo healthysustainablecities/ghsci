@@ -14,6 +14,8 @@ import geopandas as gpd
 import numpy as np
 import pytest
 
+from ghsci.imagery.zonal import band_means
+from ghsci.loaders.builtins import _grdi
 from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
 from tests._support import sentinel2 as s2
 
@@ -57,7 +59,7 @@ def test_las_palmas_has_its_season_and_its_levels(tmp_path: Path) -> None:
     assert details["hot_season"] == ["2025-07-01", "2025-11-01"]
     assert len(details["landsat_scene_ids"]) >= 25
     assert len(details["sentinel2_scene_ids"]) >= 25
-    assert set(details["keys_written"]) == {
+    assert set(details["keys_written"]) - set(_grdi.LAYERS) == {
         "lst_c",
         "albedo",
         "ndvi_hot",
@@ -87,3 +89,18 @@ def test_las_palmas_has_its_season_and_its_levels(tmp_path: Path) -> None:
         float,
     )
     assert np.mean(ranks == legacy) > 0.8
+
+
+def test_las_palmas_grdi_is_the_reference_runs() -> None:
+    root = _grdi.directory()
+    if _grdi.missing_files(root):
+        pytest.skip("needs a GRDI copy under GHSCI_STORAGE__REFERENCE_DIR")
+    region = gpd.read_file(FIXTURES / "lp_inputs.gpkg", layer="region").to_crs(4326)
+    layers = _grdi.read(root, region.geometry.iloc[0].bounds)
+    assert layers is not None
+    for column, (key, tolerance) in enumerate((("shdi", 5.0), ("imr", 0.01))):
+        reference = gpd.read_file(FIXTURES / "lp_R-A.gpkg", layer=f"guhvi_{key}")
+        cells = list(reference.to_crs(4326).geometry)
+        values = band_means(*layers, cells)[:, column]
+        errors = values - reference["b1"].to_numpy(float)
+        assert np.sqrt(np.nanmean(errors**2)) < tolerance

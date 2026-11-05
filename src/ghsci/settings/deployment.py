@@ -258,6 +258,9 @@ class StorageSettings(BaseModel):
     data_dir: Path = Path("data")
     global_db_path: Path = Path("data/global.duckdb")
     project_db_dir: Path = Path("data/projects")
+    reference_dir: Path = Path("/opt/ghsci/reference")
+    """Files an operator keeps by hand, because a run cannot fetch them (GRDI,
+    ``docs/DEPLOY.md``). Outside ``data_dir``, so no reset takes them."""
     uploads_dir: Path | None = None
     """Allowlist root for client-supplied file paths (e.g.,
     ``sources.population.params.source_path``). When set, the

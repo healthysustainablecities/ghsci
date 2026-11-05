@@ -386,9 +386,12 @@ def provision_apply(
                 "through Microsoft Planetary Computer. Contains modified Copernicus "
                 "Sentinel data, through Earth Search (Element 84). CHELSA V2.1 "
                 "(Karger et al.). Global LCZ map v3 (Demuzere et al.). WorldPop "
-                "R2025A age structure (WorldPop, University of Southampton)",
+                "R2025A age structure (WorldPop, University of Southampton). GRDI v1 "
+                "(CIESIN, Columbia University; NASA SEDAC, "
+                "https://doi.org/10.7927/3xxe-ap97), whose SHDI layer derives from "
+                "Global Data Lab's SHDI v4.0 (https://globaldatalab.org)",
                 "license": "USGS public domain; Copernicus Sentinel data terms; CC0; "
-                "CC BY 4.0",
+                "CC BY 4.0; Global Data Lab terms (non-commercial use)",
                 "citations": [],
             },
         ).id
