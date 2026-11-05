@@ -255,7 +255,11 @@ class ReportPhase:
         from ghsci.analytics.snapshots import open_generation_snapshot
         from ghsci.catalog.attribution import credits_metadata, read_credits
         from ghsci.reports.about import about_figures
-        from ghsci.reports.build import build_context, result_set_ids
+        from ghsci.reports.build import (
+            build_context,
+            large_green_spaces,
+            result_set_ids,
+        )
         from ghsci.spatial.snapshots import materialize_generation_snapshots
 
         # the layer files credited as the run's publisher credits them: what the
@@ -275,7 +279,15 @@ class ReportPhase:
         snapshot = open_generation_snapshot(self._artifact_root, self._generation)
         with self._local_paths() as local_path:
             context = build_context(
-                snapshot, self._project, imagery=self._imagery, local_path=local_path
+                snapshot,
+                self._project,
+                imagery=self._imagery,
+                local_path=local_path,
+                green_spaces=(
+                    large_green_spaces(self._project_backend)
+                    if self._project.green_space.enabled
+                    else ()
+                ),
             )
         result_sets = result_set_ids(snapshot, self._project.street_network.profile)
         # dated by its results, not by the snapshot rewritten above: the date

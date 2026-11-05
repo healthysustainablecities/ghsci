@@ -160,6 +160,7 @@
             "osm",
             "population",
             "gtfs",
+            "imagery",
             "reference_benchmark"
           ],
           "title": "Role",
@@ -223,6 +224,17 @@
           ],
           "default": null,
           "title": "Grain M"
+        },
+        "imagery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportImagery"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "methods": {
           "items": {
@@ -308,6 +320,11 @@
           "title": "Boundaries",
           "type": "string"
         },
+        "imagery": {
+          "default": "",
+          "title": "Imagery",
+          "type": "string"
+        },
         "osm": {
           "default": "",
           "title": "Osm",
@@ -348,6 +365,120 @@
         "path"
       ],
       "title": "ReportImage",
+      "type": "object"
+    },
+    "ReportImagery": {
+      "additionalProperties": false,
+      "description": "The inputs of the green space and urban heat pages, as their runs recorded\nthem. A field is None where the project has no such input.",
+      "properties": {
+        "age_structure": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Age Structure"
+        },
+        "climate_zones": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Climate Zones"
+        },
+        "deprivation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deprivation"
+        },
+        "green_scenes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Green Scenes"
+        },
+        "green_year": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Green Year"
+        },
+        "hot_season": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hot Season"
+        },
+        "landsat_scenes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Landsat Scenes"
+        },
+        "sentinel2_scenes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sentinel2 Scenes"
+        }
+      },
+      "title": "ReportImagery",
       "type": "object"
     },
     "ReportLanguage": {
@@ -575,6 +706,52 @@
       "additionalProperties": false,
       "description": "City-level shares printed in the text, in percent (0-100). None where\nthe project has no value (printed as 0, as legacy does).",
       "properties": {
+        "green_cover": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Green Cover"
+        },
+        "green_space_access": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Green Space Access"
+        },
+        "heat_most_vulnerable": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Heat Most Vulnerable"
+        },
+        "hot_season_end": {
+          "default": "",
+          "title": "Hot Season End",
+          "type": "string"
+        },
+        "hot_season_start": {
+          "default": "",
+          "title": "Hot Season Start",
+          "type": "string"
+        },
         "intersection_density_meets": {
           "anyOf": [
             {
@@ -898,6 +1075,7 @@
       "$ref": "#/$defs/ReportCitations",
       "default": {
         "boundaries": "",
+        "imagery": "",
         "osm": "",
         "population": ""
       }
@@ -955,7 +1133,11 @@
           "population_density",
           "intersection_density",
           "public_transport",
-          "public_open_space"
+          "public_open_space",
+          "green_cover",
+          "green_space_access",
+          "land_surface_temperature",
+          "heat_vulnerability"
         ]
       },
       "title": "Maps",
@@ -970,13 +1152,18 @@
       "$ref": "#/$defs/ReportingConfig"
     },
     "schema_version": {
-      "default": 6,
+      "default": 7,
       "title": "Schema Version",
       "type": "integer"
     },
     "stats": {
       "$ref": "#/$defs/ReportStats",
       "default": {
+        "green_cover": null,
+        "green_space_access": null,
+        "heat_most_vulnerable": null,
+        "hot_season_end": "",
+        "hot_season_start": "",
         "intersection_density_meets": null,
         "intersection_density_threshold": null,
         "large_open_space": null,

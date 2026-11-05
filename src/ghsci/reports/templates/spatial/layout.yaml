@@ -1,5 +1,5 @@
-# Legacy GHSCI's spatial report layout (global-indicators 08f9614e,
-# _report_configuration.xlsx, sheet 'spatial'), written by
+# Legacy GHSCI's spatial report layout (global-indicators earth-engine 9bdbad12,
+# _report_configuration.xlsx, sheet 'spatial_ee'), written by
 # scripts/import_legacy_report_layout.py. Units: mm from the top-left of an A4
 # page. A text box's height (y2 - y1) is its LINE height: text flows down past
 # y2, as fpdf2's multi_cell does. Elements draw in priority order (then sheet
@@ -13,6 +13,8 @@ elements:
 - {"row": 7, "page": 7, "name": "title_city", "type": "T", "box": [0, 10, 200, 13], "priority": 5, "key": "title_city", "size": 10, "bold": true, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "R", "multiline": false}
 - {"row": 8, "page": 9, "name": "title_city", "type": "T", "box": [0, 10, 200, 13], "priority": 5, "key": "title_city", "size": 10, "bold": true, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "R", "multiline": false}
 - {"row": 9, "page": 11, "name": "title_city", "type": "T", "box": [0, 10, 200, 13], "priority": 5, "key": "title_city", "size": 10, "bold": true, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "R", "multiline": false}
+- {"row": 10, "page": 13, "name": "title_city", "type": "T", "box": [0, 10, 200, 13], "priority": 5, "key": "title_city", "size": 10, "bold": true, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "R", "multiline": false}
+- {"row": 11, "page": 15, "name": "title_city", "type": "T", "box": [0, 10, 200, 13], "priority": 5, "key": "title_city", "size": 10, "bold": true, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "R", "multiline": false}
 - {"row": 12, "page": 1, "name": "title_series_line2", "type": "T", "box": [28, 155, 200, 163], "priority": 4, "size": 14, "bold": true, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "L", "multiline": true}
 - {"row": 13, "page": 1, "name": "title_series_line1", "type": "T", "box": [28, 163, 200, 169], "priority": 3, "key": "title_series_line1", "size": 14, "bold": false, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "L", "multiline": true}
 - {"row": 15, "page": 1, "name": "disclaimer", "type": "T", "box": [28, 171, 200, 177], "priority": 0, "key": "disclaimer", "size": 9, "bold": false, "italic": true, "fg": "584b9f", "bg": "FFFFFF", "align": "L", "multiline": true}
@@ -101,13 +103,30 @@ elements:
 - {"row": 110, "page": 11, "name": "pos_description", "type": "T", "box": [14, 33, 196, 38], "priority": 2, "key": "pos_description", "size": 12, "bold": false, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
 - {"row": 111, "page": 11, "name": "pct_access_500m_public_open_space_large_score", "type": "I", "box": [14, 80, 196, 245], "priority": 2}
 - {"row": 112, "page": 11, "name": "pct_access_500m_public_open_space_large_score_label", "type": "T", "box": [30, 253, 180, 261], "priority": 2, "size": 16, "bold": false, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "C", "multiline": true}
-- {"row": 113, "page": 12, "name": "executive_summary", "type": "T", "box": [14, 20, 196, 25], "priority": 2, "key": "executive_summary", "size": 14, "bold": true, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
-- {"row": 114, "page": 12, "name": "summary_spatial", "type": "T", "box": [14, 33, 196, 38], "priority": 2, "key": "summary_spatial", "size": 12, "bold": false, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
-- {"row": 115, "page": 12, "name": "line1", "type": "L", "box": [14, 200, 196, 200], "priority": 2, "size": 0, "fg": "000000", "bg": "FFFFFF"}
-- {"row": 116, "page": 12, "name": "citation_word", "type": "T", "box": [14, 208, 196, 212], "priority": 2, "key": "citation_word", "size": 12, "bold": true, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
-- {"row": 117, "page": 12, "name": "citation_doi", "type": "T", "box": [14, 214, 196, 218], "priority": 2, "size": 10, "bold": false, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
-- {"row": 118, "page": 12, "name": "cc", "type": "I", "box": [14, 248, 24, 258], "priority": 2}
-- {"row": 119, "page": 12, "name": "by", "type": "I", "box": [26, 248, 36, 258], "priority": 2}
-- {"row": 120, "page": 12, "name": "nc", "type": "I", "box": [38, 248, 48, 258], "priority": 2}
-- {"row": 121, "page": 12, "name": "licence_url", "type": "W", "box": [14, 263, 196, 266], "priority": 2, "key": "licence_url", "size": 10, "bold": false, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true, "text": "This work is licenced under a Creative Commons CC BY-NC Attribution-NonCommercial 4.0 International License.", "link": "https://creativecommons.org/licenses/by-nc/4.0/"}
-- {"row": 122, "page": 12, "name": "line1", "type": "L", "box": [14, 274, 196, 274], "priority": 2, "size": 0, "fg": "000000", "bg": "FFFFFF"}
+- {"row": 113, "page": 12, "name": "Urban air quality, and nature-based solutions", "type": "T", "box": [14, 20, 196, 25], "priority": 2, "key": "urban_air_quality_and_nature_based_solutions", "size": 14, "bold": true, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
+- {"row": 114, "page": 12, "name": "Climate resilient cities policies description", "type": "T", "box": [14, 33, 196, 38], "priority": 2, "key": "climate_resilient_cities_policies_description", "size": 12, "bold": false, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
+- {"row": 115, "page": 12, "name": "green_space_header", "type": "T", "box": [14, 70, 180, 75], "priority": 3, "key": "green_space_header", "size": 12, "bold": true, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": false}
+- {"row": 116, "page": 12, "name": "overall_greenery", "type": "I", "box": [14, 80, 196, 245], "priority": 2}
+- {"row": 117, "page": 12, "name": "overall_greenery_label", "type": "T", "box": [30, 253, 180, 261], "priority": 2, "key": "overall_greenery_label", "size": 16, "bold": false, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "C", "multiline": true}
+- {"row": 118, "page": 13, "name": "lpugs_header", "type": "T", "box": [14, 20, 180, 25], "priority": 3, "key": "lpugs_header", "size": 12, "bold": true, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": false}
+- {"row": 119, "page": 13, "name": "green_space_accessibility", "type": "I", "box": [14, 60, 196, 225], "priority": 2}
+- {"row": 120, "page": 13, "name": "green_space_accessibility_label", "type": "T", "box": [30, 233, 180, 241], "priority": 2, "key": "green_space_accessibility_label", "size": 16, "bold": false, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "C", "multiline": true}
+- {"row": 121, "page": 14, "name": "Climate disaster risk reduction", "type": "T", "box": [14, 20, 196, 25], "priority": 2, "key": "climate_disaster_risk_reduction", "size": 14, "bold": true, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
+- {"row": 122, "page": 14, "name": "Climate disaster risk reduction description", "type": "T", "box": [14, 33, 196, 38], "priority": 2, "key": "climate_disaster_risk_reduction_description", "size": 12, "bold": false, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
+- {"row": 123, "page": 14, "name": "urban_heat_exposure_header", "type": "T", "box": [14, 70, 180, 75], "priority": 3, "key": "urban_heat_exposure_header", "size": 12, "bold": true, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": false}
+- {"row": 124, "page": 14, "name": "land_surface_temperature", "type": "I", "box": [14, 80, 196, 245], "priority": 2, "key": "land_surface_temperature"}
+- {"row": 125, "page": 14, "name": "land_surface_temperature_label", "type": "T", "box": [14, 253, 196, 261], "priority": 2, "key": "land_surface_temperature_label", "size": 16, "bold": false, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "C", "multiline": true}
+- {"row": 126, "page": 15, "name": "guhvi_header", "type": "T", "box": [14, 20, 180, 25], "priority": 3, "key": "guhvi_header", "size": 12, "bold": true, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": false}
+- {"row": 127, "page": 15, "name": "guhvi_description", "type": "T", "box": [14, 33, 196, 38], "priority": 2, "key": "guhvi_description", "size": 12, "bold": false, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
+- {"row": 128, "page": 15, "name": "global_urban_heat_vulnerability_index", "type": "I", "box": [14, 60, 196, 225], "priority": 2}
+- {"row": 129, "page": 15, "name": "global_urban_heat_vulnerability_index_label", "type": "T", "box": [14, 233, 196, 241], "priority": 2, "key": "global_urban_heat_vulnerability_index_label", "size": 16, "bold": false, "italic": false, "fg": "584b9f", "bg": "FFFFFF", "align": "C", "multiline": true}
+- {"row": 130, "page": 16, "name": "executive_summary", "type": "T", "box": [14, 20, 196, 25], "priority": 2, "key": "executive_summary", "size": 14, "bold": true, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
+- {"row": 131, "page": 16, "name": "summary_spatial", "type": "T", "box": [14, 33, 196, 38], "priority": 2, "key": "summary_spatial", "size": 12, "bold": false, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
+- {"row": 132, "page": 16, "name": "line1", "type": "L", "box": [14, 200, 196, 200], "priority": 2, "size": 0, "fg": "000000", "bg": "FFFFFF"}
+- {"row": 133, "page": 16, "name": "citation_word", "type": "T", "box": [14, 208, 196, 212], "priority": 2, "key": "citation_word", "size": 12, "bold": true, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
+- {"row": 134, "page": 16, "name": "citation_doi", "type": "T", "box": [14, 214, 196, 218], "priority": 2, "size": 10, "bold": false, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true}
+- {"row": 135, "page": 16, "name": "cc", "type": "I", "box": [14, 248, 24, 258], "priority": 2}
+- {"row": 136, "page": 16, "name": "by", "type": "I", "box": [26, 248, 36, 258], "priority": 2}
+- {"row": 137, "page": 16, "name": "nc", "type": "I", "box": [38, 248, 48, 258], "priority": 2}
+- {"row": 138, "page": 16, "name": "licence_url", "type": "W", "box": [14, 263, 196, 266], "priority": 2, "key": "licence_url", "size": 10, "bold": false, "italic": false, "fg": "000000", "bg": "FFFFFF", "align": "L", "multiline": true, "text": "This work is licenced under a Creative Commons CC BY-NC Attribution-NonCommercial 4.0 International License.", "link": "https://creativecommons.org/licenses/by-nc/4.0/"}
+- {"row": 139, "page": 16, "name": "line1", "type": "L", "box": [14, 274, 196, 274], "priority": 2, "size": 0, "fg": "000000", "bg": "FFFFFF"}

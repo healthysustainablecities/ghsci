@@ -9,7 +9,8 @@
 //   lang, region, dir, fonts, title, author, keywords, keep_words,
 //   texts {element name: string}, images {"page:name" or name: {src, alt}},
 //   figures {name: {size, layers, texts, legend}} (see figure-element),
-//   hidden [element names], shifts {"page:name" or "name": {dx, dy} in mm},
+//   hidden [element names], skipped_pages [pages not printed],
+//   shifts {"page:name" or "name": {dx, dy} in mm},
 //   about {lang, dir, title, items [{label, body}], credits_title, credits [string]}
 //   or none.
 // Strings are inserted as text, never evaluated as markup.
@@ -213,7 +214,7 @@
   }
 }
 
-#let pages = layout.map(e => e.page).dedup().sorted()
+#let pages = layout.map(e => e.page).dedup().sorted().filter(p => p not in view.skipped_pages)
 #for (index, p) in pages.enumerate() {
   if index > 0 { pagebreak() }
   for e in layout.filter(e => e.page == p).sorted(key: e => (e.priority, e.row)) {

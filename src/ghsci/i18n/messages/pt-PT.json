@@ -149,7 +149,7 @@
 	"normalised_difference_vegetation_index_ndvi": "Índice de Vegetação por Diferença Normalizada (NDVI)",
 	"large_public_green_space": "Grandes espaços verdes públicos",
 	"access_within_500m": "Acesso a menos de 500 m",
-	"land_surface_temperature": "Temperatura da superfície terrestre (units)",
+	"land_surface_temperature": "Temperatura da superfície terrestre ({units})",
 	"green_space_header": "Cobertura vegetal",
 	"green_space_description": "Os grandes espaços verdes públicos podem proporcionar múltiplos benefícios para a saúde e para o ambiente, mitigando o calor urbano, melhorando a qualidade do ar e a biodiversidade, e promovendo a atividade física, as interações sociais e o bem-estar mental.",
 	"overall_greenery_label": "{percent} da área terrestre da região de estudo cumpre o limiar de vegetação de NDVI médio anual ≥ 0,2",

@@ -1,6 +1,6 @@
 """ReportContext + language -> the view model the Typst template draws.
 
-Every text on the spatial report's 12 pages, built the way legacy GHSCI builds
+Every text on the spatial report's pages, built the way legacy GHSCI builds
 it (``ghsci.py`` ``get_phrases`` :2980-3148, ``get_citations`` :3732-3782;
 ``_utils.py`` ``_pdf_insert_*`` :2603-3243, ``format_template_context``
 :3314-3413), with the legacy defects the report register lists fixed:
@@ -41,7 +41,14 @@ import yaml
 from ghsci.catalog.attribution import Credit
 from ghsci.i18n import BASE_LOCALE, Catalogue
 from ghsci.reports import figures as F
-from ghsci.reports.context import ReportAbout, ReportContext, ReportMap, ReportPicture
+from ghsci.reports.context import (
+    MapName,
+    ReportAbout,
+    ReportContext,
+    ReportImagery,
+    ReportMap,
+    ReportPicture,
+)
 
 TEMPLATE = "spatial"
 
@@ -253,6 +260,9 @@ def build_view(
         "images": images,
         "figures": figures,
         "hidden": hidden,
+        "skipped_pages": [
+            page for page, name in _OPTIONAL_PAGES.items() if name not in context.maps
+        ],
         "shifts": shifts,
         "timestamp": int(context.created_at.timestamp()),
         "about": _about(cat, context.about) if context.about is not None else None,
@@ -332,7 +342,27 @@ _MAPS = {
         "public_open_space",
         "pos_header",
     ),
+    "overall_greenery": ("green_cover", "green_space_header"),
+    "green_space_accessibility": ("green_space_access", "lpugs_header"),
+    "land_surface_temperature": (
+        "land_surface_temperature",
+        "urban_heat_exposure_header",
+    ),
+    "global_urban_heat_vulnerability_index": ("heat_vulnerability", "guhvi_header"),
 }
+
+#: A page printed only for a project with its map, as legacy's ``spatial_ee`` sheet
+#: prints these for a project with Earth Engine. A project with neither family has
+#: legacy's twelve pages.
+_OPTIONAL_PAGES: dict[int, MapName] = {
+    12: "green_cover",
+    13: "green_space_access",
+    14: "land_surface_temperature",
+    15: "heat_vulnerability",
+}
+
+#: Countries that read temperature in Fahrenheit (legacy ``_utils.py`` :1656-1662).
+_FAHRENHEIT = frozenset({"US", "BS", "FM", "KY", "PW"})
 
 
 def _map(
@@ -350,6 +380,12 @@ def _map(
             return {-6.0: cat.t("low"), 0.0: cat.t("average"), 6.0: cat.t("high")}.get(
                 tick, ""
             )
+        if name == "green_cover":
+            return cat.percent(tick, 0)
+        if name == "land_surface_temperature":
+            return _temperature(cat, tick)
+        if kind.classes:
+            return cat.t("low") if tick == kind.ticks[0] else cat.t("high")
         if not kind.threshold:
             return cat.t("no") if tick == vmin else cat.t("yes")
         mantissa, prefix = F.eng_mantissa(tick)
@@ -403,6 +439,13 @@ def _map(
     texts.append(
         _placed(north, (layout.ax[0] + 1.03 * layout.ax[2], layout.ax[1]), 14, va="top")
     )
+    if kind.captioned:
+        caption = (
+            cat.t("guhvi_caption")
+            if kind.classes
+            else cat.t("land_surface_temperature", units=_temperature_unit(cat))
+        )
+        texts.append(_placed(caption, (x + w / 2, y + h + 21), 12, va="top"))
     if threshold is not None:  # at 1.5 of the bar's height, 1 mm up
         texts.append(
             _placed(target, (along(threshold[0]), y - 0.5 * h - F.PT_PER_MM), 11)
@@ -435,6 +478,16 @@ def _map(
             )
         )
     return {"size": size, "layers": layers, "texts": texts}
+
+
+def _temperature_unit(cat: Catalogue) -> str:
+    return "°F" if cat.locale.territory in _FAHRENHEIT else "°C"
+
+
+def _temperature(cat: Catalogue, celsius: float) -> str:
+    unit = _temperature_unit(cat)
+    value = celsius * 9 / 5 + 32 if unit == "°F" else celsius
+    return f"{cat.number(value, '0.0')}{unit}"
 
 
 def _study_region(
@@ -658,6 +711,21 @@ def _stat_sentences(
         )
         .replace("\n", " ")
         .replace("  ", " "),
+        "overall_greenery_label": cat.t(
+            "overall_greenery_label", percent=pct(s.green_cover)
+        ),
+        "green_space_accessibility_label": cat.t(
+            "green_space_accessibility_label", percent=pct(s.green_space_access)
+        ),
+        "land_surface_temperature_label": cat.t(
+            "land_surface_temperature_label",
+            start_date=s.hot_season_start,
+            end_date=s.hot_season_end,
+        ),
+        "global_urban_heat_vulnerability_index_label": cat.t(
+            "global_urban_heat_vulnerability_index_label",
+            percent=pct(s.heat_most_vulnerable),
+        ),
     }
 
 
@@ -672,7 +740,8 @@ def _citations(cat: Catalogue, context: ReportContext, words: dict[str, str]) ->
         f"{cat.t('citation_population')}: {c.population}\n\n"
         f"{cat.t('citation_boundaries')}: {c.boundaries}\n\n"
         f"{cat.t('citation_features')}: {c.osm}\n\n"
-        f"{cat.t('citation_colour')}: {_COLOUR_CITATION}"
+        + (f"{cat.t('citation_imagery')}: {c.imagery}\n\n" if c.imagery else "")
+        + f"{cat.t('citation_colour')}: {_COLOUR_CITATION}"
     )
     authors = cat.t("authors", author_names=_author_names(cat, context))
     translators = cat.messages.get("translation_names", "")
@@ -841,6 +910,8 @@ def _about(report: Catalogue, about: ReportAbout) -> dict[str, Any]:
         ("about_grain", f"{grain}. {sensitivity}"),
         ("about_coverage_gate", gate),
     ]
+    if about.imagery is not None:
+        items.append(("about_imagery", _imagery(cat, about.imagery, not_recorded)))
     return {
         "lang": cat.locale.language,
         "dir": cat.direction,
@@ -849,6 +920,38 @@ def _about(report: Catalogue, about: ReportAbout) -> dict[str, Any]:
         "credits_title": cat.t("about_credits"),
         "credits": [_credit(cat, credit) for credit in about.credits],
     }
+
+
+def _imagery(cat: Catalogue, imagery: ReportImagery, not_recorded: str) -> str:
+    """The inputs of the green space and urban heat pages, a line each."""
+    lines = []
+    if imagery.green_scenes is not None:
+        lines.append(
+            cat.t(
+                "about_imagery_green",
+                year=str(imagery.green_year),
+                scenes=cat.number(imagery.green_scenes),
+            )
+        )
+    if imagery.hot_season is not None:
+        lines.append(
+            cat.t(
+                "about_imagery_heat",
+                start=imagery.hot_season[0],
+                end=imagery.hot_season[1],
+                landsat=cat.number(imagery.landsat_scenes or 0),
+                sentinel2=cat.number(imagery.sentinel2_scenes or 0),
+            )
+        )
+        lines.append(
+            cat.t(
+                "about_imagery_inputs",
+                zones=imagery.climate_zones or not_recorded,
+                ages=imagery.age_structure or not_recorded,
+                deprivation=imagery.deprivation or not_recorded,
+            )
+        )
+    return "\n".join(lines)
 
 
 def _days(cat: Catalogue, days: Sequence[int]) -> str:

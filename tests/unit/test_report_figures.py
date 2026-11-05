@@ -234,3 +234,40 @@ def test_study_region_map_layers() -> None:
     alone = F.study_region_map(region)
     assert "url(#hatch)" not in alone.svg and 'stroke-width="2"' in alone.svg
     assert "<text" not in svg
+
+
+def test_a_ramp_runs_between_its_two_ends() -> None:
+    colours = F.palette(F.MAP_KINDS["green_cover"])
+    assert (colours[0], colours[-1]) == ("#d1e97c", "#001d00")
+    assert len(colours) == 256
+
+
+def test_no_access_is_left_undrawn_on_the_green_space_map() -> None:
+    kind = F.MAP_KINDS["green_space_access"]
+    colours = F.palette(kind)
+    assert F.cell_colour(kind, 0.0, 0.0, 100.0, colours) is None
+    assert F.cell_colour(kind, 100.0, 0.0, 100.0, colours) == "#facdfa"
+
+
+def test_each_vulnerability_class_has_its_own_colour_and_box() -> None:
+    kind = F.MAP_KINDS["heat_vulnerability"]
+    colours = F.palette(kind)
+    assert len(set(colours)) == 5
+    cells = [F.cell_colour(kind, c, 1.0, 6.0, colours) for c in (1.0, 3.0, 5.0)]
+    assert cells == [colours[0], colours[2], colours[4]]
+
+
+def test_a_flat_temperature_map_still_has_a_scale() -> None:
+    drawn = F.report_map(
+        "land_surface_temperature", [(shapely.box(0, 0, 100, 100), 30.0)], None
+    )
+    assert (drawn.data_min, drawn.data_max) == (30.0, 31.0)
+
+
+def test_large_green_spaces_lie_over_the_access_map() -> None:
+    cell = (shapely.box(0, 0, 100, 100), 100.0)
+    plain = F.report_map("green_space_access", [cell], None)
+    park = shapely.box(10, 10, 50, 50)
+    drawn = F.report_map("green_space_access", [cell], None, on_top=[park])
+    assert "#8ecc3c" in drawn.svg and "#8ecc3c" not in plain.svg
+    assert drawn.svg.index("#facdfa") < drawn.svg.index("#8ecc3c")

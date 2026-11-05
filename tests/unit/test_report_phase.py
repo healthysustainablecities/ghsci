@@ -130,7 +130,7 @@ class _ProjectBackend:
             )
         )
         sources = {
-            role: SimpleNamespace(id=uuid4(), integration_role=role)
+            role: SimpleNamespace(id=uuid4(), integration_role=role, slot_name=role)
             for role in ("osm", "population", "gtfs")
         }
         self.source_catalog = SimpleNamespace(list=lambda: list(sources.values()))

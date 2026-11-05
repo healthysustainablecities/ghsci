@@ -49,6 +49,8 @@ AUTO_LOCATOR_STEPS = (1.0, 2.0, 2.5, 5.0, 10.0)
 #: and it makes the output independent of the last bits PROJ and GEOS produce.
 SVG_GRID = 0.1
 _SEAM = 0.2  # the outline that closes the seams between map colours, pt
+_GREEN_SPACE = "#8ecc3c"  # legacy's large public green spaces (``_utils.py`` :1568)
+_CAPTION_LINE = 16.0  # a caption's line under a colour bar's labels, pt
 
 _ENG_PREFIXES = {-24: "y", -21: "z", -18: "a", -15: "f", -12: "p", -9: "n",
                  -6: "\N{MICRO SIGN}", -3: "m", 0: "", 3: "k", 6: "M", 9: "G",
@@ -225,11 +227,13 @@ def map_svg(
     width_pt: float,
     fill_opacity: float = 1.0,
     boundary: Any = None,
+    on_top: Sequence[Any] = (),
 ) -> str:
     """A text-free SVG map: ``cells`` (projected shapely polygons, each with
     its fill colour or None for no fill) inside ``extent``, drawn ``width_pt``
     points wide, over an optional ``boundary`` outline in black at 50% opacity
-    (legacy: line width 1, alpha 0.5).
+    (legacy: line width 1, alpha 0.5), under the polygons ``on_top`` in legacy's
+    green space green.
 
     Cells of one colour are drawn as one path, and ``fill_opacity`` applies to
     the cells as a whole (no seams, no double opacity where colours meet).
@@ -272,6 +276,11 @@ def map_svg(
             f'fill-rule="evenodd" d="{_path(shape)}"/>'
         )
     parts.append("</g>")
+    if len(on_top):
+        parts.append(
+            f'<path fill="{_GREEN_SPACE}" fill-opacity="{fill_opacity:g}" '
+            f'fill-rule="evenodd" d="{_path(to_svg(_merge(list(on_top))))}"/>'
+        )
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
 
@@ -403,6 +412,16 @@ class MapKind:
     distribution map (``spatial_dist_map``): cells at 70% over a fixed range."""
     value_range: tuple[float, float] | None = None
     ticks: tuple[float, ...] = ()
+    ramp: tuple[str, str] | None = None
+    """The two ends of the colour scale; None for batlow."""
+    empty_at_zero: bool = False
+    """A value of 0 is not drawn, as a transparent end of a scale."""
+    data_ends: bool = False
+    """The scale runs over the data, with a tick at each end."""
+    classes: int = 0
+    """Whole classes from 1, each one colour and one box of the colour bar."""
+    captioned: bool = False
+    """A caption sits under the colour bar's labels."""
 
     @property
     def colour_bar_gap(self) -> float:
@@ -422,7 +441,58 @@ MAP_KINDS: dict[str, MapKind] = {
     "public_open_space": MapKind(False, (0.0, 100.0), (0.0, 100.0)),
     "population_density": MapKind(True),
     "intersection_density": MapKind(True),
+    # Legacy's map of annual mean NDVI at 50 m (``ee_overall_greenery_map``, :1352), as
+    # the share of each cell that is green, with its colours.
+    "green_cover": MapKind(
+        False, (0.0, 100.0), (0.0, 100.0), ramp=("#d1e97c", "#001d00")
+    ),
+    # Legacy's pink from transparent to solid (:1510): over a greyscale basemap, a
+    # scale from white with the cells of no access undrawn.
+    "green_space_access": MapKind(
+        False,
+        (0.0, 100.0),
+        (0.0, 100.0),
+        ramp=("#ffffff", "#facdfa"),
+        empty_at_zero=True,
+    ),
+    "land_surface_temperature": MapKind(False, data_ends=True, captioned=True),
+    # Boxes 1 to 5 run from 1 to 6, with Low and High under the first and the last.
+    "heat_vulnerability": MapKind(
+        False, (1.0, 6.0), (1.5, 5.5), classes=5, captioned=True
+    ),
 }
+
+
+def palette(kind: MapKind) -> list[str]:
+    """The colours of a map's scale, lowest first."""
+    table = [_batlow_hex(i) for i in range(len(batlow()))]
+    if kind.classes:
+        last = len(table) - 1
+        return [table[i * last // (kind.classes - 1)] for i in range(kind.classes)]
+    if kind.ramp is None:
+        return table
+    low, high = (tuple(int(end[i : i + 2], 16) for i in (1, 3, 5)) for end in kind.ramp)
+    return [
+        "#"
+        + "".join(
+            f"{round(a + (b - a) * i / (len(table) - 1)):02x}"
+            for a, b in zip(low, high, strict=True)
+        )
+        for i in range(len(table))
+    ]
+
+
+def cell_colour(
+    kind: MapKind, value: float, vmin: float, vmax: float, colours: Sequence[str]
+) -> str | None:
+    """A cell's colour on a map's scale; None to leave it undrawn."""
+    if math.isnan(value) or (kind.empty_at_zero and value == 0):
+        return None
+    if kind.classes:
+        return colours[int(value) - 1]
+    index = colour_index(value, vmin, vmax)
+    return None if index is None else colours[index]
+
 
 Box = tuple[float, float, float, float]
 """x, y, width, height in points; the origin top left unless said otherwise."""
@@ -474,6 +544,8 @@ def map_layout(
         left.append(x - threshold[1] / 2)
         right.append(x + threshold[1] / 2)
     bottom = cax[1] - _TICK_DROP - _TICK_TEXT
+    if kind.captioned:
+        bottom -= _CAPTION_LINE
     top = ax[1] + ax[3]  # the north arrow's text hangs from the map's top
     margin_left = max(first[0] - min(left), 0) + _TIGHT_PAD
     margin_right = max(max(right) - first[0] - first[2], 0) + _TIGHT_PAD
@@ -513,6 +585,8 @@ def _top_left(box: Box, height: float) -> Box:
 def _map_ticks(
     kind: MapKind, vmin: float, vmax: float, bar_width: float
 ) -> tuple[float, ...]:
+    if kind.data_ends:
+        return (vmin, vmax)
     if not kind.threshold:
         return kind.ticks
     return tuple(max_n_locator(vmin, vmax, tick_space(bar_width), AUTO_LOCATOR_STEPS))
@@ -594,10 +668,9 @@ def map_overlay_svg(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(MAP_WIDTH)} '
         f'{_n(MAP_HEIGHT)}" width="{_n(MAP_WIDTH)}pt" height="{_n(MAP_HEIGHT)}pt">'
     ]
-    colours = batlow()
+    colours = palette(kind)
     band = w / len(colours)
-    for i, rgb in enumerate(colours):
-        hexa = "#" + "".join(f"{round(c * 255):02x}" for c in rgb)
+    for i, hexa in enumerate(colours):
         # each band overlaps the next by 0.1 pt, so no seam shows between them
         width = band + (SVG_GRID if i < len(colours) - 1 else 0)
         parts.append(
@@ -608,7 +681,7 @@ def map_overlay_svg(
         f'<rect x="{_n(x)}" y="{_n(y)}" width="{_n(w)}" height="{_n(h)}" '
         'fill="none" stroke="#000000" stroke-width="0.8"/>'
     )
-    for tick in layout.ticks:
+    for tick in () if kind.classes else layout.ticks:
         tx = x + (tick - vmin) / (vmax - vmin) * w
         parts.append(
             f'<path fill="none" stroke="#000000" stroke-width="0.8" '
@@ -805,13 +878,17 @@ def report_map(
     cells: Iterable[tuple[Any, float]],
     boundary: Any,
     criteria: float | None = None,
+    on_top: Sequence[Any] = (),
 ) -> ReportMap:
     """A map for the report: ``cells`` (projected polygons with their value;
-    NaN for none) coloured as legacy colours them, inside legacy's extent."""
+    NaN for none) coloured as legacy colours them, inside legacy's extent, with
+    the polygons ``on_top`` over them."""
     kind = MAP_KINDS[name]
     geometries, values = zip(*cells, strict=True)
     finite = [v for v in values if not math.isnan(v)]
     data_min, data_max = (min(finite), max(finite)) if finite else (0.0, 1.0)
+    if kind.data_ends and data_max == data_min:
+        data_max = data_min + 1  # a scale needs two ends
     vmin, vmax = kind.value_range or (data_min, data_max)
     if name == "walkability":  # clipped before plotting (``_utils.py`` :547-549)
         values = tuple(v if math.isnan(v) else min(6.0, max(-6.0, v)) for v in values)
@@ -822,12 +899,18 @@ def report_map(
         extent[3] - extent[1],
         kind.colour_bar_gap,
     )
+    colours = palette(kind)
     svg = map_svg(
-        zip(geometries, (batlow_hex(v, vmin, vmax) for v in values), strict=True),
+        zip(
+            geometries,
+            (cell_colour(kind, v, vmin, vmax, colours) for v in values),
+            strict=True,
+        ),
         extent=extent,
         width_pt=ax[2],  # about the drawn width: the boundary stays about 1 pt
         fill_opacity=kind.opacity,
         boundary=boundary,
+        on_top=on_top,
     )
     return ReportMap(
         svg=svg, extent=extent, data_min=data_min, data_max=data_max, criteria=criteria

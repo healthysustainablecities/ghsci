@@ -48,7 +48,8 @@ def _request(*, published: bool, snapshot_exists: bool = True) -> Any:
 
 def _project_backend() -> Any:
     rows = [
-        SimpleNamespace(integration_role=role, id=uuid4()) for role in ("osm", "gtfs")
+        SimpleNamespace(integration_role=role, slot_name=role, id=uuid4())
+        for role in ("osm", "gtfs")
     ]
     return SimpleNamespace(
         source_catalog=SimpleNamespace(list=lambda: rows),
@@ -78,7 +79,10 @@ def test_before_a_generation_is_published_no_timetable_is_named(request_: Any) -
 
 def test_a_csv_names_each_licence_and_the_full_credits() -> None:
     osm, feed = project_credits(
-        [SimpleNamespace(integration_role=r, id=uuid4()) for r in ("osm", "gtfs")],  # type: ignore[misc]
+        [
+            SimpleNamespace(integration_role=r, slot_name=r, id=uuid4())
+            for r in ("osm", "gtfs")
+        ],  # type: ignore[misc]
         gtfs=[las_palmas_template().sources.gtfs[0].metadata],  # type: ignore[list-item]
     )
     unstated = Credit(

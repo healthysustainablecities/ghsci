@@ -2,7 +2,7 @@
 
 Every value the report prints is ghsci's own, read from the published
 generation snapshot (``analytics.snapshots``): the city-level shares, the access
-profile, the five maps' cells, the study region. The project's settings supply
+profile, the maps' cells, the study region. The project's settings supply
 the names, narrative, photographs, sources and boundary layers; the bundled
 25-city reference supplies the comparison values and thresholds (legacy GHSCI's
 published constants, S5.4). Legacy's results never enter here.
@@ -14,8 +14,8 @@ phase gives (frozen from the deployment's source, ``reports.basemap``).
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
-from datetime import datetime
+from collections.abc import Callable, Sequence
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,7 @@ import shapely
 from ghsci.analytics.snapshots import GenerationSnapshot
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
 from ghsci.reports import figures as F
 from ghsci.reports.context import (
@@ -67,8 +68,31 @@ MAPS: dict[MapName, str] = {
     "intersection_density": "local_nh_intersection_density",
     "public_transport": "pct_access_500m_pt_gtfs_freq_20_score",
     "public_open_space": "pct_access_500m_public_open_space_large_score",
+    "green_cover": "grid_green_cover_pct",
+    "green_space_access": "pct_access_500m_large_public_green_space_score",
+    "land_surface_temperature": "urban_heat_land_surface_temp_c",
+    "heat_vulnerability": "urban_heat_guhvi_class",
 }
 _PT_ANY = "pct_access_500m_pt_any_score"
+_GREEN_COVER = "green_cover_pct"
+_GREEN_ACCESS = "pop_pct_access_500m_large_public_green_space_score"
+_HEAT_MOST_VULNERABLE = "pop_pct_urban_heat_guhvi_class_5_most_vulnerable"
+#: Each page family's map, and what it cites: the published method, and the data.
+_GREEN_CITATION = (
+    "Turner R, Higgs C, Heikinheimo V, et al. Geographical Analysis "
+    "2025;57(4):793-808. https://doi.org/10.1111/gean.70023; contains modified "
+    "Copernicus Sentinel data, through Earth Search (Element 84)"
+)
+_HEAT_CITATION = (
+    "Turner R, Higgs C, Sun C, et al. Urban Climate 2025;64:102716. "
+    "https://doi.org/10.1016/j.uclim.2025.102716; Landsat 8-9 courtesy of the U.S. "
+    "Geological Survey, through Microsoft Planetary Computer; contains modified "
+    "Copernicus Sentinel data, through Earth Search (Element 84); CHELSA V2.1 (Karger "
+    "et al. 2017); global local climate zone map v3 (Demuzere et al. 2022); WorldPop "
+    "R2025A age structure; GRDI v1 (CIESIN, Columbia University, "
+    "https://doi.org/10.7927/3xxe-ap97), whose SHDI layer derives from Global Data "
+    "Lab's SHDI v4.0 (https://globaldatalab.org)"
+)
 _SHARES = (
     "pop_pct_all_cities_walkability_above_median",
     "pop_pct_nh_population_density_meets_threshold",
@@ -76,7 +100,15 @@ _SHARES = (
 )
 #: Every indicator the report draws: its lineage, and its edges in the asset graph.
 REPORT_SLUGS: frozenset[str] = frozenset(
-    {*MAPS.values(), _PT_ANY, *_SHARES, *(slug for _, slug in ACCESS)}
+    {
+        *MAPS.values(),
+        _PT_ANY,
+        *_SHARES,
+        _GREEN_COVER,
+        _GREEN_ACCESS,
+        _HEAT_MOST_VULNERABLE,
+        *(slug for _, slug in ACCESS),
+    }
 )
 
 
@@ -86,13 +118,15 @@ def build_context(
     *,
     imagery: Imagery | None = None,
     local_path: Callable[[str, str], str] | None = None,
+    green_spaces: Sequence[Any] = (),
 ) -> ReportContext:
     """The report context of ``project``'s published ``snapshot``.
 
     ``local_path(path, field)`` turns a configured file (a photograph, a
     boundary layer; ``field`` names the setting) into one safe to read; the
     report phase stages it through the uploads sandbox. By default only the
-    shipped example assets resolve."""
+    shipped example assets resolve. ``green_spaces`` (WGS 84) are drawn over
+    the green space access map: a snapshot holds no open spaces."""
     resolve = local_path or _bundled_only
     region_wgs84, cells_wgs84, results = _read(snapshot, project.street_network.profile)
     crs = resolve_metric_crs(
@@ -124,7 +158,15 @@ def build_context(
             continue
         threshold = reference.thresholds.get(slug)
         drawn = F.report_map(
-            name, valued, region, threshold.criteria if threshold else None
+            name,
+            valued,
+            region,
+            threshold.criteria if threshold else None,
+            on_top=(
+                list(to_metric(np.array(list(green_spaces), dtype=object)))
+                if name == "green_space_access" and len(green_spaces)
+                else ()
+            ),
         )
         if imagery is not None:
             drawn = drawn.model_copy(
@@ -154,6 +196,15 @@ def build_context(
         layer.citation for layer in reporting.boundary_layers.values()
     ]
     thresholds = reference.thresholds
+    season = _hot_season(snapshot) if "land_surface_temperature" in maps else ("", "")
+    imagery_citations = [
+        citation
+        for present, citation in (
+            ("green_cover" in maps or "green_space_access" in maps, _GREEN_CITATION),
+            ("land_surface_temperature" in maps, _HEAT_CITATION),
+        )
+        if present
+    ]
     return ReportContext(
         created_at=datetime.fromisoformat(
             str(snapshot.manifest["created_at"]).replace("Z", "+00:00")
@@ -176,6 +227,7 @@ def build_context(
             # legacy joins them (ghsci.py :3083-3099)
             boundaries="; ".join(dict.fromkeys(c for c in boundary_citations if c)),
             osm="; ".join(osm.citations),
+            imagery="; ".join(imagery_citations),
         ),
         boundary_sources=[
             reporting.boundary_layers[kind].source
@@ -201,6 +253,11 @@ def build_context(
             intersection_density_threshold=thresholds[
                 "local_nh_intersection_density"
             ].criteria,
+            green_cover=region_values.get(_GREEN_COVER),
+            green_space_access=region_values.get(_GREEN_ACCESS),
+            heat_most_vulnerable=region_values.get(_HEAT_MOST_VULNERABLE),
+            hot_season_start=season[0],
+            hot_season_end=season[1],
         ),
         maps=maps,
         study_region=study_region,
@@ -273,6 +330,43 @@ def _read(
     return region, cells, results
 
 
+def _hot_season(snapshot: GenerationSnapshot) -> tuple[str, str]:
+    """The season's first and last day, ISO. The loader's end is the day after."""
+    with snapshot.session() as con:
+        days = dict(
+            con.execute(
+                "SELECT attribute_key, value_text FROM observations "
+                "WHERE attribute_key IN ('hot_season_start', 'hot_season_end')"
+            ).fetchall()
+        )
+    if len(days) < 2:
+        return "", ""
+    last = date.fromisoformat(days["hot_season_end"]) - timedelta(days=1)
+    return str(days["hot_season_start"]), last.isoformat()
+
+
+def large_green_spaces(project_backend: Any) -> list[Any]:
+    """The large public green spaces (WGS 84) the access map draws: the open spaces
+    the destination registry routes to."""
+    green = next(d for d in ROUTED if d.key == "large_public_green_space")
+    flagged = {
+        row.feature_id
+        for row in project_backend.observation.list_current_observations(
+            feature_type_slug=green.type_slug
+        )
+        if row.attribute_key == green.required_observation and row.value_numeric == 1
+    }
+    return [
+        shapely.from_wkb(feature.geometry_wkb_hex)
+        for feature in project_backend.feature.list_current_features(
+            feature_type_slug=green.type_slug
+        )
+        if feature.id in flagged
+        and float((feature.attributes_json or {}).get("area_ha", 0))
+        >= float(green.criterion)
+    ]
+
+
 def _projector(crs: str) -> Callable[[Any], Any]:
     from pyproj import Transformer
 
@@ -310,6 +404,9 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
         "travel_mode": project.street_network.profile,
         "aggregation": dump(project.aggregation),
         "version": 1,
+        # only when on: every other project's report stays as it is
+        **({"green_space": True} if project.green_space.enabled else {}),
+        **({"urban_heat": True} if project.urban_heat.enabled else {}),
     }
 
 
@@ -436,6 +533,7 @@ __all__ = [
     "MAPS",
     "Imagery",
     "build_context",
+    "large_green_spaces",
     "result_set_ids",
     "to_metric_layer",
 ]
