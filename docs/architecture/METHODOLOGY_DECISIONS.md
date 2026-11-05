@@ -2210,7 +2210,8 @@ builds the year's NDVI composite and writes it onto the project's open spaces, g
   acquisition region;
 - a pixel is an observation where its scene classification is not no data, saturated, cloud shadow, medium or high
   cloud, or thin cirrus (SCL 0, 1, 3, 8, 9, 10), and NDVI comes from reflectance by each band's own scale and offset;
-- the composite is the mean of every observation per 10 m pixel, the published LPUGS composite;
+- the composite is the mean of every observation per 10 m pixel, the published LPUGS composite; one satellite pass is one
+  observation, so where tiles overlap (`s2:datatake_id`) a pixel comes from one of them, not from each;
 - per open space and grid cell, the coverage-weighted mean NDVI of its valid pixels (exactextract), the valid share of
   each open space, and the share of valid pixels at NDVI ≥ 0.2 per cell and for the unbuffered region;
 - the imagery year is the target year, or the last complete year when the target year has not ended.
@@ -2237,6 +2238,10 @@ the published method is the annual mean.
 - reading the region only leaves 2 of Las Palmas's 34 qualifying parks unseen;
 - the annual mean and median agree in Las Palmas; the composite above, with legacy's mask, extent and grid emulated,
   gives legacy's LPUGS sets and access exactly in all seven cities.
+- a pass counted once per tile doubled it where tiles overlap, which only weighs that pass against the others: counting
+  it once moves Chivasso 2025 (four tiles, 311 scenes, 170 passes) by at most 0.02 NDVI per 100 m cell and 0.004 points of
+  green share, moves no large park, and takes the step from 170 s to 108 s on one connection. On one tile the composite
+  is bit-identical (Florence 2025).
 
 **What would change our mind.** A published validation showing that another composite (median, growing season) or
 another mask (s2cloudless, Cloud Score+) classifies public green space better against ground truth.

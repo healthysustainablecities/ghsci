@@ -58,7 +58,7 @@ const STEPS: Record<string, string> = {
 	osm: 'Prepare study area',
 	network: 'Build street network',
 	open_space: 'Extract open space',
-	greenness: 'Measure greenery',
+	greenness: 'Extract greenery',
 	custom_areas: 'Load custom areas',
 	urban_heat: 'Measure urban heat',
 	poi: 'Extract destinations',

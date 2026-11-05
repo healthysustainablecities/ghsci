@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
@@ -12,13 +14,21 @@ import rasterio
 from rasterio.enums import Resampling
 from rasterio.transform import from_origin
 from rasterio.vrt import WarpedVRT
+from rasterio.windows import Window, intersect
 
 from ghsci.imagery.stac import gdal_env
 from ghsci.retrying import RetryPolicy, retry_transient
 
+if TYPE_CHECKING:
+    from ghsci.caching import Cache
+
 #: Whole reads are retried: a dropped connection would otherwise drop the scene,
 #: and a composite missing a scene is a different composite.
 READ_RETRY = RetryPolicy(max_attempts=5, initial_delay_seconds=5.0)
+
+#: Image blocks kept on disk, least recently used out first: about 1.2 GB a city-year
+#: at 10 m on one tile, so a few cities.
+_BLOCK_STORE_BYTES = 16 * 1024**3
 
 
 @dataclass(frozen=True)
@@ -98,6 +108,20 @@ def read_with_retry[T](
     )
 
 
+def _warped(
+    src: Any, grid: Grid, resampling: Resampling = Resampling.nearest
+) -> npt.NDArray[Any]:
+    with WarpedVRT(
+        src,
+        crs=grid.crs,
+        transform=grid.transform,
+        width=grid.width,
+        height=grid.height,
+        resampling=resampling,
+    ) as vrt:
+        return np.asarray(vrt.read(1))
+
+
 def read_onto(
     href: str,
     grid: Grid,
@@ -107,16 +131,99 @@ def read_onto(
 ) -> npt.NDArray[Any]:
     """Band 1 of ``href`` warped onto ``grid`` (pixels outside the file read as the
     file's nodata, or 0)."""
+    return read_with_retry(
+        href, lambda src: _warped(src, grid, resampling), timeout_s=timeout_s
+    )
 
-    def warped(src: Any) -> npt.NDArray[Any]:
-        with WarpedVRT(
-            src,
-            crs=grid.crs,
-            transform=grid.transform,
-            width=grid.width,
-            height=grid.height,
-            resampling=resampling,
-        ) as vrt:
-            return np.asarray(vrt.read(1))
 
-    return read_with_retry(href, warped, timeout_s=timeout_s)
+def _corner_in(src: Any, grid: Grid) -> tuple[int, int] | None:
+    """The column and row of ``grid``'s top-left pixel in ``src``, when every pixel of
+    one is a pixel of the other."""
+    t = src.transform
+    col, row = (grid.west - t.c) / grid.res, (t.f - grid.north) / grid.res
+    if (
+        src.crs != grid.crs
+        or (t.a, t.b, t.d, t.e) != (grid.res, 0, 0, -grid.res)
+        or col % 1
+        or row % 1
+    ):
+        return None
+    return int(col), int(row)
+
+
+@contextmanager
+def block_store(directory: Path | None) -> Iterator[Cache | None]:
+    """The image blocks already downloaded, kept in ``directory`` for every project
+    and run, for ``read_band``; ``None`` with no directory. Scenes are immutable, so a
+    block never expires; Clear downloads deletes the file, and the store copes."""
+    if directory is None:
+        yield None
+        return
+    from ghsci.storage.sqlite.tile_cache import SqliteTileStore
+
+    directory.mkdir(parents=True, exist_ok=True)
+    store = SqliteTileStore(
+        directory / "blocks.sqlite",
+        max_entries=0,
+        max_bytes=_BLOCK_STORE_BYTES,
+        ttl_s=0,
+    )
+    try:
+        yield store
+    finally:
+        store.close()
+
+
+def read_band(
+    href: str,
+    grid: Grid,
+    where: npt.NDArray[np.bool_],
+    *,
+    blocks: Cache | None = None,
+    timeout_s: int = 120,
+) -> npt.NDArray[Any]:
+    """Band 1 of ``href`` on ``grid``, downloading what the pixels ``where`` needs.
+
+    A file on the grid's own pixels is read a block at a time, and a block with no
+    pixel ``where`` is not read: those pixels are the file's nodata, or 0. A block in
+    ``blocks`` is not downloaded again, and whole blocks are kept, so another grid finds
+    them. Any other file is warped whole.
+    """
+
+    def block_pixels(src: Any, block: Window) -> npt.NDArray[Any]:
+        # no signature in the key: it changes, the file does not
+        key = f"{href.split('?')[0]}|{block.row_off}|{block.col_off}"
+        kept = None if blocks is None else blocks.get(key)
+        if kept is not None:
+            shape = (block.height, block.width)
+            return np.frombuffer(kept, src.dtypes[0]).reshape(shape)
+        data: npt.NDArray[Any] = src.read(1, window=block)
+        if blocks is not None:
+            blocks.set(key, data.tobytes())
+        return data
+
+    def read(src: Any) -> npt.NDArray[Any]:
+        corner = _corner_in(src, grid)
+        if corner is None:
+            return _warped(src, grid)
+        col, row = corner
+        out = np.full(grid.shape, src.nodata or 0, src.dtypes[0])
+        wanted = Window(col, row, grid.width, grid.height)
+        for _, block in src.block_windows(1):
+            if not intersect(block, wanted):
+                continue
+            part = block.intersection(wanted)
+            on_grid = Window(
+                part.col_off - col, part.row_off - row, part.width, part.height
+            ).toslices()
+            if where[on_grid].any():
+                in_block = Window(
+                    part.col_off - block.col_off,
+                    part.row_off - block.row_off,
+                    part.width,
+                    part.height,
+                ).toslices()
+                out[on_grid] = block_pixels(src, block)[in_block]
+        return out
+
+    return read_with_retry(href, read, timeout_s=timeout_s)

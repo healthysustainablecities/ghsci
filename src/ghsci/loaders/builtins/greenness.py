@@ -10,7 +10,9 @@ For the project's year the loader takes every Sentinel-2 L2A scene (Earth Search
 ``max_scene_cloud_pct`` scene cloud, masks each scene's non-clear pixels by its scene
 classification (``ghsci.imagery.composite.SCL_EXCLUDED``), and averages every clear
 NDVI observation per 10 m pixel: the published LPUGS composite, on the buffered extent
-so open spaces at the region's edge are seen.
+so open spaces at the region's edge are seen. Scenes of one satellite pass are the same
+observation where their tiles overlap, so a pixel counts once per pass
+(``ghsci.imagery.sentinel2.index_pass``).
 
 The composite is built in the scenes' own UTM grid (the CRS most of them carry),
 so most reads are plain windows, and it is cached by its inputs: the grid, the
@@ -63,7 +65,7 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 _LOG = logging.getLogger(__name__)
 
 #: Moves every cached composite when the way one is built changes.
-RECIPE_VERSION = "1"
+RECIPE_VERSION = "2"
 #: Every ``(feature type, attribute key)`` the loader writes.
 OBSERVATION_SCOPES = (
     ("open_space", "ndvi_mean"),
@@ -218,7 +220,7 @@ class GreennessLoader:
 
         from ghsci.imagery import legacy_ee, sentinel2
         from ghsci.imagery.composite import build_composite
-        from ghsci.imagery.read import Grid
+        from ghsci.imagery.read import Grid, block_store
         from ghsci.imagery.stac import item_crs
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.roi._geometry import resolve_metric_crs
@@ -253,26 +255,38 @@ class GreennessLoader:
         extent = None
         without_mask: list[str] = []
         recipe: dict[str, Any] = {"recipe": RECIPE_VERSION}
+        observed: list[Any]
         if legacy:
             crs = resolve_metric_crs(acquisition, p.metric_crs)
             projected = reproject(acquisition, src_crs="EPSG:4326", dst_crs=crs)
             grid = legacy_ee.grid(projected, crs)
             extent = legacy_ee.inside(projected, grid)
-            scene = legacy_ee.scene_reader(grid, without_mask)
+            observed = items
             recipe |= {"method": p.method, "region": acquisition.wkb_hex}
         else:
             crs = collections.Counter(item_crs(i) for i in items).most_common(1)[0][0]
             bounds = transform_bounds("EPSG:4326", crs, *acquisition.bounds)
             grid = Grid.covering(crs, bounds, p.resolution_m)
-            scene = sentinel2.index_scene(grid, [("nir", "red")])
+            observed = sentinel2.passes(items)
         scene_ids = [str(i["id"]) for i in items]
         key = canonical_digest(recipe | {"grid": grid.__dict__, "scenes": scene_ids})
         used: list[int] = []
 
         def build(staging: Path) -> None:
-            used.append(
-                build_composite(items, grid, scene, staging / "ndvi.tif", extent=extent)
+            store = (
+                None if ctx.force_refresh else ac.durable_base(ctx, "imagery", tier=1)
             )
+            with block_store(store) as blocks:
+                scene: Any = (
+                    legacy_ee.scene_reader(grid, without_mask)
+                    if legacy
+                    else sentinel2.index_pass(grid, [("nir", "red")], blocks=blocks)
+                )
+                used.append(
+                    build_composite(
+                        observed, grid, scene, staging / "ndvi.tif", extent=extent
+                    )
+                )
 
         cached = ac.get_or_build_cached(
             ctx,
@@ -359,7 +373,10 @@ class GreennessLoader:
             else:
                 out.append(obs(f, "green_share", green, "fraction"))
         return CuratedWriteBatch(
-            observations=out, details_json=details | {"outcome": "ok"}
+            observations=out,
+            details_json=details | {"outcome": "ok"},
+            # a reused run never opens it: declared, it survives the run's pruning
+            required_artifacts=[ac.required_artifact(cached, ["ndvi.tif"])],
         )
 
 

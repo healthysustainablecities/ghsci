@@ -68,12 +68,13 @@ from ghsci.loaders.types import (
     LoaderContext,
     ResolvedSource,
 )
+from ghsci.storage.interfaces.loader_manifest import RequiredArtifact
 from ghsci.storage.interfaces.observation import ObservationWrite
 
 _LOG = logging.getLogger(__name__)
 
 #: Moves every cached composite when the way one is built changes.
-RECIPE_VERSION = "1"
+RECIPE_VERSION = "2"
 
 #: The layers of each composite, and their units.
 _LANDSAT_LAYERS = {"lst_c": "degC", "albedo": "fraction"}
@@ -360,7 +361,7 @@ class UrbanHeatLoader:
 
         from ghsci.imagery import landsat, lcz, sentinel2
         from ghsci.imagery.composite import SCL_EXCLUDED, build_composite
-        from ghsci.imagery.read import Grid, read_onto
+        from ghsci.imagery.read import Grid, block_store, read_onto
         from ghsci.imagery.zonal import band_means, block_means
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.roi._geometry import resolve_metric_crs
@@ -396,6 +397,8 @@ class UrbanHeatLoader:
         lattice = Grid.covering(metric_crs, bounds, p.scale_m)
         details |= {"metric_crs": metric_crs, "scale_m": p.scale_m}
 
+        kept: list[RequiredArtifact] = []
+
         def cached(
             name: str,
             kind: str,
@@ -412,7 +415,7 @@ class UrbanHeatLoader:
                     **inputs,
                 }
             )
-            return ac.get_or_build_cached(
+            artifact = ac.get_or_build_cached(
                 ctx,
                 ac.durable_base(ctx, "urban_heat", tier=2) / key[:16],
                 [f"{name}.tif"],
@@ -424,11 +427,19 @@ class UrbanHeatLoader:
                 input_manifest=inputs | {"grid": grid.__dict__},
                 force=ctx.force_refresh,
             )
+            # a reused run never opens it: declared, it survives the run's pruning
+            kept.append(ac.required_artifact(artifact, [f"{name}.tif"]))
+            return artifact
 
         def composite(
-            name: str, items: list[dict[str, Any]], res: float, reader: Any
+            name: str,
+            items: list[dict[str, Any]],
+            res: float,
+            reader: Any,
+            observations: list[Any] | None = None,
         ) -> list[np.ndarray]:
-            """The two layers of a sensor on the lattice, NaN with no scene."""
+            """The two layers of a sensor on the lattice, NaN with no scene.
+            ``observations`` are what ``reader`` takes, when that is not ``items``."""
             details[f"{name}_scene_ids"] = [str(i["id"]) for i in items]
             if not items:
                 _LOG.warning("urban_heat: no %s scene for %s to %s", name, start, end)
@@ -439,7 +450,11 @@ class UrbanHeatLoader:
             def build(staging: Path) -> None:
                 used.append(
                     build_composite(
-                        items, grid, reader(grid), staging / f"{name}.tif", layers=2
+                        observations or items,
+                        grid,
+                        reader(grid),
+                        staging / f"{name}.tif",
+                        layers=2,
                     )
                 )
 
@@ -461,16 +476,20 @@ class UrbanHeatLoader:
             _LANDSAT_RES_M,
             landsat.scene_reader,
         )
-        indices = composite(
-            "sentinel2",
-            source.metadata["sentinel2"],
-            _SENTINEL2_RES_M,
-            lambda grid: sentinel2.index_scene(
-                grid,
-                [("nir", "red"), ("swir16", "nir")],
-                SCL_EXCLUDED | {_SCL_WATER},
-            ),
-        )
+        store = None if ctx.force_refresh else ac.durable_base(ctx, "imagery", tier=1)
+        with block_store(store) as blocks:
+            indices = composite(
+                "sentinel2",
+                source.metadata["sentinel2"],
+                _SENTINEL2_RES_M,
+                lambda grid: sentinel2.index_pass(
+                    grid,
+                    [("nir", "red"), ("swir16", "nir")],
+                    SCL_EXCLUDED | {_SCL_WATER},
+                    blocks=blocks,
+                ),
+                sentinel2.passes(source.metadata["sentinel2"]),
+            )
 
         cells = [
             f
@@ -545,7 +564,9 @@ class UrbanHeatLoader:
                 for cell, value in zip(cells, values, strict=True)
             ]
         return CuratedWriteBatch(
-            observations=out, details_json=details | {"keys_written": written}
+            observations=out,
+            details_json=details | {"keys_written": written},
+            required_artifacts=kept,
         )
 
 

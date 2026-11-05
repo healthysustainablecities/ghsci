@@ -94,6 +94,24 @@ hand. In CI,
 `tests/unit/api/test_tile_cache_off_loop.py` holds the lag relative to cachelib measured in the same
 test, and checks that no cache call runs on the loop thread.
 
+### Image blocks — a second store of the same kind
+
+`cache.dir/imagery/blocks.sqlite` keeps the Sentinel-2 blocks a run has downloaded, for every
+project and run, so another study area, another project or a changed scene list reads them instead
+of downloading them (`ghsci.imagery.read.block_store`, `read_band`). It is this same
+`SqliteTileStore`, opened by the loaders that read imagery with a budget of 16 GiB and no expiry,
+since a scene's file does not change. The key is the file (without its signature) and the block's
+position; the value is the block's pixels, a whole block, so a grid that overlaps it finds it. Clear downloads deletes it. `force_refresh` neither reads nor writes it.
+
+It keeps what costs the download: the blocks of the near infrared and red bands, about 99 % of the
+bytes. A rebuild still asks for each file's header and its scene classification (about 100 KB a
+scene), and a band warped from another UTM zone is read again. Chivasso 2025 (311 scenes, 2.4 GB of
+blocks): 103 s to fill the store, then 16 s to rebuild, 19 s with the study area moved 300 m.
+Florence 2025: 50 s, 7 s and 3 s. The composite comes out bit-identical to one built without the
+store, except that a pixel where tiles overlap can come from the other tile when the area moves
+(`index_pass` prefers the tile that sees most of the grid clear, which saves 21 % of the blocks on
+Chivasso): at most 0.0001 NDVI, on 0.00 % of pixels.
+
 ## Durable artifact cache — loader downloads + derived computations
 
 Separate from the `cachelib` KV layer (small memoizations), loaders cache **expensive files**

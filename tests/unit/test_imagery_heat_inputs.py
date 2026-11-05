@@ -13,7 +13,7 @@ import rasterio
 from ghsci.imagery import chelsa, landsat, lcz, planetary
 from ghsci.imagery.composite import SCL_EXCLUDED, build_composite
 from ghsci.imagery.read import Grid
-from ghsci.imagery.sentinel2 import index_scene
+from ghsci.imagery.sentinel2 import index_pass
 from ghsci.imagery.zonal import band_means, block_means
 from tests._support import sentinel2 as s2
 
@@ -167,14 +167,14 @@ def test_two_indices_share_a_scenes_mask_and_water_can_be_masked(
 ) -> None:
     items = {item["id"]: item for item in s2.scenes(tmp_path)}
     both = [("nir", "red"), ("swir16", "nir")]
-    layers = index_scene(GRID_10, both)(items["S2A_a"])
+    layers = index_pass(GRID_10, both)([items["S2A_a"]])
     assert layers is not None
     (ndvi, usable), (ndbi, same) = layers
     assert usable.all() and same.all()
     np.testing.assert_allclose(ndvi[:, 0], 2 / 3, rtol=1e-3)
     np.testing.assert_allclose(ndbi[:, 0], -1 / 4, rtol=1e-3)
     # scene A's class 4 masked as if it were water: nothing is left
-    assert index_scene(GRID_10, both, SCL_EXCLUDED | {4})(items["S2A_a"]) is None
+    assert index_pass(GRID_10, both, SCL_EXCLUDED | {4})([items["S2A_a"]]) is None
 
 
 def test_a_composite_counts_each_layer_alone(tmp_path: Path) -> None:
