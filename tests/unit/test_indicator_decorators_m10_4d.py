@@ -51,6 +51,7 @@ def _all_specs() -> list[Any]:
     import ghsci.indicators.builtins.composites as composites
     import ghsci.indicators.builtins.green_space as green_space
     import ghsci.indicators.builtins.grid_accessibility as grid_accessibility
+    import ghsci.indicators.builtins.urban_heat as urban_heat
 
     for module in (
         accessibility,
@@ -60,6 +61,7 @@ def _all_specs() -> list[Any]:
         rollups,
         city_profile,
         green_space,
+        urban_heat,
     ):
         importlib.reload(module)
     return indicator_registry.all_specs()
@@ -107,8 +109,9 @@ def test_total_v1_indicator_count_after_4d() -> None:
     population with the density, the region covariates and the destination summaries)
     now registers from one module, ``city_profile``, so the reload covers its nine
     covariates and 36 destination summaries too: 66 + 9 + 36 = 111; green space
-    adds its access family (4) and green cover at grid and region (2): 117."""
-    assert len(_all_specs()) == 117
+    adds its access family (4) and green cover at grid and region (2): 117; urban heat
+    adds its 16 grid indicators and 15 of them at the region: 148."""
+    assert len(_all_specs()) == 148
 
 
 # ---- Phase 2 grid/city promotions ----------------------------------

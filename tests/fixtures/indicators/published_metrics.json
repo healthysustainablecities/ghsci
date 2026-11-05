@@ -1256,5 +1256,382 @@
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       }
     ]
+  },
+  {
+    "key": "urban_heat_ndbi",
+    "label": "Built-up surface",
+    "summary": "How built-up the land looks from above.",
+    "unit_label": "NDBI (-1 to 1)",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_ndbi",
+        "label": "Map grid",
+        "unit_label": "NDBI (-1 to 1)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_ndbi",
+        "label": "Whole city",
+        "unit_label": "NDBI (-1 to 1)",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_child_dependency_ratio",
+    "label": "Child dependency",
+    "summary": "Children under 15 for every 100 people of working age.",
+    "unit_label": "children per 100",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_child_dependency_ratio",
+        "label": "Map grid",
+        "unit_label": "children per 100",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_child_dependency_ratio",
+        "label": "Whole city",
+        "unit_label": "children per 100",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_exposure_index",
+    "label": "Heat exposure",
+    "summary": "How hot an area gets compared with the rest of the city.",
+    "unit_label": "score (0 to 100)",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_exposure_index",
+        "label": "Map grid",
+        "unit_label": "score (0 to 100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_exposure_index",
+        "label": "Whole city",
+        "unit_label": "score (0 to 100)",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_sensitivity_index",
+    "label": "Heat sensitivity",
+    "summary": "How much an area's ground and residents add to the harm of heat.",
+    "unit_label": "score (0 to 100)",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_sensitivity_index",
+        "label": "Map grid",
+        "unit_label": "score (0 to 100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_sensitivity_index",
+        "label": "Whole city",
+        "unit_label": "score (0 to 100)",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_guhvi_class",
+    "label": "Heat vulnerability class",
+    "summary": "The city's areas in five equal groups, 5 being the most vulnerable.",
+    "unit_label": "class (1 to 5)",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_guhvi_class",
+        "label": "Map grid",
+        "unit_label": "class (1 to 5)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_local_climate_zone_ordered",
+    "label": "Heat-keeping urban form",
+    "summary": "How much heat the local climate zone keeps.",
+    "unit_label": "rank (1 to 17)",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_local_climate_zone_ordered",
+        "label": "Map grid",
+        "unit_label": "rank (1 to 17)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_local_climate_zone_ordered",
+        "label": "Whole city",
+        "unit_label": "rank (1 to 17)",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_infant_mortality_rate",
+    "label": "High infant mortality",
+    "summary": "How high infant mortality is in the area.",
+    "unit_label": "deprivation (0 to 100)",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_infant_mortality_rate",
+        "label": "Map grid",
+        "unit_label": "deprivation (0 to 100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_infant_mortality_rate",
+        "label": "Whole city",
+        "unit_label": "deprivation (0 to 100)",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_ndvi",
+    "label": "Hot-season vegetation",
+    "summary": "How green the land is in the hottest four months.",
+    "unit_label": "NDVI (-1 to 1)",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_ndvi",
+        "label": "Map grid",
+        "unit_label": "NDVI (-1 to 1)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_ndvi",
+        "label": "Whole city",
+        "unit_label": "NDVI (-1 to 1)",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_land_surface_temp_c",
+    "label": "Land surface temperature",
+    "summary": "How hot the ground gets in the hottest four months.",
+    "unit_label": "\u00b0C",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_land_surface_temp_c",
+        "label": "Map grid",
+        "unit_label": "\u00b0C",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_land_surface_temp_c",
+        "label": "Whole city",
+        "unit_label": "\u00b0C",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_adaptive_capability_index",
+    "label": "Limited capacity to adapt",
+    "summary": "How hard it is for an area's residents to cope with heat.",
+    "unit_label": "score (0 to 100)",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_adaptive_capability_index",
+        "label": "Map grid",
+        "unit_label": "score (0 to 100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_adaptive_capability_index",
+        "label": "Whole city",
+        "unit_label": "score (0 to 100)",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_subnational_hdi",
+    "label": "Low human development",
+    "summary": "How far the area falls short on health, schooling and income.",
+    "unit_label": "deprivation (0 to 100)",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_subnational_hdi",
+        "label": "Map grid",
+        "unit_label": "deprivation (0 to 100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_subnational_hdi",
+        "label": "Whole city",
+        "unit_label": "deprivation (0 to 100)",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "pct_urban_heat_guhvi_class_5_most_vulnerable",
+    "label": "People most vulnerable to heat",
+    "summary": "People living in the city's most vulnerable fifth of areas.",
+    "unit_label": "% of people",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_urban_heat_guhvi_class_5_most_vulnerable",
+        "label": "Map grid",
+        "unit_label": "most vulnerable (0 or 100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_urban_heat_guhvi_class_5_most_vulnerable",
+        "label": "Whole city",
+        "unit_label": "% of people",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_population_density_per_sqkm",
+    "label": "Population density around each square",
+    "summary": "How many people live in and around an area.",
+    "unit_label": "people per km\u00b2",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_population_density_per_sqkm",
+        "label": "Map grid",
+        "unit_label": "people per km\u00b2",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_population_density_per_sqkm",
+        "label": "Whole city",
+        "unit_label": "people per km\u00b2",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_land_surface_albedo",
+    "label": "Surface reflectivity",
+    "summary": "How much sunlight the ground reflects.",
+    "unit_label": "albedo (0 to 1)",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_land_surface_albedo",
+        "label": "Map grid",
+        "unit_label": "albedo (0 to 1)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_land_surface_albedo",
+        "label": "Whole city",
+        "unit_label": "albedo (0 to 1)",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_guhvi",
+    "label": "Urban heat vulnerability",
+    "summary": "How vulnerable an area is to heat compared with the rest of the city.",
+    "unit_label": "score (0 to 100)",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_guhvi",
+        "label": "Map grid",
+        "unit_label": "score (0 to 100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_guhvi",
+        "label": "Whole city",
+        "unit_label": "score (0 to 100)",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
+    "key": "urban_heat_vulnerable_pop_pct",
+    "label": "Young children and older people",
+    "summary": "People under 5 or aged 65 and over.",
+    "unit_label": "% of people",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "urban_heat_vulnerable_pop_pct",
+        "label": "Map grid",
+        "unit_label": "% of people",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_urban_heat_vulnerable_pop_pct",
+        "label": "Whole city",
+        "unit_label": "% of people",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
   }
 ]

@@ -8,7 +8,7 @@ transformation_steps: [derive]
 upstream_loaders: [raster_grid, region]
 produces_feature_types: []
 produces_relationship_kinds: []
-produces_observation_keys: [albedo, cdr, hot_season_end, hot_season_start, imr, lcz_rank, lst_c, ndbi, ndvi_hot, pop_density, popv_pct, shdi]
+produces_observation_keys: [albedo, cdr, heat_land_share, hot_season_end, hot_season_start, imr, lcz_rank, lst_c, ndbi, ndvi_hot, pop_density, popv_pct, shdi]
 parameters_model: UrbanHeatLoaderParams
 parameters_fields:
   [acquisition_bounds, acquisition_region_record_ref, max_scene_cloud_pct, metric_crs, monthly_tasmax, region_record_ref, scale_m, season, season_start_month, sentinel2_collection, sentinel2_stac_url, year]
@@ -38,7 +38,7 @@ The index comes next.
 - **Produces** — no features or relationships; observations `lst_c` (°C), `albedo`,
   `ndvi_hot`, `ndbi`, `pop_density` (people per km²), `lcz_rank` (1 to 17), `popv_pct` (percent)
   `cdr` (children per 100 people aged 15 to 64), `shdi` and `imr` (0 to 100, higher meaning
-  more deprived) on grid cells, and `hot_season_start`,
+  more deprived) and `heat_land_share` (0 to 1) on grid cells, and `hot_season_start`,
   `hot_season_end` (text, ISO dates; the end is the day after the season) on the region
 - **Runs when** — the project's `urban_heat.enabled` is true (off by default); the data source
   is registered with the `custom` role, as the other derived chain links
@@ -101,17 +101,25 @@ The single `derive` step, reading the items those searches found:
    square's bounding box in the source, so a rotated CRS would smear each square over its
    neighbours (Las Palmas, EPSG:5635 over UTM: 0.24 °C RMSE in full land squares, against
    0.0025 °C).
-7. `pop_density`: the project's `population_total`, each cell counted in the square under its
+7. `heat_land_share`: the share of each square's pixels that are land, a cell taking it as it takes
+   the layers (step 9). A pixel is land if Sentinel-2 read it clear and not water at least a tenth as
+   often as the region's most-seen pixels (the top 5 %), and only land pixels enter steps 5 and 6.
+   Scene masks are not enough: under thin cloud a sea pixel can pass as clear land, and with its
+   other scenes masked as water that one reading is its whole season (Tallinn: -24 °C). Landsat's
+   count cannot say which pixels are land, because its temperature has fixed gaps over dry land
+   (Olomouc: 84 % of pixels, as in legacy). Without a Sentinel-2 scene there is no share, and the
+   Landsat layers keep every pixel.
+8. `pop_density`: the project's `population_total`, each cell counted in the square under its
    centre, over the square's area. Its own observations are read, so it follows the project's
    population source, not a fixed asset.
-8. Per project grid cell, the coverage-weighted mean of the squares it touches (exactextract), so a
+9. Per project grid cell, the coverage-weighted mean of the squares it touches (exactextract), so a
    cell of any size or lattice takes the 1 km scale.
-9. `lcz_rank`: Demuzere et al.'s global map v3.0.0 read from Zenodo onto a 100 m grid in `metric_crs`
+10. `lcz_rank`: Demuzere et al.'s global map v3.0.0 read from Zenodo onto a 100 m grid in `metric_crs`
    (nearest), cached (Tier 2) by its grid. Each square takes the zone covering most of it, and the
    zone its rank by the heat it keeps, in legacy's order: 17, 11, 12, 13, 14, 9, 6, 16, 7, 4, 5, 10,
    8, 1, 3, 2, 15, from rank 1 to rank 17 (`ghsci.imagery.lcz`). A rank has no mean, so a cell takes
    the square under its centre. The 100 m grid is in the squares' CRS for the reason of step 6.
-10. `popv_pct` and `cdr`: WorldPop R2025A age structure, 1 km, constrained, both sexes, for `year`
+11. `popv_pct` and `cdr`: WorldPop R2025A age structure, 1 km, constrained, both sexes, for `year`
     or 2030 if later. It has no HTTP Range, so each country the acquisition region reaches
     (`countries_reaching`) is downloaded whole, once per deployment (Tier 1): twenty files, one per
     age band. A country WorldPop has no file for (404) is left out and named in `details_json`. The
@@ -120,13 +128,16 @@ The single `derive` step, reading the items those searches found:
     coverage-weighted mean of each group from WorldPop's pixels directly, not from the squares, and
     `popv_pct` is 100 × (under 5 + 65 and over) / everyone, and `cdr` 100 × under 15 / 15 to 64.
     Both are therefore ratios of people, and a cell with nobody has neither.
-11. `shdi` and `imr`: GRDI v1's two components, from `<storage.reference_dir>/grdi`, where an
+12. `shdi` and `imr`: GRDI v1's two components, from `<storage.reference_dir>/grdi`, where an
     operator copies them once ([`DEPLOY.md`](../../../DEPLOY.md)): NASA serves them behind a login,
     so a run does not fetch them. Each file's sha256 is checked. A cell takes the coverage-weighted
     mean of GRDI's own pixels, from its valid ones. Without both files, or outside GRDI's extent,
     neither key is written and `details_json` names what is missing.
-12. Write the observations (a cell with no valid square gets `quality_flag="null"`). A key with no
-    value in any cell is not written. `details_json`: the season and how it was found, each sensor's
+13. Write the observations (a cell with no valid square gets `quality_flag="null"`). A key with no
+    value in any cell is not written, and what an earlier run wrote for it is retired
+    (`retired_observation_scopes`): these rows sit on features other loaders keep, so nothing else
+    would. Switched off, the loader leaves the plan and provisioning retires all its keys.
+    `details_json`: the season and how it was found, each sensor's
     scene ids and cache outcome, the metric CRS, the scale, the zone map's version and cache outcome,
     WorldPop's release, year and countries, GRDI's version and missing files, and `keys_written`.
 
@@ -156,7 +167,7 @@ indicators that need them are not scheduled.
 | ---------- | ------ |
 | Season, Landsat LST and albedo, Sentinel-2 NDVI and NDBI, population density | Shipped |
 | LCZ rank, share aged under 5 or 65 and over, child dependency ratio, SHDI, IMR | Shipped |
-| GUHVI indicators and the Settings page | Planned (PR 7) |
+| GUHVI indicators and the Settings page | Shipped |
 | `legacy_ee` profile, the MODIS season, TOA albedo | Planned (PR 8b) |
 | USGS M2M fallback for scenes Planetary Computer lacks | Planned (PR 8b, with its client) |
 | Block-wise composites for metropolitan regions | Planned, if memory requires |

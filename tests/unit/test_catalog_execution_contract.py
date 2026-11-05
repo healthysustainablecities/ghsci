@@ -218,7 +218,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +4 (S4.2): the unweighted regional means of the ``local_*`` grid indicators.
         # +1 (G1): the regional below-the-25-city-median share.
         # +1 (LPUGS): the regional share of the green space destination.
-        "rollup_pushdown": 27,
+        # +15 (urban heat): its population-weighted regional figures.
+        "rollup_pushdown": 42,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.
         # +2 (S4.4): the cells the two regional intersection indicators count in.
@@ -230,7 +231,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # spaces; its grid producer reads the cells, the region and the open spaces.
         # +93 (custom areas): every area figure reads the areas, the 20 grid ones the
         # cells, and all but ``area_sqkm`` the network sentinel, for its metric CRS.
-        "feature_spatial_pushdown": 143,
+        # +45 (urban heat): the areas, the cells and the sentinel of its 15 area twins.
+        "feature_spatial_pushdown": 188,
         # +18 (G2): the destination points each category's grid and regional count
         # read (coordinates + ``category_id``).
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
@@ -257,12 +259,17 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +1 (LPUGS): the green space access score reads its distance.
         # +36 (custom areas): the 32 means read their base, the two ratios each read
         # their numerator and denominator.
-        "result_values_pushdown": 111,
+        # +20 (urban heat): the index reads its 3 sub-indices, the class the index, the
+        # flag the class, and the 15 area twins their grid base.
+        "result_values_pushdown": 131,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and
         # ``intersection_count`` keep theirs.
         "feature_attribute_grouped": 2,
+        # Urban heat: which cells count as the city, for the sub-indices that score on
+        # its range and for the classes.
+        "feature_attribute_values": 3,
         # The flat observations are the 25-city benchmark reference read by
         # ``sp_walkability_index``, ``all_cities_walkability`` and its three ``z_*``
         # terms (+3, G1) — one row on a singleton feature, where the projection
@@ -279,7 +286,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +2 (LPUGS): the ``ndvi_green`` flags the green space producers route to;
         # +2: ``grid_green_cover_pct`` and ``green_cover_pct`` read ``green_share``.
         # +19 (custom areas): the people of the 18 weighted means and the area's own.
-        "observation_values_pushdown": 27,
+        # +37 (urban heat): 10 inputs, 11 for the sub-indices with the 2 valid shares,
+        # and the people of its 15 area twins.
+        "observation_values_pushdown": 64,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

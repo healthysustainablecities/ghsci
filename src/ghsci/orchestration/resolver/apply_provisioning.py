@@ -10,9 +10,9 @@ touching the backend, so resolution is a pure function and unit-testable.
 OSM is a mandatory source (``ProjectSources.osm`` is required), so the OSM
 feature types + sources are always provisioned, as is the greenness source;
 only the GTFS, urban heat and custom-area sources are conditional (on
-``sources.gtfs``, ``urban_heat.enabled``, ``custom_areas``). Without GTFS or custom
-areas, provisioning retires what an earlier run wrote for it, since no loader in
-the plan will.
+``sources.gtfs``, ``urban_heat.enabled``, ``custom_areas``). Without GTFS, urban
+heat or custom areas, provisioning retires what an earlier run wrote for it, since
+no loader in the plan will.
 """
 
 from __future__ import annotations
@@ -384,6 +384,16 @@ def provision_apply(
                 "citations": [],
             },
         ).id
+    else:
+        # Switched off: ``UrbanHeatLoader`` leaves the plan, and its observations
+        # sit on features other loaders keep (and reuse), so nothing else retires
+        # them. Left current, they keep the heat indicators schedulable. Idempotent,
+        # as for the stops below. Switched back on, the loader's manifest no longer
+        # matches the store, so it writes them again.
+        from ghsci.loaders.builtins.urban_heat import OBSERVATION_KEYS
+
+        for attribute_key in OBSERVATION_KEYS:
+            backend.observation.retire_current_observations_of_key(attribute_key)
 
     # ---- GTFS source (only when configured) -----------------------
     if project_config.sources.gtfs:

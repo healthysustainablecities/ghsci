@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import httpx
 import numpy as np
 import numpy.typing as npt
 
@@ -21,6 +22,7 @@ from ghsci.loaders.builtins._population_fetch import (
     _window_clip_to_4326,
 )
 from ghsci.loaders.types import LoaderContext
+from ghsci.retrying import RetryPolicy, retry_transient
 
 RELEASE = "R2025A"
 LAST_YEAR = 2030
@@ -30,7 +32,10 @@ _URL = (
     "{year}/{iso3u}/v1/1km_ua/constrained/"
     "{iso3l}_t_{age:02d}_{year}_CN_1km_R2025A_UA_v1.tif"
 )
-_TIMEOUT_S = 600.0
+#: A file is a few MB. Its server can stall mid-file, and a stalled file would otherwise
+#: lose the country's others, which are only kept together.
+_TIMEOUT_S = 60.0
+_RETRY = RetryPolicy(max_attempts=5, initial_delay_seconds=5.0)
 
 #: The age bands, by the first age of each, summed into four groups.
 _UNDER_5 = (0, 1)
@@ -38,6 +43,14 @@ _5_TO_14 = (5, 10)
 _15_TO_64 = tuple(range(15, 65, 5))
 _65_AND_OVER = tuple(range(65, 95, 5))
 _GROUPS = (_UNDER_5, _5_TO_14, _15_TO_64, _65_AND_OVER)
+
+
+def _download(url: str, dest: Path) -> None:
+    retry_transient(
+        lambda: _download_worldpop_member(url, dest, timeout_s=_TIMEOUT_S),
+        policy=_RETRY,
+        retry_on=httpx.TransportError,
+    )
 
 
 def national_files(ctx: LoaderContext, iso3: str, year: int) -> dict[int, Path] | None:
@@ -50,7 +63,7 @@ def national_files(ctx: LoaderContext, iso3: str, year: int) -> dict[int, Path] 
     def build(staging: Path) -> None:
         for age, name in names.items():
             url = _URL.format(year=year, iso3u=iso3, iso3l=iso3.lower(), age=age)
-            _download_worldpop_member(url, staging / name, timeout_s=_TIMEOUT_S)
+            _download(url, staging / name)
 
     key = ac.fingerprint("worldpop_age_structure", RELEASE, iso3, year)
     try:
