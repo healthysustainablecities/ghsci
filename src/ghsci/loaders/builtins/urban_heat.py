@@ -111,8 +111,9 @@ _LANDSAT_RES_M = 30.0
 #: Scene classification 6: water is masked here, not only cloud.
 _SCL_WATER = 6
 #: Land is seen at least this share of how often the region's most-seen pixels are, the
-#: top 5 % of them. Low because tiles overlap, so those can be seen four times as often.
-#: Over seven cities 0.1 and 0.25 give the same temperature range.
+#: top 5 % of them, a pass counting once: at most 1.5 times a typical pixel. Over seven
+#: cities 0.25 moves a temperature range under 0.1 °C but takes mostly land squares out
+#: of the range in cities 0.1 leaves alone (METHODOLOGY_DECISIONS.md, the heat scale).
 _LAND_SEEN_SHARE = 0.1
 _MOST_SEEN_PERCENTILE = 95
 #: Sentinel-2 composites: band 3 counts the clear readings of band 1.
