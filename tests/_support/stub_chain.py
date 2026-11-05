@@ -112,11 +112,14 @@ def seed_backend_for_stub_chain(backend: Any) -> dict[str, Any]:
     }
 
 
-def stub_loader_chain(seeded: dict[str, Any], *, failing: bool = False) -> list[type]:
+def stub_loader_chain(
+    seeded: dict[str, Any], *, failing: bool = False, optional: bool = False
+) -> list[type]:
     """Return ``[StubRegionLoader, StubGridLoader]`` bound to the seeded ids.
 
     ``failing=True`` makes the grid loader raise in ``derive`` — for plumbing
     tests that assert a loader failure marks the run failed + skips descendants.
+    ``optional=True`` declares the grid loader ``required=False``.
     Register them in an isolated registry (see ``isolate_loaders``)."""
 
     @source_loader(
@@ -152,6 +155,7 @@ def stub_loader_chain(seeded: dict[str, Any], *, failing: bool = False) -> list[
         transformation_steps=["derive"],
         standardized_contract="vector_v1",
         produces_feature_types=["grid_cell"],
+        required=not optional,
     )
     class _StubGridLoader:
         def derive(
@@ -177,13 +181,15 @@ def stub_loader_chain(seeded: dict[str, Any], *, failing: bool = False) -> list[
     return [_StubRegionLoader, _StubGridLoader]
 
 
-def stub_apply_args(seeded: dict[str, Any], *, failing: bool = False) -> dict[str, Any]:
+def stub_apply_args(
+    seeded: dict[str, Any], *, failing: bool = False, optional: bool = False
+) -> dict[str, Any]:
     """The kwargs a ``ResolvedApplyArgs`` for the stub chain needs:
     ``loader_classes`` + the ``sources``/``params_by_role`` maps keyed by the
     loaders' integration roles. Apply runs are ingest-only — indicator
     computation is a separate ``indicator_computation`` run."""
     return {
-        "loader_classes": stub_loader_chain(seeded, failing=failing),
+        "loader_classes": stub_loader_chain(seeded, failing=failing, optional=optional),
         "sources": {"region": seeded["region_src"], "grid_cells": seeded["grid_src"]},
         "params_by_role": {"region": {}, "grid_cells": {}},
         "network_mode": "walking",

@@ -81,7 +81,7 @@ Population appears only in the `pop_pct_access_*` regional rollup. See
 
 The GTFS chain (`sp_distance_pt_gtfs_any_m` and the two headway-filtered variants) declares `pt_stop` as a **required** destination type. A project with no GTFS therefore leaves that whole chain *unscheduled* rather than writing null rows. (The sample-point distances and scores for the headway cutoffs (`sp_distance_pt_gtfs_freq_{30,20}_m`, `sp_access_pt_gtfs_freq_{30,20}_score`) and for large public open space (`sp_distance_public_open_space_large_m`, `sp_access_public_open_space_large_score`) were removed in the 2026-09 orphan cut and are back, because legacy GHSCI's grid access is the mean of the sample-point scores of each cell and these are the eight categories it scores.)
 
-The green space chain (`sp_distance_large_public_green_space_m`, its score, grid access and regional share) routes to the open spaces of at least 1 ha whose `ndvi_green` observation is 1, which only `GreennessLoader` writes, so it is unscheduled unless `green_space.enabled`. The same holds for green cover (`grid_green_cover_pct`, `green_cover_pct`, from `green_share`). ADR 0019; legacy's names, from its `earth-engine` branch.
+The green space chain (`sp_distance_large_public_green_space_m`, its score, grid access and regional share) routes to the open spaces of at least 1 ha whose `ndvi_green` observation is 1, which only `GreennessLoader` writes, so it is unscheduled when no year's scenes give a clear pixel. The same holds for green cover (`grid_green_cover_pct`, `green_cover_pct`, from `green_share`). ADR 0019; legacy's names, from its `earth-engine` branch.
 
 ### Access scores (`composite`, `sample_point`)
 

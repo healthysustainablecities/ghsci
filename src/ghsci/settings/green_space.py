@@ -1,8 +1,8 @@
 """The green-space section: the annual Sentinel-2 NDVI behind large public green
 space (ADR 0019).
 
-Off by default, so a project fetches no satellite imagery unless it asks. The
-resolver wires the region refs and the imagery year into ``GreennessLoader``.
+Every project measures it. The resolver wires the region refs and the imagery year
+into ``GreennessLoader``.
 """
 
 from __future__ import annotations
@@ -19,10 +19,6 @@ class GreenSpaceConfig(BaseModel):
 
     model_config = _CONFIG
 
-    # The annual NDVI of every open space, grid cell and the region, from Sentinel-2.
-    enabled: bool = Field(default=False, title="Measure green space")
-    """Downloads a year of Sentinel-2 satellite images, so a run takes longer."""
-
     # ``legacy_ee`` is the exact replica of legacy's Earth Engine raster (ADR 0019).
     method: Literal["reviewed", "legacy_ee"] = Field(
         default="reviewed",
@@ -38,7 +34,6 @@ class GreenSpaceConfig(BaseModel):
         ge=2017,
         le=2100,
         title="Imagery year",
-        json_schema_extra={"x-ui": {"advanced": True}},
     )
     """Empty: the target year, or the year before if it has not ended yet."""
 
@@ -48,7 +43,6 @@ class GreenSpaceConfig(BaseModel):
         ge=-1,
         le=1,
         title="Greenness threshold",
-        json_schema_extra={"x-ui": {"advanced": True}},
     )
     """Land counts as green at or above this vegetation index (NDVI)."""
 
@@ -58,6 +52,5 @@ class GreenSpaceConfig(BaseModel):
         ge=0,
         le=100,
         title="Maximum cloud cover",
-        json_schema_extra={"x-ui": {"advanced": True}},
     )
     """Leaves out satellite images with at least this much cloud, in percent."""

@@ -153,6 +153,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     from ghsci.orchestration.resolver.apply_resolution import resolve_apply_args
     from ghsci.orchestration.worker_adapters import WorkerGlobalBackend
     from ghsci.settings.deployment import DeploymentConfig
+    from ghsci.settings.draft import normalize_draft
     from ghsci.settings.project_config import ProjectConfig
     from ghsci.storage.interfaces.run import RunRow
     from ghsci.storage.manager import StorageManager
@@ -171,7 +172,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     backend = StorageManager(deployment=deployment).open_project_backend(project)
     cache = data_root / "cache"
     resolved = resolve_apply_args(
-        ProjectConfig.model_validate(config_json),
+        ProjectConfig.model_validate(normalize_draft(config_json)),
         backend,
         staging_dir=work / "staging",
         population_cache_dir=cache / "population",

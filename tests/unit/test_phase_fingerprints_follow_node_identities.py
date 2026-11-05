@@ -98,7 +98,7 @@ _SECTIONS: dict[str, st.SearchStrategy[Any]] = {
         ]
     ),
     "green_space": st.sampled_from(
-        [GreenSpaceConfig(), GreenSpaceConfig(enabled=True)]
+        [GreenSpaceConfig(), GreenSpaceConfig(ndvi_threshold=0.3)]
     ),
     "access_scores": st.sampled_from(
         [AccessScoresConfig(), AccessScoresConfig(scoring="soft_threshold")]

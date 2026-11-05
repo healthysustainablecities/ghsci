@@ -157,8 +157,6 @@
 	"region.grid_cell_warning": "Con celdas de {size} m, esta región tendría unas {cells} celdas. El límite es {limit}, así que la ejecución se rechazaría. Elige celdas más grandes o una región más pequeña.",
 	"schema.OpenSpaceConfig.threshold.title": "Superficie pública mínima",
 	"schema.OpenSpaceConfig.threshold.description": "Deja fuera los espacios abiertos con menos superficie pública que este valor, en hectáreas.",
-	"schema.GreenSpaceConfig.enabled.title": "Medir el espacio verde",
-	"schema.GreenSpaceConfig.enabled.description": "Descarga un año de imágenes del satélite Sentinel-2, así que la ejecución tarda más.",
 	"schema.GreenSpaceConfig.year.title": "Año de las imágenes",
 	"schema.GreenSpaceConfig.year.description": "Vacío: el año de referencia, o el anterior si aún no ha terminado.",
 	"schema.GreenSpaceConfig.ndvi_threshold.title": "Umbral de verdor",

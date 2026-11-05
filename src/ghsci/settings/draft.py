@@ -41,6 +41,10 @@ _OBSOLETE_STREET_NETWORK_KEYS: frozenset[str] = frozenset(
     }
 )
 
+# Every project now measures green space, so its on/off switch went: dropping a
+# stored ``false`` is the intent of the change.
+_OBSOLETE_GREEN_SPACE_KEYS: frozenset[str] = frozenset({"enabled"})
+
 # The analysis-grid knobs moved from ``population`` to the top-level
 # ``aggregation`` discriminated union (the lattice is a project-level choice,
 # not a population-processing detail). Discriminator values kept the legacy
@@ -101,6 +105,11 @@ def normalize_draft(draft: dict[str, object]) -> dict[str, object]:
     if isinstance(street_network, dict):
         for key in _OBSOLETE_STREET_NETWORK_KEYS:
             street_network.pop(key, None)
+
+    green_space = draft.get("green_space")
+    if isinstance(green_space, dict):
+        for key in _OBSOLETE_GREEN_SPACE_KEYS:
+            green_space.pop(key, None)
 
     _migrate_population_grid(draft)
 

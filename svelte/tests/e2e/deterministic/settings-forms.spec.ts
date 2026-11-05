@@ -22,8 +22,6 @@ async function sentDrafts(page: Page, section: string): Promise<() => unknown> {
 
 test('green space shows its defaults and every edit reaches the draft', async ({ page }) => {
 	const last = await sentDrafts(page, 'green_space');
-	const enabled = page.getByRole('checkbox', { name: 'Measure green space' });
-	await expect(enabled).not.toBeChecked();
 	await page.getByText('Advanced settings').click();
 	// what the draft leaves to the backend shows the backend's default
 	await expect(page.getByLabel('Greenness threshold')).toHaveValue('0.2');
@@ -32,14 +30,8 @@ test('green space shows its defaults and every edit reaches the draft', async ({
 	await expect(page.getByRole('combobox', { name: 'Method' })).toContainText('Reviewed');
 	await expectNoViolations(page, 'green space, advanced settings open');
 
-	await enabled.click();
-	await expect.poll(last).toEqual({ enabled: true });
-	await enabled.click();
-	await expect.poll(last).toEqual({ enabled: false });
 	await page.getByLabel('Greenness threshold').fill('0.25');
 	await expect.poll(last).toEqual({
-		enabled: false,
-		method: 'reviewed',
 		ndvi_threshold: 0.25,
 		max_scene_cloud_pct: 90
 	});

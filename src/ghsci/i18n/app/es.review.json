@@ -157,8 +157,6 @@
 	"region.grid_cell_warning": "draft",
 	"schema.OpenSpaceConfig.threshold.title": "draft",
 	"schema.OpenSpaceConfig.threshold.description": "draft",
-	"schema.GreenSpaceConfig.enabled.title": "draft",
-	"schema.GreenSpaceConfig.enabled.description": "draft",
 	"schema.GreenSpaceConfig.year.title": "draft",
 	"schema.GreenSpaceConfig.year.description": "draft",
 	"schema.GreenSpaceConfig.ndvi_threshold.title": "draft",

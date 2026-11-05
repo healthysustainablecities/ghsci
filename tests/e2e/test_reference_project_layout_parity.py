@@ -3,8 +3,8 @@
 The searches run on a renumbered routing graph (``_reach_layout``, reverse
 Cuthill-McKee) and map back to the graph's own numbering at their boundary. No
 value may move for it, under any methodology. Here the bundled reference project
-(every input pinned, nothing downloaded) is prepared and computed with the
-searches in the graph's own numbering, which is how they ran before the layout,
+(every input pinned; the image catalogue, its one download, finds nothing here) is
+prepared and computed with the searches in the graph's own numbering, which is how they ran before the layout,
 then its indicators are computed again on the layout, in the same project so the
 features are the same rows. Every value of every indicator, sample points
 included, must have the same bits, the same flag and the same lineage.
@@ -54,6 +54,11 @@ pytestmark = [
     # (_run), and on a loaded host one run alone can pass five.
     pytest.mark.timeout(1800),
 ]
+
+
+@pytest.fixture(autouse=True)
+def _no_image_catalogue(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ghsci.imagery.sentinel2.search", lambda *_: [])
 
 
 @contextmanager

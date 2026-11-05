@@ -2203,9 +2203,8 @@ again, though the digest would still guard a later edit.
 
 ## Green space is the annual mean NDVI of every clear Sentinel-2 observation, masked by scene classification
 
-**What we do.** With `green_space.enabled` (off by default, so no imagery is fetched unless asked), `GreennessLoader`
-builds the year's NDVI composite and writes it onto the project's open spaces, grid cells and region (ADR 0019,
-`docs/architecture/specs/loaders/greenness.md`):
+**What we do.** For every project, `GreennessLoader` builds the year's NDVI composite and writes it onto the project's
+open spaces, grid cells and region (ADR 0019, `docs/architecture/specs/loaders/greenness.md`):
 - every Sentinel-2 L2A scene of the year (Earth Search `sentinel-2-c1-l2a`) under 90 % tile cloud, over the buffered
   acquisition region;
 - a pixel is an observation where its scene classification is not no data, saturated, cloud shadow, medium or high

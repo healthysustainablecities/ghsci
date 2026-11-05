@@ -379,22 +379,13 @@
       "additionalProperties": false,
       "description": "Green space from Sentinel-2 imagery.",
       "properties": {
-        "enabled": {
-          "default": false,
-          "description": "Downloads a year of Sentinel-2 satellite images, so a run takes longer.",
-          "title": "Measure green space",
-          "type": "boolean"
-        },
         "max_scene_cloud_pct": {
           "default": 90.0,
           "description": "Leaves out satellite images with at least this much cloud, in percent.",
           "maximum": 100,
           "minimum": 0,
           "title": "Maximum cloud cover",
-          "type": "number",
-          "x-ui": {
-            "advanced": true
-          }
+          "type": "number"
         },
         "method": {
           "default": "reviewed",
@@ -419,10 +410,7 @@
           "maximum": 1,
           "minimum": -1,
           "title": "Greenness threshold",
-          "type": "number",
-          "x-ui": {
-            "advanced": true
-          }
+          "type": "number"
         },
         "year": {
           "anyOf": [
@@ -437,10 +425,7 @@
           ],
           "default": null,
           "description": "Empty: the target year, or the year before if it has not ended yet.",
-          "title": "Imagery year",
-          "x-ui": {
-            "advanced": true
-          }
+          "title": "Imagery year"
         }
       },
       "title": "GreenSpaceConfig",
@@ -1664,13 +1649,12 @@
     "green_space": {
       "$ref": "#/$defs/GreenSpaceConfig",
       "default": {
-        "enabled": false,
         "max_scene_cloud_pct": 90.0,
         "method": "reviewed",
         "ndvi_threshold": 0.2,
         "year": null
       },
-      "description": "Green space from Sentinel-2 imagery (annual NDVI of open spaces, grid cells\nand the region). Off by default: no imagery is fetched unless enabled."
+      "description": "Green space from Sentinel-2 imagery (annual NDVI of open spaces, grid cells\nand the region), measured for every project."
     },
     "indicators": {
       "$ref": "#/$defs/IndicatorSettings",

@@ -80,7 +80,8 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
    - The package lives outside `ghsci/loaders/*.py`, so an imagery edit re-keys only these two loaders
      (`loader_code_files`).
    - No new dependency.
-   - No satellite traffic unless a family is enabled.
+   - Green space reads imagery for every project, as an optional step: an outage is a warning on the run. Urban heat
+     reads imagery only when enabled.
 
 3. **Two method profiles per family.** A setting in the family's section (`green_space.method`, `urban_heat.method`)
    chooses between them.

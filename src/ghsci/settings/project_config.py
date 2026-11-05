@@ -178,7 +178,7 @@ class ProjectConfig(BaseModel):
 
     green_space: GreenSpaceConfig = GreenSpaceConfig()
     """Green space from Sentinel-2 imagery (annual NDVI of open spaces, grid cells
-    and the region). Off by default: no imagery is fetched unless enabled."""
+    and the region), measured for every project."""
 
     custom_areas: CustomAreasConfig | None = Field(
         default=None,

@@ -18,14 +18,14 @@ Per ``12_ORCHESTRATION.md`` "Execution semantics":
    ``indicator_result_set_id`` is recorded on the matching task row
    so ``GET /runs/{id}/tasks`` can link to the per-project rows.
 4. The run row aggregates to ``succeeded`` (all tasks succeeded),
-   ``partial_success`` (some indicators failed but the loader chain
-   completed), or ``failed`` (any loader failed/was skipped). Loader
-   failures are dependency-aware: a failed loader only skips its
-   transitive dependents (by ``upstream_loaders``), so an independent
+   ``partial_success`` (some indicators or optional loaders failed but the
+   required loaders completed), or ``failed`` (a required loader failed/was
+   skipped). Loader failures are dependency-aware: a failed loader only skips
+   its transitive dependents (by ``upstream_loaders``), so an independent
    loader failure no longer skips unrelated ready siblings. Because every
    indicator still
    depends on the full loader chain (conservative v1 task edge), any
-   loader failure skips the whole indicator phase.
+   required loader failure skips the whole indicator phase.
 
 Deferred (per ``12_ORCHESTRATION.md`` and the M6 slice plan):
 - Duplicate-run guard at task dispatch / resume-after-failure (slice 4)
@@ -695,7 +695,7 @@ class Orchestrator:
                 )
                 break
             except Exception as exc:
-                loader_failed = True
+                loader_failed = loader_failed or spec.required
                 any_failed = True
                 failed_roles.add(spec.integration_role)
                 failure = self._envelope(
@@ -858,20 +858,22 @@ class Orchestrator:
         # touches the run status — same discipline as serving artifacts):
         # result history right after its supersessions became real (the
         # publish above), stale Tier-2 artifacts only when this run exercised
-        # the full loader chain — an indicator-only run touches no loader
-        # artifacts, so pruning on it would read the whole tree as stale.
+        # the full loader chain — an indicator-only run, or one whose optional
+        # loader failed, touches no artifacts of that loader, so pruning on it
+        # would read them as stale.
         if not indicators_failed and not cancelled and indicator_result_sets:
             self._prune_superseded_results(
                 persist_intermediates=worker.persist_intermediates
             )
-        if not cancelled and plan.loader_classes:
+        if not cancelled and plan.loader_classes and not failed_roles:
             self._prune_stale_project_artifacts(accessed_before=dispatch_started)
 
         if cancelled:
             return "cancelled"
         if any_failed:
-            # ``partial_success`` means "the loader chain completed but some
-            # indicators failed". An indicator-only run has no loader phase:
+            # ``partial_success`` means "the required loaders completed but some
+            # indicators or optional loaders failed". An indicator-only run has
+            # no loader phase:
             # if EVERY indicator failed it produced nothing → ``failed``.
             if not plan.loader_classes and not indicator_result_sets:
                 return "failed"

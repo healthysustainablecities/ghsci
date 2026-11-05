@@ -119,11 +119,10 @@ class ObservationRepository(Protocol):
         move the generations those retirements touch. Returns the number retired;
         0 (and no generation change) when none was current.
 
-        For a key with nothing to replace it, on features other loaders keep:
-        its producing loader left the plan (green space switched off), or ran and
-        found nothing (``CuratedWriteBatch.retired_observation_scopes``). Those
-        features stay current, so neither a batch's replacement nor the orphan
-        sweep can reach it.
+        For a key with nothing to replace it, on features other loaders keep: its
+        producing loader ran and found nothing
+        (``CuratedWriteBatch.retired_observation_scopes``). Those features stay
+        current, so neither a batch's replacement nor the orphan sweep can reach it.
         """
 
     def list_current_observation_scopes(

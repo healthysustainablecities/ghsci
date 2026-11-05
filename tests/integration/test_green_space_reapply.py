@@ -1,8 +1,7 @@
-"""Green space off, then on again, through real re-applies.
+"""Green space through real re-applies.
 
-``GreennessLoader`` writes observations only, on features other loaders own, so
-switching it off moves no other loader's reuse key: those loaders are reused,
-and nothing in the run writes or retires its observations. Provisioning does.
+``GreennessLoader`` writes observations only, on features other loaders own, so a
+change of its settings or its scenes moves no other loader's reuse key.
 """
 
 from __future__ import annotations
@@ -39,11 +38,8 @@ from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import write_population_raster
 from tests._support.stub_chain import isolate_loaders
 
-_OFF = make_project_config()
-_ON = _OFF.model_copy(update={"green_space": GreenSpaceConfig(enabled=True)})
-_YEAR_2024 = _OFF.model_copy(
-    update={"green_space": GreenSpaceConfig(enabled=True, year=2024)}
-)
+_CONFIG = make_project_config()
+_YEAR_2024 = _CONFIG.model_copy(update={"green_space": GreenSpaceConfig(year=2024)})
 
 
 @pytest.fixture
@@ -97,6 +93,8 @@ def _apply(
     tmp_path: Path,
     config: Any,
     scratch: str,
+    *,
+    expect: str = "succeeded",
 ) -> Provisioned:
     """A data preparation of ``config``: provision, then run the plan's loaders."""
     global_backend, project_backend, project_id = backends
@@ -114,7 +112,6 @@ def _apply(
         origin=(west, north),
         pixel=max(east - west, north - south) / 2,
     )
-    green = config.green_space.enabled
     run = Orchestrator(
         global_backend=global_backend,
         project_backend=project_backend,
@@ -126,14 +123,14 @@ def _apply(
             RegionLoader,
             RasterGridLoader,
             park_loader,
-            *([GreennessLoader] if green else []),
+            GreennessLoader,
         ],
         indicator_slugs=[],
         sources={
             "region": src["region"],
             "raster_grid": src["raster_grid"],
             "open_space": src["open_space"],
-            **({"greenness": src["greenness"]} if green else {}),
+            "greenness": src["greenness"],
         },
         params_by_role={
             "region": {
@@ -149,14 +146,10 @@ def _apply(
                 "validate_as_cog": False,
             },
             "open_space": {"feature_type_id": str(ft["open_space"])},
-            **(
-                {"greenness": {"year": config.green_space.year or 2025}}
-                if green
-                else {}
-            ),
+            "greenness": {"year": config.green_space.year or 2025},
         },
     ).run()
-    assert run.status == "succeeded"
+    assert run.status == expect
     return provisioned
 
 
@@ -200,56 +193,6 @@ def _count_applies(project_backend: Any, monkeypatch: pytest.MonkeyPatch) -> lis
 
 
 @pytest.mark.integration
-def test_green_space_off_and_on_through_real_reapplies(
-    backends: tuple[Any, Any, ProjectId],
-    park_loader: type,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _, project_backend, _ = backends
-    monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
-    applies = _count_applies(project_backend, monkeypatch)
-
-    _apply(backends, park_loader, tmp_path, _ON, "on")
-    assert len(applies) == 4
-    built = _current_rows(project_backend)
-    assert built["green"] and built["other"]
-    digest = project_backend.observation.digest_current_observations
-    ndvi_green = {"attribute_key": "ndvi_green", "feature_type_slug": "open_space"}
-    on = digest(**ndvi_green)
-
-    # Off: every other loader is reused, so its rows and observations stay, and
-    # only the greenness observations go.
-    applies.clear()
-    _apply(backends, park_loader, tmp_path, _OFF, "off")
-    assert applies == []
-    assert _current_rows(project_backend) == {**built, "green": []}
-    off = digest(**ndvi_green)
-    assert off != on
-
-    # Still off: nothing left to retire, so nothing moves.
-    _apply(backends, park_loader, tmp_path, _OFF, "still-off")
-    assert applies == []
-    assert digest(**ndvi_green) == off
-
-    # On again: its settings are the ones it last ran with, but the store has
-    # moved on, so the loader writes them again; the others stay reused.
-    _apply(backends, park_loader, tmp_path, _ON, "on-again")
-    assert len(applies) == 1 and applies[0].observations
-    back = _current_rows(project_backend)
-    assert back["features"] == built["features"]
-    assert back["other"] == built["other"]
-    assert len(back["green"]) == len(built["green"])
-    assert not set(back["green"]) & set(built["green"])
-
-    # And an identical re-apply leaves them as they are.
-    applies.clear()
-    _apply(backends, park_loader, tmp_path, _ON, "on-settled")
-    assert applies == []
-    assert _current_rows(project_backend) == back
-
-
-@pytest.mark.integration
 def test_an_identical_green_reapply_writes_nothing_and_still_asks_for_scenes(
     backends: tuple[Any, Any, ProjectId],
     park_loader: type,
@@ -259,12 +202,12 @@ def test_an_identical_green_reapply_writes_nothing_and_still_asks_for_scenes(
     _, project_backend, _ = backends
     searches: list[dict[str, Any]] = []
     monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), searches))
-    _apply(backends, park_loader, tmp_path, _ON, "on")
+    _apply(backends, park_loader, tmp_path, _CONFIG, "on")
     rows, generations = _current_rows(project_backend), _generations(project_backend)
     applies = _count_applies(project_backend, monkeypatch)
     searches.clear()
 
-    _apply(backends, park_loader, tmp_path, _ON, "again")
+    _apply(backends, park_loader, tmp_path, _CONFIG, "again")
 
     assert applies == []
     assert len(searches) == 1
@@ -283,12 +226,12 @@ def test_a_green_rederive_of_identical_rows_moves_no_generation(
     again, and identical rows leave what reads them with nothing to redo."""
     _, project_backend, _ = backends
     monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
-    _apply(backends, park_loader, tmp_path, _ON, "on")
+    _apply(backends, park_loader, tmp_path, _CONFIG, "on")
     rows, generations = _current_rows(project_backend), _generations(project_backend)
     applies = _count_applies(project_backend, monkeypatch)
     monkeypatch.setattr(project_backend.loader_manifest, "get_manifest", lambda _: None)
 
-    _apply(backends, park_loader, tmp_path, _ON, "again")
+    _apply(backends, park_loader, tmp_path, _CONFIG, "again")
 
     assert len(applies) == 4
     assert _current_rows(project_backend) == rows
@@ -308,12 +251,12 @@ def test_a_new_scene_rebuilds_what_reuse_would_otherwise_keep(
     scenes = s2.scenes(tmp_path)
     catalogue = scenes[-found:] if found else []
     monkeypatch.setattr(httpx, "post", s2.fake_search(catalogue, []))
-    _apply(backends, park_loader, tmp_path, _ON, "on")
+    _apply(backends, park_loader, tmp_path, _CONFIG, "on")
     before = _current_rows(project_backend)
     applies = _count_applies(project_backend, monkeypatch)
 
     catalogue[:] = scenes
-    _apply(backends, park_loader, tmp_path, _ON, "new-scene")
+    _apply(backends, park_loader, tmp_path, _CONFIG, "new-scene")
 
     assert len(applies) == 1 and applies[0].observations
     assert applies[0].details_json["scene_ids"] == ["S2A_a", "S2B_b"]
@@ -321,6 +264,55 @@ def test_a_new_scene_rebuilds_what_reuse_would_otherwise_keep(
     assert after["green"] and after["green"] != before["green"]
     assert after["features"] == before["features"]
     assert after["other"] == before["other"]
+
+
+def _unreachable(url: str, *, json: dict[str, Any], timeout: float) -> httpx.Response:
+    raise httpx.ConnectError("the catalogue is down")
+
+
+@pytest.mark.integration
+def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
+    backends: tuple[Any, Any, ProjectId],
+    park_loader: type,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, project_backend, _ = backends
+    search = s2.fake_search(s2.scenes(tmp_path), [])
+    monkeypatch.setattr(httpx, "post", search)
+    _apply(backends, park_loader, tmp_path, _CONFIG, "good")
+    rows, generations = _current_rows(project_backend), _generations(project_backend)
+    assert rows["green"]
+    applies = _count_applies(project_backend, monkeypatch)
+
+    monkeypatch.setattr(httpx, "post", _unreachable)
+    _apply(backends, park_loader, tmp_path, _CONFIG, "outage", expect="partial_success")
+    assert applies == []
+    assert _current_rows(project_backend) == rows
+    assert _generations(project_backend) == generations
+
+    monkeypatch.setattr(httpx, "post", search)
+    _apply(backends, park_loader, tmp_path, _CONFIG, "back")
+    assert applies == []
+    assert _current_rows(project_backend) == rows
+
+
+@pytest.mark.integration
+def test_a_first_run_in_an_outage_prepares_the_rest_and_the_next_writes_green(
+    backends: tuple[Any, Any, ProjectId],
+    park_loader: type,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, project_backend, _ = backends
+    monkeypatch.setattr(httpx, "post", _unreachable)
+    _apply(backends, park_loader, tmp_path, _CONFIG, "outage", expect="partial_success")
+    rows = _current_rows(project_backend)
+    assert rows["features"] and rows["other"] and not rows["green"]
+
+    monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
+    _apply(backends, park_loader, tmp_path, _CONFIG, "back")
+    assert _current_rows(project_backend)["green"]
 
 
 def _fake_search_by_year(catalogue: dict[str, list[dict[str, Any]]]) -> Any:
@@ -349,10 +341,10 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     monkeypatch.setattr(httpx, "post", _fake_search_by_year(catalogue))
 
     def planned() -> set[str]:
-        slugs = resolve_indicator_run_args(_ON, project_backend).indicator_slugs
+        slugs = resolve_indicator_run_args(_CONFIG, project_backend).indicator_slugs
         return {"green_cover_pct", "grid_green_cover_pct"} & set(slugs)
 
-    provisioned = _apply(backends, park_loader, tmp_path, _ON, "good")
+    provisioned = _apply(backends, park_loader, tmp_path, _CONFIG, "good")
     built = _current_rows(project_backend)
     scopes = project_backend.observation.list_current_observation_scopes(
         source_id=provisioned.sources["greenness"]
@@ -381,7 +373,7 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
 
     # Back to the good year: its run is reused, but the store moved on, so the
     # loader writes the observations again.
-    _apply(backends, park_loader, tmp_path, _ON, "good-again")
+    _apply(backends, park_loader, tmp_path, _CONFIG, "good-again")
     assert len(applies) == 1 and applies[0].observations
     assert len(_current_rows(project_backend)["green"]) == len(built["green"])
     assert planned() == {"green_cover_pct", "grid_green_cover_pct"}

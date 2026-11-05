@@ -30,7 +30,6 @@ from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
 from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
-from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -195,25 +194,19 @@ def test_retiring_green_observations_takes_its_indicators_out_of_the_run(
     project_backend: tuple[Any, ProjectId],
 ) -> None:
     """``GreennessLoader`` writes only observations, on features other loaders
-    keep. Switched off, those used to stay current, and the planner's probe of
-    prior state kept scheduling the six indicators from a source the project had
-    turned off. Provisioning now retires them, so the run is the one a project
-    that never had green space gets, and switching back on brings them back. A year
-    that finds nothing does the same through the loader's empty batch."""
+    keep, so the six indicators run on what is current in the store. A year that
+    finds nothing retires those through the loader's empty batch, and the run is
+    the one a project with no green observation gets."""
     backend, _ = project_backend
-    off = make_project_config()
-    on = off.model_copy(update={"green_space": GreenSpaceConfig(enabled=True)})
+    config = make_project_config()
 
-    def provision(config: Any) -> Any:
-        with backend.unit_of_work():
-            return provision_apply(config, backend)
-
-    def run(config: Any) -> list[str]:
+    def run() -> list[str]:
         return resolve_indicator_run_args(config, backend).indicator_slugs
 
-    provisioned = provision(off)
+    with backend.unit_of_work():
+        provisioned = provision_apply(config, backend)
     source = _source(backend, "plan")
-    specs = [c.__loader_spec__ for c in planned_loader_classes(off)]  # type: ignore[attr-defined]
+    specs = [c.__loader_spec__ for c in planned_loader_classes(config)]  # type: ignore[attr-defined]
     features = {
         row.type_slug: row
         for row in backend.feature.bulk_insert_features(
@@ -252,26 +245,21 @@ def test_retiring_green_observations_takes_its_indicators_out_of_the_run(
 
     # What the rest of the plan writes (the grid's key is set per project).
     write(
-        {k for s in specs for k in s.produces_observation_keys} | {"population_total"}
+        {k for s in specs for k in s.produces_observation_keys} - set(OBSERVATION_KEYS)
+        | {"population_total"}
     )
-    never_green = run(off)
+    never_green = run()
     assert never_green and not GREEN_INDICATORS & set(never_green)
 
-    provision(on)
     write(set(OBSERVATION_KEYS))
-    green = run(on)
+    green = run()
     assert set(green) - set(never_green) == GREEN_INDICATORS
-
-    provision(off)
-    assert run(off) == never_green
-
-    # Green space back on, its loader writes the observations again.
-    provision(on)
-    assert run(on) == never_green
-    write(set(OBSERVATION_KEYS))
-    assert run(on) == green
 
     backend.apply_curated_write_batch(
         CuratedWriteBatch(retired_observation_scopes=list(OBSERVATION_SCOPES))
     )
-    assert run(on) == never_green
+    assert run() == never_green
+
+    # The next good year, its loader writes the observations again.
+    write(set(OBSERVATION_KEYS))
+    assert run() == green

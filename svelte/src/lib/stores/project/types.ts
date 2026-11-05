@@ -138,9 +138,7 @@ interface OpenSpaceCfg {
 }
 
 // Green space from Sentinel-2 imagery (settings.green_space.GreenSpaceConfig).
-// Absent = off.
 interface GreenSpaceCfg {
-	enabled?: boolean;
 	year?: number | null;
 	ndvi_threshold?: number;
 	max_scene_cloud_pct?: number;

@@ -34,6 +34,10 @@ Observations (coverage-weighted means over valid pixels, exactextract):
 No scene, or no clear pixel, is not an error: the loader writes no NDVI
 observations, retires what an earlier run wrote, and records why in the run's
 details, and the indicators that need them are not scheduled.
+
+The loader is optional, because a run of every project reads a public service. If
+the catalogue or the images cannot be reached, the step fails, the phase succeeds
+with a warning, what an earlier run wrote stays current, and the next run tries again.
 """
 
 from __future__ import annotations
@@ -173,6 +177,7 @@ def _zonal_means(
     produces_observation_keys=list(OBSERVATION_KEYS),
     parameters=GreennessLoaderParams,
     expectation_set=GreennessExpectations,
+    required=False,
 )
 class GreennessLoader:
     """Annual Sentinel-2 NDVI as observations on open spaces, grid cells and the

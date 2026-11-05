@@ -62,6 +62,24 @@ def test_a_loader_failure_settles_the_workflow_and_frees_the_project(
     assert _can_run_again(workflow_client, pid), "a failed workflow blocked the project"
 
 
+def test_an_optional_loader_failure_is_a_warning_on_a_succeeded_phase(
+    workflow_client: TestClient,
+    tmp_path: Path,
+    stub_apply_chain_optional_failing: Any,
+) -> None:
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+
+    state = run_workflow(workflow_client, pid, **_DATA_PREP)
+
+    assert state["status"] == "succeeded", state
+    phase = phase_of(state, "data_preparation")
+    assert phase["status"] == "succeeded"
+    assert phase["warning_count"] == 1
+    assert "forced failure" in phase["error"]
+    assert _can_run_again(workflow_client, pid)
+
+
 def test_a_task_plan_that_cannot_be_persisted_does_not_strand_the_phase(
     workflow_client: TestClient,
     tmp_path: Path,
