@@ -1,9 +1,9 @@
 """Per-pixel composites of satellite scenes, built one scene at a time.
 
-A composite never holds more than one scene: each scene adds its usable pixels to a
-running sum and count, and the mean is read at the end. That is the published LPUGS
-composite (the annual mean NDVI of every clear observation), and it keeps memory at
-12 bytes per output pixel whatever the number of scenes.
+A composite never holds a scene longer than it takes to add it: each scene adds its
+usable pixels to a running sum and count, and the mean is read at the end. That is the
+published LPUGS composite (the annual mean NDVI of every clear observation), and it keeps
+memory at 12 bytes per output pixel whatever the number of scenes.
 
 Sentinel-2 L2A scene classification (SCL) decides which pixels are usable. The
 reviewed default masks the classes ``SCL_EXCLUDED`` (ADR 0019): no data (0),
@@ -14,6 +14,7 @@ probability, and thin cirrus (10). Legacy's QA60 mask is ``ghsci.imagery.legacy_
 from __future__ import annotations
 
 import concurrent.futures as cf
+from collections import deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,11 +31,21 @@ if TYPE_CHECKING:
 #: SCL classes that are not a clear observation of the ground.
 SCL_EXCLUDED: frozenset[int] = frozenset({0, 1, 3, 8, 9, 10})
 
-#: Scenes read at once. Each holds its bands of the grid in memory.
-_READ_THREADS = 6
+#: Scenes read at once unless a caller has measured more.
+DEFAULT_READS = 6
+#: The peak of one scene: about 62 B per pixel while its index is computed, and 9 B once
+#: it waits to be added. Reads are mostly downloading, so they rarely peak together.
+_BYTES_PER_PIXEL = 62
+_READ_MEMORY_BYTES = 8 * 1024**3
 
 #: One scene as a composite takes it: per layer, the values and which are usable.
 Layers = Sequence[tuple[npt.NDArray[np.floating], npt.NDArray[np.bool_]]]
+
+
+def _concurrent_reads(pixels: int, reads: int) -> int:
+    """``reads`` scenes at once on a grid of ``pixels``, fewer when they would not fit:
+    32 up to about 460 km² at 10 m, and 4 at 3,000 km²."""
+    return max(1, min(reads, _READ_MEMORY_BYTES // (_BYTES_PER_PIXEL * pixels)))
 
 
 def reflectance(
@@ -98,32 +109,44 @@ class MeanComposite:
         return np.where(self._count > 0, m, np.nan).astype(np.float32)
 
 
-def build_composite(
-    items: list[dict[str, Any]],
+def build_composite[T](
+    items: Sequence[T],
     grid: Grid,
-    scene: Callable[[dict[str, Any]], Layers | None],
+    scene: Callable[[T], Layers | None],
     out: Path,
     *,
     layers: int = 1,
     extent: npt.NDArray[np.bool_] | None = None,
+    reads: int = DEFAULT_READS,
 ) -> int:
     """The mean of each of ``scene``'s layers over ``items``, within ``extent`` when
     given, as a GeoTIFF at ``out``: a band per layer, then each layer's observation
-    count. Returns how many scenes added a usable pixel."""
+    count. Up to ``reads`` items are read at once. Returns how many added a usable
+    pixel."""
 
-    def checked(item: dict[str, Any]) -> Layers | None:
+    def checked(item: T) -> Layers | None:
         raise_if_aborted()
         return scene(item)
 
     composites = [MeanComposite(grid.shape) for _ in range(layers)]
-    # ponytail: whole-grid reads, ~24 B/px per scene in flight (about 0.7 GB per thread
-    # at 3,000 km²); read block-wise if metropolitan regions outgrow the worker.
-    with cf.ThreadPoolExecutor(_READ_THREADS) as pool:
-        # map keeps the scenes' order, so the float sums are the same every run
-        for result in pool.map(checked, items):
-            if result is not None:
-                for composite, (values, usable) in zip(composites, result, strict=True):
-                    composite.add(values, usable)
+
+    def add(reading: cf.Future[Layers | None]) -> None:
+        result = reading.result()
+        if result is not None:
+            for composite, (values, usable) in zip(composites, result, strict=True):
+                composite.add(values, usable)
+
+    window = _concurrent_reads(grid.width * grid.height, reads)
+    with cf.ThreadPoolExecutor(window) as pool:
+        # added in order, so the float sums are the same every run; submitted as they
+        # are added, so finished scenes cannot pile up in memory behind a slow one
+        reading: deque[cf.Future[Layers | None]] = deque()
+        for item in items:
+            reading.append(pool.submit(checked, item))
+            if len(reading) == window:
+                add(reading.popleft())
+        while reading:
+            add(reading.popleft())
     means = [composite.mean() for composite in composites]
     counts = [composite.count.astype(np.float32) for composite in composites]
     if extent is not None:

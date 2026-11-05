@@ -92,9 +92,14 @@ The single `derive` step, reading the items those searches found:
    `metric_crs`. A pixel
    counts where its scene classification is not in `SCL_EXCLUDED` or water (6). NDVI is
    `(nir - red) / (nir + red)` and NDBI `(swir16 - nir) / (swir16 + nir)`, from reflectance by each
-   asset's scale and offset. Each layer is the mean over the season.
+   asset's scale and offset. Scenes of one satellite pass (`s2:datatake_id`) are one observation:
+   where their tiles overlap, a pixel comes from the tile that sees most of the grid clear
+   (`ghsci.imagery.sentinel2.index_pass`), so `details_json.sentinel2_scenes_with_clear_pixels`
+   counts passes. Each layer is the mean over the season. The blocks of `nir` and `red` go through
+   the shared image block store (`CACHING.md`); `swir16` (20 m on this 10 m grid) is warped whole.
 5. Cache each composite (Tier 2) under a key of the recipe version, the sensor, the grid and the
-   scene-id list.
+   scene-id list. Each is a required artifact of the output manifest, so a reused run keeps it
+   from the pruning at the end of the run.
 6. Average each layer over the squares of a `scale_m` lattice on multiples of `scale_m` in
    `metric_crs`, from its valid pixels. Under a legacy grid the squares share the cells' corners.
    The composites are in the lattice's CRS on purpose: an average across two CRSs takes each

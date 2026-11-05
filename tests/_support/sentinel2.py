@@ -225,8 +225,16 @@ def upstream(role: str, features: list[FeatureRow]) -> LoaderRunResult:
     )
 
 
-def context(tmp_path: Path, **params: Any) -> LoaderContext:
+def context(
+    tmp_path: Path,
+    *,
+    cache_dir: Path | None = None,
+    cache_catalog_path: Path | None = None,
+    **params: Any,
+) -> LoaderContext:
     return LoaderContext(
+        cache_dir=cache_dir,
+        cache_catalog_path=cache_catalog_path,
         project_id=ProjectId(uuid4()),
         source_id=DataSourceId(uuid4()),
         ingestion_run_id=IngestionRunId(uuid4()),

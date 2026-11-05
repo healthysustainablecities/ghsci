@@ -123,6 +123,12 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
     assert details["landsat_scene_ids"] == ["LC09_T1"]
     assert details["sentinel2_scene_ids"] == ["S2A_a", "S2B_b"]
     assert details["sentinel2_scenes_with_clear_pixels"] == 2
+    # a reused run never opens them: declared, they survive the run's pruning
+    assert {
+        member.member_name
+        for artifact in batch.required_artifacts
+        for member in artifact.members
+    } >= {"landsat.tif", "sentinel2.tif"}
     assert details["metric_crs"] == s2.CRS
     assert details["lcz_version"] == "v3.0.0"
     assert details["worldpop"] == {
