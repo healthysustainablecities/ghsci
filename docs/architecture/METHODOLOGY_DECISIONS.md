@@ -2353,9 +2353,10 @@ the air-temperature one.
 ## Only land sets a city's heat scale
 
 **What we do.** A pixel enters a heat layer only if Sentinel-2 saw it as land regularly: at least a tenth as often as the
-region's most-seen pixels. Each input then scores 0 to 100 over the city's range, as published, but the range comes only
-from cells inside the region whose squares are at least `urban_heat.min_land_share` (0.5) land. Every cell still scores,
-clamped to that range. The share is a setting, and `normalisation: robust` takes the 5th to 95th percentile instead.
+region's most-seen pixels, a satellite pass counting once. Each input then scores 0 to 100 over the city's range, as
+published, but the range comes only from cells inside the region whose squares are at least
+`urban_heat.min_land_share` (0.5) land. Every cell still scores, clamped to that range. The share is a setting, and
+`normalisation: robust` takes the 5th to 95th percentile instead.
 
 **Why.** Scene masks miss water. Under thin cloud a sea pixel can pass as clear land, and with its other scenes masked as
 water, that one reading is its whole season, so the sea reads far below freezing in summer. Min-max then lets one such
@@ -2374,6 +2375,22 @@ coolest value by 4.7 °C in Djibouti, 2.2 °C in Las Palmas and 0.8 °C in Talli
 84 % of the cells with a temperature still set the range in every city. It changes the class of up to 28 % of cells
 (Las Palmas); there is no measured harm to judge that against, and legacy is not one, so 0.5 is a judgement: a square
 that is mostly sea should not define the city's coolest place.
+
+Those figures were taken on tile counts, where one pass over two tiles read twice. Counting a pass once (the green space
+composite, above) changes what a tenth means. Duplicates had raised the most-seen count, so the rule was stricter by
+accident: in passes, 0.31 of that count in Tallinn, 0.26 in Wellington, 0.19 in Olomouc, 0.17 in Santo Domingo and 0.10 in
+Las Palmas, Copenhagen and Djibouti. Most-seen pixels are now at most 1.5 times a typical one.
+
+Rebuilt both ways from the same scenes (2026-11-05: each region unbuffered, 1 km squares standing in for cells, ESA
+WorldCover 2021 as the water reference, the index itself not recomputed), five cities flip under 0.05 % of pixels and no
+square crosses 0.5. Wellington and Tallinn gain land, 0.03 and 0.17 % of pixels, and one and three squares start to set
+the range, each 51 to 53 % water by WorldCover and within 0.01 of the share. Water taken for land rises from 59.82 to
+62.08 % of WorldCover's water in Wellington and from 9.05 to 10.43 % in Tallinn. That is worse, and small: Tallinn's
+coolest square falls 0.09 °C, Wellington's stays, and the scores of squares that set the range move by a median of at
+most 0.38 points. A rule at 0.25 undoes those squares and keeps the temperature ranges within 0.1 °C, but takes a mostly
+land square out of the range in Las Palmas and in Copenhagen, which counting passes left alone, and raises Copenhagen's
+lowest NDVI from 0.127 to 0.162. So the rule stays at 0.1, which now means the same in every city. The larger change is
+to the means, not the mask: in Tallinn the median NDVI score moves 0.96 points in all, against 0.04 from the mask alone.
 
 Over these cities the index ranks cells differently from legacy (rank correlation 0.43 to 0.79), by design. The inputs
 that describe the surface mostly agree (LST 0.65 to 0.97; NDVI 0.53 to 0.90; NDBI 0.74 to 0.94; zone rank 0.61 to 0.88).

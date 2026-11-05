@@ -108,7 +108,8 @@ The single `derive` step, reading the items those searches found:
    0.0025 °C).
 7. `heat_land_share`: the share of each square's pixels that are land, a cell taking it as it takes
    the layers (step 9). A pixel is land if Sentinel-2 read it clear and not water at least a tenth as
-   often as the region's most-seen pixels (the top 5 %), and only land pixels enter steps 5 and 6.
+   often as the region's most-seen pixels (the top 5 %, a pass counting once), and only land pixels
+   enter steps 5 and 6.
    Scene masks are not enough: under thin cloud a sea pixel can pass as clear land, and with its
    other scenes masked as water that one reading is its whole season (Tallinn: -24 °C). Landsat's
    count cannot say which pixels are land, because its temperature has fixed gaps over dry land
