@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -152,24 +151,33 @@ def _corner_in(src: Any, grid: Grid) -> tuple[int, int] | None:
 
 
 @contextmanager
-def block_store(directory: Path | None) -> Iterator[Cache | None]:
-    """The image blocks already downloaded, kept in ``directory`` for every project
-    and run, for ``read_band``; ``None`` with no directory. Scenes are immutable, so a
-    block never expires; Clear downloads deletes the file, and the store copes."""
-    if directory is None:
+def block_store(ctx: Any) -> Iterator[Cache | None]:
+    """The image blocks already downloaded, kept under a ``LoaderContext``'s shared
+    cache for every project and run, for ``read_band``; ``None`` with no such cache,
+    and when the operator asked for fresh bytes. Not on ``ctx.force_refresh``: a repair
+    sets that too, and rebuilding an output is no reason to fetch a scene again.
+
+    Scenes are immutable, so a block never expires. Clear downloads deletes the file,
+    and the store copes; like any cache, a failing one only costs the download.
+    """
+    if (
+        ctx.cache_dir is None
+        or not ctx.cache_enabled
+        or ctx.source_update_mode == "force_redownload"
+    ):
         yield None
         return
+    from ghsci.caching import fail_open
     from ghsci.storage.sqlite.tile_cache import SqliteTileStore
 
-    directory.mkdir(parents=True, exist_ok=True)
     store = SqliteTileStore(
-        directory / "blocks.sqlite",
+        ctx.cache_dir / "imagery" / "blocks.sqlite",
         max_entries=0,
         max_bytes=_BLOCK_STORE_BYTES,
         ttl_s=0,
     )
     try:
-        yield store
+        yield fail_open(store, "imagery_blocks")
     finally:
         store.close()
 

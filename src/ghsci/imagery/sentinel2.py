@@ -21,6 +21,11 @@ if TYPE_CHECKING:
     from ghsci.caching import Cache
 
 
+#: Passes read at once. Measured on Earth Search: on a 10 MB/s link the download stops
+#: gaining about here, and a composite's other sources keep ``DEFAULT_READS``.
+MAX_READS = 32
+
+
 def search(
     stac_url: str,
     collection: str,

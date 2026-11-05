@@ -96,7 +96,9 @@ The single `derive` step, reading the items that search found:
    composite. It is a required artifact of the output manifest, so a reused run keeps it
    from the pruning at the end of the run. Building one reads the bands' blocks through
    the shared image block store (`CACHING.md`), so another grid, another project or a
-   changed scene list does not download them again; `force_refresh` skips the store.
+   changed scene list does not download them again. Only a `force_redownload` skips the
+   store: a composite the runner repairs reads it, since `force_refresh` alone asks for
+   no fresher bytes.
 5. Zonal statistics (exactextract, coverage-weighted, the geometries reprojected
    into the composite's CRS): per geometry the mean NDVI over valid pixels, the
    valid share of its area, and the share of its valid pixels at or above

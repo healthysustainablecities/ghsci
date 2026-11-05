@@ -2307,7 +2307,8 @@ satellite and population inputs of the heat vulnerability index onto the project
 - land surface temperature and albedo come from every Tier 1 Landsat 8 and 9 scene of the season, on pixels clear of
   cloud, cirrus, shadow, water and saturation; albedo is computed from surface reflectance with Liang's published
   constant, −0.0018;
-- NDVI and NDBI come from every Sentinel-2 L2A scene of the season, masked by scene classification, water included;
+- NDVI and NDBI come from every Sentinel-2 L2A scene of the season, masked by scene classification, water included, one
+  satellite pass being one observation where tiles overlap;
 - population density is the project's own population grid;
 - every layer is averaged over 1 km squares in the project's metric CRS, and a grid cell takes the coverage-weighted
   mean of the squares it touches;

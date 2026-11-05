@@ -31,19 +31,21 @@ if TYPE_CHECKING:
 #: SCL classes that are not a clear observation of the ground.
 SCL_EXCLUDED: frozenset[int] = frozenset({0, 1, 3, 8, 9, 10})
 
-#: Scenes read at once, at most: over a long link the download stops gaining about here.
-_MAX_READS = 32
-#: A scene holds up to ~24 B per pixel while it is read; this is what they may hold in all.
-_READ_MEMORY_BYTES = 4 * 1024**3
+#: Scenes read at once unless a caller has measured more.
+DEFAULT_READS = 6
+#: The peak of one scene: about 62 B per pixel while its index is computed, and 9 B once
+#: it waits to be added. Reads are mostly downloading, so they rarely peak together.
+_BYTES_PER_PIXEL = 62
+_READ_MEMORY_BYTES = 8 * 1024**3
 
 #: One scene as a composite takes it: per layer, the values and which are usable.
 Layers = Sequence[tuple[npt.NDArray[np.floating], npt.NDArray[np.bool_]]]
 
 
-def _concurrent_reads(pixels: int) -> int:
-    """How many scenes to hold at once on a grid of ``pixels``: all of ``_MAX_READS``
-    for a city, about 5 for 3,000 km² at 10 m."""
-    return max(1, min(_MAX_READS, _READ_MEMORY_BYTES // (24 * pixels)))
+def _concurrent_reads(pixels: int, reads: int) -> int:
+    """``reads`` scenes at once on a grid of ``pixels``, fewer when they would not fit:
+    32 up to about 460 km² at 10 m, and 4 at 3,000 km²."""
+    return max(1, min(reads, _READ_MEMORY_BYTES // (_BYTES_PER_PIXEL * pixels)))
 
 
 def reflectance(
@@ -115,10 +117,12 @@ def build_composite[T](
     *,
     layers: int = 1,
     extent: npt.NDArray[np.bool_] | None = None,
+    reads: int = DEFAULT_READS,
 ) -> int:
     """The mean of each of ``scene``'s layers over ``items``, within ``extent`` when
     given, as a GeoTIFF at ``out``: a band per layer, then each layer's observation
-    count. Returns how many items added a usable pixel."""
+    count. Up to ``reads`` items are read at once. Returns how many added a usable
+    pixel."""
 
     def checked(item: T) -> Layers | None:
         raise_if_aborted()
@@ -132,14 +136,14 @@ def build_composite[T](
             for composite, (values, usable) in zip(composites, result, strict=True):
                 composite.add(values, usable)
 
-    reads = _concurrent_reads(grid.width * grid.height)
-    with cf.ThreadPoolExecutor(reads) as pool:
+    window = _concurrent_reads(grid.width * grid.height, reads)
+    with cf.ThreadPoolExecutor(window) as pool:
         # added in order, so the float sums are the same every run; submitted as they
         # are added, so finished scenes cannot pile up in memory behind a slow one
         reading: deque[cf.Future[Layers | None]] = deque()
         for item in items:
             reading.append(pool.submit(checked, item))
-            if len(reading) == reads:
+            if len(reading) == window:
                 add(reading.popleft())
         while reading:
             add(reading.popleft())

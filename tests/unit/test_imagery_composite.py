@@ -189,10 +189,7 @@ def test_scenes_are_one_pass_only_by_their_datatake(tmp_path: Path) -> None:
     assert passes([c, d]) == [[c, d]]
 
 
-def test_a_slow_scene_holds_back_what_is_read_next(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(composite, "_MAX_READS", 2)
+def test_a_slow_scene_holds_back_what_is_read_next(tmp_path: Path) -> None:
     grid = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, 1, 1)
     started: list[int] = []
     second_done = threading.Event()
@@ -208,11 +205,12 @@ def test_a_slow_scene_holds_back_what_is_read_next(
             second_done.set()
         return [(np.array([[float(i)]]), np.array([[True]]))]
 
-    build_composite([0, 1, 2, 3], grid, scene, tmp_path / "c.tif")
+    build_composite([0, 1, 2, 3], grid, scene, tmp_path / "c.tif", reads=2)
     assert 2 not in seen_by_second  # at most 2 unadded scenes, however fast the others
 
 
 def test_a_larger_grid_reads_fewer_scenes_at_once() -> None:
-    assert composite._concurrent_reads(2_000_000) == composite._MAX_READS
-    assert composite._concurrent_reads(30_000_000) == 5  # 3,000 km² at 10 m
-    assert composite._concurrent_reads(10_000_000_000) == 1
+    assert composite._concurrent_reads(2_000_000, 32) == 32
+    assert composite._concurrent_reads(30_000_000, 32) == 4  # 3,000 km² at 10 m
+    assert composite._concurrent_reads(10_000_000_000, 32) == 1
+    assert composite._concurrent_reads(2_000_000, composite.DEFAULT_READS) == 6

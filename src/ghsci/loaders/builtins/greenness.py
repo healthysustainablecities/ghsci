@@ -219,7 +219,7 @@ class GreennessLoader:
         from rasterio.warp import transform_bounds
 
         from ghsci.imagery import legacy_ee, sentinel2
-        from ghsci.imagery.composite import build_composite
+        from ghsci.imagery.composite import DEFAULT_READS, build_composite
         from ghsci.imagery.read import Grid, block_store
         from ghsci.imagery.stac import item_crs
         from ghsci.loaders import _artifact_cache as ac
@@ -273,10 +273,7 @@ class GreennessLoader:
         used: list[int] = []
 
         def build(staging: Path) -> None:
-            store = (
-                None if ctx.force_refresh else ac.durable_base(ctx, "imagery", tier=1)
-            )
-            with block_store(store) as blocks:
+            with block_store(ctx) as blocks:
                 scene: Any = (
                     legacy_ee.scene_reader(grid, without_mask)
                     if legacy
@@ -284,7 +281,12 @@ class GreennessLoader:
                 )
                 used.append(
                     build_composite(
-                        observed, grid, scene, staging / "ndvi.tif", extent=extent
+                        observed,
+                        grid,
+                        scene,
+                        staging / "ndvi.tif",
+                        extent=extent,
+                        reads=DEFAULT_READS if legacy else sentinel2.MAX_READS,
                     )
                 )
 

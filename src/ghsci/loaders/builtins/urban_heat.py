@@ -7,7 +7,8 @@ has ended in the project's year. Over the acquisition region it composites:
 - every Tier 1 Landsat 8 and 9 surface-temperature scene of the season, as land surface
   temperature and surface-reflectance albedo (``ghsci.imagery.landsat``);
 - every Sentinel-2 L2A scene of the season under ``max_scene_cloud_pct``, as NDVI and NDBI,
-  with water masked as well as cloud, so that water does not score as sensitive.
+  with water masked as well as cloud, so that water does not score as sensitive. A pixel
+  counts once per satellite pass (``ghsci.imagery.sentinel2.index_pass``).
 
 Each composite is cached by its grid and exact list of scene ids, so a new or reprocessed
 scene builds a new composite, and the run records which scenes it used.
@@ -360,7 +361,7 @@ class UrbanHeatLoader:
         from rasterio.warp import transform_bounds
 
         from ghsci.imagery import landsat, lcz, sentinel2
-        from ghsci.imagery.composite import SCL_EXCLUDED, build_composite
+        from ghsci.imagery.composite import DEFAULT_READS, SCL_EXCLUDED, build_composite
         from ghsci.imagery.read import Grid, block_store, read_onto
         from ghsci.imagery.zonal import band_means, block_means
         from ghsci.loaders import _artifact_cache as ac
@@ -437,6 +438,7 @@ class UrbanHeatLoader:
             res: float,
             reader: Any,
             observations: list[Any] | None = None,
+            reads: int = DEFAULT_READS,
         ) -> list[np.ndarray]:
             """The two layers of a sensor on the lattice, NaN with no scene.
             ``observations`` are what ``reader`` takes, when that is not ``items``."""
@@ -455,6 +457,7 @@ class UrbanHeatLoader:
                         reader(grid),
                         staging / f"{name}.tif",
                         layers=2,
+                        reads=reads,
                     )
                 )
 
@@ -476,8 +479,7 @@ class UrbanHeatLoader:
             _LANDSAT_RES_M,
             landsat.scene_reader,
         )
-        store = None if ctx.force_refresh else ac.durable_base(ctx, "imagery", tier=1)
-        with block_store(store) as blocks:
+        with block_store(ctx) as blocks:
             indices = composite(
                 "sentinel2",
                 source.metadata["sentinel2"],
@@ -489,6 +491,7 @@ class UrbanHeatLoader:
                     blocks=blocks,
                 ),
                 sentinel2.passes(source.metadata["sentinel2"]),
+                sentinel2.MAX_READS,
             )
 
         cells = [
