@@ -20,9 +20,14 @@ duplication, using current engineering practice where it earns its place.
   - result identity and reuse;
   - persistence on both editions;
   - tracking.
-- The plan, the executor and the task record are built generically, so data preparation can
-  move onto them later without changing them. Moving it is not part of this work.
-- The workflow phases above the engine and the loaders below it keep their interfaces.
+- **One computation graph for the whole chain** (§4.3, added at the owner's request on
+  2026-11-06). It runs from raw sources, through loaders and the data products they write,
+  through shared structures, to indicators, composites and the report. Every node has one
+  content-addressed id, so a data product two indicators need is identified once and
+  downloaded, prepared and computed once.
+- Indicators run on the graph in this work. Data preparation moves onto it in S11 and S12:
+  demand-driven loaders and shared prepared products.
+- The workflow phases above the engine keep their interfaces.
 
 **Builds on.** `docs/INDICATOR_MODULARITY_REVIEW_2026-11-02.md` made the indicator
 *declarations* modular, and that work has landed. Its "what I would not do" list still holds:
@@ -59,8 +64,10 @@ duplication, using current engineering practice where it earns its place.
 - **The rationalized engine has five concepts:**
   1. **Spec**: what an indicator is (kept, trimmed).
   2. **Content key**: one per computation, always cheap, explained.
-  3. **Plan**: one graph of all nodes, built before running, marking each node "reuse",
-     "compute because…" or "check after upstream".
+  3. **Graph and plan**: one computation graph, from raw sources through data products and
+     shared structures to indicators and the report. Each node has a unique content id, and
+     each indicator's full chain can be seen. The plan marks every node, before running,
+     "reuse", "compute because…" or "check after upstream".
   4. **Executor**: runs the plan, schedules every expensive structure as a node of its own,
      and writes one task record per node.
   5. **Store**: Arrow in, Arrow out, one core for both editions, plus a content-addressed file
@@ -71,7 +78,7 @@ duplication, using current engineering practice where it earns its place.
   with no external framework.
 - **Numbers.** `legacy_v0` and `legacy_v4_16` stay bit-identical. `v1` and new code move to
   exactly-rounded sums, once.
-- **Delivery.** Eleven staged PRs. The safety net comes first: committed reference values,
+- **Delivery.** Thirteen staged PRs. The safety net comes first: committed reference values,
   and a gate that fails any change where values move but keys do not. Then small defect
   fixes, then removing scenarios, then the content key.
 - **Results.**
@@ -95,6 +102,7 @@ duplication, using current engineering practice where it earns its place.
 | Scenarios | **Removed from the engine.** The scenario data model stays. A future scenario feature uses overlay generations through the same keys and queries. |
 | Intermediates | **Stored in a content-addressed Arrow file cache**, reused across runs, never recomputed through thunks. |
 | Reach | **Indicator engine end to end**, with the plan, executor and task record generic enough for data preparation to adopt later. |
+| Computation graph (added 2026-11-06) | **One graph from raw sources to the report, with a unique content id per node.** Each indicator's chain can be inspected (API, then UI). Every data product, structure and result is downloaded, prepared or computed once, then reused. Preparation becomes demand-driven: only what the requested outputs need. Products that do not depend on the project are shared across projects. |
 
 ---
 
@@ -230,6 +238,44 @@ workflow phase "indicator_computation"            workflow/phase_thunks.py:96-21
   - a misspelled dependency makes the indicator unschedulable without an error;
   - six tests pin counts by hand.
 
+**F11. No one can see an indicator's computation graph, and data products are not
+first-class.**
+- **The graph is partial and advisory.** An asset graph exists (ADR 0016,
+  `src/ghsci/assets/graph.py:64-135`): loaders, indicators and the report, keyed by name and
+  rebuilt from code on demand. Only the impact preview uses it
+  (`assets/impact.py:109-240`), which the UI reduces to one line of counts
+  (`svelte/src/lib/workflow/vocabulary.ts:277-299`). An import contract keeps the scheduler
+  from using it (`pyproject.toml:470-561`).
+- **What it leaves out:**
+  - raw sources (OSM extract, population raster, GTFS feed, imagery);
+  - data products as nodes of their own: feature types and observation keys are folded into
+    their loader;
+  - shared structures;
+  - the walkability benchmark, which has no producer
+    (`tests/unit/assets/test_asset_graph.py:116-118`).
+- **The edges that run are coarse.** The task graph makes every indicator depend on *every*
+  loader, and each loader on the previous one in a fixed chain (`orchestration/dag.py:143,
+  197`), not on its declared upstreams.
+- **No content id for a data product.** Feature ids, input generations (a random UUID per
+  write) and loader reuse keys all include project-local ids
+  (`loaders/_ingestion.py:125-209`, `storage/duckdb/input_generation.py:29-41`).
+- **Downloads are shared across projects; prepared products mostly are not:**
+  - **Shared downloads.** Raw downloads go through the shared fetch cache. GTFS is keyed by
+    URL, not content (`loaders/builtins/_gtfs_fetch.py:484`).
+  - **Shared prepared products.** The prepared street network already has a project-free key
+    and is shared (`loaders/builtins/network.py:242-300`). The population clip is shared too.
+  - **Per-project prepared products.** The OSM clip and its GeoParquet, the NDVI and
+    urban-heat composites, and GTFS stats are recomputed per project, although several of
+    their keys contain no project.
+- **Preparation is not demand-driven.** Which loaders run depends on the configured sources,
+  not on the selected indicators (`orchestration/resolver/apply_resolution.py:470-927`).
+  The mapping only runs from supply to demand: the planner drops indicators it cannot feed.
+  The loaders' `produces_*` declarations are written by hand, and nothing checks them
+  (`indicators/planner.py:221-223`).
+- **Nothing shows the chain.** No API, CLI or UI shows an indicator's upstream chain. The
+  `curated.indicator_input` and `indicator_dependency` tables written at catalog sync are read
+  by nothing.
+
 ---
 
 ## 2. What the engine must do
@@ -250,6 +296,14 @@ These requirements, not today's code, define the target:
 7. **Explain** every task: what it did, how long it took, reused or computed, and why.
 8. **Two editions** (DuckDB, Postgres) with one logic.
 9. **Reproduce legacy methodologies bit for bit.**
+10. **Know each indicator's full chain:** every input, down to the raw source, as a graph
+    that can be inspected. Identify every node by a unique content id, so the same data
+    product is recognised wherever it is needed.
+11. **Do every piece of work once:** download each source once, prepare each data product
+    once, build each shared structure once, compute each result once, then reuse them across
+    indicators and runs, and across projects where the product does not depend on the
+    project. Prepare only what the requested outputs (indicators, map layers, report)
+    need.
 
 ---
 
@@ -259,7 +313,11 @@ These requirements, not today's code, define the target:
 |---|---|---|---|
 | Indicator specs, family tables, `register_from_table` | **Keep, trimmed** | Same model. Dead surfaces removed (`materializations`, `applies_to`, `derived`, `weight`, `AssetInput`, `ParameterInput`). Declares the methodology rules it reads. Checked at load. | Declarative specs are the right model (§2.1); the 2026-11-02 review confirmed the altitude. |
 | Reuse key + row fingerprint + audit fingerprint + values digest | **Merge into one content key** | One key per computation, always cheap. Built from code closure, imported libraries, rules read, params and input *versions*: stored-data generations, and upstream values digests for early cutoff. Its terms are stored, so every recompute has a reason. | The row fingerprint exists only because the key gives up. Once scenarios leave the engine and every input kind provides a version, nothing makes it give up (§2.2). |
-| Planner + task DAG + scheduler edges; four `graphlib` DAGs | **Merge into one plan** | One graph of every node (indicator, shared structure, later loaders), built *before* running. Each node is marked `reuse`, `compute: <reason>` or `check after upstream`. The impact preview shows the same plan. | One derivation of edges; reasons known up front (§2.2, §2.7). |
+| Planner + task DAG + scheduler edges; loader DAG; four `graphlib` DAGs; the coarse "every indicator after every loader" task graph | **Merge into one computation graph** | One graph of every node: source, loader, data product, structure, indicator, report. Built from declarations *before* running; each node is marked `reuse`, `compute: <reason>` or `check after upstream` (§4.3). Indicators wait only for the products they read. | One derivation of edges; reasons known up front (§2.2, §2.7, §2.10). |
+| Asset graph (`ghsci.assets`): name-keyed, advisory, preview-only | **Redesign as a projection** | The read model becomes a view of the one graph, with content ids, statuses and reasons. `GET …/graph?target=<slug>` returns an indicator's full chain; the UI draws it. | §2.10: the chain must be visible and exact. |
+| Data products folded into loaders; project-local ids; hand-written `produces_*` | **Redesign** | Data products are nodes, identified by the content digest of what the loader stored (loaders already digest their output manifests, `loaders/runner.py:155-174`). `produces_*` declarations are verified at run time: a loader must write what it declares. | Reuse needs a unique, stable id (§2.10, §2.11). |
+| Loaders chosen by configured sources | **Redesign (S11)** | Demand-driven: walk back from the requested outputs (enabled indicators, map layers, report) through the graph, and run only those loaders. | §2.11. |
+| Project-scoped prepared products (OSM clip and parse, NDVI and heat composites, GTFS stats); GTFS keyed by URL | **Redesign (S12)** | Products whose key does not depend on the project move to the shared cache, as the prepared network already has. GTFS is keyed by content. | §2.11: prepare once across projects. |
 | Shared artifacts cached by `id()` inside kernels | **Redesign as nodes** | Routing graph, routing preparation, nearest-destination field per destination, intersections, density pass and grid origins become *structure nodes* in the plan. Each is keyed, computed once, scheduled before its consumers, counted in the memory budget, timed on its own, and optionally kept in the file cache across runs. | The scheduler can only budget and parallelize what it can see (§2.4, §2.5). |
 | Ephemeral intermediates with lazy thunks | **Redesign** | Ordinary computations whose values go to a content-addressed Arrow file cache. Reused across runs; never recomputed for a consumer. | Recomputing producers is waste, and it books time to the wrong task (§2.2). |
 | Scenario paths in the engine | **Remove** | Gone from planner, resolver, key, stores and the Python arithmetic. The scenario data model stays. A future scenario feature uses overlay generations through the same key and queries. | Nothing produces scenarios; carrying them costs a second arithmetic and the row fingerprint. |
@@ -283,10 +341,11 @@ These requirements, not today's code, define the target:
 Spec ──► Registry.validate() at load          kernels, family tables, copy (outside identity)
             │
             ▼
-Plan  = one graph: structure nodes + indicator nodes (+ loader nodes later)
-        each node: content key = code closure + imported libraries + rules read
-                                 + params + input versions + IDENTITY_SCHEMA
-        each node marked: reuse | compute: <reason> | check after upstream
+Graph = source ─► loader ─► data product ─► structure ─► indicator ─► report
+        one content id per node: code closure + imported libraries + rules read
+                                 + params + input ids + IDENTITY_SCHEMA
+Plan  = the graph walked back from the requested outputs; each node marked
+        reuse | compute: <reason> | check after upstream
             │
             ▼
 Executor  (one CPU and memory budget; cancel; resume from task rows)
@@ -332,18 +391,84 @@ Store = ResultStoreCore + DuckDB / Postgres dialect ──► publish generation
   - a contract test asserts that every storage write that changes an input table bumps its
     generation.
 
-### 4.3 The plan
+### 4.3 The computation graph and the plan
 
-- **Built before execution** from the registry and stored state. Each node gets its key and
-  one of three marks:
-  - `reuse`: the key matches a stored result;
-  - `compute: <reason>`: its own terms changed;
-  - `check after upstream`: only upstream values can change it. Early cutoff decides at run
-    time, as in Shake and Salsa.
-- **The impact preview reads the same plan,** so "what will update and why" is exact instead
-  of advisory.
-- **Shared graph module.** `ghsci.graph` wraps `graphlib` once (edges, cycle path,
-  topological order, ready sets), and the loader DAG and the asset graph use it too.
+**Node types.** Every node has a kind, an id and its edges, all derived from declarations.
+Nothing is written by hand twice.
+
+| Kind | Example | Id (content-addressed) | Edges from |
+|---|---|---|---|
+| Source | an OSM extract, the population raster, a GTFS feed, imagery | SHA-256 of the bytes (pins already record it: `cache/sources.py:80-110`) | project config |
+| Loader | `osm`, `network`, `poi`, `sample_points`, `raster_grid`, `gtfs` | code closure + params + input ids | `upstream_loaders`, sources |
+| Data product | feature type `network`, `poi`, `sample_point`, `grid_cell`; observation `grid_cell.population` | digest of what the loader stored | `produces_*`, verified at run time |
+| Structure | routing graph, nearest-destination field per destination, density pass, intersections, grid origins | code closure + params + rules read + input ids | structure declarations (§4.4) |
+| Indicator | `sp_distance_pt_osm_any_m` … `pop_pct_access_500m_pt_any_score` | the content key (§4.2) | IDL inputs |
+| Output | map layers, the report | as today | `REPORT_SLUGS`, layer declarations |
+
+**One indicator's chain**, as the graph will show it (from the live registry, abridged):
+
+```
+pop_pct_access_500m_pt_any_score                    indicator · region
+└─ pct_access_500m_pt_any_score                     indicator · grid cell
+   ├─ pct_access_500m_pt_osm_any_score              indicator · grid cell
+   │  ├─ nearest_destination[pt_osm_any]            structure ─┐ shared by the sample-point,
+   │  │  ├─ routing[network]                        structure  │ grid and custom-area access
+   │  │  │  └─ network ← loader network ← loader osm ← source OSM extract (sha256)
+   │  │  └─ poi ← loader poi ← loader osm ← the same OSM extract: downloaded once
+   │  ├─ sample_point ← loader sample_points ← network
+   │  ├─ grid_cell ← loader raster_grid ← source population raster (sha256)
+   │  └─ region ← loader region
+   ├─ pct_access_500m_pt_gtfs_any_score             indicator · grid cell
+   │  ├─ nearest_destination[pt_gtfs_any]           structure, on the same routing[network]
+   │  └─ pt_stop ← loader gtfs ← source GTFS feed (sha256)
+   └─ sp_access_pt_any_score ← sp_access_pt_{osm,gtfs}_any_score
+                             ← sp_distance_pt_{osm,gtfs}_any_m   intermediates (file cache)
+weights: observation grid_cell.population ← loader raster_grid
+```
+
+Each id appears once. Wherever two indicators meet the same id, the node is the same node:
+fetched, prepared, built or computed once, then reused.
+
+**What the graph is used for:**
+1. **Planning, demand-driven.** The plan is the graph walked back from the *requested
+   outputs*: enabled indicators, map layers, the report. Only those nodes are considered.
+   Each gets one of three marks:
+   - `reuse`: the id is already stored;
+   - `compute: <reason>`: its own terms changed;
+   - `check after upstream`: only upstream values can change it, so early cutoff decides at
+     run time, as in Shake and Salsa.
+2. **Scheduling.** Each node waits only for the nodes it reads. That ends both "every
+   indicator after every loader" and the fixed loader chain. Closed PR #423 tried to dispatch
+   loaders over their own DAG, and is the starting point for S11.
+3. **Reuse.** The id is the cache key at every level (§4.3, reuse at every level).
+4. **Explaining.** `GET /api/v1/projects/{id}/graph?target=<slug>` returns a node's full
+   upstream chain with ids, statuses (current, stale, missing) and reasons. It replaces the
+   unread `curated.indicator_input` and `indicator_dependency` projections. The impact preview
+   reads the same plan, so "what will update and why" is exact. The UI draws the chain on the
+   indicator's page.
+
+**One module.**
+- `ghsci.graph` builds the graph once from the indicator registry, the loader registry,
+  structure declarations and project config. It wraps `graphlib` once (edges, cycle path,
+  topological order, ready sets).
+- The loader DAG, the planner, the task DAG, the scheduler and `ghsci.assets` all become
+  views of it.
+
+**Relation to ADR 0016** ("runtime keys decide, the asset graph explains"):
+- **What stays.** Keys still decide reuse: a node is reused only when its id is stored.
+- **What changes.** The graph now also decides *order* and *demand*.
+- A new ADR 0021 records this ("one computation graph: ids decide reuse, the graph decides
+  order and demand"), and the import contract changes so the scheduler may use `ghsci.graph`
+  while `ghsci.assets` stays an API-layer view.
+
+#### Reuse at every level
+
+| Level | Unit | Id | Where it is kept | Shared across | Today |
+|---|---|---|---|---|---|
+| Download | source bytes | SHA-256 of the bytes (GTFS: content, not URL) | shared fetch cache (Tier 1) | projects, runs | mostly yes; GTFS by URL |
+| Preparation | data product | digest of what the loader stored; project-free where the product does not depend on the project | Tier 1 when project-free, the project database otherwise | runs; projects when project-free | network and population only |
+| Shared structure | structure node | §4.3 id | memory during a run; file cache when persistent | indicators, grains; runs when persistent | indicators within one run only |
+| Result | indicator node | content key (§4.2) | result store; intermediates in the file cache | runs | yes, but over-invalidated (F1) |
 
 ### 4.4 Structure nodes
 
@@ -535,7 +660,7 @@ COPY["access_pharmacy"] = Copy(noun="Pharmacies", access_label="Access to a phar
 
 ---
 
-## 7. Delivery: eleven stages
+## 7. Delivery: thirteen stages
 
 **A note on recomputes.** Recomputing is lazy: a project recomputes on its next run, not on
 deploy. Stages deployed between two runs of a project cost it one recompute.
@@ -546,16 +671,19 @@ deploy. Stages deployed between two runs of a project cost it one recompute.
 | **S1** Defects | Completion guard, lineage merge on reconcile, context copied into indicator threads | indicators whose closure includes the edited storage module (all, under today's identity) | no |
 | **S2** Scenarios out | Remove scenario paths from planner, resolver, key, stores and the Python arithmetic; data model untouched | all (today's identity) | no |
 | **S3** Content key | §4.2: one key; row and audit fingerprints deleted; stored terms; `recompute_reason`; copy and data tables out of identity; storage split by role; `IDENTITY_SCHEMA` | **all, once (key form changes); after this, only what each change touches** | no |
-| **S4** Plan and executor | §4.3 and the executor: one graph, plan marks, `run_phase` entry, `Orchestrator` split, `TaskRecord`, impact preview on the plan | engine closures | no |
+| **S4** Graph, plan and executor | §4.3: `ghsci.graph` with source, loader, data-product, structure, indicator and output nodes and their ids. Data products identified by the digest of what the loader stored, and `produces_*` verified at run time. The plan walks back from the requested outputs. Indicators wait only for what they read. `GET …/graph?target=<slug>`. ADR 0021, and the import contract changed. Then the executor: `run_phase` entry, `Orchestrator` split, `TaskRecord`, impact preview on the plan | engine closures | no |
+| **S4b** Graph view | The indicator page draws its chain from `…/graph`: nodes, ids, statuses, reasons | none (frontend) | no |
 | **S5** Structure nodes | §4.4: routing, destination fields, intersections, density, origins as nodes; size-aware store; `ComputeBudget` | accessibility closures | no |
 | **S6** Reading | §4.5: `InputKind` modules and dialect queries, Arrow and binary WKB, `InputResolver` removed; concurrent reads measured, then adopted or dropped | engine closures | no |
 | **S7** Writing and storing | §4.6–4.7: `ResultBatch` only, vectorized tails, file cache for intermediates and persistent structures, `ResultStoreCore`, Postgres `COPY BINARY` | affected closures | no |
 | **S8** Reduction | `reduction` rule: `exact` for `v1` | `v1` projects | **`v1` last bits, once** |
 | **S9** Lineage per task | §4.8 lineage: `event_v2`, task events, terminal-on-crash, reused/computed outputs | none | no |
 | **S10** Authoring | §4.9: `FamilyRow`, shared inputs, `pt_any`, derived metadata, typed methodology, dead surfaces removed, generated docs | affected closures | no |
+| **S11** Demand-driven preparation | Loaders scheduled on the graph's real edges (closed PR #423 is the starting point). Only the loaders the requested outputs need are run, with map layers and the report declared as demands. Retiring a product that is no longer requested follows #802's rule for removed sources. | loaders whose inputs changed | no |
+| **S12** Shared prepared products | Products whose key does not depend on the project move to the shared cache: OSM clip and parse for the same extract and area, NDVI and heat composites, GTFS stats. GTFS downloads are keyed by content. Cache budget and eviction are measured. | none (keys of shared products only) | no |
 
 **Every stage:**
-- is a PR, or two for S4, S6 and S7;
+- is a PR, or two for S4, S6, S7 and S11;
 - is written test-first;
 - passes the full CI, with the soundness gate from S3 on;
 - reports before-and-after numbers on Las Palmas and Turin (wall time, peak memory,
@@ -582,6 +710,11 @@ deploy. Stages deployed between two runs of a project cost it one recompute.
 | Longest function in the engine | 402 lines | ≤ 150 (node steps ≤ 60) |
 | `v1` region values identical across fresh projects | no | yes |
 | Files to edit to add a routed destination | 5 + snapshots + counts | 2 + one regeneration command |
+| An indicator's full chain, sources to result, visible | no (counts only) | yes: API (S4), UI (S4b) |
+| Node kinds with a content-addressed id | results only (values digest) | sources, products, structures, results |
+| Edges derived per indicator | from every loader | only from what it reads |
+| Loaders run for an indicator set that does not need them | all configured | none (S11) |
+| Projects sharing one prepared OSM parse, NDVI or heat composite for the same extract and area | no | yes (S12) |
 
 Wall-time targets are set from S0's measurements, not promised here.
 
@@ -598,6 +731,9 @@ Wall-time targets are set from S0's measurements, not promised here.
 | Concurrent DuckDB reads behave differently | S6 measures first and adopts only with evidence. Writes stay serialized. |
 | Snapshot diffs approved without reading | CODEOWNERS; regeneration prints per-slug changes. |
 | CI time (about 2.5 min and 2 GB per methodology run) | `legacy_v4_16` per PR, the rest nightly; the soundness gate only on value-path PRs. |
+| A loader writes less than it declares, and demand-driven planning starves an indicator | `produces_*` verified at run time from S4, before S11 prunes anything; the reference values cover every indicator. |
+| The graph deciding order and demand contradicts ADR 0016 | ADR 0021 states the new split (ids decide reuse, the graph decides order and demand), and the import contract changes with it in S4. |
+| Sharing prepared products across projects leaks or evicts | Only products whose key has no project term are shared; the shared cache's budget and leases already exist (`docs/architecture/CACHING.md`); S12 measures before enabling. |
 
 ---
 
@@ -611,6 +747,11 @@ Wall-time targets are set from S0's measurements, not promised here.
    are the nearest-destination fields and the density pass.
 3. **The Postgres default executor workers** stay at 1 until `ComputeBudget` lands (S5) and
    is measured.
+
+4. **One computation graph from raw sources to the report,** added at the owner's request
+   (§4.3): content ids for sources, data products, structures and results; reuse at every
+   level; demand-driven preparation; each indicator's chain visible. Stages S4, S4b, S11
+   and S12.
 
 The implementation plan is `docs/INDICATOR_ENGINE_PLAN_2026-11-06.md`.
 

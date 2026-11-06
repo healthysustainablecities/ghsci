@@ -4,7 +4,7 @@
 
 **Goal of this plan:**
 - deliver stages S0 (safety net) and S1 (defects) in full detail;
-- fix the entry and exit criteria of S2–S10. Each later stage gets its own detailed plan just
+- fix the entry and exit criteria of S2–S12. Each later stage gets its own detailed plan just
   before it starts, written against the code as it is then.
 
 **Approach.**
@@ -807,19 +807,22 @@ reference values are unchanged.
 
 ---
 
-## S2–S10: criteria now, detailed plans later
+## S2–S12: criteria now, detailed plans later
 
 | Stage | Starts when | Done when (measured) |
 |---|---|---|
 | **S2** Scenarios out | S1 merged | No scenario parameter or branch remains in `indicators/`, `orchestration/`, or the result stores' read and write paths. The scenario data model and its own tests stay. Reference values unchanged. Engine lines reported. |
 | **S3** Content key | S2 merged | One key per result; `_input_fingerprint`'s row fingerprint and the audit fingerprint are deleted; terms are stored and `recompute_reason` is recorded. A log edit in `worker.py` and an `osmium` bump recompute 0 indicators (tested). The soundness gate runs in CI. Reference values unchanged. |
-| **S4** Plan and executor | S3 merged | One graph module used by all four former DAG builders. The plan marks every node before running, and the impact preview reads it. `run_phase` is the only entry. `Orchestrator` is split. `TaskRecord` is written for every node. No engine function over 150 lines. |
+| **S4** Graph, plan and executor | S3 merged | `ghsci.graph` holds source, loader, data-product, structure, indicator and output nodes, each with a content id. It is the only place edges are derived: the planner, task DAG, scheduler, loader DAG and `ghsci.assets` are views of it. Data products are identified by the digest of what the loader stored, and a loader that writes less than its `produces_*` fails. `GET /api/v1/projects/{id}/graph?target=<slug>` returns an indicator's full chain with ids, statuses and reasons, and a test checks it for `pop_pct_access_500m_pt_any_score` down to its three sources. ADR 0021 is written, and the import contract is updated. Indicators wait only for what they read. The plan marks every node before running, and the impact preview reads it. `run_phase` is the only entry, `Orchestrator` is split, and `TaskRecord` is written for every node. No engine function over 150 lines. |
+| **S4b** Graph view | S4's endpoint merged | The indicator page draws its chain (nodes, ids, statuses, reasons). Accessible as a list as well as a drawing, with component tests and a journey. |
 | **S5** Structure nodes | S4 merged | The 6 kinds of shared structure are scheduled nodes with records and memory estimates. `ComputeBudget` is in place. Turin and London-scale peak memory and wall time are reported before and after. Persistence of structure nodes is decided on these numbers. |
 | **S6** Reading | S5 merged | Every input kind is a module with `query` and `version`. `InputResolver` is deleted. Geometry is read as binary WKB. Concurrent DuckDB reads are measured, then adopted or dropped with the numbers. |
 | **S7** Writing and storing | S6 merged | `ResultBatch` is the only write path, and the grid tail is vectorized. Intermediates are in the file cache, with no thunks left. `ResultStoreCore` is in place, and Postgres writes with `COPY BINARY`. Las Palmas and Turin are measured before and after. |
 | **S8** Reduction | S7 merged | The `reduction` rule is in place. `v1` reference values are regenerated and reviewed. Legacy region sums are ordered by `source_record_ref`, the reference values compare with 0 ulps, and scenario-free arithmetic exists once. |
 | **S9** Lineage per task | S4 merged (parallel to S5–S8) | `event_v2` events per task, with a terminal event on crash and reused/computed outputs marked. Lineage tests cover the crash paths. |
 | **S10** Authoring | S8 merged | `FamilyRow`, shared inputs, `pt_any` as `Combined`, derived rollup metadata, typed methodology access, dead surfaces removed, docs generated. A new routed destination is 2 edits plus one regeneration. |
+| **S11** Demand-driven preparation | S4 and S10 merged | Loaders run on the graph's real edges (closed PR #423 revisited), and only those the requested outputs need. Map layers and the report are declared demands. A product that is no longer requested is retired as #802 retires removed sources. Measured: loaders run and downloads made for a project with indicators disabled, before and after. |
+| **S12** Shared prepared products | S11 merged | Products whose key has no project term are kept in the shared cache: OSM clip and parse per extract and area, NDVI and heat composites, GTFS stats. GTFS is keyed by content. Measured: a second project over the same area prepares none of them again. Cache budget and eviction are reported. |
 
 Each stage's detailed plan is written when it starts, from the code as it is then, in the
 same task format as above.
