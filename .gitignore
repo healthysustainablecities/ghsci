@@ -24,7 +24,9 @@
 *.wal
 .DS_Store
 .cache
-.claude
+# Local agent state stays out; the shared settings file is committed.
+.claude/*
+!.claude/settings.json
 .coverage
 /data/
 .env
