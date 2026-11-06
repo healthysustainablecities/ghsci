@@ -601,18 +601,18 @@ Wall-time targets are set from S0's measurements, not promised here.
 
 ---
 
-## 10. Open decisions
+## 10. Decisions taken at approval (2026-11-06)
 
-1. **Legacy region sums across fresh projects.**
-   - Their last bits follow per-project feature ids (F8).
-   - **Recommended:** order the `ordered` reduction by `source_record_ref` instead of
-     `child_id`. That makes legacy deterministic across projects without moving any value
-     beyond today's variation.
-   - The alternative is a few-ulp tolerance for those slugs in the reference values.
-2. **Persisting structure nodes across runs.** Which ones are worth the disk? Recommended:
-   nearest-destination fields and the density pass, decided on S5's measurements.
-3. **Postgres default executor workers.** 4 (1.24× on London, about 7% more peak memory) once
-   `ComputeBudget` lands, or stay at 1.
+1. **Legacy region sums across fresh projects.** The `ordered` reduction sorts by
+   `source_record_ref` instead of `child_id`, landing in S8. Legacy becomes deterministic
+   across projects without moving any value beyond today's variation. Until then, the
+   reference values compare region figures within 4 ulps.
+2. **Persisting structure nodes across runs** is decided on S5's measurements. The candidates
+   are the nearest-destination fields and the density pass.
+3. **The Postgres default executor workers** stay at 1 until `ComputeBudget` lands (S5) and
+   is measured.
+
+The implementation plan is `docs/INDICATOR_ENGINE_PLAN_2026-11-06.md`.
 
 ---
 
