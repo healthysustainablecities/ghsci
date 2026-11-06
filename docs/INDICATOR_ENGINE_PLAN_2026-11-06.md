@@ -1,8 +1,8 @@
 # Indicator engine rationalization: implementation plan (2026-11-06)
 
-**Design:** `docs/INDICATOR_PIPELINE_REDESIGN_2026-11-06.md`, version 4: version 3 (approved
-2026-11-06 after two independent reviews) plus a simplicity pass that changes mechanisms, not
-decisions (design §11.2).
+**Design:** `docs/INDICATOR_PIPELINE_REDESIGN_2026-11-06.md`, version 5: version 3 (approved
+2026-11-06) plus a simplicity pass and a third review round, which change mechanisms, not
+decisions (design §11.2, §11.3).
 
 **Goal of this plan:**
 - deliver stages S0a (reference values) and S1 (defects) in full detail, and S0b as tasks with
@@ -19,10 +19,10 @@ decisions (design §11.2).
   1. write the failing test;
   2. watch it fail;
   3. write the minimum code;
-  4. watch it pass;
+  4. watch it pass, with `make lint type-check` clean;
   5. commit.
 
-**Tech stack:** Python 3.12, pytest (+ xdist, Hypothesis), DuckDB and Postgres editions,
+**Tech stack:** Python 3.12, pytest (+ xdist, Hypothesis), DuckDB 2.0 and Postgres editions,
 pyarrow; syrupy (test-only) from S0b.
 
 **Conventions for every task:**
@@ -30,26 +30,35 @@ pyarrow; syrupy (test-only) from S0b.
   trailers.
 - One PR per stage (S0 is two PRs: S0a and S0b). The branch is pushed; the PR is opened by
   the owner.
-- Run tests with the project environment (`make install-dev` once). Commands below use
-  `.venv/bin/python -m pytest`, with `PYTHONPATH=src:.` where a script needs it.
+- Run tests with the locked project environment (`make install-dev` once): Python 3.12,
+  `duckdb==2.0.0`, the spatial extension, pytest-timeout. Commands below use
+  `.venv/bin/python -m pytest -p no:benchmark`, with `PYTHONPATH=src:.` where a script needs
+  it. The contract tier's Postgres edition needs `GHSCI_TEST_POSTGRES_DSN`, as in CI.
+- Imports go at the top of each file, merged with the ones already there; the code blocks
+  below show only what a task adds. They are not formatter-exact: run `ruff format` on the
+  files a task touches before `make lint`.
 - No value of `legacy_v0` or `legacy_v4_16` may move, in any stage, with one exception:
-  legacy region sums move once, in S9, by a signed-off last-bit change.
+  legacy reductions move once, in S9, by a signed-off last-bit change.
+- **Release trains** (design §7): PRs merge one by one, and production is promoted in trains.
+  Every file in `src/ghsci/indicators/` is hashed into today's keys, so S0a, S1 and S2 each
+  recompute every project under today's identity. They ship to production together with S3
+  (train 1), behind one pre-warm. Each of those PRs adds a CHANGELOG line saying so.
 
 **Decisions taken** (design §10):
-1. **Legacy region sums** are ordered by `source_record_ref`, not `child_id`, in S9 with the
-   reduction rule: a signed-off one-time last-bit move. Until then, the reference values compare
-   region figures within 32 ulps (the measured spread between fresh projects is about 15); from
-   S9 on, exactly.
+1. **Legacy region sums** are ordered by `source_record_ref` (with the feature id as a
+   tie-break), not `child_id`, in S9 with the reduction rule: a signed-off one-time last-bit
+   move. Until then, the reference values compare region figures within 32 ulps (the
+   measured spread between fresh projects is about 15); from S9 on, exactly.
 2. **Structure nodes kept across runs:** decided on S6's measurements. Candidates are the
    nearest-destination fields and the density pass.
 3. **Postgres default executor workers** stay at 1 until the CPU budget lands (S6) and is
    measured.
-4. **Phases:** both workflow phases are kept; the graph decides demand and order, and phase
-   freshness is a projection of the plan (ADR 0021, written in S4).
+4. **Phases:** the three workflow phases are kept; the graph decides demand and order, and
+   freshness is read from the last run and the plan (ADR 0021, written in S4).
 5. **Provenance:** a reproducibility package (RO-Crate) per published generation (S11), not
    per-task lineage events.
 6. **Coverage:** small bundled fixtures (S0b), and a coverage test over every registered
-   indicator.
+   indicator, in every methodology.
 
 ---
 
@@ -65,7 +74,8 @@ pyarrow; syrupy (test-only) from S0b.
 **Step 1: Create the module.** Move the three helpers verbatim, renamed `reference_client`,
 `run_reference` and `read_reference_values`, with the same bodies and docstrings. Move their
 imports with them: `DeploymentConfig`, `TestClient`, `seed_draft`, `start_workflow`,
-`wait_for_workflow`, `json`, `struct`. Add:
+`wait_for_workflow`, `json`, `struct`, `contextmanager`, `Iterator`, `Path`, `Any`; remove
+from the parity test the ones it no longer uses. Add:
 
 ```python
 """The bundled Las Palmas reference project, run end to end through the API.
@@ -155,7 +165,7 @@ def test_computed_at_and_lineage_are_not_values() -> None:
 def test_a_small_slug_keeps_its_values_exactly() -> None:
     summary = summarize({("pop_x", "walk", "region", "r1"): _row(0.1)})
     assert summary["pop_x|walk"]["values"] == [
-        ["region", "r1", (0.1).hex(), None, None, "%", "ok", None]
+        ["region", "r1", (0.1).hex(), None, None, "%", "ok", None, "numeric"]
     ]
     assert "sha256" not in summary["pop_x|walk"]
 
@@ -181,7 +191,7 @@ so a difference can be shown and, where allowed, measured in ulps. A slug with
 many rows keeps a SHA-256 over its sorted rows, the row count and three sample
 rows. Rows are keyed by source_record_ref, never by feature id: feature ids are
 per project. ``computed_at`` and ``lineage_json`` are not values and are left
-out."""
+out; the value type is kept, last in each row."""
 
 from __future__ import annotations
 
@@ -201,9 +211,10 @@ def _cell(value: Any) -> Any:
 
 def _rows_by_slug(values: dict[tuple[str, ...], tuple[Any, ...]]) -> dict[str, list[list[Any]]]:
     out: dict[str, list[list[Any]]] = {}
-    for (slug, mode, ftype, ref), (_at, _vtype, bits, text, js, unit, flag, conf, _lin) in values.items():
+    for (slug, mode, ftype, ref), row in values.items():
+        _at, vtype, bits, text, js, unit, flag, conf, _lineage = row
         out.setdefault(f"{slug}|{mode}", []).append(
-            [ftype, ref, _cell(bits), text, js, unit, flag, conf]
+            [ftype, ref, _cell(bits), text, js, unit, flag, conf, vtype]
         )
     for rows in out.values():
         rows.sort(key=lambda r: (r[0], r[1]))
@@ -239,83 +250,98 @@ def summarize(values: dict[tuple[str, ...], tuple[Any, ...]]) -> dict[str, dict[
 - Modify: `tests/_support/reference_values.py`
 - Test: `tests/unit/test_reference_values_digest.py`
 
-**Step 1: Write the failing tests** (append):
+**Step 1: Write the failing tests.** Add `import math` and
+`from tests._support.reference_values import compare, largest_ulps` to the test file's
+imports, then append:
 
 ```python
-import math
-
-from tests._support.reference_values import compare
-
-
 def _region(value: float) -> dict:
     return summarize({("pop_x", "walk", "region", "r1"): _row(value)})
 
 
 def test_identical_summaries_have_no_differences() -> None:
-    assert compare(_region(0.1), _region(0.1), ulps=0) == []
+    assert compare(_region(0.1), _region(0.1), ulps=0) == {}
 
 
 def test_a_region_value_within_the_allowed_ulps_is_equal() -> None:
-    assert compare(_region(0.1), _region(math.nextafter(0.1, 1.0)), ulps=4) == []
-    assert compare(_region(0.1), _region(math.nextafter(0.1, 1.0)), ulps=0) != []
+    near = _region(math.nextafter(0.1, 1.0))
+    assert compare(_region(0.1), near, ulps=4) == {}
+    assert compare(_region(0.1), near, ulps=0) != {}
+    assert largest_ulps(_region(0.1), near) == {"pop_x|walk": 1.0}
 
 
 def test_a_digest_difference_names_the_slug() -> None:
     a = summarize(_values(SMALL_SLUG_ROWS + 5, first=0.5))
     b = summarize(_values(SMALL_SLUG_ROWS + 5, first=0.25))
-    (difference,) = compare(a, b, ulps=4)
-    assert difference.startswith("big|walk:")
+    assert list(compare(a, b, ulps=4)) == ["big|walk"]
+    assert "sha256 differs" in compare(a, b, ulps=4)["big|walk"]
 
 
 def test_missing_and_new_slugs_are_reported() -> None:
     differences = compare(_region(0.1), summarize(_values(SMALL_SLUG_ROWS + 1)), ulps=0)
-    assert any(d.startswith("pop_x|walk: missing") for d in differences)
-    assert any(d.startswith("big|walk: new") for d in differences)
+    assert differences["pop_x|walk"].endswith("missing")
+    assert differences["big|walk"].endswith("new")
 ```
 
 **Step 2: Run them and see them fail** (`ImportError: compare`).
 
-**Step 3: Implement** (append to the module):
+**Step 3: Implement.** Add `import math` to the module's imports, then append:
 
 ```python
-import math
-
-
 def _ulps(a: float, b: float) -> float:
     if a == b:
-        return 0
+        return 0.0
     return abs(a - b) / math.ulp(max(abs(a), abs(b)))
 
 
-def _same_row(a: list[Any], b: list[Any], ulps: int) -> bool:
+def _row_ulps(a: list[Any], b: list[Any]) -> float:
+    """How far apart two rows are, in ulps of their value; ``inf`` when
+    anything else differs."""
     if a[:2] != b[:2] or a[3:] != b[3:]:
-        return False
+        return math.inf
     if a[2] is None or b[2] is None:
-        return a[2] == b[2]
-    return _ulps(float.fromhex(a[2]), float.fromhex(b[2])) <= ulps
+        return 0.0 if a[2] == b[2] else math.inf
+    return _ulps(float.fromhex(a[2]), float.fromhex(b[2]))
+
+
+def largest_ulps(
+    expected: dict[str, dict[str, Any]], actual: dict[str, dict[str, Any]]
+) -> dict[str, float]:
+    """For each small slug in both, with as many rows in both, the largest
+    difference between its values, in ulps."""
+    out: dict[str, float] = {}
+    for key in sorted(set(expected) & set(actual)):
+        e, a = expected[key].get("values"), actual[key].get("values")
+        if e is not None and a is not None and len(e) == len(a):
+            out[key] = max((_row_ulps(x, y) for x, y in zip(e, a, strict=True)), default=0.0)
+    return out
+
+
+def _rows(entry: dict[str, Any]) -> int:
+    return int(entry.get("rows", len(entry.get("values", []))))
 
 
 def compare(
     expected: dict[str, dict[str, Any]], actual: dict[str, dict[str, Any]], *, ulps: int
-) -> list[str]:
-    """Human-readable differences, one per slug; empty when equal. ``ulps``
-    applies only to small slugs' numeric values."""
-    out: list[str] = []
+) -> dict[str, str]:
+    """What differs, per slug; empty when equal. ``ulps`` applies only to small
+    slugs' numeric values."""
+    within = largest_ulps(expected, actual)
+    out: dict[str, str] = {}
     for key in sorted(set(expected) | set(actual)):
         if key not in actual:
-            out.append(f"{key}: missing")
+            out[key] = f"{key}: missing"
         elif key not in expected:
-            out.append(f"{key}: new")
-        elif "values" in expected[key] and "values" in actual[key]:
-            e, a = expected[key]["values"], actual[key]["values"]
-            if len(e) != len(a) or not all(_same_row(x, y, ulps) for x, y in zip(e, a)):
-                out.append(f"{key}: {e} -> {a}")
+            out[key] = f"{key}: new"
+        elif key in within:
+            if within[key] > ulps:
+                out[key] = (
+                    f"{key}: values differ by up to {within[key]:.0f} ulps: "
+                    f"{expected[key]['values']} -> {actual[key]['values']}"
+                )
         elif expected[key] != actual[key]:
-            e, a = expected[key], actual[key]
-            out.append(
-                f"{key}: rows {e.get('rows')} -> {a.get('rows')}, "
-                f"samples {e.get('samples')} -> {a.get('samples')}"
-            )
+            what = "sha256 differs" if "sha256" in expected[key] else "rows differ"
+            out[key] = f"{key}: {what}; {_rows(expected[key])} -> {_rows(actual[key])} rows"
     return out
 ```
 
@@ -328,7 +354,7 @@ def compare(
 **Files:**
 - Create: `tests/e2e/test_reference_values.py`
 - Create: `tests/fixtures/reference_values/` (filled in Task 5)
-- Modify: `Makefile` (target `reference-values`)
+- Modify: `Makefile` (target `reference-values`), `.gitignore` (`CHANGES.txt`)
 
 **Step 1: Write the test.**
 
@@ -340,10 +366,10 @@ with the values committed in tests/fixtures/reference_values/, so a change
 that moves a number fails here unless its regenerated values are committed
 and reviewed. Regenerate with ``make reference-values``.
 
-Region figures are compared within ULPS until their sums are ordered by
-record (design S9); every other value must keep its exact bits. The runs use
-the production configuration: sample points are not persisted, as in a
-deployment (a nightly test checks that persisting them changes nothing)."""
+Values whose reduction depends on per-project order (region figures) are
+compared within ULPS until design stage S9 orders every reduction; every other
+value must keep its exact bits. The run uses the production configuration:
+sample-point intermediates are not stored, as in a deployment."""
 
 import json
 import os
@@ -354,7 +380,7 @@ import pytest
 
 from ghsci.settings.examples import las_palmas_2025_reference_template
 from tests._support.reference_project import read_reference_values, run_reference
-from tests._support.reference_values import compare, summarize
+from tests._support.reference_values import compare, largest_ulps, summarize
 
 pytestmark = [pytest.mark.e2e, pytest.mark.pipeline, pytest.mark.timeout(1800)]
 
@@ -364,13 +390,25 @@ UPDATE = os.environ.get("GHSCI_UPDATE_REFERENCE_VALUES") == "1"
 
 
 @pytest.fixture(autouse=True)
-def _no_image_catalogue(monkeypatch: pytest.MonkeyPatch) -> None:
+def _production_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("ghsci.imagery.sentinel2.search", lambda *_: [])
+    monkeypatch.delenv("GHSCI_PERSIST_SAMPLE_GRAIN", raising=False)
 
 
-# Every methodology on every value-path PR (design §5), not only the default.
-@pytest.mark.parametrize("methodology", ["legacy_v0", "legacy_v4_16", "v1"])
+# The default methodology on every value-path push; the other two are slow,
+# like the parity test's, until S0b's shared reference run lifts the marks.
+@pytest.mark.parametrize(
+    "methodology",
+    [
+        pytest.param("legacy_v0", marks=pytest.mark.slow),
+        "legacy_v4_16",
+        pytest.param("v1", marks=pytest.mark.slow),
+    ],
+)
 def test_the_reference_values_have_not_moved(tmp_path: Path, methodology: str) -> None:
+    path = FIXTURES / f"{methodology}.json"
+    if not UPDATE and not path.exists():
+        pytest.fail(f"{path} is missing: run `make reference-values`")
     config = las_palmas_2025_reference_template(codename="lp-reference-values")
     body = config.model_copy(update={"methodology": methodology}).model_dump(
         mode="json", by_alias=True
@@ -380,55 +418,66 @@ def test_the_reference_values_have_not_moved(tmp_path: Path, methodology: str) -
     values, _ = read_reference_values(data)
     actual = summarize(values)
 
-    path = FIXTURES / f"{methodology}.json"
     if UPDATE:
-        # What moved, exactly, for the PR description (Task 5, step 4).
-        moved = compare(json.loads(path.read_text()), actual, ulps=0) if path.exists() else []
+        old = json.loads(path.read_text()) if path.exists() else {}
+        moved = compare(old, actual, ulps=ULPS)
+        # Keep what moved only within the tolerance, so a regeneration rewrites
+        # real moves and nothing else (fresh projects differ in the last bits).
+        kept = {key: entry if key in moved else old[key] for key, entry in actual.items()}
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(actual, indent=1, sort_keys=True) + "\n")
+        path.write_text(json.dumps(kept, indent=1, sort_keys=True) + "\n")
         with (FIXTURES / "CHANGES.txt").open("a") as changes:
-            changes.writelines(f"{methodology} {line}\n" for line in moved)
+            changes.writelines(f"{methodology} {moved[key]}\n" for key in moved)
         pytest.skip(f"wrote {path}; {len(moved)} indicator(s) moved")
+
     expected = json.loads(path.read_text())
+    largest = max(largest_ulps(expected, actual).values(), default=0.0)
+    print(f"{methodology}: largest region difference {largest:.0f} ulps")
     differences = compare(expected, actual, ulps=ULPS)
     assert not differences, (
         f"{len(differences)} indicator(s) moved under {methodology}:\n"
-        + "\n".join(differences[:20])
+        + "\n".join(list(differences.values())[:20])
     )
 ```
 
-**Step 2: Add the Makefile target** (near `test-e2e`):
+**Step 2: Add the Makefile target** (near `test-e2e`, and add `reference-values` to
+`.PHONY`), and `tests/fixtures/reference_values/CHANGES.txt` to `.gitignore`:
 
 ```make
 # Regenerate the committed reference values (tests/fixtures/reference_values/),
-# all three methodologies, about 8 minutes. Review the diff per indicator.
+# all three methodologies. Prints what moved beyond the tolerance.
 reference-values:
 	rm -f tests/fixtures/reference_values/CHANGES.txt
-	GHSCI_UPDATE_REFERENCE_VALUES=1 $(PY) -m pytest -q -p no:benchmark \
+	GHSCI_UPDATE_REFERENCE_VALUES=1 $(PY) -m pytest -q -p no:benchmark -m "" \
 	  tests/e2e/test_reference_values.py $(PYTEST_ARGS)
 	@cat tests/fixtures/reference_values/CHANGES.txt 2>/dev/null || true
 ```
 
-**Step 3: Run without fixtures and see it fail.**
-`.venv/bin/python -m pytest -q tests/e2e/test_reference_values.py -k legacy_v4_16` fails
-with `FileNotFoundError: …/legacy_v4_16.json`.
+`-m ""` selects the slow parameters too.
+
+**Step 3: Run without fixtures and see it fail fast.**
+`.venv/bin/python -m pytest -q -p no:benchmark tests/e2e/test_reference_values.py -k legacy_v4_16`
+fails at once with `…/legacy_v4_16.json is missing: run make reference-values`.
 
 **Step 4: Commit.** `test: the reference project's values, compared across commits`
 
 ### Task 5: Generate, check and commit the reference values
 
-**Step 1: Generate.** Run `make reference-values`. Expected: `3 skipped (wrote …)`, and three
-files under `tests/fixtures/reference_values/`.
+**Step 1: Generate.** Run `make reference-values`. Expected: `3 skipped (wrote …)`, three
+files under `tests/fixtures/reference_values/`, and every slug listed as new.
 
 **Step 2: Check that a fresh project reproduces them.**
 
 ```
-.venv/bin/python -m pytest -q -p no:benchmark tests/e2e/test_reference_values.py
+.venv/bin/python -m pytest -q -s -p no:benchmark -m "" tests/e2e/test_reference_values.py
 ```
 
-Expected: `3 passed`. This is a second fresh project, so region figures may differ by
-≤ 32 ulps, and that is allowed. Record the largest difference seen per methodology in the
-commit message: it is the evidence for the tolerance.
+- Expected: `3 passed`, each printing its largest region difference, at most 32 ulps. Put
+  those three numbers in the commit message: they are the evidence for the tolerance.
+- If a large slug (a digest) differs between the two fresh projects, its values depend on
+  per-project order too. Make it keep its values instead of a digest (a set
+  `ORDER_DEPENDENT` in `reference_values.py`, read by `summarize`), so it compares within
+  the tolerance, and note it for S9.
 
 **Step 3: Check that the fixtures catch a change.** Patch one kernel locally, for example
 multiply `score_array`'s result by `1.0000001`, and run again. It should fail and name the
@@ -436,24 +485,23 @@ access slugs. Revert the patch.
 
 **Step 4: Make a regeneration reviewable.** The repository has no protected branches
 (ADR 0013), so a CODEOWNERS rule would not be enforced. Instead, a regeneration records what
-moved: the test appends `compare()`'s lines (exact, 0 ulps) to
-`tests/fixtures/reference_values/CHANGES.txt`, and `make reference-values` prints it. Add
-`CHANGES.txt` to `.gitignore`. A PR that regenerates values pastes that list into its
-description, one line per moved indicator.
+moved beyond the tolerance in `CHANGES.txt`, and `make reference-values` prints it. A PR that
+regenerates values pastes that list into its description, one line per moved indicator.
 
 **Step 5: Commit.** `test: committed reference values for legacy_v0, legacy_v4_16 and v1`
 
 ### Task 5b: Every indicator has reference values, or a reason why not
 
 **Files:**
+- Create: `tests/fixtures/reference_values/EXCLUDED.toml` (empty at first)
 - Create: `tests/unit/test_reference_values_coverage.py`
-- Create: `tests/fixtures/reference_values/EXCLUDED.toml`
 
-**Step 1: Write the test.**
+**Step 1: Create the empty `EXCLUDED.toml`, then write the test.**
 
 ```python
 """Tier 2: every registered indicator is covered by the committed reference
-values, or is listed in EXCLUDED.toml with the reason it cannot be."""
+values in every methodology, or is listed in EXCLUDED.toml with the reason it
+cannot be and the stage that will cover it."""
 
 import json
 import tomllib
@@ -466,39 +514,55 @@ from ghsci.indicators.registry import indicator_registry
 pytestmark = pytest.mark.unit
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "reference_values"
+METHODOLOGIES = ("legacy_v0", "legacy_v4_16", "v1")
 
 
-def _covered() -> set[str]:
-    slugs: set[str] = set()
-    for path in FIXTURES.glob("*.json"):
-        slugs |= {key.split("|", 1)[0] for key in json.loads(path.read_text())}
-    return slugs
+def _covered(methodology: str) -> set[str]:
+    summary = json.loads((FIXTURES / f"{methodology}.json").read_text())
+    return {key.split("|", 1)[0] for key in summary}  # keys are "slug|mode"
 
 
-def test_every_indicator_has_reference_values_or_a_reason() -> None:
+@pytest.mark.parametrize("methodology", METHODOLOGIES)
+def test_every_indicator_has_reference_values_or_a_reason(methodology: str) -> None:
     excluded = tomllib.loads((FIXTURES / "EXCLUDED.toml").read_text())
-    assert all(reason.strip() for reason in excluded.values()), "an exclusion needs a reason"
+    for slug, entry in excluded.items():
+        assert entry.get("reason", "").strip(), f"{slug}: an exclusion needs a reason"
+        assert entry.get("until", "").strip(), f"{slug}: an exclusion needs a stage"
     registered = {spec.slug for spec in indicator_registry.all_specs()}
-    missing = registered - _covered() - set(excluded)
-    assert not missing, f"no reference values and no exclusion: {sorted(missing)}"
-    stale = set(excluded) & _covered()
-    assert not stale, f"excluded but covered, remove from EXCLUDED.toml: {sorted(stale)}"
+    covered = _covered(methodology)
+    missing = registered - covered - set(excluded)
+    assert not missing, f"{methodology}: no reference values, no exclusion: {sorted(missing)}"
+    stale = set(excluded) & covered
+    assert not stale, f"{methodology}: excluded but covered, remove: {sorted(stale)}"
 ```
 
-Summary keys are `slug|mode` (Task 2), so the slug is the part before the first `|`.
+**Step 2: Run it and see it fail,** listing the uncovered slugs per methodology.
 
-**Step 2: Fill `EXCLUDED.toml`.** Run the test, and give every missing slug a reason, by
-family: custom-area indicators (the reference project has no custom-area layer), urban heat
-and green cover (no imagery: the catalogue is stubbed), and any other family the run shows.
-One `slug = "reason"` line each, sorted. S0b's bundled fixtures empty this list.
+**Step 3: Fill `EXCLUDED.toml`.** One table per slug, sorted:
 
-**Step 3: Run it and see it pass; commit.**
-`test: every indicator has reference values, or a recorded reason why not`
+```toml
+[sp_distance_pt_osm_any_m]
+reason = "intermediate: not stored in production mode"
+until = "S8"
+```
+
+The expected families:
+- the 23 sample-point intermediates (`until = "S8"`, when the reference reads the Parquet
+  intermediates);
+- custom-area indicators, urban heat, and green cover (`until = "S0b"`, the bundled
+  fixtures);
+- any other family the run shows, with its reason.
+
+A slug computed under one methodology but not another is excluded with that reason.
+
+**Step 4: Run it and see it pass; commit.**
+`test: every indicator has reference values, or a recorded reason and stage`
 
 ### Task 6: `IndicatorRegistry.validate()`
 
 **Files:**
-- Modify: `src/ghsci/indicators/registry.py`
+- Modify: `src/ghsci/indicators/idl.py` (`RESULT_GRAINS`, the one grain list from now on)
+- Modify: `src/ghsci/indicators/registry.py` (and its `__all__`)
 - Modify: `src/ghsci/indicators/__init__.py` (call it at load)
 - Test: `tests/unit/test_registry_validate.py`
 
@@ -508,6 +572,7 @@ One `slug = "reason"` line each, sorted. S0b's bundled fixtures empty this list.
 """Tier 2: the catalog is checked as a whole when it loads."""
 
 import pytest
+from pydantic import BaseModel
 
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import IndicatorResultInput
@@ -521,12 +586,17 @@ pytestmark = pytest.mark.unit
 
 
 def _composite(
-    registry: IndicatorRegistry, slug: str, depends_on: str, grain: str = "region"
+    registry: IndicatorRegistry,
+    slug: str,
+    depends_on: str,
+    grain: str = "region",
+    **spec: object,
 ) -> None:
     @indicator(
         slug=slug, name=slug, description="d", result_grain=grain,
         value_type="numeric", computation_kind="composite",
         inputs={"x": IndicatorResultInput(dependency_indicator_slug=depends_on)},
+        **spec,
     )
     def kernel(ctx, inputs):  # pragma: no cover - never run
         raise NotImplementedError
@@ -560,20 +630,37 @@ def test_an_unknown_grain_fails_at_load() -> None:
     _composite(registry, "base", depends_on="base", grain="regoin")
     with pytest.raises(IndicatorRegistryValidationError, match="unknown grain"):
         registry.validate()
+
+
+def test_a_parameter_model_must_forbid_extra_fields() -> None:
+    class Loose(BaseModel):
+        distance_m: int = 500
+
+    registry = IndicatorRegistry()
+    _composite(registry, "loose", depends_on="loose", parameters_model=Loose)
+    with pytest.raises(IndicatorRegistryValidationError, match="extra fields"):
+        registry.validate()
 ```
 
 `@indicator` always registers in the process-wide registry (`decorator.py:398-401`), hence
 the unregister and re-register. If the decorator itself rejects an unknown grain, drop that
-test: the spec already enforces it.
+test: the spec already enforces it, and likewise for the parameter-model test.
 
 **Step 2: Run them and see them fail** (`ImportError: IndicatorRegistryValidationError`).
 
-**Step 3: Implement.**
+**Step 3: Implement.** In `idl.py`:
 
 ```python
-GRAINS = frozenset({"sample_point", "grid_cell", "region", "custom_area"})
+RESULT_GRAINS: tuple[str, ...] = ("sample_point", "grid_cell", "region", "custom_area")
+"""Every result grain. The other grain lists (metrics.py, _metric_labels.py,
+city_profile.py) converge on this one in S12."""
+```
 
+In `registry.py`, add `IndicatorRegistryValidationError` and the method below, and list
+both new public names in `__all__`. The grouped-grain rule reuses the finest-to-coarsest
+order `metrics.py` already defines, and skips grains outside it.
 
+```python
 class IndicatorRegistryValidationError(ValueError):
     """The registered catalog is inconsistent; raised at load, naming every problem."""
 
@@ -582,14 +669,21 @@ def validate(self) -> None:
     """Whole-catalog rules that no single spec can check:
     - every dependency, ``output_of`` target and result grain exists;
     - no indicator depends on itself;
+    - a grouped input is finer than its result grain;
+    - parameter models forbid extra fields;
     - no input kind the engine cannot resolve (AssetInput, ParameterInput)."""
+    from ghsci.indicators.metrics import _GRAIN_ORDER
+
     problems: list[str] = []
-    slugs = set(self._kernels)
-    for spec in self.all_specs():
-        if spec.result_grain not in GRAINS:
+    specs = {spec.slug: spec for spec in self.all_specs()}
+    for spec in specs.values():
+        if spec.result_grain not in RESULT_GRAINS:
             problems.append(f"{spec.slug}: unknown grain {spec.result_grain!r}")
-        if spec.output_of is not None and spec.output_of not in slugs:
+        if spec.output_of is not None and spec.output_of not in specs:
             problems.append(f"{spec.slug}: output_of {spec.output_of!r} is not registered")
+        model = spec.parameters_model
+        if model is not None and model.model_config.get("extra") != "forbid":
+            problems.append(f"{spec.slug}: parameters model allows extra fields")
         for alias, inp in spec.inputs.items():
             kind = getattr(inp, "input_kind", None)
             if kind in ("asset", "parameter"):
@@ -599,49 +693,62 @@ def validate(self) -> None:
                 continue
             if target == spec.slug:
                 problems.append(f"{spec.slug}.{alias}: depends on itself")
-            elif target not in slugs:
+            elif target not in specs:
                 problems.append(f"{spec.slug}.{alias}: depends on {target!r}, not registered")
+            elif inp.grouped_by is not None:
+                finer, coarser = specs[target].result_grain, spec.result_grain
+                if finer in _GRAIN_ORDER and coarser in _GRAIN_ORDER and (
+                    _GRAIN_ORDER[finer] >= _GRAIN_ORDER[coarser]
+                ):
+                    problems.append(f"{spec.slug}.{alias}: groups {finer} into {coarser}")
     if problems:
         raise IndicatorRegistryValidationError("; ".join(sorted(problems)))
 ```
 
 Confirm the `input_kind` literals of `AssetInput` and `ParameterInput` in
 `idl.py:283-300`. In `indicators/__init__.py`, after `_metric_publications()`, add
-`indicator_registry.validate()`.
+`indicator_registry.validate()`. "Every declared methodology rule and partition exists"
+joins `validate()` in S3 and S7, when declarations exist.
 
-**Step 4: Run the new tests and the unit tier.**
+**Step 4: Run the new tests, the unit tier, the linters and the type check.**
 
 ```
-.venv/bin/python -m pytest -q tests/unit/test_registry_validate.py
-make test-unit
+.venv/bin/python -m pytest -q -p no:benchmark tests/unit/test_registry_validate.py
+make test-unit lint type-check
 ```
 
 Expected: all pass. A failure in `test_the_builtin_catalog_is_valid` is a real catalog bug:
 report it, don't relax the rule.
 
-**Step 5: Commit.** `feat(indicators): the catalog is validated as a whole when it loads`
+**Step 5: Add a CHANGELOG line, then commit.**
+- CHANGELOG: `Indicators: the catalog is checked as a whole when it loads. Every project computes its indicators once more on its next run (this code is part of every indicator's identity).`
+- Commit: `feat(indicators): the catalog is validated as a whole when it loads`
 
 ### Task 7: `build_builtin_registry()`
 
 **Files:**
-- Modify: `src/ghsci/indicators/registry.py`
+- Modify: `src/ghsci/indicators/registry.py` (and its `__all__`)
 - Test: `tests/unit/test_registry_validate.py`
 
-**Step 1: Write the failing test.**
+**Step 1: Write the failing test.** Add `build_builtin_registry` to the test file's import
+from `ghsci.indicators.registry`, then append:
 
 ```python
-from ghsci.indicators.registry import build_builtin_registry
-
-
-def test_a_built_registry_is_the_builtin_catalog_and_independent() -> None:
+def test_a_built_registry_holds_the_builtin_catalog_and_is_independent() -> None:
     built = build_builtin_registry()
+    assert built is not indicator_registry
     assert {s.slug for s in built.all_specs()} == {s.slug for s in indicator_registry.all_specs()}
     some = next(iter(built.all_specs())).slug
     built.unregister(some)
     assert some in indicator_registry
 ```
 
-**Step 2: Implement.**
+This copies from the process-wide registry, so it proves independence, not completeness.
+S0b's catalog roster snapshot is the independent check of what the catalog holds.
+
+**Step 2: Run it and see it fail** (`ImportError: build_builtin_registry`).
+
+**Step 3: Implement.**
 
 ```python
 def build_builtin_registry() -> IndicatorRegistry:
@@ -656,12 +763,15 @@ def build_builtin_registry() -> IndicatorRegistry:
     return registry
 ```
 
-**Step 3: Run it, run `make test-unit`, then commit.**
+**Step 4: Run it, then `make test-unit lint type-check`, and commit.**
 `feat(indicators): build a fresh builtin registry instead of mutating the global one`
 
-**S0a done when:** `make test-fast` passes; `tests/e2e/test_reference_values.py` passes for
-all three methodologies; the coverage test passes with every exclusion explained; the branch is
-pushed and the PR is opened by the owner.
+**S0a done when:**
+- `make test-fast lint type-check` passes;
+- `tests/e2e/test_reference_values.py` passes for all three methodologies;
+- the coverage test passes, with every exclusion's reason and stage;
+- the CHANGELOG says that every project recomputes once;
+- the branch is pushed and the PR is opened by the owner.
 
 ---
 
@@ -676,40 +786,61 @@ This stage is planned in detail when S0a has merged. Its tasks and the outcome o
    - a custom-area layer of a few polygons;
    - a heat-enabled variant of the reference configuration.
 
-   Outcome: `EXCLUDED.toml` is empty, or each remaining line names the stage that removes it.
-   The fixtures stay under a size budget stated in the PR.
-2. **A stable export interface for reference values.** A storage-interface method on both
-   editions, `indicator_result.iter_current_values()`, yields (indicator, mode, feature type,
-   record ref, value, flag, unit, confidence, lineage) for the current scenario-free results.
-   `read_reference_values` uses it instead of SQL on `curated.*` tables, so S8's storage change
-   cannot break the oracle. (The HTTP export, `indicator_results.py:416`, is per result set and
-   carries neither record refs nor flags.) Outcome: the same summaries, byte for byte, through
-   the method as through the tables, on both editions.
-3. **The same-database soundness gate,** `scripts/identity_soundness.py --base <rev>`:
-   1. run the reference project at the base commit, in a temporary worktree;
-   2. upgrade to the head on the *same* data directory, and run, letting the plan reuse;
-   3. force a recompute of every slug;
+   Outcome: `EXCLUDED.toml` holds only the sample-point intermediates (`until = "S8"`) and any
+   slug with a stated reason and stage. The fixtures stay under a size budget stated in the
+   PR.
+2. **A stable export interface for reference values.**
+   - A storage-interface method on both editions, `indicator_result.iter_current_values()`,
+     yields (indicator, mode, feature type, record ref, computed at, value type, value,
+     flag, unit, confidence, lineage) for the current scenario-free results.
+   - `read_reference_values` uses it instead of SQL on `curated.*` tables, so S8's storage
+     change cannot break the oracle. The parity test keeps working, since it reads
+     `computed_at`.
+   - The HTTP export (`indicator_results.py:416`) is per result set and carries neither
+     record refs nor flags, so it cannot serve.
+
+   Outcome: the same summaries, byte for byte, through the method as through the tables, on
+   both editions.
+3. **The same-database soundness gate,** `scripts/identity_soundness.py`, per methodology:
+   1. take the base: main's post-merge reference database, cached by commit and lock-file
+      hash (built in a temporary worktree when the cache misses);
+   2. upgrade to the head on a copy of that data directory, and run, letting each node be
+      reused;
+   3. force a recompute of every loader and indicator;
    4. fail every slug that was reused in step 2 but whose recompute in step 3 differs.
 
    - Lock-file PRs run base and head in their own environments (`uv sync` per worktree).
    - "Value-path PR" is decided by path rules in `scripts/ci_changes.py`, independent of the
      closure under test.
-   - **Report-only until S3**, which makes it a CI gate on value-path PRs (design §5).
+   - **Report-only until S3**, which makes it a CI gate on value-path PRs (design §5). S6 and
+     S14 extend "force" to structures and shared products as those appear.
 
    Outcome: on a no-op change it reports nothing; on a planted stale reuse (a kernel edited
    while its key is pinned) it fails and names the slug.
-4. **One shared reference run per methodology.** A CI job runs the reference project once per
-   methodology and uploads the data directory; the reference-values test, the layout parity
-   test and the soundness gate read it instead of each running the project. Outcome: CI
-   minutes for value-path PRs reported before and after.
+4. **One shared reference run per methodology.**
+   - A CI job runs the reference project once per methodology and uploads the data
+     directory.
+   - The reference-values test reads it. The gate's step 3 doubles as that run on a
+     value-path PR.
+   - The layout-parity test keeps its own runs, because it patches the routing order and
+     recomputes on the same project.
+   - The `slow` marks on `legacy_v0` and `v1` in `tests/e2e/test_reference_values.py` are
+     lifted here.
+
+   Outcome: CI minutes for value-path PRs reported before and after, within the contract
+   job's 25-minute timeout.
 5. **Postgres nightly reference.** The reference-values test on the Postgres edition, nightly.
    Outcome: same summaries as DuckDB within the tolerance, or a recorded edition difference.
-6. **Persisted intermediates equal production.** A nightly run with
-   `GHSCI_PERSIST_SAMPLE_GRAIN=1` compares every non-sample value with the production-mode
-   reference.
-7. **Costs.** Hours to recompute every indicator, per project size: Las Palmas, Turin, and a
-   London-scale project; and the cost of the partition digest (design §4.2) on the largest
-   products at London scale. Written to `docs/` so every later stage states its cost.
+6. **Persisted intermediates, nightly, until S8.** A run with `GHSCI_PERSIST_SAMPLE_GRAIN=1`:
+   - checks that every non-sample value matches the production-mode reference;
+   - and covers the 23 sample-point intermediates with their own committed values.
+
+   S8 retires both, with the override.
+7. **Costs.** Written to `docs/` so every later stage states its cost:
+   - hours to recompute every indicator, per project size: Las Palmas, Turin, and a
+     London-scale project;
+   - the row content hash of design §4.2: write overhead, and backfill time for the largest
+     products at London scale.
 8. **syrupy in the test extra.** `pyproject.toml` gets `syrupy` in `test`, and `uv.lock` is
    regenerated with the locked `uv` (only syrupy may appear in the diff).
 9. **Catalog roster snapshot.** `tests/unit/test_catalog_roster.py` records, per slug: grain,
@@ -735,13 +866,16 @@ This stage is planned in detail when S0a has merged. Its tasks and the outcome o
 12. **Test kit consolidation.** The most-imported private helpers move to `tests/_support/`:
     `_seed_minimal_project`, the `DeploymentConfig` builders and the graph builders. Tests use
     `build_builtin_registry()` instead of mutating `indicator_registry`, file by file.
+13. **Production promotion waits for the value-path reference job** (design §5): the promote
+    workflow requires its success on the commit it promotes.
 
 **S0b done when:**
-- no indicator lacks reference values without a stage that removes its exclusion;
+- every exclusion left names its stage;
 - no test pins a catalog count;
 - the invariants and budgets run in `make test-unit` within one minute;
 - the soundness gate reports nothing on a no-op change and catches the planted stale reuse;
-- recompute hours are written down for the three project sizes.
+- all three methodologies run on value-path PRs within the CI timeout;
+- costs are written down for the three project sizes.
 
 ---
 
@@ -757,12 +891,10 @@ This stage is planned in detail when S0a has merged. Its tasks and the outcome o
   ResultSetNotRunningError when the set is no longer running")
 - Test: `tests/contract/test_indicator_report_serving_contract.py` (runs on both editions)
 
-**Step 1: Write the failing test.**
+**Step 1: Write the failing test.** Add `ResultSetNotRunningError` to the test file's
+imports from `ghsci.storage.errors`, then add:
 
 ```python
-from ghsci.storage.errors import ResultSetNotRunningError
-
-
 @pytest.mark.contract
 def test_a_finished_result_set_cannot_be_completed_again(project_backend: Any) -> None:
     _seed_indicator(project_backend)
@@ -775,18 +907,34 @@ def test_a_finished_result_set_cannot_be_completed_again(project_backend: Any) -
     assert repo.get_result_set(done.id).status == "succeeded"
 ```
 
-**Step 2: Run it and see it fail on both editions.**
+**Step 2: Run it and see it fail.**
 
 ```
-.venv/bin/python -m pytest -q tests/contract/test_indicator_report_serving_contract.py -k "cannot_be_completed"
+.venv/bin/python -m pytest -q -p no:benchmark tests/contract/test_indicator_report_serving_contract.py -k "cannot_be_completed"
 ```
 
-Expected: two failures (DID NOT RAISE). The Postgres edition needs
-`GHSCI_TEST_POSTGRES_DSN`, as in CI.
+Expected: the module errors with `ImportError: ResultSetNotRunningError`, because the class
+does not exist yet. Once Step 3 adds the class and before it adds the guard, the same command
+gives two failures (DID NOT RAISE), one per edition.
 
 **Step 3: Implement.**
-- **`errors.py`:**
-  `class ResultSetNotRunningError(StorageError): """A result set left 'running' already; a completion must not overwrite its outcome."""`
+- **`errors.py`**, one class per stable code, as the module requires:
+
+  ```python
+  class ResultSetNotRunningError(StorageError):
+      """A result set has left 'running'; a completion must not overwrite its outcome."""
+
+      code = "result_set_not_running"
+      status = 409
+  ```
+
+- **`docs/errors.md`**: a row, as `tests/unit/api/test_error_catalogue.py` requires for every
+  code:
+
+  ```
+  | <a id="result_set_not_running"></a>`result_set_not_running` | 409 | A result set was completed after it had already finished; its first outcome stands. Raised inside the engine; no route answers it today. |
+  ```
+
 - **DuckDB:** add `AND status = 'running'` to both `UPDATE`s, and replace the existence
   pre-check with a status check:
 
@@ -804,11 +952,14 @@ Expected: two failures (DID NOT RAISE). The Postgres edition needs
 - **Postgres:** add `AND status = 'running'` to the `WHERE`. When `RETURNING` gives no row,
   read the status to choose between `NotFoundError` and `ResultSetNotRunningError`.
 
-**Step 4: Run the test, the contract tier and the worker tests.**
+**Step 4: Run the test, the contract tier, the error catalogue and the worker tests.**
 
 ```
 make test-contract
-.venv/bin/python -m pytest -q tests/unit -k "worker or result_set" tests/integration -k "worker"
+.venv/bin/python -m pytest -q -p no:benchmark tests/unit/api/test_error_catalogue.py
+.venv/bin/python -m pytest -q -p no:benchmark tests/unit -k "worker or result_set"
+.venv/bin/python -m pytest -q -p no:benchmark tests/integration -k "worker or result_set"
+make lint type-check
 ```
 
 The worker's best-effort failure marking (`worker.py:515-563`) already catches and logs
@@ -851,17 +1002,19 @@ connection in a context variable).
 **Files:**
 - Modify: `src/ghsci/observability.py` (new `run_with_log_context`)
 - Modify: `src/ghsci/orchestration/orchestrator.py:1353` (submit through it)
-- Test: `tests/unit/test_observability.py`
+- Test: `tests/unit/test_observability.py`, `tests/integration/test_orchestrator.py`
 
-**Step 1: Write the failing test.**
+**Step 1: Write the failing tests.**
+
+In `tests/unit/test_observability.py`, add `import contextvars` and
+`from concurrent.futures import ThreadPoolExecutor` to the imports, add
+`run_with_log_context` to the existing import from `ghsci.observability` (which already
+brings `current_log_context` and `log_context`), then append:
 
 ```python
-import contextvars
-from concurrent.futures import ThreadPoolExecutor
-
-from ghsci.observability import current_log_context, log_context, run_with_log_context
-
-# Stands in for the Postgres connection the storage layer keeps in a context variable.
+# Stands in for the Postgres connection the storage layer keeps in a context
+# variable. Pool threads start empty in Python 3.12, so this guards against a
+# future switch to copying the whole context.
 _connection: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "test_connection", default=None
 )
@@ -890,10 +1043,22 @@ def test_a_pooled_task_leaves_no_context_behind() -> None:
         assert pool.submit(current_log_context).result() == {}
 ```
 
-**Step 2: Run it and see it fail** (`ImportError: run_with_log_context`).
+In `tests/integration/test_orchestrator.py`, add a test built like
+`test_parallel_dispatch_runs_independent_producers_concurrently_then_composite` (`:1003`): the
+same project seeding, two test kernels and `indicator_max_workers=2`.
+- Each kernel appends `current_log_context()` to a shared list.
+- The phase runs inside `log_context(run_id="r-log", project_id=str(project_id))`, standing in
+  for what the worker subprocess binds (`orchestration/worker.py:357-362`).
+- Assert that every recorded context has `run_id == "r-log"`, the project id, and a
+  `task_id`, and that the two task ids differ.
 
-**Step 3: Implement.** `current_log_context()` already returns a copy, so it is the capture;
-the new function rebinds that copy, plus the task's own fields, in the pool thread:
+**Step 2: Run them and see them fail.** The unit tests fail with
+`ImportError: run_with_log_context`. The integration test fails because the kernels' contexts
+lack `run_id` and `task_id`.
+
+**Step 3: Implement.** `current_log_context()` already returns a copy, so it is the capture.
+The new function rebinds that copy, plus the task's own fields, in the pool thread. Add
+`Callable` and `Mapping` to the `collections.abc` import, then:
 
 ```python
 def run_with_log_context[T](
@@ -909,9 +1074,8 @@ def run_with_log_context[T](
         return fn(*args)
 ```
 
-Import `Callable` and `Mapping` from `collections.abc`. A field in both `captured` and
-`fields` is a `TypeError`; the orchestrator never passes one twice, and that is the right
-failure if it did.
+A field in both `captured` and `fields` is a `TypeError`. The orchestrator never passes one
+twice, and that is the right failure if it did.
 
 In the orchestrator, import `current_log_context` and `run_with_log_context` from
 `ghsci.observability`, and capture once per dispatch in the submitting thread:
@@ -934,51 +1098,55 @@ in_flight[
 ```
 
 `_run_measured` takes five positional arguments (`orchestrator.py:1166`), so no wrapper is
-needed.
+needed. Each task is one indicator; its task record names it, so the slug is not bound
+separately.
 
-**Step 4: Run the test, the orchestrator integration tests, and one log check.**
+**Step 4: Run the tests, then the linters and the type check.**
 
 ```
-.venv/bin/python -m pytest -q tests/unit/test_observability.py tests/integration/test_orchestrator.py
+.venv/bin/python -m pytest -q -p no:benchmark tests/unit/test_observability.py tests/integration/test_orchestrator.py
+make lint type-check
 ```
-
-Then run one workflow on the synthetic project with JSON logs, and check that every
-`ghsci.indicators` line carries `run_id`, `project_id` and `task_id`.
 
 **Step 5: Add a CHANGELOG line, then commit.**
 - CHANGELOG: `Logs: every indicator log line now carries its run, project and task ids, so one run's indicators can be followed in the server log.`
 - Commit: `fix(observability): indicator threads carry the run's log context and their task id`
 
-**S1 done when:** `make test-fast test-integration` passes on both editions, and the
-reference values are unchanged.
+**S1 done when:**
+- `make test-fast test-integration lint type-check` passes on both editions;
+- the reference values are unchanged;
+- the CHANGELOG says that every project recomputes once (train 1).
 
 ---
 
 ## S2–S14: criteria now, detailed plans later
 
-Every stage below also meets design §7: the soundness gate passes (from S3), Las Palmas and
-Turin are measured before and after, and its detailed plan has a compatibility section
-(read-compatibility for one release, an N against N−1 test on the same database, the
-recompute in hours with the pre-warm command, and the flag where there is one). "Reference
-values unchanged" means every methodology, within 32 ulps for region figures until S9, exact
-after.
+Every stage below also meets design §7:
+- the soundness gate passes (from S3);
+- Las Palmas and Turin are measured before and after;
+- its detailed plan has a compatibility section: read-compatibility for one release, an N
+  against N−1 test on the same database, the recompute and its release train, and the flag
+  where there is one.
+
+"Reference values unchanged" means every methodology, within 32 ulps for order-dependent
+values until S9, exact after.
 
 | Stage | Starts when | Done when (measured) | Compatibility |
 |---|---|---|---|
-| **S2** Scenarios out of the engine | S1 merged | No scenario parameter or branch remains in `indicators/`, `orchestration/`, or the result stores' write paths. Layer routes refuse `scenario_id` with a 422 that says scenarios are not computed. The scenario library code and data model stay, with their tests. Reference values unchanged. Engine lines reported. | Result sets with a scenario stay readable. |
-| **S3** Identity | S2 merged | One key per node, with every term of design §4.2: the import closure from the node entry minus the exclusion list; transitive libraries and Python; the DuckDB spatial extension, or PostGIS, with GEOS, PROJ and EPSG; `scientific_resources` and bundled data as sources; the declared methodology rules, enforced by a view whose `UndeclaredRuleError` is not an `AttributeError`; and the digests of what the node reads. Data products get partition digests, computed by the store in the write transaction (`poi` by category; ids included). Reads outside the declared inputs become inputs. `_input_fingerprint`'s row fingerprint and the audit fingerprint are deleted. Terms are stored, and every recompute records `recompute_reason`. One schema version. Tested: a log edit in `worker.py` and an `osmium` bump recompute 0 indicators; a new pharmacy recomputes only pharmacy access; an identical loader rerun recomputes nothing. The soundness gate is a CI gate on value-path PRs. A pre-warm command recomputes a project ahead of its users. Reference values unchanged. | Everything recomputes once; one release reads the old key form. Hours stated. |
-| **S4** The graph as a projection | S3 merged | `ghsci.graph`: `NodeId` and `reads()` for source, loader, data-product, structure, indicator and output nodes, ordered by `graphlib`. It reproduces today's planner, task DAG and loader edges exactly (tested), before anything reads from it. Sources have ids: GTFS by content, imagery by STAC item. `produces_*` is verified both ways: a loader that writes less fails, and one that writes undeclared products fails. A requested output that cannot be computed is an incident with a reason, not a silent absence. `GET /api/v1/projects/{id}/graph?target=<slug>` returns an indicator's chain with keys, digests, statuses and reasons, tested for `pop_pct_access_500m_pt_any_score` down to its sources. Each run writes a manifest. ADR 0021 amends ADR 0003 (D5, D11) and ADR 0016; phase freshness is a projection of the plan; the import contract is updated. | No values move. |
-| **S4b** Graph view | S4's endpoint merged | The indicator page draws its chain (nodes, keys, statuses, reasons), and offers it as a list as well as a drawing. Component tests and a journey. | — |
-| **S5** Executor | S4 merged | `run_phase` is the only entry. `Orchestrator` is split into node steps of at most 60 lines, and no engine function exceeds 150. `TaskRecord` is written for every node. Resume re-plans instead of replaying. | A new phase version (ADR 0003 D11); the old one kept while any result references it. |
-| **S6** Structures and CPU budget | S5 merged | Order-stable tile aggregates first, tested at 1 and 8 DuckDB threads. The 6 kinds of shared structure are declared nodes with keys and task records, built once per run and released when their last consumer finishes (reference count from the plan); the scheduler prefers consumers of built structures. `executor.cpus` (default: `os.sched_getaffinity` on Linux, `os.cpu_count()` elsewhere) is divided among workers, numba threads and DuckDB threads. Turin and London-scale peak memory and wall time before and after; structure persistence decided on these numbers; Postgres workers revisited. | Persistence behind a flag. |
-| **S7** Reading | S6 merged | Every input kind is a module with `reads` and `read`. The repository ports the engine reads through return Arrow tables, geometry as binary WKB; each edition's adapter keeps its SQL. `InputResolver` is deleted. No kernel holds a database handle (import contract). The DuckDB global lock is kept. | — |
-| **S8** Writing and storing | S7 merged | `ResultBatch` is the only write path, and the grid tail is vectorized. Intermediates are Parquet in the existing artifact cache (`loaders/_artifact_cache.py`), with published generations as garbage-collection roots, and no thunks left. `ResultStoreCore` holds the shared store logic. Postgres has one write path, `unnest` with Arrow columns bound as arrays; a temporary-table `COPY` is considered only if writes measure as the bottleneck. Las Palmas and Turin measured before and after. | Reuse requires the intermediate to be present; result sets without one recompute once. |
-| **S9** Reduction | S8 merged | The `reduction` rule is in place, and rollup arithmetic exists once per rule. Legacy region sums are ordered by `source_record_ref`. `v1` and legacy region reference values are regenerated, the moved slugs are listed in the PR and signed off by the owner, and from then on every region figure compares exactly. Region figures are identical across fresh projects (tested). | The one signed-off last-bit move; a CHANGELOG entry. |
-| **S10** Checks | S8 merged | Declared assertions with severities, attached to the node they check (design §4.8): product checks as one aggregate query per product through its port, result checks on the in-memory batch. A node whose check blocks is never reused, and its consumers are marked. | Warn-only for one release, then blocking. |
-| **S11** Reproducibility package | S4 and S8 merged | Each published generation can be downloaded as an RO-Crate 1.2 (Workflow Run Crate profiles), built on request from its run manifest: the keys and terms, the methodology, the sources with their ids, and the results. Validated against the profile in a test. | — |
-| **S12** Authoring | S9 merged | `FamilyRow`, shared inputs, `pt_any` as a combination, derived rollup metadata, typed methodology access, dead surfaces removed, docs generated from the catalog. A new routed destination is 2 edits plus one regeneration (tested by adding one in a test registry). | — |
-| **S13** Demand-driven preparation | S4 and S12 merged | Loaders run on the graph's edges (closed PR #423 revisited), and only those the requested outputs need. Map layers and the report are declared demands. Measured: loaders run and downloads made for a project with indicators disabled, before and after. | Behind a flag, with a dry-run report first; nothing is deleted when an output is toggled off. |
-| **S14** Shared prepared products | S13 merged | Products whose key has no project term are kept in a shared tier of the artifact cache: OSM clip and parse per extract and area, NDVI and heat composites, GTFS stats. Measured: a second project over the same area prepares none of them again. Cache budget and eviction are reported. | Behind a flag. |
+| **S2** Scenarios out of the engine | S1 merged | No scenario parameter or branch remains in `indicators/`, `orchestration/`, or the result stores' write paths. Layer routes refuse `scenario_id` with a 422 that says scenarios are not computed. The scenario library code and data model stay, with their tests. Reference values unchanged. Engine lines reported. | Result sets with a scenario stay readable. Recomputes all under today's identity (train 1). |
+| **S3** Identity | S2 merged | One key per node, with every term of design §4.2, computed when the node is ready. The closure walk stops at the exclusion list (`methodology.py`, `registry.py`, `metrics.py`, the facade, the inactive adapter among them), and editing one family module recomputes that family only (tested). Libraries: direct imports plus the curated native list, the rest recorded. Engine and platform terms. Declared methodology rules, enforced by the view (`UndeclaredRuleError`, not an `AttributeError`; whole-object operations raise; `version` hidden); every consumer of a shared structure declares its builder's rules, checked at load; rules read outside `ctx.methodology` routed through the view or parameters. Value-path code moved out of `worker.py`. Row content hashes (BLAKE2b, written by the writers) backfilled; partition digests per whole type, and per relationship kind; file products by member checksums. Terms stored; every recompute records `recompute_reason`. Row and audit fingerprints deleted. One schema version. Tested: a log edit in `worker.py` and an `osmium` bump recompute 0 indicators; an identical loader rerun recomputes nothing. The one-time perturbation test passes. The soundness gate is a CI gate on value-path PRs, per methodology. A pre-warm command recomputes a project ahead of its users. Reference values unchanged. | Everything recomputes once, ending train 1; one release reads the old key form. Hours stated. |
+| **S4** The graph as a projection | S3 merged | `ghsci.graph`: `NodeId` (in a leaf module) and `reads()` for source, loader, data-product, structure, indicator and output nodes, ordered by `graphlib`. Feasibility and indicator-to-indicator edges equal today's planner (tested); the task DAG is superseded, not reproduced. `produces_*` computed from loader parameters (`raster_grid`, `greenness`) and verified both ways. Sources have ids (GTFS by content, imagery by STAC item) and an optional observe step. File-backed features store relative, content-addressed locators. A requested output that cannot be computed is an incident with a reason. Predicted marks in three states; the run manifest stores predicted and final marks; preview and freshness read the last manifest and the plan, and freshness requires the published generation to hold the run's results. `GET /api/v1/projects/{id}/graph?target=<slug>` returns an indicator's chain with keys, digests, marks and reasons (engine versions for administrators only), tested for `pop_pct_access_500m_pt_any_score` down to its sources. ADR 0021 amends ADR 0003 (D5, D10, D11) and ADR 0016; the import contract is updated. | No values move. |
+| **S4b** Graph view | S4's endpoint merged | The indicator page draws its chain (nodes, keys, marks, reasons), and offers it as a list as well as a drawing. Component tests and a journey. | — |
+| **S5** Executor | S4 merged | `run_phase` is the only entry. `Orchestrator` is split into node steps of at most 60 lines, and no engine function exceeds 150. Each node is decided when `graphlib` releases it. `TaskRecord` is written for every node. Resume re-plans under the same code and cancels orphaned tasks; a deploy supersedes the run. The worker job carries the phase version, which selects the executor. Invariant tested: final marks equal what ran, and every predicted `reuse` is a final `reuse`. | A new phase version (ADR 0003 D11); the old one kept while any run references it (train 2). |
+| **S6** Structures and CPU budget | S5 merged | Order-stable tile aggregates first, in both editions, tested at 1 and 8 threads. The 6 kinds of shared structure are declared nodes with their own parameters (`NodeId.params`) and rules, keys and task records, built once per run and released when their last consumer finishes; the scheduler prefers consumers of built structures. Budgets cover structures built. `executor.cpus` (`os.process_cpu_count()` on 3.13+, affinity or `cpu_count` on 3.12) is divided among indicator workers, reach workers and DuckDB threads. The gate forces structures. Turin and London-scale peak memory and wall time before and after; structure persistence decided on these numbers; Postgres workers revisited. | Persistence behind a flag (train 2). |
+| **S7** Reading | S6 merged | Every input kind is a module with `reads` and `read`. Inputs gain partition selectors, pushed into the ports. Ports are scoped to the node and raise `UndeclaredReadError`; the node's rule view reaches `read`. The ports the engine reads through return Arrow, geometry as binary WKB; each edition's adapter keeps its SQL. `InputResolver` is deleted. No kernel holds a database handle (import contract). Perturbation contract tests per input kind and edition. Tested: a new pharmacy recomputes only pharmacy access. The DuckDB lock is kept. | Train 2. |
+| **S8** Writing and storing | S7 merged | `ResultBatch` is the only write path, and the grid tail is vectorized. Intermediates are Parquet in the existing artifact cache, per project, values keyed by feature id, no geometry, read with pyarrow in both editions, and no thunks left. Pins: published generations and running plans pin what they reference, and both prunes skip pinned artifacts (tested by pruning during a run and after a publish). `ResultStoreCore` holds the shared store logic. Postgres keeps its transports and per-write `ANALYZE`; result writes adopt the `COPY`/`unnest` predicate if measured faster. The persisted-mode override and its nightly are retired, and the reference values read the intermediates, emptying their exclusions. Las Palmas and Turin measured before and after. | Reuse requires the intermediate to be present; result sets without one recompute once (train 2). |
+| **S9** Reduction | S8 merged | The `reduction` rule covers every reduction, and rollup arithmetic exists once per rule. `exact` is measured at London scale (1.6M points) before adoption. Legacy reductions are ordered by `(source_record_ref, feature id)`. `v1` and the affected legacy reference values are regenerated, the moved slugs are listed in the PR and signed off by the owner, and from then on every value compares exactly. Region figures are identical across fresh projects (tested). | The one signed-off last-bit move; a CHANGELOG entry (train 3). |
+| **S10** Checks | S8 merged | Declared assertions with severities, attached to the node they check (design §4.8): product checks as one aggregate query per product through its port; result checks on the in-memory batch. Outcomes keyed by node digest and check definition, so a new or tightened check re-runs on reused products. A node whose check blocks is never reused, and its consumers are marked. | Warn-only for one release, then blocking (train 3). |
+| **S11** Reproducibility package | S4 and S8 merged | Each published generation can be downloaded as a detached RO-Crate 1.3 (Workflow Run Crate profiles), built on request from its members' stored key terms, with manifests kept while referenced. OSM is identified by extract checksum and replication sequence number. Validated in a test: the RO-Crate validator for the Workflow and Process Run Crate profiles, our own checks for Provenance Run Crate. | Train 3. |
+| **S12** Authoring | S9 merged | `FamilyRow`, shared inputs, `pt_any` as a combination, derived rollup metadata, typed methodology access, one grain enum, dead surfaces removed, docs generated from the catalog. A new routed destination is 2 edits plus one regeneration (tested by adding one in a test registry). | Train 3. |
+| **S13** Demand-driven preparation | S4 and S12 merged | Loaders run on the graph's edges (closed PR #423 revisited), and only those the requested outputs need. Map layers and the report are declared demands. Products are kept when a demand is toggled off, and retired when their source is removed, as today. Measured: loaders run and downloads made for a project with indicators disabled, before and after. | Behind a flag, with a dry-run report first (train 4). |
+| **S14** Shared prepared products | S13 merged | Products whose key has no project term and whose sources are all public are kept in a shared tier of the artifact cache: OSM clip and parse per extract and area, NDVI and heat composites, GTFS stats. Uploads never qualify (tested). The same product reached from two projects has one key (tested). The gate forces shared products. Measured: a second project over the same area prepares none of them again. Cache budget and eviction are reported. | Behind a flag (train 5). |
 
 Each stage's detailed plan is written when it starts, from the code as it is then, in the
 same task format as above.
