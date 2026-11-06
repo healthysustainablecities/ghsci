@@ -1,14 +1,22 @@
-# Indicator engine rationalization (2026-11-06, version 3)
+# Indicator engine rationalization (2026-11-06, version 4)
 
 **Status:** proposed, for approval. Nothing here is implemented yet.
 
-**Version 3** folds in two independent reviews and the owner's decisions on them (§11):
-- one review compared the design with the state of the art;
-- the other tried to break it against the code.
+**Version 4 is a simplicity pass.** Version 3 folded in two independent reviews (§11.1).
+Version 4 put one question to every mechanism: is this the simplest thing that meets §2, built
+on a tool the field recognizes in 2026? Seven mechanisms failed and are replaced by simpler
+ones (§11.2), and every tool choice was re-checked against its current release (§4.12). The
+owner's decisions (§0, §10) are unchanged.
 
-Both agree the approach is right: one content-keyed, incremental computation graph that
-explains itself, built in this codebase. Version 2 still had errors that would have failed in
-implementation; §11 lists each one and what changed.
+**The design in one paragraph.** Every piece of work is a node that declares what it reads:
+a download, a loader, a shared structure, an indicator, a map layer. From those declarations
+alone the engine derives the graph, the order, what is feasible, each node's identity and
+its explanation. A node's **key** hashes its code, libraries and engines, its declared
+methodology rules and parameters, and the **digests** of what it reads. A stored node with
+the same key is reused. An input rebuilt with identical content moves nothing downstream.
+This is the build-system model (Bazel's action cache and content store; Mokhov, Mitchell and
+Peyton Jones, *Build systems à la carte*) applied to data. It is built as a few small modules
+on tools the project already uses.
 
 **Question.** Make the indicator engine efficient, modular, easy to extend with new
 indicators, easy to maintain and to trace, with one owner for every rule, no duplication, and
@@ -26,7 +34,7 @@ downloaded, prepared and computed once.
   they write, shared structures, indicators, map tiles and the report.
 - **Data preparation moves onto the graph late:** demand-driven loaders (S13) and shared
   prepared products (S14).
-- **The two workflow phases stay** (decision §0). Each runs its slice of the graph.
+- **The two workflow phases stay** (§0). Each runs its slice of the graph.
 
 **Builds on** `docs/INDICATOR_MODULARITY_REVIEW_2026-11-02.md`, whose declaration work has
 landed. Its "would not do" list holds: no plugin system, no YAML indicators, no class
@@ -36,8 +44,9 @@ hierarchy of indicator types, no renaming of legacy-locked slugs.
 - **Mapped first.** Five read-only reviews mapped the current pipeline: authoring;
   execution; identity and tracking; tests and dependencies; data products and the asset
   graph. Measurements: radon complexity, pylint duplicate-code, git churn.
-- **Reviewed twice.** The design was then reviewed independently, once against the state of
-  the art and once adversarially against the code. Claims re-checked by hand are marked ✔.
+- **Reviewed twice, then simplified.** Two independent reviews (state of the art;
+  adversarial against the code), then the simplicity pass. Claims re-checked by hand are
+  marked ✔.
 - **Planned next.** After approval, each stage gets a detailed plan of small test-first
   tasks.
 
@@ -52,38 +61,38 @@ hierarchy of indicator types, no renaming of legacy-locked slugs.
   - scenario handling threaded through the engine but reachable from no API or UI ✔;
   - one graph derived five times;
   - one way to run a phase in production, another in tests ✔.
-- **The target is the build-system model (Bazel/Buck2, Shake, Salsa) applied to data.**
-  - **Two ids per node.** Every node of one computation graph has an input **key** (what
-    produced it) and an output **digest** (what it contains): the action-cache and
-    content-store split.
-  - **A plan before running.** The plan walks back from what was asked for and marks every
-    node `reuse`, `compute: <reason>` or `check after upstream`.
-  - **Stop when values stop changing.** Early cutoff, plus backdating at the level of the
-    selection a node actually reads.
-  - **Vocabulary from Dagster, not its runtime:** asset, materialization, data version,
-    stale cause, check.
-- **Identity covers everything that can move a value, and nothing else:**
-  - the code the node's entry reaches;
-  - libraries (transitively), the Python version, the database engine and spatial library
-    versions, and bundled data files;
-  - the methodology rules read (found statically);
-  - inputs and parameters.
+- **One rule: every node declares what it reads.**
+  - The graph, the order, feasibility, identity and the explanation are all derived from
+    those declarations, once.
+  - Declarations are enforced, not inferred. A node cannot read a methodology rule it did
+    not declare, just as Bazel's sandbox enforces declared inputs.
+- **A key and a digest per node.**
+  - The key covers code, libraries, engines, declared rules, parameters and the digests of
+    what the node reads.
+  - The digest covers what the node contains.
+  - Data products are digested per declared partition when they are written. So a new
+    pharmacy rebuilds only pharmacy access, and a rebuild that writes the same rows moves
+    nothing downstream (early cutoff).
+  - Every recompute records its reason, from the stored key terms.
+- **A plan before running** marks every requested node `reuse` or `compute: <reason>`.
+  Each workflow phase runs its slice of the plan.
+- **Simple, recognized building blocks:**
+  - the existing repository ports, returning Arrow;
+  - Parquet in the existing artifact cache;
+  - stdlib `graphlib` and `concurrent.futures`, and numba kernels;
+  - checks as aggregate assertions, the way dbt tests and SQLMesh audits work;
+  - RO-Crate for reproducibility.
 
-  It is proven by committed reference values for every indicator in every methodology, and
-  by a same-database soundness gate.
+  No orchestration framework, no new service, no new query layer.
 - **Numbers.**
-  - `v1` and new code move to exactly-rounded sums, once.
-  - Legacy region sums get a stable order, once, with sign-off: the move is in the last
-    digits only, which already vary between projects today.
+  - `v1` and new code move once, to exactly-rounded sums.
+  - Legacy region sums get a stable order once, with sign-off. The move is in the last digits
+    only, which already vary between projects today.
   - Every other legacy value stays bit-identical.
-- **Production concerns built in:**
-  - checks and contracts on every data product;
-  - a run manifest;
-  - a compatibility section per stage: read-compatibility, pre-warm, version N against N−1,
-    and feature flags for risky stages;
-  - a reproducibility package researchers can cite.
-- **Delivery.** Sixteen staged PRs, safety net first. After S12, adding an indicator takes
-  at most three edits, checked when the registry loads.
+- **Proven** by committed reference values for every indicator in every methodology, and by
+  a same-database soundness gate.
+- **Delivery.** Seventeen staged PRs, safety net first, each with a compatibility section.
+  After S12, adding an indicator takes at most three edits, checked when the registry loads.
 
 ---
 
@@ -91,17 +100,17 @@ hierarchy of indicator types, no renaming of legacy-locked slugs.
 
 | Decision | Choice |
 |---|---|
-| Approach | **Rationalize** the current engine: start from what it must do; each part kept on merit, redesigned, merged or removed. No second engine, no external orchestration framework (§4.12). |
+| Approach | **Rationalize** the current engine: start from what it must do; each part kept on merit, redesigned, merged or removed. No second engine, no orchestration framework, no new query layer (§4.12). |
 | May results move? | **Legacy bit-identical, with one exception:** legacy region sums are ordered by a stable record id, once, with sign-off (S9). **`v1` and new code** move once, to exactly-rounded sums (S9). |
 | Delivery | **Staged PRs**, each green, shippable and reversible on its own (§7). |
-| Recompute cost | **Identity early (S3).** Recompute hours are measured, and a pre-warm command ships with every stage that recomputes. |
+| Recompute cost | **Identity early (S3), in one step.** Recompute hours are measured, and a pre-warm command ships with every stage that recomputes. |
 | Tracking | **Logs, metrics, reasons; no new services:** no OpenTelemetry collector, no lineage server. |
-| Scenarios | **Removed from the engine.** The scenario data model and library stay. A future scenario feature uses overlay versions through the same keys and queries. |
+| Scenarios | **Removed from the engine.** The scenario data model and library stay. A future scenario feature uses overlay versions through the same keys and reads. |
 | Intermediates | **Kept as Parquet in the existing artifact cache,** with leases and garbage collection, and reused across runs. |
-| Computation graph | **One graph from raw sources to the report.** Two ids per node, and every indicator's chain visible. Everything is fetched, prepared, built and computed once. Preparation is demand-driven, and project-independent prepared products are shared across projects. |
-| Phases (version 3) | **Keep both workflow phases.** The graph decides demand and order, and each phase runs its slice in its own subprocess. A phase's freshness is read from the plan: one answer to "is this current?". ADR 0021 records this and amends ADRs 0003 and 0016. |
-| Provenance (version 3) | **A reproducibility package (Workflow / Provenance Run RO-Crate) per published generation** replaces per-task lineage events that nothing would read. |
-| Coverage (version 3) | **Small bundled fixtures** (clipped imagery, a custom-area layer, a heat-enabled variant), and a test that requires reference values for every indicator or a written reason for its exclusion. |
+| Computation graph | **One graph from raw sources to the report.** A key and a digest per node, and every indicator's chain visible. Everything is fetched, prepared, built and computed once. Preparation is demand-driven, and project-independent prepared products are shared across projects. |
+| Phases | **Keep both workflow phases.** The graph decides demand and order, and each phase runs its slice in its own subprocess. A phase's freshness is read from the plan: one answer to "is this current?". ADR 0021 records this and amends ADRs 0003 and 0016. |
+| Provenance | **A reproducibility package (RO-Crate) per published generation** replaces per-task lineage events that nothing would read. |
+| Coverage | **Small bundled fixtures** (clipped imagery, a custom-area layer, a heat-enabled variant), and a test that requires reference values for every indicator or a written reason for its exclusion. |
 
 ---
 
@@ -254,10 +263,9 @@ workflow phase "indicator_computation"     indicators only
 1. **Declare** an indicator once: inputs, grain, parameters, the methodology rules it reads,
    its kernel, its copy.
 2. **Decide before running** what to compute and why. Recompute exactly what changed, and
-   stop as soon as values stop changing (early cutoff and backdating).
+   stop as soon as values stop changing (early cutoff).
 3. **Read inputs** as columns, with aggregation pushed into the database.
-4. **Compute** in dependency order, within one CPU and memory budget, cancellable and
-   resumable.
+4. **Compute** in dependency order, within one CPU budget, cancellable and resumable.
 5. **Share expensive structures** across indicators, and account for them like any other
    work.
 6. **Write** results as columns, and publish a generation atomically.
@@ -285,55 +293,68 @@ workflow phase "indicator_computation"     indicators only
 
 | Current part | Verdict | Target |
 |---|---|---|
-| Indicator specs, family tables, `register_from_table` | **Keep, trimmed** | Dead surfaces removed; methodology reads found statically; checked at load. |
-| Reuse key + row fingerprint + audit fingerprint | **Merge into one key** | One input-addressed key per node, complete (§4.2). The row and audit fingerprints are deleted once scenarios leave the engine. |
-| Values digest | **Keep, generalized** | Becomes the output **digest** of every node: results now, data products in S8, structures where persisted. |
-| Planner, task DAG, scheduler, loader DAG, asset graph | **Merge into one graph** | `ghsci.graph` derives every edge once and the others become views of it. A test proves it reproduces today's edges exactly (S4). |
+| Indicator specs, family tables, `register_from_table` | **Keep, trimmed** | Dead surfaces removed; each spec declares the rules it reads (family defaults); checked at load. |
+| Reuse key + row fingerprint + audit fingerprint | **Merge into one key** | One input-addressed key per node, complete and narrowed (§4.2). The row and audit fingerprints are deleted once scenarios leave the engine. |
+| Values digest | **Keep, generalized** | The digest of every node: results as today; data products per declared partition (S3); structures where persisted. |
+| Generation stamps and md5s as product "identity" | **Replace** | Partition digests, computed when the data is written (§4.2). |
+| Planner, task DAG, scheduler, loader DAG, asset graph | **Merge into one graph** | `ghsci.graph` derives every edge once from the nodes' `reads`, and the others become views of it. A test proves it reproduces today's edges exactly (S4). |
 | Phase freshness beside node keys | **Merge the authority** | A phase is current exactly when every node it is asked for is marked `reuse`. Freshness, the impact preview and the executor read one plan (ADR 0021). |
-| Shared artifacts cached by `id()` | **Redesign as structure nodes** | Keyed, scheduled before their consumers, budgeted, recorded, and backdated on the selection they read (§4.4). |
-| Ephemeral intermediates with thunks | **Redesign** | Parquet in the existing artifact cache, with leases and garbage collection. A node counts as reused only when its key is stored *and* its blob is present (§4.7). |
+| Shared artifacts cached by `id()` | **Redesign as structure nodes** | Declared, keyed, built once by the scheduler, released when their last consumer finishes (§4.4). |
+| Ephemeral intermediates with thunks | **Redesign** | Parquet in the existing artifact cache. A node counts as reused only when its key is stored *and* its blob is present (§4.7). |
 | Scenario paths in the engine | **Remove** | Gone from the planner, resolver, key, stores and the Python arithmetic. The scenario data model and library stay. Layer routes refuse a `scenario_id` until a scenario feature exists. |
-| `InputResolver` and five `isinstance` switches | **Redesign** | One `InputKind` per input model, compiling to one read query that the edition's dialect runs, returning Arrow (§4.5). |
-| Python aggregation copies; the persisted vs ephemeral rollup paths | **One path** | SQL returns per-parent values or lists, and `reduce.py` reduces over Arrow, for both editions and both storage modes (§4.6). |
+| `InputResolver` and five `isinstance` switches | **Redesign** | One `InputKind` per input model with two methods, `reads` and `read`. Reads go through the existing repository ports, which return Arrow (§4.5). |
+| Python aggregation copies; the persisted vs ephemeral rollup paths | **One path** | The ports return per-parent values or lists, and `reduce.py` reduces over Arrow, for both editions and both storage modes (§4.6). |
 | `run_indicator`; row and batch write paths | **Redesign** | Node steps: read → compute → check → write → record. `ResultBatch` is the only output. |
 | `Orchestrator` built twice; in-process path | **Split, one entry** | `run_phase(job)` is the only entry, in production and in tests. It ships under a new phase version, and the old one is kept while workflows reference it (ADR 0003 D11). |
-| Three single-flight caches | **Merge** | One input cache per run, structure nodes, and the artifact cache. |
-| Two result repositories | **Merge the core** | `ResultStoreCore` plus dialects. Completion is status-guarded. Postgres uses binary `COPY` where row-level security allows it, and `unnest` where it does not. |
-| Methodology policy | **Keep, trimmed** | `legacy_v4_16 = replace(legacy_v0, …)`, typed access, and a new `reduction` rule. |
-| Process-wide DuckDB lock | **Keep** | It prevents native crashes. A read that never touches the spatial extension might be freed from it, but only after a stress test, and only if a measurement shows it matters. |
-| Run-level lineage; nothing per task | **Redesign** | A task record, a run manifest, and a reproducibility package per published generation (§4.9). |
-| Syntax-tree code identity; numba kernels; atomic publish; subprocess worker; two editions | **Keep, on merit** | Each meets §2. |
+| Three single-flight caches | **Merge** | One read cache per run, structure nodes, and the artifact cache. |
+| Two result repositories | **Merge the core** | `ResultStoreCore` plus edition adapters. Completion is status-guarded. Postgres keeps one write path, `unnest`, because the runtime role is under row-level security and Postgres refuses `COPY FROM` there. |
+| Methodology policy | **Keep, trimmed** | `legacy_v4_16 = replace(legacy_v0, …)`, typed access, a view that enforces each node's declared rules, and a new `reduction` rule. |
+| Process-wide DuckDB lock | **Keep** | It prevents native crashes. Narrowing it needs a stress test on DuckDB 2.0 and a measurement that it matters; Turin says it does not today. |
+| Run-level lineage; nothing per task | **Redesign** | A task record per node, a run manifest per run, and an RO-Crate per published generation, built on request (§4.9). |
+| Syntax-tree code identity; numba kernels; atomic publish; subprocess worker; two editions; repository ports | **Keep, on merit** | Each meets §2. |
 
 ---
 
 ## 4. The target engine
 
+**Five rules the design follows.**
+1. **Declare, derive, enforce.** A node declares what it reads. The edges, order,
+   feasibility, key and explanation are derived from that declaration, and a read outside it
+   fails.
+2. **Input-addressed work, content-addressed data.** A key says what produced a node; a
+   digest says what it contains.
+3. **One mechanism per concern.** One graph, one key, one digest rule, one write path, one
+   reduction path, one record per node.
+4. **Existing seams and recognized tools first.** Repository ports, the artifact cache, the
+   standard library, Arrow, Parquet. A new tool enters only where §4.12 shows it pays.
+5. **Measure before optimizing.** No speculative fast paths. Each performance change states
+   its numbers before and after.
+
 ### 4.1 Shape
 
 ```
-Graph = source ─► loader ─► data product ─► structure ─► indicator ─► tiles / report
-        every node: key (what produced it) + digest (what it contains) + checks
-
-Plan  = the graph walked back from the requested outputs; each node marked
-        reuse | compute: <reason> | check after upstream
-        phase "data_preparation" runs the loader slice; "indicator_computation" the rest
-
-Executor (one CPU and memory budget; cancel; resume by re-planning: finished nodes are reuse)
-   node = read ─► compute ─► check ─► write ─► record
-          │                    │        │        │
-   InputKind.query        contracts  ResultBatch  TaskRecord ─► log, run manifest
-   ─► dialect ─► Arrow                (Arrow)
-Store = ResultStoreCore + dialects; artifact cache (Parquet) for intermediates and
-        persistent structures; atomic generation publish
-Export = reproducibility package per published generation (RO-Crate)
+Node     declares reads(); run() produces its output
+         kinds: source · loader · data product · structure · indicator · output
+Graph    {node: reads} — derived once (ghsci.graph), ordered by graphlib
+Key      hash(code, libraries, engines, declared rules, parameters, digests of reads)
+Digest   content of the output (per declared partition for data products)
+Plan     walk back from the requested outputs; mark each node  reuse | compute: <reason>
+         phase "data_preparation" runs the loader slice; "indicator_computation" the rest
+Execute  thread pool within one CPU budget; cancel; resume = plan again
+         node:  read ──► compute ──► check ──► write ──► record
+                 │                     │         │          │
+           ports → Arrow        assertions  ResultBatch  TaskRecord → log, run manifest
+Store    edition adapters behind the ports; artifact cache (Parquet) for intermediates;
+         atomic generation publish
+Export   RO-Crate per published generation, built on request
 ```
 
 ### 4.2 Identity: a key and a digest per node
 
 **The key: what produced the node.** It hashes these terms:
 
-- **Code.** The import closure reached from the node's executor entry: kernel, input kinds
-  and value path.
+- **Code.** The import closure reached from the node's entry: its kernel or builder, its
+  input kinds and the value path.
   - Every module is included by default, minus an explicit list of modules that never
     affect values, each with a reason and a test: `observability`, `performance`, `api`,
     editorial copy, catalog projections, `settings/deployment`, `settings/reporting`, and
@@ -341,39 +362,56 @@ Export = reproducibility package per published generation (RO-Crate)
     own.
   - Log calls stay code in the modules that remain in the key. Value-path code leaves
     `worker.py`, and the success measure counts only log edits outside the value path.
-- **Libraries.**
-  - Collected transitively from distribution metadata, not only from direct imports.
-  - The Python version.
-  - The edition's database engine and spatial versions, read once per phase: DuckDB with
-    its spatial extension, GEOS, PROJ and EPSG; or PostgreSQL with PostGIS, GEOS and PROJ.
-  - GEOS and PROJ of shapely and pyproj.
-- **Methodology rules.** Found **statically**: every policy attribute read anywhere in the
-  closure, an over-approximation, so a rule cannot be missed.
-  - At run time, reads are recorded and compared: a read outside the key fails in CI, and a
-    declared rule that is never read is reported.
-  - Reads outside `ctx.methodology`, such as the grid-cell post-filter, become declared
-    inputs.
+- **Libraries and engines.**
+  - Libraries are collected transitively from distribution metadata, not only from direct
+    imports, and the Python version is included.
+  - The edition's engine, read once per phase: DuckDB with its spatial extension (GEOS,
+    PROJ, EPSG); or PostgreSQL with `postgis_full_version()`.
+  - The GEOS of shapely and the PROJ of pyproj.
+- **Methodology rules: declared and enforced.**
+  - Each node declares the rules it reads; families set a default.
+  - `ctx.methodology`, and every policy object a node receives, is a view of exactly those
+    rules. Reading any other raises `UndeclaredRuleError`, naming the node and the rule.
+  - The error is deliberately not an `AttributeError`, so `getattr(policy, name, default)`
+    cannot swallow it. Rules are read that way today, sometimes with a computed name
+    (`accessibility.py:521`), which is why static analysis cannot find every read.
+  - Declared names are checked against the policy's rule list (`methodology.py`) at load.
+  - Today's reads outside `ctx.methodology` become declared rules or inputs: the grid-cell
+    post-filter, and routing preparation's rule.
+  - The reference values for every indicator in every methodology exercise the
+    declarations in CI.
+  - An undeclared read can no longer cause a stale result. At worst it is a loud failure of
+    one node.
 - **Data files.** `scientific_resources` and bundled data (the taxonomy YAML, the 25-city
   benchmark) are source nodes, hashed by content.
-- **Inputs.** Each upstream node's version:
-  - a data product: its version, and its digest from S8;
-  - an upstream result: its values digest;
-  - a structure: its key;
+- **What it reads.** The digest of every node in `reads()`:
+  - a data product partition: its partition digest;
+  - an upstream result: its values digest (today's early cutoff, kept);
+  - a structure: its key (structures are deterministic functions of their own reads);
   - a source: its content checksum. GTFS is keyed by content. Imagery uses STAC item ids,
     plus `file:checksum` or the ETag, plus the processing baseline, rather than every byte.
-- **Selection backdating.** When an input's coarse version moves (a new POI), the input kind
-  digests its actual selection in SQL (pharmacies only). If that digest is unchanged, the
-  node is backdated and reused, as Salsa does.
-- **Parameters**, and **`IDENTITY_SCHEMA`**: one integer replacing three scattered switches.
+- **Parameters**, and one **schema version**: an integer that replaces three scattered
+  switches.
 
 **The digest: what the node contains.**
 - **Results** keep the values digest.
-- **Data products** gain one in S8, computed from the Arrow batches before they are written:
-  rows ordered by logical key (`source_record_ref`, `cell_key`), geometry as canonical WKB,
-  row ids and run ids excluded.
-  - Its cost is measured at London scale first.
-  - Until then, products are identified by their version stamp, and the documents and API
-    call it that: a "version", never a "content id".
+- **Data products** are digested per **declared partition**, in the same transaction as the
+  write, by the store:
+  - Partitions are declared on the product. `poi` is partitioned by `category`, and most
+    products are a single partition.
+  - The digest is the row count plus the sum of 64-bit row hashes: order-independent, and
+    one aggregate query per product. Its cost is measured at London scale in S0b.
+  - It covers what consumers can see. For features, that is the feature id (which results
+    refer to), the geometry, the attributes and the source record. For observations, it is
+    the feature id and the value. Run ids and timestamps are excluded.
+  - The store already keeps a feature's id when its content is unchanged
+    (`storage/duckdb/feature.py:250-275`), so an identical rebuild digests the same. A
+    rebuild that mints new ids moves the digest, and the results that point at the old ids
+    recompute, as they must.
+  - This one rule does what version 3 needed three mechanisms for:
+    - a new pharmacy changes only `poi[pharmacy]`, so only pharmacy access recomputes;
+    - a loader rerun that writes identical rows changes no digest, so nothing downstream
+      recomputes.
 - **File products** use the member checksums the artifact catalog already records.
 
 **Stored and explained.**
@@ -381,25 +419,40 @@ Export = reproducibility package per published generation (RO-Crate)
   `recompute_reason`, for example:
   - `code: builtins/access_scores.py`
   - `library: numba 0.68.1→0.69.0`
-  - `input: poi[pharmacy] selection`
+  - `input: poi[pharmacy]`
   - `methodology: population_density_integer`
   - `engine: postgis 3.5→3.6`
-- A node that failed a blocking check is never reused (§4.8).
+- **Reuse** requires three things: the same key, the stored output present, and no blocking
+  check failed (§4.8).
 - **Proven sound** by the same-database gate (§5).
 
 ### 4.3 The computation graph and the plan
 
-**Node kinds**, all derived from declarations, never written twice:
+**One node model.** The graph is plain data, with no graph library: a project has a few
+thousand nodes.
 
-| Kind | Example | Key | Digest | Edges from |
-|---|---|---|---|---|
-| Source | OSM extract, population raster, GTFS feed, imagery search, bundled YAML | locator + pin | content checksum | project config, pins |
-| Loader | `osm`, `network`, `poi`, `sample_points`, `raster_grid`, `gtfs`, the benchmark (now a loader) | §4.2 | — | `upstream_loaders`, sources |
-| Data product | feature type `network`, `poi`, `sample_point`; observation `grid_cell.population` | the producing loader's key + scope | version stamp; content digest from S8 | `produces_*` |
-| Check | CRS, validity, counts, conservation, calendar | its target's key | pass / warn / fail | check declarations (§4.8) |
-| Structure | routing graph, nearest-destination field per destination, density pass, intersections, grid origins | §4.2 | when persisted | structure declarations (§4.4) |
-| Indicator | `sp_distance_pt_osm_any_m` … `pop_pct_access_500m_pt_any_score` | §4.2 | values digest | IDL inputs |
-| Output | map tiles, the PDF report | values digests + template, Typst and tippecanoe versions | file checksums | layer declarations, `REPORT_SLUGS` |
+```python
+@dataclass(frozen=True)
+class NodeId:
+    kind: Literal["source", "loader", "product", "structure", "indicator", "output"]
+    name: str        # "poi", "nearest_destination", "pct_access_500m_pt_any_score"
+    part: str = ""   # partition or mode: "pharmacy", "walk"
+```
+
+Every node exposes `reads() -> tuple[NodeId, ...]`, computed from declarations that exist
+today: IDL inputs, `upstream_loaders`, `produces_*`, layer declarations and `REPORT_SLUGS`.
+`graphlib.TopologicalSorter` orders the graph.
+
+| Kind | Example | Reads, from | Digest |
+|---|---|---|---|
+| Source | OSM extract, population raster, GTFS feed, imagery item, bundled YAML | — (locator + pin) | content checksum |
+| Loader | `osm`, `network`, `poi`, `sample_points`, `raster_grid`, `gtfs`, the benchmark (now a loader) | `upstream_loaders`, sources | — (its products carry digests) |
+| Data product | `network`; `poi[pharmacy]`; `sample_point`; observation `grid_cell.population` | its loader (`produces_*`) | partition digest |
+| Structure | routing preparation, nearest-destination field per category, density pass, intersections, grid origins | structure declarations (§4.4) | its key; content when persisted |
+| Indicator | `sp_distance_pt_osm_any_m` … `pop_pct_access_500m_pt_any_score` | IDL inputs, via `InputKind.reads` | values digest |
+| Output | map tiles, the PDF report | layer declarations, `REPORT_SLUGS` | file checksums |
+
+Checks are not nodes. They belong to the node they check (§4.8).
 
 **One indicator's chain** (from the live registry, abridged):
 
@@ -422,31 +475,32 @@ pop_pct_access_500m_pt_any_score                    indicator · region
 weights: observation grid_cell.population ← loader raster_grid
 ```
 
-**Uses of the graph:**
+**What the graph is used for:**
 
 1. **Demand.** The plan walks back from the requested outputs: enabled indicators, map
    layers, the report.
-   - Map-layer and report reads are declared as demands, and an inventory test checks that
-     every such read is declared.
-   - A requested output that cannot be fed becomes an incident, not a silent drop.
-2. **Order.** Within a phase, a node waits only for the nodes it reads.
-3. **Freshness.** A phase is current exactly when every node it is asked for is `reuse`.
+   - Map-layer and report reads are declared, and an inventory test checks that every such
+     read is declared.
+2. **Feasibility.** A node is feasible when everything it reads is. A requested output that
+   cannot be fed becomes an incident with its reason, not a silent drop.
+3. **Order.** Within a phase, a node waits only for the nodes it reads.
+4. **Freshness.** A phase is current exactly when every node it is asked for is `reuse`.
    One plan answers the freshness view, the impact preview and the executor.
-4. **Resume.** Resuming re-plans, so every finished node is `reuse`. Stored task rows remain
+5. **Resume.** Resuming re-plans, so every finished node is `reuse`. Stored task rows remain
    the record of what ran, not a second mechanism.
-5. **Explanation.** `GET /api/v1/projects/{id}/graph?target=<slug>` returns the chain with
+6. **Explanation.** `GET /api/v1/projects/{id}/graph?target=<slug>` returns the chain with
    kind, key, digest, status, checks and reason. The indicator page draws it (S4b).
-6. **Run manifest.** Each run stores its plan (nodes, keys, marks, reasons) and its
+7. **Run manifest.** Each run stores its plan (nodes, keys, marks, reasons) and its
    outcomes, so any past run can be explained and diffed, even after retention has pruned
    its result sets.
 
-**Declarations are verified in both directions.** A loader's written scopes must equal its
-`produces_*` set (an empty product is allowed). This catches undeclared writes, the direction
-that starves consumers. `osm` declares its file products.
+**Declarations are verified in both directions.** A loader's written partitions must equal
+its `produces_*` set (an empty product is allowed). This catches undeclared writes, the
+direction that starves consumers. `osm` declares its file products.
 
 **ADR 0021, written in S4, records:**
 - the two phases are kept, each running its slice of one graph;
-- ids decide reuse, and the graph decides demand and order;
+- keys decide reuse, and the graph decides demand and order;
 - phase freshness is a projection of the plan;
 - resume re-plans;
 - the import contract lets the scheduler use `ghsci.graph`, while `ghsci.assets` stays an
@@ -457,36 +511,41 @@ executor change) and ADR 0016.
 
 ### 4.4 Structure nodes
 
-- **Each structure is a declared node.** Routing preparation, nearest-destination fields,
-  intersections, the density pass and grid origins each have a key (§4.2), a memory
-  estimate and their own task record.
-- **Budgeted.** The budget is derived from the worker's memory limit
-  (`worker_memory_limit_bytes`). The store drains a structure's remaining consumers before
-  evicting it, so "at most once per run" holds.
-- **Backdated.** Selection backdating (§4.2) keeps a new POI from rebuilding every
-  destination's field.
-- **Persistence across runs** is decided on S6's measurements. The candidates,
-  nearest-destination fields and the density pass, would be kept as Parquet in the artifact
-  cache.
+- **Each structure is a declared node:** routing preparation, the nearest-destination field
+  per destination category, intersections, the density pass and grid origins. Each declares
+  its reads, has a key and a task record, and its time is its own.
+- **Built once per run, released after its last consumer.**
+  - It is built before its first consumer and held in memory.
+  - The plan gives it a reference count of its consumers, and it is dropped when the last
+    one finishes.
+  - The scheduler prefers ready consumers of structures that are already built, which
+    bounds how many are alive at once.
+- **Fine-grained by construction.** A nearest-destination field reads `poi[category]`, so a
+  new POI rebuilds only its own category's field.
+- **Persistence across runs** is decided on S6's measurements. The candidates are the
+  nearest-destination fields and the density pass, kept as Parquet in the artifact cache.
 
 ### 4.5 Reading inputs
 
 ```python
 class InputKind(Protocol[I]):
-    model: type[I]
-    def feasible(self, inp: I, plan: PlanState) -> Feasibility: ...
-    def version(self, inp: I, plan: PlanState) -> str: ...           # key term
-    def selection_digest(self, inp: I, ctx: ReadContext) -> str: ...  # backdating
-    def query(self, inp: I, ctx: ReadContext) -> ReadQuery: ...      # one query
+    def reads(self, inp: I) -> tuple[NodeId, ...]: ...    # edges, feasibility, key terms
+    def read(self, inp: I, ports: Ports) -> pa.Table: ...  # through the repository ports
 ```
 
-- **One query per input.** Each dialect renders a `ReadQuery` to SQL and returns Arrow, with
-  geometry as binary WKB, decoded once per run.
+- **Two methods.** Edges, feasibility and key terms all come from `reads`, so they cannot
+  disagree.
+- **Reads go through the existing repository ports** (`storage/interfaces/`). S7 changes
+  the read methods the engine uses to return Arrow tables, with geometry as binary WKB,
+  decoded once per run. Today they return row objects and small typed containers.
+  - Each edition's adapter owns its SQL, as today, and import-linter already keeps `duckdb`
+    out of domain code.
+  - Aggregation stays pushed into the database.
 - **Kernels never get a database handle.** Builtins receive Arrow inputs, and an import
   contract enforces it.
-- **The DuckDB lock stays.** A non-spatial read might be freed from it later, but only after
-  a stress test and a measurement that it matters. Turin's 85.7 s at 1 worker against
-  83.9 s at 8 says it does not today.
+- **The DuckDB lock stays.** DuckDB 2.0 is stress-tested before anyone narrows it, and only
+  if a measurement shows it matters. Turin's 85.7 s at 1 worker against 83.9 s at 8 says it
+  does not today.
 
 ### 4.6 Computing and writing
 
@@ -501,34 +560,47 @@ class InputKind(Protocol[I]):
     sums by `math.fsum`. It is measured at London scale (1.6M points) before it is adopted.
   - One path serves both editions and both storage modes, so the persisted and ephemeral
     rollups stop diverging.
-- **`ComputeBudget`.**
-  - Divides CPUs among workers, numba threads and DuckDB threads.
-  - Counts CPUs with `os.sched_getaffinity`, falling back to `os.cpu_count()` on macOS.
+- **One CPU budget.**
+  - A single setting, `executor.cpus`, defaults to the CPUs this process may use:
+    `os.sched_getaffinity` on Linux, `os.cpu_count()` elsewhere.
+  - Deployments with a container CPU quota set it explicitly.
+  - It is divided among indicator workers, numba threads and DuckDB threads, so they never
+    oversubscribe.
   - Tile aggregates become order-stable (`SUM(… ORDER BY …)`) *before* any thread count
     changes, so map values never depend on threads.
 
 ### 4.7 Storing
 
-- **One store core.** `ResultStoreCore` plus `DuckDBDialect` and `PostgresDialect`.
+- **One store core.** `ResultStoreCore` plus the DuckDB and Postgres adapters.
 - **Guarded transitions.** Completion requires `status = 'running'`, and the orphan
   reconcile merges lineage instead of replacing it.
-- **Postgres writes.**
-  - Binary `COPY` where row-level security allows it.
-  - `unnest` under the restricted runtime role (ADR 0018), which refuses `COPY FROM`.
-  - `ANALYZE` once per phase, through the privileged function ADR 0018 provides.
+- **Postgres writes: one path.**
+  - `INSERT … SELECT FROM unnest(…)` with Arrow columns bound as arrays.
+  - The runtime role is under row-level security (ADR 0018), and Postgres refuses
+    `COPY FROM` on such tables.
+  - If a measurement shows writes dominate, the standard alternative is `COPY` into a
+    session temporary table, then `INSERT … SELECT`. Not before.
+  - `ANALYZE` runs once per phase, through the privileged function ADR 0018 provides.
 - **Intermediates and persistent structures** go into the existing artifact cache
   (`loaders/_artifact_cache.py:222`, `get_or_build_cached`; `docs/architecture/CACHING.md`),
   which already has a catalog, staging, leases, checksums and garbage collection.
-  - Stored as Parquet with zstd, which DuckDB queries in place.
+  - They are stored as Parquet with zstd, geometry as WKB with GeoParquet metadata. DuckDB
+    queries them in place.
   - The garbage-collection roots are the published generations of every project, as in Nix.
   - Deletion is by pressure and reference, never because a product stopped being requested.
-- **Product digests** (§4.2) land here, after a London-scale measurement.
 
-### 4.8 Checks and contracts (new)
+### 4.8 Checks
 
-- **A check** is a declared assertion on a data product or result, with a severity:
-  - `block` stops downstream nodes;
+- **A check is a declared assertion attached to a node,** with a severity:
+  - `block` stops the node's consumers;
   - `warn` is recorded.
+
+  dbt tests, SQLMesh audits and Dagster asset checks all work this way.
+- **Checks run where the data is.**
+  - Product checks are aggregate queries through the product's port: counts, invalid
+    geometries, CRS, nulls in required attributes, conservation. One query per product.
+  - Result checks run on the in-memory `ResultBatch`: range and type, which is today's
+    validation, generalized.
 - **First checks:**
   - CRS and geometry validity;
   - schema and attribute types;
@@ -537,7 +609,7 @@ class InputKind(Protocol[I]):
   - network connectivity;
   - GTFS calendar validity and expiry;
   - plausible POI counts;
-  - for results, value range and type (today's validation, generalized).
+  - for results, value range and type.
 - **Where results go:** into the task record and the run manifest, and drawn in the graph
   view. A node that failed a blocking check is never reused.
 - **Why.** In city comparisons, bad inputs are the most common real failure. This makes them
@@ -547,18 +619,22 @@ class InputKind(Protocol[I]):
 
 - **Log context per thread, without connection state.** The submitting thread captures only
   the log-context dictionary, and the pool thread rebinds it. No other context variable
-  crosses the thread boundary, as ADR 0018 requires. `task_id` and the node are bound.
+  crosses the thread boundary, as ADR 0018 requires. `task_id` and the node are bound. The
+  log format already has a W3C `trace_id` field, so a collector could be added later without
+  changing the records.
 - **One `TaskRecord` per node,** holding:
   - kind, outcome, duration and step phases;
   - rows written;
   - plan mark and `recompute_reason`;
   - check results;
   - execution class;
-  - memory, for structures.
+  - peak memory, for structures.
 
   It goes to the JSON log, to `task_run_performance` and to the run manifest.
-- **Reproducibility package (S11).** For each published generation, a Workflow / Provenance
-  Run RO-Crate containing:
+- **One run manifest per run:** the plan and its task records.
+- **Reproducibility package (S11).** For each published generation, built on request from
+  its run manifest, not stored. It is an RO-Crate 1.2 following the Workflow Run Crate
+  profiles (Provenance Run Crate for per-node detail), containing:
   - sources, with checksums, DOIs and OSM replication time;
   - software, Python and engine versions;
   - methodology and settings;
@@ -576,8 +652,10 @@ class InputKind(Protocol[I]):
   - a grouped input is finer than its result grain;
   - parameter models forbid extra fields;
   - every input kind is implemented;
-  - no indicator depends on itself.
-- **Less boilerplate.** One `FamilyRow` with spec defaults, and shared input constants.
+  - no indicator depends on itself;
+  - every declared methodology rule exists.
+- **Less boilerplate.** One `FamilyRow` with spec defaults (the rules read among them), and
+  shared input constants.
 - **Fewer special cases.** `pt_any` becomes a `Combined` destination, and rollup metadata is
   derived from the base spec.
 - **Copy outside identity,** validated both ways at load.
@@ -589,27 +667,56 @@ class InputKind(Protocol[I]):
 | Level | Unit | Identity | Kept in | Shared across | Today |
 |---|---|---|---|---|---|
 | Download | source | content checksum (GTFS by content; imagery by STAC item) | shared fetch cache | projects, runs | mostly; GTFS by URL |
-| Preparation | data product | loader key; content digest from S8 | project DB; Tier-1 artifact cache when project-free (S14) | runs; projects when project-free | network and population only |
-| Check | contract result | target key | run manifest | — | none |
-| Structure | structure node | key; digest when persisted | memory; artifact cache when persistent | indicators, grains; runs when persistent | one run, invisible |
+| Preparation | data product partition | partition digest | project DB; shared tier of the artifact cache when project-free (S14) | runs; projects when project-free | network and population only |
+| Structure | structure node | key; content when persisted | memory; artifact cache when persistent | indicators, grains; runs when persistent | one run, invisible |
 | Result | indicator | key; values digest | result store; intermediates in the artifact cache | runs | over-invalidated, unexplained |
 | Output | tiles, report | key over values digests and tool versions | as today | runs | no key |
+| Check | assertion | the node it checks | task record, run manifest | — | none |
 
-### 4.12 Frameworks, standards, vocabulary
+### 4.12 Tools, as of November 2026
 
-| Option | Verdict | Why |
+**Built on** (all already dependencies, unless marked):
+
+| Concern | Tool | Note |
 |---|---|---|
-| Dagster as runtime | **Reject; borrow vocabulary** | Graphs differ per project; code versions are declared by hand; the step-per-subprocess model clashes with one DuckDB writer and the native-state lock; it adds a daemon, instance storage and a second UI (ADR 0007). Asset, materialization, data version, stale cause and check are adopted as terms. |
-| Hamilton, Kedro, Snakemake, Nextflow | **Reject** | Function- or file-oriented; none owns pushdown reads, the two editions or bit-identical numerics. |
-| Bazel / Buck2, Shake, Salsa, SQLMesh | **Borrow the model** | Key and digest per node (action cache and content store), early cutoff and backdating, a plan made before running. |
-| Nix | **Borrow garbage-collection roots** | Universal content addressing is costly (Nix's own experience); keys plus digests is the chosen balance. |
-| OpenLineage per task | **No** | Nothing would read it; run-level events stay. |
-| RO-Crate (Workflow / Provenance Run) | **Adopt (S11)** | The research standard for reproducible runs. |
-| STAC `file:checksum` | **Adopt for imagery sources** | Identity without hashing every byte of windowed reads. |
-| Parquet (GeoParquet 1.1) for the cache | **Adopt** | DuckDB queries it in place, and researchers can export it. Arrow IPC only if a measurement demands it. |
-| pyarrow end to end; psycopg 3 binary `COPY` | **Adopt** (already dependencies) | Binary `COPY` where row-level security allows it. |
-| syrupy | **Adopt** (test-only) | Snapshot updates with one flag. |
-| H3, lakeFS, Iceberg, DVC, OpenTelemetry, Polars in numerics | **Do not** | g1 and the block pyramid already partition; atomic generations already snapshot; §0 rules out a collector; parallel sums break exactness. |
+| Local engine | **DuckDB 2.0** (LTS, October 2026), spatial extension | Pinned `duckdb==2.0.0`. GEOMETRY has been a core type since 1.5. |
+| Server engine | **PostgreSQL + PostGIS**, through **psycopg 3** | Row-level security per ADR 0018. |
+| Data in memory | **Apache Arrow** (pyarrow) | The only interchange between ports, kernels and stores. |
+| Kernels | **numba** | All five kernels are compiled with `nogil=True`. |
+| Intermediates | **Parquet** in the artifact cache | Geometry as WKB with GeoParquet metadata. Parquet's native geometry types (format 2.11, 2025) are adopted once both editions' writers emit them. |
+| Graph and execution | stdlib **`graphlib`** and **`concurrent.futures`** | A few thousand nodes need no graph library or cluster. |
+| Declarations | **Pydantic 2** | IDL, parameters, settings. |
+| Architecture rules | **import-linter** | Extended: kernels cannot import storage. |
+| Provenance | **RO-Crate 1.2**, Workflow Run Crate profiles | New in S11; a JSON-LD file, no dependency required. |
+| Imagery identity | **STAC** item ids, `file:checksum` | New in S4. |
+| Run lineage | **OpenLineage**, run-level | Kept as is. |
+| Tests | **Hypothesis**, **syrupy** (new, test-only) | Oracles, snapshots. |
+
+**The model, borrowed rather than adopted:**
+- Bazel and Buck2: action cache and content store, which give a key and a digest per node,
+  and declared inputs enforced.
+- *Build systems à la carte*: the vocabulary, a topological scheduler with constructive
+  traces and early cutoff.
+- Salsa and Shake: early cutoff.
+- Nix: garbage-collection roots.
+- Dagster: the terms asset, materialization, data version, stale cause and check.
+
+**Considered and rejected:**
+
+| Option | Why not |
+|---|---|
+| Dagster (1.13) as the runtime | Graphs differ per project and would become dynamic partitions; its data versions would be a second source of truth beside the result store; the step-per-subprocess model clashes with one DuckDB writer and the native-state lock; it adds a daemon, instance storage and a second UI (ADR 0007). |
+| Apache Hamilton, Kedro | They wire functions by name, which would fight 183 table-generated slugs, and own none of: pushdown reads, two editions, atomic publish, bit-identical numerics. |
+| Snakemake, Nextflow | File-oriented workflows; results here are database rows. |
+| Ray, Dask | One project runs on one machine, and a thread pool already saturates it. |
+| Ibis or SQLGlot as a query layer | The repository ports already isolate each edition's SQL; a portable layer would be a second query path beside them, and the spatial SQL differs by edition anyway. |
+| ADBC for reads | A second connection path would have to re-establish the row-level-security session ADR 0018 binds to the psycopg connection. Adopt only if reads measure as the bottleneck. |
+| DuckLake, Iceberg, lakeFS, DVC | Atomic generations already give snapshots, and the Postgres edition needs row-level security. |
+| Free-threaded Python 3.14 | numba's support is still experimental (0.65, March 2026), and the numba kernels and DuckDB already run outside the GIL. |
+| OpenTelemetry collector | Owner decision (§0). The log format already has a W3C `trace_id` field. |
+| Pandera, Great Expectations | Product checks are aggregates best run in the database; a dataframe validator would pull whole products into memory. |
+| H3 | g1 and the block pyramid already partition space. |
+| Polars in numerics | Parallel sums break exactness. |
 
 ---
 
@@ -626,8 +733,8 @@ class InputKind(Protocol[I]):
     count, and samples. Small (region) slugs keep their exact values.
   - Until S9, region figures compare within 32 ulps (the measured spread is about 15). From
     S9 on, they compare exactly.
-  - Values are read through a stable export interface, not internal tables, so S8's storage
-    change does not break the oracle.
+  - Values are read through a stable storage-interface method, not internal tables, so S8's
+    storage change does not break the oracle.
   - **When they run:**
     - every methodology, on every value-path PR, as one shared run per methodology reused by
       every reference-based check;
@@ -639,8 +746,6 @@ class InputKind(Protocol[I]):
   3. Force a recompute of every slug.
   4. Fail any slug that was reused but whose recompute differs.
   - Lock-file PRs run base and head in their own environments.
-  - S3 itself is mutation-tested: perturb every module the new closure drops, and either the
-    key must move or the values must not.
   - "Value-path PR" is decided by path rules, independent of the closure under test.
 - **Generated catalog snapshots** replace hand-pinned counts.
 - **Catalog-wide invariants on synthetic data:**
@@ -650,8 +755,9 @@ class InputKind(Protocol[I]):
   - plan marks equal what ran.
 - **Deterministic budgets** per execution class: statements, rows materialised, structures
   built.
-- **Recompute cost** measured in hours per project size (Las Palmas, Turin, London-scale), so
-  every stage that recomputes states its cost.
+- **Costs measured once, used by every stage:**
+  - recompute hours per project size (Las Palmas, Turin, London-scale);
+  - the partition digest's cost at London scale.
 - **A test kit,** and local registries instead of the global one.
 
 ---
@@ -662,7 +768,7 @@ class InputKind(Protocol[I]):
 |---|---|
 | Legacy values bit-identical, except legacy region sums once in S9 | Reference values for both legacy methodologies on every value-path PR; the rule-by-rule legacy oracles |
 | `v1` moves only in S9, last bits | Reference values exact before and after; S9's regeneration reviewed |
-| No stale reuse | Same-database soundness gate; static methodology reads; generation-bump contract test |
+| No stale reuse | Same-database soundness gate; declared rules enforced; generation-bump contract test |
 | Routing renumbering moves nothing | `tests/e2e/test_reference_project_layout_parity.py` |
 | Atomic publish, upstream binding, resume, cancel | `tests/integration/test_orchestrator.py`; e2e suites, run against `run_phase` |
 | Editions agree | `tests/contract/`; the nightly Postgres reference run |
@@ -671,7 +777,7 @@ class InputKind(Protocol[I]):
 
 ---
 
-## 7. Delivery: sixteen stages
+## 7. Delivery: seventeen staged PRs
 
 **Every stage:**
 - is test-first;
@@ -687,23 +793,23 @@ Recompute is lazy: a project pays on its next run, not on deploy.
 
 | Stage | Content | Recomputes | Compatibility / flag |
 |---|---|---|---|
-| **S0a** Reference values, validated registry | §5 reference values (Las Palmas, all methodologies, production config); `Registry.validate()`; `build_builtin_registry()` | none | — |
-| **S0b** Coverage and gates | Bundled fixtures, coverage test, export interface, same-database gate harness, Postgres nightly reference, one shared reference run, snapshots, invariants, budgets, recompute-cost measurement | none | — |
+| **S0a** Reference values, validated registry | §5 reference values (Las Palmas, all methodologies, production config); coverage test; `Registry.validate()`; `build_builtin_registry()` | none | — |
+| **S0b** Coverage and gates | Bundled fixtures, storage-interface read of values, same-database gate harness, one shared reference run, Postgres nightly, persisted-mode check, cost measurements, snapshots, invariants, budgets, test kit | none | — |
 | **S1** Defects | Completion guard; lineage merge on reconcile; log context without connection state | all, under today's identity | pre-warm |
 | **S2** Scenarios out of the engine | Engine paths removed; layer routes refuse `scenario_id`; library and data model kept | all | old result sets stay readable |
-| **S3** Identity | §4.2 key terms complete and narrowed; static rule reads; undeclared reads made inputs; stored terms and `recompute_reason`; row and audit fingerprints deleted; `IDENTITY_SCHEMA`; pre-warm command; soundness gate on | **all, once**; then only what changes touch | one release of reading the old key form |
-| **S4** Graph as a projection | `ghsci.graph` with all node kinds, tested to reproduce today's planner, task DAG and loader edges exactly; source ids (GTFS by content, imagery by STAC item); `produces_*` verified both ways; requested-but-infeasible incidents; explain endpoint; run manifest; ADR 0021; phase freshness as a plan projection | none in values | — |
+| **S3** Identity | §4.2 in one step: key terms complete and narrowed; declared rules enforced; undeclared reads made inputs; partition digests for data products; stored terms and `recompute_reason`; row and audit fingerprints deleted; schema version; pre-warm command; soundness gate on | **all, once**; then only what changes touch | one release of reading the old key form |
+| **S4** Graph as a projection | `ghsci.graph` (`NodeId`, `reads`), tested to reproduce today's planner, task DAG and loader edges exactly; source ids (GTFS by content, imagery by STAC item); `produces_*` verified both ways; requested-but-infeasible incidents; explain endpoint; run manifest; ADR 0021 | none in values | — |
 | **S4b** Graph view | The indicator page draws its chain | none | — |
-| **S5** Executor | `run_phase`, `Orchestrator` split, node steps, `TaskRecord`, resume by re-planning | engine closures | **new phase version (ADR 0003 D11)**; the old one kept while referenced |
-| **S6** Structures and budget | Structure nodes, selection backdating, `ComputeBudget`, and order-stable tile aggregates first | accessibility closures | flag on persistence |
-| **S7** Reading | `InputKind` modules, dialect queries, Arrow and binary WKB; `InputResolver` removed; no database handles in kernels | engine closures | — |
-| **S8** Writing and storing | `ResultBatch` only; intermediates in the artifact cache (Parquet, GC roots); `ResultStoreCore`; Postgres `COPY` where allowed; product digests after measurement | affected closures | reuse requires the blob to be present; old rowless sets recompute once |
+| **S5** Executor | `run_phase`, `Orchestrator` split into node steps, `TaskRecord`, resume by re-planning | engine closures | **new phase version (ADR 0003 D11)**; the old one kept while referenced |
+| **S6** Structures and CPU budget | Order-stable tile aggregates first; structure nodes, reference-counted; `executor.cpus` | accessibility closures | flag on persistence |
+| **S7** Reading | `InputKind` (`reads`, `read`); ports return Arrow; `InputResolver` removed; no database handles in kernels | engine closures | — |
+| **S8** Writing and storing | `ResultBatch` only; intermediates in the artifact cache (Parquet, garbage-collection roots); `ResultStoreCore`; one Postgres write path | affected closures | reuse requires the blob to be present; old rowless sets recompute once |
 | **S9** Reduction | `reduction` rule; `v1` exact; legacy ordered by `source_record_ref`, then exact comparison | `v1`, and legacy region figures | **signed-off one-time last-bit move**; CHANGELOG |
-| **S10** Checks | §4.8 contracts with severities; blocked nodes never reused | none in values | warn-only for one release, then block |
-| **S11** Reproducibility package | RO-Crate per published generation, downloadable | none | — |
+| **S10** Checks | §4.8 assertions with severities; blocked nodes never reused | none in values | warn-only for one release, then block |
+| **S11** Reproducibility package | RO-Crate per published generation, built on request, downloadable | none | — |
 | **S12** Authoring | `FamilyRow`, shared inputs, `pt_any`, derived metadata, typed methodology, dead surfaces removed, generated docs | affected closures | — |
 | **S13** Demand-driven preparation | Loaders scheduled on graph edges (closed PR #423 revisited); only requested loaders run; layer and report demands declared; no deletion on toggle | changed loaders | **flag, with a dry-run report first** |
-| **S14** Shared prepared products | Tier-1 artifact cache for project-free keys: OSM clip and parse, NDVI and heat composites, GTFS stats | none in values | **flag**; cache budget measured |
+| **S14** Shared prepared products | A shared tier of the artifact cache for project-free keys: OSM clip and parse, NDVI and heat composites, GTFS stats | none in values | **flag**; cache budget measured |
 
 ---
 
@@ -712,19 +818,21 @@ Recompute is lazy: a project pays on its next run, not on deploy.
 | Measure | Today | Target |
 |---|---|---|
 | Identity mechanisms per result | 3 + values digest | key + digest |
-| Inputs that can move a value but are not in the key | spatial extension, PostGIS, Python, out-of-context reads | none (gate and static reads) |
+| Ways a data product is identified | 3 (generation UUID, md5 of ids, none) | 1 (partition digest) |
+| Inputs that can move a value but are not in the key | spatial extension, PostGIS, Python, out-of-context reads | none (gate and enforced declarations) |
 | Indicators recomputed by a log edit outside the value path / by a loader-only library bump | 202 / 202 | 0 / 0 |
-| Indicators recomputed by one methodology rule | 202 | only those whose closure reads it |
+| Indicators recomputed by one methodology rule | 202 | only those that declare it |
 | Nearest-destination fields rebuilt when one POI category changes | all | the changed category only |
 | Recomputes with a recorded reason | 0% | 100% |
 | Indicators with committed reference values | ~70 of 202 | all, or excluded with a reason |
 | Places that derive edges / switch on input kind | 5 / 5 | 1 / 1 |
 | An indicator's full chain visible | no | API (S4), UI (S4b) |
 | Data products checked against a contract | 0 | all (S10) |
-| Shared structures visible and budgeted | 0 of 6 kinds | all |
+| Shared structures visible and accounted | 0 of 6 kinds | all |
 | Intermediates recomputed for a consumer | every forced use | never |
 | Rollup arithmetic paths | 3 | 1 per reduction rule |
 | Ways to run a phase | 2 | 1 entry |
+| Postgres result write paths | 2 (row, batch) | 1 |
 | Grid access results written row by row | 9 of 9 | 0 |
 | Indicator log lines with run and task ids | 0% | 100% |
 | Longest engine function | 402 lines | ≤ 150 (node steps ≤ 60) |
@@ -740,13 +848,15 @@ Recompute is lazy: a project pays on its next run, not on deploy.
 
 | Risk | Mitigation |
 |---|---|
-| A key misses an input (stale reuse) | Same-database soundness gate; mutation test of S3's dropped modules; static over-approximation of rules; engine, Python and transitive library terms; generation-bump contract test |
+| A key misses an input (stale reuse) | Same-database soundness gate; declared rules enforced at run time; engine, Python and transitive library terms; generation-bump contract test |
+| An undeclared rule read fails a node in production | Reference values for every indicator in every methodology exercise the declarations in CI; the error names the node and the rule; one node fails, not the run |
+| The partition digest costs too much on large products | Measured at London scale in S0b; one aggregate in the write transaction; a product can be a single partition |
 | A stage's recompute surprises users | Hours measured per project size (S0b); pre-warm command; a notice in the UI's update preview; lazy recompute |
 | Rollback across a stage | Read-compatibility for one release; N against N−1 test; phase versions kept while referenced (ADR 0003 D11) |
 | Demand-driven planning starves an output | `produces_*` verified both ways; layer and report reads inventoried; requested-but-infeasible incidents; S13 behind a flag with a dry run |
-| Structure memory | Estimates; budget from the worker memory limit; consumer-aware eviction; S6 measured on London-scale networks |
+| Structure memory | Reference-counted release; the scheduler finishes a structure's consumers first; the worker memory limit; S6 measured on London-scale networks |
 | Cache growth and unsafe garbage collection | The existing artifact cache's leases and catalog; published generations as roots; pressure-based deletion |
-| Postgres row-level security refuses `COPY` | `unnest` kept for the restricted role |
+| Postgres writes too slow under `unnest` | Measured in S8; `COPY` into a session temporary table, then `INSERT … SELECT`, only if needed |
 | Values that depend on the thread count | Order-stable tile aggregates before any thread change |
 | Snapshot diffs approved unread | No protected branches here (ADR 0013), so the regeneration prints per-slug changes into the PR, and S9's move is signed off explicitly |
 | CI cost | One shared reference run per methodology serves every check; Postgres nightly |
@@ -759,7 +869,7 @@ Recompute is lazy: a project pays on its next run, not on deploy.
 1. **Legacy region sums** are ordered by `source_record_ref` in S9: a signed-off one-time
    last-bit move, with exact comparison after it.
 2. **Persisting structure nodes** is decided on S6's measurements.
-3. **The Postgres default executor workers** stay at 1 until `ComputeBudget` is measured.
+3. **The Postgres default executor workers** stay at 1 until the CPU budget is measured.
 4. **One computation graph from raw sources to the report** is added, at the owner's request.
 
 **After the two reviews (2026-11-06):**
@@ -770,11 +880,16 @@ Recompute is lazy: a project pays on its next run, not on deploy.
    per-task lineage events.
 7. **Coverage:** small bundled fixtures, and a coverage test over every indicator.
 
+**Version 4 (2026-11-06), for approval:** the simplicity pass (§11.2) changes mechanisms,
+not decisions.
+
 The implementation plan is `docs/INDICATOR_ENGINE_PLAN_2026-11-06.md`.
 
 ---
 
 ## 11. Review record
+
+### 11.1 The two independent reviews (version 2 → 3)
 
 Version 2 was reviewed independently twice: once against the state of the art (with web
 sources), and once adversarially against the code. Their verified findings, and what
@@ -783,24 +898,42 @@ changed:
 | Finding | Verified | Change in version 3 |
 |---|---|---|
 | The soundness gate compared two fresh projects, whose keys always differ (random ids), so it could never fire | ✔ | Same-database gate (§5) |
-| "Content id" for data products: the code has only project-local version stamps, and nothing for file products | ✔ | Key + digest per node; product digests built in S8 after measurement; stamps called "versions" until then |
+| "Content id" for data products: the code has only project-local version stamps, and nothing for file products | ✔ | Key + digest per node (in version 4: partition digests, §4.2) |
 | One graph across phases conflicts with production's two phases, ADR 0003 (D5, D11) and ADR 0016 | ✔ | Phases kept; ADR 0021; freshness from the plan; resume by re-planning; executor under a new phase version |
 | Concurrent DuckDB reads (the old S6) misread the lock, which prevents native crashes | ✔ | Lock kept (§4.5) |
-| The key missed the spatial extension, PostGIS, Python, transitive libraries and out-of-context reads; a dynamic proxy under-approximates the rules read | ✔ | §4.2 terms; static over-approximation; reads made inputs |
+| The key missed the spatial extension, PostGIS, Python, transitive libraries and out-of-context reads; a dynamic proxy under-approximates the rules read | ✔ | §4.2 terms (in version 4: declared rules, enforced) |
 | The reference tolerance (4 ulps) was below the measured spread (about 15) | ✔ | 32 ulps until S9, then exact |
 | The legacy stable ordering contradicted "legacy never moves" | ✔ | Owner decision: signed-off one-time move (S9) |
-| The reference covered about 70 of 202 indicators, pinned the non-default path, and ran two methodologies only nightly | ✔ | Fixtures, coverage test, production config, every methodology on value-path PRs, Postgres nightly, export interface |
+| The reference covered about 70 of 202 indicators, pinned the non-default path, and ran two methodologies only nightly | ✔ | Fixtures, coverage test, production config, every methodology on value-path PRs, Postgres nightly, a stable read interface |
 | Copying the whole context into threads would carry the Postgres connection (ADR 0018) | ✔ | Capture and rebind only the log context (§4.9; S1) |
-| Postgres binary `COPY` is refused under row-level security | ✔ | `unnest` kept for the restricted role |
-| Tile aggregates depend on DuckDB's thread count | ✔ | Order-stable before `ComputeBudget` |
+| Postgres binary `COPY` is refused under row-level security | ✔ | `unnest` (in version 4: the only path) |
+| Tile aggregates depend on DuckDB's thread count | ✔ | Order-stable before the CPU budget |
 | No migration, rollback or pre-warm story | ✔ | Compatibility section per stage; pre-warm; N against N−1 tests; flags |
-| Missing: checks and contracts, a run manifest; also input versions too coarse, outputs and imagery outside the graph, a new file cache duplicating the artifact cache, products retired on toggle | ✔ | §4.8; §4.3 manifest; selection backdating; output and source nodes; artifact cache; GC by roots |
+| Missing: checks and contracts, a run manifest; also input versions too coarse, outputs and imagery outside the graph, a new file cache duplicating the artifact cache, products retired on toggle | ✔ | §4.8; §4.3 manifest; partitioned inputs; output and source nodes; artifact cache; GC by roots |
 | Per-task OpenLineage that nothing reads; a second resume mechanism; "content id everywhere" as a slogan | ✔ | RO-Crate instead; resume by re-planning; key + digest |
 | "Nothing produces scenarios" was too strong | ✔ | §1 F4 names the library code and layer routes; S2 decides both |
-| Numbers without a named file list; `os.sched_getaffinity` absent on macOS; CODEOWNERS unenforceable here | ✔ | Files named in §1; macOS fallback; per-slug diff in the PR |
+| Numbers without a named file list; `os.sched_getaffinity` absent on macOS; CODEOWNERS unenforceable here | ✔ | Files named in §1; a CPU setting with a portable default; per-slug diff in the PR |
 
 Both reviews agreed on the core: build in-house, use Dagster's and Bazel's vocabulary, and do
 not adopt a framework runtime.
+
+### 11.2 The simplicity pass (version 3 → 4)
+
+Each mechanism was asked whether it is the simplest one that meets §2. Seven were not:
+
+| Version 3 | Version 4 | Why |
+|---|---|---|
+| Three ways to identify a data input: a version stamp now, a content digest in S8, and "selection backdating" through a per-input-kind SQL digest | **One partition digest**, written with the data in S3 | One rule gives fine-grained invalidation and early cutoff; the backdating machinery and the second identity step go away |
+| Methodology reads found by static analysis, recorded at run time, and compared in CI | **Declared rules, enforced by a view** | Explicit declarations enforced at run time are how Bazel stays correct; inference was a second source of truth that still missed indirect reads |
+| `ReadQuery` objects rendered to SQL by per-edition dialects | **The existing repository ports return Arrow** | The ports already isolate each edition's SQL; a query AST would have been a new query language beside them |
+| `InputKind` with four methods (`feasible`, `version`, `selection_digest`, `query`) | **Two** (`reads`, `read`) | Feasibility, version and edges all derive from `reads`, so they cannot disagree |
+| Structure memory estimates, a budget-driven store, consumer-draining eviction | **Reference-counted release**, consumers of built structures first | The standard scheduler technique; estimates would have been guesses to maintain |
+| Postgres binary `COPY` where allowed, `unnest` elsewhere | **`unnest` only** | Production's runtime role is under row-level security, where `COPY FROM` is refused, so the fast path would never run there |
+| A mutation test of S3's exclusion list; the crate's storage left open | **Mutation test dropped; the crate is built on request from the run manifest** | The same-database gate and the reference values already catch a wrong exclusion; the manifest holds everything the crate needs, so nothing is stored twice |
+
+Also corrected: version 3 counted "sixteen stages" over seventeen PRs; checks are attributes
+of the node they check, not separate graph nodes; and the CPU count is one explicit setting
+with a portable default, instead of affinity detection that misreads container quotas.
 
 ---
 
@@ -813,8 +946,24 @@ not adopt a framework runtime.
   - tests, quality gates and dependencies;
   - data products and the asset graph.
 - **Design reviews:** two, one against the state of the art and one adversarial against the
-  code.
+  code; then the simplicity pass (§11.2).
 - **Measurements:**
   - radon and pylint `symilar`;
   - `git log` churn over 60 days (91 engine commits);
   - the reference-project comparisons of 2026-10-27, which measured F9.
+- **Tool facts checked for version 4 (November 2026):**
+  - DuckDB 2.0.0, released 21 October 2026 as a long-term support release, with GEOMETRY a
+    core type since 1.5 (Plotly's DuckDB 2.0 write-up; DuckDB Labs; the repository pins
+    `duckdb==2.0.0` since #877). The official release notes were not retrieved.
+  - Postgres documents that `COPY FROM` is not supported for tables with row-level security
+    (`COPY` reference page); patches to lift it were proposed on the mailing list but are not
+    relied on here.
+  - numba 0.65 (31 March 2026) supports the free-threaded 3.14t build as experimental.
+  - Parquet format 2.11 (March 2025) added GEOMETRY and GEOGRAPHY logical types (Apache
+    Parquet blog, February 2026).
+  - RO-Crate 1.2 (June 2025); Workflow Run Crate profiles, Provenance Run Crate 0.4
+    (researchobject.org).
+  - Dagster 1.13 (June 2026 patch line): partitioned asset checks; the runtime verdict is
+    unchanged.
+  - Mokhov, Mitchell, Peyton Jones, "Build systems à la carte: Theory and practice",
+    *Journal of Functional Programming* 30 (2020).
