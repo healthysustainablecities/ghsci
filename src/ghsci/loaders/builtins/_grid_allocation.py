@@ -47,7 +47,11 @@ from ghsci.loaders.builtins._raster_preflight import (
     read_decoded_band,
     validate_raster_source,
 )
-from ghsci.roi._geometry import coerce_to_polygonal, transform_densified
+from ghsci.roi._geometry import (
+    AnalysisRegionOverlap,
+    coerce_to_polygonal,
+    transform_densified,
+)
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -529,14 +533,14 @@ _PIECE_DENSIFY_DEG = 1e-4
 def population_shares(
     cells_4326: Sequence[Any],
     area_fractions: Sequence[float],
-    allocations: Sequence[CellAllocation],
+    cell_people: Sequence[float],
     *,
-    region_4326: Any,
+    boundary_4326: Any,
     src: Any,
     params: RasterGridLoaderParams,
     source_profile: RasterSourceProfile | None = None,
 ) -> list[float]:
-    """The share of each cell's modelled population that lies inside the region.
+    """The share of each cell's modelled population that lies inside the boundary.
 
     A boundary cell's people are not spread evenly over the cell: the raster says where
     they are, at its own pixel size. So the share is measured on the source pixels with
@@ -561,13 +565,14 @@ def population_shares(
     boundary = [
         i
         for i, fraction in enumerate(shares)
-        if 0.0 < fraction < 1.0 and allocations[i].valid_value > 0.0
+        if 0.0 < fraction < 1.0 and cell_people[i] > 0.0
     ]
     if not boundary:
         return shares
     pieces = [
         coerce_to_polygonal(
-            cells_4326[i].intersection(region_4326), context="cell inside the region"
+            cells_4326[i].intersection(boundary_4326),
+            context="cell inside the region",
         )
         for i in boundary
     ]
@@ -594,8 +599,41 @@ def population_shares(
     for position, i in enumerate(boundary):
         inside = float(frame["sum"].iloc[position])
         inside = 0.0 if math.isnan(inside) else inside
-        shares[i] = min(1.0, max(0.0, inside / allocations[i].valid_value))
+        shares[i] = min(1.0, max(0.0, inside / cell_people[i]))
     return shares
+
+
+def boundary_shares(
+    cells_4326: Sequence[Any],
+    cell_people: Sequence[float],
+    boundary_4326: Any,
+    *,
+    src: Any | None,
+    params: RasterGridLoaderParams,
+    source_profile: RasterSourceProfile | None,
+    cells_are_pixels: bool,
+) -> tuple[list[float], list[float]]:
+    """``(area_shares, people_shares)`` of each cell inside any boundary.
+
+    Area shares are the geodesic fractions of the cell inside ``boundary_4326``. People
+    shares apportion the cell's people by the source pixels (``population_shares``);
+    where the cells ARE source pixels the two are the same number, so the area shares
+    are returned for both and ``src`` is not read.
+    """
+    overlap = AnalysisRegionOverlap(boundary_4326)
+    area_shares, _areas = overlap.evaluate(cells_4326)
+    if cells_are_pixels:
+        return area_shares, list(area_shares)
+    people_shares = population_shares(
+        cells_4326,
+        area_shares,
+        cell_people,
+        boundary_4326=overlap.region,
+        src=src,
+        params=params,
+        source_profile=source_profile,
+    )
+    return area_shares, people_shares
 
 
 def _resolve_off_frame_cell(
@@ -822,5 +860,6 @@ __all__ = [
     "allocate_off_frame",
     "coverage_reference_sums",
     "estimate_retained_cells",
+    "boundary_shares",
     "population_shares",
 ]

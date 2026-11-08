@@ -147,6 +147,10 @@ def emit_grid_cells_columnar(
                     else population_shares[i]
                 ),
                 "analysis_region_area_fraction": float(analysis_overlap_fractions[i]),
+                # "area": cells are source pixels, so the area fraction is the share.
+                "population_share_basis": (
+                    "area" if population_shares is None else "pixels"
+                ),
                 "area_km2": float(areas_km2[i]),
                 **({params.attribute_key: value} if stamp_value_attr else {}),
                 **({} if extra_attributes is None else extra_attributes[i]),

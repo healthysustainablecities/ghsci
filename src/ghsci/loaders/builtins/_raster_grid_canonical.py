@@ -445,8 +445,8 @@ def emit_canonical_grid_columnar(
             else population_shares(
                 cells_4326,
                 fractions,
-                allocations,
-                region_4326=overlap.region,
+                [a.valid_value for a in allocations],
+                boundary_4326=overlap.region,
                 src=src,
                 params=params,
                 source_profile=source_profile,
