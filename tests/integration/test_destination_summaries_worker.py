@@ -130,10 +130,15 @@ def test_every_summary_resolves_its_real_inputs(
         area = run("region_area_sqkm")[region.id]
         assert run("region_population") == {region.id: population}
 
+        # Each cell is the square, so each holds every restaurant. Under "share" a
+        # point counts in one cell only (ADR 0021, the lowest id that covers it);
+        # under "whole" (legacy_v4_16) in every cell that touches it, as legacy.
         cells = run("grid_dest_count_restaurant")
-        assert len(cells) == 3 and set(cells.values()) == {
-            3.0
-        }  # each cell is the square
+        assert len(cells) == 3
+        if methodology == "legacy_v4_16":
+            assert sorted(cells.values()) == [3.0, 3.0, 3.0]
+        else:
+            assert sorted(cells.values()) == [0.0, 0.0, 3.0]
         assert set(run("grid_dest_count_bar").values()) == {0.0}
 
         assert run("dest_count_restaurant") == {region.id: 3.0}

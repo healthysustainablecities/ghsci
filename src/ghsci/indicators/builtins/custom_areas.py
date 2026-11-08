@@ -75,7 +75,7 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
-from ghsci.loaders.builtins.custom_areas import (
+from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
 )

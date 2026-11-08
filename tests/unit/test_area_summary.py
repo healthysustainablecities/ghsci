@@ -176,3 +176,16 @@ def test_an_area_without_stored_shares_does_not_add_up() -> None:
 def test_without_a_known_method_or_areas_nothing_is_claimed() -> None:
     assert _adds_up(None, _row("North", file_overlaps=False, **SHARES)) is False
     assert _adds_up("legacy_v0") is False
+
+
+def test_the_stored_cell_shares_stay_out_of_the_features() -> None:
+    """The shares are the kernels' input, up to a megabyte on a city-wide file: the
+    map, the list and the CSV read none of them."""
+    row = _row("North", file_overlaps=False, **SHARES)
+    summary = area_summary([], dict, [row], methodology="legacy_v0")
+    (properties,) = (feature["properties"] for feature in summary.features)
+    assert "cell_people_shares" not in properties
+    assert "cell_area_shares" not in properties
+    assert properties["analysed_share"] == 0.5
+    # Still read for the collection's own claim.
+    assert summary.adds_up_to_region is True

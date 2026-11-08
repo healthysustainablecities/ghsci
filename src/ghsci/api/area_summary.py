@@ -20,11 +20,16 @@ from ghsci.api.layers_service import feature_collection
 from ghsci.indicators.builtins.custom_areas import AREA_TWINS
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.custom_areas import (
+    CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
     FILE_OVERLAPS_ATTRIBUTE,
 )
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.feature import FeatureGeoJSONRow
+
+_UNSERVED = frozenset({CELL_AREA_SHARES_ATTRIBUTE, CELL_PEOPLE_SHARES_ATTRIBUTE})
+"""Attributes the summary does not serve: the stored cell shares are the kernels'
+input, up to a megabyte on a city-wide file, and no reader of the summary uses them."""
 
 
 class AreaIndicator(BaseModel):
@@ -82,7 +87,18 @@ def area_summary(
             if value is not None and math.isfinite(value) and feature_id in figures:
                 figures[feature_id][item.slug] = value
     merged = [
-        row.model_copy(update={"properties": {**row.properties, **figures[row.id]}})
+        row.model_copy(
+            update={
+                "properties": {
+                    **{
+                        key: value
+                        for key, value in row.properties.items()
+                        if key not in _UNSERVED
+                    },
+                    **figures[row.id],
+                }
+            }
+        )
         for row in rows
     ]
     overlaps = any(row.properties.get(FILE_OVERLAPS_ATTRIBUTE) for row in rows)

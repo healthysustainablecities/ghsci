@@ -31,6 +31,10 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import canonical_digest
 from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins._custom_area_shares import (
+    CELL_AREA_SHARES_ATTRIBUTE,
+    CELL_PEOPLE_SHARES_ATTRIBUTE,
+)
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader, RasterGridLoaderParams
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
@@ -53,13 +57,6 @@ map draws outlines."""
 ANALYSED_SHARE_ATTRIBUTE = "analysed_share"
 """The share of an area, as uploaded, that lies inside the analysis region."""
 
-CELL_AREA_SHARES_ATTRIBUTE = "cell_area_shares"
-"""``{str(cell id): share}``: the geodesic share of each grid cell's area inside the
-area, for the cells with any (ADR 0021)."""
-
-CELL_PEOPLE_SHARES_ATTRIBUTE = "cell_people_shares"
-"""``{str(cell id): share}``: the share of each grid cell's people inside the area,
-measured as the region's share is (``boundary_shares``), for the cells with any."""
 
 # Boundary files rarely share edges exactly: slivers this small are not overlaps.
 _OVERLAP_TOLERANCE = 1e-3

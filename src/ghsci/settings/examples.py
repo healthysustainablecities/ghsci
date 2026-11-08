@@ -114,13 +114,14 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
       ``Resampling.nearest`` onto a 104.63 m lattice GDAL picked itself and so
       lost ~8.7 % of the population. This example allocates the tile onto the
       canonical grid instead, so its figures differ from that older publication.
-    - **Sample points** carry the published methodology's full filter set
-      (grid clip + open-space exclusion; the coincident dedup is the
-      methodology's, ``dedup_junctions``, and ``dedup_coincident`` below is not
-      read; the population threshold is already the backend default) — without
-      them the origin set runs ~27 % over the published 33.6k and every
-      within-city z-score (walkability) shifts. New projects keep the looser
-      backend defaults; these switches are part of the frozen-study reproduction.
+    - **Sample points** carry the published study's filters: the grid clip,
+      the open-space exclusion and the one-person population gate. Without them
+      the origin set runs ~27 % over the published 33.6k and every within-city
+      z-score (walkability) shifts. The coincident dedup is the methodology's
+      (``dedup_junctions``, off under the default ``legacy_v0``), and
+      ``dedup_coincident`` below is not read. New projects keep the looser
+      backend defaults; these switches keep the example's origins close to the
+      published study's.
 
     - **Report** = legacy's example report text (its ``reporting:`` block, with
       "region configuration file" read as the project's report settings) in

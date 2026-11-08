@@ -239,7 +239,7 @@
 	"general_defaults_confirm": "Restablecer",
 	"general_defaults_confirm_description": "Cada opción del análisis vuelve a su valor predeterminado. La próxima ejecución recalcula todos los resultados.",
 	"general_defaults_confirm_title": "¿Restablecer los ajustes predeterminados?",
-	"general_defaults_description": "Devuelve cada opción del análisis a su valor predeterminado, el método del GHSCI 4.16 original. Se conservan el nombre, el área de estudio, la proyección y las fuentes de datos.",
+	"general_defaults_description": "Devuelve cada opción del análisis a su valor predeterminado: el método GHSCI en la cuadrícula mundial (Personalizada). Se conservan el nombre, el área de estudio, la proyección y las fuentes de datos.",
 	"general_defaults_restored": "Ajustes predeterminados restablecidos.",
 	"general_defaults_title": "Ajustes predeterminados",
 	"general_description": "El nombre, el país y el año de tu proyecto.",
