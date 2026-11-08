@@ -88,3 +88,13 @@ def test_a_shapefile_is_refused_at_the_section_that_supplied_it() -> None:
     with pytest.raises(UnresolvableConfigError) as refused:
         validate_static_apply_config(_with_areas("/uploads/areas.shp"))  # type: ignore[arg-type]
     assert refused.value.context["error_code"] == "custom_areas_source_invalid"
+
+
+def test_the_areas_read_the_population_the_grid_reads() -> None:
+    """Each area's cell shares come from the grid's raster, read as the grid reads it
+    (ADR 0021)."""
+    identities = loader_settings_identities(_with_areas())  # type: ignore[arg-type]
+    population = identities["custom_areas"]["population"]
+    assert all(
+        population[key] == value for key, value in identities["raster_grid"].items()
+    )

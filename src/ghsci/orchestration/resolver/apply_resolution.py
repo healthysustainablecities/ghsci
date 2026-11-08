@@ -14,6 +14,7 @@ slugs. Indicator computation is a separate ``indicator_computation`` run resolve
 
 from __future__ import annotations
 
+import copy
 import logging
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
@@ -767,6 +768,9 @@ def _shape_osm_chain(
             **areas_canonical,
             "feature_type_id": str(ft["custom_area"]),
             "region_record_ref": REGION_SOURCE_RECORD_REF,
+            # The grid's own population params: each area's cell shares are read
+            # from the raster the region's were, the same way (ADR 0021).
+            "population": copy.deepcopy(params_by_role["raster_grid"]),
             # Measured as the region is, so an area and its city share one rule.
             **(
                 {
