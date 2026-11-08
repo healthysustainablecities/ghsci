@@ -652,7 +652,7 @@
 	"population_mode_upload": "Subir un GeoTIFF",
 	"population_mode_worldpop": "WorldPop: descarga, 100 m",
 	"population_raster": "Ráster de población (GeoTIFF)",
-	"population_raster_hint": "Recuento de población por píxel. Con la cuadrícula personalizada, el archivo debe ser GHS-POP R2023A a 100 m.",
+	"population_raster_hint": "Recuento de población por píxel. Con la cuadrícula personalizada, la predeterminada, el archivo debe ser como GHS-POP R2023A: celdas de 100 m en World Mollweide. La cuadrícula estándar acepta cualquier ráster de recuento de población, y también la cuadrícula personalizada anterior (una cuadrícula regular, que ven los proyectos que ya la usan).",
 	"population_round": "Redondear a personas enteras",
 	"population_round_hint": "Guarda personas enteras en lugar de fracciones.",
 	"population_threshold": "Ocultar las celdas poco pobladas",
