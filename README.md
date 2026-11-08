@@ -16,7 +16,7 @@ place name ──▶ region ──▶ population grid ──▶ OSM extract ─�
                                                     │              │
                                               destinations    sample points
                                                     └──────┬───────┘
-                                                   212 indicators ──▶ maps + values
+                                                   215 indicators ──▶ maps + values
 ```
 
 ---

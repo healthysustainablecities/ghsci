@@ -323,6 +323,39 @@ def _build_weighted(rollup: Rollup) -> tuple[dict[str, Any], KernelBody]:
     ), _weighted_mean
 
 
+# The walkability z-scores per area (ADR 0021, decision 5): the population-weighted
+# mean of the cell z-scores, the same arithmetic as ``_WEIGHTED``. They are declared
+# here and not as ``Rollup`` rows, which would also generate region ``pop_z_*``
+# indicators: new region outputs the legacy city table never had. So these three have
+# no region twin, and stay out of ``AREA_TWINS``.
+_Z_BASES: tuple[str, ...] = (
+    "z_local_nh_population_density",
+    "z_local_nh_intersection_density",
+    "z_local_daily_living",
+)
+
+
+def _build_z_weighted(base_slug: str) -> tuple[dict[str, Any], KernelBody]:
+    spec, kernel = _build_weighted(
+        Rollup(
+            base_slug=base_slug,
+            to_grain="region",
+            slug=f"pop_{base_slug}",
+            name=f"Population-weighted {base_slug}",
+            unit="z_score",
+            category=Topic.WALKABILITY,
+            valid_min=None,
+        )
+    )
+    spec["output_of"] = base_slug
+    spec["description"] = (
+        f"Per-area population-weighted mean of the cell z-score {base_slug!r} "
+        "(relative to 25 cities): each grid cell weighs its 'population_total' times "
+        "the share of its area inside the custom area. No region twin."
+    )
+    return spec, kernel
+
+
 class _PointMean(NamedTuple):
     """One sample-point base averaged over the points inside each area."""
 
@@ -753,6 +786,7 @@ def compute_area_green_cover(
 
 _REGISTERED = (
     *register_from_table(_WEIGHTED, _build_weighted, module=__name__),
+    *register_from_table(_Z_BASES, _build_z_weighted, module=__name__),
     *register_from_table(_POINT_MEANS, _build_point_mean, module=__name__),
     *register_from_table(_AREA_RATIOS, _build_ratio, module=__name__),
     *register_from_table(_DEST_COUNTS, _build_dest_count, module=__name__),

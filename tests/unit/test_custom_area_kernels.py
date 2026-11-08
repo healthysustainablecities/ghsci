@@ -500,3 +500,35 @@ def test_area_green_cover_skips_a_cell_with_land_but_no_green_value() -> None:
     inputs = _green_inputs([a, b], [1.0, 1.0], [0.25, None])
     (row,) = compute_area_green_cover(_ctx(), inputs, None)
     assert row.value == pytest.approx(25.0)
+
+
+def test_area_z_is_weighted_mean_of_cell_z() -> None:
+    """Cell z-scores [1, -1] with people [3, 1], whole shares: (3 - 1) / 4 = 0.5."""
+    import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
+    from ghsci.indicators import indicator_registry
+
+    specs = {spec.slug: spec for spec in indicator_registry.all_specs()}
+    for base in (
+        "z_local_nh_population_density",
+        "z_local_nh_intersection_density",
+        "z_local_daily_living",
+    ):
+        spec = specs[f"area_pop_{base}"]
+        assert spec.inputs["value"].dependency_indicator_slug == base
+        assert spec.unit == "z_score"
+        assert spec.valid_min is None
+        assert spec.result_grain == "custom_area"
+
+    whole = _feature(box(0, 0, 2, 1))
+    means = _by_area(
+        _weighted_mean(
+            None,
+            _inputs(
+                areas=[whole],
+                value={WEST.id: 1.0, EAST.id: -1.0},
+                people={WEST.id: 3.0, EAST.id: 1.0},
+            ),
+            None,
+        )
+    )
+    assert means[whole.id] == pytest.approx(0.5)

@@ -1300,6 +1300,66 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "area_pop_z_local_daily_living": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of the cell z-score 'z_local_daily_living' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its area inside the custom area. No region twin.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted z_local_daily_living, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "z_score",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_z_local_nh_intersection_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of the cell z-score 'z_local_nh_intersection_density' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its area inside the custom area. No region twin.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted z_local_nh_intersection_density, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "z_score",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_z_local_nh_population_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of the cell z-score 'z_local_nh_population_density' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its area inside the custom area. No region twin.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted z_local_nh_population_density, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "z_score",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "area_population": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -5624,6 +5684,30 @@
         "weight": null
       }
     ],
+    "area_pop_z_local_daily_living": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "z_local_daily_living",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_z_local_nh_intersection_density": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "z_local_nh_intersection_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_z_local_nh_population_density": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "z_local_nh_population_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "dest_per_sqkm_bar": [
       {
         "dependency_role": "area",
@@ -9833,6 +9917,192 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": "local_walkability",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_z_local_daily_living": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "z_local_daily_living",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_z_local_nh_intersection_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "z_local_nh_intersection_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_z_local_nh_population_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "z_local_nh_population_density",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "value",

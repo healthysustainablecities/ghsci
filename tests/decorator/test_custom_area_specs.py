@@ -17,8 +17,8 @@ SPECS = {spec.slug: spec for spec in indicator_registry.all_specs()}
 AREA_SPECS = [spec for spec in SPECS.values() if spec.result_grain == "custom_area"]
 
 
-def test_the_grain_has_its_64_indicators_under_one_prefix() -> None:
-    assert len(AREA_SPECS) == 64
+def test_the_grain_has_its_67_indicators_under_one_prefix() -> None:
+    assert len(AREA_SPECS) == 67
     assert all(spec.slug.startswith("area_") for spec in AREA_SPECS)
 
 
@@ -43,7 +43,11 @@ def test_twins_are_exactly_the_per_person_and_per_km2_figures() -> None:
     weighted = {
         spec.slug for spec in AREA_SPECS if spec.aggregation_method == "weighted_mean"
     }
-    assert set(AREA_TWINS) == weighted
+    # The three ``area_pop_z_*`` walkability z-scores are weighted means with no
+    # region twin (ADR 0021), so they are not twins a map compares to the city.
+    z_scores = {slug for slug in weighted if slug.startswith("area_pop_z_")}
+    assert len(z_scores) == 3
+    assert set(AREA_TWINS) == weighted - z_scores
     assert len(AREA_TWINS) == 36
     for region_slug in AREA_TWINS.values():
         assert SPECS[region_slug].result_grain == "region"
