@@ -1,6 +1,6 @@
 # 21. One rule moves every grid value into a boundary: the share of the cell inside it
 
-- **Status:** Accepted — 2026-11-08. Nothing is built yet.
+- **Status:** Accepted — 2026-11-08. Built on branch design/one-cell-transfer-rule.
 - **Deciders:** Rossano (owner)
 - **Related:** [ADR 0020](0020-custom-area-grain.md) (custom areas);
   [`METHODOLOGY_DECISIONS.md`](../architecture/METHODOLOGY_DECISIONS.md), "A region's
@@ -65,7 +65,14 @@ population-weighted centroid (ONS best-fit, LODES).
    | point counts | destinations, intersections, sample points | the points themselves: nothing to split |
 
    A point on a shared edge goes to one boundary only, the one that `covers` it with the
-   lowest id; the per-cell `grid_dest_count_*` follow the same one-owner rule.
+   lowest id; the per-cell `grid_dest_count_*` follow the same one-owner rule. Who owns
+   a point follows the methodology (Ruling 16): under `population_border_cells ==
+   "whole"` (legacy GHSCI 4.16) the grid cells and the custom areas keep `intersects`,
+   ADR 0020's rule, so a point on an edge areas share counts in each of them. The
+   region's own `intersection_count` keeps `contains` (Ruling 17): an intersection
+   lying exactly on the region's outer boundary is counted by the area it lies on
+   (`covers`) but not by the region, so Σ `area_intersection_count` can exceed the
+   region's count by such points.
 
 3. **This is the default.** New projects default to
    Settings › Aggregation › Custom (the canonical grid, `legacy_v0`), whose
@@ -73,38 +80,57 @@ population-weighted centroid (ONS best-fit, LODES).
 
 4. **Legacy GHSCI 4.16 stays, opt-in, for parity only.** Settings › Aggregation › Standard
    keeps `legacy_v4_16` and its whole-cell city figures bit for bit, so published legacy
-   series can still be reproduced. Under it custom areas keep ADR 0020's rule, and the
-   UI and report say that the areas do not sum to the city and why. Existing projects keep
-   the method they ran on; nothing is migrated.
+   series can still be reproduced. Under it custom areas keep ADR 0020's rule, for
+   people (planar area share) and for points (`intersects`, Ruling 16). Whether a
+   project's areas add up to the city is in the API: the area summary's
+   `adds_up_to_region`, true only under the share rule, for a file whose areas do not
+   overlap, cover the region (their analysed area within a relative 1e-3 of the
+   region's, Ruling 18) and carry stored shares. Saying so in the UI and the report,
+   and why, is a follow-up. Existing projects keep the method they ran on; nothing is
+   migrated.
 
 5. **The missing area twins come from the table, not new rules:** the nine destination
    counts (point counts), green cover (area-based rate, needs `ndvi_valid_share` per
    cell), and the three walkability z-scores (population-weighted mean of the cell
    z-scores; linear, so equal to the z of the weighted mean against the same μ, σ).
 
-6. **Percentages are clamped to their declared range after aggregation** (to [0, 100]
-   when within 1e-9 of a bound), so a weighted mean of 100s is stored as 100, not
-   100.00000000000004 flagged `suspect`. A larger excursion still fails validation.
+6. **Values are snapped to their declared range when written** (`snap_to_bounds`): a
+   value outside `valid_min`/`valid_max` by at most 1e-9 × max(1, |bound|) is stored as
+   the bound, so a weighted mean of 100s is stored as 100, not 100.00000000000004
+   flagged `suspect`. A larger excursion is still flagged. It applies to every
+   indicator with a bound, under every methodology, legacy runs included.
 
 ## Consequences
 
 - **Additivity is a test, not a hope.** For a file that tiles the region:
-  Σ `area_population` = `region_population` within a relative tolerance pinned from the
-  first Las Palmas run (floating point and exactextract coverage on densified edges;
-  expected well under 1e-6), and the
+  Σ `area_population` = `region_population` within a relative tolerance, and the
   region's `pop_*` equals the people-weighted mean of the areas' `area_pop_*`. Both run
-  on Las Palmas in CI.
-- **Default figures move.** A new Las Palmas project reports about 376,000 people (375,998
-  by pixel share on the source pixels; the canonical grid's figure is pinned when built),
-  not legacy's 379,235. Comparison with published legacy needs
-  Standard. This is the trade the 2026-10-08 decision made the other way.
+  in CI on a synthetic city (`tests/integration/test_custom_areas_add_up.py`, marker
+  `pipeline`, on DuckDB and Postgres): an irregular pentagon at Las Palmas latitude, a
+  population raster on GHS-POP's grid 50 m off its phase, a street lattice, and an
+  8-area 4 × 2 tiling, through the real resolver, loaders and kernels. The largest
+  relative gap observed is 3.05e-9 (people; 4.4e-11 on the access mean), so the test's
+  `REL_TOL` is 3.1e-8. The gap comes from the cells an area edge cuts: their
+  exactextract coverage pieces sum to 1 within about 5e-7 each. The areas' destination
+  counts add up to the region's exactly.
+- **Default figures move.** Legacy's Las Palmas 2025 inputs (the bundled reference
+  example) run through the real loaders and kernels on 2026-11-08: on the new defaults
+  (`legacy_v0`, canonical 100 m grid) the city has 375,997.86 people and 10,104.59 per
+  km²; on `legacy_v4_16` with `legacy_grid` 379,235 and 10,192, legacy's figures. An
+  8-area file tiling the region (its bbox cut 4 × 2, clipped) holds 375,997.86 people
+  under the defaults, a relative gap of 7.3e-12 to the city's. Comparison with
+  published legacy needs Standard. This is the trade the 2026-10-08 decision made the
+  other way. (A one-off check, not a CI test: Sentinel-2 green space left out, which
+  needs the network.)
 - **Custom-area values change slightly** under the GHSCI method: the planar share in the
   network CRS becomes the table's share (identical in principle on 100 m cells; geodesic
   rather than planar, and pixel-based on coarser grids). Areas shipped 2026-11-04, so no published figures move.
 - **Cost.** One exactextract pass per target over its boundary cells only (interior cells
-  are 1 or 0). The table is computed once per phase and cached in the shared artifacts,
-  as `_cell_shares` is today; the source raster is reopened from the loader's cached
-  `source_path`.
+  are 1 or 0). The loader computes the shares once and stores them on each area
+  (`cell_people_shares`, `cell_area_shares`); the kernels read them. To read the source
+  raster the custom-areas loader re-resolves the population params as the grid does
+  (`resolve_runtime_params`); for a fetched raster the fetch cache makes that a read of
+  the file the grid already downloaded, not a second download.
 - **Out of scope here:** the 10% `grid_cell_min_inside` filter and legacy's
   `touching_cells` counts (legacy-only, untouched); the urban-heat lattice steps
   (cell → 1 km square by centroid, a separate transfer to revisit); the Settings merge of
