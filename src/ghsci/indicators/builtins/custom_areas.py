@@ -204,7 +204,7 @@ def _cell_shares(
             by_text = {str(cell.id): cell.id for cell in cells}
             for area_id, shares in stored.items():
                 found[area_id] = {
-                    by_text[key]: share
+                    by_text[key]: min(1.0, share)
                     for key, share in sorted(shares.items())
                     if key in by_text and share > 0
                 }
@@ -548,7 +548,7 @@ def compute_area_population(
 def compute_area_grid_cell_count(
     ctx: IndicatorContext, inputs: dict[str, Any], params: Any
 ) -> Iterable[IndicatorResultRow]:
-    for area_id, shares in _cell_shares(ctx, inputs).items():
+    for area_id, shares in _cell_shares(ctx, inputs, basis="area").items():
         yield IndicatorResultRow(feature_id=area_id, value=len(shares))
 
 

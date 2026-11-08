@@ -336,3 +336,14 @@ def test_the_bases_do_not_share_a_cache_entry() -> None:
     inputs = _inputs(areas=[area])
     assert _cell_shares(ctx, inputs)[area.id][WEST.id] == 0.4
     assert _cell_shares(ctx, inputs, basis="area")[area.id][WEST.id] == 0.6
+
+
+def test_grid_cell_count_is_geometric_not_populated() -> None:
+    area = _stored(box(0, 0, 2, 1), {WEST.id: 1.0}, {WEST.id: 1.0, EAST.id: 1.0})
+    rows = list(compute_area_grid_cell_count(_ctx(), _inputs(areas=[area]), None))
+    assert [r.value for r in rows] == [2]
+
+
+def test_stored_shares_are_capped_at_one() -> None:
+    area = _stored(box(0, 0, 1, 1), {WEST.id: 1.0000000000000002})
+    assert _cell_shares(_ctx(), _inputs(areas=[area])) == {area.id: {WEST.id: 1.0}}
