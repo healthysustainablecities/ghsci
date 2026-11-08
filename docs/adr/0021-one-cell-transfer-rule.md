@@ -1,6 +1,6 @@
 # 21. One rule moves every grid value into a boundary: the share of the cell inside it
 
-- **Status:** Proposed — 2026-11-08. Decisions taken 2026-11-08.
+- **Status:** Accepted — 2026-11-08. Nothing is built yet.
 - **Deciders:** Rossano (owner)
 - **Related:** [ADR 0020](0020-custom-area-grain.md) (custom areas);
   [`METHODOLOGY_DECISIONS.md`](../architecture/METHODOLOGY_DECISIONS.md), "A region's
@@ -37,33 +37,37 @@ population-weighted centroid (ONS best-fit, LODES).
 
 ## Decision
 
-1. **One transfer table.** For every target polygon *T* (the analysis region and each
-   custom area) and every grid cell *i* that meets it, the table holds two numbers:
-   - `area_share` *a<sub>iT</sub>* = |cell ∩ T| / |cell|, geodesic, as
-     `AnalysisRegionOverlap` measures the region's today;
-   - `pop_share` *c<sub>iT</sub>* = the share of the cell's modelled people inside *T*,
-     measured on the source population pixels with the estimator that gave the cell its
-     value (`population_shares`, generalised from one region to many targets). Where the
-     cells *are* the source pixels, or the cell holds no people, it equals `area_share`.
+1. **One rule: a grid value counts toward a boundary by the share of the cell inside
+   it.** The region is one more boundary, not a special case, and custom areas are
+   clipped to the region first (ADR 0020). The share is measured on the finest data the
+   measure has:
+   - for **people**, the share of the cell's people inside, read from the source
+     population pixels (`population_shares`, generalised from the region to any
+     boundary). On the default 100 m grid each cell *is* one GHS-POP pixel, so this is
+     exactly the share of the cell's area; it differs only on coarser grids, where a
+     1 km cell is 100 pixels and the boundary can be counted pixel by pixel (Las Palmas
+     at 1 km: 11.9% of people would land in the sea under area alone);
+   - for **land** (green cover, land share, density denominators), the share of the
+     cell's area inside, geodesic, as `AnalysisRegionOverlap` measures it today.
 
-   The region is one more target, not a special case. Custom areas are clipped to the
-   region before the table is built (they already are, ADR 0020), so for a file that
-   tiles the region Σ<sub>T</sub> *c<sub>iT</sub>* = *c<sub>i,region</sub>* for every cell.
+   Both live in one table, {boundary, cell → share}, built once per phase. For a file
+   that tiles the region, every cell's shares across the areas add up to its share of
+   the region, so the areas add up to the city by construction.
 
-2. **Every measure reads the table by its kind**, one formula per kind, nowhere else:
+2. **Every measure applies the share the same way**, by what it measures:
 
-   | Kind | Examples | Formula |
+   | Measure | Examples | Formula (*s* = share, *P* = people) |
    |---|---|---|
-   | people (extensive) | `region_population`, `area_population` | Σ *c*·*P* |
-   | population-weighted mean | `pop_*`, `area_pop_*`, walkability z-scores | Σ *c*·*P*·*x* / Σ *c*·*P* |
-   | area-based rate | green cover, land share | Σ *a*·num / Σ *a*·den — never a mean of cell rates |
-   | density | `pop_per_sqkm` | Σ *c*·*P* / |T| |
-   | point counts | destinations, intersections, sample points | the points themselves, each in exactly one target (below) — not a sum of cells |
+   | people | `region_population`, `area_population` | Σ *s*·*P* |
+   | population-weighted mean | `pop_*`, `area_pop_*`, walkability z-scores | Σ *s*·*P*·*x* / Σ *s*·*P* |
+   | rate over land | green cover | Σ *s*·num / Σ *s*·den — never a mean of cell rates |
+   | density | `pop_per_sqkm` | Σ *s*·*P* / area of the boundary |
+   | point counts | destinations, intersections, sample points | the points themselves: nothing to split |
 
-   A point on a shared edge goes to one target only: the one that `covers` it with the
-   lowest id. The per-cell `grid_dest_count_*` follow the same one-owner rule.
+   A point on a shared edge goes to one boundary only, the one that `covers` it with the
+   lowest id; the per-cell `grid_dest_count_*` follow the same one-owner rule.
 
-3. **The default method splits border cells by `pop_share`.** New projects default to
+3. **This is the default.** New projects default to
    Settings › Aggregation › Custom (the canonical grid, `legacy_v0`), whose
    `population_border_cells` is already `"share"`. This reverses the 2026-10-08 default.
 
@@ -94,8 +98,9 @@ population-weighted centroid (ONS best-fit, LODES).
   by pixel share on the source pixels; the canonical grid's figure is pinned when built),
   not legacy's 379,235. Comparison with published legacy needs
   Standard. This is the trade the 2026-10-08 decision made the other way.
-- **Custom-area values change slightly** under the GHSCI method: the planar area share
-  becomes the population share. Areas shipped 2026-11-04, so no published figures move.
+- **Custom-area values change slightly** under the GHSCI method: the planar share in the
+  network CRS becomes the table's share (identical in principle on 100 m cells; geodesic
+  rather than planar, and pixel-based on coarser grids). Areas shipped 2026-11-04, so no published figures move.
 - **Cost.** One exactextract pass per target over its boundary cells only (interior cells
   are 1 or 0). The table is computed once per phase and cached in the shared artifacts,
   as `_cell_shares` is today; the source raster is reopened from the loader's cached
@@ -127,6 +132,6 @@ population-weighted centroid (ONS best-fit, LODES).
 ## What would change our mind
 
 A source population finer than the grid that the pixel share cannot use (building
-footprints, address points) would make `pop_share` a dasymetric weight from that layer
-instead — the same table, a better *c*. Nothing found makes whole-cell counting the more
+footprints, address points) would measure the people share from that layer
+instead: the same rule and table, a finer share. Nothing found makes whole-cell counting the more
 accurate count.
