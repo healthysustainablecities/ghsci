@@ -492,3 +492,11 @@ def test_area_green_cover_has_no_value_where_no_land_was_seen() -> None:
     inputs = _green_inputs([a], [None], [None])
     inputs["areas"] = [_feature(box(0, 0, 1, 1))]
     assert list(compute_area_green_cover(_ctx(), inputs, None)) == []
+
+
+def test_area_green_cover_skips_a_cell_with_land_but_no_green_value() -> None:
+    a = _feature(box(0, 0, 1, 1), area_km2=1.0)
+    b = _feature(box(1, 0, 2, 1), area_km2=1.0)
+    inputs = _green_inputs([a, b], [1.0, 1.0], [0.25, None])
+    (row,) = compute_area_green_cover(_ctx(), inputs, None)
+    assert row.value == pytest.approx(25.0)
