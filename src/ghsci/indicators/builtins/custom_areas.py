@@ -46,7 +46,6 @@ from ghsci.indicators.builtins._spatial_ops import (
     methodology_field,
     network_crs,
     point_owners,
-    points_per_polygon,
     region_area_km2,
     region_polygon,
 )
@@ -655,8 +654,8 @@ def compute_area_sample_point_count(
     slug="area_intersection_count",
     name="Street intersections in each custom area",
     description=(
-        "Consolidated street intersections inside the custom area, its edge included "
-        "(legacy ``ST_Intersects``; the region's own count leaves the edge out)."
+        "Consolidated street intersections inside the custom area; one on an edge "
+        "shared by areas counts in the lowest-id one (ADR 0021)."
     ),
     category=Topic.CITY_PROFILE,
     output_of="intersection_count",
@@ -682,10 +681,10 @@ def compute_area_intersection_count(
     if found is None or not inputs["areas"]:
         return
     points, crs = found
-    counts = points_per_polygon(
-        points, _area_polygons(inputs, crs), predicate="intersects"
-    )
-    for area, count in zip(inputs["areas"], counts.tolist(), strict=True):
+    areas = inputs["areas"]
+    pairs = point_owners(points, _area_polygons(inputs, crs), [a.id for a in areas])
+    counts = np.bincount(pairs[:, 1], minlength=len(areas))
+    for area, count in zip(areas, counts.tolist(), strict=True):
         yield IndicatorResultRow(feature_id=area.id, value=count)
 
 

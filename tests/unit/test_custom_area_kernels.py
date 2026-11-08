@@ -421,3 +421,20 @@ def test_area_dest_counts_are_registered_over_the_counted_categories() -> None:
         f"area_{count_slug(d.key)}" for d in COUNTED
     ]
     assert len(_DEST_COUNTS) == 9
+
+
+def test_intersection_on_shared_edge_counted_once(monkeypatch: Any) -> None:
+    from ghsci.indicators.builtins import custom_areas
+
+    a, b = _feature(box(0, 0, 1, 1)), _feature(box(1, 0, 2, 1))
+    points = np.array([[1.0, 0.5], [0.5, 0.5]])
+    monkeypatch.setattr(
+        custom_areas, "_network_intersection_points", lambda *_: (points, "EPSG:4326")
+    )
+    monkeypatch.setattr(custom_areas, "_intersection_rule", lambda _ctx: None)
+    params = SimpleNamespace(intersection_count_tolerance_m=12)
+    rows = custom_areas.compute_area_intersection_count(
+        None, {"areas": [a, b], "network": _network()}, params
+    )
+    total = sum(row.value for row in rows)
+    assert total == 2

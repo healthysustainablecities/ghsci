@@ -265,7 +265,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Consolidated street intersections inside the custom area, its edge included (legacy ``ST_Intersects``; the region's own count leaves the edge out).",
+      "description": "Consolidated street intersections inside the custom area; one on an edge shared by areas counts in the lowest-id one (ADR 0021).",
       "materializations_json": {
         "kinds": []
       },
