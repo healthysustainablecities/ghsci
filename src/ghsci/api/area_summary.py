@@ -22,6 +22,7 @@ from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.custom_areas import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
+    FILE_COVERS_REGION_ATTRIBUTE,
     FILE_OVERLAPS_ATTRIBUTE,
 )
 from ghsci.storage.ids import FeatureId
@@ -54,9 +55,11 @@ class AreaSummaryResponse(BaseModel):
     """The areas' people add up to the region's, and the region's people-weighted
     figures are the areas' people-weighted mean (ADR 0021). False under legacy
     GHSCI 4.16, which counts the region's border cells whole and an area's by
-    share; when the file's areas overlap; when an area has no stored cell shares
-    (no population configured: planar shares, which do not tile with the
-    region's); and when there are no areas or no method to read."""
+    share; when the file's areas overlap; when they leave part of the region out
+    (their analysed area sums to the region's within a relative 1e-3, the loader's
+    ``file_covers_region``); when an area has no stored cell shares (no population
+    configured: planar shares, which do not tile with the region's); and when there
+    are no areas or no method to read."""
     features: list[dict[str, Any]]
 
 
@@ -119,7 +122,8 @@ def area_summary(
             and resolve_methodology(methodology).population_border_cells == "share"
             and not overlaps
             and all(
-                row.properties.get(CELL_PEOPLE_SHARES_ATTRIBUTE) is not None
+                row.properties.get(FILE_COVERS_REGION_ATTRIBUTE) is True
+                and row.properties.get(CELL_PEOPLE_SHARES_ATTRIBUTE) is not None
                 for row in rows
             )
         ),
