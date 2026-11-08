@@ -80,3 +80,34 @@ def test_batch_path_snaps_and_flags() -> None:
 def test_intermediate_values_are_snapped() -> None:
     row = _row(OVER)
     assert intermediate_values(_spec(), [row])[row.feature_id] == 100.0
+
+
+def test_digest_describes_the_snapped_stored_rows() -> None:
+    """The digest keys caching on what is stored: an eps-over value digests the
+    same as the same data exactly on the bound, as rows and as a batch."""
+    from ghsci.indicators._values_digest import result_values_digest
+
+    ids = [FeatureId(uuid4()) for _ in range(2)]
+    spec = _spec()
+
+    def rows(v: float) -> list[IndicatorResultRow]:
+        return [
+            IndicatorResultRow(feature_id=ids[0], value=v),
+            IndicatorResultRow(feature_id=ids[1], value=50.0),
+        ]
+
+    def batch(v: float) -> IndicatorResultBatch:
+        return IndicatorResultBatch(feature_ids=ids, values=np.array([v, 50.0]))
+
+    assert result_values_digest(spec, rows(OVER)) == result_values_digest(
+        spec, rows(100.0)
+    )
+    assert result_values_digest(spec, batch(OVER)) == result_values_digest(
+        spec, batch(100.0)
+    )
+    assert result_values_digest(spec, batch(OVER)) == result_values_digest(
+        spec, rows(100.0)
+    )
+    assert result_values_digest(spec, batch(100.1)) != result_values_digest(
+        spec, batch(100.0)
+    )

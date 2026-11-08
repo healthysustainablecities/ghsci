@@ -209,20 +209,6 @@ def batch_rows(batch: KernelResultBatch) -> list[IndicatorResultRow]:
 BOUND_SNAP_TOLERANCE = 1e-9
 
 
-def _snap_scalar(
-    value: float, valid_min: float | None, valid_max: float | None, tol: float
-) -> float:
-    if valid_min is not None and 0 < valid_min - value <= tol * max(
-        1.0, abs(valid_min)
-    ):
-        return float(valid_min)
-    if valid_max is not None and 0 < value - valid_max <= tol * max(
-        1.0, abs(valid_max)
-    ):
-        return float(valid_max)
-    return value
-
-
 def snap_to_bounds(
     values: Any,
     valid_min: float | None,
@@ -255,10 +241,23 @@ def snap_to_bounds(
     return out
 
 
-def _snapped(value: float | None, spec: IndicatorSpec) -> float | None:
+def snapped_value(value: float | None, spec: IndicatorSpec) -> float | None:
+    """One value through :func:`snap_to_bounds` (the single snap rule). A value
+    inside its bounds, the overwhelmingly common case, returns without the
+    array round trip."""
     if value is None:
         return None
-    return _snap_scalar(value, spec.valid_min, spec.valid_max, BOUND_SNAP_TOLERANCE)
+    if (spec.valid_min is None or value >= spec.valid_min) and (
+        spec.valid_max is None or value <= spec.valid_max
+    ):
+        return value
+    import numpy as np
+
+    return float(
+        snap_to_bounds(
+            np.asarray([value], dtype=np.float64), spec.valid_min, spec.valid_max
+        )[0]
+    )
 
 
 def is_out_of_bounds(value: float | None, spec: IndicatorSpec) -> bool:
@@ -318,7 +317,7 @@ def iter_persisted_rows(
         # Only the numeric branch has bounds to check: text/categorical/json
         # values have no ordering, and a NULL row is already flagged 'null' by
         # the kernel-row validator.
-        mapped["value_numeric"] = _snapped(mapped["value_numeric"], spec)
+        mapped["value_numeric"] = snapped_value(mapped["value_numeric"], spec)
         flagged = is_out_of_bounds(mapped["value_numeric"], spec)
         if flagged:
             out_of_bounds += 1
@@ -360,7 +359,7 @@ def intermediate_values(
                 f"indicator {spec.slug!r}: duplicate feature_id={row.feature_id}"
             )
         validate_kernel_row_value(spec, row)
-        value = _snapped(
+        value = snapped_value(
             map_value_to_columns(row.value, spec.value_type)["value_numeric"], spec
         )
         if is_out_of_bounds(value, spec):
@@ -512,6 +511,7 @@ __all__ = [
     "iter_persisted_rows",
     "map_value_to_columns",
     "snap_to_bounds",
+    "snapped_value",
     "to_persisted_rows",
     "to_persisted_batch",
     "validate_kernel_row_value",

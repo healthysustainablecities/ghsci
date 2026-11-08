@@ -37,6 +37,8 @@ from ghsci.indicators._result_writer import (
     batch_rows,
     is_out_of_bounds,
     map_value_to_columns,
+    snap_to_bounds,
+    snapped_value,
     validate_kernel_row_value,
 )
 from ghsci.indicators.decorator import IndicatorSpec
@@ -222,7 +224,7 @@ def _row_columns(spec: IndicatorSpec, rows: list[IndicatorResultRow]) -> _Column
     for row in rows:
         validate_kernel_row_value(spec, row)
         mapped = map_value_to_columns(row.value, spec.value_type)
-        value = mapped["value_numeric"]
+        value = snapped_value(mapped["value_numeric"], spec)
         numeric.append(0.0 if value is None else value)
         numeric_null.append(value is None)
         text.append(mapped["value_text"])
@@ -265,6 +267,7 @@ def _batch_columns(spec: IndicatorSpec, batch: IndicatorResultBatch) -> _Columns
         if batch.nulls is None
         else np.asarray(batch.nulls, dtype=bool)
     )
+    values = snap_to_bounds(values, spec.valid_min, spec.valid_max)
     out_of_bounds = np.zeros(count, dtype=bool)
     if spec.valid_min is not None:
         out_of_bounds |= values < spec.valid_min
