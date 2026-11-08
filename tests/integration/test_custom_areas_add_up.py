@@ -12,7 +12,8 @@ Under the GHSCI method (``legacy_v0``) the areas' people add up to the region's,
 region's people-weighted access is the areas' people-weighted mean of theirs, and the
 areas' destination counts add up to the region's exactly, with destinations on the
 corners and edges the areas share and on grid-cell corners. Under legacy GHSCI 4.16 the region
-counts its border cells whole, so the areas do not add up, and the area summary says so.
+counts its border cells whole, so the areas do not add up, and the area summary says so;
+there a destination on an edge areas share counts in each of them (Ruling 16).
 
 Totals only, not cells: geodesic area does not add where an area edge splits a region
 edge, so no per-cell identity is expected (task 9 ruling 3).
@@ -156,6 +157,9 @@ class City:
     people_share_differs: bool
     """Some area's people share of a cell is not its area share of it."""
     destinations_on_shared_edges: int
+    destination_extra_owners: int
+    """Σ (areas touching − 1) over the destinations on shared edges: how many more
+    times legacy GHSCI 4.16's ``intersects`` counts them than one owner each."""
     destinations_on_cell_corners: int
     summary: AreaSummaryResponse
 
@@ -433,6 +437,10 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
             int(np.count_nonzero(shapely.touches(tiles, point))) >= 2
             for point in shop_points
         ),
+        destination_extra_owners=sum(
+            max(0, int(np.count_nonzero(shapely.touches(tiles, point))) - 1)
+            for point in shop_points
+        ),
         destinations_on_cell_corners=sum(
             int(np.count_nonzero(shapely.touches(footprints, point))) >= 2
             for point in shop_points
@@ -514,9 +522,14 @@ def test_the_regions_access_is_the_areas_people_weighted_mean(
 def test_the_areas_destinations_add_up_to_the_regions_exactly(
     city: tuple[str, City],
 ) -> None:
-    _, figures = city
+    """Under legacy GHSCI 4.16 an area keeps ADR 0020's ``intersects`` (Ruling 16), so
+    a destination on an edge shared by areas counts in each of them."""
+    methodology, figures = city
     assert figures.region_dest_count > len(SHARED_POINTS)
-    assert sum(figures.area_dest_count.values()) == figures.region_dest_count
+    extra = 0 if methodology == "legacy_v0" else figures.destination_extra_owners
+    if methodology != "legacy_v0":
+        assert extra >= len(SHARED_POINTS)
+    assert sum(figures.area_dest_count.values()) == figures.region_dest_count + extra
 
 
 def test_the_area_summary_says_whether_the_areas_add_up(
