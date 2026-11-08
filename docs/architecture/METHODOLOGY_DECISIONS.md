@@ -463,6 +463,11 @@ reasoning above is unchanged: counting by share is the exact count, and it is on
 away (Settings › Aggregation: any grid but legacy GHSCI's runs `legacy_v0`). Existing
 projects keep the method they had.
 
+*Revisited 2026-11-08.* The GHSCI method (`legacy_v0`) is the project default again
+([ADR 0021](../adr/0021-one-cell-transfer-rule.md)), so a new project counts border cells
+by share. Whole-cell counting stays under `legacy_v4_16` (Settings › Aggregation ›
+Standard). Existing projects keep the method they had.
+
 ## The acquisition buffer is drawn with 16 segments per quarter circle
 
 **What we do.** `RegionLoader` buffers the analysis region by `buffer_m` (1,600 m by
@@ -517,6 +522,9 @@ rule; the default of 16 stays either way.
 
 *Revisited 2026-10-08.* `legacy_v4_16` is now the project default, so a new project draws
 8 segments. `legacy_v0` and `v1` keep 16.
+
+*Revisited 2026-11-08.* `legacy_v0` is the project default again (ADR 0021), so a new
+project draws 16 segments; `legacy_v4_16` keeps 8.
 
 ## The default method is legacy GHSCI 4.16
 
@@ -575,6 +583,25 @@ study projection EPSG:5635 (the GHS-POP tile uploaded, and GHS-POP downloaded by
 **What would change our mind.** A project mix that needs comparability across cities and
 years, or exact counts, more than continuity with legacy figures; or a reviewed method
 (`v1`) validated against the legacy series, which would become the default in its turn.
+
+*Revisited 2026-11-08.* The first of these happened: custom areas (ADR 0020) need the
+areas of a file that tiles the region to add up to it, and under legacy GHSCI 4.16 they
+cannot, because the region counts its border cells whole and an area counts its share.
+Decided 2026-11-08 (Rossano): new projects default to the GHSCI method on the canonical
+grid, `methodology: legacy_v0` and `aggregation: {method: canonical}` (Settings ›
+Aggregation › Custom), where every grid value counts toward a boundary by the share of
+the cell inside it ([ADR 0021](../adr/0021-one-cell-transfer-rule.md), Decisions 3 and 4).
+Legacy GHSCI 4.16 stays opt-in for parity (Settings › Aggregation › Standard) and keeps
+its figures: under it, Las Palmas 2025 still gives 379,235 people and 10,192 per km². On
+the defaults it gives the canonical grid's 375,997.862 people (Evidence above). The area summary says whether a project's areas add up to
+the region (`adds_up_to_region`): not under `legacy_v4_16`, nor when the file's areas
+overlap or an area has no stored cell shares. Existing projects keep what they ran on:
+storage migrations `global/0004` and Postgres `0025` write `legacy_v4_16` and
+`legacy_grid` into every draft that relied on the 2026-10-08 defaults, key by key, as
+`global/0003` did the other way. Settings › General › Restore default settings now puts a
+project on the GHSCI method and the canonical grid. The built-in Las Palmas example
+follows the defaults; the Las Palmas 2025 reference run, which exists to reproduce
+legacy's figures, states `legacy_v4_16` on legacy's grid.
 
 ## The street network keeps one edge per street, in the direction legacy GHSCI stored it
 

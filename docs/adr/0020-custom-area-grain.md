@@ -55,7 +55,10 @@ idea. They cannot carry this:
 - `area_population` under `legacy_v4_16` counts every overlapping cell. Legacy stops at
   the cells of its grid table, those at least a tenth inside with a sample point. Tiled
   areas do not sum exactly to `region_population`, which uses pixel shares, or whole
-  border cells under `legacy_v4_16`.
+  border cells under `legacy_v4_16`. (Revisited 2026-11-08, [ADR 0021](0021-one-cell-transfer-rule.md):
+  under the GHSCI method, now the default again, areas use the region's own shares and
+  tiled areas add up to it; under `legacy_v4_16` they still do not, and the area summary
+  says so with `adds_up_to_region`.)
 - A change to the area file alone rebuilds the rowless sample-point values for the means.
   About 0.4 s per distance on Las Palmas.
 - An area with very few residents paints at full strength. The list and hover show its

@@ -2768,6 +2768,8 @@ export interface components {
             indicators: components["schemas"]["AreaIndicator"][];
             /** File Overlaps */
             file_overlaps: boolean;
+            /** Adds Up To Region */
+            adds_up_to_region: boolean;
             /** Features */
             features: {
                 [key: string]: unknown;

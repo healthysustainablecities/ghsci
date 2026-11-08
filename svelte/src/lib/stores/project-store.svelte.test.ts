@@ -118,7 +118,7 @@ describe('ProjectStore autosave resilience', () => {
 		expect(put.mock.calls[0][1].body.codename).toBe('it_turin_mobility_2026_prj');
 	});
 
-	it("create() seeds legacy GHSCI's method and grid — and ONLY create() does", async () => {
+	it('create() seeds the GHSCI method on the canonical grid — and ONLY create() does', async () => {
 		// New projects record the default method and grid explicitly, so no later
 		// change of default can move them. The seed must live in create() alone:
 		// defaultProjectDraft() is spread into every hydration path, where a seed
@@ -127,8 +127,8 @@ describe('ProjectStore autosave resilience', () => {
 		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
 
 		await projectStore.create('Fresh Start');
-		expect(projectStore.config.methodology).toBe('legacy_v4_16');
-		expect(projectStore.config.aggregation).toEqual({ method: 'legacy_grid' });
+		expect(projectStore.config.methodology).toBe('legacy_v0');
+		expect(projectStore.config.aggregation).toEqual({ method: 'canonical' });
 
 		const { defaultProjectDraft } = await import('#lib/stores/project/defaults.js');
 		expect(defaultProjectDraft().aggregation).toBeUndefined();

@@ -64,6 +64,7 @@ def test_each_area_carries_its_figures_under_their_slugs() -> None:
         ],
         lambda rsid: values[rsid],
         [north, south],
+        methodology="legacy_v0",
     )
 
     first, second = (feature["properties"] for feature in summary.features)
@@ -86,6 +87,7 @@ def test_the_figures_a_map_may_colour_by_name_their_region_twin() -> None:
         ],
         lambda rsid: {},
         [_row("North")],
+        methodology="legacy_v0",
     )
     assert {i.slug: i.region_slug for i in summary.indicators} == {
         "area_pop_walkability": "pop_walkability",
@@ -110,6 +112,7 @@ def test_only_computed_numeric_figures_of_the_grain_are_read() -> None:
         ],
         values_for,
         [_row("North")],
+        methodology="legacy_v0",
     )
     assert read == [wanted]
     assert [item.slug for item in summary.indicators] == ["area_sqkm"]
@@ -117,13 +120,59 @@ def test_only_computed_numeric_figures_of_the_grain_are_read() -> None:
 
 def test_overlap_is_a_property_of_the_file() -> None:
     def overlaps(flag: bool) -> bool:
-        return area_summary([], dict, [_row("a", file_overlaps=flag)]).file_overlaps
+        rows = [_row("a", file_overlaps=flag)]
+        return area_summary([], dict, rows, methodology="legacy_v0").file_overlaps
 
     assert overlaps(True) is True
     assert overlaps(False) is False
 
 
 def test_a_project_without_areas_is_an_empty_collection() -> None:
-    summary = area_summary([], dict, [])
+    summary = area_summary([], dict, [], methodology="legacy_v0")
     assert summary.features == []
     assert summary.file_overlaps is False
+
+
+SHARES = {"cell_people_shares": {"c1": 1.0}, "cell_area_shares": {"c1": 1.0}}
+
+
+def _adds_up(methodology: str | None, *rows: FeatureGeoJSONRow) -> bool:
+    summary = area_summary([], dict, list(rows), methodology=methodology)
+    return summary.adds_up_to_region
+
+
+def test_a_tiling_file_adds_up_to_the_region_under_the_ghsci_method() -> None:
+    """ADR 0021: every cell's shares across a tiling file's areas add up to its share
+    of the region, so the areas' people add up to the city's."""
+    tiles = (
+        _row("North", file_overlaps=False, **SHARES),
+        _row("South", file_overlaps=False, **SHARES),
+    )
+    assert _adds_up("legacy_v0", *tiles) is True
+    assert _adds_up("v1", *tiles) is True
+
+
+def test_legacy_4_16_areas_do_not_add_up_to_the_region() -> None:
+    """Legacy GHSCI 4.16 counts the region's border cells whole and an area's by
+    share, so the areas never add up to the city (ADR 0021, Decision 4)."""
+    tiles = (_row("North", file_overlaps=False, **SHARES),)
+    assert _adds_up("legacy_v4_16", *tiles) is False
+
+
+def test_overlapping_areas_do_not_add_up_to_the_region() -> None:
+    assert _adds_up("legacy_v0", _row("North", file_overlaps=True, **SHARES)) is False
+
+
+def test_an_area_without_stored_shares_does_not_add_up() -> None:
+    """No population configured: the areas take planar shares, which do not tile
+    with the region's."""
+    rows = (
+        _row("North", file_overlaps=False, **SHARES),
+        _row("South", file_overlaps=False),
+    )
+    assert _adds_up("legacy_v0", *rows) is False
+
+
+def test_without_a_known_method_or_areas_nothing_is_claimed() -> None:
+    assert _adds_up(None, _row("North", file_overlaps=False, **SHARES)) is False
+    assert _adds_up("legacy_v0") is False

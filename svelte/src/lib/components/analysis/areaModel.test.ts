@@ -16,6 +16,7 @@ const INDEX = 'area_pop_walkability';
 const summary = (features: ReturnType<typeof feature>[]): AreaSummary => ({
 	type: 'FeatureCollection',
 	file_overlaps: false,
+	adds_up_to_region: true,
 	indicators: [
 		{ slug: 'area_population', name: 'Population', unit: 'people', region_slug: null },
 		{ slug: SHARE, name: 'Share', unit: 'percent_0_100', region_slug: 'pop_food' },

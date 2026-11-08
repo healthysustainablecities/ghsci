@@ -443,11 +443,28 @@ test('the grid ceiling is checked at the project grain, not the API default', as
 	await expect.element(screen.getByText(/too many grid cells/i)).toBeInTheDocument();
 });
 
-test('an unconfigured grid is the legacy grid, which has no cell ceiling to check', async () => {
+test('an unconfigured grid is the canonical grid, checked at its default cell size', async () => {
 	// `defaultProjectDraft()` seeds no aggregation section, so a draft created
 	// outside `create()` reaches this page without one. The run uses the backend
-	// default, legacy GHSCI's grid, which streams the raster's pixels: the
-	// materialisation ceiling does not apply, so no cell estimate is requested.
+	// default, the canonical grid at its default lattice (ADR 0021), so the cell
+	// estimate is asked for that grain.
+	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
+	await mount();
+	await expect
+		.poll(() =>
+			post.mock.calls.some(
+				(call) =>
+					call[0] === '/api/v1/regions/preview' &&
+					(call[1] as { body?: Record<string, unknown> })?.body?.grid_size_m === 100
+			)
+		)
+		.toBe(true);
+});
+
+test("legacy GHSCI's grid has no cell ceiling to check", async () => {
+	// It streams the raster's pixels: the materialisation ceiling does not apply,
+	// so no cell estimate is requested.
+	projectStore.config.aggregation = { method: 'legacy_grid' };
 	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
 	await mount();
 	await new Promise((resolve) => setTimeout(resolve, 400));

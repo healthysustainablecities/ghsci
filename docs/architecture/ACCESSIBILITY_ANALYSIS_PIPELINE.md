@@ -231,19 +231,22 @@ publishing for those modes at all.
 
 ## Configuration
 
-New projects default to legacy GHSCI's 100 m population grid (`legacy_grid`,
-built in the project's `metric_crs`), under the
-`legacy_v4_16` method, so their figures continue the legacy series
-(METHODOLOGY_DECISIONS.md, "The default method is legacy GHSCI 4.16"). `canonical` is the global `g1` Mollweide ladder (100 m to 1 km in 100 m steps): a
+New projects default to the canonical grid (`canonical`) under the GHSCI method
+(`legacy_v0`), so the areas of a custom-area file that tiles the region add up to it
+([ADR 0021](../adr/0021-one-cell-transfer-rule.md)). Legacy GHSCI's 100 m population grid
+(`legacy_grid`, built in the project's `metric_crs`) under the `legacy_v4_16` method is
+opt-in, for figures that continue the legacy series (METHODOLOGY_DECISIONS.md, "The
+default method is legacy GHSCI 4.16"). `canonical` is the global `g1` Mollweide ladder (100 m to 1 km in 100 m steps): a
 population source congruent with it (GHS-POP) is summed exactly per
 cell; any other source is allocated by coverage fraction, mass-conservingly. `metric_regular` (custom fishnet) builds
 a project-local grid of any cell size in a metric CRS; `raster_pixels` is an
 explicit compatibility choice whose spatial support is tied to the selected
 raster. Drafts saved before a default changed keep what they always ran on:
 the fishnet (storage migration `global/0002`, Postgres `0017`), and the
-canonical grid with `legacy_v0` (`global/0003`, Postgres `0018`). Settings ›
-Aggregation offers two choices, **Standard** (`legacy_grid`, the default) and
-**Custom** (`canonical`, with its cell size); the fishnet and raster pixels are shown
+canonical grid with `legacy_v0` (`global/0003`, Postgres `0018`), and legacy
+GHSCI's grid with `legacy_v4_16` (`global/0004`, Postgres `0025`). Settings ›
+Aggregation offers two choices, **Standard** (`legacy_grid`) and **Custom**
+(`canonical`, with its cell size, the default); the fishnet and raster pixels are shown
 only to a project that already uses them.
 
 `street_network.profile` selects the routable mode. `sample_points` configures

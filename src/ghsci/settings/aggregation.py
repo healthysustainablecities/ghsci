@@ -58,7 +58,7 @@ class RegularGridAggregation(BaseModel):
 
 class CanonicalGridAggregation(BaseModel):
     """The registered, content-addressed lattice of record (ADR 0002): the
-    canonical grid."""
+    canonical grid, the project default (ADR 0021)."""
 
     model_config = _CONFIG
 
@@ -79,7 +79,7 @@ class CanonicalGridAggregation(BaseModel):
 
 
 class LegacyGridAggregation(BaseModel):
-    """Legacy GHSCI's population grid, the project default.
+    """Legacy GHSCI's population grid, opt-in for parity with legacy GHSCI 4.16.
 
     Legacy GHSCI 4.16 clips the population raster to the buffered region's bounds
     (whole source pixels), resamples it with GDAL's ``sum`` onto ``cell_size_m``

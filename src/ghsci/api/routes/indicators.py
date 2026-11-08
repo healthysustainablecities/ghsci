@@ -111,14 +111,16 @@ async def get_area_summary(
 
     def _build() -> AreaSummaryResponse:
         backend = open_project_backend_or_404(request, project_id)
+        listing = _listing(request, repo, project_id, backend)
         return area_summary(
-            _listing(request, repo, project_id, backend).items,
+            listing.items,
             lambda rsid: backend.indicator_result.list_values_for_set(
                 IndicatorResultSetId(rsid)
             ),
             backend.feature.list_current_features_geojson(
                 feature_type_slug="custom_area"
             ),
+            methodology=listing.methodology,
         )
 
     return await get_db_gate(request).run(_build, label="indicators:area-summary")

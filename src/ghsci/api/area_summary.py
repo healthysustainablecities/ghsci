@@ -18,7 +18,11 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.api.indicator_service import IndicatorListItem
 from ghsci.api.layers_service import feature_collection
 from ghsci.indicators.builtins.custom_areas import AREA_TWINS
-from ghsci.loaders.builtins.custom_areas import FILE_OVERLAPS_ATTRIBUTE
+from ghsci.indicators.methodology import resolve_methodology
+from ghsci.loaders.builtins.custom_areas import (
+    CELL_PEOPLE_SHARES_ATTRIBUTE,
+    FILE_OVERLAPS_ATTRIBUTE,
+)
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.feature import FeatureGeoJSONRow
 
@@ -41,6 +45,13 @@ class AreaSummaryResponse(BaseModel):
     indicators: list[AreaIndicator]
     file_overlaps: bool
     """The file's polygons overlap, so colours would stack: the map draws outlines."""
+    adds_up_to_region: bool
+    """The areas' people add up to the region's, and the region's people-weighted
+    figures are the areas' people-weighted mean (ADR 0021). False under legacy
+    GHSCI 4.16, which counts the region's border cells whole and an area's by
+    share; when the file's areas overlap; when an area has no stored cell shares
+    (no population configured: planar shares, which do not tile with the
+    region's); and when there are no areas or no method to read."""
     features: list[dict[str, Any]]
 
 
@@ -48,11 +59,14 @@ def area_summary(
     items: Iterable[IndicatorListItem],
     values_for: Callable[[UUID], dict[FeatureId, float | None]],
     rows: list[FeatureGeoJSONRow],
+    *,
+    methodology: str | None,
 ) -> AreaSummaryResponse:
     """The current areas (``rows``) with every computed numeric figure of their grain.
 
     Without a finite value a figure is absent from a feature, not null, so a map's
-    no-data test and a list's sort read one thing."""
+    no-data test and a list's sort read one thing. ``methodology`` is the one the
+    areas were built with (``adds_up_to_region``)."""
     computed = [
         item
         for item in items
@@ -71,6 +85,7 @@ def area_summary(
         row.model_copy(update={"properties": {**row.properties, **figures[row.id]}})
         for row in rows
     ]
+    overlaps = any(row.properties.get(FILE_OVERLAPS_ATTRIBUTE) for row in rows)
     return AreaSummaryResponse(
         indicators=[
             AreaIndicator(
@@ -81,7 +96,17 @@ def area_summary(
             )
             for item in computed
         ],
-        file_overlaps=any(row.properties.get(FILE_OVERLAPS_ATTRIBUTE) for row in rows),
+        file_overlaps=overlaps,
+        adds_up_to_region=(
+            bool(rows)
+            and methodology is not None
+            and resolve_methodology(methodology).population_border_cells == "share"
+            and not overlaps
+            and all(
+                row.properties.get(CELL_PEOPLE_SHARES_ATTRIBUTE) is not None
+                for row in rows
+            )
+        ),
         features=feature_collection(merged, cap=len(merged)).features,
     )
 

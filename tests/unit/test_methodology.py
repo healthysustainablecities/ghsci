@@ -72,7 +72,8 @@ def test_the_stamping_sentinel_is_not_the_product_default() -> None:
     stamping the version on the rows that actually need it.
 
     ``ProjectConfig.methodology``'s default is a statement about what a NEW
-    project should compute, and it has moved: to ``legacy_v4_16`` (2026-10).
+    project should compute. It moved to ``legacy_v4_16`` (2026-10) and back to
+    ``legacy_v0`` (2026-11, ADR 0021), so today the two are equal again.
 
     They look like the same constant and are not, so this pins the invariant
     that only one of them is allowed to change.
@@ -84,9 +85,9 @@ def test_the_stamping_sentinel_is_not_the_product_default() -> None:
         "default — moving it rewrites the meaning of every historical "
         "result set that omitted the key"
     )
-    # The config default has already moved away from the sentinel, which is
-    # exactly what this test exists to allow.
-    assert ProjectConfig.model_fields["methodology"].default == "legacy_v4_16"
+    # The config default has moved away from the sentinel and back (ADR 0021),
+    # which is exactly what this test exists to allow.
+    assert ProjectConfig.model_fields["methodology"].default == "legacy_v0"
 
 
 def test_settings_literal_matches_resolvable_versions() -> None:
