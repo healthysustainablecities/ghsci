@@ -138,6 +138,7 @@ def to_persisted_batch(
             f"indicator {spec.slug!r}: non-integral value in integer batch"
         )
 
+    values = snap_to_bounds(values, spec.valid_min, spec.valid_max)
     out_of_bounds = np.zeros(len(values), dtype=bool)
     if spec.valid_min is not None:
         out_of_bounds |= values < spec.valid_min
@@ -203,6 +204,63 @@ def batch_rows(batch: KernelResultBatch) -> list[IndicatorResultRow]:
     return rows
 
 
+#: A value this close to a declared bound (absolute, scaled by ``max(1, |bound|)``)
+#: is floating-point noise from a mean or sum, not a violation (ADR 0021, decision 6).
+BOUND_SNAP_TOLERANCE = 1e-9
+
+
+def _snap_scalar(
+    value: float, valid_min: float | None, valid_max: float | None, tol: float
+) -> float:
+    if valid_min is not None and 0 < valid_min - value <= tol * max(
+        1.0, abs(valid_min)
+    ):
+        return float(valid_min)
+    if valid_max is not None and 0 < value - valid_max <= tol * max(
+        1.0, abs(valid_max)
+    ):
+        return float(valid_max)
+    return value
+
+
+def snap_to_bounds(
+    values: Any,
+    valid_min: float | None,
+    valid_max: float | None,
+    tol: float = BOUND_SNAP_TOLERANCE,
+) -> Any:
+    """Move values that overshoot a declared bound by at most ``tol`` onto it.
+
+    A population-weighted mean of cells that are all 100 can come out
+    100.00000000000004 and would be flagged ``suspect`` for exceeding
+    ``valid_max=100``. The tolerance is absolute, scaled by ``max(1, |bound|)``.
+    Values further out are unchanged (and still flagged), values inside the
+    bounds are never altered, and an absent bound snaps nothing. Returns the
+    input array itself when nothing needs to move.
+    """
+    if valid_min is None and valid_max is None:
+        return values
+
+    out = values
+    for bound, sign in ((valid_min, -1.0), (valid_max, 1.0)):
+        if bound is None:
+            continue
+        # Only the outside overshoot moves; a value inside the bounds is left alone.
+        excess = sign * (out - bound)
+        near = (excess > 0) & (excess <= tol * max(1.0, abs(bound)))
+        if near.any():
+            if out is values:
+                out = values.copy()
+            out[near] = bound
+    return out
+
+
+def _snapped(value: float | None, spec: IndicatorSpec) -> float | None:
+    if value is None:
+        return None
+    return _snap_scalar(value, spec.valid_min, spec.valid_max, BOUND_SNAP_TOLERANCE)
+
+
 def is_out_of_bounds(value: float | None, spec: IndicatorSpec) -> bool:
     """Whether a numeric value falls outside the indicator's declared range.
 
@@ -260,6 +318,7 @@ def iter_persisted_rows(
         # Only the numeric branch has bounds to check: text/categorical/json
         # values have no ordering, and a NULL row is already flagged 'null' by
         # the kernel-row validator.
+        mapped["value_numeric"] = _snapped(mapped["value_numeric"], spec)
         flagged = is_out_of_bounds(mapped["value_numeric"], spec)
         if flagged:
             out_of_bounds += 1
@@ -301,7 +360,9 @@ def intermediate_values(
                 f"indicator {spec.slug!r}: duplicate feature_id={row.feature_id}"
             )
         validate_kernel_row_value(spec, row)
-        value = map_value_to_columns(row.value, spec.value_type)["value_numeric"]
+        value = _snapped(
+            map_value_to_columns(row.value, spec.value_type)["value_numeric"], spec
+        )
         if is_out_of_bounds(value, spec):
             out_of_bounds += 1
         values[FeatureId(row.feature_id)] = value
@@ -450,6 +511,7 @@ __all__ = [
     "is_out_of_bounds",
     "iter_persisted_rows",
     "map_value_to_columns",
+    "snap_to_bounds",
     "to_persisted_rows",
     "to_persisted_batch",
     "validate_kernel_row_value",
