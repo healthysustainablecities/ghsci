@@ -1,0 +1,498 @@
+"""Tier 4 — areas that tile the region add up to it (ADR 0021, "Additivity is a test").
+
+A synthetic city through the real resolver, loaders and indicator kernels on a real
+store: an irregular pentagon near Las Palmas (not axis-aligned, so canonical grid cells
+straddle it), an uneven population raster on GHS-POP's grid but 50 m off its phase (so
+the canonical cells are allocated off-frame and share their people by source pixel,
+``population_share_basis == "pixels"``, and a cell's people share differs from its area
+share), a street lattice written as an OSM PBF, and an 8-area file that tiles the
+region: its bbox cut 4 × 2 and clipped to it.
+
+Under the GHSCI method (``legacy_v0``) the areas' people add up to the region's, the
+region's people-weighted access is the areas' people-weighted mean of theirs, and the
+areas' destination counts add up to the region's exactly, with destinations on the
+corners the areas share and on grid-cell corners. Under legacy GHSCI 4.16 the region
+counts its border cells whole, so the areas do not add up, and the area summary says so.
+
+Totals only, not cells: geodesic area does not add where an area edge splits a region
+edge, so no per-cell identity is expected (task 9 ruling 3).
+
+Destinations come from a test loader rather than the PBF: OSM stores coordinates to
+1e-7°, which moves a point off the vertex it should sit on. The street network,
+sample points and the rest come from the real chain; ``GreennessLoader`` (Sentinel-2,
+online) is left out.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import geopandas as gpd
+import numpy as np
+import osmium
+import pyproj
+import pytest
+import rasterio
+import shapely
+from osmium.osm.mutable import Node, Way
+from rasterio.transform import from_origin
+from shapely.geometry import Polygon, box
+
+import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
+
+# Registered before ``isolate_loaders`` saves the registry: the resolver imports these
+# lazily, and one first imported inside the isolation would be gone after it.
+import ghsci.loaders.builtins.custom_areas
+import ghsci.loaders.builtins.greenness
+import ghsci.loaders.builtins.network
+import ghsci.loaders.builtins.open_space
+import ghsci.loaders.builtins.poi
+import ghsci.loaders.builtins.sample_point  # noqa: F401
+from ghsci.api.area_summary import AreaSummaryResponse, area_summary
+from ghsci.api.indicator_service import IndicatorListItem
+from ghsci.indicators import indicator_registry
+from ghsci.indicators.config import indicator_params_by_slug
+from ghsci.indicators.idl import IndicatorResultInput
+from ghsci.indicators.planner import catalog_execution_order
+from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
+from ghsci.orchestration import Orchestrator, resolve_apply_args
+from ghsci.orchestration.resolver.apply_provisioning import provision_apply
+from ghsci.settings import CRSReference, RegionFromWKT
+from ghsci.settings.custom_areas import CustomAreasConfig
+from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.testing import make_osm_source, make_population_source, make_project_config
+from tests._support.backends import CONTRACT_BACKENDS, open_backend
+from tests._support.stub_chain import isolate_loaders
+
+pytestmark = [pytest.mark.integration, pytest.mark.slow]
+
+REL_TOL = 3.1e-8
+"""Σ area_population against region_population, and the people-weighted access mean:
+10× the largest relative gap the first run measured (3.05e-9 on the people, 4.4e-11 on
+the access mean, the same on DuckDB and Postgres), which failed 1e-9 on tolerance only."""
+
+REGION = Polygon(
+    [
+        (-15.442, 28.100),
+        (-15.421, 28.096),
+        (-15.412, 28.108),
+        (-15.425, 28.121),
+        (-15.440, 28.116),
+    ]
+)
+"""About 2.9 × 2.8 km of Las Palmas latitude (UTM 28N), no edge on a grid line."""
+
+_X0, _Y0, _X1, _Y1 = REGION.bounds
+_XS = np.linspace(_X0, _X1, 5)
+_YS = np.linspace(_Y0, _Y1, 3)
+TILES = [
+    box(_XS[i], _YS[j], _XS[i + 1], _YS[j + 1]).intersection(REGION)
+    for j in range(2)
+    for i in range(4)
+]
+"""The region's bbox cut 4 × 2 and clipped to it: eight areas that tile the region."""
+
+SHARED_CORNERS = [(float(_XS[i]), float(_YS[1])) for i in (1, 2, 3)]
+"""Where four areas meet: vertices of each, so on their edges in any CRS."""
+
+CATEGORY = "convenience"
+ACCESS = "pop_pct_access_500m_convenience_score"
+SLUGS = (
+    "region_population",
+    "area_population",
+    f"dest_count_{CATEGORY}",
+    f"area_dest_count_{CATEGORY}",
+    ACCESS,
+    f"area_{ACCESS}",
+)
+_SEED = 20261108
+
+
+@dataclass(frozen=True)
+class City:
+    """What one run of the tiled city computed, read back from the store."""
+
+    region_population: float
+    area_population: dict[Any, float]
+    region_access: float
+    area_access: dict[Any, float]
+    region_dest_count: float
+    area_dest_count: dict[Any, float]
+    whole_cell_population: float
+    """Σ people over every grid cell that touches the region, from the geometry."""
+    share_bases: set[str | None]
+    people_share_differs: bool
+    """Some area's people share of a cell is not its area share of it."""
+    destinations_on_shared_corners: int
+    destinations_on_cell_corners: int
+    summary: AreaSummaryResponse
+
+
+def _write_population(path: Path) -> None:
+    """GHS-POP's CRS and 100 m pixels, origin 50 m off its lattice; uneven people,
+    a fifth of the pixels empty."""
+    to_mollweide = pyproj.Transformer.from_crs(
+        "EPSG:4326", "ESRI:54009", always_xy=True
+    )
+    xs, ys = to_mollweide.transform(
+        [_X0 - 0.01, _X1 + 0.01, _X0 - 0.01, _X1 + 0.01],
+        [_Y0 - 0.01, _Y0 - 0.01, _Y1 + 0.01, _Y1 + 0.01],
+    )
+    west = math.floor(min(xs) / 100.0) * 100.0 + 50.0
+    north = math.ceil(max(ys) / 100.0) * 100.0 + 50.0
+    width = math.ceil((max(xs) - west) / 100.0) + 2
+    height = math.ceil((north - min(ys)) / 100.0) + 2
+    rng = np.random.default_rng(_SEED)
+    people = rng.integers(0, 300, size=(height, width)).astype("float32")
+    people[rng.random((height, width)) < 0.2] = 0.0
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=height,
+        width=width,
+        count=1,
+        dtype="float32",
+        crs="ESRI:54009",
+        transform=from_origin(west, north, 100.0, 100.0),
+        nodata=-200.0,
+    ) as dst:
+        dst.write(people, 1)
+
+
+def _write_streets(path: Path) -> None:
+    """A lattice of residential streets every ~150 m over the region and a margin.
+    The header carries bounds, which legacy GHSCI's network build reads."""
+    step = 0.0015
+    lons = np.arange(_X0 - 0.006, _X1 + 0.006, step)
+    lats = np.arange(_Y0 - 0.006, _Y1 + 0.006, step)
+    header = osmium.io.Header()
+    header.add_box(
+        osmium.osm.Box(
+            osmium.osm.Location(-16.0, 27.5), osmium.osm.Location(-15.0, 28.5)
+        )
+    )
+    header.set("osmosis_replication_timestamp", "2026-01-01T00:00:00Z")
+    node: dict[tuple[int, int], int] = {}
+    with osmium.SimpleWriter(str(path), header=header, overwrite=True) as writer:
+        for i, lon in enumerate(lons):
+            for j, lat in enumerate(lats):
+                node[i, j] = len(node) + 1
+                writer.add_node(Node(id=node[i, j], location=(lon, lat)))
+        street = 0
+        for i in range(len(lons)):
+            street += 1
+            nodes = [node[i, j] for j in range(len(lats))]
+            writer.add_way(Way(id=street, nodes=nodes, tags={"highway": "residential"}))
+        for j in range(len(lats)):
+            street += 1
+            nodes = [node[i, j] for i in range(len(lons))]
+            writer.add_way(Way(id=street, nodes=nodes, tags={"highway": "residential"}))
+
+
+def _write_areas(path: Path) -> None:
+    gpd.GeoDataFrame(
+        {"name": [f"Tile {k}" for k in range(len(TILES))]},
+        geometry=TILES,
+        crs="EPSG:4326",
+    ).to_file(path)
+
+
+def _destinations(cells: list[Any]) -> list[tuple[float, float]]:
+    """Points on the areas' shared corners, on the corners of cells wholly inside the
+    region, and scattered inside it (never on its own boundary)."""
+    inside = [
+        cell
+        for cell in cells
+        if (cell.attributes_json or {}).get("analysis_region_area_fraction") == 1.0
+    ]
+    corners = [
+        shapely.from_wkb(cell.geometry_wkb_hex).exterior.coords[0]
+        for cell in sorted(inside, key=lambda cell: cell.source_record_ref)[::40]
+    ]
+    rng = np.random.default_rng(_SEED)
+    scattered = [
+        (float(x), float(y))
+        for x, y in rng.uniform([_X0, _Y0], [_X1, _Y1], size=(60, 2))
+        if REGION.buffer(-1e-4).contains(shapely.Point(x, y))
+    ]
+    return SHARED_CORNERS + [(float(x), float(y)) for x, y, *_ in corners] + scattered
+
+
+def _shops_loader() -> type:
+    """Convenience stores at exact coordinates, in place of ``PoiLoader``. Registered
+    on call, so only inside ``isolate_loaders``."""
+
+    @source_loader(
+        provider="derived",
+        integration_role="poi",
+        upstream_loaders=["region", "raster_grid"],
+        transformation_steps=["derive"],
+        standardized_contract="vector_v1",
+        produces_feature_types=["poi"],
+    )
+    class Shops:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            cells = [
+                feature
+                for feature in upstreams["raster_grid"].applied["features"]
+                if feature.type_slug == "grid_cell"
+            ]
+            return CuratedWriteBatch(
+                features=[
+                    FeatureWrite(
+                        feature_type_id=ctx.params["feature_type_id"],
+                        type_slug="poi",
+                        source_id=ctx.source_id,
+                        ingestion_run_id=ctx.ingestion_run_id,
+                        geometry_wkb_hex=shapely.to_wkb(
+                            shapely.Point(x, y), hex=True
+                        ).upper(),
+                        source_record_ref=f"shop:{index}",
+                        attributes_json={"category_id": CATEGORY},
+                        valid_from=datetime.now(UTC),
+                    )
+                    for index, (x, y) in enumerate(_destinations(cells))
+                ]
+            )
+
+    return Shops
+
+
+def _closure(*slugs: str) -> list[str]:
+    """``slugs`` and every result they read, in run order."""
+    needed: set[str] = set()
+    pending = list(slugs)
+    while pending:
+        slug = pending.pop()
+        if slug not in needed:
+            needed.add(slug)
+            pending += [
+                inp.dependency_indicator_slug
+                for inp in indicator_registry.get_spec(slug).inputs.values()
+                if isinstance(inp, IndicatorResultInput)
+            ]
+    return [slug for slug in catalog_execution_order() if slug in needed]
+
+
+def _compute(backend: Any, tmp: Path, methodology: str) -> City:
+    pop, streets, areas = tmp / "pop.tif", tmp / "city.osm.pbf", tmp / "areas.geojson"
+    _write_population(pop)
+    _write_streets(streets)
+    _write_areas(areas)
+    project_id = ProjectId(uuid4())
+    config = make_project_config(
+        codename=f"tiled-{str(project_id)[-12:]}",
+        region=RegionFromWKT(wkt=REGION.wkt),
+        metric_crs=CRSReference(id="EPSG:32628"),
+        population=make_population_source(
+            params={"source_path": str(pop), "validate_as_cog": False}
+        ),
+        osm=make_osm_source(params={"source_path": str(streets)}),
+        custom_areas=CustomAreasConfig(path=str(areas)),
+        methodology=methodology,
+    )
+    backend.project_config.save_intent(project_id, config)
+    snapshot = backend.project_config.create_snapshot(
+        project_id, config, source="api", code_version="test"
+    )
+    project = backend.open_project_backend(project_id)
+    project.indicator_catalog.sync(indicator_registry.to_manifest())
+    with project.unit_of_work():
+        provision_apply(config, project)
+    resolved = resolve_apply_args(config, project)
+    shops_loader = _shops_loader()
+    loaders = [
+        shops_loader if cls.__name__ == "PoiLoader" else cls
+        for cls in resolved.loader_classes
+        if cls.__name__ != "GreennessLoader"
+    ]
+    params = {
+        role: role_params
+        for role, role_params in resolved.params_by_role.items()
+        if role != "greenness"
+    }
+    params["poi"] = {"feature_type_id": params["poi"]["feature_type_id"]}
+    slugs = _closure(*SLUGS)
+    overrides = indicator_params_by_slug(config, slugs)
+    run = Orchestrator(
+        global_backend=backend,
+        project_backend=project,
+        project_id=project_id,
+        config_snapshot_id=snapshot.id,
+        scratch_dir=tmp / "scratch",
+        artifact_dir=tmp / "artifacts",
+        code_version="test",
+        loader_classes=loaders,
+        indicator_slugs=slugs,
+        params_by_slug=overrides,
+        sources={
+            role: source
+            for role, source in resolved.sources.items()
+            if role != "greenness"
+        },
+        params_by_role=params,
+        network_mode=resolved.network_mode,
+        methodology=methodology,
+    ).run()
+    assert run.status == "succeeded"
+
+    current = project.indicator_result.current_succeeded_sets_by_slug(
+        network_mode=resolved.network_mode
+    )
+
+    def values(slug: str) -> dict[Any, float]:
+        return dict(project.indicator_result.list_values_for_set(current[slug].id))
+
+    def one(slug: str) -> float:
+        [value] = values(slug).values()
+        return value
+
+    cells = project.feature.list_current_features(feature_type_slug="grid_cell")
+    people = project.observation.list_current_values(
+        attribute_key="population_total", feature_type_slug="grid_cell"
+    )
+    footprints = shapely.from_wkb([cell.geometry_wkb_hex for cell in cells])
+    touching = shapely.area(shapely.intersection(footprints, REGION)) > 0
+    area_rows = project.feature.list_current_features(feature_type_slug="custom_area")
+    stored = [area.attributes_json or {} for area in area_rows]
+    shops = project.feature.list_current_features(feature_type_slug="poi")
+    shop_points = shapely.from_wkb([shop.geometry_wkb_hex for shop in shops])
+    tiles = shapely.from_wkb([area.geometry_wkb_hex for area in area_rows])
+    computed = [
+        IndicatorListItem(
+            slug=slug,
+            name=slug,
+            result_grain="custom_area",
+            computation_kind=spec.computation_kind,
+            value_type=spec.value_type,
+            unit=spec.unit,
+            execution_order=0,
+            computed=True,
+            result_set_id=current[slug].id,
+            completed_at=current[slug].completed_at,
+        )
+        for slug in current
+        if (spec := indicator_registry.get_spec(slug)).result_grain == "custom_area"
+    ]
+    return City(
+        region_population=one("region_population"),
+        area_population=values("area_population"),
+        region_access=one(ACCESS),
+        area_access=values(f"area_{ACCESS}"),
+        region_dest_count=one(f"dest_count_{CATEGORY}"),
+        area_dest_count=values(f"area_dest_count_{CATEGORY}"),
+        whole_cell_population=math.fsum(
+            people[cell.id] for cell, hit in zip(cells, touching, strict=True) if hit
+        ),
+        share_bases={
+            (cell.attributes_json or {}).get("population_share_basis") for cell in cells
+        },
+        people_share_differs=any(
+            abs(share - (attrs.get("cell_area_shares") or {}).get(cell, 0.0)) > 1e-3
+            for attrs in stored
+            for cell, share in (attrs.get("cell_people_shares") or {}).items()
+        ),
+        destinations_on_shared_corners=sum(
+            int(np.count_nonzero(shapely.touches(tiles, point))) >= 2
+            for point in shop_points
+        ),
+        destinations_on_cell_corners=sum(
+            int(np.count_nonzero(shapely.touches(footprints, point))) >= 2
+            for point in shop_points
+        ),
+        summary=area_summary(
+            computed,
+            lambda rsid: project.indicator_result.list_values_for_set(rsid),
+            project.feature.list_current_features_geojson(
+                feature_type_slug="custom_area"
+            ),
+            methodology=methodology,
+        ),
+    )
+
+
+@pytest.fixture(
+    scope="module",
+    params=[
+        (backend, methodology)
+        for backend in CONTRACT_BACKENDS
+        for methodology in ("legacy_v0", "legacy_v4_16")
+    ],
+    ids=lambda param: "-".join(param),
+)
+def city(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[tuple[str, City]]:
+    backend_kind, methodology = request.param
+    tmp = tmp_path_factory.mktemp(f"tiled-{backend_kind}-{methodology}")
+    with isolate_loaders(), open_backend(backend_kind, tmp / "backend") as backend:
+        yield methodology, _compute(backend, tmp, methodology)
+
+
+def _relative_gap(value: float, reference: float) -> float:
+    return abs(value - reference) / abs(reference)
+
+
+def test_the_fixture_reaches_the_cases_additivity_is_about(
+    city: tuple[str, City],
+) -> None:
+    _, figures = city
+    assert figures.share_bases == {"pixels"}
+    assert figures.people_share_differs
+    assert len(figures.area_population) == len(TILES)
+    assert figures.destinations_on_shared_corners == len(SHARED_CORNERS)
+    assert figures.destinations_on_cell_corners >= 1
+
+
+def test_the_areas_people_add_up_to_the_regions(city: tuple[str, City]) -> None:
+    methodology, figures = city
+    total = math.fsum(figures.area_population.values())
+    if methodology == "legacy_v0":
+        assert _relative_gap(total, figures.region_population) <= REL_TOL
+    else:
+        # Legacy 4.16 counts the region's border cells whole and an area's by share.
+        assert (
+            _relative_gap(figures.region_population, figures.whole_cell_population)
+            <= REL_TOL
+        )
+        assert _relative_gap(total, figures.region_population) > 0.01
+
+
+def test_the_regions_access_is_the_areas_people_weighted_mean(
+    city: tuple[str, City],
+) -> None:
+    methodology, figures = city
+    if methodology != "legacy_v0":
+        pytest.skip("additive under the GHSCI method only")
+    people, access = figures.area_population, figures.area_access
+    assert set(access) == set(people)
+    mean = math.fsum(access[area] * people[area] for area in access) / math.fsum(
+        people.values()
+    )
+    assert _relative_gap(mean, figures.region_access) <= REL_TOL
+
+
+def test_the_areas_destinations_add_up_to_the_regions_exactly(
+    city: tuple[str, City],
+) -> None:
+    _, figures = city
+    assert figures.region_dest_count > len(SHARED_CORNERS)
+    assert sum(figures.area_dest_count.values()) == figures.region_dest_count
+
+
+def test_the_area_summary_says_whether_the_areas_add_up(
+    city: tuple[str, City],
+) -> None:
+    methodology, figures = city
+    assert figures.summary.adds_up_to_region is (methodology == "legacy_v0")
+    assert not figures.summary.file_overlaps
