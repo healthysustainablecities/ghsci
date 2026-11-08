@@ -60,6 +60,186 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "area_dest_count_bar": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'bar' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: bars",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_cafe": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'cafe' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: cafes",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_convenience": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'convenience' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: convenience stores",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_fast_food": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'fast_food' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: fast food outlets",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_food_court": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'food_court' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: food courts",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_fresh_food_market": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'fresh_food_market' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: fresh food shops and markets",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_pt_osm_any": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'pt_any' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: public transport stops",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_pub": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'pub' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: pubs",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_restaurant": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'restaurant' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: restaurants",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "area_grid_cell_count": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -1125,7 +1305,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Number of sample points inside the custom area, its edge included.",
+      "description": "Number of sample points inside the custom area; a point on an edge shared by areas counts in the lowest-id one.",
       "materializations_json": {
         "kinds": []
       },
@@ -1745,7 +1925,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'bar' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_bar'. Cells with none emit 0.",
+      "description": "Number of 'bar' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_bar'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1765,7 +1945,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'cafe' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_cafe'. Cells with none emit 0.",
+      "description": "Number of 'cafe' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_cafe'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1785,7 +1965,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'convenience' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_convenience'. Cells with none emit 0.",
+      "description": "Number of 'convenience' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_convenience'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1805,7 +1985,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'fast_food' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_fast_food'. Cells with none emit 0.",
+      "description": "Number of 'fast_food' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_fast_food'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1825,7 +2005,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'food_court' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_food_court'. Cells with none emit 0.",
+      "description": "Number of 'food_court' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_food_court'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1845,7 +2025,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'fresh_food_market' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_fresh_food_market'. Cells with none emit 0.",
+      "description": "Number of 'fresh_food_market' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_fresh_food_market'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1865,7 +2045,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'pt_any' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_pt_osm_any'. Cells with none emit 0.",
+      "description": "Number of 'pt_any' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_pt_osm_any'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1885,7 +2065,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'pub' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_pub'. Cells with none emit 0.",
+      "description": "Number of 'pub' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_pub'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1905,7 +2085,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'restaurant' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_restaurant'. Cells with none emit 0.",
+      "description": "Number of 'restaurant' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_restaurant'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -6371,6 +6551,348 @@
         "filters_json": {},
         "input_alias": "value",
         "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_bar": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_cafe": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_convenience": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_fast_food": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_food_court": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_fresh_food_market": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_pt_osm_any": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_pub": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_restaurant": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true

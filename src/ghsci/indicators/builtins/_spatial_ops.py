@@ -12,6 +12,7 @@ primitives, not formulas that change with a family.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Literal
 
 import numpy as np
@@ -131,6 +132,53 @@ def points_per_polygon(
     )
 
 
+def one_owner(points_xy: Any, polygons: Any, owner_ids: Sequence[Any]) -> Any:
+    """For each point of ``points_xy`` (``(n, 2)``), the index of the polygon that owns
+    it, or ``-1``: the lowest-id polygon (by ``str`` of ``owner_ids``) that ``covers``
+    it. A point on a shared edge is owned once, never by every polygon it touches
+    (ADR 0021). The one tie-break; :func:`point_owners` reuses it."""
+    from shapely.strtree import STRtree
+
+    points = np.asarray(shapely.points(np.asarray(points_xy).reshape(-1, 2)))
+    owner = np.full(len(points), -1, dtype=np.intp)
+    if not len(points) or not len(polygons):
+        return owner
+    rank = np.empty(len(owner_ids), dtype=np.intp)
+    rank[np.argsort([str(i) for i in owner_ids], kind="stable")] = np.arange(
+        len(owner_ids)
+    )
+    polygon_at, point_at = STRtree(points).query(polygons, predicate="covers")
+    best = np.full(len(points), np.iinfo(np.intp).max, dtype=np.intp)
+    np.minimum.at(best, point_at, rank[polygon_at])
+    by_rank = np.empty_like(rank)
+    by_rank[rank] = np.arange(len(rank))
+    covered = best != np.iinfo(np.intp).max
+    owner[covered] = by_rank[best[covered]]
+    return owner
+
+
+def point_owners(points_xy: Any, polygons: Any, owner_ids: Sequence[Any]) -> Any:
+    """``(point index, polygon index)`` pairs for polygons that may overlap: a point
+    belongs to every polygon whose interior holds it, and one lying only on boundaries
+    goes to the lowest-id polygon that covers it (:func:`one_owner`), so a point
+    on a shared edge counts once and a point inside two overlapping areas counts in both."""
+    from shapely.strtree import STRtree
+
+    points = np.asarray(shapely.points(np.asarray(points_xy).reshape(-1, 2)))
+    if not len(points) or not len(polygons):
+        return np.empty((0, 2), dtype=np.intp)
+    polygon_at, point_at = STRtree(points).query(polygons, predicate="contains")
+    owner = one_owner(points_xy, polygons, owner_ids)
+    edge = np.flatnonzero((owner >= 0) & ~np.isin(np.arange(len(points)), point_at))
+    pairs = np.concatenate(
+        [
+            np.column_stack([point_at, polygon_at]),
+            np.column_stack([edge, owner[edge]]),
+        ]
+    ).astype(np.intp)
+    return pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]
+
+
 def cell_intersection_counts(points: Any, polygons: Any) -> Any:
     """Intersection POINTS in each polygon, as an int array: legacy ``ST_Contains``
     (boundary-exclusive, so a centroid on a shared edge is in neither cell and is
@@ -206,6 +254,8 @@ __all__ = [
     "lattice_cell_bounds",
     "network_crs",
     "network_sentinel",
+    "one_owner",
+    "point_owners",
     "points_per_polygon",
     "methodology_field",
     "region_area_km2",

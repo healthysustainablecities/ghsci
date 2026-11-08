@@ -232,12 +232,14 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +93 (custom areas): every area figure reads the areas, the 20 grid ones the
         # cells, and all but ``area_sqkm`` the network sentinel, for its metric CRS.
         # +45 (urban heat): the areas, the cells and the sentinel of its 15 area twins.
-        "feature_spatial_pushdown": 188,
+        # +18 (ADR 0021): the areas and the sentinel of the nine area_dest_count_*.
+        "feature_spatial_pushdown": 206,
         # +18 (G2): the destination points each category's grid and regional count
         # read (coordinates + ``category_id``).
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
         # +15 (custom areas): the sample points of the 14 means and the point count.
-        "feature_points_pushdown": 54,
+        # +9 (ADR 0021): the destinations of the nine area_dest_count_* twins.
+        "feature_points_pushdown": 63,
         # +2 (S3.6): the network sentinel the two ``grid_intersection_*`` indicators
         # read, flat like the regional intersection indicators'.
         # +27 (G2): the network sentinel (18) and the region rows (9) the destination

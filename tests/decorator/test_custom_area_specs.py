@@ -17,8 +17,8 @@ SPECS = {spec.slug: spec for spec in indicator_registry.all_specs()}
 AREA_SPECS = [spec for spec in SPECS.values() if spec.result_grain == "custom_area"]
 
 
-def test_the_grain_has_its_54_indicators_under_one_prefix() -> None:
-    assert len(AREA_SPECS) == 54
+def test_the_grain_has_its_63_indicators_under_one_prefix() -> None:
+    assert len(AREA_SPECS) == 63
     assert all(spec.slug.startswith("area_") for spec in AREA_SPECS)
 
 

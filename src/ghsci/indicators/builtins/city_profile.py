@@ -66,6 +66,7 @@ from ghsci.indicators.builtins._spatial_ops import (
     methodology_field,
     network_crs,
     network_sentinel,
+    one_owner,
     points_per_polygon,
     region_area_km2,
     region_in,
@@ -581,8 +582,9 @@ def _grid_destinations(category_id: str) -> KernelBody:
     def count(
         ctx: IndicatorContext, inputs: dict[str, Any], _params: Any
     ) -> IndicatorResultBatch:
-        """Destinations in each grid cell, a point on a cell's edge counted in every
-        cell it touches (legacy ``ST_Intersects``). Cells with none emit 0."""
+        """Destinations in each grid cell, a point on a cell's edge counted in the
+        lowest-id cell that covers it (ADR 0021); under ``whole`` in every cell it
+        touches (legacy ``ST_Intersects``). Cells with none emit 0."""
         cells = list(inputs["grid_cells"])
         crs = network_crs(inputs)
         if crs is None or not cells:
@@ -594,7 +596,11 @@ def _grid_destinations(category_id: str) -> KernelBody:
             exact_bounds=lattice_cell_bounds(ctx),
         )
         points = _destination_points(inputs["destinations"], category_id, crs)
-        counts = points_per_polygon(points, polygons, predicate="intersects")
+        if methodology_field(ctx, "population_border_cells", "share") == "whole":
+            counts = points_per_polygon(points, polygons, predicate="intersects")
+        else:
+            owner = one_owner(points, polygons, [cell.id for cell in cells])
+            counts = np.bincount(owner[owner >= 0], minlength=len(cells))
         return IndicatorResultBatch(
             feature_ids=[cell.id for cell in cells], values=counts.tolist()
         )
@@ -655,7 +661,8 @@ def _destination_count(dest: Destination) -> PointCount:
         grid_description=(
             f"Number of {dest.criterion!r} destinations in each grid cell "
             "(legacy ``population_dest_summary``), a point on a cell's edge "
-            f"counted in every cell it touches; the grid-grain twin of {region!r}. "
+            "counted in one cell (every cell it touches under legacy_v4_16); "
+            f"the grid-grain twin of {region!r}. "
             "Cells with none emit 0."
         ),
         grid_inputs={

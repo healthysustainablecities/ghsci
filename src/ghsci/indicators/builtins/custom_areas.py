@@ -45,20 +45,25 @@ from ghsci.indicators.builtins._spatial_ops import (
     lattice_cell_bounds,
     methodology_field,
     network_crs,
+    point_owners,
     points_per_polygon,
     region_area_km2,
     region_polygon,
 )
 from ghsci.indicators.builtins.accessibility import _intersection_rule
 from ghsci.indicators.builtins.city_profile import (
+    _DESTINATION_POINTS,
     IntersectionCountParams,
     Ratio,
     _build_ratio,
+    _destination_points,
     _network_intersection_points,
 )
 from ghsci.indicators.builtins.destinations import (
+    COUNTED,
     ROUTED,
     Access,
+    count_slug,
     grid_access_slug,
     score_slug,
 )
@@ -218,21 +223,25 @@ def _cell_shares(
 
 
 def _points_in_areas(ctx: Any, inputs: dict[str, Any]) -> dict[Any, list[Any]]:
-    """``{area id: sample-point ids}``: legacy's ``ST_Intersects``, the area's edge
-    included. Sample points are stored in the network's CRS, so the areas move."""
+    """``{area id: sample-point ids}``: a point belongs to every area whose interior
+    holds it, one on boundaries only to the lowest-id area that covers it, so an edge
+    shared by two areas counts once (ADR 0021; ``point_owners``). Sample points are
+    stored in the network's CRS, so the areas move."""
 
     def compute() -> dict[Any, list[Any]]:
         crs = network_crs(inputs)
         points = inputs["points"]
         if crs is None or not inputs["areas"] or not len(points):
             return {}
-        tree = STRtree(shapely.points(points.x, points.y))
-        area_at, point_at = tree.query(
-            _area_polygons(inputs, crs), predicate="intersects"
+        areas = inputs["areas"]
+        pairs = point_owners(
+            np.column_stack([points.x, points.y]),
+            _area_polygons(inputs, crs),
+            [area.id for area in areas],
         )
         found: dict[Any, list[Any]] = {}
-        for a, p in zip(area_at.tolist(), point_at.tolist(), strict=True):
-            found.setdefault(inputs["areas"][a].id, []).append(points.ids[p])
+        for p, a in pairs.tolist():
+            found.setdefault(areas[a].id, []).append(points.ids[p])
         return found
 
     return cast(dict[Any, list[Any]], _once(ctx, "custom_area_points", compute))
@@ -413,6 +422,70 @@ _POINT_MEANS: tuple[_PointMean, ...] = (
     ),
 )
 
+
+class _DestCount(NamedTuple):
+    slug: str
+    name: str
+    noun: str
+    criterion: str
+
+
+_DEST_COUNTS: tuple[_DestCount, ...] = tuple(
+    _DestCount(
+        slug=area_slug(count_slug(dest.key)),
+        name=f"Destination count per custom area: {str(dest.count_noun).lower()}",
+        noun=str(dest.count_noun).lower(),
+        criterion=dest.criterion,
+    )
+    for dest in COUNTED
+)
+"""One row per counted destination, over the list the grid and region counts use."""
+
+
+def _dest_count_kernel(criterion: str) -> KernelBody:
+    def kernel(
+        ctx: IndicatorContext, inputs: dict[str, Any], params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        crs = network_crs(inputs)
+        areas = inputs["areas"]
+        if crs is None or not areas:
+            return
+        points = _destination_points(inputs["destinations"], criterion, crs)
+        counts = np.zeros(len(areas), dtype=int)
+        pairs = point_owners(points, _area_polygons(inputs, crs), [a.id for a in areas])
+        np.add.at(counts, pairs[:, 1], 1)
+        for area, count in zip(areas, counts.tolist(), strict=True):
+            yield IndicatorResultRow(feature_id=area.id, value=count)
+
+    return kernel
+
+
+def _build_dest_count(row: _DestCount) -> tuple[dict[str, Any], KernelBody]:
+    return dict(
+        slug=row.slug,
+        name=row.name,
+        description=(
+            f"Number of {row.criterion!r} destinations in each custom area: a point "
+            "inside one area counts there, a point on an edge shared by areas in the "
+            "lowest-id one, so tiling areas add up to the region's count."
+        ),
+        category=Topic.DESTINATIONS,
+        output_of=count_slug(row.slug.removeprefix("area_dest_count_")),
+        version="1",
+        computation_kind="direct",
+        result_grain="custom_area",
+        value_type="numeric",
+        unit="count",
+        valid_min=0.0,
+        aggregation_method="sum",
+        inputs={
+            "areas": _AREAS,
+            "network": _NETWORK,
+            "destinations": _DESTINATION_POINTS,
+        },
+    ), _dest_count_kernel(row.criterion)
+
+
 _AREA_RATIOS: tuple[Ratio, ...] = (
     Ratio(
         slug="area_pop_per_sqkm",
@@ -555,7 +628,10 @@ def compute_area_grid_cell_count(
 @indicator(
     slug="area_sample_point_count",
     name="Sample points in each custom area",
-    description="Number of sample points inside the custom area, its edge included.",
+    description=(
+        "Number of sample points inside the custom area; a point on an edge shared "
+        "by areas counts in the lowest-id one."
+    ),
     category=Topic.CITY_PROFILE,
     output_of="urban_sample_point_count",
     version="1",
@@ -617,6 +693,7 @@ _REGISTERED = (
     *register_from_table(_WEIGHTED, _build_weighted, module=__name__),
     *register_from_table(_POINT_MEANS, _build_point_mean, module=__name__),
     *register_from_table(_AREA_RATIOS, _build_ratio, module=__name__),
+    *register_from_table(_DEST_COUNTS, _build_dest_count, module=__name__),
 )
 
 

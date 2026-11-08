@@ -347,3 +347,77 @@ def test_grid_cell_count_is_geometric_not_populated() -> None:
 def test_stored_shares_are_capped_at_one() -> None:
     area = _stored(box(0, 0, 1, 1), {WEST.id: 1.0000000000000002})
     assert _cell_shares(_ctx(), _inputs(areas=[area])) == {area.id: {WEST.id: 1.0}}
+
+
+# --- Points belong to one boundary (ADR 0021) ---
+
+
+def test_point_on_shared_edge_counted_once() -> None:
+    from ghsci.indicators.builtins._spatial_ops import one_owner, point_owners
+
+    left, right = box(0, 0, 1, 1), box(1, 0, 2, 1)
+    polygons = np.array([left, right])
+    ids = ["a", "b"]
+    xy = np.array([[1.0, 0.5], [0.5, 0.5], [5.0, 5.0]])
+    assert one_owner(xy, polygons, ids).tolist() == [0, 0, -1]
+    # Order of the polygons does not matter, the lowest id does.
+    assert one_owner(xy, polygons[::-1], ids[::-1]).tolist() == [1, 1, -1]
+    assert point_owners(xy, polygons, ids).tolist() == [[0, 0], [1, 0]]
+
+
+def test_point_on_shared_edge_counted_once_for_areas() -> None:
+    a, b = _feature(box(0, 0, 1, 1)), _feature(box(1, 0, 2, 1))
+    inputs = {
+        "areas": [a, b],
+        "points": _points([(1.0, 0.5)]),
+        "network": _network(),
+    }
+    first, second = sorted([a, b], key=lambda f: str(f.id))
+    found = _by_area(compute_area_sample_point_count(None, inputs, None))
+    assert found == {first.id: 1, second.id: 0}
+
+
+def test_point_inside_two_overlapping_areas_counts_in_both() -> None:
+    a, b = _feature(box(0, 0, 2, 1)), _feature(box(1, 0, 3, 1))
+    inputs = {
+        "areas": [a, b],
+        "points": _points([(1.5, 0.5), (0.5, 0.5)]),
+        "network": _network(),
+    }
+    assert _by_area(compute_area_sample_point_count(None, inputs, None)) == {
+        a.id: 2,
+        b.id: 1,
+    }
+
+
+def _destinations(xy: list[tuple[float, float]]) -> PointFeatures:
+    return PointFeatures(
+        ids=[uuid4() for _ in xy],
+        ingestion_run_ids=[uuid4() for _ in xy],
+        x=np.array([x for x, _ in xy]),
+        y=np.array([y for _, y in xy]),
+        attributes={"category_id": ["park"] * len(xy)},
+    )
+
+
+def test_area_dest_counts_add_up_to_region() -> None:
+    from ghsci.indicators.builtins._spatial_ops import count_in_polygon
+    from ghsci.indicators.builtins.custom_areas import _dest_count_kernel
+
+    areas = [_feature(box(i, 0, i + 1, 1)) for i in range(3)]
+    xy = [(1.0, 0.5), (2.0, 0.5), (0.5, 0.5), (2.5, 0.2), (0.0, 0.0), (3.0, 1.0)]
+    inputs = {"areas": areas, "network": _network(), "destinations": _destinations(xy)}
+    rows = list(_dest_count_kernel("park")(None, inputs, None))
+    assert sum(row.value for row in rows) == len(xy)
+    region = box(0, 0, 3, 1)
+    assert count_in_polygon(region, *np.array(xy).T, predicate="intersects") == len(xy)
+
+
+def test_area_dest_counts_are_registered_over_the_counted_categories() -> None:
+    from ghsci.indicators.builtins.custom_areas import _DEST_COUNTS
+    from ghsci.indicators.builtins.destinations import COUNTED, count_slug
+
+    assert [row.slug for row in _DEST_COUNTS] == [
+        f"area_{count_slug(d.key)}" for d in COUNTED
+    ]
+    assert len(_DEST_COUNTS) == 9
