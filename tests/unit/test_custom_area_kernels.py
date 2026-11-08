@@ -265,3 +265,74 @@ def test_area_is_measured_as_the_region_is() -> None:
     }
     [row] = compute_area_sqkm(_ctx(region_area="geodesic"), {"areas": [area]}, None)
     assert row.value == pytest.approx(123.0, rel=0.01)
+
+
+def _stored(
+    geom: Any, people: dict[Any, float], area: dict[Any, float] | None = None
+) -> Any:
+    """``people``/``area`` are keyed by cell id, as the loader stores them as text."""
+    return _feature(
+        geom,
+        cell_people_shares={str(c): s for c, s in people.items()},
+        cell_area_shares={str(c): s for c, s in (area or people).items()},
+    )
+
+
+def test_shares_come_from_the_area_under_share() -> None:
+    far = _stored(box(50, 50, 51, 51), {EAST.id: 0.3}, {EAST.id: 0.2})
+    inputs = _inputs(areas=[far])
+    assert _cell_shares(_ctx(), inputs) == {far.id: {EAST.id: 0.3}}
+    assert _cell_shares(_ctx(), inputs, basis="area") == {far.id: {EAST.id: 0.2}}
+
+
+def test_stored_shares_keep_only_cells_in_the_inputs() -> None:
+    stranger = _feature(box(5, 5, 6, 6))
+    area = _stored(box(0, 0, 1, 1), {WEST.id: 0.5, stranger.id: 0.5})
+    assert _cell_shares(_ctx(), _inputs(areas=[area])) == {area.id: {WEST.id: 0.5}}
+
+
+def test_whole_keeps_planar_rule() -> None:
+    area = _stored(box(0, 0, 1.5, 1), {WEST.id: 0.3, EAST.id: 0.3})
+    legacy = _ctx(population_border_cells="whole")
+    for basis in ("people", "area"):
+        assert _cell_shares(legacy, _inputs(areas=[area]), basis=basis) == {
+            area.id: {WEST.id: 1.0, EAST.id: 0.5}
+        }
+
+
+def test_overlapping_areas_keep_their_own_shares() -> None:
+    a = _stored(box(0, 0, 1, 1), {WEST.id: 0.8})
+    b = _stored(box(0, 0, 1, 1), {WEST.id: 0.8})
+    people = _by_area(compute_area_population(_ctx(), _inputs(areas=[a, b]), None))
+    assert people == {a.id: pytest.approx(80.0), b.id: pytest.approx(80.0)}
+
+
+def test_missing_stored_shares_fall_back_to_planar() -> None:
+    stored = _stored(box(50, 50, 51, 51), {WEST.id: 0.25})
+    inputs = _inputs(areas=[stored, NEAR])
+    shares = _cell_shares(_ctx(), inputs)
+    assert shares[stored.id] == {WEST.id: 0.25}
+    assert shares[NEAR.id] == {WEST.id: 1.0, EAST.id: 0.5}
+    rows = {r.feature_id: r for r in compute_area_population(_ctx(), inputs, None)}
+    assert rows[stored.id].lineage_json == {
+        "weight": "cell_share",
+        "assumption": "uniform_population_within_source_pixel",
+    }
+    assert rows[NEAR.id].lineage_json == {
+        "population_boundary_method": "cell_area_share",
+        "boundary_allocation_assumption": (
+            "uniform_population_distribution_within_grid_cell"
+        ),
+    }
+
+
+def test_the_bases_do_not_share_a_cache_entry() -> None:
+    area = _stored(box(0, 0, 1, 1), {WEST.id: 0.4}, {WEST.id: 0.6})
+    ctx = SimpleNamespace(
+        methodology=SimpleNamespace(),
+        shared_artifacts=RunScopedArtifactCache(),
+        scenario_id=None,
+    )
+    inputs = _inputs(areas=[area])
+    assert _cell_shares(ctx, inputs)[area.id][WEST.id] == 0.4
+    assert _cell_shares(ctx, inputs, basis="area")[area.id][WEST.id] == 0.6

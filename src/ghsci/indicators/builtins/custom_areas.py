@@ -17,17 +17,18 @@ Three families, each a different formula under its own slug:
   inside the area, legacy's ``point`` source. The access means are percentages.
 - ``area_sqkm``, ``area_population``, the counts and two ratios: the area's basics.
 
-``share`` is geometric, as legacy's ``area_weighted``, and ignores
-``population_border_cells``: legacy apportions an area's border cells even where it
-counts the region's whole. So tiled areas sum to the region's population only where
-the region's own weights are area shares too.
+Under ``population_border_cells == "share"`` the share is the one the loader stored on
+the area (ADR 0021: source-pixel shares, ``cell_people_shares`` / ``cell_area_shares``).
+An area with none stored (no population configured), and every area under ``"whole"``,
+gets the planar share above, as legacy's ``area_weighted``: legacy apportions an area's
+border cells even where it counts the region's whole.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable
-from typing import Any, NamedTuple, cast
+from typing import Any, Literal, NamedTuple, cast
 
 import numpy as np
 import shapely
@@ -69,6 +70,10 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
+from ghsci.loaders.builtins.custom_areas import (
+    CELL_AREA_SHARES_ATTRIBUTE,
+    CELL_PEOPLE_SHARES_ATTRIBUTE,
+)
 from ghsci.spatial.geo import reproject_many
 
 _SHARE = "custom_area_cell_share"
@@ -82,6 +87,17 @@ _BOUNDARY_LINEAGE: dict[str, str] = {
 }
 """How an area's border cells were apportioned, on every row that weights by them. Not
 ``population_boundary_lineage``, which claims source-pixel shares."""
+
+_STORED_LINEAGE: dict[str, str] = {
+    "weight": "cell_share",
+    "assumption": "uniform_population_within_source_pixel",
+}
+"""Rows weighted by the shares the loader stored on the area (ADR 0021)."""
+
+_STORED_ATTRIBUTE = {
+    "people": CELL_PEOPLE_SHARES_ATTRIBUTE,
+    "area": CELL_AREA_SHARES_ATTRIBUTE,
+}
 
 _AREAS = FeatureInput(feature_type_slug="custom_area", projection="spatial")
 _CELLS = FeatureInput(feature_type_slug="grid_cell", projection="spatial")
@@ -115,14 +131,39 @@ def _area_polygons(inputs: dict[str, Any], crs: str) -> Any:
     )
 
 
-def _cell_shares(ctx: Any, inputs: dict[str, Any]) -> dict[Any, dict[Any, Any]]:
+def _stored_shares(ctx: Any, area: Any, basis: str) -> dict[str, float] | None:
+    """The shares the loader stored on ``area`` for ``basis``, or ``None`` where the
+    area has none (no population configured) or the methodology counts border cells
+    whole, whose planar region fractions the geodesic stored shares do not tile with."""
+    if methodology_field(ctx, "population_border_cells", "share") != "share":
+        return None
+    stored = (area.attributes_json or {}).get(_STORED_ATTRIBUTE[basis])
+    return None if stored is None else cast(dict[str, float], stored)
+
+
+def _area_lineage(ctx: Any, inputs: dict[str, Any], area_id: Any) -> dict[str, str]:
+    """The lineage of a row weighted by ``area_id``'s people shares."""
+    for area in inputs["areas"]:
+        if area.id == area_id:
+            if _stored_shares(ctx, area, "people") is not None:
+                return dict(_STORED_LINEAGE)
+            break
+    return dict(_BOUNDARY_LINEAGE)
+
+
+def _cell_shares(
+    ctx: Any, inputs: dict[str, Any], *, basis: Literal["people", "area"] = "people"
+) -> dict[Any, dict[Any, Any]]:
     """``{area id: {cell id: share of the cell inside the area}}``, ``share > 0`` only,
     in id order, so a set of cells gives the same sums however its rows arrived.
 
-    Planar in the network's metric CRS. Capped at 1, as legacy caps it: a cell inside
-    the area can come out a rounding error above, and the weight rules refuse that."""
+    Under ``population_border_cells == "share"`` an area's shares are the ones the
+    loader stored on it for ``basis`` (ADR 0021), kept for the cells in ``inputs``.
+    An area without them, and every area under ``"whole"``, gets the planar share in
+    the network's metric CRS. Capped at 1, as legacy caps it: a cell inside the area
+    can come out a rounding error above, and the weight rules refuse that."""
 
-    def compute() -> dict[Any, dict[Any, Any]]:
+    def planar() -> dict[Any, dict[Any, Any]]:
         crs = network_crs(inputs)
         areas, cells = inputs["areas"], inputs["cells"]
         if crs is None or not areas or not cells:
@@ -151,7 +192,29 @@ def _cell_shares(ctx: Any, inputs: dict[str, Any]) -> dict[Any, dict[Any, Any]]:
             found.setdefault(areas[a].id, {})[cells[c].id] = share
         return found
 
-    return cast(dict[Any, dict[Any, Any]], _once(ctx, "custom_area_cells", compute))
+    def compute() -> dict[Any, dict[Any, Any]]:
+        areas, cells = inputs["areas"], inputs["cells"]
+        stored = {
+            area.id: found
+            for area in areas
+            if (found := _stored_shares(ctx, area, basis)) is not None
+        }
+        found = {} if len(stored) == len(areas) else planar()
+        if stored:
+            by_text = {str(cell.id): cell.id for cell in cells}
+            for area_id, shares in stored.items():
+                found[area_id] = {
+                    by_text[key]: share
+                    for key, share in sorted(shares.items())
+                    if key in by_text and share > 0
+                }
+        return dict(sorted(found.items(), key=lambda item: str(item[0])))
+
+    rule = methodology_field(ctx, "population_border_cells", "share")
+    return cast(
+        dict[Any, dict[Any, Any]],
+        _once(ctx, f"custom_area_cells:{rule}:{basis}", compute),
+    )
 
 
 def _points_in_areas(ctx: Any, inputs: dict[str, Any]) -> dict[Any, list[Any]]:
@@ -192,7 +255,7 @@ def _weighted_mean(
         methodology_field(ctx, "regional_mean_missing_cells", "leave_out")
         == "count_weight"
     )
-    for area_id, shares in _cell_shares(ctx, inputs).items():
+    for area_id, shares in _cell_shares(ctx, inputs, basis="people").items():
         cells = [cell for cell in shares if cell in values]
         for row in grouped_population_weighted_mean(
             {area_id: [_Row(cell, values[cell]) for cell in cells]},
@@ -204,7 +267,7 @@ def _weighted_mean(
             yield IndicatorResultRow(
                 feature_id=row.feature_id,
                 value=row.value,
-                lineage_json=dict(_BOUNDARY_LINEAGE),
+                lineage_json=_area_lineage(ctx, inputs, row.feature_id),
             )
 
 
@@ -450,7 +513,7 @@ def compute_area_population(
     ctx: IndicatorContext, inputs: dict[str, Any], params: Any
 ) -> Iterable[IndicatorResultRow]:
     people = inputs["people"]
-    for area_id, shares in _cell_shares(ctx, inputs).items():
+    for area_id, shares in _cell_shares(ctx, inputs, basis="people").items():
         context = f"custom area population, area_id={area_id!r}"
         yield IndicatorResultRow(
             feature_id=area_id,
@@ -464,7 +527,7 @@ def compute_area_population(
                 )
                 for cell, share in shares.items()
             ),
-            lineage_json=dict(_BOUNDARY_LINEAGE),
+            lineage_json=_area_lineage(ctx, inputs, area_id),
         )
 
 
