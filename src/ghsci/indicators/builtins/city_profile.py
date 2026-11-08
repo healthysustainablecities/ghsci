@@ -466,6 +466,12 @@ def _region_intersections(
 ) -> Iterable[IndicatorResultRow]:
     """Intersections inside the unbuffered analysis region (``contains``).
 
+    The region keeps ``contains`` (ADR 0021, Ruling 17), while a custom area owns an
+    intersection it ``covers``: one lying exactly on the region's outer boundary is
+    counted by the area whose edge it is on but not by the region, so the custom
+    areas' ``area_intersection_count`` can sum to more than the region's count by
+    such points.
+
     Under ``region_intersections="touching_cells"`` (``legacy_v4_16``) legacy GHSCI's
     figure instead: the per-cell counts summed over every cell *touching* the region
     (its containment set, ``cell_overlap``), each counted as the grid count counts it,

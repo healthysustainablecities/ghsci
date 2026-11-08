@@ -442,6 +442,77 @@ def test_intersection_on_shared_edge_counted_once(monkeypatch: Any) -> None:
     assert total == 2
 
 
+LEGACY_4_16 = {"population_border_cells": "whole"}
+"""Ruling 16: under legacy GHSCI 4.16 an area keeps ADR 0020's ``intersects``."""
+
+
+def test_under_whole_a_point_on_a_shared_edge_counts_in_both_areas() -> None:
+    a, b = _feature(box(0, 0, 1, 1)), _feature(box(1, 0, 2, 1))
+    inputs = {
+        "areas": [a, b],
+        "points": _points([(1.0, 0.5), (0.5, 0.5), (5.0, 5.0)]),
+        "network": _network(),
+    }
+    legacy = _by_area(
+        compute_area_sample_point_count(_ctx(**LEGACY_4_16), inputs, None)
+    )
+    assert legacy == {a.id: 2, b.id: 1}
+    ghsci = _by_area(compute_area_sample_point_count(_ctx(), inputs, None))
+    assert sum(ghsci.values()) == 2
+
+
+def test_the_two_rules_do_not_share_a_cache_entry() -> None:
+    a, b = _feature(box(0, 0, 1, 1)), _feature(box(1, 0, 2, 1))
+    inputs = {"areas": [a, b], "points": _points([(1.0, 0.5)]), "network": _network()}
+    cache = RunScopedArtifactCache()
+
+    def count(**methodology: Any) -> int:
+        ctx = SimpleNamespace(
+            methodology=SimpleNamespace(**methodology),
+            shared_artifacts=cache,
+            scenario_id=None,
+        )
+        return sum(len(v) for v in _points_in_areas(ctx, inputs).values())
+
+    assert count() == 1
+    assert count(**LEGACY_4_16) == 2
+
+
+def test_under_whole_a_destination_on_a_shared_edge_counts_in_both_areas() -> None:
+    from ghsci.indicators.builtins.custom_areas import _dest_count_kernel
+
+    a, b = _feature(box(0, 0, 1, 1)), _feature(box(1, 0, 2, 1))
+    inputs = {
+        "areas": [a, b],
+        "network": _network(),
+        "destinations": _destinations([(1.0, 0.5), (1.5, 0.5)]),
+    }
+    kernel = _dest_count_kernel("park")
+    assert _by_area(kernel(_ctx(**LEGACY_4_16), inputs, None)) == {a.id: 1, b.id: 2}
+    assert sum(_by_area(kernel(_ctx(), inputs, None)).values()) == 2
+
+
+def test_under_whole_an_intersection_on_a_shared_edge_counts_in_both_areas(
+    monkeypatch: Any,
+) -> None:
+    from ghsci.indicators.builtins import custom_areas
+
+    a, b = _feature(box(0, 0, 1, 1)), _feature(box(1, 0, 2, 1))
+    points = np.array([[1.0, 0.5], [0.5, 0.5]])
+    monkeypatch.setattr(
+        custom_areas, "_network_intersection_points", lambda *_: (points, "EPSG:4326")
+    )
+    monkeypatch.setattr(custom_areas, "_intersection_rule", lambda _ctx: None)
+    params = SimpleNamespace(intersection_count_tolerance_m=12)
+    inputs = {"areas": [a, b], "network": _network()}
+    rows = custom_areas.compute_area_intersection_count(
+        _ctx(**LEGACY_4_16), inputs, params
+    )
+    assert _by_area(rows) == {a.id: 2, b.id: 1}
+    rows = custom_areas.compute_area_intersection_count(_ctx(), inputs, params)
+    assert sum(row.value for row in rows) == 2
+
+
 def _green_inputs(cells: list[Any], valid: list[float | None], green: list[Any]) -> Any:
     return _inputs(
         areas=[_feature(box(0, 0, 2, 1))],

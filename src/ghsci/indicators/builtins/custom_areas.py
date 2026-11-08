@@ -22,6 +22,11 @@ the area (ADR 0021: source-pixel shares, ``cell_people_shares`` / ``cell_area_sh
 An area with none stored (no population configured), and every area under ``"whole"``,
 gets the planar share above, as legacy's ``area_weighted``: legacy apportions an area's
 border cells even where it counts the region's whole.
+
+Points (sample points, destinations, intersections) follow the methodology too
+(Ruling 16): under the GHSCI method one on an edge shared by areas belongs to the
+lowest-id area that covers it, so tiling areas add up; under ``"whole"`` it belongs
+to every area it intersects, ADR 0020's rule.
 """
 
 from __future__ import annotations
@@ -146,14 +151,36 @@ def _stored_shares(ctx: Any, area: Any, basis: str) -> dict[str, float] | None:
     return None if stored is None else cast(dict[str, float], stored)
 
 
-def _area_lineage(ctx: Any, inputs: dict[str, Any], area_id: Any) -> dict[str, str]:
-    """The lineage of a row weighted by ``area_id``'s people shares."""
-    for area in inputs["areas"]:
-        if area.id == area_id:
-            if _stored_shares(ctx, area, "people") is not None:
-                return dict(_STORED_LINEAGE)
-            break
-    return dict(_BOUNDARY_LINEAGE)
+def _area_lineages(ctx: Any, inputs: dict[str, Any]) -> dict[Any, dict[str, str]]:
+    """``{area id: the lineage of a row weighted by its people shares}``, built once
+    per call so a kernel looks each area up instead of scanning the list."""
+    return {
+        area.id: dict(
+            _STORED_LINEAGE
+            if _stored_shares(ctx, area, "people") is not None
+            else _BOUNDARY_LINEAGE
+        )
+        for area in inputs["areas"]
+    }
+
+
+def _area_point_pairs(ctx: Any, points_xy: Any, polygons: Any, areas: Any) -> Any:
+    """``(point index, area index)`` pairs: which areas own which points.
+
+    Under ``population_border_cells == "whole"`` (legacy GHSCI 4.16) every area that
+    intersects the point, its edge included, as ADR 0020 had it: a point on an edge
+    shared by two areas counts in both, as legacy's ``ST_Intersects``. Otherwise a
+    point belongs to every area whose interior holds it and one on boundaries only to
+    the lowest-id area that covers it (``point_owners``), so tiling areas add up
+    (ADR 0021, Ruling 16): the area grain follows the methodology as the grid does."""
+    if methodology_field(ctx, "population_border_cells", "share") == "whole":
+        points = np.asarray(shapely.points(np.asarray(points_xy).reshape(-1, 2)))
+        if not len(points) or not len(polygons):
+            return np.empty((0, 2), dtype=np.intp)
+        area_at, point_at = STRtree(points).query(polygons, predicate="intersects")
+        pairs = np.column_stack([point_at, area_at]).astype(np.intp)
+        return pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]
+    return point_owners(points_xy, polygons, [area.id for area in areas])
 
 
 def _cell_shares(
@@ -200,9 +227,9 @@ def _cell_shares(
     def compute() -> dict[Any, dict[Any, Any]]:
         areas, cells = inputs["areas"], inputs["cells"]
         stored = {
-            area.id: found
+            area.id: kept
             for area in areas
-            if (found := _stored_shares(ctx, area, basis)) is not None
+            if (kept := _stored_shares(ctx, area, basis)) is not None
         }
         found = {} if len(stored) == len(areas) else planar()
         if stored:
@@ -223,10 +250,10 @@ def _cell_shares(
 
 
 def _points_in_areas(ctx: Any, inputs: dict[str, Any]) -> dict[Any, list[Any]]:
-    """``{area id: sample-point ids}``: a point belongs to every area whose interior
-    holds it, one on boundaries only to the lowest-id area that covers it, so an edge
-    shared by two areas counts once (ADR 0021; ``point_owners``). Sample points are
-    stored in the network's CRS, so the areas move."""
+    """``{area id: sample-point ids}`` by the methodology's ownership rule
+    (:func:`_area_point_pairs`): under the GHSCI method an edge shared by two areas
+    counts once, under legacy GHSCI 4.16 in both. Sample points are stored in the
+    network's CRS, so the areas move."""
 
     def compute() -> dict[Any, list[Any]]:
         crs = network_crs(inputs)
@@ -234,17 +261,19 @@ def _points_in_areas(ctx: Any, inputs: dict[str, Any]) -> dict[Any, list[Any]]:
         if crs is None or not inputs["areas"] or not len(points):
             return {}
         areas = inputs["areas"]
-        pairs = point_owners(
+        pairs = _area_point_pairs(
+            ctx,
             np.column_stack([points.x, points.y]),
             _area_polygons(inputs, crs),
-            [area.id for area in areas],
+            areas,
         )
         found: dict[Any, list[Any]] = {}
         for p, a in pairs.tolist():
             found.setdefault(areas[a].id, []).append(points.ids[p])
         return found
 
-    return cast(dict[Any, list[Any]], _once(ctx, "custom_area_points", compute))
+    rule = methodology_field(ctx, "population_border_cells", "share")
+    return cast(dict[Any, list[Any]], _once(ctx, f"custom_area_points:{rule}", compute))
 
 
 class _Row(NamedTuple):
@@ -264,6 +293,7 @@ def _weighted_mean(
         methodology_field(ctx, "regional_mean_missing_cells", "leave_out")
         == "count_weight"
     )
+    lineages = _area_lineages(ctx, inputs)
     for area_id, shares in _cell_shares(ctx, inputs, basis="people").items():
         cells = [cell for cell in shares if cell in values]
         for row in grouped_population_weighted_mean(
@@ -276,7 +306,7 @@ def _weighted_mean(
             yield IndicatorResultRow(
                 feature_id=row.feature_id,
                 value=row.value,
-                lineage_json=_area_lineage(ctx, inputs, row.feature_id),
+                lineage_json=dict(lineages[row.feature_id]),
             )
 
 
@@ -296,9 +326,11 @@ def _build_weighted(rollup: Rollup) -> tuple[dict[str, Any], KernelBody]:
         name=f"{rollup.name}, per custom area",
         description=(
             f"Per-area population-weighted mean of upstream {rollup.base_slug!r}: each "
-            "grid cell weighs its 'population_total' times the share of its area "
-            "inside the custom area, so a cell straddling two areas gives each its "
-            f"share of the people. The custom-area twin of {rollup.slug!r}."
+            "grid cell weighs its 'population_total' times the share of its people "
+            "inside the custom area (under the GHSCI method the share its source "
+            "pixels place there, under legacy GHSCI 4.16 the planar share of the "
+            "cell's area), so a cell straddling two areas gives each its share of "
+            f"the people. The custom-area twin of {rollup.slug!r}."
         ),
         category=rollup.category,
         output_of=rollup.slug,
@@ -351,7 +383,9 @@ def _build_z_weighted(base_slug: str) -> tuple[dict[str, Any], KernelBody]:
     spec["description"] = (
         f"Per-area population-weighted mean of the cell z-score {base_slug!r} "
         "(relative to 25 cities): each grid cell weighs its 'population_total' times "
-        "the share of its area inside the custom area. No region twin."
+        "the share of its people inside the custom area (under the GHSCI method the "
+        "share its source pixels place there, under legacy GHSCI 4.16 the planar "
+        "share of the cell's area). No region twin."
     )
     return spec, kernel
 
@@ -485,7 +519,7 @@ def _dest_count_kernel(criterion: str) -> KernelBody:
             return
         points = _destination_points(inputs["destinations"], criterion, crs)
         counts = np.zeros(len(areas), dtype=int)
-        pairs = point_owners(points, _area_polygons(inputs, crs), [a.id for a in areas])
+        pairs = _area_point_pairs(ctx, points, _area_polygons(inputs, crs), areas)
         np.add.at(counts, pairs[:, 1], 1)
         for area, count in zip(areas, counts.tolist(), strict=True):
             yield IndicatorResultRow(feature_id=area.id, value=count)
@@ -499,8 +533,9 @@ def _build_dest_count(row: _DestCount) -> tuple[dict[str, Any], KernelBody]:
         name=row.name,
         description=(
             f"Number of {row.criterion!r} destinations in each custom area: a point "
-            "inside one area counts there, a point on an edge shared by areas in the "
-            "lowest-id one, so tiling areas add up to the region's count."
+            "inside one area counts there. Under the GHSCI method a point on an edge "
+            "shared by areas counts in the lowest-id one, so tiling areas add up to "
+            "the region's count; under legacy GHSCI 4.16 it counts in each."
         ),
         category=Topic.DESTINATIONS,
         output_of=count_slug(row.slug.removeprefix("area_dest_count_")),
@@ -596,8 +631,11 @@ def compute_area_sqkm(
     name="Population of each custom area",
     description=(
         "People in each custom area: every overlapping grid cell's "
-        "'population_total' times the share of its area inside the custom area. "
-        "Assumes people are spread evenly within a cell. Counts every cell, under "
+        "'population_total' times the share of its people inside the custom area. "
+        "Under the GHSCI method that share comes from the source pixels, people "
+        "assumed spread evenly within a pixel; under legacy GHSCI 4.16 it is the "
+        "planar share of the cell's area, people spread evenly within a cell. "
+        "Counts every cell, under "
         "every methodology; legacy's ``pop_est`` stops at the cells of its grid table."
     ),
     category=Topic.CITY_PROFILE,
@@ -620,6 +658,7 @@ def compute_area_population(
     ctx: IndicatorContext, inputs: dict[str, Any], params: Any
 ) -> Iterable[IndicatorResultRow]:
     people = inputs["people"]
+    lineages = _area_lineages(ctx, inputs)
     for area_id, shares in _cell_shares(ctx, inputs, basis="people").items():
         context = f"custom area population, area_id={area_id!r}"
         yield IndicatorResultRow(
@@ -634,7 +673,7 @@ def compute_area_population(
                 )
                 for cell, share in shares.items()
             ),
-            lineage_json=_area_lineage(ctx, inputs, area_id),
+            lineage_json=dict(lineages[area_id]),
         )
 
 
@@ -663,8 +702,9 @@ def compute_area_grid_cell_count(
     slug="area_sample_point_count",
     name="Sample points in each custom area",
     description=(
-        "Number of sample points inside the custom area; a point on an edge shared "
-        "by areas counts in the lowest-id one."
+        "Number of sample points inside the custom area. A point on an edge shared "
+        "by areas counts in the lowest-id one under the GHSCI method, in each under "
+        "legacy GHSCI 4.16."
     ),
     category=Topic.CITY_PROFILE,
     output_of="urban_sample_point_count",
@@ -689,8 +729,9 @@ def compute_area_sample_point_count(
     slug="area_intersection_count",
     name="Street intersections in each custom area",
     description=(
-        "Consolidated street intersections inside the custom area; one on an edge "
-        "shared by areas counts in the lowest-id one (ADR 0021)."
+        "Consolidated street intersections inside the custom area. One on an edge "
+        "shared by areas counts in the lowest-id one under the GHSCI method "
+        "(ADR 0021), in each under legacy GHSCI 4.16."
     ),
     category=Topic.CITY_PROFILE,
     output_of="intersection_count",
@@ -717,7 +758,7 @@ def compute_area_intersection_count(
         return
     points, crs = found
     areas = inputs["areas"]
-    pairs = point_owners(points, _area_polygons(inputs, crs), [a.id for a in areas])
+    pairs = _area_point_pairs(ctx, points, _area_polygons(inputs, crs), areas)
     counts = np.bincount(pairs[:, 1], minlength=len(areas))
     for area, count in zip(areas, counts.tolist(), strict=True):
         yield IndicatorResultRow(feature_id=area.id, value=count)
@@ -732,8 +773,10 @@ def compute_area_intersection_count(
         "where s is the share of the cell inside the area, A the cell's area, "
         "valid its 'ndvi_valid_share' and green its 'green_share'. A rate over land, "
         "so a cell the imagery saw little of counts for little; a cell with no clear "
-        "pixel counts for nothing, and an area with none has no value. Only in a "
-        "project with green space enabled."
+        "pixel counts for nothing, and an area with none has no value. It is "
+        "cell-based (Σ s·A·valid·green), so it comes close to the region's "
+        "pixel-exact 'green_cover_pct' but does not equal it. Only in a project with green "
+        "space enabled."
     ),
     category=Topic.CITY_PROFILE,
     output_of="green_cover_pct",
@@ -770,6 +813,7 @@ def compute_area_green_cover(
         for cell in inputs["cells"]
         if green.get(cell.id) is not None and (valid.get(cell.id) or 0) > 0
     }
+    lineages = _area_lineages(ctx, inputs)
     for area_id, shares in _cell_shares(ctx, inputs, basis="area").items():
         seen = [
             (share * land[cell], cell) for cell, share in shares.items() if cell in land
@@ -780,7 +824,7 @@ def compute_area_green_cover(
         yield IndicatorResultRow(
             feature_id=area_id,
             value=100.0 * math.fsum(w * green[cell] for w, cell in seen) / total,
-            lineage_json=_area_lineage(ctx, inputs, area_id),
+            lineage_json=dict(lineages[area_id]),
         )
 
 

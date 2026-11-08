@@ -65,7 +65,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'bar' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "description": "Number of 'bar' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
       "materializations_json": {
         "kinds": []
       },
@@ -85,7 +85,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'cafe' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "description": "Number of 'cafe' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
       "materializations_json": {
         "kinds": []
       },
@@ -105,7 +105,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'convenience' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "description": "Number of 'convenience' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
       "materializations_json": {
         "kinds": []
       },
@@ -125,7 +125,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'fast_food' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "description": "Number of 'fast_food' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
       "materializations_json": {
         "kinds": []
       },
@@ -145,7 +145,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'food_court' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "description": "Number of 'food_court' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
       "materializations_json": {
         "kinds": []
       },
@@ -165,7 +165,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'fresh_food_market' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "description": "Number of 'fresh_food_market' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
       "materializations_json": {
         "kinds": []
       },
@@ -185,7 +185,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'pt_any' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "description": "Number of 'pt_any' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
       "materializations_json": {
         "kinds": []
       },
@@ -205,7 +205,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'pub' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "description": "Number of 'pub' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
       "materializations_json": {
         "kinds": []
       },
@@ -225,7 +225,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'restaurant' destinations in each custom area: a point inside one area counts there, a point on an edge shared by areas in the lowest-id one, so tiling areas add up to the region's count.",
+      "description": "Number of 'restaurant' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
       "materializations_json": {
         "kinds": []
       },
@@ -245,7 +245,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Percentage of the custom area's valid Sentinel-2 land that is green: 100 \u00d7 \u03a3 s\u00b7A\u00b7valid\u00b7green / \u03a3 s\u00b7A\u00b7valid over the grid cells it overlaps, where s is the share of the cell inside the area, A the cell's area, valid its 'ndvi_valid_share' and green its 'green_share'. A rate over land, so a cell the imagery saw little of counts for little; a cell with no clear pixel counts for nothing, and an area with none has no value. Only in a project with green space enabled.",
+      "description": "Percentage of the custom area's valid Sentinel-2 land that is green: 100 \u00d7 \u03a3 s\u00b7A\u00b7valid\u00b7green / \u03a3 s\u00b7A\u00b7valid over the grid cells it overlaps, where s is the share of the cell inside the area, A the cell's area, valid its 'ndvi_valid_share' and green its 'green_share'. A rate over land, so a cell the imagery saw little of counts for little; a cell with no clear pixel counts for nothing, and an area with none has no value. It is cell-based (\u03a3 s\u00b7A\u00b7valid\u00b7green), so it comes close to the region's pixel-exact 'green_cover_pct' but does not equal it. Only in a project with green space enabled.",
       "materializations_json": {
         "kinds": []
       },
@@ -285,7 +285,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Consolidated street intersections inside the custom area; one on an edge shared by areas counts in the lowest-id one (ADR 0021).",
+      "description": "Consolidated street intersections inside the custom area. One on an edge shared by areas counts in the lowest-id one under the GHSCI method (ADR 0021), in each under legacy GHSCI 4.16.",
       "materializations_json": {
         "kinds": []
       },
@@ -625,7 +625,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_daily_living': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_daily_living'.",
+      "description": "Per-area population-weighted mean of upstream 'local_daily_living': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_daily_living'.",
       "materializations_json": {
         "kinds": []
       },
@@ -645,7 +645,7 @@
       "applies_to": [],
       "category": "density",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_nh_intersection_density': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_intersection_density'.",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_intersection_density': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_intersection_density'.",
       "materializations_json": {
         "kinds": []
       },
@@ -665,7 +665,7 @@
       "applies_to": [],
       "category": "density",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_nh_population_density': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_pop_density'.",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_population_density': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_pop_density'.",
       "materializations_json": {
         "kinds": []
       },
@@ -685,7 +685,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_convenience_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_convenience_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_convenience_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_convenience_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -705,7 +705,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_fresh_food_market_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_fresh_food_market_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_fresh_food_market_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_fresh_food_market_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -725,7 +725,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_large_public_green_space_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_large_public_green_space_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_large_public_green_space_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_large_public_green_space_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -745,7 +745,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_any_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_any_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_any_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -765,7 +765,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_any_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_any_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_any_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -785,7 +785,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_20_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_freq_20_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_20_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_freq_20_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -805,7 +805,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_30_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_freq_30_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_30_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_freq_30_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -825,7 +825,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_osm_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_osm_any_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_osm_any_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_osm_any_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -845,7 +845,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_public_open_space_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_public_open_space_any_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_public_open_space_any_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_public_open_space_any_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -865,7 +865,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_public_open_space_large_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_public_open_space_large_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_public_open_space_large_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_public_open_space_large_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -885,7 +885,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'all_cities_walkability_above_median': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_cities_walkability_above_median'.",
+      "description": "Per-area population-weighted mean of upstream 'all_cities_walkability_above_median': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_cities_walkability_above_median'.",
       "materializations_json": {
         "kinds": []
       },
@@ -905,7 +905,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'all_cities_walkability_below_median': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_cities_walkability_below_median'.",
+      "description": "Per-area population-weighted mean of upstream 'all_cities_walkability_below_median': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_cities_walkability_below_median'.",
       "materializations_json": {
         "kinds": []
       },
@@ -925,7 +925,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_nh_intersection_density_meets_threshold': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_nh_intersection_density_meets_threshold'.",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_intersection_density_meets_threshold': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_nh_intersection_density_meets_threshold'.",
       "materializations_json": {
         "kinds": []
       },
@@ -945,7 +945,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_nh_population_density_meets_threshold': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_nh_population_density_meets_threshold'.",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_population_density_meets_threshold': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_nh_population_density_meets_threshold'.",
       "materializations_json": {
         "kinds": []
       },
@@ -965,7 +965,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_urban_heat_guhvi_class_5_most_vulnerable': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_urban_heat_guhvi_class_5_most_vulnerable'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_urban_heat_guhvi_class_5_most_vulnerable': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_urban_heat_guhvi_class_5_most_vulnerable'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1005,7 +1005,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_adaptive_capability_index': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_adaptive_capability_index'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_adaptive_capability_index': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_adaptive_capability_index'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1025,7 +1025,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_child_dependency_ratio': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_child_dependency_ratio'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_child_dependency_ratio': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_child_dependency_ratio'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1045,7 +1045,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_exposure_index': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_exposure_index'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_exposure_index': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_exposure_index'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1065,7 +1065,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_guhvi': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_guhvi'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_guhvi': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_guhvi'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1085,7 +1085,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_infant_mortality_rate': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_infant_mortality_rate'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_infant_mortality_rate': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_infant_mortality_rate'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1105,7 +1105,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_land_surface_albedo': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_land_surface_albedo'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_land_surface_albedo': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_land_surface_albedo'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1125,7 +1125,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_land_surface_temp_c': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_land_surface_temp_c'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_land_surface_temp_c': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_land_surface_temp_c'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1145,7 +1145,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_local_climate_zone_ordered': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_local_climate_zone_ordered'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_local_climate_zone_ordered': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_local_climate_zone_ordered'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1165,7 +1165,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_ndbi': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_ndbi'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_ndbi': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_ndbi'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1185,7 +1185,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_ndvi': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_ndvi'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_ndvi': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_ndvi'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1205,7 +1205,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_population_density_per_sqkm': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_population_density_per_sqkm'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_population_density_per_sqkm': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_population_density_per_sqkm'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1225,7 +1225,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_sensitivity_index': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_sensitivity_index'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_sensitivity_index': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_sensitivity_index'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1245,7 +1245,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_subnational_hdi': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_subnational_hdi'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_subnational_hdi': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_subnational_hdi'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1265,7 +1265,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_vulnerable_pop_pct': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_vulnerable_pop_pct'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_vulnerable_pop_pct': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_vulnerable_pop_pct'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1285,7 +1285,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_walkability': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_walkability'.",
+      "description": "Per-area population-weighted mean of upstream 'local_walkability': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_walkability'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1305,7 +1305,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of the cell z-score 'z_local_daily_living' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its area inside the custom area. No region twin.",
+      "description": "Per-area population-weighted mean of the cell z-score 'z_local_daily_living' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area). No region twin.",
       "materializations_json": {
         "kinds": []
       },
@@ -1325,7 +1325,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of the cell z-score 'z_local_nh_intersection_density' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its area inside the custom area. No region twin.",
+      "description": "Per-area population-weighted mean of the cell z-score 'z_local_nh_intersection_density' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area). No region twin.",
       "materializations_json": {
         "kinds": []
       },
@@ -1345,7 +1345,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of the cell z-score 'z_local_nh_population_density' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its area inside the custom area. No region twin.",
+      "description": "Per-area population-weighted mean of the cell z-score 'z_local_nh_population_density' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area). No region twin.",
       "materializations_json": {
         "kinds": []
       },
@@ -1365,7 +1365,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "People in each custom area: every overlapping grid cell's 'population_total' times the share of its area inside the custom area. Assumes people are spread evenly within a cell. Counts every cell, under every methodology; legacy's ``pop_est`` stops at the cells of its grid table.",
+      "description": "People in each custom area: every overlapping grid cell's 'population_total' times the share of its people inside the custom area. Under the GHSCI method that share comes from the source pixels, people assumed spread evenly within a pixel; under legacy GHSCI 4.16 it is the planar share of the cell's area, people spread evenly within a cell. Counts every cell, under every methodology; legacy's ``pop_est`` stops at the cells of its grid table.",
       "materializations_json": {
         "kinds": []
       },
@@ -1385,7 +1385,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Number of sample points inside the custom area; a point on an edge shared by areas counts in the lowest-id one.",
+      "description": "Number of sample points inside the custom area. A point on an edge shared by areas counts in the lowest-id one under the GHSCI method, in each under legacy GHSCI 4.16.",
       "materializations_json": {
         "kinds": []
       },
