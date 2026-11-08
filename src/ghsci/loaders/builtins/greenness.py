@@ -29,8 +29,9 @@ Observations (coverage-weighted means over valid pixels, exactextract):
   with at least one clear observation), so a space no clear pixel saw is visible
   rather than silently missing; ``ndvi_green``, 1 when ``ndvi_mean`` is at least
   ``ndvi_threshold`` (legacy's LPUGS test), else 0;
-- ``grid_cell``: ``ndvi_mean``; ``green_share`` (the share of valid pixels with
-  NDVI ≥ ``ndvi_threshold``);
+- ``grid_cell``: ``ndvi_mean``; ``ndvi_valid_share`` (the share of the cell with a
+  clear observation, the land a custom area's green cover is a rate over);
+  ``green_share`` (the share of valid pixels with NDVI ≥ ``ndvi_threshold``);
 - the unbuffered region: ``green_share``.
 
 No scene, or no clear pixel, is not an error: the loader writes no NDVI
@@ -76,6 +77,7 @@ OBSERVATION_SCOPES = (
     ("open_space", "ndvi_valid_share"),
     ("open_space", "ndvi_green"),
     ("grid_cell", "ndvi_mean"),
+    ("grid_cell", "ndvi_valid_share"),
     ("grid_cell", "green_share"),
     ("region", "green_share"),
 )
@@ -375,6 +377,7 @@ class GreennessLoader:
             elif f.type_slug == "grid_cell":
                 out += [
                     obs(f, "ndvi_mean", ndvi, "NDVI"),
+                    obs(f, "ndvi_valid_share", valid, "fraction"),
                     obs(f, "green_share", green, "fraction"),
                 ]
             else:

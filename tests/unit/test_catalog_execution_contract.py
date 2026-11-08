@@ -233,7 +233,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # cells, and all but ``area_sqkm`` the network sentinel, for its metric CRS.
         # +45 (urban heat): the areas, the cells and the sentinel of its 15 area twins.
         # +18 (ADR 0021): the areas and the sentinel of the nine area_dest_count_*.
-        "feature_spatial_pushdown": 206,
+        # +3 (ADR 0021): the areas, cells and sentinel of ``area_green_cover_pct``.
+        "feature_spatial_pushdown": 209,
         # +18 (G2): the destination points each category's grid and regional count
         # read (coordinates + ``category_id``).
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
@@ -290,7 +291,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +19 (custom areas): the people of the 18 weighted means and the area's own.
         # +37 (urban heat): 10 inputs, 11 for the sub-indices with the 2 valid shares,
         # and the people of its 15 area twins.
-        "observation_values_pushdown": 64,
+        # +2 (ADR 0021): ``area_green_cover_pct`` reads ``green_share`` and
+        # ``ndvi_valid_share``.
+        "observation_values_pushdown": 66,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

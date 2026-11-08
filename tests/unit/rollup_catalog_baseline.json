@@ -240,6 +240,26 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "area_green_cover_pct": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "city_profile",
+      "computation_kind": "direct",
+      "description": "Percentage of the custom area's valid Sentinel-2 land that is green: 100 \u00d7 \u03a3 s\u00b7A\u00b7valid\u00b7green / \u03a3 s\u00b7A\u00b7valid over the grid cells it overlaps, where s is the share of the cell inside the area, A the cell's area, valid its 'ndvi_valid_share' and green its 'green_share'. A rate over land, so a cell the imagery saw little of counts for little; a cell with no clear pixel counts for nothing, and an area with none has no value. Only in a project with green space enabled.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Green cover per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "area_grid_cell_count": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -6895,6 +6915,68 @@
         "input_kind": "feature",
         "metadata_json": {},
         "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_green_cover_pct": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "green",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "green_share",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "valid",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "ndvi_valid_share",
         "required": true
       }
     ],

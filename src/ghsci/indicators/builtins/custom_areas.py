@@ -41,6 +41,7 @@ from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
 from ghsci.indicators.builtins._rollups import ROLLUPS, Rollup
 from ghsci.indicators.builtins._spatial_ops import (
+    cell_area_km2,
     cell_polygons,
     lattice_cell_bounds,
     methodology_field,
@@ -519,6 +520,7 @@ _AREA_RATIOS: tuple[Ratio, ...] = (
 )
 
 AREA_TWINS: dict[str, str] = {
+    "area_green_cover_pct": "green_cover_pct",
     **{area_slug(rollup.slug): rollup.slug for rollup in _WEIGHTED},
     "area_pop_per_sqkm": "pop_per_sqkm",
     "area_intersections_per_sqkm": "intersections_per_sqkm",
@@ -686,6 +688,67 @@ def compute_area_intersection_count(
     counts = np.bincount(pairs[:, 1], minlength=len(areas))
     for area, count in zip(areas, counts.tolist(), strict=True):
         yield IndicatorResultRow(feature_id=area.id, value=count)
+
+
+@indicator(
+    slug="area_green_cover_pct",
+    name="Green cover per custom area",
+    description=(
+        "Percentage of the custom area's valid Sentinel-2 land that is green: "
+        "100 × Σ s·A·valid·green / Σ s·A·valid over the grid cells it overlaps, "
+        "where s is the share of the cell inside the area, A the cell's area, "
+        "valid its 'ndvi_valid_share' and green its 'green_share'. A rate over land, "
+        "so a cell the imagery saw little of counts for little; a cell with no clear "
+        "pixel counts for nothing, and an area with none has no value. Only in a "
+        "project with green space enabled."
+    ),
+    category=Topic.CITY_PROFILE,
+    output_of="green_cover_pct",
+    version="1",
+    computation_kind="direct",
+    result_grain="custom_area",
+    value_type="numeric",
+    unit="percent",
+    valid_min=0.0,
+    valid_max=100.0,
+    aggregation_method="weighted_mean",
+    inputs={
+        "green": ObservationInput(
+            attribute_key="green_share",
+            feature_type_slug="grid_cell",
+            projection="values",
+        ),
+        "valid": ObservationInput(
+            attribute_key="ndvi_valid_share",
+            feature_type_slug="grid_cell",
+            projection="values",
+        ),
+        "areas": _AREAS,
+        "cells": _CELLS,
+        "network": _NETWORK,
+    },
+)
+def compute_area_green_cover(
+    ctx: IndicatorContext, inputs: dict[str, Any], params: Any
+) -> Iterable[IndicatorResultRow]:
+    green, valid = inputs["green"], inputs["valid"]
+    land = {
+        cell.id: cell_area_km2(cell) * valid[cell.id]
+        for cell in inputs["cells"]
+        if green.get(cell.id) is not None and (valid.get(cell.id) or 0) > 0
+    }
+    for area_id, shares in _cell_shares(ctx, inputs, basis="area").items():
+        seen = [
+            (share * land[cell], cell) for cell, share in shares.items() if cell in land
+        ]
+        total = math.fsum(weight for weight, _ in seen)
+        if total <= 0:
+            continue
+        yield IndicatorResultRow(
+            feature_id=area_id,
+            value=100.0 * math.fsum(w * green[cell] for w, cell in seen) / total,
+            lineage_json=_area_lineage(ctx, inputs, area_id),
+        )
 
 
 _REGISTERED = (

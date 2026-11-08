@@ -24,11 +24,13 @@ from ghsci.indicators.builtins.custom_areas import (
     _point_mean_kernel,
     _points_in_areas,
     _weighted_mean,
+    compute_area_green_cover,
     compute_area_grid_cell_count,
     compute_area_population,
     compute_area_sample_point_count,
     compute_area_sqkm,
 )
+from ghsci.roi._geometry import geodesic_area_km2
 from ghsci.spatial.geo import reproject
 from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.interfaces.feature import PointFeatures
@@ -438,3 +440,55 @@ def test_intersection_on_shared_edge_counted_once(monkeypatch: Any) -> None:
     )
     total = sum(row.value for row in rows)
     assert total == 2
+
+
+def _green_inputs(cells: list[Any], valid: list[float | None], green: list[Any]) -> Any:
+    return _inputs(
+        areas=[_feature(box(0, 0, 2, 1))],
+        cells=cells,
+        valid={c.id: v for c, v in zip(cells, valid, strict=True) if v is not None},
+        green={c.id: g for c, g in zip(cells, green, strict=True) if g is not None},
+    )
+
+
+def test_area_green_cover_is_a_rate_over_land() -> None:
+    west = _feature(box(0, 0, 1, 1), area_km2=2.0)
+    east = _feature(box(1, 0, 2, 1), area_km2=2.0)
+    inputs = _green_inputs([west, east], [1.0, 0.5], [1.0, 0.0])
+    (row,) = compute_area_green_cover(_ctx(), inputs, None)
+    assert row.value == pytest.approx(100 * 1.0 / 1.5)
+
+
+def test_area_green_cover_weights_by_the_share_of_the_cell_in_the_area() -> None:
+    west = _feature(box(0, 0, 1, 1), area_km2=1.0)
+    east = _feature(box(1, 0, 2, 1), area_km2=1.0)
+    inputs = _green_inputs([west, east], [1.0, 1.0], [1.0, 0.0])
+    inputs["areas"] = [_feature(box(0, 0, 1.5, 1))]
+    (row,) = compute_area_green_cover(_ctx(), inputs, None)
+    assert row.value == pytest.approx(100 * 1.0 / 1.5)
+
+
+def test_area_green_cover_measures_a_cell_without_a_stamped_area() -> None:
+    big = _feature(box(0, 0, 1, 1), area_km2=3.0)
+    bare = _feature(box(1, 0, 1.01, 0.01))  # ~1.2 km2, geodesic
+    inputs = _green_inputs([big, bare], [1.0, 1.0], [0.0, 1.0])
+    (row,) = compute_area_green_cover(_ctx(), inputs, None)
+    km2 = geodesic_area_km2(box(1, 0, 1.01, 0.01))
+    assert row.value == pytest.approx(100 * km2 / (3.0 + km2))
+
+
+def test_area_green_cover_skips_cells_without_a_clear_pixel() -> None:
+    a = _feature(box(0, 0, 1, 1), area_km2=1.0)
+    b = _feature(box(1, 0, 2, 1), area_km2=1.0)
+    c = _feature(box(2, 0, 3, 1), area_km2=1.0)
+    inputs = _green_inputs([a, b, c], [1.0, 0.0, None], [0.5, 1.0, 1.0])
+    inputs["areas"] = [_feature(box(0, 0, 3, 1))]
+    (row,) = compute_area_green_cover(_ctx(), inputs, None)
+    assert row.value == pytest.approx(50.0)
+
+
+def test_area_green_cover_has_no_value_where_no_land_was_seen() -> None:
+    a = _feature(box(0, 0, 1, 1), area_km2=1.0)
+    inputs = _green_inputs([a], [None], [None])
+    inputs["areas"] = [_feature(box(0, 0, 1, 1))]
+    assert list(compute_area_green_cover(_ctx(), inputs, None)) == []
