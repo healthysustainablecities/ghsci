@@ -168,6 +168,15 @@ def test_small_nested_area_makes_the_file_overlap(tmp_path: Path) -> None:
     assert _derive(path).details_json["file_overlaps"] is True
 
 
+def test_identical_areas_make_the_file_overlap(tmp_path: Path) -> None:
+    """Two identical areas cannot be told apart by geometry, so the seeded draw
+    would depend on row order: they overlap, even as thin boxes (mean width
+    ~5 m, below the width a real overlap needs)."""
+    thin = box(0, 0, 0.00005, 1)
+    path = _write(tmp_path / "a.geojson", [thin, thin])
+    assert _derive(path).details_json["file_overlaps"] is True
+
+
 def test_edge_offset_does_not_make_the_file_overlap(tmp_path: Path) -> None:
     """Neighbours digitised ~1 m apart along their shared edge: a strip ~1 m wide,
     however long, is not an overlap."""

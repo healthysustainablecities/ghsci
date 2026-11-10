@@ -123,8 +123,9 @@ def _polygonal(geom: Any) -> Any | None:
 
 
 def _file_overlaps(shapes: list[Any], region: Any, metric_crs: str | None) -> bool:
-    """Whether some pair of ``shapes`` overlaps (``FILE_OVERLAPS_ATTRIBUTE``): the
-    polygonal part of their intersection, projected to the metric CRS, has an area and
+    """Whether some pair of ``shapes`` overlaps (``FILE_OVERLAPS_ATTRIBUTE``): a pair of
+    identical shapes (``shapely.equals``) always does, since geometry cannot tell them
+    apart and the seeded draw would depend on row order; otherwise the polygonal part of their intersection, projected to the metric CRS, has an area and
     a mean width ``2 × area ÷ perimeter`` (holes included) above ``OVERLAP_MIN_WIDTH_M``.
     The lines and points where a pair touches are left out, of the perimeter too."""
     from ghsci.spatial.geo import reproject
@@ -134,6 +135,8 @@ def _file_overlaps(shapes: list[Any], region: Any, metric_crs: str | None) -> bo
     for i, j in zip(*tree.query(shapes, predicate="intersects"), strict=True):
         if i >= j:
             continue
+        if shapely.equals(shapes[i], shapes[j]):
+            return True
         parts = shapely.get_parts(shapely.intersection(shapes[i], shapes[j]))
         polygons = shapely.get_parts(
             [p for p in parts if p.geom_type in ("Polygon", "MultiPolygon")]

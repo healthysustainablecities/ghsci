@@ -88,7 +88,7 @@ population-weighted centroid (ONS best-fit, LODES).
    edge, is gone. The test is per pair of areas (`_file_overlaps`): the polygonal parts
    of their intersection, projected to the metric CRS, must have a mean width
    `2 × area ÷ perimeter` above `OVERLAP_MIN_WIDTH_M` (10 m); pairs that only touch never
-   count. The reason for the width: two neighbours digitised a few metres apart along a
+   count; a pair of identical areas (`shapely.equals`) always overlaps, because geometry cannot tell them apart and the seeded draw would depend on row order. The reason for the width: two neighbours digitised a few metres apart along a
    shared edge leave a strip that thin however long the edge, so they still tile; a
    nested area is as wide as itself, whatever its size beside the file, so it overlaps.
    Sample-point averages (`area_pct_access_500m_*`, `area_local_*`) are the exception: a

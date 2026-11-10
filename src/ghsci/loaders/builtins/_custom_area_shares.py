@@ -28,7 +28,8 @@ is more than ``OVERLAP_MIN_WIDTH_M`` (10 m) wide on average, ``2 × area ÷ peri
 neighbours digitised a few metres apart along a shared edge leave a strip that thin
 however long the edge, so they still tile and count each point once; a nested area is
 as wide as itself, whatever its size beside the file. Pairs that only touch never
-overlap."""
+overlap. Two identical areas always overlap, however thin: geometry cannot tell them
+apart, so the seeded draw would depend on row order."""
 
 __all__ = [
     "CELL_AREA_SHARES_ATTRIBUTE",
