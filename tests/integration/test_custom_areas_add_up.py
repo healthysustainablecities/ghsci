@@ -178,6 +178,8 @@ class City:
     region_intersections: float
     area_intersections: dict[Any, float]
     intersections_on_region_boundary: int
+    intersections_in_region: int
+    """The fixture's junctions the region covers (boundary included)."""
     intersections_on_shared_edges: int
     """Street intersections exactly on the region's boundary and on an edge two or
     more areas share, in the network's CRS, where the kernels count them."""
@@ -507,6 +509,9 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         intersections_on_region_boundary=int(
             np.count_nonzero(shapely.touches(region_in_crs, junction_points))
         ),
+        intersections_in_region=int(
+            np.count_nonzero(shapely.covers(region_in_crs, junction_points))
+        ),
         intersections_on_shared_edges=sum(
             int(np.count_nonzero(shapely.touches(tiles_in_crs, point))) >= 2
             for point in junction_points
@@ -608,6 +613,18 @@ def test_the_areas_intersections_add_up_to_the_regions_exactly(
         pytest.skip("the region counts whole cells under legacy GHSCI 4.16")
     assert figures.region_intersections > 0
     assert sum(figures.area_intersections.values()) == figures.region_intersections
+
+
+def test_the_areas_intersections_follow_the_point_rule_under_every_method(
+    city: tuple[str, City],
+) -> None:
+    """Areas count a junction once wherever it lies, legacy GHSCI 4.16 included: the
+    sum is the number of the fixture's junctions the region covers."""
+    _, figures = city
+    assert figures.intersections_in_region > 0
+    assert (
+        sum(figures.area_intersections.values()) == figures.intersections_in_region
+    )
 
 
 def test_the_area_summary_says_whether_the_areas_add_up(

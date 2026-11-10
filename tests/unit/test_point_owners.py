@@ -58,3 +58,41 @@ def test_points_in_no_polygon_have_no_owner() -> None:
     xy = np.array([[5.0, 5.0], [6.0, 6.0]])
     assert one_owner(xy, np.array([A, B])).tolist() == [-1, -1]
     assert point_owners(xy, np.array([A, B])).tolist() == []
+
+
+def _reference_owner(xy: np.ndarray, polygons: list) -> np.ndarray:
+    """The straightforward version: every point, its covering polygons, a loop."""
+    from hashlib import blake2b
+
+    out = np.full(len(xy), -1, dtype=np.intp)
+    for n, (x, y) in enumerate(xy):
+        point = shapely.Point(x, y)
+        found = [i for i, p in enumerate(polygons) if p.covers(point)]
+        if len(found) == 1:
+            out[n] = found[0]
+        elif found:
+            keyed = {
+                i: (
+                    blake2b(shapely.to_wkb(polygons[i]), digest_size=8).digest(),
+                    shapely.to_wkb(polygons[i]),
+                )
+                for i in found
+            }
+            found.sort(key=keyed.__getitem__)
+            draw = blake2b(
+                np.asarray([x + 0.0, y + 0.0], "<f8").tobytes(),
+                key=b"ghsci/adr-0021/point-tie",
+                digest_size=8,
+            ).digest()
+            out[n] = found[int.from_bytes(draw, "little") % len(found)]
+    return out
+
+
+def test_100k_points_on_a_grid_match_the_loop_reference() -> None:
+    cells = [box(i, j, i + 1, j + 1) for i in range(10) for j in range(10)]
+    rng = np.random.default_rng(7)
+    xy = rng.uniform(0.0, 10.0, size=(100_000, 2))
+    xy[:2_000] = np.round(xy[:2_000])  # some on cell corners and edges
+    xy[2_000:4_000, 0] = np.round(xy[2_000:4_000, 0])
+    got = one_owner(xy, np.array(cells))
+    assert np.array_equal(got, _reference_owner(xy, cells))
