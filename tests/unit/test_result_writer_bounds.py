@@ -7,6 +7,8 @@ from uuid import uuid4
 import numpy as np
 
 from ghsci.indicators._result_writer import (
+    bounds_gate,
+    bounds_gate_value,
     intermediate_values,
     snap_to_bounds,
     to_persisted_batch,
@@ -111,3 +113,21 @@ def test_digest_describes_the_snapped_stored_rows() -> None:
     assert result_values_digest(spec, batch(100.1)) != result_values_digest(
         spec, batch(100.0)
     )
+
+
+def test_bounds_gate_matches_snap_then_flag() -> None:
+    spec = _spec()
+    values = np.array([OVER, 99.0, 100.1, -0.5, 500.0, -4e-12])
+    valued = np.array([True, True, True, True, False, True])
+    snapped, out = bounds_gate(values, spec, valued)
+    assert snapped.tolist() == [100.0, 99.0, 100.1, -0.5, 500.0, 0.0]
+    assert out.tolist() == [False, False, True, True, False, False]
+    for value, want_value, want_flag in zip(
+        values.tolist(),
+        snapped.tolist(),
+        [False, False, True, True, True, False],
+        strict=True,
+    ):
+        assert bounds_gate_value(value, spec) == (want_value, want_flag)
+    assert bounds_gate_value(None, spec) == (None, False)
+    assert bounds_gate_value(5.0, _spec(None, None)) == (5.0, False)

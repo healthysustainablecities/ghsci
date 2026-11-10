@@ -35,10 +35,9 @@ from uuid import UUID
 from ghsci._hashing import canonical_blob, canonical_json
 from ghsci.indicators._result_writer import (
     batch_rows,
-    is_out_of_bounds,
+    bounds_gate,
+    bounds_gate_value,
     map_value_to_columns,
-    snap_to_bounds,
-    snapped_value,
     validate_kernel_row_value,
 )
 from ghsci.indicators.decorator import IndicatorSpec
@@ -224,13 +223,13 @@ def _row_columns(spec: IndicatorSpec, rows: list[IndicatorResultRow]) -> _Column
     for row in rows:
         validate_kernel_row_value(spec, row)
         mapped = map_value_to_columns(row.value, spec.value_type)
-        value = snapped_value(mapped["value_numeric"], spec)
+        value, flagged = bounds_gate_value(mapped["value_numeric"], spec)
         numeric.append(0.0 if value is None else value)
         numeric_null.append(value is None)
         text.append(mapped["value_text"])
         stored_json = mapped["value_json"]
         value_json.append(None if stored_json is None else canonical_json(stored_json))
-        flags.append("suspect" if is_out_of_bounds(value, spec) else row.quality_flag)
+        flags.append("suspect" if flagged else row.quality_flag)
         confidence.append(0.0 if row.confidence is None else row.confidence)
         confidence_null.append(row.confidence is None)
         lineage.append(canonical_json(row.lineage_json or {}))
@@ -267,13 +266,7 @@ def _batch_columns(spec: IndicatorSpec, batch: IndicatorResultBatch) -> _Columns
         if batch.nulls is None
         else np.asarray(batch.nulls, dtype=bool)
     )
-    values = snap_to_bounds(values, spec.valid_min, spec.valid_max)
-    out_of_bounds = np.zeros(count, dtype=bool)
-    if spec.valid_min is not None:
-        out_of_bounds |= values < spec.valid_min
-    if spec.valid_max is not None:
-        out_of_bounds |= values > spec.valid_max
-    out_of_bounds &= ~null
+    values, out_of_bounds = bounds_gate(values, spec, ~null)
     # Codes into [the batch's flag, "suspect", "null"].
     flag_codes = np.where(null, 2, np.where(out_of_bounds, 1, 0))
     # A null row carries no confidence and the batch's null lineage.

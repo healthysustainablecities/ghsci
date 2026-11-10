@@ -88,6 +88,15 @@ def lattice_cell_bounds(ctx: Any) -> bool:
     return bool(methodology_field(ctx, "cell_bounds", "footprint") == "lattice")
 
 
+def legacy_point_predicates(ctx: Any) -> bool:
+    """Whether the methodology counts a grid point in every cell it touches
+    (``grid_point_ownership="legacy_predicates"``, legacy GHSCI) instead of in one."""
+    return bool(
+        methodology_field(ctx, "grid_point_ownership", "one_owner")
+        == "legacy_predicates"
+    )
+
+
 def cell_polygons(
     cells: list[Any], *, grid_cells_crs: str, network_crs: str, exact_bounds: bool
 ) -> Any:
@@ -142,7 +151,9 @@ def one_owner(points_xy: Any, polygons: Any) -> Any:
     it, or ``-1`` when none ``covers`` it. A point on a shared edge is owned once,
     never by every polygon it touches (ADR 0021): the covering polygons are ordered
     by their geometry (a hash of their WKB, never an id or the input order) and one is
-    drawn with a fixed-seed hash of the point's coordinates. The one tie-break."""
+    drawn with a fixed-seed hash of the point's coordinates. The one tie-break. Identical
+    candidates would be interchangeable, so the draw could not be told from row order:
+    custom-area files with identical areas never reach it (they overlap, ``_file_overlaps``)."""
     from hashlib import blake2b
 
     from shapely.strtree import STRtree

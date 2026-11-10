@@ -63,6 +63,7 @@ from ghsci.indicators.builtins._spatial_ops import (
     cell_polygons,
     count_in_polygon,
     lattice_cell_bounds,
+    legacy_point_predicates,
     methodology_field,
     network_crs,
     network_sentinel,
@@ -455,10 +456,7 @@ def _grid_intersections(
         network_crs=crs,
         exact_bounds=lattice_cell_bounds(ctx),
     )
-    if (
-        methodology_field(ctx, "grid_point_ownership", "one_owner")
-        == "legacy_predicates"
-    ):
+    if legacy_point_predicates(ctx):
         counts = cell_intersection_counts(points, polygons)
     else:
         counts = owned_counts(points, polygons)
@@ -609,10 +607,7 @@ def _grid_destinations(category_id: str) -> KernelBody:
             exact_bounds=lattice_cell_bounds(ctx),
         )
         points = _destination_points(inputs["destinations"], category_id, crs)
-        if (
-            methodology_field(ctx, "grid_point_ownership", "one_owner")
-            == "legacy_predicates"
-        ):
+        if legacy_point_predicates(ctx):
             counts = points_per_polygon(points, polygons, predicate="intersects")
         else:
             counts = owned_counts(points, polygons)
