@@ -428,6 +428,13 @@ reports the density as a whole number (`population_density_integer`), because le
 stores "Population per sqkm" in an integer column; that is a storage artefact, kept
 only so the figures match.
 
+How a point on the edge of two grid cells is counted is a separate field,
+`grid_point_ownership` ([ADR 0021](../adr/0021-one-cell-transfer-rule.md)): `one_owner` in
+`legacy_v0` and `v1` (one cell, by the seeded draw), `legacy_predicates` in
+`legacy_v4_16` (`ST_Intersects` for destinations, `ST_Contains` for intersections). It
+used to follow `population_border_cells`; a custom area's point counts follow the file
+instead (`_area_point_counts`).
+
 **Why.** A region's population is the people who live inside it. A border cell's
 people are partly outside, and counting them whole adds those to the region. The
 excess is not a fixed bias: it is the population of the border cells' outer parts, so

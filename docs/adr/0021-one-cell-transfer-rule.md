@@ -6,7 +6,8 @@
   [`METHODOLOGY_DECISIONS.md`](../architecture/METHODOLOGY_DECISIONS.md), "A region's
   population counts its border cells by share" and "The default method is legacy GHSCI
   4.16" (both revisited here);
-  [`methodology.py`](../../src/ghsci/indicators/methodology.py) `population_border_cells`;
+  [`methodology.py`](../../src/ghsci/indicators/methodology.py) `population_border_cells`
+  and `grid_point_ownership`;
   [`_grid_allocation.py`](../../src/ghsci/loaders/builtins/_grid_allocation.py)
   `population_shares`.
 
@@ -67,32 +68,52 @@ population-weighted centroid (ONS best-fit, LODES).
    | density | `pop_per_sqkm` | Σ *s*·*P* / area of the boundary |
    | point counts | destinations, intersections, sample points | the points themselves: nothing to split |
 
-   **Points follow one rule under every methodology**, because a point is not split. A
-   point counts once, unless areas overlap. When it lies on an edge that boundaries
-   share, one of them is drawn: `one_owner` picks, among the polygons that `covers` the
-   point, one by a hash (blake2b, seed `ghsci/adr-0021/point-tie`) of the point's
-   coordinates; the candidates are first ordered by a hash of their geometry (WKB),
-   never by id or input order, so the same file re-uploaded, or with its rows
-   reordered, gives the same counts. The draw is unbiased in expectation (each of k
-   candidates gets 1/k of the tied points), it is an integer, and it needs no
-   neighbour or other state. `point_owners` adds the overlap case: a point in the
-   interior of two overlapping areas counts in both; a point on edges only goes to
-   its `one_owner`. Sample-point averages (`area_pct_access_500m_*`, `area_local_*`)
-   are the exception: a mean is not a count, so `_points_in_areas` keeps a sample
-   point on a shared edge in every area that `covers` it, and
-   `area_sample_point_count` is that same set.
+   **A point is not split, so no methodology share applies to it.** A point counts once
+   unless the file's areas overlap. When it lies on an edge that boundaries share,
+   `one_owner` draws one of them: among the polygons that `covers` the point it picks
+   one by a hash (blake2b, seed `ghsci/adr-0021/point-tie`) of the point's coordinates;
+   the candidates are first ordered by a hash of their geometry (WKB), never by id or
+   input order, so the same file re-uploaded, or with its rows reordered, gives the same
+   counts. The draw is unbiased in expectation (each of k candidates gets 1/k of the
+   tied points), it is an integer, and it needs no neighbour or other state.
+   `owned_counts` is the number of points `one_owner` gives each polygon.
+
+   **Custom-area counts follow the file** (`_area_point_counts`). The loader stamps
+   `file_overlaps` on every area (`FILE_OVERLAPS_ATTRIBUTE`, set by `_file_overlaps`).
+   If it is false, destination and intersection counts are `owned_counts`: each point
+   once, so a file that tiles the region adds up to the city. If it is true on any area,
+   they are `points_per_polygon(..., predicate="covers")`: a point counts in every area
+   that touches it, so a district and each of its barrios count the points on their
+   edges. `point_owners`, which split a point between overlapping areas by interior and
+   edge, is gone. The test is per pair of areas (`_file_overlaps`): the polygonal parts
+   of their intersection, projected to the metric CRS, must have a mean width
+   `2 × area ÷ perimeter` above `OVERLAP_MIN_WIDTH_M` (10 m); pairs that only touch never
+   count. The reason for the width: two neighbours digitised a few metres apart along a
+   shared edge leave a strip that thin however long the edge, so they still tile; a
+   nested area is as wide as itself, whatever its size beside the file, so it overlaps.
+   Sample-point averages (`area_pct_access_500m_*`, `area_local_*`) are the exception: a
+   mean is not a count, so `_points_in_areas` keeps a sample point on a shared edge in
+   every area that `covers` it, in any file, and `area_sample_point_count` is that same
+   set.
 
    | Figure | `"share"` (GHSCI method) | `"whole"` (legacy GHSCI 4.16) |
    |---|---|---|
-   | area destination / intersection counts | `point_owners` | `point_owners` |
+   | area destination / intersection counts | `owned_counts`, or `covers` in a file that overlaps | the same |
    | area sample-point averages and count | `covers` | `covers` |
    | grid destination counts | `one_owner` | `intersects` (unchanged) |
    | grid intersection counts | `one_owner` | `cell_intersection_counts` (unchanged) |
    | region intersection count | `covers` | `touching_cells` (unchanged) |
    | region destination / sample-point counts | unchanged (`intersects` ≡ `covers` for points) | unchanged |
 
-   The methodology still decides the grid and the region under `"whole"`, which keeps
-   legacy's own predicates bit for bit; it no longer decides the areas' points.
+   The grid's rule is its own methodology field, `grid_point_ownership`: `one_owner` (a
+   point on the edge of two cells counts in one, by the draw; `legacy_v0` and `v1`) or
+   `legacy_predicates` (legacy's `ST_Intersects` for destinations, every touching cell,
+   and `ST_Contains` for intersections, neither cell; `legacy_v4_16`). It is read in
+   `_grid_destinations` and `_grid_intersections`, so it is no longer inferred from
+   `population_border_cells`. `population_border_cells` governs the region's population
+   and density, the regional population-weighted means, the source of a custom area's
+   shares (stored shares, `"share"`, or planar, `"whole"`), and whether the custom-areas
+   loader stores shares at all. The areas' points follow the file, not the methodology.
 
 3. **This is the default.** New projects default to
    Settings › Aggregation › Custom (the canonical grid, `legacy_v0`), whose
@@ -101,7 +122,7 @@ population-weighted centroid (ONS best-fit, LODES).
 4. **Legacy GHSCI 4.16 stays, opt-in, for parity only.** Settings › Aggregation › Standard
    keeps `legacy_v4_16` and its whole-cell city figures bit for bit, so published legacy
    series can still be reproduced. Under it custom areas keep ADR 0020's rule, for
-   people (planar area share, `_cell_shares`); their points follow the rule above.
+   people (planar area share), the loader storing no shares; their points follow the rule above.
    Whether a project's areas add up to the city is read from the results, not inferred
    from the method or the file: the area summary's `adds_up_to_region` (`_adds_up`) is
    true when Σ `area_population` equals `region_population` within a relative 1e-6
@@ -109,8 +130,9 @@ population-weighted centroid (ONS best-fit, LODES).
    figure comes from `region_value`, the reader the city summary uses too. It is a
    check on people: a file that overlaps, or leaves out part of the city where people
    live, is false; overlaps or gaps where nobody lives do not show in it. Saying so in the UI and the report, and why, is a
-   follow-up. Existing projects keep the method they ran on; nothing is
-   migrated.
+   follow-up. Existing projects keep the method they ran on: migrations `global/0004`
+   (storage) and Postgres `0025` pin every draft saved before the default moved to
+   `legacy_v4_16`, so the new default reaches only new projects.
 
 5. **The missing area twins come from the table, not new rules:** the nine destination
    counts (point counts), green cover, and the three walkability z-scores
@@ -145,7 +167,7 @@ population-weighted centroid (ONS best-fit, LODES).
   exactextract coverage pieces sum to 1 within about 5e-7 each. The summary's own
   tolerance, a relative 1e-6, sits above that gap (about 300 times the largest observed).
   The areas' destination counts add up to the region's exactly under both methodologies
-  (`point_owners`), and the intersection counts under the GHSCI method: the fixture
+  (`owned_counts`, the fixture's file not overlapping), and the intersection counts under the GHSCI method: the fixture
   puts destinations and intersections exactly on shared edges and on the region's
   boundary, so a tie is exercised rather than assumed.
 - **Default figures move.** Legacy's Las Palmas 2025 inputs (the bundled reference
@@ -161,7 +183,8 @@ population-weighted centroid (ONS best-fit, LODES).
   network CRS becomes the table's share (identical in principle on 100 m cells; geodesic
   rather than planar, and pixel-based on coarser grids). Areas shipped 2026-11-04, so no published figures move.
 - **Counts on an edge move, under both methodologies.** An area's destination or
-  intersection count now counts a point on a shared edge in one area (`point_owners`);
+  intersection count now counts a point on a shared edge in one area (`owned_counts`), or in each area that
+  `covers` it when the file's areas overlap (`_area_point_counts`);
   an area's sample-point count and means keep it in each area that `covers` it
   (`_points_in_areas`), so Σ `area_sample_point_count` can exceed the city's count by
   the sample points on shared edges. Under the GHSCI method `grid_dest_count_*` and
@@ -179,9 +202,14 @@ population-weighted centroid (ONS best-fit, LODES).
   intersection exactly on a cell edge differently.
 - **Areas stored before this change have no stored shares, and the area indicators
   raise on them** (`_stored_shares`: "re-run the custom areas loader") until the loader
-  runs again. The loader now always writes the shares, the `population` parameter is
-  required, and `file_covers_region` is gone. Every project prepares once after this
-  deploy, since the loader's code changed, which rewrites the areas.
+  runs again. Under the GHSCI method the loader writes the shares; under `legacy_v4_16`
+  it writes none and the kernels use the planar share (`population_border_cells` is a
+  required param). The loader has no `population` parameter and `file_covers_region` is
+  gone.
+- **One recompute, accepted.** Editing the loaders and `_grid_allocation.py` changes the
+  code identities, and the new `grid_point_ownership` field changes `policy_sha256`, so
+  every loader and indicator of every project recomputes once on the next apply;
+  consumers still reuse wherever the stored rows are identical.
 - **Green space.** A year in which nothing is found (no scene, or no clear pixel on any
   open space, cell or the region) retires every `green_share`, the areas' included,
   because retirement is by attribute key (`_nothing_found`). Only a successful run
@@ -193,10 +221,20 @@ population-weighted centroid (ONS best-fit, LODES).
   refused today (`CreateWorkflowRequest`).
 - **Cost.** One exactextract pass per target over its boundary cells only (interior cells
   are 1 or 0). The loader computes the shares once and stores them on each area
-  (`cell_people_shares`, `cell_area_shares`); the kernels read them. To read the source
-  raster the custom-areas loader re-resolves the population params as the grid does
-  (`resolve_runtime_params`); for a fetched raster the fetch cache makes that a read of
-  the file the grid already downloaded, not a second download.
+  (`cell_people_shares`, `cell_area_shares`); the kernels read them. The custom-areas
+  loader does not resolve the population raster itself: `_cell_shares` reads the grid's
+  resolved params (`LoaderRunResult.params`) for the raster path, and
+  `resolve_runtime_params` copies the grid's `LoaderRunResult.source_content_sha256`
+  into the loader's own `population_sha256` param, so a raster whose bytes changed
+  reruns the areas even when the grid's rows are identical. Nothing is fetched or
+  hashed. The raster is opened only when some cell is split by an area, has people and
+  is a pixel-basis cell; all such pieces, of every area, go through one
+  `pieces_population` call, the function the region's border cells use (it replaces
+  `boundary_shares`). When no piece reaches the raster it returns `None` and the area
+  shares stand, for the region (`population_shares`) and the areas alike. The
+  orchestrator's download rows wait for required upstreams only (`upstream_loaders`
+  in `build_apply_dag`), so a failed optional upstream no longer skips a required
+  download.
 - **Out of scope here:** the 10% `grid_cell_min_inside` filter and legacy's
   `touching_cells` counts (legacy-only, untouched); the urban-heat lattice steps
   (cell → 1 km square by centroid, a separate transfer to revisit); the Settings merge of
