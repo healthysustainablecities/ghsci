@@ -131,7 +131,7 @@ def test_every_summary_resolves_its_real_inputs(
         assert run("region_population") == {region.id: population}
 
         # Each cell is the square, so each holds every restaurant. Under "share" a
-        # point counts in one cell only (ADR 0021, the lowest id that covers it);
+        # point counts in one cell only (ADR 0021, the one cell a seeded draw picks);
         # under "whole" (legacy_v4_16) in every cell that touches it, as legacy.
         cells = run("grid_dest_count_restaurant")
         assert len(cells) == 3
