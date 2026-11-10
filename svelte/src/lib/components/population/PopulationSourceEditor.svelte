@@ -7,6 +7,7 @@
 	import ThresholdControl from '#lib/components/settings/ThresholdControl.svelte';
 	import { projectStore, disabledThreshold, canonicalGrid } from '#lib/stores/project.svelte.js';
 	import { sourceMode } from '#lib/components/config/sourceMode.svelte.js';
+	import { populationIsUpload } from '#lib/stores/project/population.js';
 	import * as m from '#lib/paraglide/messages.js';
 
 	// Ids that tie each switch to the visible text naming it.
@@ -57,7 +58,7 @@
 		const provider = (p.fetch as { provider?: string } | undefined)?.provider;
 		if (provider === 'worldpop') return 'worldpop';
 		if (provider === 'ghsl') return 'ghsl';
-		if (p.source_path) return 'upload';
+		if (populationIsUpload(projectStore.config.sources.population)) return 'upload';
 		return undefined;
 	});
 

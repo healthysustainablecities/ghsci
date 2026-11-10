@@ -4,6 +4,7 @@
 // from #lib/stores/project.svelte are still re-exported there.
 
 import { OSM_METADATA } from './types';
+import { populationIsUpload } from './population';
 import type {
 	AggregationCfg,
 	ProjectCreateInput,
@@ -173,11 +174,15 @@ export function defaultProjectDraft(): ProjectDraftConfig {
 /** Every analysis option back to its default, on every settings page: the GHSCI
  *  method on the canonical grid (ADR 0021). What describes the study stays: name,
  *  description, year, country, study area (its buffer goes back to the default),
- *  map projection, data sources and destination files. */
+ *  map projection, data sources and destination files. A project whose population
+ *  raster is an upload keeps its grid and method too: the canonical grid only
+ *  accepts GHS-POP-like rasters, so an upload would fail on the next run. */
 export function restoreDefaultSettings(cfg: ProjectDraftConfig): void {
 	const fresh = defaultProjectDraft();
-	cfg.methodology = DEFAULT_METHODOLOGY;
-	cfg.aggregation = canonicalGrid();
+	if (!populationIsUpload(cfg.sources.population)) {
+		cfg.methodology = DEFAULT_METHODOLOGY;
+		cfg.aggregation = canonicalGrid();
+	}
 	cfg.street_network = fresh.street_network;
 	cfg.sample_points = fresh.sample_points;
 	cfg.indicators = fresh.indicators;
