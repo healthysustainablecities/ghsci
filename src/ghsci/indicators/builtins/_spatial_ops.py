@@ -156,12 +156,11 @@ def one_owner(points_xy: Any, polygons: Any) -> Any:
     polygon_at, point_at = polygon_at[by_point], point_at[by_point]
     starts = np.flatnonzero(np.r_[True, point_at[1:] != point_at[:-1]])
     stops = np.r_[starts[1:], len(point_at)]
+    single = (stops - starts) == 1
+    owner[point_at[starts[single]]] = polygon_at[starts[single]]
     keys: dict[int, tuple[bytes, bytes]] = {}
-    for start, stop in zip(starts, stops, strict=True):
+    for start, stop in zip(starts[~single], stops[~single], strict=True):
         point = int(point_at[start])
-        if stop - start == 1:
-            owner[point] = polygon_at[start]
-            continue
         candidates = [int(i) for i in polygon_at[start:stop]]
         for i in candidates:
             if i not in keys:

@@ -74,6 +74,7 @@ from ghsci.indicators.builtins.destinations import (
     grid_access_slug,
     score_slug,
 )
+from ghsci.indicators.builtins.green_space import _percent
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     FeatureInput,
@@ -156,15 +157,14 @@ def _stored_shares(area: Any, basis: str) -> dict[str, float]:
     return cast(dict[str, float], stored)
 
 
-def _area_lineages(ctx: Any, inputs: dict[str, Any]) -> dict[Any, dict[str, str]]:
-    """``{area id: the lineage of a row weighted by its people shares}``, built once
-    per call so a kernel looks each area up instead of scanning the list."""
-    lineage = (
+def _lineage(ctx: Any) -> dict[str, str]:
+    """The lineage of a row weighted by its areas' people shares: the same for every
+    area under a method. Copy it into each row."""
+    return dict(
         _STORED_LINEAGE
         if methodology_field(ctx, "population_border_cells", "share") == "share"
         else _BOUNDARY_LINEAGE
     )
-    return {area.id: dict(lineage) for area in inputs["areas"]}
 
 
 def _cell_shares(
@@ -270,7 +270,7 @@ def _weighted_mean(
         methodology_field(ctx, "regional_mean_missing_cells", "leave_out")
         == "count_weight"
     )
-    lineages = _area_lineages(ctx, inputs)
+    lineage = _lineage(ctx)
     for area_id, shares in _cell_shares(ctx, inputs, basis="people").items():
         cells = [cell for cell in shares if cell in values]
         for row in grouped_population_weighted_mean(
@@ -283,7 +283,7 @@ def _weighted_mean(
             yield IndicatorResultRow(
                 feature_id=row.feature_id,
                 value=row.value,
-                lineage_json=dict(lineages[row.feature_id]),
+                lineage_json=dict(lineage),
             )
 
 
@@ -635,7 +635,7 @@ def compute_area_population(
     ctx: IndicatorContext, inputs: dict[str, Any], params: Any
 ) -> Iterable[IndicatorResultRow]:
     people = inputs["people"]
-    lineages = _area_lineages(ctx, inputs)
+    lineage = _lineage(ctx)
     for area_id, shares in _cell_shares(ctx, inputs, basis="people").items():
         context = f"custom area population, area_id={area_id!r}"
         yield IndicatorResultRow(
@@ -650,7 +650,7 @@ def compute_area_population(
                 )
                 for cell, share in shares.items()
             ),
-            lineage_json=dict(lineages[area_id]),
+            lineage_json=dict(lineage),
         )
 
 
@@ -776,11 +776,7 @@ def compute_area_green_cover(
     # ``projection="values"`` already dropped the NULLs (no valid pixel) in SQL.
     green = inputs["green"]
     ids = [area.id for area in inputs["areas"] if area.id in green]
-    return IndicatorResultBatch(
-        feature_ids=ids,
-        values=[100.0 * green[i] for i in ids],
-        lineage_json={"observation_attribute_key": "green_share"},
-    )
+    return _percent({i: green[i] for i in ids})
 
 
 _REGISTERED = (
