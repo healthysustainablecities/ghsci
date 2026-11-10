@@ -171,7 +171,7 @@ def _area_point_pairs(ctx: Any, points_xy: Any, polygons: Any, areas: Any) -> An
     intersects the point, its edge included, as ADR 0020 had it: a point on an edge
     shared by two areas counts in both, as legacy's ``ST_Intersects``. Otherwise a
     point belongs to every area whose interior holds it and one on boundaries only to
-    the lowest-id area that covers it (``point_owners``), so tiling areas add up
+    the one area ``point_owners`` draws, so tiling areas add up
     (ADR 0021, Ruling 16): the area grain follows the methodology as the grid does."""
     if methodology_field(ctx, "population_border_cells", "share") == "whole":
         points = np.asarray(shapely.points(np.asarray(points_xy).reshape(-1, 2)))
@@ -180,7 +180,7 @@ def _area_point_pairs(ctx: Any, points_xy: Any, polygons: Any, areas: Any) -> An
         area_at, point_at = STRtree(points).query(polygons, predicate="intersects")
         pairs = np.column_stack([point_at, area_at]).astype(np.intp)
         return pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]
-    return point_owners(points_xy, polygons, [area.id for area in areas])
+    return point_owners(points_xy, polygons)
 
 
 def _cell_shares(

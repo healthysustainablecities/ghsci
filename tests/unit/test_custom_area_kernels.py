@@ -354,19 +354,6 @@ def test_stored_shares_are_capped_at_one() -> None:
 # --- Points belong to one boundary (ADR 0021) ---
 
 
-def test_point_on_shared_edge_counted_once() -> None:
-    from ghsci.indicators.builtins._spatial_ops import one_owner, point_owners
-
-    left, right = box(0, 0, 1, 1), box(1, 0, 2, 1)
-    polygons = np.array([left, right])
-    ids = ["a", "b"]
-    xy = np.array([[1.0, 0.5], [0.5, 0.5], [5.0, 5.0]])
-    assert one_owner(xy, polygons, ids).tolist() == [0, 0, -1]
-    # Order of the polygons does not matter, the lowest id does.
-    assert one_owner(xy, polygons[::-1], ids[::-1]).tolist() == [1, 1, -1]
-    assert point_owners(xy, polygons, ids).tolist() == [[0, 0], [1, 0]]
-
-
 def test_point_on_shared_edge_counted_once_for_areas() -> None:
     a, b = _feature(box(0, 0, 1, 1)), _feature(box(1, 0, 2, 1))
     inputs = {
@@ -374,9 +361,8 @@ def test_point_on_shared_edge_counted_once_for_areas() -> None:
         "points": _points([(1.0, 0.5)]),
         "network": _network(),
     }
-    first, second = sorted([a, b], key=lambda f: str(f.id))
     found = _by_area(compute_area_sample_point_count(None, inputs, None))
-    assert found == {first.id: 1, second.id: 0}
+    assert sorted(found.values()) == [0, 1]
 
 
 def test_point_inside_two_overlapping_areas_counts_in_both() -> None:

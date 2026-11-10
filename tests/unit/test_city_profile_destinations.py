@@ -53,10 +53,8 @@ def _run(rule: str | None):
 
 
 def test_point_on_shared_edge_counted_once() -> None:
-    found, cells = _run("share")
-    first = min(cells, key=lambda c: str(c.id))
+    found, _ = _run("share")
     assert sorted(found.values()) == [0, 1]
-    assert found[first.id] == 1
 
 
 def test_whole_keeps_legacy_intersects() -> None:

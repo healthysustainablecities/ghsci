@@ -12,7 +12,6 @@ primitives, not formulas that change with a family.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any, Literal
 
 import numpy as np
@@ -132,43 +131,64 @@ def points_per_polygon(
     )
 
 
-def one_owner(points_xy: Any, polygons: Any, owner_ids: Sequence[Any]) -> Any:
+#: Keys the boundary draw (ADR 0021): fixed, so a re-run gives the same counts.
+_TIE_SEED = b"ghsci/adr-0021/point-tie"
+
+
+def one_owner(points_xy: Any, polygons: Any) -> Any:
     """For each point of ``points_xy`` (``(n, 2)``), the index of the polygon that owns
-    it, or ``-1``: the lowest-id polygon (by ``str`` of ``owner_ids``) that ``covers``
-    it. A point on a shared edge is owned once, never by every polygon it touches
-    (ADR 0021). The one tie-break; :func:`point_owners` reuses it."""
+    it, or ``-1`` when none ``covers`` it. A point on a shared edge is owned once,
+    never by every polygon it touches (ADR 0021): the covering polygons are ordered
+    by their geometry (a hash of their WKB, never an id or the input order) and one is
+    drawn with a fixed-seed hash of the point's coordinates. The one tie-break;
+    :func:`point_owners` reuses it."""
+    from hashlib import blake2b
+
     from shapely.strtree import STRtree
 
-    points = np.asarray(shapely.points(np.asarray(points_xy).reshape(-1, 2)))
+    xy = np.asarray(points_xy, dtype="<f8").reshape(-1, 2)
+    points = np.asarray(shapely.points(xy))
     owner = np.full(len(points), -1, dtype=np.intp)
     if not len(points) or not len(polygons):
         return owner
-    rank = np.empty(len(owner_ids), dtype=np.intp)
-    rank[np.argsort([str(i) for i in owner_ids], kind="stable")] = np.arange(
-        len(owner_ids)
-    )
     polygon_at, point_at = STRtree(points).query(polygons, predicate="covers")
-    best = np.full(len(points), np.iinfo(np.intp).max, dtype=np.intp)
-    np.minimum.at(best, point_at, rank[polygon_at])
-    by_rank = np.empty_like(rank)
-    by_rank[rank] = np.arange(len(rank))
-    covered = best != np.iinfo(np.intp).max
-    owner[covered] = by_rank[best[covered]]
+    by_point = np.argsort(point_at, kind="stable")
+    polygon_at, point_at = polygon_at[by_point], point_at[by_point]
+    starts = np.flatnonzero(np.r_[True, point_at[1:] != point_at[:-1]])
+    stops = np.r_[starts[1:], len(point_at)]
+    keys: dict[int, tuple[bytes, bytes]] = {}
+    for start, stop in zip(starts, stops, strict=True):
+        point = int(point_at[start])
+        if stop - start == 1:
+            owner[point] = polygon_at[start]
+            continue
+        candidates = [int(i) for i in polygon_at[start:stop]]
+        for i in candidates:
+            if i not in keys:
+                wkb = shapely.to_wkb(polygons[i])
+                keys[i] = (blake2b(wkb, digest_size=8).digest(), wkb)
+        candidates.sort(key=keys.__getitem__)
+        draw = blake2b(
+            np.asarray([xy[point, 0] + 0.0, xy[point, 1] + 0.0], "<f8").tobytes(),
+            key=_TIE_SEED,
+            digest_size=8,
+        ).digest()
+        owner[point] = candidates[int.from_bytes(draw, "little") % len(candidates)]
     return owner
 
 
-def point_owners(points_xy: Any, polygons: Any, owner_ids: Sequence[Any]) -> Any:
+def point_owners(points_xy: Any, polygons: Any) -> Any:
     """``(point index, polygon index)`` pairs for polygons that may overlap: a point
     belongs to every polygon whose interior holds it, and one lying only on boundaries
-    goes to the lowest-id polygon that covers it (:func:`one_owner`), so a point
-    on a shared edge counts once and a point inside two overlapping areas counts in both."""
+    goes to the polygon :func:`one_owner` draws, so a point on a shared edge counts
+    once and a point inside two overlapping areas counts in both."""
     from shapely.strtree import STRtree
 
     points = np.asarray(shapely.points(np.asarray(points_xy).reshape(-1, 2)))
     if not len(points) or not len(polygons):
         return np.empty((0, 2), dtype=np.intp)
     polygon_at, point_at = STRtree(points).query(polygons, predicate="contains")
-    owner = one_owner(points_xy, polygons, owner_ids)
+    owner = one_owner(points_xy, polygons)
     edge = np.flatnonzero((owner >= 0) & ~np.isin(np.arange(len(points)), point_at))
     pairs = np.concatenate(
         [

@@ -605,7 +605,7 @@ def _grid_destinations(category_id: str) -> KernelBody:
         if methodology_field(ctx, "population_border_cells", "share") == "whole":
             counts = points_per_polygon(points, polygons, predicate="intersects")
         else:
-            owner = one_owner(points, polygons, [cell.id for cell in cells])
+            owner = one_owner(points, polygons)
             counts = np.bincount(owner[owner >= 0], minlength=len(cells))
         return IndicatorResultBatch(
             feature_ids=[cell.id for cell in cells], values=counts.tolist()
