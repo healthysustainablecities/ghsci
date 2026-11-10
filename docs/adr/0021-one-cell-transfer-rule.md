@@ -47,8 +47,11 @@ population-weighted centroid (ONS best-fit, LODES).
      exactly the share of the cell's area; it differs only on coarser grids, where a
      1 km cell is 100 pixels and the boundary can be counted pixel by pixel (Las Palmas
      at 1 km: 11.9% of people would land in the sea under area alone);
-   - for **land** (green cover, land share, density denominators), the share of the
-     cell's area inside, geodesic, as `AnalysisRegionOverlap` measures it today.
+   - for **land** (land share, density denominators), the share of the cell's area
+     inside, geodesic, as `AnalysisRegionOverlap` measures it today.
+
+   Green cover is not a cell share at all: `GreennessLoader` measures it on the
+   Sentinel-2 pixels over each boundary (decision 5).
 
    Both live in one table, {boundary, cell → share}, built once per phase. For a file
    that tiles the region, every cell's shares across the areas add up to its share of
@@ -60,19 +63,36 @@ population-weighted centroid (ONS best-fit, LODES).
    |---|---|---|
    | people | `region_population`, `area_population` | Σ *s*·*P* |
    | population-weighted mean | `pop_*`, `area_pop_*`, walkability z-scores | Σ *s*·*P*·*x* / Σ *s*·*P* |
-   | rate over land | green cover | Σ *s*·num / Σ *s*·den — never a mean of cell rates |
+   | rate over land | `green_cover_pct`, `area_green_cover_pct` | the share of the boundary's valid pixels at or above the threshold, from one zonal pass over the pixels (`GreennessLoader`, decision 5) — never a mean of cell rates |
    | density | `pop_per_sqkm` | Σ *s*·*P* / area of the boundary |
    | point counts | destinations, intersections, sample points | the points themselves: nothing to split |
 
-   A point on a shared edge goes to one boundary only, the one that `covers` it with the
-   lowest id; the per-cell `grid_dest_count_*` follow the same one-owner rule. Who owns
-   a point follows the methodology (Ruling 16): under `population_border_cells ==
-   "whole"` (legacy GHSCI 4.16) the grid cells and the custom areas keep `intersects`,
-   ADR 0020's rule, so a point on an edge areas share counts in each of them. The
-   region's own `intersection_count` keeps `contains` (Ruling 17): an intersection
-   lying exactly on the region's outer boundary is counted by the area it lies on
-   (`covers`) but not by the region, so Σ `area_intersection_count` can exceed the
-   region's count by such points.
+   **Points follow one rule under every methodology**, because a point is not split. A
+   point counts once, unless areas overlap. When it lies on an edge that boundaries
+   share, one of them is drawn: `one_owner` picks, among the polygons that `covers` the
+   point, one by a hash (blake2b, seed `ghsci/adr-0021/point-tie`) of the point's
+   coordinates; the candidates are first ordered by a hash of their geometry (WKB),
+   never by id or input order, so the same file re-uploaded, or with its rows
+   reordered, gives the same counts. The draw is unbiased in expectation (each of k
+   candidates gets 1/k of the tied points), it is an integer, and it needs no
+   neighbour or other state. `point_owners` adds the overlap case: a point in the
+   interior of two overlapping areas counts in both; a point on edges only goes to
+   its `one_owner`. Sample-point averages (`area_pct_access_500m_*`, `area_local_*`)
+   are the exception: a mean is not a count, so `_points_in_areas` keeps a sample
+   point on a shared edge in every area that `covers` it, and
+   `area_sample_point_count` is that same set.
+
+   | Figure | `"share"` (GHSCI method) | `"whole"` (legacy GHSCI 4.16) |
+   |---|---|---|
+   | area destination / intersection counts | `point_owners` | `point_owners` |
+   | area sample-point averages and count | `covers` | `covers` |
+   | grid destination counts | `one_owner` | `intersects` (unchanged) |
+   | grid intersection counts | `one_owner` | `cell_intersection_counts` (unchanged) |
+   | region intersection count | `covers` | `touching_cells` (unchanged) |
+   | region destination / sample-point counts | unchanged (`intersects` ≡ `covers` for points) | unchanged |
+
+   The methodology still decides the grid and the region under `"whole"`, which keeps
+   legacy's own predicates bit for bit; it no longer decides the areas' points.
 
 3. **This is the default.** New projects default to
    Settings › Aggregation › Custom (the canonical grid, `legacy_v0`), whose
@@ -81,18 +101,29 @@ population-weighted centroid (ONS best-fit, LODES).
 4. **Legacy GHSCI 4.16 stays, opt-in, for parity only.** Settings › Aggregation › Standard
    keeps `legacy_v4_16` and its whole-cell city figures bit for bit, so published legacy
    series can still be reproduced. Under it custom areas keep ADR 0020's rule, for
-   people (planar area share) and for points (`intersects`, Ruling 16). Whether a
-   project's areas add up to the city is in the API: the area summary's
-   `adds_up_to_region`, true only under the share rule, for a file whose areas do not
-   overlap, cover the region (their analysed area within a relative 1e-3 of the
-   region's, Ruling 18) and carry stored shares. Saying so in the UI and the report,
-   and why, is a follow-up. Existing projects keep the method they ran on; nothing is
+   people (planar area share, `_cell_shares`); their points follow the rule above.
+   Whether a project's areas add up to the city is read from the results, not inferred
+   from the method or the file: the area summary's `adds_up_to_region` (`_adds_up`) is
+   true when Σ `area_population` equals `region_population` within a relative 1e-6
+   (`ADDS_UP_RELATIVE_TOLERANCE`), and false before either has been computed. The region
+   figure comes from `region_value`, the reader the city summary uses too. So it is
+   false under legacy GHSCI 4.16 and for a file that overlaps or leaves part of the
+   city out, with no rule for each. Saying so in the UI and the report, and why, is a
+   follow-up. Existing projects keep the method they ran on; nothing is
    migrated.
 
 5. **The missing area twins come from the table, not new rules:** the nine destination
-   counts (point counts), green cover (area-based rate, needs `ndvi_valid_share` per
-   cell), and the three walkability z-scores (population-weighted mean of the cell
-   z-scores; linear, so equal to the z of the weighted mean against the same μ, σ).
+   counts (point counts), green cover, and the three walkability z-scores
+   (population-weighted mean of the cell z-scores; linear, so equal to the z of the
+   weighted mean against the same μ, σ). Green cover is measured on the pixels, as the
+   region's is: `GreennessLoader` declares `custom_areas` an optional upstream
+   (`optional_upstream_loaders`; `upstream_roles` is the rule) and adds each area to
+   the zonal pass it already makes over the open spaces, the cells and the region, so
+   an area's `green_share` is the share of its valid pixels at or above the threshold.
+   `area_green_cover_pct` reads that observation, 100 times it. A run without the areas
+   (no file, or the loader failed) is not blocked and writes nothing on them. Because
+   the areas are in the loader's reuse key when present, a changed area file reruns the
+   green-space step.
 
 6. **Values are snapped to their declared range when written** (`snap_to_bounds`): a
    value outside `valid_min`/`valid_max` by at most 1e-9 × max(1, |bound|) is stored as
@@ -111,8 +142,12 @@ population-weighted centroid (ONS best-fit, LODES).
   8-area 4 × 2 tiling, through the real resolver, loaders and kernels. The largest
   relative gap observed is 3.05e-9 (people; 4.4e-11 on the access mean), so the test's
   `REL_TOL` is 3.1e-8. The gap comes from the cells an area edge cuts: their
-  exactextract coverage pieces sum to 1 within about 5e-7 each. The areas' destination
-  counts add up to the region's exactly.
+  exactextract coverage pieces sum to 1 within about 5e-7 each. The summary's own
+  tolerance, a relative 1e-6, sits above that gap (about 300 times the largest observed).
+  The areas' destination counts add up to the region's exactly under both methodologies
+  (`point_owners`), and the intersection counts under the GHSCI method: the fixture
+  puts destinations and intersections exactly on shared edges and on the region's
+  boundary, so a tie is exercised rather than assumed.
 - **Default figures move.** Legacy's Las Palmas 2025 inputs (the bundled reference
   example) run through the real loaders and kernels on 2026-11-08: on the new defaults
   (`legacy_v0`, canonical 100 m grid) the city has 375,997.86 people and 10,104.59 per
@@ -125,6 +160,36 @@ population-weighted centroid (ONS best-fit, LODES).
 - **Custom-area values change slightly** under the GHSCI method: the planar share in the
   network CRS becomes the table's share (identical in principle on 100 m cells; geodesic
   rather than planar, and pixel-based on coarser grids). Areas shipped 2026-11-04, so no published figures move.
+- **Counts on an edge move, under both methodologies.** An area's destination or
+  intersection count now counts a point on a shared edge in one area (`point_owners`);
+  an area's sample-point count and means keep it in each area that `covers` it
+  (`_points_in_areas`), so Σ `area_sample_point_count` can exceed the city's count by
+  the sample points on shared edges. Under the GHSCI method `grid_dest_count_*` and
+  `grid_intersection_count` count such a point in one cell (`one_owner`), and the
+  region's `intersection_count` counts one on its boundary (`covers`, where it used
+  `contains`). Legacy GHSCI 4.16 keeps `intersects`, `ST_Contains` and `touching_cells`
+  for its grid and region figures.
+- **Two edge cases stay as they were, so two figures treat the same point differently.**
+  The sample-point to grid-cell assignment in `grid_accessibility.py` (`covered_by`,
+  lowest cell index) is untouched; it also feeds legacy-parity figures. The walkability
+  neighbourhood intersection density (`_build_density_node_attrs` in `accessibility.py`,
+  through `cell_intersection_counts`) keeps legacy's `ST_Contains`. Under the GHSCI method `grid_intersection_count`
+  (one owner) and `local_nh_intersection_density` (`contains`) therefore treat an
+  intersection exactly on a cell edge differently.
+- **Areas stored before this change have no stored shares, and the area indicators
+  raise on them** (`_stored_shares`: "re-run the custom areas loader") until the loader
+  runs again. The loader now always writes the shares, the `population` parameter is
+  required, and `file_covers_region` is gone. Every project prepares once after this
+  deploy, since the loader's code changed, which rewrites the areas.
+- **Green space.** A year in which nothing is found (no scene, or no clear pixel on any
+  open space, cell or the region) retires every `green_share`, the areas' included,
+  because retirement is by attribute key (`_nothing_found`). Only a successful run
+  without `custom_areas` leaves the areas' earlier values current. The areas never
+  decide the no-clear-pixel outcome: it is tested on the open spaces, cells and region
+  alone, so the same year gives the same outcome with or without an area file.
+- **Scenario cells.** Under `"share"` a scenario-added cell has no stored share, so it
+  is not counted in the areas; compute its share when scenarios open. Scenario runs are
+  refused today (`CreateWorkflowRequest`).
 - **Cost.** One exactextract pass per target over its boundary cells only (interior cells
   are 1 or 0). The loader computes the shares once and stores them on each area
   (`cell_people_shares`, `cell_area_shares`); the kernels read them. To read the source
@@ -154,6 +219,13 @@ population-weighted centroid (ONS best-fit, LODES).
   reachable from the review session; those rows rest on search excerpts.
   Markakis et al. 2026 (IJGI 15:244, centroid vs area-proportional) was seen in snippets
   only and is not relied on.
+- **Points exactly on a shared edge** (Las Palmas 2025, 13 OSM admin-level-9 barrios,
+  2026-11-10): 0 of 4,331 intersections, 1 of 2,544 destinations and 135 of 32,510
+  sample points lie exactly on an edge two barrios share; for Fincas Unidas, up to 18%
+  of its sample points. Intersections and destinations are rarely on an edge, so the
+  tie-break moves their counts by a unit at most; sample points are on one in 135 of
+  32,510 cases overall and up to 18% of one barrio's, so
+  their averages keep them in every area they touch (`_points_in_areas`).
 
 ## What would change our mind
 

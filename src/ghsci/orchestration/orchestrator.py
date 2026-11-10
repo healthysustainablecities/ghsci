@@ -989,7 +989,9 @@ class Orchestrator:
             cls = planned[role]
             # An optional upstream that failed never reaches loader_results,
             # so its dependant's download never starts here and the loader
-            # fetches inline instead.
+            # fetches inline instead; its unused download row then reads "skipped:
+            # upstream task failed". A future loader combining a download with an
+            # optional upstream should revisit this.
             ups = [
                 up
                 for up in upstream_roles(cls.__loader_spec__, planned)  # type: ignore[attr-defined]

@@ -4,7 +4,9 @@ An area is not a parent of grid cells. A cell can sit in several areas, each wit
 share of its own, and containment is one parent per child, so nothing here declares
 ``grouped_by``: each kernel reads the areas, the cells or sample points and the upstream
 values, and works out which are in which from geometry. That read runs once per phase
-(``ctx.shared_artifacts``). A scenario's cells reach it through the same inputs.
+(``ctx.shared_artifacts``). A scenario's cells reach it through the same inputs, but
+under "share" a cell a scenario adds has no stored share and is not counted: compute
+its share when scenarios open (scenario runs are refused today).
 
     share = area(cell ∩ area) / area(cell)
 

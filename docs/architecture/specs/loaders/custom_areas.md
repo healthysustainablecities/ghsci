@@ -42,6 +42,8 @@ census tracts) into `custom_area` features, the fourth result grain. See
 - **Required upstreams** — `region`, `raster_grid` (its cells, their `population_total`
   and `population_share_basis`)
 - **Optional upstreams** — none
+- **Read by** — `greenness`, which lists this role as an optional upstream and measures
+  each area's `green_share` on the pixels (ADR 0021); a change to the areas reruns it.
 - **Produces** — `custom_area` features, in EPSG:4326, clipped to the analysis region.
   No relationships and no observations.
 - **Runs when** — the project's `custom_areas` section is set. The data source is
@@ -61,7 +63,7 @@ them from the `custom_areas` section and the methodology.
 | `region_record_ref` | `str` | `project_region` | — | The unbuffered region the areas are clipped to. |
 | `planar_area` | `bool` | `false` | — | Stamp `planar_area_km2` and `planar_area_crs` on each area, as `RegionLoader` stamps the region. Set under a methodology whose `region_area` is `planar`. |
 | `metric_crs` | `str \| None` | `None` | — | The CRS of `planar_area`; `None` is an auto-picked UTM zone. |
-| `population` | `dict \| None` | `None` | set by the resolver | The `raster_grid` role's params, copied: the raster each area's people shares are read from. `resolve_runtime_params` resolves it as the grid does (a fetched raster comes back from the fetch cache); its bytes are in `source_fingerprint`. `None` writes no cell shares. |
+| `population` | `dict` | — | always (set by the resolver) | The `raster_grid` role's params, copied: the raster each area's people shares are read from. `resolve_runtime_params` resolves it as the grid does (a fetched raster comes back from the fetch cache); its bytes are in `source_fingerprint`. |
 
 ## 4. Behavior
 
@@ -76,13 +78,16 @@ The single `derive` step:
 5. Write one feature per remaining polygon, `source_record_ref = "area:<row>"`, with the
    attributes `analysed_share` (clipped area over the area as uploaded) and
    `file_overlaps` (see below).
-6. With `population` set, stamp `cell_area_shares` and `cell_people_shares` on each area
+6. Stamp `cell_area_shares` and `cell_people_shares` on each area
    (ADR 0021): `{cell id: share}` for every grid cell with a share above 0, keys sorted.
    They come from `boundary_shares`, the call that measures each cell's region share,
    on the stored cell footprints and the grid's raster (opened once): the geodesic share
    of the cell's area, and the share of its people on the source pixels, or the area
    share again where the cells are source pixels (`population_share_basis = "area"`).
    So for areas that tile the region, each cell's shares add up to its region shares.
+   The indicators refuse an area without them (`_stored_shares`), so areas stored before
+   the shares were always written raise until this loader runs again. A cell a scenario
+   adds has no stored share and is not counted; compute its share when scenarios open.
 
 `file_overlaps` is true on every area when the clipped polygons sum to more than their
 union by over 0.1 %. Boundary files rarely share edges exactly, so slivers do not count.
