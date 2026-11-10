@@ -349,7 +349,9 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     scopes = project_backend.observation.list_current_observation_scopes(
         source_id=provisioned.sources["greenness"]
     )
-    assert scopes == set(OBSERVATION_SCOPES)
+    # No custom areas in this project, so none of their green_share.
+    written = {s for s in OBSERVATION_SCOPES if s[0] != "custom_area"}
+    assert scopes == written
     assert planned() == {"green_cover_pct", "grid_green_cover_pct"}
     generations = _generations(project_backend)
     applies = _count_applies(project_backend, monkeypatch)
@@ -361,7 +363,7 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     assert _current_rows(project_backend) == {**built, "green": []}
     empty = _generations(project_backend)
     assert {g[:2] for g in set(empty) - set(generations)} == {
-        observation_term(*scope) for scope in OBSERVATION_SCOPES
+        observation_term(*scope) for scope in written
     }
     assert planned() == set()
 

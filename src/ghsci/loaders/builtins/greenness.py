@@ -29,10 +29,12 @@ Observations (coverage-weighted means over valid pixels, exactextract):
   with at least one clear observation), so a space no clear pixel saw is visible
   rather than silently missing; ``ndvi_green``, 1 when ``ndvi_mean`` is at least
   ``ndvi_threshold`` (legacy's LPUGS test), else 0;
-- ``grid_cell``: ``ndvi_mean``; ``ndvi_valid_share`` (the share of the cell with a
-  clear observation, the land a custom area's green cover is a rate over);
-  ``green_share`` (the share of valid pixels with NDVI ≥ ``ndvi_threshold``);
-- the unbuffered region: ``green_share``.
+- ``grid_cell``: ``ndvi_mean``; ``green_share`` (the share of valid pixels with
+  NDVI ≥ ``ndvi_threshold``);
+- the unbuffered region and each ``custom_area``: ``green_share``, measured the same
+  way on the same pixels (ADR 0021). The areas come from ``custom_areas``, an optional
+  upstream: without it (no area file, or that loader failed) the loader writes and
+  retires nothing on them, so areas still current keep their last value.
 
 No scene, or no clear pixel, is not an error: the loader writes no NDVI
 observations, retires what an earlier run wrote, and records why in the run's
@@ -77,9 +79,9 @@ OBSERVATION_SCOPES = (
     ("open_space", "ndvi_valid_share"),
     ("open_space", "ndvi_green"),
     ("grid_cell", "ndvi_mean"),
-    ("grid_cell", "ndvi_valid_share"),
     ("grid_cell", "green_share"),
     ("region", "green_share"),
+    ("custom_area", "green_share"),
 )
 OBSERVATION_KEYS = tuple(dict.fromkeys(key for _, key in OBSERVATION_SCOPES))
 
@@ -176,6 +178,7 @@ def _zonal_means(
     provider="derived",
     integration_role="greenness",
     upstream_loaders=["region", "raster_grid", "open_space"],
+    optional_upstream_loaders=["custom_areas"],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
     produces_observation_keys=list(OBSERVATION_KEYS),
@@ -184,8 +187,8 @@ def _zonal_means(
     required=False,
 )
 class GreennessLoader:
-    """Annual Sentinel-2 NDVI as observations on open spaces, grid cells and the
-    region (see the module docstring)."""
+    """Annual Sentinel-2 NDVI as observations on open spaces, grid cells, the
+    region and custom areas (see the module docstring)."""
 
     @classmethod
     def resolve_runtime_params(
@@ -256,7 +259,7 @@ class GreennessLoader:
         }
         if not items:
             _LOG.warning("greenness: no Sentinel-2 scene for %s", p.year)
-            return _nothing_found(details, "no_scenes")
+            return _nothing_found(details, "no_scenes", "custom_areas" in upstreams)
 
         legacy = p.method == "legacy_ee"
         extent = None
@@ -333,7 +336,16 @@ class GreennessLoader:
             for f in upstreams["raster_grid"].applied.get("features", [])
             if f.type_slug == "grid_cell"
         ]
-        targets = [*spaces, *cells, region]
+        areas = (
+            [
+                f
+                for f in upstreams["custom_areas"].applied.get("features", [])
+                if f.type_slug == "custom_area"
+            ]
+            if "custom_areas" in upstreams
+            else []
+        )
+        targets = [*spaces, *cells, region, *areas]
         zonal = legacy_ee.centre_means if legacy else _zonal_means
         stats = zonal(
             composite,
@@ -343,7 +355,9 @@ class GreennessLoader:
         details["clear_observations_median"] = _clear_median(composite)
         if not np.isfinite(stats["ndvi"]).any():
             _LOG.warning("greenness: no clear pixel over the region in %s", p.year)
-            return _nothing_found(details, "no_clear_pixel")
+            return _nothing_found(
+                details, "no_clear_pixel", "custom_areas" in upstreams
+            )
 
         def obs(
             feature: Any, attribute: str, value: float, unit: str
@@ -377,10 +391,9 @@ class GreennessLoader:
             elif f.type_slug == "grid_cell":
                 out += [
                     obs(f, "ndvi_mean", ndvi, "NDVI"),
-                    obs(f, "ndvi_valid_share", valid, "fraction"),
                     obs(f, "green_share", green, "fraction"),
                 ]
-            else:
+            else:  # the region and the custom areas
                 out.append(obs(f, "green_share", green, "fraction"))
         return CuratedWriteBatch(
             observations=out,
@@ -390,11 +403,18 @@ class GreennessLoader:
         )
 
 
-def _nothing_found(details: dict[str, Any], outcome: str) -> CuratedWriteBatch:
+def _nothing_found(
+    details: dict[str, Any], outcome: str, with_areas: bool
+) -> CuratedWriteBatch:
     """No observation, and none left of an earlier run: they sit on features other
-    loaders keep, so an empty batch would leave them current."""
+    loaders keep, so an empty batch would leave them current. The areas' only when
+    ``custom_areas`` ran: otherwise the loader touches nothing of theirs."""
     return CuratedWriteBatch(
-        retired_observation_scopes=list(OBSERVATION_SCOPES),
+        retired_observation_scopes=[
+            scope
+            for scope in OBSERVATION_SCOPES
+            if with_areas or scope[0] != "custom_area"
+        ],
         details_json=details | {"outcome": outcome},
     )
 

@@ -159,9 +159,8 @@ def test_observations_land_and_a_rerun_replaces_them(
         current("grid_cell"),
         current("region"),
     )
-    # Not doubled. A cell has ndvi_mean, ndvi_valid_share (ADR 0021, the land a
-    # custom area's green cover is a rate over) and green_share.
-    assert len(spaces) == 3 and len(cells) == 6 and len(regions) == 1
+    # Not doubled.
+    assert len(spaces) == 3 and len(cells) == 4 and len(regions) == 1
     assert spaces[park, "ndvi_mean"] == pytest.approx(2 / 3, abs=1e-3)
     assert spaces[park, "ndvi_valid_share"] == pytest.approx(1.0)
     assert regions[region, "green_share"] == pytest.approx(0.5, abs=1e-3)
@@ -169,10 +168,95 @@ def test_observations_land_and_a_rerun_replaces_them(
         pytest.approx(0.0),
         pytest.approx(1.0),
     ]
-    assert [v for (_, k), v in cells.items() if k == "ndvi_valid_share"] == [
-        pytest.approx(1.0),
-        pytest.approx(1.0),
-    ]
+
+
+def _base_upstreams(backend: Any) -> dict[str, Any]:
+    return {
+        "region": _upstream(
+            backend, "region", "region", {"project_region": s2.utm_box(0, 400)}
+        ),
+        "open_space": _upstream(
+            backend, "open_space", "open_space", {"park": s2.utm_box(50, 150)}
+        ),
+        "raster_grid": _upstream(
+            backend, "raster_grid", "grid_cell", {"px_0_0": s2.utm_box(0, 400)}
+        ),
+    }
+
+
+def _current_area_green(backend: Any) -> dict[str, float | None]:
+    rows = backend.observation.list_current_observations(
+        feature_type_slug="custom_area"
+    )
+    assert all(o.attribute_key == "green_share" for o in rows)
+    return {str(o.feature_id): o.value_numeric for o in rows}
+
+
+@pytest.mark.contract
+def test_each_custom_area_gets_one_green_share_and_replaced_areas_leave(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend, project_id = project_backend
+    monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
+    upstreams = _base_upstreams(backend)
+
+    def apply_with(areas: dict[str, Any], attempt: str) -> list[str]:
+        result = _upstream(backend, "custom_areas", "custom_area", areas)
+        backend.apply_curated_write_batch(
+            _derive(
+                backend,
+                project_id,
+                tmp_path / attempt,
+                upstreams | {"custom_areas": result},
+            )
+        )
+        return [str(f.id) for f in result.applied["features"]]
+
+    west, east = apply_with(
+        {"west": s2.utm_box(0, 200), "east": s2.utm_box(200, 400)}, "first"
+    )
+    first = _current_area_green(backend)
+    assert first == {west: pytest.approx(1.0), east: pytest.approx(0.0)}
+
+    # The file replaced: the custom areas loader retires the old areas, and with
+    # them their observations; green space measures the new ones.
+    (middle,) = apply_with({"middle": s2.utm_box(100, 300)}, "again")
+    assert _current_area_green(backend) == {middle: pytest.approx(0.5)}
+
+
+@pytest.mark.contract
+def test_failed_custom_areas_keeps_area_green_share(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed ``custom_areas`` is absent from the upstreams: green space still
+    measures the city, and writes and retires nothing on the areas, which keep their
+    last ``green_share`` (that phase fails, so no indicator reads it)."""
+    backend, project_id = project_backend
+    monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
+    upstreams = _base_upstreams(backend)
+    areas = _upstream(
+        backend, "custom_areas", "custom_area", {"west": s2.utm_box(0, 200)}
+    )
+    backend.apply_curated_write_batch(
+        _derive(
+            backend,
+            project_id,
+            tmp_path / "first",
+            upstreams | {"custom_areas": areas},
+        )
+    )
+    before = _current_area_green(backend)
+    assert len(before) == 1
+
+    batch = _derive(backend, project_id, tmp_path / "again", upstreams)
+    assert batch.details_json["outcome"] == "ok"
+    assert batch.retired_observation_scopes == []
+    backend.apply_curated_write_batch(batch)
+    assert _current_area_green(backend) == before
 
 
 GREEN_INDICATORS = {
@@ -246,6 +330,8 @@ def test_retiring_green_observations_takes_its_indicators_out_of_the_run(
                     valid_from=datetime.now(UTC),
                 )
                 for slug, key in _observation_inputs(keys)
+                # no custom areas in this project: their green_share has no feature
+                if slug in features
             ]
         )
 

@@ -6,7 +6,7 @@ provider: derived
 standardized_contract: raster_v1
 transformation_steps: [derive]
 upstream_loaders: [open_space, raster_grid, region]
-optional_upstream_loaders: []
+optional_upstream_loaders: [custom_areas]
 produces_feature_types: []
 produces_relationship_kinds: []
 produces_observation_keys: [green_share, ndvi_green, ndvi_mean, ndvi_valid_share]
@@ -24,7 +24,8 @@ expectation_fields:
 
 `GreennessLoader` builds the annual Sentinel-2 NDVI composite behind the green-space
 family (large public urban green space, LPUGS) and writes it as observations on
-features other loaders already made: the open spaces, the grid cells and the region.
+features other loaders already made: the open spaces, the grid cells, the region and
+the custom areas.
 It has the two profiles of [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md):
 `reviewed` (the default) and `legacy_ee`, an exact replica of legacy's Earth Engine raster.
 
@@ -35,11 +36,15 @@ It has the two profiles of [ADR 0019](../../../adr/0019-green-space-and-urban-he
   download task)
 - **Standardized contract** — `raster_v1`
 - **Required upstreams** — `region`, `raster_grid`, `open_space`
-- **Optional upstreams** — none
+- **Optional upstreams** — `custom_areas`: its areas are measured with the region, in
+  the same zonal call (ADR 0021). Without it (no area file, or that loader failed) the
+  loader writes and retires nothing on the areas, so areas still current keep their last
+  `green_share`; areas removed from the configuration are retired with their
+  observations by provisioning
 - **Produces** — no features or relationships; observations `ndvi_mean`,
   `ndvi_valid_share`, `ndvi_green` (open spaces; 1 when `ndvi_mean` ≥ `ndvi_threshold`, the
   LPUGS test, else 0), `ndvi_mean`, `green_share` (grid cells) and
-  `green_share` (the region)
+  `green_share` (the region and each custom area)
 - **Runs when** — always; the data source is registered with the `custom` role, as the
   other derived chain links
 - **Fails how** — optional (`required=False`): a catalogue or image outage fails this
@@ -154,7 +159,8 @@ writes none, and the indicators that need them are then not scheduled.
 
 Such a run's batch is empty, but it sits on features other loaders keep, so it would
 replace nothing and leave another year's rows current. It names every scope it wrote
-in `retired_observation_scopes` instead: the apply retires those keys, moving their
+in `retired_observation_scopes` instead (the custom areas' only when `custom_areas`
+ran): the apply retires those keys, moving their
 generations, and the output manifest digests the emptied scopes. So an identical
 re-apply writes nothing, and a return to that year after a good one retires them again.
 

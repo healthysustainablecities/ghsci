@@ -233,10 +233,10 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # cells, and all but ``area_sqkm`` the network sentinel, for its metric CRS.
         # +45 (urban heat): the areas, the cells and the sentinel of its 15 area twins.
         # +18 (ADR 0021): the areas and the sentinel of the nine area_dest_count_*.
-        # +3 (ADR 0021): the areas, cells and sentinel of ``area_green_cover_pct``.
+        # +1 (ADR 0021): the areas of ``area_green_cover_pct``.
         # +9 (ADR 0021): the areas, cells and sentinel of each of the three
         # ``area_pop_z_*`` walkability z-scores.
-        "feature_spatial_pushdown": 218,
+        "feature_spatial_pushdown": 216,
         # +18 (G2): the destination points each category's grid and regional count
         # read (coordinates + ``category_id``).
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
@@ -294,10 +294,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +19 (custom areas): the people of the 18 weighted means and the area's own.
         # +37 (urban heat): 10 inputs, 11 for the sub-indices with the 2 valid shares,
         # and the people of its 15 area twins.
-        # +2 (ADR 0021): ``area_green_cover_pct`` reads ``green_share`` and
-        # ``ndvi_valid_share``.
+        # +1 (ADR 0021): area_green_cover_pct reads the area's green_share.
         # +3 (ADR 0021): the ``area_pop_z_*`` twins each read ``population_total``.
-        "observation_values_pushdown": 69,
+        "observation_values_pushdown": 68,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (
