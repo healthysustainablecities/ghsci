@@ -106,9 +106,9 @@ population-weighted centroid (ONS best-fit, LODES).
    from the method or the file: the area summary's `adds_up_to_region` (`_adds_up`) is
    true when Σ `area_population` equals `region_population` within a relative 1e-6
    (`ADDS_UP_RELATIVE_TOLERANCE`), and false before either has been computed. The region
-   figure comes from `region_value`, the reader the city summary uses too. So it is
-   false under legacy GHSCI 4.16 and for a file that overlaps or leaves part of the
-   city out, with no rule for each. Saying so in the UI and the report, and why, is a
+   figure comes from `region_value`, the reader the city summary uses too. It is a
+   check on people: a file that overlaps, or leaves out part of the city where people
+   live, is false; overlaps or gaps where nobody lives do not show in it. Saying so in the UI and the report, and why, is a
    follow-up. Existing projects keep the method they ran on; nothing is
    migrated.
 
@@ -171,7 +171,8 @@ population-weighted centroid (ONS best-fit, LODES).
   for its grid and region figures.
 - **Two edge cases stay as they were, so two figures treat the same point differently.**
   The sample-point to grid-cell assignment in `grid_accessibility.py` (`covered_by`,
-  lowest cell index) is untouched; it also feeds legacy-parity figures. The walkability
+  lowest cell index) is untouched, and so is its loader-side twin, `_covering_cells` in
+  `loaders/builtins/sample_point.py`; they also feed legacy-parity figures. The walkability
   neighbourhood intersection density (`_build_density_node_attrs` in `accessibility.py`,
   through `cell_intersection_counts`) keeps legacy's `ST_Contains`. Under the GHSCI method `grid_intersection_count`
   (one owner) and `local_nh_intersection_density` (`contains`) therefore treat an

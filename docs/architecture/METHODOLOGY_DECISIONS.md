@@ -594,8 +594,10 @@ the cell inside it ([ADR 0021](../adr/0021-one-cell-transfer-rule.md), Decisions
 Legacy GHSCI 4.16 stays opt-in for parity (Settings › Aggregation › Standard) and keeps
 its figures: under it, Las Palmas 2025 still gives 379,235 people and 10,192 per km². On
 the defaults it gives the canonical grid's 375,997.862 people (Evidence above). The area summary says whether a project's areas add up to
-the region (`adds_up_to_region`): not under `legacy_v4_16`, nor when the file's areas
-overlap or an area has no stored cell shares. Existing projects keep what they ran on:
+the region (`adds_up_to_region`): true when the areas' people add up to the city's within
+a relative 1e-6, read from the results; so a file that overlaps or leaves out part of the
+city where people live is false, while overlaps or gaps where nobody lives do not show
+in it. Existing projects keep what they ran on:
 storage migrations `global/0004` and Postgres `0025` write `legacy_v4_16` and
 `legacy_grid` into every draft that relied on the 2026-10-08 defaults, key by key, as
 `global/0003` did the other way. Settings › General › Restore default settings now puts a
