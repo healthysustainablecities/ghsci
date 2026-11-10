@@ -57,15 +57,7 @@ map draws outlines."""
 ANALYSED_SHARE_ATTRIBUTE = "analysed_share"
 """The share of an area, as uploaded, that lies inside the analysis region."""
 
-
-FILE_COVERS_REGION_ATTRIBUTE = "file_covers_region"
-"""On every area of a file whose areas, clipped, cover the analysis region: their
-analysed area sums to the region's within ``_OVERLAP_TOLERANCE`` of it (relative,
-1e-3). With no overlap, it is what lets the areas add up to the city (ADR 0021)."""
-
-
-# Boundary files rarely share edges exactly: slivers this small are not overlaps, and
-# a gap this small (relative to the region's area) does not leave part of it uncovered.
+# Boundary files rarely share edges exactly: slivers this small are not overlaps.
 _OVERLAP_TOLERANCE = 1e-3
 
 
@@ -333,7 +325,6 @@ class CustomAreasLoader:
         overlaps = bool(
             total - shapely.union_all(shapes).area > _OVERLAP_TOLERANCE * total
         )
-        covers = bool(abs(region.area - total) <= _OVERLAP_TOLERANCE * region.area)
 
         cell_shares = _cell_shares(
             params.population, upstreams["raster_grid"], [k[2] for k in kept]
@@ -346,7 +337,6 @@ class CustomAreasLoader:
                 "crs": "EPSG:4326",
                 ANALYSED_SHARE_ATTRIBUTE: min(1.0, share),
                 FILE_OVERLAPS_ATTRIBUTE: overlaps,
-                FILE_COVERS_REGION_ATTRIBUTE: covers,
             }
             if params.planar_area:
                 attributes["planar_area_km2"], attributes["planar_area_crs"] = (
@@ -376,7 +366,6 @@ class CustomAreasLoader:
                 "skipped_no_polygon": len(whole) - polygons,
                 "skipped_outside_region": polygons - len(kept),
                 FILE_OVERLAPS_ATTRIBUTE: overlaps,
-                FILE_COVERS_REGION_ATTRIBUTE: covers,
             },
         )
 
@@ -385,7 +374,6 @@ __all__ = [
     "ANALYSED_SHARE_ATTRIBUTE",
     "CELL_AREA_SHARES_ATTRIBUTE",
     "CELL_PEOPLE_SHARES_ATTRIBUTE",
-    "FILE_COVERS_REGION_ATTRIBUTE",
     "FILE_OVERLAPS_ATTRIBUTE",
     "CustomAreasExpectations",
     "CustomAreasLoader",

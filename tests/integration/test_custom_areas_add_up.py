@@ -517,7 +517,7 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
             project.feature.list_current_features_geojson(
                 feature_type_slug="custom_area"
             ),
-            methodology=methodology,
+            region_population=one("region_population"),
         ),
     )
 

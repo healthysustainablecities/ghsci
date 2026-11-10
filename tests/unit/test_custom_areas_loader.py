@@ -98,7 +98,6 @@ def test_one_feature_per_polygon_named_from_the_column(tmp_path: Path) -> None:
         "skipped_no_polygon": 0,
         "skipped_outside_region": 0,
         "file_overlaps": False,
-        "file_covers_region": True,
     }
 
 
@@ -161,30 +160,6 @@ def test_overlapping_polygons_are_flagged_on_every_area(tmp_path: Path) -> None:
 def test_a_sliver_between_neighbours_is_not_an_overlap(tmp_path: Path) -> None:
     path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5001, 1), box(0.5, 0, 1, 1)])
     assert _derive(path).details_json["file_overlaps"] is False
-
-
-def test_a_file_tiling_the_region_covers_it(tmp_path: Path) -> None:
-    """Ruling 18: areas reaching past the region still cover it once clipped."""
-    path = _write(tmp_path / "a.geojson", [box(-1, -1, 0.5, 2), box(0.5, -1, 2, 2)])
-    batch = _derive(path)
-    assert [f.attributes_json["file_covers_region"] for f in batch.features] == [
-        True,
-        True,
-    ]
-
-
-def test_a_file_covering_part_of_the_region_does_not_cover_it(tmp_path: Path) -> None:
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1), box(0.5, 0, 1, 0.9)])
-    batch = _derive(path)
-    assert [f.attributes_json["file_covers_region"] for f in batch.features] == [
-        False,
-        False,
-    ]
-
-
-def test_a_gap_within_the_tolerance_still_covers_the_region(tmp_path: Path) -> None:
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.4999, 1), box(0.5, 0, 1, 1)])
-    assert _derive(path).features[0].attributes_json["file_covers_region"] is True
 
 
 def test_rows_with_no_polygon_or_outside_the_region_are_counted_not_written(

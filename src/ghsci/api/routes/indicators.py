@@ -10,6 +10,7 @@ surface (`POST /workflows`); the former ``POST …/indicators/run`` is gone.
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -112,15 +113,36 @@ async def get_area_summary(
     def _build() -> AreaSummaryResponse:
         backend = open_project_backend_or_404(request, project_id)
         listing = _listing(request, repo, project_id, backend)
+
+        def values_for(rsid: UUID) -> dict[FeatureId, float | None]:
+            return backend.indicator_result.list_values_for_set(
+                IndicatorResultSetId(rsid)
+            )
+
+        scope = reporting_scope_feature_ids(backend, "region")
+        region_population = next(
+            (
+                value
+                for item in listing.items
+                if item.slug == "region_population"
+                and item.computed
+                and item.result_grain == "region"
+                and item.value_type == "numeric"
+                and item.result_set_id is not None
+                for fid, value in sorted(values_for(item.result_set_id).items())
+                if (scope is None or fid in scope)
+                and value is not None
+                and math.isfinite(value)
+            ),
+            None,
+        )
         return area_summary(
             listing.items,
-            lambda rsid: backend.indicator_result.list_values_for_set(
-                IndicatorResultSetId(rsid)
-            ),
+            values_for,
             backend.feature.list_current_features_geojson(
                 feature_type_slug="custom_area"
             ),
-            methodology=listing.methodology,
+            region_population=region_population,
         )
 
     return await get_db_gate(request).run(_build, label="indicators:area-summary")
