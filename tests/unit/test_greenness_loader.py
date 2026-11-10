@@ -321,3 +321,26 @@ def test_greenness_without_custom_areas_is_unchanged(
         if k[0] not in {a.id for a in areas}
     } == _values(without)
     assert without.retired_observation_scopes == []
+
+
+def test_an_area_with_clear_pixels_does_not_make_a_clear_region(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only scene B, cloudy over the west half: the region (west) has no clear pixel,
+    an area in the east does, and the run finds nothing."""
+    (cloudy_west, _) = s2.scenes(tmp_path)
+    monkeypatch.setattr(httpx, "post", s2.fake_search([cloudy_west], []))
+    region = s2.feature("region", "unbuffered", s2.utm_box(0, 200))
+    acquisition = s2.feature("region", "project_region", s2.utm_box(0, 400))
+    east = s2.feature("custom_area", "east", s2.utm_box(200, 400))
+    upstreams = {
+        "region": s2.upstream("region", [region, acquisition]),
+        "open_space": s2.upstream("open_space", []),
+        "raster_grid": s2.upstream("raster_grid", []),
+        "custom_areas": s2.upstream("custom_areas", [east]),
+    }
+    batch = GreennessLoader().derive(
+        s2.context(tmp_path, region_record_ref="unbuffered"), upstreams
+    )
+    assert batch.details_json["outcome"] == "no_clear_pixel"
+    assert batch.observations == []

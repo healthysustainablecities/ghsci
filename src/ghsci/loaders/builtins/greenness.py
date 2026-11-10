@@ -33,11 +33,12 @@ Observations (coverage-weighted means over valid pixels, exactextract):
   NDVI ≥ ``ndvi_threshold``);
 - the unbuffered region and each ``custom_area``: ``green_share``, measured the same
   way on the same pixels (ADR 0021). The areas come from ``custom_areas``, an optional
-  upstream: without it (no area file, or that loader failed) the loader writes and
-  retires nothing on them, so areas still current keep their last value.
+  upstream: a run without it (no area file, or that loader failed) writes nothing
+  on them, so areas still current keep their last value.
 
-No scene, or no clear pixel, is not an error: the loader writes no NDVI
-observations, retires what an earlier run wrote, and records why in the run's
+No scene, or no clear pixel over the region, is not an error: the loader writes no
+NDVI observations, retires what an earlier run wrote (every ``green_share``, the
+areas' included, with or without ``custom_areas``), and records why in the run's
 details, and the indicators that need them are not scheduled.
 
 The loader is optional, because a run of every project reads a public service. If
@@ -259,7 +260,7 @@ class GreennessLoader:
         }
         if not items:
             _LOG.warning("greenness: no Sentinel-2 scene for %s", p.year)
-            return _nothing_found(details, "no_scenes", "custom_areas" in upstreams)
+            return _nothing_found(details, "no_scenes")
 
         legacy = p.method == "legacy_ee"
         extent = None
@@ -353,11 +354,9 @@ class GreennessLoader:
             p.ndvi_threshold,
         )
         details["clear_observations_median"] = _clear_median(composite)
-        if not np.isfinite(stats["ndvi"]).any():
+        if not np.isfinite(stats["ndvi"][len(spaces) + len(cells)]):
             _LOG.warning("greenness: no clear pixel over the region in %s", p.year)
-            return _nothing_found(
-                details, "no_clear_pixel", "custom_areas" in upstreams
-            )
+            return _nothing_found(details, "no_clear_pixel")
 
         def obs(
             feature: Any, attribute: str, value: float, unit: str
@@ -403,18 +402,12 @@ class GreennessLoader:
         )
 
 
-def _nothing_found(
-    details: dict[str, Any], outcome: str, with_areas: bool
-) -> CuratedWriteBatch:
+def _nothing_found(details: dict[str, Any], outcome: str) -> CuratedWriteBatch:
     """No observation, and none left of an earlier run: they sit on features other
-    loaders keep, so an empty batch would leave them current. The areas' only when
-    ``custom_areas`` ran: otherwise the loader touches nothing of theirs."""
+    loaders keep, so an empty batch would leave them current. Retirement is by key,
+    so every ``green_share`` goes, the areas' included."""
     return CuratedWriteBatch(
-        retired_observation_scopes=[
-            scope
-            for scope in OBSERVATION_SCOPES
-            if with_areas or scope[0] != "custom_area"
-        ],
+        retired_observation_scopes=list(OBSERVATION_SCOPES),
         details_json=details | {"outcome": outcome},
     )
 

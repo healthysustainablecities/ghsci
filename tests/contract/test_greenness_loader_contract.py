@@ -259,6 +259,41 @@ def test_failed_custom_areas_keeps_area_green_share(
     assert _current_area_green(backend) == before
 
 
+@pytest.mark.contract
+@pytest.mark.parametrize("areas_ran", [True, False])
+def test_a_year_with_nothing_found_retires_the_areas_green_share(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    areas_ran: bool,
+) -> None:
+    """Retirement is by attribute key: a year that finds nothing retires every
+    ``green_share``, the areas' included, whether or not ``custom_areas`` ran."""
+    backend, project_id = project_backend
+    catalogue = s2.scenes(tmp_path)
+    monkeypatch.setattr(httpx, "post", s2.fake_search(catalogue, []))
+    upstreams = _base_upstreams(backend) | {
+        "custom_areas": _upstream(
+            backend, "custom_areas", "custom_area", {"west": s2.utm_box(0, 200)}
+        )
+    }
+    backend.apply_curated_write_batch(
+        _derive(backend, project_id, tmp_path / "first", upstreams)
+    )
+    assert len(_current_area_green(backend)) == 1
+
+    catalogue.clear()  # the next year: no scene
+    if not areas_ran:
+        del upstreams["custom_areas"]
+    batch = _derive(backend, project_id, tmp_path / "again", upstreams)
+    assert batch.details_json["outcome"] == "no_scenes"
+    backend.apply_curated_write_batch(batch)
+    assert _current_area_green(backend) == {}
+    assert (
+        backend.observation.list_current_observations(feature_type_slug="region") == []
+    )
+
+
 GREEN_INDICATORS = {
     "green_cover_pct",
     "grid_green_cover_pct",

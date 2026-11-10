@@ -37,9 +37,10 @@ It has the two profiles of [ADR 0019](../../../adr/0019-green-space-and-urban-he
 - **Standardized contract** — `raster_v1`
 - **Required upstreams** — `region`, `raster_grid`, `open_space`
 - **Optional upstreams** — `custom_areas`: its areas are measured with the region, in
-  the same zonal call (ADR 0021). Without it (no area file, or that loader failed) the
-  loader writes and retires nothing on the areas, so areas still current keep their last
-  `green_share`; areas removed from the configuration are retired with their
+  the same zonal call (ADR 0021). A successful run without it (no area file, or that
+  loader failed) writes nothing on the areas, so areas still current keep their last
+  `green_share`; a year with nothing found retires every `green_share`, the areas'
+  included (section 5); areas removed from the configuration are retired with their
   observations by provisioning
 - **Produces** — no features or relationships; observations `ndvi_mean`,
   `ndvi_valid_share`, `ndvi_green` (open spaces; 1 when `ndvi_mean` ≥ `ndvi_threshold`, the
@@ -109,7 +110,7 @@ The single `derive` step, reading the items that search found:
 5. Zonal statistics (exactextract, coverage-weighted, the geometries reprojected
    into the composite's CRS): per geometry the mean NDVI over valid pixels, the
    valid share of its area, and the share of its valid pixels at or above
-   `ndvi_threshold`. No valid pixel anywhere: no observation, retire what an earlier
+   `ndvi_threshold`. No valid pixel over the region: no observation, retire what an earlier
    run wrote (section 5), `outcome = "no_clear_pixel"`.
 6. Write the observations (a geometry with no valid pixel gets `quality_flag="null"`),
    with `details_json`: the STAC URL, collection, year, CRS, resolution, scene ids,
@@ -159,8 +160,9 @@ writes none, and the indicators that need them are then not scheduled.
 
 Such a run's batch is empty, but it sits on features other loaders keep, so it would
 replace nothing and leave another year's rows current. It names every scope it wrote
-in `retired_observation_scopes` instead (the custom areas' only when `custom_areas`
-ran): the apply retires those keys, moving their
+in `retired_observation_scopes` instead: the apply retires those keys (by attribute
+key, so every `green_share` goes, the custom areas' included, whether or not
+`custom_areas` ran), moving their
 generations, and the output manifest digests the emptied scopes. So an identical
 re-apply writes nothing, and a return to that year after a good one retires them again.
 
