@@ -557,7 +557,7 @@ def population_shares(
     can be rounded or come from another estimator (a resampled raster), and a share is a
     fraction of the people the pixels place in the cell. ``cell_people`` (the stored
     values) only selects the cells that hold people (> 0). Custom areas apportion a
-    cell by the same rule (``custom_areas._cell_shares``), so the areas tiling the
+    cell by the same rule (``loaders.builtins.custom_areas._cell_shares``), so the areas tiling the
     region add up to its share.
 
     Cells wholly inside or outside keep 1 or 0. A cell holding no population (stored,
@@ -616,7 +616,7 @@ def pixel_people_fractions(
 ) -> list[float | None] | None:
     """Each piece's share of its cell's pixel people, ``P(piece) / P(cells_4326[owners[k]])``
     clipped to [0, 1], the one people-share rule (ADR 0021) for the region
-    (``population_shares``) and custom areas (``custom_areas._cell_shares``).
+    (``population_shares``) and custom areas (``loaders.builtins.custom_areas._cell_shares``).
 
     One ``pieces_population`` call over the pieces and each owning cell's footprint
     once, so numerator and denominator are measured alike. ``None`` for a piece whose

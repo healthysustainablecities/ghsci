@@ -48,7 +48,7 @@ population-weighted centroid (ONS best-fit, LODES).
      P(cell), both measured on the source pixels in one `pieces_population` call; the
      denominator is the people the pixels put on the cell's footprint, not the value
      stored on the cell, so a stored value that was rounded or allocated differently
-     cannot push the share above 1 (`population_shares`, `_cell_shares`). The stored
+     cannot push the share above 1 (`population_shares`, `loaders/builtins/custom_areas._cell_shares`). The stored
      value only decides which cells hold people. On the default 100 m grid each cell *is* one GHS-POP pixel, so this is
      exactly the share of the cell's area; it differs only on coarser grids, where a
      1 km cell is 100 pixels and the boundary can be counted pixel by pixel (Las Palmas
@@ -140,8 +140,12 @@ population-weighted centroid (ONS best-fit, LODES).
    check on people: a file that overlaps, or leaves out part of the city where people
    live, is false; overlaps or gaps where nobody lives do not show in it. Saying so in the UI and the report, and why, is a
    follow-up. Existing projects keep the method they ran on: migrations `global/0004`
-   (storage) and Postgres `0025` pin every draft saved before the default moved to
-   `legacy_v4_16`, so the new default reaches only new projects.
+   (storage) and Postgres `0025` pin every draft that has no `methodology` key to
+   `legacy_v4_16`, and every draft with no `aggregation` key and no
+   pre-`aggregation` `population` grid keys to `legacy_grid` (a key that is present,
+   even null, is left alone), so the new default reaches only new projects.
+   `global/0003` / Postgres `0018` had pinned earlier keyless drafts to `legacy_v0`
+   on `canonical`.
 
 5. **The missing area twins come from the table, not new rules:** the nine destination
    counts (point counts), green cover, and the three walkability z-scores
@@ -231,7 +235,7 @@ population-weighted centroid (ONS best-fit, LODES).
 - **Cost.** One exactextract pass per target over its boundary cells only (interior cells
   are 1 or 0). The loader computes the shares once and stores them on each area
   (`cell_people_shares`, `cell_area_shares`); the kernels read them. The custom-areas
-  loader does not resolve the population raster itself: `_cell_shares` reads the grid's
+  loader does not resolve the population raster itself: `loaders/builtins/custom_areas._cell_shares` reads the grid's
   resolved params (`LoaderRunResult.params`) for the raster path, and
   `resolve_runtime_params` copies the grid's `LoaderRunResult.source_content_sha256`
   into the loader's own `population_sha256` param, so a raster whose bytes changed

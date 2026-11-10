@@ -20,9 +20,9 @@ from shapely.geometry import box
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators.builtins.custom_areas import (
-    _read_cell_shares,
     _point_mean_kernel,
     _points_in_areas,
+    _read_cell_shares,
     _weighted_mean,
     compute_area_green_cover,
     compute_area_grid_cell_count,
@@ -162,7 +162,9 @@ def test_a_reordered_set_of_cells_gives_the_same_bits() -> None:
     forward = _by_area(_weighted_mean(WHOLE, _inputs(), None))
     shuffled = _inputs(cells=[EAST, WEST], areas=[FAR, NEAR])
     assert _by_area(_weighted_mean(WHOLE, shuffled, None)) == forward
-    assert list(_read_cell_shares(WHOLE, shuffled)) == list(_read_cell_shares(WHOLE, _inputs()))
+    assert list(_read_cell_shares(WHOLE, shuffled)) == list(
+        _read_cell_shares(WHOLE, _inputs())
+    )
 
 
 def test_the_overlaps_run_once_per_scenario_across_the_slugs() -> None:
