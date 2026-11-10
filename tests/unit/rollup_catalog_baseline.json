@@ -1310,7 +1310,7 @@
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-weighted z_local_daily_living, per custom area",
+      "name": "Population-weighted daily living amenities relative to 25 cities, per custom area",
       "parameters_json": {},
       "result_grain": "custom_area",
       "status": "active",
@@ -1330,7 +1330,7 @@
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-weighted z_local_nh_intersection_density, per custom area",
+      "name": "Population-weighted neighbourhood street connectivity relative to 25 cities, per custom area",
       "parameters_json": {},
       "result_grain": "custom_area",
       "status": "active",
@@ -1350,7 +1350,7 @@
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-weighted z_local_nh_population_density, per custom area",
+      "name": "Population-weighted neighbourhood population density relative to 25 cities, per custom area",
       "parameters_json": {},
       "result_grain": "custom_area",
       "status": "active",

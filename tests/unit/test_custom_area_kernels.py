@@ -563,3 +563,60 @@ def test_area_z_is_weighted_mean_of_cell_z() -> None:
         )
     )
     assert means[whole.id] == pytest.approx(0.5)
+
+
+def test_share_lineage_matches_the_region_schema() -> None:
+    from ghsci.indicators._weights import population_boundary_lineage
+
+    area = _stored(box(0, 0, 1, 1), {WEST.id: 1.0})
+    inputs = _inputs(areas=[area])
+    [row] = compute_area_population(_ctx(), inputs, None)
+    assert row.lineage_json == population_boundary_lineage("share")
+    inputs = _inputs(areas=[area], value={WEST.id: 10.0, EAST.id: None})
+    kept = _ctx(regional_mean_missing_cells="count_weight")
+    [row] = _weighted_mean(kept, inputs, None)
+    assert row.lineage_json == population_boundary_lineage(
+        "share", missing_cells="count_weight"
+    )
+    [row] = _weighted_mean(_ctx(), inputs, None)
+    assert "cells_without_a_value" not in row.lineage_json
+
+
+def test_z_twin_ignores_null_cells_under_count_weight() -> None:
+    from ghsci.indicators.builtins.composites import _Z_COMPONENTS
+    from ghsci.indicators.builtins.custom_areas import _build_z_weighted
+
+    [daily] = [z for z in _Z_COMPONENTS if z.base_slug == "local_daily_living"]
+    spec, kernel = _build_z_weighted(daily)
+    assert spec["slug"] == "area_pop_z_local_daily_living"
+    assert spec["name"] == (
+        "Population-weighted daily living amenities relative to 25 cities, "
+        "per custom area"
+    )
+    inputs = _inputs(value={WEST.id: 10.0, EAST.id: None})
+    legacy = _ctx(
+        population_border_cells="whole", regional_mean_missing_cells="count_weight"
+    )
+    [row, *_] = kernel(legacy, inputs, None)
+    assert row.feature_id == NEAR.id
+    assert row.value == pytest.approx(10.0)
+    assert "cells_without_a_value" not in row.lineage_json
+
+
+def test_whole_computes_planar_shares_once(monkeypatch: Any) -> None:
+    from ghsci.indicators.builtins import custom_areas
+
+    calls = []
+    real = custom_areas.cell_polygons
+    monkeypatch.setattr(
+        custom_areas,
+        "cell_polygons",
+        lambda *a, **k: calls.append(1) or real(*a, **k),
+    )
+    cache = RunScopedArtifactCache()
+    ctx = SimpleNamespace(
+        methodology=WHOLE.methodology, shared_artifacts=cache, scenario_id=None
+    )
+    _cell_shares(ctx, _inputs(), basis="people")
+    _cell_shares(ctx, _inputs(), basis="area")
+    assert len(calls) == 1

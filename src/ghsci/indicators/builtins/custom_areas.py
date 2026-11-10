@@ -46,7 +46,10 @@ import shapely
 from shapely.strtree import STRtree
 
 from ghsci.indicators._metric_labels import Topic
-from ghsci.indicators._weights import effective_population_weight
+from ghsci.indicators._weights import (
+    effective_population_weight,
+    population_boundary_lineage,
+)
 from ghsci.indicators.builtins._accessibility_config import _CURATED_CRS
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
@@ -70,6 +73,7 @@ from ghsci.indicators.builtins.city_profile import (
     _destination_points,
     _network_intersection_points,
 )
+from ghsci.indicators.builtins.composites import _Z_COMPONENTS, _ZComponent
 from ghsci.indicators.builtins.destinations import (
     COUNTED,
     ROUTED,
@@ -104,14 +108,9 @@ _BOUNDARY_LINEAGE: dict[str, str] = {
         "uniform_population_distribution_within_grid_cell"
     ),
 }
-"""How an area's border cells were apportioned, on every row that weights by them. Not
-``population_boundary_lineage``, which claims source-pixel shares."""
-
-_STORED_LINEAGE: dict[str, str] = {
-    "weight": "cell_share",
-    "assumption": "uniform_population_within_source_pixel",
-}
-"""Rows weighted by the shares the loader stored on the area (ADR 0021)."""
+"""How an area's border cells were apportioned under ``"whole"``, on every row that
+weights by them. Not ``population_boundary_lineage``, which claims source-pixel
+shares; under ``"share"`` the rows use that schema."""
 
 _STORED_ATTRIBUTE = {
     "people": CELL_PEOPLE_SHARES_ATTRIBUTE,
@@ -167,7 +166,7 @@ def _area_point_counts(inputs: dict[str, Any], points_xy: Any, crs: str) -> Any:
 
 def _stored_shares(area: Any, basis: str) -> dict[str, float]:
     """The shares the loader stored on ``area`` for ``basis``; the area is refused
-    without them (the loader always writes them)."""
+    without them (the loader writes them under the GHSCI method)."""
     stored = (area.attributes_json or {}).get(_STORED_ATTRIBUTE[basis])
     if stored is None:
         raise ValueError(
@@ -177,14 +176,22 @@ def _stored_shares(area: Any, basis: str) -> dict[str, float]:
     return cast(dict[str, float], stored)
 
 
-def _lineage(ctx: Any) -> dict[str, str]:
+def _lineage(ctx: Any, *, kept_null_weights: bool) -> dict[str, Any]:
     """The lineage of a row weighted by its areas' people shares: the same for every
-    area under a method. Copy it into each row."""
-    return dict(
-        _STORED_LINEAGE
-        if methodology_field(ctx, "population_border_cells", "share") == "share"
-        else _BOUNDARY_LINEAGE
-    )
+    area under a method. Under ``"share"`` the region's schema; it says the cells
+    without a value stayed in the denominator exactly when the kernel kept them
+    (``keep_null_weights=True``). Copy it into each row."""
+    if methodology_field(ctx, "population_border_cells", "share") == "share":
+        return dict(
+            population_boundary_lineage(
+                "share",
+                missing_cells="count_weight" if kept_null_weights else "leave_out",
+            )
+        )
+    lineage: dict[str, Any] = dict(_BOUNDARY_LINEAGE)
+    if kept_null_weights:
+        lineage["cells_without_a_value"] = "people_kept_in_the_denominator"
+    return lineage
 
 
 def _cell_shares(
@@ -246,7 +253,11 @@ def _cell_shares(
     rule = methodology_field(ctx, "population_border_cells", "share")
     return cast(
         dict[Any, dict[Any, Any]],
-        _once(ctx, f"custom_area_cells:{rule}:{basis}", compute),
+        _once(
+            ctx,
+            f"custom_area_cells:{rule}" + ("" if rule == "whole" else f":{basis}"),
+            compute,
+        ),
     )
 
 
@@ -283,14 +294,24 @@ class _Row(NamedTuple):
 def _weighted_mean(
     ctx: IndicatorContext, inputs: dict[str, Any], params: Any
 ) -> Iterable[IndicatorResultRow]:
+    """The region's rule for cells without a value (``regional_mean_missing_cells``)."""
+    return _weighted(
+        ctx,
+        inputs,
+        keep_null_weights=(
+            methodology_field(ctx, "regional_mean_missing_cells", "leave_out")
+            == "count_weight"
+        ),
+    )
+
+
+def _weighted(
+    ctx: IndicatorContext, inputs: dict[str, Any], *, keep_null_weights: bool
+) -> Iterable[IndicatorResultRow]:
     """One group per call, because a cell's share differs between its areas and the
     shared kernel takes one multiplier per child."""
     values, people = inputs["value"], inputs["people"]
-    keep_null_weights = (
-        methodology_field(ctx, "regional_mean_missing_cells", "leave_out")
-        == "count_weight"
-    )
-    lineage = _lineage(ctx)
+    lineage = _lineage(ctx, kept_null_weights=keep_null_weights)
     for area_id, shares in _cell_shares(ctx, inputs, basis="people").items():
         cells = [cell for cell in shares if cell in values]
         for row in grouped_population_weighted_mean(
@@ -357,20 +378,23 @@ def _build_weighted(rollup: Rollup) -> tuple[dict[str, Any], KernelBody]:
 # here and not as ``Rollup`` rows, which would also generate region ``pop_z_*``
 # indicators: new region outputs the legacy city table never had. So these three have
 # no region twin, and stay out of ``AREA_TWINS``.
-_Z_BASES: tuple[str, ...] = (
-    "z_local_nh_population_density",
-    "z_local_nh_intersection_density",
-    "z_local_daily_living",
-)
+def _z_weighted_mean(
+    ctx: IndicatorContext, inputs: dict[str, Any], params: Any
+) -> Iterable[IndicatorResultRow]:
+    """A cell without a z-score is no cell: a null z is not a zero z, whatever the
+    methodology says of cells without a value."""
+    return _weighted(ctx, inputs, keep_null_weights=False)
 
 
-def _build_z_weighted(base_slug: str) -> tuple[dict[str, Any], KernelBody]:
-    spec, kernel = _build_weighted(
+def _build_z_weighted(z: _ZComponent) -> tuple[dict[str, Any], KernelBody]:
+    base_slug = f"z_{z.base_slug}"
+    label = z.publication.label
+    spec, _ = _build_weighted(
         Rollup(
             base_slug=base_slug,
             to_grain="region",
             slug=f"pop_{base_slug}",
-            name=f"Population-weighted {base_slug}",
+            name=f"Population-weighted {label[0].lower()}{label[1:]}",
             unit="z_score",
             category=Topic.WALKABILITY,
             valid_min=None,
@@ -384,7 +408,7 @@ def _build_z_weighted(base_slug: str) -> tuple[dict[str, Any], KernelBody]:
         "share its source pixels place there, under legacy GHSCI 4.16 the planar "
         "share of the cell's area). No region twin."
     )
-    return spec, kernel
+    return spec, _z_weighted_mean
 
 
 class _PointMean(NamedTuple):
@@ -653,7 +677,7 @@ def compute_area_population(
     ctx: IndicatorContext, inputs: dict[str, Any], params: Any
 ) -> Iterable[IndicatorResultRow]:
     people = inputs["people"]
-    lineage = _lineage(ctx)
+    lineage = _lineage(ctx, kept_null_weights=False)
     for area_id, shares in _cell_shares(ctx, inputs, basis="people").items():
         context = f"custom area population, area_id={area_id!r}"
         yield IndicatorResultRow(
@@ -796,7 +820,7 @@ def compute_area_green_cover(
 
 _REGISTERED = (
     *register_from_table(_WEIGHTED, _build_weighted, module=__name__),
-    *register_from_table(_Z_BASES, _build_z_weighted, module=__name__),
+    *register_from_table(_Z_COMPONENTS, _build_z_weighted, module=__name__),
     *register_from_table(_POINT_MEANS, _build_point_mean, module=__name__),
     *register_from_table(_AREA_RATIOS, _build_ratio, module=__name__),
     *register_from_table(_DEST_COUNTS, _build_dest_count, module=__name__),
