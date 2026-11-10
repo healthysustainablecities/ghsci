@@ -9,6 +9,7 @@ These tests pin each as a grid-cell indicator on a hand-built extract.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -178,6 +179,9 @@ def test_intersection_on_cell_edge_counted_once(
 
     assert sorted(counts(OWN)) == [0, 1]
     assert counts(LEGACY) == [0, 0]
+    # The rule is its own field: it alone decides, in either direction.
+    assert counts(replace(OWN, grid_point_ownership="legacy_predicates")) == [0, 0]
+    assert sorted(counts(replace(LEGACY, grid_point_ownership="one_owner"))) == [0, 1]
 
 
 def test_the_density_is_the_count_over_the_cells_area_and_a_cell_of_no_area_has_none(

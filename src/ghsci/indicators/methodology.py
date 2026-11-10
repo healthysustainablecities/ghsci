@@ -19,8 +19,8 @@ therefore mints new result sets and supersedes old ones through the existing
 status machinery; no schema change, no new lineage table.
 
 ``legacy_v0`` is frozen: it reproduces the pre-review pipeline exactly, except
-for the ADR 0021 point and share rules, and is pinned by parity fixtures. ``v1`` fields are switched on by their own PRs; a
-field listed here before its implementing PR lands simply has no reader yet.
+for the ADR 0021 point and share rules, and is pinned by parity fixtures. ``v1`` fields are switched on by their own PRs; a field
+listed here before its implementing PR lands simply has no reader yet.
 
 ``legacy_v4_16`` reproduces legacy GHSCI (``global-indicators`` 4.16, main @
 08f9614e), rule by rule. It starts as ``legacy_v0`` and each step of the parity

@@ -435,9 +435,10 @@ def _grid_intersections(
 ) -> IndicatorResultBatch:
     """Consolidated intersections in each grid cell, in the cell polygons the
     neighbourhood densities use. One on a cell's edge is in one cell, drawn by
-    :func:`one_owner` (ADR 0021); under ``grid_point_ownership == "legacy_predicates"``
-    (legacy GHSCI 4.16, the population grid's ``intersection_count``) ``ST_Contains``,
-    boundary-exclusive, so it is in none. Cells with none emit ``0``."""
+    :func:`one_owner` (ADR 0021); under ``grid_point_ownership ==
+    "legacy_predicates"`` (legacy GHSCI 4.16, the population grid's
+    ``intersection_count``) ``ST_Contains``, boundary-exclusive, so it is in none.
+    Cells with none emit ``0``."""
     cells = list(inputs["grid_cells"])
     found = _network_intersection_points(
         inputs,
