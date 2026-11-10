@@ -150,7 +150,8 @@ def one_owner(points_xy: Any, polygons: Any) -> Any:
     """For each point of ``points_xy`` (``(n, 2)``), the index of the polygon that owns
     it, or ``-1`` when none ``covers`` it. A point on a shared edge is owned once,
     never by every polygon it touches (ADR 0021): the covering polygons are ordered
-    by their geometry (a hash of their WKB, never an id or the input order) and one is
+    by their shape (a hash of the little-endian WKB of the normalised polygon, so ring
+    start, ring direction and byte order do not matter; never an id or the input order) and one is
     drawn with a fixed-seed hash of the point's coordinates. The one tie-break. Identical
     candidates would be interchangeable, so the draw could not be told from row order:
     custom-area files with identical areas never reach it (they overlap, ``_file_overlaps``)."""
@@ -178,7 +179,7 @@ def one_owner(points_xy: Any, polygons: Any) -> Any:
         candidates = [int(i) for i in polygon_at[start:stop]]
         for i in candidates:
             if i not in keys:
-                wkb = shapely.to_wkb(polygons[i])
+                wkb = shapely.to_wkb(shapely.normalize(polygons[i]), byte_order=1)
                 keys[i] = (blake2b(wkb, digest_size=8).digest(), wkb)
         candidates.sort(key=keys.__getitem__)
         draw = blake2b(

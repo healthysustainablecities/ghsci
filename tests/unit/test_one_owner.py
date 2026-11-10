@@ -24,6 +24,27 @@ def test_tie_break_ignores_ids_and_order() -> None:
     assert _assigned([A, B]) == _assigned([B, A])
 
 
+def _rewritten(polygon: shapely.Polygon, start: int, reverse: bool) -> shapely.Polygon:
+    """The same square with its ring started elsewhere and/or run the other way."""
+    ring = list(polygon.exterior.coords)[:-1]
+    ring = ring[start:] + ring[:start]
+    return shapely.Polygon(ring[::-1] if reverse else ring)
+
+
+def test_tie_break_ignores_ring_start_and_direction() -> None:
+    """Equal shapes written differently (ring start, direction) draw the same owners."""
+    for row in range(6):
+        left, right = box(0, row, 1, row + 1), box(1, row, 2, row + 1)
+        xy = np.column_stack([np.ones(200), np.linspace(row + 0.001, row + 0.999, 200)])
+        canonical = one_owner(xy, np.array([left, right]))
+        for start in range(4):
+            for reverse in (False, True):
+                alt = _rewritten(left, start, reverse)
+                assert np.array_equal(
+                    one_owner(xy, np.array([alt, right])), canonical
+                ), (row, start, reverse)
+
+
 def test_tie_break_is_balanced() -> None:
     owner = one_owner(EDGE, np.array([A, B]))
     assert 70 <= int((owner == 0).sum()) <= 130
@@ -59,6 +80,10 @@ def test_points_in_no_polygon_have_no_owner() -> None:
     assert one_owner(xy, np.array([A, B])).tolist() == [-1, -1]
 
 
+def _key_wkb(polygon: object) -> bytes:
+    return shapely.to_wkb(shapely.normalize(polygon), byte_order=1)
+
+
 def _reference_owner(xy: np.ndarray, polygons: list) -> np.ndarray:
     """The straightforward version: every point, its covering polygons, a loop."""
     from hashlib import blake2b
@@ -72,8 +97,8 @@ def _reference_owner(xy: np.ndarray, polygons: list) -> np.ndarray:
         elif found:
             keyed = {
                 i: (
-                    blake2b(shapely.to_wkb(polygons[i]), digest_size=8).digest(),
-                    shapely.to_wkb(polygons[i]),
+                    blake2b(_key_wkb(polygons[i]), digest_size=8).digest(),
+                    _key_wkb(polygons[i]),
                 )
                 for i in found
             }

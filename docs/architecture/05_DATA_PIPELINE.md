@@ -726,6 +726,14 @@ LoaderSpec  (validated when `@source_loader(...)` is invoked)
                                                       # integration_role strings, e.g.
                                                       # ["region", "network",
                                                       #  "raster_grid"]
+  optional_upstream_loaders         list[str]         = []
+                                                      # roles read only when the plan
+                                                      # has them; see
+                                                      # dag.upstream_roles
+                                                      # (the two lists are disjoint
+                                                      # and neither names the loader
+                                                      # itself: _upstreams_consistency,
+                                                      # LoaderDefinitionError)
   standardized_contract             Literal["raster_v1", "vector_v1",
                                             "network_v1", "tabular_v1",
                                             "gtfs_v1"]
