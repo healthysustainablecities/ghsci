@@ -9,7 +9,8 @@ preparation plan (``loader:<role>``), one per indicator the project computes
 (``indicator:<slug>``), and the report (``report``). Edges are read from the
 code itself:
 
-- a loader's ``upstream_loaders``;
+- a loader's ``upstream_loaders``, and each of its
+  ``optional_upstream_loaders`` the plan includes (``upstream_roles``);
 - an indicator's inputs, through the loader that produces each feature type it
   reads (the rows, observations and attributes of a type, and the containment
   edges of its rows, are written by that type's producer), including the parent
@@ -71,6 +72,7 @@ def build_graph(
     feature type no loader of this plan writes) has no edge: nothing in the run
     would change it."""
     from ghsci.indicators.idl import IndicatorResultInput
+    from ghsci.loaders.dag import upstream_roles
 
     producer = {
         type_slug: loader_node(role)
@@ -84,7 +86,9 @@ def build_graph(
     }
     parents: dict[str, frozenset[str]] = {
         loader_node(role): frozenset(
-            loader_node(up) for up in spec.upstream_loaders if up in loader_specs
+            loader_node(up)
+            for up in upstream_roles(spec, loader_specs)
+            if up in loader_specs
         )
         for role, spec in loader_specs.items()
     }

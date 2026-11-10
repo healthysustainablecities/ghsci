@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.indicators import indicator_registry
 from ghsci.loaders import loader_registry
-from ghsci.loaders.dag import topological_order
+from ghsci.loaders.dag import topological_order, upstream_roles
 from ghsci.loaders.registry import LoaderRegistry
 from ghsci.storage.ids import RunId, TaskId
 from ghsci.storage.interfaces.task import TaskKind, TaskWrite
@@ -94,7 +94,8 @@ def build_apply_dag(
 
     ``loader_classes`` may name only the leaf loaders (e.g.
     ``[RasterGridLoader]``); ``topological_order`` walks ``upstream_loaders``
-    against ``registry`` to expand the closure. Pass the global
+    against ``registry`` to expand the closure (optional upstreams are
+    followed only when selected). Pass the global
     ``loader_registry`` (default) to resolve those upstreams.
 
     Edges:
@@ -156,7 +157,7 @@ def build_apply_dag(
                     node_ref=download_ref,
                     depends_on_task_ids=[
                         tid_by_role[role]
-                        for role in spec.upstream_loaders
+                        for role in upstream_roles(spec, tid_by_role)
                         if role in tid_by_role
                     ],
                     # The loader cannot run without its source.

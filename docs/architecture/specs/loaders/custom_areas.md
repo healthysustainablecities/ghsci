@@ -6,6 +6,7 @@ provider: derived
 standardized_contract: vector_v1
 transformation_steps: [derive]
 upstream_loaders: [region, raster_grid]
+optional_upstream_loaders: []
 produces_feature_types: [custom_area]
 produces_relationship_kinds: []
 produces_observation_keys: []

@@ -6,6 +6,7 @@ provider: derived
 standardized_contract: raster_v1
 transformation_steps: [derive]
 upstream_loaders: [open_space, raster_grid, region]
+optional_upstream_loaders: []
 produces_feature_types: []
 produces_relationship_kinds: []
 produces_observation_keys: [green_share, ndvi_green, ndvi_mean, ndvi_valid_share]

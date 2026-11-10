@@ -44,7 +44,7 @@ from ghsci.loaders._ingestion import (
     ingestion_idempotency_key,
     loader_code_version,
 )
-from ghsci.loaders.dag import topological_order
+from ghsci.loaders.dag import topological_order, upstream_roles
 from ghsci.loaders.decorator import LoaderDefinitionError, LoaderSpec
 from ghsci.loaders.filters import (
     FeatureFilter,
@@ -465,7 +465,9 @@ class LoaderRunner:
         )
         if callable(resolve_runtime):
             upstreams_for_hook = {
-                role: results[role] for role in spec.upstream_loaders if role in results
+                role: results[role]
+                for role in upstream_roles(spec, results)
+                if role in results
             }
             # ``force_refresh`` lets a fetch hook bypass its own cache (e.g.
             # population's ``force_refetch``) so a 'refresh sources' apply pulls
@@ -829,7 +831,7 @@ class LoaderRunner:
         """
         upstream_identities = sorted(
             _upstream_identity(role, results[role])
-            for role in spec.upstream_loaders
+            for role in upstream_roles(spec, results)
             if role in results
         )
 
@@ -1364,10 +1366,11 @@ class LoaderRunner:
           single ingestion_run.
 
         Both paths receive ``upstreams`` (the dict of prior loaders'
-        results, keyed by ``integration_role``).
+        results, keyed by ``integration_role``): every required upstream and
+        each optional one that ran (``upstream_roles``).
         """
         instance = cls()
-        upstreams = {role: results[role] for role in spec.upstream_loaders}
+        upstreams = {role: results[role] for role in upstream_roles(spec, results)}
         std_asset: Any | None = None
         raw_asset: Any | None = None
         if spec.provider == "derived":

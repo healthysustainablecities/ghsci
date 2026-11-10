@@ -6,6 +6,7 @@ provider: OpenStreetMap
 standardized_contract: vector_v1
 transformation_steps: [raw_fetch, standardize_to_geoparquet, to_curated]
 upstream_loaders: [region]
+optional_upstream_loaders: []
 produces_feature_types: []
 produces_relationship_kinds: []
 produces_observation_keys: []

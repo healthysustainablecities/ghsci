@@ -22,7 +22,9 @@ Per ``12_ORCHESTRATION.md`` "Execution semantics":
    required loaders completed), or ``failed`` (a required loader failed/was
    skipped). Loader failures are dependency-aware: a failed loader only skips
    its transitive dependents (by ``upstream_loaders``), so an independent
-   loader failure no longer skips unrelated ready siblings. Because every
+   loader failure no longer skips unrelated ready siblings. A failed
+   optional upstream (``optional_upstream_loaders``) blocks nothing: it is
+   absent from the results, and its dependant runs without it. Because every
    indicator still
    depends on the full loader chain (conservative v1 task edge), any
    required loader failure skips the whole indicator phase.
@@ -53,6 +55,7 @@ from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders._download import bind_download_progress
+from ghsci.loaders.dag import upstream_roles
 from ghsci.principal import current_principal, set_request_principal
 
 if TYPE_CHECKING:
@@ -984,14 +987,15 @@ class Orchestrator:
         }
         for role, download_tid in plan.download_task_ids.items():
             cls = planned[role]
-            upstream_roles = [
+            # An optional upstream that failed never reaches loader_results,
+            # so its dependant's download never starts here and the loader
+            # fetches inline instead.
+            ups = [
                 up
-                for up in cls.__loader_spec__.upstream_loaders  # type: ignore[attr-defined]
+                for up in upstream_roles(cls.__loader_spec__, planned)  # type: ignore[attr-defined]
                 if up in planned
             ]
-            if role in started or any(
-                up not in loader_results for up in upstream_roles
-            ):
+            if role in started or any(up not in loader_results for up in ups):
                 continue
             started[role] = pool.submit(
                 self._run_download,
@@ -999,7 +1003,7 @@ class Orchestrator:
                 cls,
                 download_tid,
                 dict(self._params_by_role.get(role, {})),
-                {up: loader_results[up] for up in upstream_roles},
+                {up: loader_results[up] for up in ups},
             )
 
     def _run_download(
