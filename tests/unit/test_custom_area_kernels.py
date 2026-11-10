@@ -20,7 +20,7 @@ from shapely.geometry import box
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators.builtins.custom_areas import (
-    _cell_shares,
+    _read_cell_shares,
     _point_mean_kernel,
     _points_in_areas,
     _weighted_mean,
@@ -92,7 +92,7 @@ def _by_area(rows: Any) -> dict[Any, float]:
 
 
 def test_a_straddling_cell_splits_its_people_not_its_value() -> None:
-    shares = _cell_shares(WHOLE, _inputs())
+    shares = _read_cell_shares(WHOLE, _inputs())
     assert shares == {NEAR.id: {WEST.id: 1.0, EAST.id: 0.5}, FAR.id: {EAST.id: 0.5}}
 
     means = _by_area(_weighted_mean(WHOLE, _inputs(), None))
@@ -122,7 +122,7 @@ def test_overlapping_areas_each_count_the_cell() -> None:
 
 def test_a_cell_only_touching_an_area_is_not_in_it() -> None:
     touching = _feature(box(2, 0, 3, 1))
-    assert _cell_shares(WHOLE, _inputs(areas=[touching])) == {}
+    assert _read_cell_shares(WHOLE, _inputs(areas=[touching])) == {}
 
 
 def test_a_cell_inside_an_area_is_capped_at_all_of_it() -> None:
@@ -153,7 +153,7 @@ def test_a_cell_inside_an_area_is_capped_at_all_of_it() -> None:
         cells=cells,
         people={cell.id: 1.0 for cell in cells},
     )
-    assert max(_cell_shares(WHOLE, inputs)[feature.id].values()) == 1.0
+    assert max(_read_cell_shares(WHOLE, inputs)[feature.id].values()) == 1.0
     people = _by_area(compute_area_population(WHOLE, inputs, None))
     assert people[feature.id] == pytest.approx(500.0)
 
@@ -162,7 +162,7 @@ def test_a_reordered_set_of_cells_gives_the_same_bits() -> None:
     forward = _by_area(_weighted_mean(WHOLE, _inputs(), None))
     shuffled = _inputs(cells=[EAST, WEST], areas=[FAR, NEAR])
     assert _by_area(_weighted_mean(WHOLE, shuffled, None)) == forward
-    assert list(_cell_shares(WHOLE, shuffled)) == list(_cell_shares(WHOLE, _inputs()))
+    assert list(_read_cell_shares(WHOLE, shuffled)) == list(_read_cell_shares(WHOLE, _inputs()))
 
 
 def test_the_overlaps_run_once_per_scenario_across_the_slugs() -> None:
@@ -170,12 +170,12 @@ def test_the_overlaps_run_once_per_scenario_across_the_slugs() -> None:
     ctx = SimpleNamespace(
         methodology=WHOLE.methodology, shared_artifacts=cache, scenario_id=None
     )
-    first = _cell_shares(ctx, _inputs())
-    assert _cell_shares(ctx, _inputs()) is first
+    first = _read_cell_shares(ctx, _inputs())
+    assert _read_cell_shares(ctx, _inputs()) is first
     other = SimpleNamespace(
         methodology=WHOLE.methodology, shared_artifacts=cache, scenario_id=uuid4()
     )
-    assert _cell_shares(other, _inputs()) is not first
+    assert _read_cell_shares(other, _inputs()) is not first
 
 
 def test_missing_population_is_refused_not_counted_as_nobody() -> None:
@@ -197,7 +197,7 @@ def test_a_cell_without_a_value_stays_in_the_denominator_only_under_legacy() -> 
     )
 
 
-def test_whole_border_cells_are_a_region_rule_and_areas_ignore_it() -> None:
+def test_whole_gives_areas_the_planar_share() -> None:
     whole = _ctx(population_border_cells="whole")
     assert _by_area(compute_area_population(whole, _inputs(), None)) == {
         NEAR.id: 200.0,
@@ -292,21 +292,21 @@ def _stored(
 def test_shares_come_from_the_area_under_share() -> None:
     far = _stored(box(50, 50, 51, 51), {EAST.id: 0.3}, {EAST.id: 0.2})
     inputs = _inputs(areas=[far])
-    assert _cell_shares(_ctx(), inputs) == {far.id: {EAST.id: 0.3}}
-    assert _cell_shares(_ctx(), inputs, basis="area") == {far.id: {EAST.id: 0.2}}
+    assert _read_cell_shares(_ctx(), inputs) == {far.id: {EAST.id: 0.3}}
+    assert _read_cell_shares(_ctx(), inputs, basis="area") == {far.id: {EAST.id: 0.2}}
 
 
 def test_stored_shares_keep_only_cells_in_the_inputs() -> None:
     stranger = _feature(box(5, 5, 6, 6))
     area = _stored(box(0, 0, 1, 1), {WEST.id: 0.5, stranger.id: 0.5})
-    assert _cell_shares(_ctx(), _inputs(areas=[area])) == {area.id: {WEST.id: 0.5}}
+    assert _read_cell_shares(_ctx(), _inputs(areas=[area])) == {area.id: {WEST.id: 0.5}}
 
 
 def test_whole_keeps_planar_rule() -> None:
     area = _stored(box(0, 0, 1.5, 1), {WEST.id: 0.3, EAST.id: 0.3})
     legacy = _ctx(population_border_cells="whole")
     for basis in ("people", "area"):
-        assert _cell_shares(legacy, _inputs(areas=[area]), basis=basis) == {
+        assert _read_cell_shares(legacy, _inputs(areas=[area]), basis=basis) == {
             area.id: {WEST.id: 1.0, EAST.id: 0.5}
         }
 
@@ -321,7 +321,7 @@ def test_overlapping_areas_keep_their_own_shares() -> None:
 def test_share_rule_requires_stored_shares() -> None:
     bare = _feature(box(0, 0, 1, 1))
     with pytest.raises(ValueError, match=f"custom area {bare.id} has no stored cell"):
-        _cell_shares(_ctx(), _inputs(areas=[bare]))
+        _read_cell_shares(_ctx(), _inputs(areas=[bare]))
 
 
 def test_the_bases_do_not_share_a_cache_entry() -> None:
@@ -332,8 +332,8 @@ def test_the_bases_do_not_share_a_cache_entry() -> None:
         scenario_id=None,
     )
     inputs = _inputs(areas=[area])
-    assert _cell_shares(ctx, inputs)[area.id][WEST.id] == 0.4
-    assert _cell_shares(ctx, inputs, basis="area")[area.id][WEST.id] == 0.6
+    assert _read_cell_shares(ctx, inputs)[area.id][WEST.id] == 0.4
+    assert _read_cell_shares(ctx, inputs, basis="area")[area.id][WEST.id] == 0.6
 
 
 def test_grid_cell_count_is_geometric_not_populated() -> None:
@@ -344,7 +344,7 @@ def test_grid_cell_count_is_geometric_not_populated() -> None:
 
 def test_stored_shares_are_capped_at_one() -> None:
     area = _stored(box(0, 0, 1, 1), {WEST.id: 1.0000000000000002})
-    assert _cell_shares(_ctx(), _inputs(areas=[area])) == {area.id: {WEST.id: 1.0}}
+    assert _read_cell_shares(_ctx(), _inputs(areas=[area])) == {area.id: {WEST.id: 1.0}}
 
 
 # --- Points belong to one boundary (ADR 0021) ---
@@ -617,6 +617,6 @@ def test_whole_computes_planar_shares_once(monkeypatch: Any) -> None:
     ctx = SimpleNamespace(
         methodology=WHOLE.methodology, shared_artifacts=cache, scenario_id=None
     )
-    _cell_shares(ctx, _inputs(), basis="people")
-    _cell_shares(ctx, _inputs(), basis="area")
+    _read_cell_shares(ctx, _inputs(), basis="people")
+    _read_cell_shares(ctx, _inputs(), basis="area")
     assert len(calls) == 1

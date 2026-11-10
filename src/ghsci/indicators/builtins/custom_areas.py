@@ -199,7 +199,7 @@ def _lineage(ctx: Any, *, kept_null_weights: bool) -> dict[str, Any]:
     return lineage
 
 
-def _cell_shares(
+def _read_cell_shares(
     ctx: Any, inputs: dict[str, Any], *, basis: Literal["people", "area"] = "people"
 ) -> dict[Any, dict[Any, Any]]:
     """``{area id: {cell id: share of the cell inside the area}}``, ``share > 0`` only,
@@ -317,7 +317,7 @@ def _weighted(
     shared kernel takes one multiplier per child."""
     values, people = inputs["value"], inputs["people"]
     lineage = _lineage(ctx, kept_null_weights=keep_null_weights)
-    for area_id, shares in _cell_shares(ctx, inputs, basis="people").items():
+    for area_id, shares in _read_cell_shares(ctx, inputs, basis="people").items():
         cells = [cell for cell in shares if cell in values]
         for row in grouped_population_weighted_mean(
             {area_id: [_Row(cell, values[cell]) for cell in cells]},
@@ -343,9 +343,52 @@ _WEIGHTED: tuple[Rollup, ...] = tuple(
 )
 
 
-def _build_weighted(rollup: Rollup) -> tuple[dict[str, Any], KernelBody]:
+def _weighted_spec(
+    *,
+    slug: str,
+    base_slug: str,
+    output_of: str,
+    name: str,
+    description: str,
+    unit: str,
+    category: Topic,
+    valid_min: float | None,
+    valid_max: float | None,
+) -> dict[str, Any]:
+    """The spec of one population-weighted per-area mean of ``base_slug``. ``slug`` is
+    the final area slug: the caller applies ``area_slug``."""
     return dict(
+        slug=slug,
+        name=name,
+        description=description,
+        category=category,
+        output_of=output_of,
+        version="1",
+        computation_kind="composite",
+        result_grain="custom_area",
+        value_type="numeric",
+        unit=unit,
+        valid_min=valid_min,
+        valid_max=valid_max,
+        aggregation_method="weighted_mean",
+        inputs={
+            "value": IndicatorResultInput(
+                dependency_indicator_slug=base_slug,
+                projection="values_with_nulls",
+            ),
+            "people": _PEOPLE,
+            "areas": _AREAS,
+            "cells": _CELLS,
+            "network": _NETWORK,
+        },
+    )
+
+
+def _build_weighted(rollup: Rollup) -> tuple[dict[str, Any], KernelBody]:
+    return _weighted_spec(
         slug=area_slug(rollup.slug),
+        base_slug=rollup.base_slug,
+        output_of=rollup.slug,
         name=f"{rollup.name}, per custom area",
         description=(
             f"Per-area population-weighted mean of upstream {rollup.base_slug!r}: each "
@@ -355,26 +398,10 @@ def _build_weighted(rollup: Rollup) -> tuple[dict[str, Any], KernelBody]:
             "cell's area), so a cell straddling two areas gives each its share of "
             f"the people. The custom-area twin of {rollup.slug!r}."
         ),
-        category=rollup.category,
-        output_of=rollup.slug,
-        version="1",
-        computation_kind="composite",
-        result_grain="custom_area",
-        value_type="numeric",
         unit=rollup.unit,
+        category=rollup.category,
         valid_min=rollup.valid_min,
         valid_max=rollup.valid_max,
-        aggregation_method="weighted_mean",
-        inputs={
-            "value": IndicatorResultInput(
-                dependency_indicator_slug=rollup.base_slug,
-                projection="values_with_nulls",
-            ),
-            "people": _PEOPLE,
-            "areas": _AREAS,
-            "cells": _CELLS,
-            "network": _NETWORK,
-        },
     ), _weighted_mean
 
 
@@ -394,26 +421,23 @@ def _z_weighted_mean(
 def _build_z_weighted(z: _ZComponent) -> tuple[dict[str, Any], KernelBody]:
     base_slug = f"z_{z.base_slug}"
     label = z.publication.label
-    spec, _ = _build_weighted(
-        Rollup(
-            base_slug=base_slug,
-            to_grain="region",
-            slug=f"pop_{base_slug}",
-            name=f"Population-weighted {label[0].lower()}{label[1:]}",
-            unit="z_score",
-            category=Topic.WALKABILITY,
-            valid_min=None,
-        )
-    )
-    spec["output_of"] = base_slug
-    spec["description"] = (
-        f"Per-area population-weighted mean of the cell z-score {base_slug!r} "
-        "(relative to 25 cities): each grid cell weighs its 'population_total' times "
-        "the share of its people inside the custom area (under the GHSCI method the "
-        "share its source pixels place there, under legacy GHSCI 4.16 the planar "
-        "share of the cell's area). No region twin."
-    )
-    return spec, _z_weighted_mean
+    return _weighted_spec(
+        slug=area_slug(f"pop_{base_slug}"),
+        base_slug=base_slug,
+        output_of=base_slug,
+        name=f"Population-weighted {label[0].lower()}{label[1:]}, per custom area",
+        description=(
+            f"Per-area population-weighted mean of the cell z-score {base_slug!r} "
+            "(relative to 25 cities): each grid cell weighs its 'population_total' "
+            "times the share of its people inside the custom area (under the GHSCI "
+            "method the share its source pixels place there, under legacy GHSCI 4.16 "
+            "the planar share of the cell's area). No region twin."
+        ),
+        unit="z_score",
+        category=Topic.WALKABILITY,
+        valid_min=None,
+        valid_max=None,
+    ), _z_weighted_mean
 
 
 class _PointMean(NamedTuple):
@@ -683,7 +707,7 @@ def compute_area_population(
 ) -> Iterable[IndicatorResultRow]:
     people = inputs["people"]
     lineage = _lineage(ctx, kept_null_weights=False)
-    for area_id, shares in _cell_shares(ctx, inputs, basis="people").items():
+    for area_id, shares in _read_cell_shares(ctx, inputs, basis="people").items():
         context = f"custom area population, area_id={area_id!r}"
         yield IndicatorResultRow(
             feature_id=area_id,
@@ -718,7 +742,7 @@ def compute_area_population(
 def compute_area_grid_cell_count(
     ctx: IndicatorContext, inputs: dict[str, Any], params: Any
 ) -> Iterable[IndicatorResultRow]:
-    for area_id, shares in _cell_shares(ctx, inputs, basis="area").items():
+    for area_id, shares in _read_cell_shares(ctx, inputs, basis="area").items():
         yield IndicatorResultRow(feature_id=area_id, value=len(shares))
 
 
