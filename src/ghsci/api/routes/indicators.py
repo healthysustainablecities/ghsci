@@ -10,7 +10,6 @@ surface (`POST /workflows`); the former ``POST …/indicators/run`` is gone.
 
 from __future__ import annotations
 
-import math
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -18,7 +17,7 @@ import shapely.geometry
 from fastapi import APIRouter, Query, Request, Response, status
 
 from ghsci.api.area_summary import AreaSummaryResponse, area_summary
-from ghsci.api.city_summary import CitySummaryResponse, city_figures
+from ghsci.api.city_summary import CitySummaryResponse, city_figures, region_value
 from ghsci.api.dependencies import ProjectConfigRepoDep, get_control_plane, get_db_gate
 from ghsci.api.downloads import file_response
 from ghsci.api.indicator_service import IndicatorListResponse, build_indicator_list
@@ -119,22 +118,11 @@ async def get_area_summary(
                 IndicatorResultSetId(rsid)
             )
 
-        scope = reporting_scope_feature_ids(backend, "region")
-        region_population = next(
-            (
-                value
-                for item in listing.items
-                if item.slug == "region_population"
-                and item.computed
-                and item.result_grain == "region"
-                and item.value_type == "numeric"
-                and item.result_set_id is not None
-                for fid, value in sorted(values_for(item.result_set_id).items())
-                if (scope is None or fid in scope)
-                and value is not None
-                and math.isfinite(value)
-            ),
-            None,
+        region_population = region_value(
+            listing.items,
+            values_for,
+            reporting_scope_feature_ids(backend, "region"),
+            "region_population",
         )
         return area_summary(
             listing.items,

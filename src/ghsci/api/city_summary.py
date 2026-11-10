@@ -51,6 +51,44 @@ class CitySummaryResponse(BaseModel):
     figures: list[CityFigure]
 
 
+def _scoped_value(
+    values: dict[FeatureId, float | None], scope: set[FeatureId] | None
+) -> float | None:
+    """The first finite value at a feature in ``scope`` (``None`` = every feature)."""
+    return next(
+        (
+            v
+            for fid, v in sorted(values.items())
+            if (scope is None or fid in scope) and v is not None and math.isfinite(v)
+        ),
+        None,
+    )
+
+
+def region_value(
+    items: Iterable[IndicatorListItem],
+    values_for: Callable[[UUID], dict[FeatureId, float | None]],
+    scope: set[FeatureId] | None,
+    slug: str,
+) -> float | None:
+    """The computed numeric region result ``slug`` at the region in ``scope``;
+    ``None`` when it is missing, not computed, or has no finite value there."""
+    for item in items:
+        if item.slug == slug and _is_computed_region_figure(item):
+            assert item.result_set_id is not None
+            return _scoped_value(values_for(item.result_set_id), scope)
+    return None
+
+
+def _is_computed_region_figure(item: IndicatorListItem) -> bool:
+    return (
+        item.computed
+        and item.result_grain == "region"
+        and item.value_type == "numeric"
+        and item.result_set_id is not None
+    )
+
+
 def city_figures(
     items: Iterable[IndicatorListItem],
     values_for: Callable[[UUID], dict[FeatureId, float | None]],
@@ -64,23 +102,10 @@ def city_figures(
     figures: list[CityFigure] = []
     computed: list[datetime] = []
     for item in items:
-        if not (
-            item.computed
-            and item.result_grain == "region"
-            and item.value_type == "numeric"
-            and item.result_set_id is not None
-        ):
+        if not _is_computed_region_figure(item):
             continue
-        value = next(
-            (
-                v
-                for fid, v in sorted(values_for(item.result_set_id).items())
-                if (scope is None or fid in scope)
-                and v is not None
-                and math.isfinite(v)
-            ),
-            None,
-        )
+        assert item.result_set_id is not None
+        value = _scoped_value(values_for(item.result_set_id), scope)
         if value is None:
             continue
         reference = access.get(item.slug)
@@ -106,4 +131,10 @@ def city_figures(
     )
 
 
-__all__ = ["CityFigure", "CityReference", "CitySummaryResponse", "city_figures"]
+__all__ = [
+    "CityFigure",
+    "CityReference",
+    "CitySummaryResponse",
+    "city_figures",
+    "region_value",
+]
