@@ -2,145 +2,154 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Every point measure follows one rule (counted once unless areas overlap; boundary ties broken by a fixed-seed random draw; sample-point averages keep boundary points in every area they touch), area green cover is measured on the pixels like the city's, and "areas add up to the city" is read from the results.
+**Goal:** Every point count follows one rule (a point counts once unless areas overlap; a boundary tie is a fixed-seed draw), sample-point averages keep a boundary point in every area it touches, area green cover is measured on the pixels like the city's, and "areas add up to the city" is read from the results.
 
-**Architecture:** One tie-break in `_spatial_ops.one_owner` (seeded on the point's coordinates, candidates ordered by geometry, never by id). Counts use `point_owners`; sample-point averages use `covers`. The city counts by the same rule as an area (one polygon → `covers`). `GreennessLoader` gains the optional `custom_areas` upstream and measures each area as it measures the region. `adds_up_to_region` compares Σ `area_population` with `region_population`. Legacy GHSCI 4.16's city and grid figures keep their own predicates.
+**Architecture:** One tie-break in `_spatial_ops.one_owner`, seeded on the point's coordinates, candidates ordered by geometry, never by id. Counts use `point_owners`; sample-point averages use `covers`. The city counts intersections with `covers` (a single polygon: the same rule). The loader framework gains optional upstreams (the spec format already names them); `GreennessLoader` declares `custom_areas` optional and measures each area as one more zonal target, exactly as it measures open spaces, cells and the region. `adds_up_to_region` compares Σ `area_population` with `region_population`. Legacy GHSCI 4.16's city and grid figures keep their own predicates.
 
-**Tech Stack:** Python 3, shapely 2, numpy, hashlib, exactextract, DuckDB + Postgres, pytest.
+**Tech Stack:** Python 3, shapely 2, numpy, hashlib, exactextract, rasterio, DuckDB + Postgres, pytest, Svelte (generated API types).
 
-**Spec:** `docs/adr/0021-one-cell-transfer-rule.md` (amended by Task 6 of this plan); measurement behind the decisions: Las Palmas, 13 OSM barrios — 0/4,331 intersections, 1/2,544 destinations, 135/32,510 sample points exactly on a shared edge; up to 18% of one barrio's sample points (Fincas Unidas).
+**Spec:** `docs/adr/0021-one-cell-transfer-rule.md` (amended by Task 7). Measurement behind the rule (Las Palmas 2025, 13 OSM admin-level-9 barrios): exactly on a shared edge — 0/4,331 intersections, 1/2,544 destinations, 135/32,510 sample points (up to 18% of Fincas Unidas' sample points). Script: `/tmp/claude-0/-workspace-ghsci/ab8342ed-8f9c-5b8e-abec-0a6862286801/scratchpad/ties/measure.py`.
 
 ## Global Constraints
 
-- `legacy_v4_16` city and grid figures stay bit-for-bit: region intersections `touching_cells`, grid intersection counts `contains` (`cell_intersection_counts`), grid destination counts `intersects`. The existing parity tests keep passing untouched.
-- Custom-area figures follow this plan's rule under every methodology (areas are not part of a published legacy series).
-- The tie-break never reads feature ids or input order: re-uploading the same file, or reordering its rows, gives the same counts.
-- The tie-break seed is the constant `b"ghsci/adr-0021/point-tie"`.
-- No attribution lines in commits or PRs. Run tests with `uv run pytest`; Postgres: `GHSCI_TEST_POSTGRES_DSN=postgresql://postgres@localhost:55432/ghsci_test`.
-- Out of scope: the sample-point → grid-cell assignment in `grid_accessibility.py` (`covered_by`, lowest cell index) feeds legacy-parity grid figures and stays as it is.
-- Remove what this plan makes dead (functions, attributes, constants, tests of removed behaviour); add nothing not required here.
+- `legacy_v4_16` city and grid figures stay bit-for-bit: region intersections `touching_cells`, grid intersection counts `cell_intersection_counts` (`contains`), grid destination counts `intersects`. Existing legacy parity tests pass untouched.
+- Custom-area point figures follow this plan under every methodology. Custom-area population shares keep ADR 0020's planar rule under `"whole"` (legacy GHSCI's own `area_weighted` aggregation) and the stored shares under `"share"`.
+- The tie-break never reads feature ids or input order: the same file re-uploaded, or with its rows reordered, gives the same counts. Seed: the bytes `b"ghsci/adr-0021/point-tie"`.
+- Out of scope, unchanged: the sample-point → grid-cell assignment in `grid_accessibility.py` (`covered_by`, lowest cell index; it also feeds legacy-parity figures); the walkability neighbourhood intersection density (`accessibility.py:1382`, `cell_intersection_counts`, legacy `ST_Contains`). Under the GHSCI method `grid_intersection_count` (one owner) and `local_nh_intersection_density` (contains) therefore treat an intersection exactly on a cell edge differently; Task 7 records it.
+- Remove what this plan makes dead (functions, branches, attributes, constants, parameters, tests of removed behaviour); add nothing this plan does not require.
+- No attribution lines in commits or PRs. `uv run pytest`; Postgres: `GHSCI_TEST_POSTGRES_DSN=postgresql://postgres@localhost:55432/ghsci_test`. Regenerate `tests/unit/rollup_catalog_baseline.json` with `uv run python tests/unit/test_rollup_catalog_snapshot.py` whenever an indicator description or spec changes.
 
 ## Review Focus
 
-1. Overlapping areas: a point in both interiors still counts in both (Task 1 test `test_point_inside_two_overlapping_areas_counts_in_both` stays green).
-2. Rows of the area file reordered or re-uploaded with new ids: identical counts (Task 1 test `test_tie_break_ignores_ids_and_order`).
-3. A project upgraded from before this branch: its areas lack nothing the new code requires after the one re-prepare (Task 3 test `test_population_is_required`; every project re-prepares because loader code changed).
-4. `adds_up_to_region` with no `region_population` result yet (indicators not run): False, no error (Task 4 test).
-5. A project without custom areas: green space runs exactly as before (Task 5 test `test_greenness_without_custom_areas_is_unchanged`).
+1. Overlapping areas: a point in both interiors counts in both (Task 1 `test_point_owners_counts_overlap_in_both`).
+2. Reordered or re-uploaded area file: identical counts (Task 1 `test_tie_break_ignores_ids_and_order`).
+3. `adds_up_to_region` before indicators have run: False, no error (Task 4).
+4. A bad area file: the city's green space still runs (Task 5 `test_failed_optional_upstream_does_not_block`).
+5. A project without custom areas: green space unchanged (Task 6 `test_greenness_without_custom_areas_is_unchanged`).
 
 ---
 
 ### Task 1: One tie-break, independent of ids
 
 **Files:**
-- Modify: `src/ghsci/indicators/builtins/_spatial_ops.py:135-188` (`one_owner`, `point_owners`)
-- Test: `tests/unit/test_point_owners.py` (new; move the existing `one_owner`/`point_owners` unit tests here if they live elsewhere)
+- Modify: `src/ghsci/indicators/builtins/_spatial_ops.py:135-179` (`one_owner`, `point_owners`; docstrings)
+- Test: `tests/unit/test_point_owners.py` (new); delete `test_point_on_shared_edge_counted_once` in `tests/unit/test_custom_area_kernels.py:~357` (asserted lowest id); rewrite its namesake in `tests/unit/test_city_profile_destinations.py:~55` to assert "exactly one of the two cells"
 
 **Interfaces:**
-- Produces: `one_owner(points_xy: np.ndarray, polygons: np.ndarray) -> np.ndarray` — for each point the index of the one polygon it is assigned to, or -1 when none covers it. A point covered by exactly one polygon gets it; a point covered by k ≥ 2 (a boundary tie) gets candidate `h(point) mod k`, where candidates are ordered by `blake2b(shapely.to_wkb(polygon), digest_size=8)` and `h(point) = int.from_bytes(blake2b(seed + float64 x,y bytes, digest_size=8))`.
-- Produces: `point_owners(points_xy: np.ndarray, polygons: np.ndarray) -> np.ndarray` — `(n, 2)` int pairs `(point index, polygon index)`, sorted: every polygon whose interior contains the point, else the `one_owner` polygon.
-- The `owner_ids` parameter is removed from both.
+- Produces: `one_owner(points_xy: np.ndarray, polygons: np.ndarray) -> np.ndarray[int64]` — per point, the index of the polygon it is assigned to, or -1 if none covers it. Exactly one covering polygon → that one. k ≥ 2 covering polygons (a tie) → candidates sorted by `(blake2b(wkb, digest_size=8).digest(), wkb)` where `wkb = shapely.to_wkb(polygon)`; pick candidate `int.from_bytes(blake2b(np.asarray([x + 0.0, y + 0.0], "<f8").tobytes(), key=SEED, digest_size=8).digest(), "little") % k`. Hash only polygons that take part in a tie. Identical polygons (equal WKB) are interchangeable; the order between them is arbitrary.
+- Produces: `point_owners(points_xy: np.ndarray, polygons: np.ndarray) -> np.ndarray[intp]` — `(n, 2)` pairs `(point index, polygon index)` sorted by point then polygon: every polygon whose interior contains the point, else its `one_owner` polygon.
+- `owner_ids` is removed from both.
 
-- [ ] **Step 1: Write the failing tests:**
-  - `test_tie_break_ignores_ids_and_order`: two unit squares sharing x=1, 200 points on the shared edge; `one_owner` on `[a, b]` and on `[b, a]` assigns each point to the same square (compare geometries, not indices).
-  - `test_tie_break_is_balanced`: those 200 points split between the squares with each side in [70, 130].
-  - `test_tie_break_is_reproducible`: two calls give identical arrays.
-  - `test_interior_point_has_one_owner`: (0.5, 0.5) → square a; (5, 5) → -1.
-  - `test_point_inside_two_overlapping_areas_counts_in_both`: `point_owners` with two overlapping squares and a point in both interiors → two pairs.
-  - `test_corner_of_four_goes_to_one`: four unit squares meeting at (1, 1) → exactly one pair for that point.
-- [ ] **Step 2: Run** `uv run pytest tests/unit/test_point_owners.py -v` — Expected: FAIL (signature has `owner_ids`; ordering by id).
-- [ ] **Step 3: Implement** the two functions in `_spatial_ops.py`; update every caller to the new signatures (grep `one_owner(` and `point_owners(`), passing nothing for ids.
-- [ ] **Step 4: Run** `uv run pytest tests/unit -k "owner or custom_area or destination" -q` — Expected: PASS (update tests that asserted "lowest id wins" to assert "exactly one of the candidates", never which).
+- [ ] **Step 1: Write the failing tests** in `tests/unit/test_point_owners.py` (`pytestmark = pytest.mark.unit`):
+  - `test_tie_break_ignores_ids_and_order`: squares a=box(0,0,1,1), b=box(1,0,2,1); 200 points (1, y) for y in linspace(0.001, 0.999, 200); the assignment as geometries is the same for `[a, b]` and `[b, a]`.
+  - `test_tie_break_is_balanced`: those points: each square receives between 70 and 130.
+  - `test_tie_break_is_reproducible`: two calls return equal arrays.
+  - `test_interior_point_has_one_owner`: (0.5, 0.5) → index of a; (5, 5) → -1.
+  - `test_point_owners_counts_overlap_in_both`: box(0,0,2,2) and box(1,1,3,3), point (1.5, 1.5) → two pairs.
+  - `test_corner_of_four_goes_to_one`: four unit squares meeting at (1, 1) → exactly one pair for (1, 1).
+- [ ] **Step 2: Run** `uv run pytest tests/unit/test_point_owners.py -v` — Expected: FAIL (`owner_ids` still required).
+- [ ] **Step 3: Implement**; update every caller (`grep -rn "one_owner(\|point_owners(" src tests`) to the new signatures.
+- [ ] **Step 4: Run** `uv run pytest tests/unit -k "owner or custom_area or destination" -q` — Expected: PASS.
 - [ ] **Step 5: Commit** `refactor(indicators): a boundary tie is a seeded draw, not the lowest id (ADR 0021)`.
 
 ### Task 2: Every point measure uses the rule
 
 **Files:**
-- Modify: `src/ghsci/indicators/builtins/custom_areas.py` (`_area_point_pairs` removed; `_points_in_areas`; `_dest_count_kernel`; `compute_area_intersection_count`; `area_sample_point_count` description)
-- Modify: `src/ghsci/indicators/builtins/city_profile.py` (`_grid_intersections` ~433-460, `_region_intersections` ~464-515, `_grid_destinations` ~595-610; docstrings)
-- Test: `tests/unit/test_custom_area_kernels.py`, `tests/unit/test_city_profile_destinations.py`, the region/grid intersection unit tests (grep `intersection_count` under tests/unit), `tests/integration/test_custom_areas_add_up.py`, `tests/integration/test_destination_summaries_worker.py`
+- Modify `src/ghsci/indicators/builtins/custom_areas.py`: delete `_area_point_pairs` and its methodology branch; `_points_in_areas` uses `covers` under every methodology and its `_once` key becomes `"custom_area_points"`; `_dest_count_kernel` and `compute_area_intersection_count` use `point_owners`; update the module docstring (~26-29), `_build_dest_count` description (~535-539), `area_intersection_count` description (~732-735), `_points_in_areas` docstring, `area_sample_point_count` description to: "Sample points in the area or on its edge; a point on an edge two areas share is in both, so the areas' counts may sum to more than the city's."
+- Modify `src/ghsci/indicators/builtins/city_profile.py`: `_grid_intersections` (~433-460) uses `one_owner` under `"share"`, `cell_intersection_counts` under `"whole"`; `_region_intersections` (~464-515) under `region_intersections == "inside"` counts with `covers` (`count_in_polygon(..., predicate="covers")`), `touching_cells` unchanged; `_grid_destinations` (~591-610) docstring for the new tie-break; remove the Ruling-17 paragraph.
+- Modify `src/ghsci/indicators/builtins/_spatial_ops.py:~192`: remove `count_in_polygon`'s `"contains"` predicate value (no caller left); adjust `tests/unit/test_indicator_families.py:~234`.
+- Tests to change: `tests/unit/test_indicator_covariates.py:~528` (`test_intersection_count_excludes_intersections_on_the_region_boundary` → becomes two cases: legacy_v0 counts it, legacy_v4_16 unchanged); `tests/unit/test_grid_legacy_columns.py:~148-164` (edge intersection: one cell under legacy_v0, none under legacy_v4_16); `tests/unit/test_custom_area_kernels.py` `:~370` (sample point on a shared edge is in both), delete `:~449, ~481, ~495` (`test_under_whole_*`) and `:~464` (`test_the_two_rules_do_not_share_a_cache_entry`); `tests/integration/test_custom_areas_add_up.py` (remove the `extra` logic at ~522-532 and `City.destination_extra_owners`; add `intersection_count` and `area_intersection_count` to `SLUGS`); `tests/integration/test_destination_summaries_worker.py` (tie now a seeded draw: assert exactly one cell holds the count under legacy_v0).
 
 **Interfaces:**
-- Consumes: `one_owner`, `point_owners` (Task 1).
-- Produces: `_points_in_areas(ctx, inputs) -> dict[area id, list[point id]]` using `covers` for every methodology (a boundary sample point is in every area it touches).
-- Produces, per methodology:
+- Consumes: Task 1.
 
-  | Figure | `"share"` (GHSCI) | `"whole"` (legacy 4.16) |
+  | Figure | `"share"` | `"whole"` |
   |---|---|---|
-  | area dest / intersection counts | `point_owners` | `point_owners` |
+  | area destination / intersection counts | `point_owners` | `point_owners` |
   | area sample-point averages and count | `covers` | `covers` |
   | grid destination counts | `one_owner` | `intersects` (unchanged) |
   | grid intersection counts | `one_owner` | `cell_intersection_counts` (unchanged) |
-  | region intersection count | `covers` (methodology `region_intersections == "inside"`) | `touching_cells` (unchanged) |
+  | region intersection count | `covers` | `touching_cells` (unchanged) |
   | region destination / sample-point counts | unchanged (`intersects` ≡ `covers` for points) | unchanged |
 
-- [ ] **Step 1: Write the failing tests:**
-  - areas: `test_sample_point_on_shared_edge_is_in_both_averages` (both areas' means include it); `test_area_counts_ignore_methodology` (same `area_intersection_count` under legacy_v0 and legacy_v4_16 for an edge point: total 1).
-  - grid: `test_intersection_on_cell_edge_counted_once` under legacy_v0 (Σ cells == 1), and the same input under legacy_v4_16 gives today's `contains` result (0).
-  - region: `test_region_counts_an_intersection_on_its_boundary` under legacy_v0 (1), under legacy_v4_16 unchanged.
-  - integration (`test_custom_areas_add_up.py`): Σ area destination counts == region destination counts under both methodologies (restores equality under legacy, which Ruling 16 had broken); Σ area intersection counts == region intersection count under legacy_v0 only (legacy_v4_16's region counts whole touching cells, so it is not expected to match).
+- [ ] **Step 1: Write the failing tests:** `test_sample_point_on_shared_edge_is_in_both_averages`; `test_area_counts_ignore_methodology` (an intersection on a shared area edge: total 1 under legacy_v0 and legacy_v4_16); `test_intersection_on_cell_edge_counted_once` (legacy_v0: Σ cells 1; legacy_v4_16: 0 as today); `test_region_counts_an_intersection_on_its_boundary` (legacy_v0: 1); in the integration test build the fixture so at least one network intersection lies exactly on the region boundary and one on a shared area edge (place street nodes there; tolerance as the fixture uses), assert that in the fixture-reach test, and assert Σ `area_intersection_count` == `intersection_count` under legacy_v0 and Σ area destination counts == region destination counts under both methodologies.
 - [ ] **Step 2: Run** them — Expected: FAIL.
-- [ ] **Step 3: Implement** per the table; delete `_area_point_pairs` and its methodology branch; `area_sample_point_count` description: "Sample points in the area or on its edge; a point on an edge shared by two areas is in both, so the areas' counts may sum to more than the city's."
-- [ ] **Step 4: Run** `uv run pytest tests/unit tests/decorator -q -p no:cacheprovider -n auto` and the two integration files on both backends — Expected: PASS; regenerate `tests/unit/rollup_catalog_baseline.json` (`uv run python tests/unit/test_rollup_catalog_snapshot.py`) if descriptions changed.
+- [ ] **Step 3: Implement** per the table and the Files list; regenerate the rollup baseline.
+- [ ] **Step 4: Run** `uv run pytest tests/unit tests/decorator -q -p no:cacheprovider -n auto` and both integration files on DuckDB and Postgres — Expected: PASS.
 - [ ] **Step 5: Commit** `feat(indicators): one point rule for cells, areas and the city (ADR 0021)`.
 
-### Task 3: Custom areas always have the population shares
+### Task 3: Custom areas always carry the population shares
 
 **Files:**
-- Modify: `src/ghsci/loaders/builtins/custom_areas.py` (`CustomAreasLoaderParams.population` required; remove the `population is None` branches in `source_fingerprint`, `key_params`, `resolve_runtime_params`, `derive`)
-- Modify: `src/ghsci/indicators/builtins/custom_areas.py` (`_stored_shares` / `_cell_shares`: under `"share"` an area without stored shares raises `ValueError` naming the area; remove the per-area planar fallback and its lineage switch — planar stays only for `"whole"`)
-- Test: `tests/unit/test_custom_areas_loader.py`, `tests/unit/test_custom_area_kernels.py`, fixtures that build the loader without population
+- Modify `src/ghsci/loaders/builtins/custom_areas.py`: `CustomAreasLoaderParams.population: dict[str, Any]` required; remove every `population is None` branch (`source_fingerprint`, `key_params`, `resolve_runtime_params`, `derive`).
+- Modify `src/ghsci/indicators/builtins/custom_areas.py`: under `"share"` an area without stored shares raises `ValueError(f"custom area {area.id} has no stored cell shares; re-run the custom areas loader")`; remove the per-area planar fallback and the lineage switch for it (planar remains only under `"whole"`).
+- Tests: `tests/unit/test_custom_area_kernels.py` — tests that build `_feature(box)` without stored shares and run under the default `"share"` (≈ lines 91-249, 525-575) either run under a `"whole"` context (when they test the planar arithmetic) or attach shares with the existing `_stored(...)` helper (when they test the share path); delete `test_missing_stored_shares_fall_back_to_planar`. `tests/unit/test_custom_areas_loader.py` fixtures pass population params (the synthetic raster fixture already there). `tests/contract/test_custom_areas_contract.py:~347` derives areas with a population raster and a `raster_grid` upstream (reuse the loader test's synthetic raster), or stamps `cell_people_shares`/`cell_area_shares` on the seeded areas.
 
-**Interfaces:**
-- Produces: `CustomAreasLoaderParams.population: dict[str, Any]` (required). The resolver already always passes it (a project cannot apply without a population raster: `source_canonicalization.py` raises `UnresolvableConfigError`).
+**Interfaces:** `CustomAreasLoaderParams.population: dict[str, Any]` (required; the resolver always passes it — `apply_resolution.py:~772`; a project cannot apply without a population raster — `source_canonicalization.py:~375`).
 
-- [ ] **Step 1: Write the failing tests:** `test_population_is_required` (params without `population` fail validation); `test_share_rule_requires_stored_shares` (kernel under legacy_v0 with an area lacking `cell_people_shares` raises `ValueError` mentioning the area name); remove `test_missing_stored_shares_fall_back_to_planar`.
+- [ ] **Step 1: Write the failing tests:** `test_population_is_required`; `test_share_rule_requires_stored_shares` (message contains the area id).
 - [ ] **Step 2: Run** — Expected: FAIL.
-- [ ] **Step 3: Implement**; update fixtures to pass population params (reuse the synthetic raster fixture the loader tests already have).
+- [ ] **Step 3: Implement** and update the fixtures as listed.
 - [ ] **Step 4: Run** `uv run pytest tests/unit tests/decorator -q -p no:cacheprovider -n auto` and `tests/contract/test_custom_areas_contract.py` on both backends — Expected: PASS.
 - [ ] **Step 5: Commit** `refactor(custom-areas): population shares are always there (ADR 0021)`.
 
 ### Task 4: "Areas add up" is read from the results
 
 **Files:**
-- Modify: `src/ghsci/api/area_summary.py` (`area_summary` gains `region_population: float | None`; `adds_up_to_region` = rows non-empty and `region_population` known and `region_population > 0` and `abs(Σ area_population − region_population) <= ADDS_UP_RELATIVE_TOLERANCE * region_population`, with `ADDS_UP_RELATIVE_TOLERANCE = 1e-6`; an area without `area_population` makes it False)
-- Modify: `src/ghsci/api/routes/indicators.py:99-125` (read the `region_population` value from `listing.items` with `values_for`)
-- Modify: `src/ghsci/loaders/builtins/custom_areas.py` (remove `FILE_COVERS_REGION_ATTRIBUTE` and its computation)
-- Modify: `openapi.json` (field description; regenerate with the repo's mechanism)
-- Test: `tests/unit/test_area_summary.py`
+- Modify `src/ghsci/api/area_summary.py`: `area_summary(items, values_for, rows, *, region_population: float | None)`; remove the `methodology` kwarg, the `resolve_methodology` import and the `CELL_PEOPLE_SHARES_ATTRIBUTE` / `FILE_COVERS_REGION_ATTRIBUTE` checks. `ADDS_UP_RELATIVE_TOLERANCE = 1e-6`. `adds_up_to_region` = rows non-empty and every row has `area_population` and `region_population` is a positive finite number and `abs(Σ area_population − region_population) <= ADDS_UP_RELATIVE_TOLERANCE * region_population`. Docstring: that one sentence.
+- Modify `src/ghsci/api/routes/indicators.py:~99-125`: pass `region_population` = the `region_population` item's value at the feature in `reporting_scope_feature_ids(backend, "region")`, read as `city_figures` reads it (`src/ghsci/api/city_summary.py:~60-78`); None when the item is missing, not computed, or has no value in scope.
+- Modify `src/ghsci/loaders/builtins/custom_areas.py`: delete `FILE_COVERS_REGION_ATTRIBUTE`, its computation and its `details_json` entry (~393).
+- Regenerate `openapi.json` and `svelte/src/lib/api/schema.d.ts` with `make dump-openapi generate-api`.
+- Tests: `tests/unit/test_area_summary.py`, `tests/unit/test_custom_areas_loader.py` (~95, ~164-181: remove the coverage-attribute tests), `tests/integration/test_custom_areas_add_up.py` (~451: new signature).
 
-- [ ] **Step 1: Write the failing tests:** tiling figures summing to the region within 1e-7 → True; summing to 99.9% → False; no `region_population` → False; empty rows → False; overlapping areas whose people sum above the region → False (no method or overlap check needed: the data decides).
+- [ ] **Step 1: Write the failing tests** in `test_area_summary.py`: areas summing to region × (1 + 1e-7) → True; to region × 0.999 → False; `region_population=None` → False; no rows → False; an area without `area_population` → False; overlapping areas summing above the region → False.
 - [ ] **Step 2: Run** `uv run pytest tests/unit/test_area_summary.py -v` — Expected: FAIL.
-- [ ] **Step 3: Implement**; the docstring states the rule in one sentence and drops the list of geometric conditions.
-- [ ] **Step 4: Run** the area-summary tests, the route tests (grep `area-summary` in tests), and `tests/integration/test_custom_areas_add_up.py` on both backends — Expected: PASS (legacy_v4_16 → False, legacy_v0 → True, from the data).
+- [ ] **Step 3: Implement**; regenerate the API files.
+- [ ] **Step 4: Run** `tests/unit/test_area_summary.py`, `tests/unit/test_custom_areas_loader.py`, the route tests (`grep -rln "area-summary" tests`), and `tests/integration/test_custom_areas_add_up.py` on both backends — Expected: PASS (legacy_v4_16 False, legacy_v0 True, from the data).
 - [ ] **Step 5: Commit** `feat(api): areas add up when their people do (ADR 0021)`.
 
-### Task 5: Area green cover measured on the pixels
+### Task 5: Loaders can declare optional upstreams
+
+The loader spec format already has an "Optional upstreams" line (every `docs/architecture/specs/loaders/*.md`, always "none"); the code has no such concept. This task makes it real, once, for every loader.
 
 **Files:**
-- Modify: `src/ghsci/loaders/runner.py:1370` (an upstream role absent from `results` is left out, as lines 468 and 832 already do)
-- Modify: `src/ghsci/loaders/builtins/greenness.py` (`upstream_loaders` adds `"custom_areas"`; targets include the `custom_area` features when that upstream is present; each gets `green_share`, as the region does, in both the reviewed and the `legacy_ee` paths; declared outputs and docstring updated; the grid-cell `ndvi_valid_share` added for the cell-based figure is removed)
-- Modify: `src/ghsci/indicators/builtins/custom_areas.py` (`area_green_cover_pct` = 100 × the area's `green_share` observation, declared like the region's `green_cover_pct` in `green_space.py`; remove `compute_area_green_cover`'s cell weighting and any helper only it used, e.g. `cell_area_km2` if unused elsewhere)
-- Modify if needed: the orchestration DAG / asset graph / planner code that assumes every declared upstream role is configured (grep `upstream_loaders` in `src/ghsci/orchestration` and `src/ghsci/assets`); the loader spec docs listing upstreams (spec-parity test)
-- Test: `tests/unit/test_greenness_loader.py`, `tests/unit/test_custom_area_kernels.py`, `tests/unit/assets/test_asset_graph.py`, `tests/contract` greenness file (Task 8 of the previous plan changed its count 4→6; restore what the removal implies), a runner/DAG unit test for an absent optional upstream
+- Modify `src/ghsci/loaders/decorator.py` (~60-80, ~200-240): `LoaderSpec.optional_upstream_loaders: list[str] = []`; `@source_loader(optional_upstream_loaders=...)`; validation: disjoint from `upstream_loaders`, no self-reference.
+- Modify `src/ghsci/loaders/dag.py`: add `upstream_roles(spec: LoaderSpec, present: Container[str]) -> list[str]` = `spec.upstream_loaders` + the optional roles that are in `present`, in declaration order — the one place the rule lives. `topological_order` never resolves an optional role from the registry and adds an edge only when that role is selected.
+- Make every reader of upstreams call `upstream_roles` (no other copy of the rule): `loaders/runner.py:~468, ~832, ~1370` (with `present = results`); `orchestration/dag.py:~159` (`present = tid_by_role`); `orchestration/orchestrator.py:~575` (blocking: required roles only — an optional upstream that failed is treated as absent, its dependant runs without it) and `:~989` (`present` = planned roles that have not failed); `assets/graph.py:~87` (`present = loader_specs`). Update the module docstrings that describe upstreams (`loaders/__init__.py:~13`, `loaders/dag.py:~4,~33,~45`, `assets/graph.py:~12`, `orchestrator.py:~24`).
+- Modify `tests/unit/test_loader_spec_parity.py:~95` (project `optional_upstream_loaders`) and `docs/architecture/specs/loaders/*.md` only where parity requires.
+- Tests: `tests/unit/test_loader_optional_upstreams.py` (new).
 
 **Interfaces:**
-- Produces: observation `green_share` (fraction) on each `custom_area` feature.
+- Produces: `LoaderSpec.optional_upstream_loaders`; `upstream_roles(spec, present) -> list[str]` in `ghsci.loaders.dag`.
 
-- [ ] **Step 1: Write the failing tests:** `test_greenness_measures_each_custom_area` (synthetic composite: area values equal exactextract coverage-weighted means over each polygon); `test_tiling_areas_green_adds_up` (Σ over areas of valid-pixel-weighted green == region's green × region valid weight within 1e-9, using the loader's own zonal stats); `test_greenness_without_custom_areas_is_unchanged` (no `custom_areas` result → same observations as before); `test_runner_skips_an_absent_upstream_role`.
-- [ ] **Step 2: Run** — Expected: FAIL.
-- [ ] **Step 3: Implement.** Confirm the composite cache is reused when only the areas change (reuse key changes through the upstream identity; the composite's cache key does not) and say so in the report.
-- [ ] **Step 4: Run** `uv run pytest tests/unit tests/decorator -q -p no:cacheprovider -n auto` and the greenness contract file on both backends — Expected: PASS; regenerate the rollup catalog baseline and the catalog counts/pushdown expectations as earlier tasks did.
-- [ ] **Step 5: Commit** `feat(green-space): measure each custom area on the pixels (ADR 0021)`.
+- [ ] **Step 1: Write the failing tests** with two toy loaders `a` and `b` (`b` declares `optional_upstream_loaders=["a"]`): `test_optional_upstream_absent` (`topological_order([b], registry)` → `[b]`, `a` not pulled from the registry; the runner calls `b.derive` with `upstreams` lacking `"a"`); `test_optional_upstream_present_orders_and_passes` (`[a, b]` → a before b; `upstreams["a"]` is a's result; b's reuse key changes when a's output changes); `test_failed_optional_upstream_does_not_block` (orchestrator: a fails, b still runs without it); `test_optional_and_required_must_be_disjoint` (decorator raises); `test_asset_graph_edge_only_when_present`.
+- [ ] **Step 2: Run** `uv run pytest tests/unit/test_loader_optional_upstreams.py -v` — Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `uv run pytest tests/unit tests/decorator -q -p no:cacheprovider -n auto` — Expected: PASS, no existing loader's behaviour changed (none declares an optional upstream yet).
+- [ ] **Step 5: Commit** `feat(loaders): optional upstreams, as the loader specs already describe them`.
 
-### Task 6: The record
+### Task 6: Green space measures custom areas on the pixels
 
 **Files:**
-- Modify: `docs/adr/0021-one-cell-transfer-rule.md` (Decision 2 table rewritten as Task 2's table; the tie-break and why: unbiased in expectation, integer counts, independent of ids; the Las Palmas barrio measurement; green cover on pixels; `adds_up_to_region` from results; remove superseded text about lowest id, Ruling 16/17 behaviour, coverage tolerance, planar fallback under `"share"`)
-- Modify: `CHANGELOG.md` (this branch's entry: what moves — region and grid intersection counts on boundaries under the GHSCI method; area counts under legacy now counted once; area green cover from pixels; green space re-runs when the area file changes)
-- Modify: `docs/architecture/11_INDICATOR_CATALOG.md` (custom-area section), `docs/architecture/specs/loaders/custom_areas.md` and the greenness loader spec if present (spec-parity test)
-- Test: `uv run pytest tests/unit/test_loader_spec_parity.py -q` and the doc-link tests if any
+- Modify `src/ghsci/loaders/builtins/greenness.py`: `optional_upstream_loaders=["custom_areas"]`; the `custom_area` features from `upstreams.get("custom_areas")` join `targets` (~338) and fall into the existing `else` branch (~383), so each gets `green_share` exactly as the region does, under both methods (`_zonal_means` and `legacy_ee.centre_means`) with no new branch; `OBSERVATION_SCOPES`: add `("custom_area", "green_share")`, remove `("grid_cell", "ndvi_valid_share")`; remove the grid-cell `ndvi_valid_share` observation (added only for the cell-based area figure); module docstring outputs.
+- Modify `src/ghsci/indicators/builtins/custom_areas.py`: `area_green_cover_pct` = 100 × the area's `green_share` observation, declared like the region's `green_cover_pct` in `green_space.py`; keep `"areas": _AREAS` among its inputs and emit only for current area ids; remove the cell weighting and its inputs; keep `cell_area_km2` in `_spatial_ops.py` (used at `city_profile.py:~142`), drop only its import here.
+- Docs: `docs/architecture/specs/loaders/greenness.md` (optional upstream `custom_areas`; outputs).
+- Tests: `tests/unit/test_greenness_loader.py`, `tests/unit/test_custom_area_kernels.py` (green-cover tests), `tests/contract/test_greenness_loader_contract.py:~164` (count back to 4 without areas), catalog counts/pushdown expectations as earlier tasks updated them.
 
-- [ ] **Step 1:** Edit the documents; every claim must match the code after Tasks 1–5 (cite function names).
-- [ ] **Step 2: Run** the spec-parity and docs tests — Expected: PASS.
+**Interfaces:** consumes `optional_upstream_loaders` (Task 5); produces observation `green_share` (fraction) on each `custom_area` feature.
+
+- [ ] **Step 1: Write the failing tests:** `test_greenness_measures_each_custom_area` (synthetic composite; with a `custom_areas` upstream each area's `green_share` equals the zonal function's value for that polygon; both methods); `test_tiling_areas_green_adds_up` (areas tiling the region along pixel edges of a synthetic composite, so every coverage is 0 or 1: Σ areas green_share × valid-pixel count == region green_share × region valid-pixel count within 1e-12, both methods); `test_greenness_without_custom_areas_is_unchanged` (no upstream → the same observations for open spaces, cells and region as before, minus the removed cell `ndvi_valid_share`); `test_area_green_cover_reads_the_area_observation` (100 × green_share, current areas only).
+- [ ] **Step 2: Run** — Expected: FAIL.
+- [ ] **Step 3: Implement.** In the report, confirm from the runner/artifact-cache code that changing only the area file re-derives greenness from the cached composite (its cache key is recipe + grid + scenes) without downloading imagery.
+- [ ] **Step 4: Run** `uv run pytest tests/unit tests/decorator -q -p no:cacheprovider -n auto` and the greenness contract file on both backends — Expected: PASS; regenerate the rollup baseline.
+- [ ] **Step 5: Commit** `feat(green-space): measure each custom area on the pixels (ADR 0021)`.
+
+### Task 7: The record
+
+**Files:**
+- Modify `docs/adr/0021-one-cell-transfer-rule.md`: Decision 2 replaced by Task 2's table and the tie-break (fixed-seed draw on coordinates: unbiased in expectation, integer, independent of ids and order; sample-point averages keep boundary points in every area); the Las Palmas barrio measurement; green cover measured by `GreennessLoader` over each area (optional upstream); `adds_up_to_region` from results (relative 1e-6); the two out-of-scope differences in Global Constraints; remove superseded text (lowest id, Rulings 16/17 behaviour, the coverage tolerance, the planar fallback under `"share"`, cell-based green cover).
+- Modify `CHANGELOG.md` (this branch's entry): region and grid intersection counts under the GHSCI method now count an intersection on a boundary once; area counts under legacy 4.16 count a shared-edge point once; area green cover from pixels, and green space for areas reruns when the area file changes; `adds_up_to_region` is read from the results.
+- Modify `docs/architecture/11_INDICATOR_CATALOG.md` (custom-area section), `docs/architecture/specs/loaders/custom_areas.md`.
+- [ ] **Step 1:** Edit; every claim must name the function that implements it.
+- [ ] **Step 2: Run** `uv run pytest tests/unit/test_loader_spec_parity.py -q` and any docs tests — Expected: PASS.
 - [ ] **Step 3: Commit** `docs: one point rule, pixel green cover, measured additivity (ADR 0021)`.
