@@ -55,10 +55,11 @@
 	// choice. See `sourceMode` for the shared subtlety.
 	const mode = sourceMode<Mode>('upload', () => {
 		const p = projectStore.config.sources.population.params;
+		// An explicit file wins over a fetch, as in the backend: check it before the providers.
+		if (populationIsUpload(projectStore.config.sources.population)) return 'upload';
 		const provider = (p.fetch as { provider?: string } | undefined)?.provider;
 		if (provider === 'worldpop') return 'worldpop';
 		if (provider === 'ghsl') return 'ghsl';
-		if (populationIsUpload(projectStore.config.sources.population)) return 'upload';
 		return undefined;
 	});
 

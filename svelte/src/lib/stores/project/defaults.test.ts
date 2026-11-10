@@ -36,7 +36,7 @@ describe('populationIsUpload', () => {
 		[
 			'a fetch alongside a path',
 			src('ghsl', { source_path: 'a.tif', fetch: { provider: 'ghsl' } }),
-			false
+			true
 		],
 		['an empty source', src(null, {}), false]
 	])('%s', (_name, source, expected) => {
@@ -47,6 +47,14 @@ describe('populationIsUpload', () => {
 describe('restoreDefaultSettings and the population raster', () => {
 	it('keeps the grid and method of a project whose population is an upload', () => {
 		const cfg = customised(src(null, { source_path: '/data/pop.tif' }));
+		const methodology = cfg.methodology;
+		restoreDefaultSettings(cfg);
+		expect(cfg.aggregation).toBe(CUSTOM_GRID);
+		expect(cfg.methodology).toBe(methodology);
+	});
+
+	it('keeps the grid and method of a stored file that sits alongside a fetch', () => {
+		const cfg = customised(src('ghsl', { source_path: 'a.tif', fetch: { provider: 'ghsl' } }));
 		const methodology = cfg.methodology;
 		restoreDefaultSettings(cfg);
 		expect(cfg.aggregation).toBe(CUSTOM_GRID);

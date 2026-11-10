@@ -62,6 +62,16 @@ test('a configured uploaded raster re-shows its filename after reload', async ()
 	await expect.element(screen.getByRole('button', { name: /replace/i })).toBeInTheDocument();
 });
 
+test('a stored file alongside a ghsl fetch shows upload mode, as the backend reads it', async () => {
+	projectStore.config.sources.population = {
+		loader: 'raster_grid_loader',
+		preset: 'ghsl_ghs_pop_r2023a',
+		params: { source_path: '/uploads/abc123.tif', fetch: { provider: 'ghsl' } }
+	};
+	const screen = await mount();
+	await expect.element(screen.getByLabelText('Source')).toHaveValue('upload');
+});
+
 test('a source-mode switch leaves the typed population value section untouched', async () => {
 	// Value knobs live in the typed project_config.population section, NOT in the
 	// source params — so switching upload↔download cannot wipe them (no carry-over needed).
