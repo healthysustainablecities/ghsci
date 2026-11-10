@@ -110,8 +110,9 @@ The single `derive` step, reading the items that search found:
 5. Zonal statistics (exactextract, coverage-weighted, the geometries reprojected
    into the composite's CRS): per geometry the mean NDVI over valid pixels, the
    valid share of its area, and the share of its valid pixels at or above
-   `ndvi_threshold`. No valid pixel over the region: no observation, retire what an earlier
-   run wrote (section 5), `outcome = "no_clear_pixel"`.
+   `ndvi_threshold`. No valid pixel on any open space, cell or the region (the
+   custom areas never decide it): no observation, retire what an earlier run wrote
+   (section 5), `outcome = "no_clear_pixel"`.
 6. Write the observations (a geometry with no valid pixel gets `quality_flag="null"`),
    with `details_json`: the STAC URL, collection, year, CRS, resolution, scene ids,
    `scenes_with_clear_pixels` (satellite passes under `reviewed`), the median clear

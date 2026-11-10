@@ -344,3 +344,27 @@ def test_an_area_with_clear_pixels_does_not_make_a_clear_region(
     )
     assert batch.details_json["outcome"] == "no_clear_pixel"
     assert batch.observations == []
+
+
+def test_a_clear_open_space_keeps_a_cloudy_region_ok(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As before custom areas: a clear open space in the buffer is enough, and keeps
+    its values; the cloudy region's green_share is null."""
+    (cloudy_west, _) = s2.scenes(tmp_path)
+    monkeypatch.setattr(httpx, "post", s2.fake_search([cloudy_west], []))
+    region = s2.feature("region", "unbuffered", s2.utm_box(0, 200))
+    acquisition = s2.feature("region", "project_region", s2.utm_box(0, 400))
+    park = s2.feature("open_space", "open_space_1", s2.utm_box(250, 350))
+    upstreams = {
+        "region": s2.upstream("region", [region, acquisition]),
+        "open_space": s2.upstream("open_space", [park]),
+        "raster_grid": s2.upstream("raster_grid", []),
+    }
+    batch = GreennessLoader().derive(
+        s2.context(tmp_path, region_record_ref="unbuffered"), upstreams
+    )
+    assert batch.details_json["outcome"] == "ok"
+    v = _values(batch)
+    assert v[park.id, "ndvi_mean"] == pytest.approx(1 / 3, abs=1e-3)
+    assert v[region.id, "green_share"] is None

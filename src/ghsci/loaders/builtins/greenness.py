@@ -36,10 +36,11 @@ Observations (coverage-weighted means over valid pixels, exactextract):
   upstream: a run without it (no area file, or that loader failed) writes nothing
   on them, so areas still current keep their last value.
 
-No scene, or no clear pixel over the region, is not an error: the loader writes no
-NDVI observations, retires what an earlier run wrote (every ``green_share``, the
-areas' included, with or without ``custom_areas``), and records why in the run's
-details, and the indicators that need them are not scheduled.
+No scene, or no clear pixel on any open space, cell or the region (the custom areas
+never decide it), is not an error: the loader writes no NDVI observations, retires
+what an earlier run wrote (every ``green_share``, the areas' included, with or
+without ``custom_areas``), and records why in the run's details, and the indicators
+that need them are not scheduled.
 
 The loader is optional, because a run of every project reads a public service. If
 the catalogue or the images cannot be reached, the step fails, the phase succeeds
@@ -354,7 +355,8 @@ class GreennessLoader:
             p.ndvi_threshold,
         )
         details["clear_observations_median"] = _clear_median(composite)
-        if not np.isfinite(stats["ndvi"][len(spaces) + len(cells)]):
+        # the areas never decide it: with or without them, the same outcome
+        if not np.isfinite(stats["ndvi"][: len(targets) - len(areas)]).any():
             _LOG.warning("greenness: no clear pixel over the region in %s", p.year)
             return _nothing_found(details, "no_clear_pixel")
 
