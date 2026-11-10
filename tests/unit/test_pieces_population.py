@@ -1,4 +1,4 @@
-"""One share function for any boundary (ADR 0021, Decision 1)."""
+"""One people count for any piece of a cell, region or custom area (ADR 0021)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from rasterio.transform import from_origin
 from shapely import segmentize
 from shapely.geometry import box
 
-from ghsci.loaders.builtins._grid_allocation import boundary_shares
+from ghsci.loaders.builtins._grid_allocation import pieces_population
 from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 from ghsci.storage.ids import FeatureTypeId
 
@@ -55,39 +55,33 @@ def _raster(tmp_path: Path, left_people: float) -> Path:
     return path
 
 
-def _shares(path: Path, boundary, *, people=1000.0, cells_are_pixels=False):
+def _people(path: Path, pieces) -> list[float]:
     with rasterio.open(path) as src:
-        return boundary_shares(
-            [_WHOLE],
-            [people],
-            boundary,
-            src=None if cells_are_pixels else src,
-            params=_params(path),
-            source_profile=None,
-            cells_are_pixels=cells_are_pixels,
+        return pieces_population(
+            pieces, src=src, params=_params(path), source_profile=None
         )
 
 
 def test_halves_add_up_to_the_whole(tmp_path: Path) -> None:
+    whole, left, right = _people(_raster(tmp_path, 20.0), [_WHOLE, _LEFT, _RIGHT])
+    assert abs(left + right - whole) < 1e-9
+
+
+def test_pieces_follow_the_pixels(tmp_path: Path) -> None:
+    """All of the people live in the left half."""
+    whole, left, right = _people(_raster(tmp_path, 20.0), [_WHOLE, _LEFT, _RIGHT])
+    assert whole == pytest.approx(1000.0, rel=1e-9)
+    assert left == pytest.approx(1000.0, rel=1e-9)
+    assert right == pytest.approx(0.0, abs=1e-9)
+
+
+def test_each_piece_is_measured_alone(tmp_path: Path) -> None:
+    """Measured together or one by one, a piece holds the same people."""
     path = _raster(tmp_path, 20.0)
-    whole_a, whole_p = _shares(path, _WHOLE)
-    left_a, left_p = _shares(path, _LEFT)
-    right_a, right_p = _shares(path, _RIGHT)
-    assert abs(left_p[0] + right_p[0] - whole_p[0]) < 1e-12
-    assert abs(left_a[0] + right_a[0] - whole_a[0]) < 1e-12
+    together = _people(path, [_LEFT, _RIGHT, _WHOLE])
+    alone = [_people(path, [piece])[0] for piece in (_LEFT, _RIGHT, _WHOLE)]
+    assert together == pytest.approx(alone, abs=1e-12)
 
 
-def test_coarse_cell_people_follow_pixels(tmp_path: Path) -> None:
-    area, people = _shares(_raster(tmp_path, 20.0), _LEFT)
-    assert area == pytest.approx([0.5], abs=1e-9)
-    assert people == pytest.approx([1.0], abs=1e-9)
-
-
-def test_cells_are_pixels_uses_area(tmp_path: Path) -> None:
-    area, people = _shares(_raster(tmp_path, 20.0), _LEFT, cells_are_pixels=True)
-    assert people == area
-
-
-def test_empty_cell_keeps_area_share(tmp_path: Path) -> None:
-    area, people = _shares(_raster(tmp_path, 0.0), _LEFT, people=0.0)
-    assert people == area
+def test_an_empty_raster_holds_no_people(tmp_path: Path) -> None:
+    assert _people(_raster(tmp_path, 0.0), [_LEFT]) == [0.0]

@@ -552,9 +552,10 @@ def _relative_gap(value: float, reference: float) -> float:
 def test_the_fixture_reaches_the_cases_additivity_is_about(
     city: tuple[str, City],
 ) -> None:
-    _, figures = city
+    methodology, figures = city
     assert figures.share_bases == {"pixels"}
-    assert figures.people_share_differs
+    # Legacy 4.16 shares cells by planar area: the loader stores no shares.
+    assert figures.people_share_differs is (methodology == "legacy_v0")
     assert len(figures.area_population) == len(TILES)
     assert len(SHARED_POINTS) >= 6
     assert figures.destinations_on_shared_edges == len(SHARED_POINTS)
@@ -622,9 +623,7 @@ def test_the_areas_intersections_follow_the_point_rule_under_every_method(
     sum is the number of the fixture's junctions the region covers."""
     _, figures = city
     assert figures.intersections_in_region > 0
-    assert (
-        sum(figures.area_intersections.values()) == figures.intersections_in_region
-    )
+    assert sum(figures.area_intersections.values()) == figures.intersections_in_region
 
 
 def test_the_area_summary_says_whether_the_areas_add_up(

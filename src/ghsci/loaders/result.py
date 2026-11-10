@@ -93,5 +93,16 @@ class LoaderRunResult(BaseModel):
     runner's ``_output_identity``): the digests of its output manifest. ``None``
     when it has none, and its consumers key on ``ingestion_run_id``."""
 
+    params: dict[str, Any] = {}
+    """The loader's params as resolved in this apply (after its
+    ``resolve_runtime_params``): a consumer reads the file its upstream read, as
+    ``CustomAreasLoader`` reads the grid's raster from ``source_path``."""
+
+    source_content_sha256: str | None = None
+    """The digest of the loader's source content in this apply
+    (``identity.source_content_sha256``); ``None`` for a loader with no source. The
+    upstream's ``output_identity`` does not cover it: a grid whose raster's bytes
+    changed can store the same rows, so a consumer of those bytes keys on this."""
+
 
 __all__ = ["LazyApplied", "LoaderRunResult"]

@@ -17,6 +17,7 @@ from rasterio.transform import from_origin
 from shapely import segmentize
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 
+from ghsci.loaders._ingestion import params_for_key
 from ghsci.loaders.builtins._grid_allocation import population_shares
 from ghsci.loaders.builtins.custom_areas import (
     CELL_AREA_SHARES_ATTRIBUTE,
@@ -47,12 +48,12 @@ def _derive(
     grid: Any = None,
     **params: Any,
 ) -> Any:
-    if "population" not in params:
-        # The resolver always passes the population raster: a uniform one by default.
+    if grid is None:
+        # The grid always runs first: over a uniform raster by default.
         data = np.ones((10, 10))
         raster = _raster(Path(source_path).parent, data, "default_pop.tif")
-        params["population"] = _population(raster)
-        grid = grid or _grid(raster, data, _FOUR_CELLS, region_shape, basis="pixels")
+        grid = _grid(raster, data, _FOUR_CELLS, region_shape, basis="pixels")
+    params.setdefault("population_border_cells", "share")
     ctx = SimpleNamespace(
         params={
             "source_path": source_path,
@@ -73,7 +74,7 @@ def _derive(
             ]
         }
     )
-    upstreams = {"region": region, **({} if grid is None else {"raster_grid": grid})}
+    upstreams = {"region": region, "raster_grid": grid}
     return CustomAreasLoader().derive(ctx, upstreams)  # type: ignore[arg-type]
 
 
@@ -252,12 +253,9 @@ def test_the_fingerprint_follows_the_bytes_not_the_path(tmp_path: Path) -> None:
     _write(first, [box(0, 0, 1, 1)])
     copy.write_bytes(first.read_bytes())
     changed = _write(tmp_path / "changed.geojson", [box(0, 0, 0.5, 1)])
-    population = _population(_raster(tmp_path, np.ones((10, 10))))
 
     def fingerprint(path: Any) -> str:
-        return CustomAreasLoader.source_fingerprint(
-            {"source_path": str(path), "population": population}
-        )
+        return CustomAreasLoader.source_fingerprint({"source_path": str(path)})
 
     assert fingerprint(first) == fingerprint(copy)
     assert fingerprint(first) != fingerprint(changed)
@@ -270,17 +268,15 @@ def test_the_file_is_in_the_raw_inventory(tmp_path: Path) -> None:
     assert report.format == "geojson"
 
 
-def test_population_is_required() -> None:
-    with pytest.raises(ValueError, match="population"):
-        CustomAreasLoaderParams.model_validate(
-            {"source_path": "a.gpkg", "feature_type_id": "x"}
-        )
-
-
 def test_params_are_strict() -> None:
     with pytest.raises(ValueError):
         CustomAreasLoaderParams.model_validate(
-            {"source_path": "a.gpkg", "feature_type_id": "x", "clip": False}
+            {
+                "source_path": "a.gpkg",
+                "feature_type_id": "x",
+                "population_border_cells": "share",
+                "clip": False,
+            }
         )
 
 
@@ -372,7 +368,13 @@ def _grid(raster: Path, data: Any, cells: list[Any], region: Any, *, basis: str)
                 value_numeric=value,
             )
         )
-    return SimpleNamespace(applied={"features": features, "observations": observations})
+    return SimpleNamespace(
+        applied={"features": features, "observations": observations},
+        # As the runner leaves them: the grid's params as resolved in this apply
+        # and the digest of the raster they name.
+        params=_population(raster),
+        source_content_sha256=f"sha256-of-{raster.name}",
+    )
 
 
 _FOUR_CELLS = [_cell(x, y, 0.05) for y in (0.0, 0.05) for x in (0.0, 0.05)]
@@ -394,9 +396,7 @@ def test_tiling_areas_shares_add_up_to_region_shares(
     )
     grid = _grid(raster, data, _FOUR_CELLS, region, basis=basis)
     path = _write(tmp_path / "a.gpkg", [box(-1, -1, 0.0437, 1), box(0.0437, -1, 1, 1)])
-    batch = _derive(
-        path, region_shape=region, grid=grid, population=_population(raster)
-    )
+    batch = _derive(path, region_shape=region, grid=grid)
 
     assert len(batch.features) == 2
     for cell in grid.applied["features"]:
@@ -420,9 +420,7 @@ def test_area_inside_one_cell(tmp_path: Path) -> None:
     region = _cell(0.0, 0.0, 0.1)
     grid = _grid(raster, data, _FOUR_CELLS, region, basis="pixels")
     path = _write(tmp_path / "a.gpkg", [box(0.0, 0.0, 0.025, 0.025)])
-    [feature] = _derive(
-        path, region_shape=region, grid=grid, population=_population(raster)
-    ).features
+    [feature] = _derive(path, region_shape=region, grid=grid).features
 
     corner = str(grid.applied["features"][0].id)
     shares = feature.attributes_json[CELL_PEOPLE_SHARES_ATTRIBUTE]
@@ -443,7 +441,6 @@ def test_coarse_cell_people_follow_pixels(tmp_path: Path) -> None:
         _write(tmp_path / "a.gpkg", [left]),
         region_shape=whole,
         grid=grid,
-        population=_population(raster),
     ).features
 
     key = str(grid.applied["features"][0].id)
@@ -452,12 +449,139 @@ def test_coarse_cell_people_follow_pixels(tmp_path: Path) -> None:
     assert attributes[CELL_PEOPLE_SHARES_ATTRIBUTE][key] == pytest.approx(1.0, abs=1e-9)
 
 
-def test_population_raster_changes_the_fingerprint(tmp_path: Path) -> None:
-    areas = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)])
-    first = _raster(tmp_path, np.full((10, 10), 1.0), "one.tif")
-    second = _raster(tmp_path, np.full((10, 10), 2.0), "two.tif")
+def _resolved_key(grid: Any, rule: str = "share") -> dict[str, Any]:
+    params = {
+        "source_path": "a.gpkg",
+        "feature_type_id": "x",
+        "population_border_cells": rule,
+    }
+    resolved = CustomAreasLoader.resolve_runtime_params(params, {"raster_grid": grid})
+    return params_for_key(
+        CustomAreasLoader, CustomAreasLoaderParams.model_validate(resolved).model_dump()
+    )
 
-    fingerprint = CustomAreasLoader.source_fingerprint
-    assert fingerprint(
-        {"source_path": areas, "population": _population(first)}
-    ) != fingerprint({"source_path": areas, "population": _population(second)})
+
+def test_the_grids_raster_digest_changes_the_key() -> None:
+    """The grid's stored rows can stay identical while its raster's bytes change; the
+    people shares read those bytes, so the areas' key must follow them."""
+    first = SimpleNamespace(params={}, source_content_sha256="aaa")
+    second = SimpleNamespace(params={}, source_content_sha256="bbb")
+    assert _resolved_key(first)["population_sha256"] == "aaa"
+    assert _resolved_key(first) != _resolved_key(second)
+    # Under "whole" no share is stored, so the raster is not an input.
+    assert _resolved_key(first, "whole") == _resolved_key(second, "whole")
+
+
+def test_custom_areas_reads_the_grids_raster_without_fetching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The grid downloaded the raster; the areas read it from the grid's resolved
+    params, so no fetch runs and no raster is hashed again."""
+    from ghsci.loaders.builtins import _population_fetch
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("the custom-areas loader fetched or hashed the raster")
+
+    monkeypatch.setattr(_population_fetch, "fetch_population_raster", refuse)
+    monkeypatch.setattr(RasterGridLoader, "resolve_runtime_params", refuse)
+    monkeypatch.setattr(RasterGridLoader, "source_fingerprint", refuse)
+
+    data = np.zeros((10, 10))
+    data[:, :5] = 20.0
+    raster = _raster(tmp_path, data)
+    whole = _cell(0.0, 0.0, 0.1)
+    grid = _grid(raster, data, [whole], whole, basis="pixels")
+    params = {
+        "source_path": _write(tmp_path / "a.gpkg", [box(0.0, 0.0, 0.05, 0.1)]),
+        "feature_type_id": str(uuid4()),
+        "population_border_cells": "share",
+    }
+    resolved = CustomAreasLoader.resolve_runtime_params(params, {"raster_grid": grid})
+    assert resolved["population_sha256"] == grid.source_content_sha256
+    CustomAreasLoader.source_fingerprint(resolved)
+
+    [feature] = _derive(params["source_path"], region_shape=whole, grid=grid).features
+    key = str(grid.applied["features"][0].id)
+    shares = feature.attributes_json[CELL_PEOPLE_SHARES_ATTRIBUTE]
+    assert shares[key] == pytest.approx(1.0, abs=1e-9)
+
+
+def test_whole_writes_no_shares(tmp_path: Path) -> None:
+    """Under "whole" the kernels share a cell by its planar area: stored shares would
+    be read by nothing."""
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1), box(0.5, 0, 1, 1)])
+    for feature in _derive(path, population_border_cells="whole").features:
+        assert CELL_AREA_SHARES_ATTRIBUTE not in feature.attributes_json
+        assert CELL_PEOPLE_SHARES_ATTRIBUTE not in feature.attributes_json
+
+
+def test_area_basis_grid_never_opens_the_raster(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cells that are source pixels take the area share for people too: there is
+    nothing to read from the raster."""
+    data = np.full((10, 10), 20.0)
+    raster = _raster(tmp_path, data)
+    region = _cell(0.0, 0.0, 0.1)
+    grid = _grid(raster, data, _FOUR_CELLS, region, basis="area")
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("the raster was opened")
+
+    monkeypatch.setattr(rasterio, "open", refuse)
+    path = _write(tmp_path / "a.gpkg", [box(0.0, 0.0, 0.025, 0.06)])
+    [feature] = _derive(path, region_shape=region, grid=grid).features
+    attributes = feature.attributes_json
+    assert (
+        attributes[CELL_PEOPLE_SHARES_ATTRIBUTE]
+        == attributes[CELL_AREA_SHARES_ATTRIBUTE]
+    )
+    assert len(attributes[CELL_PEOPLE_SHARES_ATTRIBUTE]) == 2
+
+
+def test_an_empty_cell_keeps_its_area_share(tmp_path: Path) -> None:
+    """A cell holding no people has none to locate: its people share is its area
+    share."""
+    data = np.zeros((10, 10))
+    raster = _raster(tmp_path, data)
+    whole = _cell(0.0, 0.0, 0.1)
+    grid = _grid(raster, data, [whole], whole, basis="pixels")
+    left = segmentize(box(0.0, 0.0, 0.05, 0.1), 0.001)
+    [feature] = _derive(
+        _write(tmp_path / "a.gpkg", [left]), region_shape=whole, grid=grid
+    ).features
+    attributes = feature.attributes_json
+    assert (
+        attributes[CELL_PEOPLE_SHARES_ATTRIBUTE]
+        == attributes[CELL_AREA_SHARES_ATTRIBUTE]
+    )
+
+
+def test_batched_shares_equal_per_area_shares(tmp_path: Path) -> None:
+    """One exactextract pass over every area's pieces gives each area the shares it
+    gets measured alone."""
+    rng = np.random.default_rng(7)
+    data = rng.uniform(0.0, 50.0, (10, 10))
+    raster = _raster(tmp_path, data)
+    region = _cell(0.0, 0.0, 0.1)
+    grid = _grid(raster, data, _FOUR_CELLS, region, basis="pixels")
+    shapes = [
+        box(0.0, 0.0, 0.0437, 0.1),
+        box(0.0437, 0.0, 0.1, 0.062),
+        box(0.0437, 0.062, 0.1, 0.1),
+        box(0.02, 0.02, 0.08, 0.08),
+    ]
+    together = _derive(
+        _write(tmp_path / "all.gpkg", shapes), region_shape=region, grid=grid
+    ).features
+    for i, shape in enumerate(shapes):
+        [alone] = _derive(
+            _write(tmp_path / f"{i}.gpkg", [shape]), region_shape=region, grid=grid
+        ).features
+        batched = together[i].attributes_json[CELL_PEOPLE_SHARES_ATTRIBUTE]
+        single = alone.attributes_json[CELL_PEOPLE_SHARES_ATTRIBUTE]
+        assert batched.keys() == single.keys()
+        assert any(0.0 < share < 1.0 for share in single.values())
+        for key, share in single.items():
+            assert abs(batched[key] - share) < 1e-12

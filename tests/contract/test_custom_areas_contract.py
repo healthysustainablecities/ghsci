@@ -383,17 +383,18 @@ def _derive(
             "source_path": str(path),
             "feature_type_id": str(ftype.id),
             "region_record_ref": _region(backend).source_record_ref,
-            "population": population,
+            "population_border_cells": "share",
         },
         started_at=datetime.now(UTC),
     )
     return CustomAreasLoader().derive(
-        ctx, {"region": region, "raster_grid": _grid_result(backend)}
+        ctx, {"region": region, "raster_grid": _grid_result(backend, population)}
     )
 
 
-def _grid_result(backend: Any) -> Any:
-    """The ``raster_grid`` upstream: the city's cells, one person in each."""
+def _grid_result(backend: Any, population: dict[str, Any]) -> Any:
+    """The ``raster_grid`` upstream: the city's cells, one person in each, and the
+    grid's params as resolved in this apply (the raster it read)."""
     cells = backend.feature.list_current_features(feature_type_slug="grid_cell")
     return SimpleNamespace(
         applied={
@@ -406,12 +407,14 @@ def _grid_result(backend: Any) -> Any:
                 )
                 for cell in cells
             ],
-        }
+        },
+        params=population,
+        source_content_sha256="sha256-of-population",
     )
 
 
 def _population_raster(backend: Any, tmp_path: Path) -> dict[str, Any]:
-    """The loader's ``population`` params: a uniform raster over the city's bounds."""
+    """The grid's params: a uniform raster over the city's bounds."""
     x0, y0, x1, y1 = _bounds(backend)
     size = max(x1 - x0, y1 - y0) / 50
     path = tmp_path / "population.tif"

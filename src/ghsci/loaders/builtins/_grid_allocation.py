@@ -48,7 +48,6 @@ from ghsci.loaders.builtins._raster_preflight import (
     validate_raster_source,
 )
 from ghsci.roi._geometry import (
-    AnalysisRegionOverlap,
     coerce_to_polygonal,
     transform_densified,
 )
@@ -558,9 +557,6 @@ def population_shares(
     has nothing better to apportion them by. Callers whose cells ARE source pixels skip
     this, because there the two shares are one and the same number.
     """
-    import geopandas as gpd
-    from exactextract import exact_extract
-
     shares = [float(fraction) for fraction in area_fractions]
     boundary = [
         i
@@ -576,64 +572,57 @@ def population_shares(
         )
         for i in boundary
     ]
+    inside = pieces_population(
+        pieces, src=src, params=params, source_profile=source_profile
+    )
+    for i, people in zip(boundary, inside, strict=True):
+        shares[i] = min(1.0, max(0.0, people / cell_people[i]))
+    return shares
+
+
+def pieces_population(
+    pieces_4326: Sequence[Any],
+    *,
+    src: Any,
+    params: RasterGridLoaderParams,
+    source_profile: RasterSourceProfile | None = None,
+) -> list[float]:
+    """The people on the source pixels inside each piece of a cell, in order:
+    ``sum(v x |pixel ∩ piece| / |pixel|)``, the estimator that gave the cell its value.
+
+    One ``exact_extract`` over every piece, so the region's pieces and every custom
+    area's pieces are measured by the same call (ADR 0021). Each piece is densified in
+    lon/lat before it is reprojected to the raster's CRS, where its straight edges
+    curve. Pieces wholly off the raster hold no people."""
+    import geopandas as gpd
+    from exactextract import exact_extract
+
+    if not pieces_4326:
+        return []
     pieces_raster = transform_densified(
-        pieces,
+        list(pieces_4326),
         transform=_transform_to("EPSG:4326", src.crs),
         max_segment_m=_PIECE_DENSIFY_DEG,
     )
     source = _decoded_source(src, pieces_raster, params=params, profile=source_profile)
     if source is None:
-        return shares
+        return [0.0] * len(pieces_4326)
     frame = exact_extract(
         source,
         gpd.GeoDataFrame(
-            {"i": range(len(boundary))}, geometry=pieces_raster, crs=src.crs
+            {"i": range(len(pieces_raster))}, geometry=pieces_raster, crs=src.crs
         ),
         ["sum"],
         include_cols=["i"],
         strategy="raster-sequential",
         output="pandas",
     )
-    if list(frame["i"]) != list(range(len(boundary))):
-        raise AssertionError("exactextract reordered the in-region cell pieces")
-    for position, i in enumerate(boundary):
-        inside = float(frame["sum"].iloc[position])
-        inside = 0.0 if math.isnan(inside) else inside
-        shares[i] = min(1.0, max(0.0, inside / cell_people[i]))
-    return shares
-
-
-def boundary_shares(
-    cells_4326: Sequence[Any],
-    cell_people: Sequence[float],
-    boundary_4326: Any,
-    *,
-    src: Any | None,
-    params: RasterGridLoaderParams,
-    source_profile: RasterSourceProfile | None,
-    cells_are_pixels: bool,
-) -> tuple[list[float], list[float]]:
-    """``(area_shares, people_shares)`` of each cell inside any boundary.
-
-    Area shares are the geodesic fractions of the cell inside ``boundary_4326``. People
-    shares apportion the cell's people by the source pixels (``population_shares``);
-    where the cells ARE source pixels the two are the same number, so the area shares
-    are returned for both and ``src`` is not read.
-    """
-    overlap = AnalysisRegionOverlap(boundary_4326)
-    area_shares, _areas = overlap.evaluate(cells_4326)
-    if cells_are_pixels:
-        return area_shares, list(area_shares)
-    people_shares = population_shares(
-        cells_4326,
-        area_shares,
-        cell_people,
-        boundary_4326=overlap.region,
-        src=src,
-        params=params,
-        source_profile=source_profile,
-    )
-    return area_shares, people_shares
+    if list(frame["i"]) != list(range(len(pieces_raster))):
+        raise AssertionError("exactextract reordered the cell pieces")
+    return [
+        0.0 if math.isnan(value) else value
+        for value in frame["sum"].to_numpy(dtype="float64").tolist()
+    ]
 
 
 def _resolve_off_frame_cell(
@@ -860,6 +849,6 @@ __all__ = [
     "allocate_off_frame",
     "coverage_reference_sums",
     "estimate_retained_cells",
-    "boundary_shares",
+    "pieces_population",
     "population_shares",
 ]

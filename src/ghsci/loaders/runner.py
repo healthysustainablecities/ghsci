@@ -447,6 +447,8 @@ class LoaderRunner:
                 output_identity=_output_identity(
                     digests, std_asset=std_asset, raw_asset=raw_asset
                 ),
+                params=params,
+                source_content_sha256=source_content_sha256,
             ),
         }
 
@@ -925,7 +927,11 @@ class LoaderRunner:
 
         if reused and self._cache_enabled:
             rehydrated = self._rehydrate_reused_result(
-                cls, spec=spec, ingestion_run_id=ingestion_run.id
+                cls,
+                spec=spec,
+                ingestion_run_id=ingestion_run.id,
+                params=params,
+                source_content_sha256=identity.source_content_sha256,
             )
             if rehydrated is not None:
                 if recorder is not None:
@@ -966,11 +972,18 @@ class LoaderRunner:
             return False
 
     def _rehydrate_reused_result(
-        self, cls: type, *, spec: LoaderSpec, ingestion_run_id: Any
+        self,
+        cls: type,
+        *,
+        spec: LoaderSpec,
+        ingestion_run_id: Any,
+        params: dict[str, Any],
+        source_content_sha256: str | None,
     ) -> LoaderRunResult | None:
         """Rebuild a ``LoaderRunResult`` from the durable manifest + canonical
         state, or ``None`` when anything fails validation (caller falls back
-        to the full recompute path)."""
+        to the full recompute path). ``params`` and ``source_content_sha256``
+        are this apply's, as a fresh run's result carries them."""
         from ghsci.loaders.types import RawAsset, StandardizedAsset
         from ghsci.storage.interfaces.feature import FeatureWrite
 
@@ -1077,6 +1090,8 @@ class LoaderRunner:
                 output_identity=_output_identity(
                     manifest.feature_digests, std_asset=std_asset, raw_asset=raw_asset
                 ),
+                params=params,
+                source_content_sha256=source_content_sha256,
             )
         except Exception:  # noqa: BLE001
             _log.warning(

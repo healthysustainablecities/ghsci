@@ -4,10 +4,12 @@ Reads one uploaded vector file and writes each polygon as a ``custom_area`` feat
 clipped to the analysis region: an area's figures describe the part that was analysed,
 so its stored geometry is that part too, and the map colours nothing else.
 
-Each area carries its grid cells' shares (ADR 0021): of each cell's area and of its
-people, measured by the call that measures the region's (``boundary_shares``), on the
-same stored cell footprints and the same population raster. So areas that tile the region
-add up, cell by cell, to the region's own shares.
+Under the GHSCI method (``population_border_cells == "share"``) each area carries its
+grid cells' shares (ADR 0021): of each cell's area (geodesic, as the region's) and of its
+people, measured on the source pixels by the call that measures the region's
+(``pieces_population``), on the same stored cell footprints and the raster the grid read
+in this apply. So areas that tile the region add up, cell by cell, to the region's own
+shares. Under ``"whole"`` the kernels share cells by planar area and nothing is stored.
 
 No relationship rows. A grid cell can sit in several areas and containment is one parent
 per child, so an edge would retire the cell's edge to its region; an area's edge to the
@@ -23,7 +25,7 @@ clip in the kernels when they open.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import shapely
@@ -37,7 +39,7 @@ from ghsci.loaders.builtins._custom_area_shares import (
     FILE_OVERLAPS_ATTRIBUTE,
 )
 from ghsci.loaders.builtins._geometry import wkb_hex
-from ghsci.loaders.builtins.raster_grid import RasterGridLoader, RasterGridLoaderParams
+from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
@@ -48,6 +50,7 @@ from ghsci.loaders.types import (
     LoaderContext,
 )
 from ghsci.roi._geometry import (
+    AnalysisRegionOverlap,
     coerce_to_polygonal,
     planar_area_km2,
     resolve_metric_crs,
@@ -88,9 +91,15 @@ class CustomAreasLoaderParams(BaseModel):
     metric_crs: str | None = None
     """The CRS of ``planar_area``; ``None`` is an auto-picked UTM zone."""
 
-    population: dict[str, Any]
-    """The ``raster_grid`` role's params, as the resolver gives them: the raster the
-    people shares are read from, read as the grid reads it."""
+    population_border_cells: Literal["share", "whole"]
+    """The methodology's ``population_border_cells``: under ``"share"`` each area stores
+    its cells' area and people shares; under ``"whole"`` it stores none, since the
+    kernels share cells by planar area there."""
+
+    population_sha256: str | None = None
+    """The digest of the raster the grid read in this apply, under ``"share"``: set by
+    ``resolve_runtime_params`` from the grid's run, so a raster whose bytes changed
+    under identical grid rows re-keys the areas. ``None`` under ``"whole"``."""
 
 
 class CustomAreasExpectations(ExpectationSet):
@@ -170,23 +179,19 @@ def _read_areas(path: str, name_column: str | None) -> list[tuple[str, Any]]:
 
 
 def _cell_shares(
-    population: dict[str, Any],
-    grid_result: LoaderRunResult,
-    areas: list[Any],
+    grid_result: LoaderRunResult, areas: list[Any]
 ) -> list[tuple[dict[str, float], dict[str, float]]]:
     """Each area's ``(area shares, people shares)`` of the grid's cells, ``{str(cell
     id): share}`` with share > 0, keys sorted.
 
     Measured as the grid measured each cell's region share: the stored EPSG:4326 cell
-    footprints (the ones the grid's fractions were taken on), the cell's
-    ``population_total``, and the raster opened once. Cells that are source pixels
-    (``population_share_basis == "area"``) take the area share for people too."""
-    import rasterio
-
-    from ghsci.loaders.builtins._grid_allocation import boundary_shares
-    from ghsci.loaders.builtins._raster_preflight import validate_raster_source
-
-    params = RasterGridLoaderParams.model_validate(population)
+    footprints (the ones the grid's fractions were taken on), the geodesic area share,
+    and the cell's ``population_total`` apportioned on the source pixels of the raster
+    the grid read (its resolved ``source_path``). Every area's pieces of the cells it
+    splits are measured in one ``pieces_population`` call, and the raster is opened only
+    when there are any. A cell that is a source pixel (``population_share_basis ==
+    "area"``), holds no people, or lies wholly inside the area takes its area share for
+    people too."""
     cells = [
         feature
         for feature in grid_result.applied.get("features", [])
@@ -197,44 +202,71 @@ def _cell_shares(
         for obs in grid_result.applied.get("observations", [])
         if obs.attribute_key == "population_total" and obs.value_numeric is not None
     }
-    bases = {
-        (cell.attributes_json or {}).get("population_share_basis", "pixels")
-        for cell in cells
-    }
-    if len(bases) > 1:
-        raise RuntimeError(
-            "The grid's cells disagree on how their people were "
-            f"shared with the region ({sorted(bases)}), so the areas cannot be "
-            "measured the same way."
-        )
-    cells_are_pixels = bases == {"area"}
     footprints = [_upstreams.decode_wkb_hex(cell.geometry_wkb_hex) for cell in cells]
     tree = shapely.STRtree(footprints)
 
-    out: list[tuple[dict[str, float], dict[str, float]]] = []
-    with rasterio.open(params.source_path) as src:
-        source_profile = validate_raster_source(
-            src, band=params.band, source_path=str(params.source_path)
-        )
-        for area in areas:
-            # Only the cells the area reaches: every other share is 0.
-            near = sorted(int(i) for i in tree.query(area, predicate="intersects"))
-            area_shares, people_shares = boundary_shares(
-                [footprints[i] for i in near],
-                [people.get(cells[i].id, 0.0) for i in near],
-                area,
+    near_by_area: list[list[int]] = []
+    area_shares_by_area: list[list[float]] = []
+    people_shares_by_area: list[list[float]] = []
+    # (area, position in its near cells, the cell's people, the piece inside the area)
+    pieces: list[tuple[int, int, float, Any]] = []
+    for a, area in enumerate(areas):
+        # Only the cells the area reaches: every other share is 0.
+        near = sorted(int(i) for i in tree.query(area, predicate="intersects"))
+        overlap = AnalysisRegionOverlap(area)
+        area_shares, _areas = overlap.evaluate([footprints[i] for i in near])
+        for position, i in enumerate(near):
+            cell_people = people.get(cells[i].id, 0.0)
+            basis = (cells[i].attributes_json or {}).get(
+                "population_share_basis", "pixels"
+            )
+            if (
+                basis == "pixels"
+                and 0.0 < area_shares[position] < 1.0
+                and cell_people > 0.0
+            ):
+                pieces.append(
+                    (
+                        a,
+                        position,
+                        cell_people,
+                        coerce_to_polygonal(
+                            footprints[i].intersection(overlap.region),
+                            context="cell inside the boundary",
+                        ),
+                    )
+                )
+        near_by_area.append(near)
+        area_shares_by_area.append(list(area_shares))
+        people_shares_by_area.append(list(area_shares))
+
+    if pieces:
+        import rasterio
+
+        from ghsci.loaders.builtins._grid_allocation import pieces_population
+        from ghsci.loaders.builtins._raster_preflight import validate_raster_source
+
+        params = RasterGridLoaderParams.model_validate(grid_result.params)
+        with rasterio.open(params.source_path) as src:
+            inside = pieces_population(
+                [piece for *_, piece in pieces],
                 src=src,
                 params=params,
-                source_profile=source_profile,
-                cells_are_pixels=cells_are_pixels,
+                source_profile=validate_raster_source(
+                    src, band=params.band, source_path=str(params.source_path)
+                ),
             )
-            keys = [str(cells[i].id) for i in near]
-            out.append(
-                (
-                    _positive(keys, area_shares),
-                    _positive(keys, people_shares),
-                )
-            )
+        for (a, position, cell_people, _piece), held in zip(
+            pieces, inside, strict=True
+        ):
+            people_shares_by_area[a][position] = min(1.0, max(0.0, held / cell_people))
+
+    out: list[tuple[dict[str, float], dict[str, float]]] = []
+    for near, area_shares, people_shares in zip(
+        near_by_area, area_shares_by_area, people_shares_by_area, strict=True
+    ):
+        keys = [str(cells[i].id) for i in near]
+        out.append((_positive(keys, area_shares), _positive(keys, people_shares)))
     return out
 
 
@@ -263,7 +295,7 @@ class CustomAreasLoader:
     def source_fingerprint(cls, params: dict[str, Any]) -> str:
         """The file's bytes: ``source_path`` is a fresh staged copy on every run and
         is out of the reuse key, so a replaced file would otherwise reuse the old
-        ingestion run."""
+        ingestion run. The raster's bytes enter the key as ``population_sha256``."""
         from ghsci.loaders._fingerprint import sha256_files
 
         return canonical_digest(
@@ -272,22 +304,8 @@ class CustomAreasLoader:
                     [params["source_path"]],
                     error_prefix="CustomAreasLoader.source_fingerprint",
                 ),
-                # The raster the people shares are read from.
-                "population": RasterGridLoader.source_fingerprint(params["population"]),
             }
         )
-
-    @staticmethod
-    def key_params(params: dict[str, Any]) -> dict[str, Any]:
-        """What of ``params`` the reuse key reads (``KeyParamsHook``): the population
-        params as the grid's own key reads them, without the staged or cached path
-        the raster was read from. Its bytes are in ``source_fingerprint``."""
-        from ghsci.loaders._ingestion import params_for_key
-
-        return {
-            **params,
-            "population": params_for_key(RasterGridLoader, params["population"]),
-        }
 
     @staticmethod
     def resolve_runtime_params(
@@ -296,18 +314,16 @@ class CustomAreasLoader:
         *,
         force_refresh: bool = False,
     ) -> dict[str, Any]:
-        """The population params resolved as the grid resolves them: a fetched
-        raster is the one the grid downloaded, read back from the fetch cache.
-
-        ``force_refresh`` is not passed on: the grid ran first in this apply and
-        already refreshed the cache, and a second download could differ from the
-        raster the grid's cells were made from."""
+        """Under ``"share"``, the digest of the raster the grid read in this apply,
+        from the grid's run, as ``population_sha256``: the grid's stored rows can stay
+        identical while its raster's bytes change, and the people shares read those
+        bytes. Nothing is fetched or hashed here; ``force_refresh`` is the grid's."""
         del force_refresh
+        if params["population_border_cells"] != "share":
+            return params
         return {
             **params,
-            "population": RasterGridLoader.resolve_runtime_params(
-                dict(params["population"]), upstreams, force_refresh=False
-            ),
+            "population_sha256": upstreams["raster_grid"].source_content_sha256,
         }
 
     @classmethod
@@ -354,8 +370,10 @@ class CustomAreasLoader:
             [clipped for _, _, clipped, _ in kept], region, params.metric_crs
         )
 
-        cell_shares = _cell_shares(
-            params.population, upstreams["raster_grid"], [k[2] for k in kept]
+        cell_shares = (
+            _cell_shares(upstreams["raster_grid"], [k[2] for k in kept])
+            if params.population_border_cells == "share"
+            else [None] * len(kept)
         )
 
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
@@ -370,10 +388,11 @@ class CustomAreasLoader:
                 attributes["planar_area_km2"], attributes["planar_area_crs"] = (
                     planar_area_km2(clipped, params.metric_crs)
                 )
-            (
-                attributes[CELL_AREA_SHARES_ATTRIBUTE],
-                attributes[CELL_PEOPLE_SHARES_ATTRIBUTE],
-            ) = shares
+            if shares is not None:
+                (
+                    attributes[CELL_AREA_SHARES_ATTRIBUTE],
+                    attributes[CELL_PEOPLE_SHARES_ATTRIBUTE],
+                ) = shares
             features.append(
                 FeatureWrite(
                     feature_type_id=feature_type_id,

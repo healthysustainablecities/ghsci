@@ -90,11 +90,14 @@ def test_a_shapefile_is_refused_at_the_section_that_supplied_it() -> None:
     assert refused.value.context["error_code"] == "custom_areas_source_invalid"
 
 
-def test_the_areas_read_the_population_the_grid_reads() -> None:
-    """Each area's cell shares come from the grid's raster, read as the grid reads it
-    (ADR 0021)."""
-    identities = loader_settings_identities(_with_areas())  # type: ignore[arg-type]
-    population = identities["custom_areas"]["population"]
-    assert all(
-        population[key] == value for key, value in identities["raster_grid"].items()
-    )
+def test_population_border_cells_follows_the_methodology() -> None:
+    """The loader stores people shares under the GHSCI method only; it reads the
+    raster from the grid's run, so no population params are passed."""
+    config = _with_areas()
+    shared = loader_settings_identities(config)["custom_areas"]  # type: ignore[arg-type]
+    assert shared["population_border_cells"] == "share"
+    assert "population" not in shared
+
+    legacy = config.model_copy(update={"methodology": "legacy_v4_16"})  # type: ignore[attr-defined]
+    params = loader_settings_identities(legacy)["custom_areas"]
+    assert params["population_border_cells"] == "whole"
