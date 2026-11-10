@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.indicators import indicator_registry
 from ghsci.loaders import loader_registry
-from ghsci.loaders.dag import topological_order, upstream_roles
+from ghsci.loaders.dag import topological_order
 from ghsci.loaders.registry import LoaderRegistry
 from ghsci.storage.ids import RunId, TaskId
 from ghsci.storage.interfaces.task import TaskKind, TaskWrite
@@ -155,9 +155,11 @@ def build_apply_dag(
                     run_id=run_id,
                     kind=_LOADER,
                     node_ref=download_ref,
+                    # Required upstreams only: an optional one that fails
+                    # must not leave this required row "skipped".
                     depends_on_task_ids=[
                         tid_by_role[role]
-                        for role in upstream_roles(spec, tid_by_role)
+                        for role in spec.upstream_loaders
                         if role in tid_by_role
                     ],
                     # The loader cannot run without its source.

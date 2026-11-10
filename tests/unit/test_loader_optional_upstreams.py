@@ -326,7 +326,7 @@ def test_asset_graph_edge_only_when_present() -> None:
     assert without_a.parents[loader_node("b")] == frozenset()
 
 
-def test_download_task_waits_for_a_present_optional_upstream() -> None:
+def test_download_task_does_not_depend_on_an_optional_upstream() -> None:
     A, B, _ = _toy_loaders()
     plan = build_apply_dag(
         run_id=RunId(uuid4()),
@@ -335,18 +335,16 @@ def test_download_task_waits_for_a_present_optional_upstream() -> None:
         downloads_source=lambda cls: cls is B,
     )
     download = next(t for t in plan.tasks if t.node_ref.endswith("b.download"))
-    a_tid = plan.loader_task_ids[plan.loader_classes.index(A)]
 
-    assert download.depends_on_task_ids == [a_tid]
+    assert download.depends_on_task_ids == []
 
 
 @pytest.mark.parametrize("a_planned", [True, False])
-def test_download_starts_once_a_planned_optional_upstream_ran(
+def test_download_does_not_wait_for_an_optional_upstream(
     a_planned: bool,
 ) -> None:
-    """The source download of ``b`` waits for ``a`` only when ``a`` is
-    planned, and receives ``a``'s result. If ``a`` fails it never starts, and
-    ``b`` fetches inline."""
+    """The source download of ``b`` starts at once, whether or not the
+    optional upstream ``a`` is planned, and receives no result of ``a``."""
     import concurrent.futures as cf
 
     A, B, _ = _toy_loaders()
@@ -378,9 +376,5 @@ def test_download_starts_once_a_planned_optional_upstream_ran(
     started: dict[str, Any] = {}
     with cf.ThreadPoolExecutor(1) as pool:
         orch._start_downloads(run_id, plan, {}, started, pool)  # noqa: SLF001
-        assert ("b" in started) is not a_planned
-        a_result = object()
-        orch._start_downloads(  # noqa: SLF001
-            run_id, plan, {"a": a_result}, started, pool
-        )
-    assert received == [{"a": a_result} if a_planned else {}]
+    assert "b" in started
+    assert received == [{}]
