@@ -23,7 +23,9 @@ for the ADR 0021 point and share rules, and is pinned by parity fixtures. ``v1``
 listed here before its implementing PR lands simply has no reader yet.
 
 ``legacy_v4_16`` reproduces legacy GHSCI (``global-indicators`` 4.16, main @
-08f9614e), rule by rule. It starts as ``legacy_v0`` and each step of the parity
+08f9614e), rule by rule, bit for bit except that a value outside a declared bound by
+at most 1e-9 × max(1, |bound|) is stored at the bound (``snap_to_bounds``, ADR 0021
+decision 6). It starts as ``legacy_v0`` and each step of the parity
 plan switches one rule here once it reproduces legacy's reference run; it is
 frozen when every legacy indicator does. Until then a field equal to
 ``legacy_v0``'s has not been aligned yet, which is not the same as checked.

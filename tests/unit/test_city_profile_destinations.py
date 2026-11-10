@@ -24,7 +24,7 @@ def _cell(geom):
     )
 
 
-def _run(rule: str | None):
+def _run(rule: str):
     cells = [_cell(box(0, 0, 1, 1)), _cell(box(1, 0, 2, 1))]
     pois = PointFeatures(
         ids=[uuid4()],
@@ -42,7 +42,7 @@ def _run(rule: str | None):
         ],
         "destinations": pois,
     }
-    methodology = None if rule is None else SimpleNamespace(grid_point_ownership=rule)
+    methodology = SimpleNamespace(grid_point_ownership=rule)
     ctx = SimpleNamespace(
         methodology=methodology, shared_artifacts=None, scenario_id=None
     )

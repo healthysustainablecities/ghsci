@@ -502,13 +502,13 @@ def map_value_to_columns(value: Any, value_type: ValueType) -> dict[str, Any]:
 
 __all__ = [
     "auto_columnar_batch",
+    "bounds_gate",
+    "bounds_gate_value",
     "intermediate_values",
     "iter_persisted_rows",
     "map_value_to_columns",
-    "bounds_gate",
-    "bounds_gate_value",
     "snap_to_bounds",
-    "to_persisted_rows",
     "to_persisted_batch",
+    "to_persisted_rows",
     "validate_kernel_row_value",
 ]

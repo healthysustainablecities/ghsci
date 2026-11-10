@@ -98,7 +98,9 @@ The single `derive` step:
 clipped areas overlaps (`_file_overlaps`): the polygonal part of the pair's intersection,
 projected to the metric CRS (`resolve_metric_crs`), has an area and a mean width
 `2 × area ÷ perimeter` (holes included) above `OVERLAP_MIN_WIDTH_M` (10 m). Pairs that
-only touch never count. A pair of identical areas (`shapely.equals`) always counts, however thin: geometry cannot tell them apart, so the seeded draw would depend on row order. A strip left by neighbours digitised a few metres apart is that
+only touch never count. A pair of identical areas (`shapely.equals`) always counts,
+however thin: geometry cannot tell them apart, so the seeded draw would depend on row
+order. A strip left by neighbours digitised a few metres apart is that
 thin however long the edge, so such a file still tiles; a nested area is as wide as
 itself, so it overlaps. The indicators read it to count destinations and intersections
 once (no overlap) or in every area that covers them (`_area_point_counts`).

@@ -166,8 +166,16 @@ pixels with the estimator that gave the cell its value (exactextract over
 pixel: the area fraction assumed it across the whole cell, and at a coarse grain or
 on a coastline put people where the pixels say there are none (11.9% of Las Palmas
 at 1000 m). Where a cell is one source pixel (GHS-POP on the canonical grid's 100 m
-level, `raster_pixels`) the two fractions are the same number and only the area
-fraction is computed; a cell holding no population keeps its area fraction. There
+level, `raster_pixels` without `resample_m`) the two fractions are the same number and
+only the area fraction is computed, and `population_share_basis` is `"area"`. Every
+multi-pixel cell gets `population_share_basis = "pixels"` and the share
+P(cell ∩ boundary) ÷ P(cell), both measured on the source pixels in one call
+(`population_shares`, `pieces_population`); a cell holding no population keeps its
+area fraction. A `raster_pixels` run with `resample_m` (the Standard grid,
+`legacy_grid`) builds its cells from resampled pixels, so `RasterGridLoader.derive_columnar`
+restamps the batch afterwards: it recomputes the share of every cell the boundary cuts
+(0 < area fraction < 1, holding people) with `population_shares` against the original
+raster, keeps the others' shares, and sets the basis to `"pixels"` on every cell. There
 is **no membership threshold**. The
 previous rule admitted a cell at ≥10 % overlap and dropped it below, so a cell 9.9 %
 inside contributed nothing while one 10.1 % inside contributed its entire population —
@@ -185,6 +193,7 @@ full-cell area. Apportioning is the *aggregation's* job, not the cell's.
 | `acquisition_region_overlap_fraction` | the **buffered acquisition** polygon (`region_record_ref`) | planar, in the mode's working CRS | a diagnostic: how much of the pixel the vectoriser reached for. With a buffer it is ~1.0 for essentially every cell and carries **no** boundary information. |
 | `analysis_region_area_fraction` | the **unbuffered `project_region`** (`analysis_region_record_ref`) | **geodesic** area | membership: the containment edge and all regional grouping. |
 | `analysis_region_overlap_fraction` | the **unbuffered `project_region`** | population share, on the source pixels | *the* analytical weight: every regional population total and population-weighted mean. |
+| `population_share_basis` | (not a fraction) | `"area"`: the cell is one native source pixel, so the area fraction is the share (`_raster_grid_core.py`, the `raster_pixels` path). `"pixels"`: a multi-pixel cell, resampled ones included, whose share is P(cell ∩ boundary) ÷ P(cell) on the source pixels (the canonical and metric strategies; the restamp in `RasterGridLoader.derive_columnar`) | tells `CustomAreasLoader` which cells need the raster opened; `"area"` cells take the area share without it. |
 
 The old `area_intersection_pct` was the former under a name that sounded like the
 latter. It is removed outright, not aliased.

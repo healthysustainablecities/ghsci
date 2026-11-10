@@ -44,7 +44,12 @@ population-weighted centroid (ONS best-fit, LODES).
    measure has:
    - for **people**, the share of the cell's people inside, read from the source
      population pixels (`population_shares`, generalised from the region to any
-     boundary). On the default 100 m grid each cell *is* one GHS-POP pixel, so this is
+     boundary). For a cell of more than one pixel the share is P(cell ∩ boundary) ÷
+     P(cell), both measured on the source pixels in one `pieces_population` call; the
+     denominator is the people the pixels put on the cell's footprint, not the value
+     stored on the cell, so a stored value that was rounded or allocated differently
+     cannot push the share above 1 (`population_shares`, `_cell_shares`). The stored
+     value only decides which cells hold people. On the default 100 m grid each cell *is* one GHS-POP pixel, so this is
      exactly the share of the cell's area; it differs only on coarser grids, where a
      1 km cell is 100 pixels and the boundary can be counted pixel by pixel (Las Palmas
      at 1 km: 11.9% of people would land in the sea under area alone);
@@ -88,7 +93,9 @@ population-weighted centroid (ONS best-fit, LODES).
    edge, is gone. The test is per pair of areas (`_file_overlaps`): the polygonal parts
    of their intersection, projected to the metric CRS, must have a mean width
    `2 × area ÷ perimeter` above `OVERLAP_MIN_WIDTH_M` (10 m); pairs that only touch never
-   count; a pair of identical areas (`shapely.equals`) always overlaps, because geometry cannot tell them apart and the seeded draw would depend on row order. The reason for the width: two neighbours digitised a few metres apart along a
+   count; a pair of identical areas (`shapely.equals`) always overlaps, because
+   geometry cannot tell them apart and the seeded draw would depend on row order. The
+   reason for the width: two neighbours digitised a few metres apart along a
    shared edge leave a strip that thin however long the edge, so they still tile; a
    nested area is as wide as itself, whatever its size beside the file, so it overlaps.
    Sample-point averages (`area_pct_access_500m_*`, `area_local_*`) are the exception: a
@@ -121,7 +128,9 @@ population-weighted centroid (ONS best-fit, LODES).
 
 4. **Legacy GHSCI 4.16 stays, opt-in, for parity only.** Settings › Aggregation › Standard
    keeps `legacy_v4_16` and its whole-cell city figures bit for bit, so published legacy
-   series can still be reproduced. Under it custom areas keep ADR 0020's rule, for
+   series can still be reproduced. The one exception is decision 6: a value outside a
+   declared bound by at most 1e-9 × max(1, |bound|) is stored at the bound
+   (`snap_to_bounds`, through `bounds_gate`), under this method too. Under it custom areas keep ADR 0020's rule, for
    people (planar area share), the loader storing no shares; their points follow the rule above.
    Whether a project's areas add up to the city is read from the results, not inferred
    from the method or the file: the area summary's `adds_up_to_region` (`_adds_up`) is

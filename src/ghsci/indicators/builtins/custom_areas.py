@@ -10,20 +10,25 @@ its share when scenarios open (scenario runs are refused today).
 
     share = area(cell ∩ area) / area(cell)
 
-Three families, each a different formula under its own slug:
+Four families, each a different formula under its own slug (all registered here):
 
 - ``area_pop_*``: the region's population-weighted rollups, ``Σ(v·P·share)/Σ(P·share)``
   through ``grouped_population_weighted_mean``, so every rule of ``_weights`` holds. A
   cell's people split across its areas; its value does not.
 - ``area_pct_access_500m_*`` and ``area_local_*``: the plain mean of the sample points
   inside the area, legacy's ``point`` source. The access means are percentages.
-- ``area_sqkm``, ``area_population``, the counts and two ratios: the area's basics.
+- ``z_*``: the three walkability z-scores, the same weighted mean (``_Z_COMPONENTS``).
+- ``area_sqkm``, ``area_population``, ``area_grid_cell_count``,
+  ``area_sample_point_count``, ``area_intersection_count``, ``area_green_cover_pct``,
+  the nine destination counts (``_DEST_COUNTS``) and two ratios
+  (``area_pop_per_sqkm``, ``area_intersections_per_sqkm``): the area's basics.
 
-Under ``population_border_cells == "share"`` the share is the one the loader stored on
-the area (ADR 0021: source-pixel shares, ``cell_people_shares`` / ``cell_area_shares``).
-An area with none stored is an error. Every area under ``"whole"`` gets the planar
-share above, as legacy's ``area_weighted``: legacy apportions an area's border cells
-even where it counts the region's whole.
+Under ``population_border_cells == "share"`` the people share is the one the loader
+stored on the area (ADR 0021: source-pixel shares, ``cell_people_shares``; land
+quantities read ``cell_area_shares``). An area with none stored is an error. Under
+``"whole"`` the loader stores none and every area gets the planar share above, as
+legacy's ``area_weighted``: legacy apportions an area's border cells even where it
+counts the region's whole.
 
 Destinations and intersections are counted by the file, under every methodology (ADR
 0021, ``_area_point_counts``). In a file whose areas do not overlap each point counts
@@ -812,7 +817,6 @@ def compute_area_intersection_count(
 def compute_area_green_cover(
     ctx: IndicatorContext, inputs: dict[str, Any], params: Any
 ) -> IndicatorResultBatch:
-    # ``projection="values"`` already dropped the NULLs (no valid pixel) in SQL.
     green = inputs["green"]
     ids = [area.id for area in inputs["areas"] if area.id in green]
     return _percent({i: green[i] for i in ids})

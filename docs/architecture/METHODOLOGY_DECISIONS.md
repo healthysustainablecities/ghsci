@@ -1746,6 +1746,10 @@ portal, the unweighted ones can be hidden from the picker without changing what 
   same results as before plus the four, all equal within 1e-12;
 - 15 of 15 mutants caught.
 
+Parity with legacy has one stated exception (ADR 0021, decision 6): a value outside a
+declared bound by at most 1e-9 × max(1, |bound|) is stored at the bound (`snap_to_bounds`,
+through `bounds_gate`), under `legacy_v4_16` too. Every other figure above is bit for bit.
+
 **What would change our mind.** Reproducing the floor origins needs legacy's GEOS overlay and PROJ build. If the two rows
 of one metric confuse readers in the portal, hide the unweighted ones from the picker.
 
