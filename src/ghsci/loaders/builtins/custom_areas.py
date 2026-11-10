@@ -256,10 +256,14 @@ def _cell_shares(
                     src, band=params.band, source_path=str(params.source_path)
                 ),
             )
-        for (a, position, cell_people, _piece), held in zip(
-            pieces, inside, strict=True
-        ):
-            people_shares_by_area[a][position] = min(1.0, max(0.0, held / cell_people))
+        # None: no piece reaches the raster (decided per batch); keep the area shares.
+        if inside is not None:
+            for (a, position, cell_people, _piece), held in zip(
+                pieces, inside, strict=True
+            ):
+                people_shares_by_area[a][position] = min(
+                    1.0, max(0.0, held / cell_people)
+                )
 
     out: list[tuple[dict[str, float], dict[str, float]]] = []
     for near, area_shares, people_shares in zip(

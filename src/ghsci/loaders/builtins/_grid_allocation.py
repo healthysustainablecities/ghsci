@@ -575,6 +575,8 @@ def population_shares(
     inside = pieces_population(
         pieces, src=src, params=params, source_profile=source_profile
     )
+    if inside is None:
+        return shares
     for i, people in zip(boundary, inside, strict=True):
         shares[i] = min(1.0, max(0.0, people / cell_people[i]))
     return shares
@@ -586,14 +588,15 @@ def pieces_population(
     src: Any,
     params: RasterGridLoaderParams,
     source_profile: RasterSourceProfile | None = None,
-) -> list[float]:
+) -> list[float] | None:
     """The people on the source pixels inside each piece of a cell, in order:
     ``sum(v x |pixel ∩ piece| / |pixel|)``, the estimator that gave the cell its value.
 
     One ``exact_extract`` over every piece, so the region's pieces and every custom
     area's pieces are measured by the same call (ADR 0021). Each piece is densified in
     lon/lat before it is reprojected to the raster's CRS, where its straight edges
-    curve. Pieces wholly off the raster hold no people."""
+    curve. ``None`` when no piece reaches the raster: no coverage, and the caller keeps
+    its area shares. The decision is per batch, over the window of every piece."""
     import geopandas as gpd
     from exactextract import exact_extract
 
@@ -605,8 +608,8 @@ def pieces_population(
         max_segment_m=_PIECE_DENSIFY_DEG,
     )
     source = _decoded_source(src, pieces_raster, params=params, profile=source_profile)
-    if source is None:
-        return [0.0] * len(pieces_4326)
+    if source is None:  # per batch: no piece reaches the raster
+        return None
     frame = exact_extract(
         source,
         gpd.GeoDataFrame(

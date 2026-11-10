@@ -558,6 +558,27 @@ def test_an_empty_cell_keeps_its_area_share(tmp_path: Path) -> None:
     )
 
 
+def test_an_area_piece_off_the_raster_keeps_its_area_share(tmp_path: Path) -> None:
+    """No piece reaches the raster: no coverage, so the people share is the area
+    share, as the region's is (``population_shares``)."""
+    data = np.full((10, 10), 20.0)
+    raster = _raster(tmp_path, data)
+    off = _cell(0.2, 0.0, 0.1)
+    grid = _grid(raster, data, [off], off, basis="pixels")
+    grid.applied["observations"][0].value_numeric = 1000.0
+    left = segmentize(box(0.2, 0.0, 0.25, 0.1), 0.001)
+    [feature] = _derive(
+        _write(tmp_path / "a.gpkg", [left]), region_shape=off, grid=grid
+    ).features
+    attributes = feature.attributes_json
+    key = str(grid.applied["features"][0].id)
+    assert attributes[CELL_AREA_SHARES_ATTRIBUTE][key] == pytest.approx(0.5, abs=1e-9)
+    assert (
+        attributes[CELL_PEOPLE_SHARES_ATTRIBUTE]
+        == attributes[CELL_AREA_SHARES_ATTRIBUTE]
+    )
+
+
 def test_batched_shares_equal_per_area_shares(tmp_path: Path) -> None:
     """One exactextract pass over every area's pieces gives each area the shares it
     gets measured alone."""

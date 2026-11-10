@@ -12,7 +12,10 @@ from rasterio.transform import from_origin
 from shapely import segmentize
 from shapely.geometry import box
 
-from ghsci.loaders.builtins._grid_allocation import pieces_population
+from ghsci.loaders.builtins._grid_allocation import (
+    pieces_population,
+    population_shares,
+)
 from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 from ghsci.storage.ids import FeatureTypeId
 
@@ -64,7 +67,7 @@ def _people(path: Path, pieces) -> list[float]:
 
 def test_halves_add_up_to_the_whole(tmp_path: Path) -> None:
     whole, left, right = _people(_raster(tmp_path, 20.0), [_WHOLE, _LEFT, _RIGHT])
-    assert abs(left + right - whole) < 1e-9
+    assert abs(left + right - whole) <= 1e-12 * whole
 
 
 def test_pieces_follow_the_pixels(tmp_path: Path) -> None:
@@ -85,3 +88,28 @@ def test_each_piece_is_measured_alone(tmp_path: Path) -> None:
 
 def test_an_empty_raster_holds_no_people(tmp_path: Path) -> None:
     assert _people(_raster(tmp_path, 0.0), [_LEFT]) == [0.0]
+
+
+# Wholly off the raster, which covers (0, 0)-(0.1, 0.1).
+_OFF = segmentize(box(0.2, 0.0, 0.3, 0.1), 0.001)
+_OFF_LEFT = segmentize(box(0.2, 0.0, 0.25, 0.1), 0.001)
+
+
+def test_no_piece_on_the_raster_is_no_coverage(tmp_path: Path) -> None:
+    assert _people(_raster(tmp_path, 20.0), [_OFF_LEFT]) is None
+
+
+def test_a_region_piece_off_the_raster_keeps_its_area_fraction(
+    tmp_path: Path,
+) -> None:
+    path = _raster(tmp_path, 20.0)
+    with rasterio.open(path) as src:
+        shares = population_shares(
+            [_OFF],
+            [0.5],
+            [1000.0],
+            boundary_4326=_OFF_LEFT,
+            src=src,
+            params=_params(path),
+        )
+    assert shares == [0.5]
