@@ -23,10 +23,11 @@ An area with none stored (no population configured), and every area under ``"who
 gets the planar share above, as legacy's ``area_weighted``: legacy apportions an area's
 border cells even where it counts the region's whole.
 
-Points (sample points, destinations, intersections) follow the methodology too
-(Ruling 16): under the GHSCI method one on an edge shared by areas belongs to the
-lowest-id area that covers it, so tiling areas add up; under ``"whole"`` it belongs
-to every area it intersects, ADR 0020's rule.
+Points follow one rule under every methodology (ADR 0021). A destination or an
+intersection belongs to every area whose interior holds it, and one on edges only to
+one area, drawn by a fixed-seed hash of its coordinates (``point_owners``), so tiling
+areas add up to the region. A sample point is in every area that ``covers`` it: its
+means keep a point on a shared edge in both areas.
 """
 
 from __future__ import annotations
@@ -164,25 +165,6 @@ def _area_lineages(ctx: Any, inputs: dict[str, Any]) -> dict[Any, dict[str, str]
     }
 
 
-def _area_point_pairs(ctx: Any, points_xy: Any, polygons: Any, areas: Any) -> Any:
-    """``(point index, area index)`` pairs: which areas own which points.
-
-    Under ``population_border_cells == "whole"`` (legacy GHSCI 4.16) every area that
-    intersects the point, its edge included, as ADR 0020 had it: a point on an edge
-    shared by two areas counts in both, as legacy's ``ST_Intersects``. Otherwise a
-    point belongs to every area whose interior holds it and one on boundaries only to
-    the one area ``point_owners`` draws, so tiling areas add up
-    (ADR 0021, Ruling 16): the area grain follows the methodology as the grid does."""
-    if methodology_field(ctx, "population_border_cells", "share") == "whole":
-        points = np.asarray(shapely.points(np.asarray(points_xy).reshape(-1, 2)))
-        if not len(points) or not len(polygons):
-            return np.empty((0, 2), dtype=np.intp)
-        area_at, point_at = STRtree(points).query(polygons, predicate="intersects")
-        pairs = np.column_stack([point_at, area_at]).astype(np.intp)
-        return pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]
-    return point_owners(points_xy, polygons)
-
-
 def _cell_shares(
     ctx: Any, inputs: dict[str, Any], *, basis: Literal["people", "area"] = "people"
 ) -> dict[Any, dict[Any, Any]]:
@@ -250,10 +232,10 @@ def _cell_shares(
 
 
 def _points_in_areas(ctx: Any, inputs: dict[str, Any]) -> dict[Any, list[Any]]:
-    """``{area id: sample-point ids}`` by the methodology's ownership rule
-    (:func:`_area_point_pairs`): under the GHSCI method an edge shared by two areas
-    counts once, under legacy GHSCI 4.16 in both. Sample points are stored in the
-    network's CRS, so the areas move."""
+    """``{area id: sample-point ids}``: every area that ``covers`` the point, its edge
+    included, under every methodology, so a point on an edge two areas share is in
+    both (ADR 0021). Sample points are stored in the network's CRS, so the areas
+    move."""
 
     def compute() -> dict[Any, list[Any]]:
         crs = network_crs(inputs)
@@ -261,19 +243,15 @@ def _points_in_areas(ctx: Any, inputs: dict[str, Any]) -> dict[Any, list[Any]]:
         if crs is None or not inputs["areas"] or not len(points):
             return {}
         areas = inputs["areas"]
-        pairs = _area_point_pairs(
-            ctx,
-            np.column_stack([points.x, points.y]),
-            _area_polygons(inputs, crs),
-            areas,
-        )
+        area_at, point_at = STRtree(
+            np.asarray(shapely.points(points.x, points.y))
+        ).query(_area_polygons(inputs, crs), predicate="covers")
         found: dict[Any, list[Any]] = {}
-        for p, a in pairs.tolist():
+        for p, a in sorted(zip(point_at.tolist(), area_at.tolist(), strict=True)):
             found.setdefault(areas[a].id, []).append(points.ids[p])
         return found
 
-    rule = methodology_field(ctx, "population_border_cells", "share")
-    return cast(dict[Any, list[Any]], _once(ctx, f"custom_area_points:{rule}", compute))
+    return cast(dict[Any, list[Any]], _once(ctx, "custom_area_points", compute))
 
 
 class _Row(NamedTuple):
@@ -519,7 +497,7 @@ def _dest_count_kernel(criterion: str) -> KernelBody:
             return
         points = _destination_points(inputs["destinations"], criterion, crs)
         counts = np.zeros(len(areas), dtype=int)
-        pairs = _area_point_pairs(ctx, points, _area_polygons(inputs, crs), areas)
+        pairs = point_owners(points, _area_polygons(inputs, crs))
         np.add.at(counts, pairs[:, 1], 1)
         for area, count in zip(areas, counts.tolist(), strict=True):
             yield IndicatorResultRow(feature_id=area.id, value=count)
@@ -533,9 +511,9 @@ def _build_dest_count(row: _DestCount) -> tuple[dict[str, Any], KernelBody]:
         name=row.name,
         description=(
             f"Number of {row.criterion!r} destinations in each custom area: a point "
-            "inside one area counts there. Under the GHSCI method a point on an edge "
-            "shared by areas counts in the lowest-id one, so tiling areas add up to "
-            "the region's count; under legacy GHSCI 4.16 it counts in each."
+            "inside an area counts there, in each of two areas that overlap. A point "
+            "on an edge shared by areas counts in one of them, drawn by a fixed-seed "
+            "hash of its coordinates, so tiling areas add up to the region's count."
         ),
         category=Topic.DESTINATIONS,
         output_of=count_slug(row.slug.removeprefix("area_dest_count_")),
@@ -702,9 +680,8 @@ def compute_area_grid_cell_count(
     slug="area_sample_point_count",
     name="Sample points in each custom area",
     description=(
-        "Number of sample points inside the custom area. A point on an edge shared "
-        "by areas counts in the lowest-id one under the GHSCI method, in each under "
-        "legacy GHSCI 4.16."
+        "Sample points in the area or on its edge; a point on an edge two areas "
+        "share is in both, so the areas' counts may sum to more than the city's."
     ),
     category=Topic.CITY_PROFILE,
     output_of="urban_sample_point_count",
@@ -729,9 +706,10 @@ def compute_area_sample_point_count(
     slug="area_intersection_count",
     name="Street intersections in each custom area",
     description=(
-        "Consolidated street intersections inside the custom area. One on an edge "
-        "shared by areas counts in the lowest-id one under the GHSCI method "
-        "(ADR 0021), in each under legacy GHSCI 4.16."
+        "Consolidated street intersections inside the custom area, in each of two "
+        "areas that overlap. One on an edge shared by areas counts in one of them, "
+        "drawn by a fixed-seed hash of its coordinates (ADR 0021), so under the "
+        "GHSCI method tiling areas add up to the region's count."
     ),
     category=Topic.CITY_PROFILE,
     output_of="intersection_count",
@@ -758,7 +736,7 @@ def compute_area_intersection_count(
         return
     points, crs = found
     areas = inputs["areas"]
-    pairs = _area_point_pairs(ctx, points, _area_polygons(inputs, crs), areas)
+    pairs = point_owners(points, _area_polygons(inputs, crs))
     counts = np.bincount(pairs[:, 1], minlength=len(areas))
     for area, count in zip(areas, counts.tolist(), strict=True):
         yield IndicatorResultRow(feature_id=area.id, value=count)

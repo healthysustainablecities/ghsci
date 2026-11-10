@@ -52,3 +52,9 @@ def test_corner_of_four_goes_to_one() -> None:
     )
     pairs = point_owners(np.array([[1.0, 1.0]]), polygons)
     assert len(pairs) == 1
+
+
+def test_points_in_no_polygon_have_no_owner() -> None:
+    xy = np.array([[5.0, 5.0], [6.0, 6.0]])
+    assert one_owner(xy, np.array([A, B])).tolist() == [-1, -1]
+    assert point_owners(xy, np.array([A, B])).tolist() == []

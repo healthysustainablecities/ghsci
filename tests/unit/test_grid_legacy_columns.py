@@ -152,7 +152,7 @@ def test_a_cell_counts_the_intersections_inside_it_and_an_empty_cell_holds_zero(
 ) -> None:
     _network(monkeypatch)
     batch = compute_grid_intersection_count(
-        _ctx(),
+        _ctx(LEGACY),
         _inputs(CELL_A, CELL_B, CELL_EMPTY),
         IntersectionCountParams(),
     )
@@ -163,15 +163,34 @@ def test_a_cell_counts_the_intersections_inside_it_and_an_empty_cell_holds_zero(
     }
 
 
+def test_intersection_on_cell_edge_counted_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under the GHSCI method an intersection on the edge two cells share is in one
+    of them (ADR 0021); under legacy GHSCI 4.16 in neither, as ``ST_Contains``."""
+    _network(monkeypatch, points=np.array([(1.0, 0.5)]))
+
+    def counts(methodology: Any) -> list[int]:
+        batch = compute_grid_intersection_count(
+            _ctx(methodology), _inputs(CELL_A, CELL_B), IntersectionCountParams()
+        )
+        return [int(value) for value in batch.values]
+
+    assert sorted(counts(OWN)) == [0, 1]
+    assert counts(LEGACY) == [0, 0]
+
+
 def test_the_density_is_the_count_over_the_cells_area_and_a_cell_of_no_area_has_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _network(monkeypatch)
     inputs = _inputs(CELL_A, CELL_B, CELL_EMPTY, CELL_FLAT)
-    counts = compute_grid_intersection_count(_ctx(), inputs, IntersectionCountParams())
+    counts = compute_grid_intersection_count(
+        _ctx(LEGACY), inputs, IntersectionCountParams()
+    )
     assert CELL_FLAT.id in counts.feature_ids  # a count needs no area
     density = compute_grid_intersections_per_sqkm(
-        _ctx(), inputs, IntersectionCountParams()
+        _ctx(LEGACY), inputs, IntersectionCountParams()
     )
     assert {row.feature_id: row.value for row in density} == {
         CELL_A.id: 2 / 0.01,

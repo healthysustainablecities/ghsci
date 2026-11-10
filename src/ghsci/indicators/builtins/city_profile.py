@@ -433,9 +433,11 @@ def _network_intersection_points(
 def _grid_intersections(
     ctx: IndicatorContext, inputs: dict[str, Any], params: IntersectionCountParams
 ) -> IndicatorResultBatch:
-    """Consolidated intersections inside each grid cell (legacy ``intersection_count``
-    of the population grid): ``ST_Contains``, boundary-exclusive, in the cell polygons
-    the neighbourhood densities use. Cells with none emit ``0``."""
+    """Consolidated intersections in each grid cell, in the cell polygons the
+    neighbourhood densities use. One on a cell's edge is in one cell, drawn by
+    :func:`one_owner` (ADR 0021); under ``population_border_cells == "whole"``
+    (legacy GHSCI 4.16, the population grid's ``intersection_count``) ``ST_Contains``,
+    boundary-exclusive, so it is in none. Cells with none emit ``0``."""
     cells = list(inputs["grid_cells"])
     found = _network_intersection_points(
         inputs,
@@ -452,9 +454,14 @@ def _grid_intersections(
         network_crs=crs,
         exact_bounds=lattice_cell_bounds(ctx),
     )
+    if methodology_field(ctx, "population_border_cells", "share") == "whole":
+        counts = cell_intersection_counts(points, polygons)
+    else:
+        owner = one_owner(points, polygons)
+        counts = np.bincount(owner[owner >= 0], minlength=len(cells))
     return IndicatorResultBatch(
         feature_ids=[cell.id for cell in cells],
-        values=cell_intersection_counts(points, polygons).tolist(),
+        values=counts.tolist(),
         lineage_json={
             "intersection_count_tolerance_m": params.intersection_count_tolerance_m
         },
@@ -464,13 +471,9 @@ def _grid_intersections(
 def _region_intersections(
     ctx: IndicatorContext, inputs: dict[str, Any], params: IntersectionCountParams
 ) -> Iterable[IndicatorResultRow]:
-    """Intersections inside the unbuffered analysis region (``contains``).
-
-    The region keeps ``contains`` (ADR 0021, Ruling 17), while a custom area owns an
-    intersection it ``covers``: one lying exactly on the region's outer boundary is
-    counted by the area whose edge it is on but not by the region, so the custom
-    areas' ``area_intersection_count`` can sum to more than the region's count by
-    such points.
+    """Intersections in the unbuffered analysis region, its boundary included
+    (``covers``), as a custom area counts one on its edge, so areas that tile the
+    region add up to it (ADR 0021).
 
     Under ``region_intersections="touching_cells"`` (``legacy_v4_16``) legacy GHSCI's
     figure instead: the per-cell counts summed over every cell *touching* the region
@@ -508,7 +511,7 @@ def _region_intersections(
             region_in(region_feat, crs),
             points[:, 0],
             points[:, 1],
-            predicate="contains",
+            predicate="covers",
         )
     yield IndicatorResultRow(
         feature_id=region_feat.id, value=count, quality_flag="ok", lineage_json=lineage
@@ -588,9 +591,10 @@ def _grid_destinations(category_id: str) -> KernelBody:
     def count(
         ctx: IndicatorContext, inputs: dict[str, Any], _params: Any
     ) -> IndicatorResultBatch:
-        """Destinations in each grid cell, a point on a cell's edge counted in the
-        lowest-id cell that covers it (ADR 0021); under ``whole`` in every cell it
-        touches (legacy ``ST_Intersects``). Cells with none emit 0."""
+        """Destinations in each grid cell, a point on a cell's edge counted in one
+        cell that covers it, drawn by a fixed-seed hash of its coordinates
+        (:func:`one_owner`, ADR 0021); under ``whole`` in every cell it touches
+        (legacy ``ST_Intersects``). Cells with none emit 0."""
         cells = list(inputs["grid_cells"])
         crs = network_crs(inputs)
         if crs is None or not cells:
@@ -712,9 +716,11 @@ POINT_COUNTS: tuple[PointCount, ...] = (
         grid_slug="grid_intersection_count",
         grid_name="Intersection count per grid cell",
         grid_description=(
-            "Number of consolidated street intersections inside each grid cell (legacy "
-            "``intersection_count`` of the population grid) — the grid-grain twin of "
-            "``intersection_count``. Cells with no intersection emit ``0``."
+            "Number of consolidated street intersections in each grid cell, one on a "
+            "cell edge counted in one cell (legacy GHSCI 4.16: inside only, "
+            "``ST_Contains``, legacy ``intersection_count`` of the population grid) — "
+            "the grid-grain twin of ``intersection_count``. Cells with no "
+            "intersection emit ``0``."
         ),
         grid_inputs={"grid_cells": _GRID_CELLS, "network": _NETWORK},
         grid_count=_grid_intersections,
@@ -722,7 +728,8 @@ POINT_COUNTS: tuple[PointCount, ...] = (
         region_name="Regional intersection count",
         region_description=(
             "Count of street intersections (consolidated at the legacy 12 m "
-            "tolerance by default) within the unbuffered analysis region; under "
+            "tolerance by default) within the unbuffered analysis region, its "
+            "boundary included; under "
             "legacy_v4_16, in the grid cells that touch it, each counted whole, as "
             "legacy GHSCI sums them."
         ),

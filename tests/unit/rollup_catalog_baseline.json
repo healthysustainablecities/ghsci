@@ -65,7 +65,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'bar' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
+      "description": "Number of 'bar' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
       "materializations_json": {
         "kinds": []
       },
@@ -85,7 +85,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'cafe' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
+      "description": "Number of 'cafe' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
       "materializations_json": {
         "kinds": []
       },
@@ -105,7 +105,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'convenience' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
+      "description": "Number of 'convenience' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
       "materializations_json": {
         "kinds": []
       },
@@ -125,7 +125,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'fast_food' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
+      "description": "Number of 'fast_food' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
       "materializations_json": {
         "kinds": []
       },
@@ -145,7 +145,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'food_court' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
+      "description": "Number of 'food_court' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
       "materializations_json": {
         "kinds": []
       },
@@ -165,7 +165,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'fresh_food_market' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
+      "description": "Number of 'fresh_food_market' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
       "materializations_json": {
         "kinds": []
       },
@@ -185,7 +185,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'pt_any' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
+      "description": "Number of 'pt_any' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
       "materializations_json": {
         "kinds": []
       },
@@ -205,7 +205,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'pub' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
+      "description": "Number of 'pub' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
       "materializations_json": {
         "kinds": []
       },
@@ -225,7 +225,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'restaurant' destinations in each custom area: a point inside one area counts there. Under the GHSCI method a point on an edge shared by areas counts in the lowest-id one, so tiling areas add up to the region's count; under legacy GHSCI 4.16 it counts in each.",
+      "description": "Number of 'restaurant' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
       "materializations_json": {
         "kinds": []
       },
@@ -285,7 +285,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Consolidated street intersections inside the custom area. One on an edge shared by areas counts in the lowest-id one under the GHSCI method (ADR 0021), in each under legacy GHSCI 4.16.",
+      "description": "Consolidated street intersections inside the custom area, in each of two areas that overlap. One on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates (ADR 0021), so under the GHSCI method tiling areas add up to the region's count.",
       "materializations_json": {
         "kinds": []
       },
@@ -1385,7 +1385,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Number of sample points inside the custom area. A point on an edge shared by areas counts in the lowest-id one under the GHSCI method, in each under legacy GHSCI 4.16.",
+      "description": "Sample points in the area or on its edge; a point on an edge two areas share is in both, so the areas' counts may sum to more than the city's.",
       "materializations_json": {
         "kinds": []
       },
@@ -2205,7 +2205,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Number of consolidated street intersections inside each grid cell (legacy ``intersection_count`` of the population grid) \u2014 the grid-grain twin of ``intersection_count``. Cells with no intersection emit ``0``.",
+      "description": "Number of consolidated street intersections in each grid cell, one on a cell edge counted in one cell (legacy GHSCI 4.16: inside only, ``ST_Contains``, legacy ``intersection_count`` of the population grid) \u2014 the grid-grain twin of ``intersection_count``. Cells with no intersection emit ``0``.",
       "materializations_json": {
         "kinds": []
       },
@@ -2305,7 +2305,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Count of street intersections (consolidated at the legacy 12 m tolerance by default) within the unbuffered analysis region; under legacy_v4_16, in the grid cells that touch it, each counted whole, as legacy GHSCI sums them.",
+      "description": "Count of street intersections (consolidated at the legacy 12 m tolerance by default) within the unbuffered analysis region, its boundary included; under legacy_v4_16, in the grid cells that touch it, each counted whole, as legacy GHSCI sums them.",
       "materializations_json": {
         "kinds": []
       },

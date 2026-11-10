@@ -525,11 +525,9 @@ def test_intersection_count_clips_to_region(tmp_path: Path) -> None:
     assert rows[0].value == 1  # only the inside degree-4 node; outside excluded
 
 
-def test_intersection_count_excludes_intersections_on_the_region_boundary(
-    tmp_path: Path,
-) -> None:
-    """``contains``, not ``covers``: an intersection exactly on the boundary
-    is not counted inside (legacy ``ST_Contains`` semantics)."""
+def _boundary_intersection_inputs(tmp_path: Path) -> tuple[FeatureRow, dict[str, Any]]:
+    """The inside degree-4 node and a degree-3 node exactly on the region's right
+    edge, which is also the right edge of the one grid cell that covers the region."""
     graph = _intersection_graph()
     boundary = {
         20: (0.002, 0.0015),
@@ -547,10 +545,38 @@ def test_intersection_count_excludes_intersections_on_the_region_boundary(
         sg.box(0.0, 0.0, 0.002, 0.002),  # node 20 sits on its right edge
         source_record_ref=REGION_SOURCE_RECORD_REF,
     )
+    cell = _feat("grid_cell", sg.box(0.0, 0.0, 0.002, 0.002))
+    return region, {
+        "region": [region],
+        "network": [sentinel],
+        "grid_cells": [cell],
+        "cell_overlap": {region.id: {cell.id: 1.0}},
+    }
+
+
+def test_region_counts_an_intersection_on_its_boundary(tmp_path: Path) -> None:
+    """``covers``: under the GHSCI method an intersection exactly on the region's
+    boundary is in the region, as a custom area whose edge it is on counts it."""
+    _, inputs = _boundary_intersection_inputs(tmp_path)
     params = IntersectionCountParams(intersection_count_tolerance_m=None)
-    (row,) = compute_intersection_count(
-        None, {"region": [region], "network": [sentinel]}, params
+    ctx = SimpleNamespace(
+        methodology=resolve_methodology("legacy_v0"), shared_artifacts=None
     )
+    (row,) = compute_intersection_count(ctx, inputs, params)
+    assert row.value == 2  # the inside node and the one on the boundary
+
+
+def test_legacy_v4_16_leaves_an_intersection_on_the_region_boundary_out(
+    tmp_path: Path,
+) -> None:
+    """Legacy GHSCI 4.16 counts the cells touching the region, each with
+    ``ST_Contains``: a node on the cell's edge is in no cell, as before."""
+    _, inputs = _boundary_intersection_inputs(tmp_path)
+    params = IntersectionCountParams(intersection_count_tolerance_m=None)
+    ctx = SimpleNamespace(
+        methodology=resolve_methodology("legacy_v4_16"), shared_artifacts=None
+    )
+    (row,) = compute_intersection_count(ctx, inputs, params)
     assert row.value == 1  # the inside degree-4 node only
 
 

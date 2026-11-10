@@ -23,11 +23,9 @@ from ghsci.roi._geometry import geodesic_area_km2
 from ghsci.spatial.geo import reproject, reproject_many
 from ghsci.spatial.network_io import require_target_crs
 
-#: How a point is matched to an area (OGC DE-9IM). A point exactly on the area's
-#: edge: ``contains`` leaves it out, ``covers`` and ``intersects`` count it, so on
-#: a tessellation ``contains`` drops a point on a shared edge and ``intersects``
-#: counts it in both cells. Each count states its rule; the legacy tool's are kept.
-Predicate = Literal["contains", "covers", "intersects"]
+#: How :func:`count_in_polygon` matches a point to an area (OGC DE-9IM): both count
+#: a point exactly on the area's edge. Each count states its rule.
+Predicate = Literal["covers", "intersects"]
 
 #: Stamped on the analysis region by the region loader under ``planar_area``.
 PLANAR_AREA_ATTRIBUTE = "planar_area_km2"
@@ -152,6 +150,8 @@ def one_owner(points_xy: Any, polygons: Any) -> Any:
     if not len(points) or not len(polygons):
         return owner
     polygon_at, point_at = STRtree(points).query(polygons, predicate="covers")
+    if not len(point_at):
+        return owner
     by_point = np.argsort(point_at, kind="stable")
     polygon_at, point_at = polygon_at[by_point], point_at[by_point]
     starts = np.flatnonzero(np.r_[True, point_at[1:] != point_at[:-1]])
@@ -209,9 +209,7 @@ def cell_intersection_counts(points: Any, polygons: Any) -> Any:
 
 def count_in_polygon(polygon: Any, x: Any, y: Any, *, predicate: Predicate) -> int:
     """How many of the points ``(x, y)`` the (prepared) ``polygon`` holds."""
-    if predicate == "contains":
-        inside = shapely.contains_xy(polygon, x, y)
-    elif predicate == "intersects":
+    if predicate == "intersects":
         inside = shapely.intersects_xy(polygon, x, y)
     elif predicate == "covers":
         inside = shapely.covers(polygon, shapely.points(x, y))

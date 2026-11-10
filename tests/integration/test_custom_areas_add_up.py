@@ -10,16 +10,21 @@ region: its bbox cut 4 × 2 and clipped to it.
 
 Under the GHSCI method (``legacy_v0``) the areas' people add up to the region's, the
 region's people-weighted access is the areas' people-weighted mean of theirs, and the
-areas' destination counts add up to the region's exactly, with destinations on the
-corners and edges the areas share and on grid-cell corners. Under legacy GHSCI 4.16 the region
-counts its border cells whole, so the areas do not add up, and the area summary says so;
-there a destination on an edge areas share counts in each of them (Ruling 16).
+areas' destination and intersection counts add up to the region's exactly, with
+destinations on the corners and edges the areas share and on grid-cell corners, and
+street intersections on the region's boundary and where areas meet. Under legacy GHSCI
+4.16 the region counts its border cells whole, so the areas do not add up, and the area
+summary says so; its destinations still do: a point on an edge areas share counts once
+under every methodology (ADR 0021).
 
 Totals only, not cells: geodesic area does not add where an area edge splits a region
 edge, so no per-cell identity is expected (task 9 ruling 3).
 
 Destinations come from a test loader rather than the PBF: OSM stores coordinates to
-1e-7°, which moves a point off the vertex it should sit on. The street network,
+1e-7°, which moves a point off the vertex it should sit on. The street intersections
+placed on edges sit on vertices that 1e-7° holds exactly (``EDGE_INTERSECTIONS``), and
+are counted unconsolidated (``intersection_count_tolerance_m=None``): a 12 m cluster's
+centroid is a buffered polygon's, a rounding error off the node, so off the edge. The street network,
 sample points and the rest come from the real chain; ``GreennessLoader`` (Sentinel-2,
 online) is left out.
 """
@@ -58,14 +63,19 @@ import ghsci.loaders.builtins.sample_point  # noqa: F401
 from ghsci.api.area_summary import AreaSummaryResponse, area_summary
 from ghsci.api.indicator_service import IndicatorListItem
 from ghsci.indicators import indicator_registry
+from ghsci.indicators.builtins._spatial_ops import region_in
+from ghsci.indicators.builtins.city_profile import _network_intersection_points
 from ghsci.indicators.config import indicator_params_by_slug
 from ghsci.indicators.idl import IndicatorResultInput
+from ghsci.indicators.methodology import resolve_methodology
 from ghsci.indicators.planner import catalog_execution_order
 from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
+from ghsci.loaders.builtins.region import analysis_region
 from ghsci.orchestration import Orchestrator, resolve_apply_args
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
-from ghsci.settings import CRSReference, RegionFromWKT
+from ghsci.settings import CRSReference, RegionFromWKT, StreetNetworkConfig
 from ghsci.settings.custom_areas import CustomAreasConfig
+from ghsci.spatial.geo import reproject_many
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_osm_source, make_population_source, make_project_config
@@ -128,6 +138,11 @@ SHARED_POINTS = [
 their edges in any CRS: a point mid-edge but no vertex leaves the edge on
 reprojection, which bends the line through it but not the chord."""
 
+EDGE_INTERSECTIONS = [(-15.425, 28.121), (float(_XS[2]), float(_YS[1]))]
+"""Street junctions placed on edges: a vertex of the region (on its boundary, inside
+one area) and the corner where four areas meet. Both are multiples of 1e-7°, so the
+PBF keeps them exactly."""
+
 CATEGORY = "convenience"
 ACCESS = "pop_pct_access_500m_convenience_score"
 SLUGS = (
@@ -135,6 +150,8 @@ SLUGS = (
     "area_population",
     f"dest_count_{CATEGORY}",
     f"area_dest_count_{CATEGORY}",
+    "intersection_count",
+    "area_intersection_count",
     ACCESS,
     f"area_{ACCESS}",
 )
@@ -157,10 +174,13 @@ class City:
     people_share_differs: bool
     """Some area's people share of a cell is not its area share of it."""
     destinations_on_shared_edges: int
-    destination_extra_owners: int
-    """Σ (areas touching − 1) over the destinations on shared edges: how many more
-    times legacy GHSCI 4.16's ``intersects`` counts them than one owner each."""
     destinations_on_cell_corners: int
+    region_intersections: float
+    area_intersections: dict[Any, float]
+    intersections_on_region_boundary: int
+    intersections_on_shared_edges: int
+    """Street intersections exactly on the region's boundary and on an edge two or
+    more areas share, in the network's CRS, where the kernels count them."""
     summary: AreaSummaryResponse
 
 
@@ -197,8 +217,10 @@ def _write_population(path: Path) -> None:
 
 
 def _write_streets(path: Path) -> None:
-    """A lattice of residential streets every ~150 m over the region and a margin.
-    The header carries bounds, which legacy GHSCI's network build reads."""
+    """A lattice of residential streets every ~150 m over the region and a margin,
+    and a junction of three streets at each of ``EDGE_INTERSECTIONS``, each street
+    to one of the three nearest lattice nodes inside the region. The header carries
+    bounds, which legacy GHSCI's network build reads."""
     step = 0.0015
     lons = np.arange(_X0 - 0.006, _X1 + 0.006, step)
     lats = np.arange(_Y0 - 0.006, _Y1 + 0.006, step)
@@ -215,7 +237,29 @@ def _write_streets(path: Path) -> None:
             for j, lat in enumerate(lats):
                 node[i, j] = len(node) + 1
                 writer.add_node(Node(id=node[i, j], location=(lon, lat)))
+        inner = REGION.buffer(-1e-4)
+        lattice = [
+            (key, lon, lat)
+            for key, (lon, lat) in (
+                ((i, j), (lons[i], lats[j]))
+                for i in range(len(lons))
+                for j in range(len(lats))
+            )
+            if inner.contains(shapely.Point(lon, lat))
+        ]
+        spokes: list[tuple[int, int]] = []
+        for x, y in EDGE_INTERSECTIONS:
+            junction = len(node) + 1
+            node["junction", len(spokes)] = junction
+            writer.add_node(Node(id=junction, location=(x, y)))
+            nearest = sorted(lattice, key=lambda n: math.hypot(n[1] - x, n[2] - y))
+            spokes += [(junction, node[key]) for key, _, _ in nearest[:3]]
         street = 0
+        for junction, end in spokes:
+            street += 1
+            writer.add_way(
+                Way(id=street, nodes=[junction, end], tags={"highway": "residential"})
+            )
         for i in range(len(lons)):
             street += 1
             nodes = [node[i, j] for j in range(len(lats))]
@@ -331,6 +375,7 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         osm=make_osm_source(params={"source_path": str(streets)}),
         custom_areas=CustomAreasConfig(path=str(areas)),
         methodology=methodology,
+        street_network=StreetNetworkConfig(intersection_count_tolerance_m=None),
     )
     backend.project_config.save_intent(project_id, config)
     snapshot = backend.project_config.create_snapshot(
@@ -399,6 +444,22 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
     shops = project.feature.list_current_features(feature_type_slug="poi")
     shop_points = shapely.from_wkb([shop.geometry_wkb_hex for shop in shops])
     tiles = shapely.from_wkb([area.geometry_wkb_hex for area in area_rows])
+    found = _network_intersection_points(
+        {"network": project.feature.list_current_features(feature_type_slug="network")},
+        None,
+        None,
+        resolve_methodology(methodology).intersection_candidates,
+    )
+    assert found is not None
+    junctions, network_crs = found
+    junction_points = shapely.points(junctions)
+    region_in_crs = region_in(
+        analysis_region(
+            project.feature.list_current_features(feature_type_slug="region")
+        ),
+        network_crs,
+    )
+    tiles_in_crs = reproject_many(tiles, src_crs="EPSG:4326", dst_crs=network_crs)
     computed = [
         IndicatorListItem(
             slug=slug,
@@ -437,13 +498,18 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
             int(np.count_nonzero(shapely.touches(tiles, point))) >= 2
             for point in shop_points
         ),
-        destination_extra_owners=sum(
-            max(0, int(np.count_nonzero(shapely.touches(tiles, point))) - 1)
-            for point in shop_points
-        ),
         destinations_on_cell_corners=sum(
             int(np.count_nonzero(shapely.touches(footprints, point))) >= 2
             for point in shop_points
+        ),
+        region_intersections=one("intersection_count"),
+        area_intersections=values("area_intersection_count"),
+        intersections_on_region_boundary=int(
+            np.count_nonzero(shapely.touches(region_in_crs, junction_points))
+        ),
+        intersections_on_shared_edges=sum(
+            int(np.count_nonzero(shapely.touches(tiles_in_crs, point))) >= 2
+            for point in junction_points
         ),
         summary=area_summary(
             computed,
@@ -488,6 +554,8 @@ def test_the_fixture_reaches_the_cases_additivity_is_about(
     assert len(SHARED_POINTS) >= 6
     assert figures.destinations_on_shared_edges == len(SHARED_POINTS)
     assert figures.destinations_on_cell_corners >= 3
+    assert figures.intersections_on_region_boundary >= 1
+    assert figures.intersections_on_shared_edges >= 1
 
 
 def test_the_areas_people_add_up_to_the_regions(city: tuple[str, City]) -> None:
@@ -522,14 +590,24 @@ def test_the_regions_access_is_the_areas_people_weighted_mean(
 def test_the_areas_destinations_add_up_to_the_regions_exactly(
     city: tuple[str, City],
 ) -> None:
-    """Under legacy GHSCI 4.16 an area keeps ADR 0020's ``intersects`` (Ruling 16), so
-    a destination on an edge shared by areas counts in each of them."""
-    methodology, figures = city
+    """Under every methodology: a destination on an edge shared by areas counts in
+    one of them (ADR 0021)."""
+    _, figures = city
     assert figures.region_dest_count > len(SHARED_POINTS)
-    extra = 0 if methodology == "legacy_v0" else figures.destination_extra_owners
+    assert sum(figures.area_dest_count.values()) == figures.region_dest_count
+
+
+def test_the_areas_intersections_add_up_to_the_regions_exactly(
+    city: tuple[str, City],
+) -> None:
+    """The region counts an intersection on its boundary, and one where areas meet
+    counts in one area. Legacy GHSCI 4.16's region figure counts the grid cells
+    touching it, so it is not the areas' sum."""
+    methodology, figures = city
     if methodology != "legacy_v0":
-        assert extra >= len(SHARED_POINTS)
-    assert sum(figures.area_dest_count.values()) == figures.region_dest_count + extra
+        pytest.skip("the region counts whole cells under legacy GHSCI 4.16")
+    assert figures.region_intersections > 0
+    assert sum(figures.area_intersections.values()) == figures.region_intersections
 
 
 def test_the_area_summary_says_whether_the_areas_add_up(
