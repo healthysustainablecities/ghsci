@@ -34,6 +34,7 @@ from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
+    FILE_OVERLAPS_ATTRIBUTE,
 )
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader, RasterGridLoaderParams
@@ -46,19 +47,20 @@ from ghsci.loaders.types import (
     ExternalFileReport,
     LoaderContext,
 )
-from ghsci.roi._geometry import coerce_to_polygonal, planar_area_km2
+from ghsci.roi._geometry import (
+    coerce_to_polygonal,
+    planar_area_km2,
+    resolve_metric_crs,
+)
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
-
-FILE_OVERLAPS_ATTRIBUTE = "file_overlaps"
-"""On every area of a file whose polygons overlap: their colours would stack, so the
-map draws outlines."""
 
 ANALYSED_SHARE_ATTRIBUTE = "analysed_share"
 """The share of an area, as uploaded, that lies inside the analysis region."""
 
-# Boundary files rarely share edges exactly: slivers this small are not overlaps.
-_OVERLAP_TOLERANCE = 1e-3
+OVERLAP_MIN_WIDTH_M = 10.0
+"""The mean width, in metres, above which two areas overlap (``FILE_OVERLAPS_ATTRIBUTE``):
+thicker than the offsets of neighbours digitised along a shared edge."""
 
 
 class CustomAreasLoaderParams(BaseModel):
@@ -105,6 +107,34 @@ def _polygonal(geom: Any) -> Any | None:
         return coerce_to_polygonal(shapely.make_valid(geom), context="custom area")
     except ValueError:
         return None
+
+
+def _file_overlaps(shapes: list[Any], region: Any, metric_crs: str | None) -> bool:
+    """Whether some pair of ``shapes`` overlaps (``FILE_OVERLAPS_ATTRIBUTE``): the
+    polygonal part of their intersection, projected to the metric CRS, has an area and
+    a mean width ``2 × area ÷ perimeter`` (holes included) above ``OVERLAP_MIN_WIDTH_M``.
+    The lines and points where a pair touches are left out, of the perimeter too."""
+    from ghsci.spatial.geo import reproject
+
+    tree = shapely.STRtree(shapes)
+    crs: str | None = None
+    for i, j in zip(*tree.query(shapes, predicate="intersects"), strict=True):
+        if i >= j:
+            continue
+        parts = shapely.get_parts(shapely.intersection(shapes[i], shapes[j]))
+        polygons = shapely.get_parts(
+            [p for p in parts if p.geom_type in ("Polygon", "MultiPolygon")]
+        )
+        if not len(polygons):
+            continue
+        crs = crs or resolve_metric_crs(region, metric_crs)
+        polygonal = reproject(
+            shapely.MultiPolygon(list(polygons)), src_crs="EPSG:4326", dst_crs=crs
+        )
+        area = polygonal.area
+        if area > 0 and 2 * area / shapely.length(polygonal) > OVERLAP_MIN_WIDTH_M:
+            return True
+    return False
 
 
 def _read_areas(path: str, name_column: str | None) -> list[tuple[str, Any]]:
@@ -320,10 +350,8 @@ class CustomAreasLoader:
                 "file covers this city and states its coordinate system correctly."
             )
 
-        shapes = [clipped for _, _, clipped, _ in kept]
-        total = sum(shape.area for shape in shapes)
-        overlaps = bool(
-            total - shapely.union_all(shapes).area > _OVERLAP_TOLERANCE * total
+        overlaps = _file_overlaps(
+            [clipped for _, _, clipped, _ in kept], region, params.metric_crs
         )
 
         cell_shares = _cell_shares(
@@ -375,6 +403,7 @@ __all__ = [
     "CELL_AREA_SHARES_ATTRIBUTE",
     "CELL_PEOPLE_SHARES_ATTRIBUTE",
     "FILE_OVERLAPS_ATTRIBUTE",
+    "OVERLAP_MIN_WIDTH_M",
     "CustomAreasExpectations",
     "CustomAreasLoader",
     "CustomAreasLoaderParams",

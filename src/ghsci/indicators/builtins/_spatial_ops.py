@@ -116,11 +116,15 @@ def cell_polygons(
 
 
 def points_per_polygon(
-    points: Any, polygons: Any, *, predicate: Literal["contains", "intersects"]
+    points: Any,
+    polygons: Any,
+    *,
+    predicate: Literal["contains", "covers", "intersects"],
 ) -> Any:
     """How many of ``points`` (an ``(n, 2)`` array) each polygon holds, as an int
     array, by the spatial ``predicate`` (``"contains"``: boundary-exclusive, as
-    PostGIS ``ST_Contains``; ``"intersects"``: boundary-inclusive, ``ST_Intersects``)."""
+    PostGIS ``ST_Contains``; ``"intersects"``: boundary-inclusive, ``ST_Intersects``;
+    ``"covers"``: boundary-inclusive, as ``"intersects"`` for points)."""
     from shapely.strtree import STRtree
 
     tree = STRtree(np.asarray(shapely.points(np.asarray(points).reshape(-1, 2))))
@@ -138,8 +142,7 @@ def one_owner(points_xy: Any, polygons: Any) -> Any:
     it, or ``-1`` when none ``covers`` it. A point on a shared edge is owned once,
     never by every polygon it touches (ADR 0021): the covering polygons are ordered
     by their geometry (a hash of their WKB, never an id or the input order) and one is
-    drawn with a fixed-seed hash of the point's coordinates. The one tie-break;
-    :func:`point_owners` reuses it."""
+    drawn with a fixed-seed hash of the point's coordinates. The one tie-break."""
     from hashlib import blake2b
 
     from shapely.strtree import STRtree
@@ -176,26 +179,11 @@ def one_owner(points_xy: Any, polygons: Any) -> Any:
     return owner
 
 
-def point_owners(points_xy: Any, polygons: Any) -> Any:
-    """``(point index, polygon index)`` pairs for polygons that may overlap: a point
-    belongs to every polygon whose interior holds it, and one lying only on boundaries
-    goes to the polygon :func:`one_owner` draws, so a point on a shared edge counts
-    once and a point inside two overlapping areas counts in both."""
-    from shapely.strtree import STRtree
-
-    points = np.asarray(shapely.points(np.asarray(points_xy).reshape(-1, 2)))
-    if not len(points) or not len(polygons):
-        return np.empty((0, 2), dtype=np.intp)
-    polygon_at, point_at = STRtree(points).query(polygons, predicate="contains")
+def owned_counts(points_xy: Any, polygons: Any) -> Any:
+    """How many of ``points_xy`` (``(n, 2)``) each polygon owns, as an int64 array:
+    each point once, in the polygon :func:`one_owner` gives it."""
     owner = one_owner(points_xy, polygons)
-    edge = np.flatnonzero((owner >= 0) & ~np.isin(np.arange(len(points)), point_at))
-    pairs = np.concatenate(
-        [
-            np.column_stack([point_at, polygon_at]),
-            np.column_stack([edge, owner[edge]]),
-        ]
-    ).astype(np.intp)
-    return pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]
+    return np.bincount(owner[owner >= 0], minlength=len(polygons)).astype(np.int64)
 
 
 def cell_intersection_counts(points: Any, polygons: Any) -> Any:
@@ -272,7 +260,7 @@ __all__ = [
     "network_crs",
     "network_sentinel",
     "one_owner",
-    "point_owners",
+    "owned_counts",
     "points_per_polygon",
     "methodology_field",
     "region_area_km2",

@@ -25,11 +25,14 @@ An area with none stored is an error. Every area under ``"whole"`` gets the plan
 share above, as legacy's ``area_weighted``: legacy apportions an area's border cells
 even where it counts the region's whole.
 
-Points follow one rule under every methodology (ADR 0021). A destination or an
-intersection belongs to every area whose interior holds it, and one on edges only to
-one area, drawn by a fixed-seed hash of its coordinates (``point_owners``), so tiling
-areas add up to the region. A sample point is in every area that ``covers`` it: its
-means keep a point on a shared edge in both areas.
+Destinations and intersections are counted by the file, under every methodology (ADR
+0021, ``_area_point_counts``). In a file whose areas do not overlap each point counts
+once, a point on an edge two areas share in one of them, drawn by a fixed-seed hash of
+its coordinates (``owned_counts``), so tiling areas add up to the region. In a file
+whose areas overlap (the loader's ``file_overlaps``) a point counts in every area that
+``covers`` it, so a district and each of its barrios count the points on their edges. A
+sample point is in every area that ``covers`` it: its means keep a point on a shared
+edge in both areas.
 """
 
 from __future__ import annotations
@@ -53,7 +56,8 @@ from ghsci.indicators.builtins._spatial_ops import (
     lattice_cell_bounds,
     methodology_field,
     network_crs,
-    point_owners,
+    owned_counts,
+    points_per_polygon,
     region_area_km2,
     region_polygon,
 )
@@ -87,6 +91,7 @@ from ghsci.indicators.idl import (
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
+    FILE_OVERLAPS_ATTRIBUTE,
 )
 from ghsci.spatial.geo import reproject_many
 
@@ -143,6 +148,21 @@ def _area_polygons(inputs: dict[str, Any], crs: str) -> Any:
         src_crs=_CURATED_CRS,
         dst_crs=crs,
     )
+
+
+def _area_point_counts(inputs: dict[str, Any], points_xy: Any, crs: str) -> Any:
+    """How many of ``points_xy`` (destinations or intersections, in ``crs``) each area
+    counts, as an int64 array in area order: in every area that covers a point when
+    the areas' file overlaps (``FILE_OVERLAPS_ATTRIBUTE``), else each point once."""
+    polygons = _area_polygons(inputs, crs)
+    if any(
+        (area.attributes_json or {}).get(FILE_OVERLAPS_ATTRIBUTE, False)
+        for area in inputs["areas"]
+    ):
+        return points_per_polygon(points_xy, polygons, predicate="covers").astype(
+            np.int64
+        )
+    return owned_counts(points_xy, polygons)
 
 
 def _stored_shares(area: Any, basis: str) -> dict[str, float]:
@@ -470,7 +490,7 @@ _POINT_MEANS: tuple[_PointMean, ...] = (
 class _DestCount(NamedTuple):
     slug: str
     name: str
-    noun: str
+    region_slug: str
     criterion: str
 
 
@@ -478,7 +498,7 @@ _DEST_COUNTS: tuple[_DestCount, ...] = tuple(
     _DestCount(
         slug=area_slug(count_slug(dest.key)),
         name=f"Destination count per custom area: {str(dest.count_noun).lower()}",
-        noun=str(dest.count_noun).lower(),
+        region_slug=count_slug(dest.key),
         criterion=dest.criterion,
     )
     for dest in COUNTED
@@ -495,9 +515,7 @@ def _dest_count_kernel(criterion: str) -> KernelBody:
         if crs is None or not areas:
             return
         points = _destination_points(inputs["destinations"], criterion, crs)
-        counts = np.zeros(len(areas), dtype=int)
-        pairs = point_owners(points, _area_polygons(inputs, crs))
-        np.add.at(counts, pairs[:, 1], 1)
+        counts = _area_point_counts(inputs, points, crs)
         for area, count in zip(areas, counts.tolist(), strict=True):
             yield IndicatorResultRow(feature_id=area.id, value=count)
 
@@ -509,13 +527,13 @@ def _build_dest_count(row: _DestCount) -> tuple[dict[str, Any], KernelBody]:
         slug=row.slug,
         name=row.name,
         description=(
-            f"Number of {row.criterion!r} destinations in each custom area: a point "
-            "inside an area counts there, in each of two areas that overlap. A point "
-            "on an edge shared by areas counts in one of them, drawn by a fixed-seed "
-            "hash of its coordinates, so tiling areas add up to the region's count."
+            f"Number of {row.criterion!r} destinations in each custom area: each "
+            "point once; a point on an edge two areas share in one of them, by a "
+            "seeded draw — in a file whose areas overlap, in every area that touches "
+            "it."
         ),
         category=Topic.DESTINATIONS,
-        output_of=count_slug(row.slug.removeprefix("area_dest_count_")),
+        output_of=row.region_slug,
         version="1",
         computation_kind="direct",
         result_grain="custom_area",
@@ -705,10 +723,9 @@ def compute_area_sample_point_count(
     slug="area_intersection_count",
     name="Street intersections in each custom area",
     description=(
-        "Consolidated street intersections inside the custom area, in each of two "
-        "areas that overlap. One on an edge shared by areas counts in one of them, "
-        "drawn by a fixed-seed hash of its coordinates (ADR 0021), so under the "
-        "GHSCI method tiling areas add up to the region's count."
+        "Consolidated street intersections in each custom area: each point once; a "
+        "point on an edge two areas share in one of them, by a seeded draw — in a "
+        "file whose areas overlap, in every area that touches it (ADR 0021)."
     ),
     category=Topic.CITY_PROFILE,
     output_of="intersection_count",
@@ -734,10 +751,8 @@ def compute_area_intersection_count(
     if found is None or not inputs["areas"]:
         return
     points, crs = found
-    areas = inputs["areas"]
-    pairs = point_owners(points, _area_polygons(inputs, crs))
-    counts = np.bincount(pairs[:, 1], minlength=len(areas))
-    for area, count in zip(areas, counts.tolist(), strict=True):
+    counts = _area_point_counts(inputs, points, crs)
+    for area, count in zip(inputs["areas"], counts.tolist(), strict=True):
         yield IndicatorResultRow(feature_id=area.id, value=count)
 
 

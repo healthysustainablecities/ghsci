@@ -65,7 +65,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'bar' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
+      "description": "Number of 'bar' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
       "materializations_json": {
         "kinds": []
       },
@@ -85,7 +85,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'cafe' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
+      "description": "Number of 'cafe' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
       "materializations_json": {
         "kinds": []
       },
@@ -105,7 +105,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'convenience' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
+      "description": "Number of 'convenience' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
       "materializations_json": {
         "kinds": []
       },
@@ -125,7 +125,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'fast_food' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
+      "description": "Number of 'fast_food' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
       "materializations_json": {
         "kinds": []
       },
@@ -145,7 +145,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'food_court' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
+      "description": "Number of 'food_court' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
       "materializations_json": {
         "kinds": []
       },
@@ -165,7 +165,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'fresh_food_market' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
+      "description": "Number of 'fresh_food_market' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
       "materializations_json": {
         "kinds": []
       },
@@ -185,7 +185,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'pt_any' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
+      "description": "Number of 'pt_any' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
       "materializations_json": {
         "kinds": []
       },
@@ -205,7 +205,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'pub' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
+      "description": "Number of 'pub' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
       "materializations_json": {
         "kinds": []
       },
@@ -225,7 +225,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'restaurant' destinations in each custom area: a point inside an area counts there, in each of two areas that overlap. A point on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates, so tiling areas add up to the region's count.",
+      "description": "Number of 'restaurant' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
       "materializations_json": {
         "kinds": []
       },
@@ -285,7 +285,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Consolidated street intersections inside the custom area, in each of two areas that overlap. One on an edge shared by areas counts in one of them, drawn by a fixed-seed hash of its coordinates (ADR 0021), so under the GHSCI method tiling areas add up to the region's count.",
+      "description": "Consolidated street intersections in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it (ADR 0021).",
       "materializations_json": {
         "kinds": []
       },

@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.api.indicator_service import IndicatorListItem
 from ghsci.api.layers_service import feature_collection
 from ghsci.indicators.builtins.custom_areas import AREA_TWINS
-from ghsci.loaders.builtins.custom_areas import (
+from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
     FILE_OVERLAPS_ATTRIBUTE,

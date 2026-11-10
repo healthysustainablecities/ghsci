@@ -66,7 +66,7 @@ from ghsci.indicators.builtins._spatial_ops import (
     methodology_field,
     network_crs,
     network_sentinel,
-    one_owner,
+    owned_counts,
     points_per_polygon,
     region_area_km2,
     region_in,
@@ -457,8 +457,7 @@ def _grid_intersections(
     if methodology_field(ctx, "population_border_cells", "share") == "whole":
         counts = cell_intersection_counts(points, polygons)
     else:
-        owner = one_owner(points, polygons)
-        counts = np.bincount(owner[owner >= 0], minlength=len(cells))
+        counts = owned_counts(points, polygons)
     return IndicatorResultBatch(
         feature_ids=[cell.id for cell in cells],
         values=counts.tolist(),
@@ -609,8 +608,7 @@ def _grid_destinations(category_id: str) -> KernelBody:
         if methodology_field(ctx, "population_border_cells", "share") == "whole":
             counts = points_per_polygon(points, polygons, predicate="intersects")
         else:
-            owner = one_owner(points, polygons)
-            counts = np.bincount(owner[owner >= 0], minlength=len(cells))
+            counts = owned_counts(points, polygons)
         return IndicatorResultBatch(
             feature_ids=[cell.id for cell in cells], values=counts.tolist()
         )

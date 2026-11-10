@@ -477,6 +477,52 @@ def test_area_counts_ignore_methodology(monkeypatch: Any) -> None:
         assert sum(row.value for row in destinations) == 1, version
 
 
+def _area_counts(monkeypatch: Any, areas: list[Any], xy: list[Any]) -> list[Any]:
+    """``(destination counts, intersection counts)`` per area, in area order, for
+    points ``xy`` as both destinations and intersections."""
+    from ghsci.indicators.builtins import custom_areas
+    from ghsci.indicators.builtins.custom_areas import _dest_count_kernel
+
+    monkeypatch.setattr(
+        custom_areas,
+        "_network_intersection_points",
+        lambda *_: (np.array(xy, dtype=float), "EPSG:4326"),
+    )
+    monkeypatch.setattr(custom_areas, "_intersection_rule", lambda _ctx: None)
+    inputs = {"areas": areas, "network": _network(), "destinations": _destinations(xy)}
+    params = SimpleNamespace(intersection_count_tolerance_m=12)
+    destinations = _by_area(_dest_count_kernel("park")(None, inputs, None))
+    intersections = _by_area(
+        custom_areas.compute_area_intersection_count(None, inputs, params)
+    )
+    return [
+        [destinations[a.id] for a in areas],
+        [intersections[a.id] for a in areas],
+    ]
+
+
+def test_nested_file_counts_edges_in_every_area(monkeypatch: Any) -> None:
+    """A district and its two barrios: a point on a barrio's edge counts in every area
+    that touches it, so each barrio and the district count their own edges."""
+    areas = [
+        _feature(box(0, 0, 2, 1), file_overlaps=True),
+        _feature(box(0, 0, 1, 1), file_overlaps=True),
+        _feature(box(1, 0, 2, 1), file_overlaps=True),
+    ]
+    xy = [(1.0, 0.5), (0.0, 0.5), (0.5, 0.5)]
+    assert _area_counts(monkeypatch, areas, xy) == [[3, 3, 1], [3, 3, 1]]
+
+
+def test_tiling_file_counts_each_point_once(monkeypatch: Any) -> None:
+    areas = [
+        _feature(box(0, 0, 1, 1), file_overlaps=False),
+        _feature(box(1, 0, 2, 1), file_overlaps=False),
+    ]
+    destinations, intersections = _area_counts(monkeypatch, areas, [(1.0, 0.5)])
+    assert sum(destinations) == 1
+    assert sum(intersections) == 1
+
+
 def test_area_green_cover_reads_the_area_observation() -> None:
     """100 × the area's own ``green_share`` (GreennessLoader measures each area on the
     pixels, ADR 0021); an area no longer current gets no row."""

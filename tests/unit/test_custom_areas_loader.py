@@ -157,9 +157,29 @@ def test_overlapping_polygons_are_flagged_on_every_area(tmp_path: Path) -> None:
     assert [f.attributes_json["file_overlaps"] for f in batch.features] == [True, True]
 
 
-def test_a_sliver_between_neighbours_is_not_an_overlap(tmp_path: Path) -> None:
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5001, 1), box(0.5, 0, 1, 1)])
+def test_small_nested_area_makes_the_file_overlap(tmp_path: Path) -> None:
+    """A barrio inside its district overlaps, however small beside the file: its
+    overlap is ~1.1 km across, a mean width of ~556 m."""
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0, 0, 0.5, 1), box(0.5, 0, 1, 1), box(0.1, 0.1, 0.11, 0.11)],
+    )
+    assert _derive(path).details_json["file_overlaps"] is True
+
+
+def test_edge_offset_does_not_make_the_file_overlap(tmp_path: Path) -> None:
+    """Neighbours digitised ~1 m apart along their shared edge: a strip ~1 m wide,
+    however long, is not an overlap."""
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.50001, 1), box(0.5, 0, 1, 1)])
     assert _derive(path).details_json["file_overlaps"] is False
+
+
+def test_overlap_and_touch_in_one_pair(tmp_path: Path) -> None:
+    """A pair that overlaps by a ~33 m square in one place and shares a ~100 km edge
+    in another: the width is the square's (~17 m), not one diluted by the edge."""
+    neighbour = MultiPolygon([box(0.4997, 0, 0.5003, 0.0003), box(0.5, 0.1, 0.6, 1)])
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1), neighbour])
+    assert _derive(path).details_json["file_overlaps"] is True
 
 
 def test_rows_with_no_polygon_or_outside_the_region_are_counted_not_written(
