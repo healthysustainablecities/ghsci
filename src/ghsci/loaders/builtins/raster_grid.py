@@ -1089,7 +1089,10 @@ class RasterGridLoader:
         import rasterio
         import shapely
 
-        from ghsci.loaders.builtins._grid_allocation import population_shares
+        from ghsci.loaders.builtins._grid_allocation import (
+            is_split_with_people,
+            population_shares,
+        )
         from ghsci.loaders.builtins._raster_preflight import validate_raster_source
         from ghsci.roi._geometry import AnalysisRegionOverlap
 
@@ -1106,7 +1109,7 @@ class RasterGridLoader:
         split = [
             i
             for i, fraction in enumerate(fractions)
-            if 0.0 < fraction < 1.0 and people[i] > 0.0
+            if is_split_with_people(fraction, float(people[i]))
         ]
         if split:
             with rasterio.open(params.source_path) as src:

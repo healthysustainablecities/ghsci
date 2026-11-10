@@ -572,7 +572,7 @@ def population_shares(
     boundary = [
         i
         for i, fraction in enumerate(shares)
-        if 0.0 < fraction < 1.0 and cell_people[i] > 0.0
+        if is_split_with_people(fraction, cell_people[i])
     ]
     if not boundary:
         return shares
@@ -583,19 +583,59 @@ def population_shares(
         )
         for i in boundary
     ]
+    fractions = pixel_people_fractions(
+        pieces,
+        boundary,
+        cells_4326,
+        src=src,
+        params=params,
+        source_profile=source_profile,
+    )
+    if fractions is None:
+        return shares
+    for i, fraction in zip(boundary, fractions, strict=True):
+        if fraction is not None:
+            shares[i] = fraction
+    return shares
+
+
+def is_split_with_people(area_fraction: float, people: float) -> bool:
+    """Whether a cell's people share must be measured on the pixels: the boundary
+    splits it (0 < area fraction < 1) and its stored value says it holds people."""
+    return 0.0 < area_fraction < 1.0 and people > 0.0
+
+
+def pixel_people_fractions(
+    pieces_4326: Sequence[Any],
+    owners: Sequence[int],
+    cells_4326: Sequence[Any],
+    *,
+    src: Any,
+    params: RasterGridLoaderParams,
+    source_profile: RasterSourceProfile | None = None,
+) -> list[float | None] | None:
+    """Each piece's share of its cell's pixel people, ``P(piece) / P(cells_4326[owners[k]])``
+    clipped to [0, 1], the one people-share rule (ADR 0021) for the region
+    (``population_shares``) and custom areas (``custom_areas._cell_shares``).
+
+    One ``pieces_population`` call over the pieces and each owning cell's footprint
+    once, so numerator and denominator are measured alike. ``None`` for a piece whose
+    cell holds no pixel people (nothing to locate); ``None`` overall when no piece
+    reaches the raster (no coverage). The caller keeps its area share either way."""
+    cells = sorted(set(owners))
     measured = pieces_population(
-        [*pieces, *(cells_4326[i] for i in boundary)],
+        [*pieces_4326, *(cells_4326[i] for i in cells)],
         src=src,
         params=params,
         source_profile=source_profile,
     )
     if measured is None:
-        return shares
-    inside, whole = measured[: len(boundary)], measured[len(boundary) :]
-    for i, people, total in zip(boundary, inside, whole, strict=True):
-        if total > 0.0:
-            shares[i] = min(1.0, max(0.0, people / total))
-    return shares
+        return None
+    whole = dict(zip(cells, measured[len(pieces_4326) :], strict=True))
+    return [
+        min(1.0, max(0.0, held / whole[i])) if whole[i] > 0.0 else None
+        for held, i in zip(measured[: len(pieces_4326)], owners, strict=True)
+    ]
 
 
 def pieces_population(
@@ -868,6 +908,8 @@ __all__ = [
     "allocate_off_frame",
     "coverage_reference_sums",
     "estimate_retained_cells",
+    "is_split_with_people",
     "pieces_population",
+    "pixel_people_fractions",
     "population_shares",
 ]

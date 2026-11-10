@@ -39,6 +39,10 @@ from ghsci.loaders.builtins._custom_area_shares import (
     FILE_OVERLAPS_ATTRIBUTE,
 )
 from ghsci.loaders.builtins._geometry import wkb_hex
+from ghsci.loaders.builtins._grid_allocation import (
+    is_split_with_people,
+    pixel_people_fractions,
+)
 from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.loaders.decorator import source_loader
@@ -223,10 +227,8 @@ def _cell_shares(
             basis = (cells[i].attributes_json or {}).get(
                 "population_share_basis", "pixels"
             )
-            if (
-                basis == "pixels"
-                and 0.0 < area_shares[position] < 1.0
-                and people.get(cells[i].id, 0.0) > 0.0
+            if basis == "pixels" and is_split_with_people(
+                area_shares[position], people.get(cells[i].id, 0.0)
             ):
                 pieces.append(
                     (
@@ -246,17 +248,14 @@ def _cell_shares(
     if pieces:
         import rasterio
 
-        from ghsci.loaders.builtins._grid_allocation import pieces_population
         from ghsci.loaders.builtins._raster_preflight import validate_raster_source
 
-        split = sorted({i for _a, _position, i, _piece in pieces})
         params = RasterGridLoaderParams.model_validate(grid_result.params)
         with rasterio.open(params.source_path) as src:
-            measured = pieces_population(
-                [
-                    *(piece for *_, piece in pieces),
-                    *(footprints[i] for i in split),
-                ],
+            fractions = pixel_people_fractions(
+                [piece for *_, piece in pieces],
+                [i for _a, _position, i, _piece in pieces],
+                footprints,
                 src=src,
                 params=params,
                 source_profile=validate_raster_source(
@@ -264,15 +263,12 @@ def _cell_shares(
                 ),
             )
         # None: no piece reaches the raster (decided per batch); keep the area shares.
-        if measured is not None:
-            whole = dict(zip(split, measured[len(pieces) :], strict=True))
-            for (a, position, i, _piece), held in zip(
-                pieces, measured[: len(pieces)], strict=True
+        if fractions is not None:
+            for (a, position, _i, _piece), fraction in zip(
+                pieces, fractions, strict=True
             ):
-                if whole[i] > 0.0:
-                    people_shares_by_area[a][position] = min(
-                        1.0, max(0.0, held / whole[i])
-                    )
+                if fraction is not None:
+                    people_shares_by_area[a][position] = fraction
 
     out: list[tuple[dict[str, float], dict[str, float]]] = []
     for near, area_shares, people_shares in zip(

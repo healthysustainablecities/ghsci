@@ -15,8 +15,8 @@ area, for the cells with any (ADR 0021)."""
 
 CELL_PEOPLE_SHARES_ATTRIBUTE = "cell_people_shares"
 """``{str(cell id): share}``: the share of each grid cell's people inside the area,
-measured on the source pixels as the region's share is (``pieces_population``), for the
-cells with any. Stored under the GHSCI method (``population_border_cells == "share"``)
+P(cell ∩ area) ÷ P(cell) measured on the source pixels as the region's share is
+(``_grid_allocation.pixel_people_fractions``), for the cells with any. Stored under the GHSCI method (``population_border_cells == "share"``)
 only."""
 
 FILE_OVERLAPS_ATTRIBUTE = "file_overlaps"
