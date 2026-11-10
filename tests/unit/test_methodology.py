@@ -136,6 +136,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
     assert differences == {
         "version": "legacy_v4_16",
         "population_border_cells": "whole",
+        "grid_point_ownership": "legacy_predicates",
         "population_density_integer": True,
         "network_construction": "legacy_directed_fold",
         "network_dangle_prune_fraction": 0.5,
@@ -211,3 +212,13 @@ def test_no_policy_row_prunes_or_recounts_without_the_fold() -> None:
             assert folded, version
         if policy.intersection_candidates == "recounted_degree":
             assert folded, version
+
+
+def test_each_preset_sets_grid_point_ownership() -> None:
+    """A point on the edge two grid cells share is counted once by default and by
+    legacy GHSCI's predicates under ``legacy_v4_16``."""
+    assert resolve_methodology("legacy_v0").grid_point_ownership == "one_owner"
+    assert resolve_methodology("v1").grid_point_ownership == "one_owner"
+    assert resolve_methodology("legacy_v4_16").grid_point_ownership == (
+        "legacy_predicates"
+    )

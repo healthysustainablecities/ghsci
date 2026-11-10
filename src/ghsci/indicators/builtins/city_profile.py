@@ -435,7 +435,7 @@ def _grid_intersections(
 ) -> IndicatorResultBatch:
     """Consolidated intersections in each grid cell, in the cell polygons the
     neighbourhood densities use. One on a cell's edge is in one cell, drawn by
-    :func:`one_owner` (ADR 0021); under ``population_border_cells == "whole"``
+    :func:`one_owner` (ADR 0021); under ``grid_point_ownership == "legacy_predicates"``
     (legacy GHSCI 4.16, the population grid's ``intersection_count``) ``ST_Contains``,
     boundary-exclusive, so it is in none. Cells with none emit ``0``."""
     cells = list(inputs["grid_cells"])
@@ -454,7 +454,10 @@ def _grid_intersections(
         network_crs=crs,
         exact_bounds=lattice_cell_bounds(ctx),
     )
-    if methodology_field(ctx, "population_border_cells", "share") == "whole":
+    if (
+        methodology_field(ctx, "grid_point_ownership", "one_owner")
+        == "legacy_predicates"
+    ):
         counts = cell_intersection_counts(points, polygons)
     else:
         counts = owned_counts(points, polygons)
@@ -592,7 +595,7 @@ def _grid_destinations(category_id: str) -> KernelBody:
     ) -> IndicatorResultBatch:
         """Destinations in each grid cell, a point on a cell's edge counted in one
         cell that covers it, drawn by a fixed-seed hash of its coordinates
-        (:func:`one_owner`, ADR 0021); under ``whole`` in every cell it touches
+        (:func:`one_owner`, ADR 0021); under ``legacy_predicates`` in every cell it touches
         (legacy ``ST_Intersects``). Cells with none emit 0."""
         cells = list(inputs["grid_cells"])
         crs = network_crs(inputs)
@@ -605,7 +608,10 @@ def _grid_destinations(category_id: str) -> KernelBody:
             exact_bounds=lattice_cell_bounds(ctx),
         )
         points = _destination_points(inputs["destinations"], category_id, crs)
-        if methodology_field(ctx, "population_border_cells", "share") == "whole":
+        if (
+            methodology_field(ctx, "grid_point_ownership", "one_owner")
+            == "legacy_predicates"
+        ):
             counts = points_per_polygon(points, polygons, predicate="intersects")
         else:
             counts = owned_counts(points, polygons)

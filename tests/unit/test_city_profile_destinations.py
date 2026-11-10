@@ -42,9 +42,7 @@ def _run(rule: str | None):
         ],
         "destinations": pois,
     }
-    methodology = (
-        None if rule is None else SimpleNamespace(population_border_cells=rule)
-    )
+    methodology = None if rule is None else SimpleNamespace(grid_point_ownership=rule)
     ctx = SimpleNamespace(
         methodology=methodology, shared_artifacts=None, scenario_id=None
     )
@@ -53,10 +51,10 @@ def _run(rule: str | None):
 
 
 def test_point_on_shared_edge_counted_once() -> None:
-    found, _ = _run("share")
+    found, _ = _run("one_owner")
     assert sorted(found.values()) == [0, 1]
 
 
-def test_whole_keeps_legacy_intersects() -> None:
-    found, _ = _run("whole")
+def test_legacy_predicates_keep_legacy_intersects() -> None:
+    found, _ = _run("legacy_predicates")
     assert sorted(found.values()) == [1, 1]

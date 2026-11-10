@@ -38,7 +38,7 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ProjectFixture, open_backend, open_project
 
 _SLUG = "identity_probe"
-_LABEL = f"legacy_v4_16 (25 of {len(fields(MethodologyPolicy)) - 1} aligned)"
+_LABEL = f"legacy_v4_16 (26 of {len(fields(MethodologyPolicy)) - 1} aligned)"
 # WKB POLYGON((0 0,1 0,1 1,0 1,0 0)).
 _BOX_WKB = (
     "01030000000100000005000000"
