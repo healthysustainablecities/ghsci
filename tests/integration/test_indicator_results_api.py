@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,6 +27,7 @@ from ghsci.loaders.builtins.region import (
 from ghsci.settings import CountryReference, CRSReference, RegionFromBounds
 from ghsci.storage.ids import (
     ConfigSnapshotId,
+    FeatureId,
     ProjectId,
     RunId,
     TaskId,
@@ -775,8 +776,9 @@ def _seed_area_populations(
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
 
-    def feature(ft: Any, type_slug: str, ref: str) -> FeatureWrite:
+    def feature(ft: Any, type_slug: str, ref: str, **ids: Any) -> FeatureWrite:
         return FeatureWrite(
+            **ids,
             feature_type_id=ft.id,
             type_slug=type_slug,
             source_id=src.id,
@@ -788,9 +790,26 @@ def _seed_area_populations(
 
     regions = pb.feature.bulk_insert_features(
         [
-            feature(region_ft, "region", REGION_SOURCE_RECORD_REF),
-            feature(region_ft, "region", REGION_BUFFERED_SOURCE_RECORD_REF),
+            feature(
+                region_ft,
+                "region",
+                REGION_SOURCE_RECORD_REF,
+                id=FeatureId(UUID(int=2)),
+            ),
+            feature(
+                region_ft,
+                "region",
+                REGION_BUFFERED_SOURCE_RECORD_REF,
+                id=FeatureId(UUID(int=1)),
+            ),
         ]
+    )
+    # The buffered region sorts first: a reader that ignores the scope and takes the
+    # first value would read it, and fail.
+    assert min(f.id for f in regions) == next(
+        f.id
+        for f in regions
+        if f.source_record_ref == REGION_BUFFERED_SOURCE_RECORD_REF
     )
     areas = pb.feature.bulk_insert_features(
         [feature(area_ft, "custom_area", f"area:{n}") for n in range(len(area_people))]
