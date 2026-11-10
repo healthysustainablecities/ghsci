@@ -449,6 +449,27 @@ def test_coarse_cell_people_follow_pixels(tmp_path: Path) -> None:
     assert attributes[CELL_PEOPLE_SHARES_ATTRIBUTE][key] == pytest.approx(1.0, abs=1e-9)
 
 
+def test_area_people_share_is_a_fraction_of_pixel_people(tmp_path: Path) -> None:
+    """An area's people share of a cell is P(cell ∩ area) ÷ P(cell) on the source
+    pixels, as the region's is: a stored value that is not the cell's pixel sum only
+    says the cell holds people. 1000 of the cell's 1500 pixel people are in the left
+    half, whatever the stored 600 says."""
+    data = np.full((10, 10), 10.0)
+    data[:, :5] = 20.0
+    raster = _raster(tmp_path, data)
+    whole = _cell(0.0, 0.0, 0.1)
+    grid = _grid(raster, data, [whole], whole, basis="pixels")
+    grid.applied["observations"][0].value_numeric = 600.0
+    left = segmentize(box(0.0, 0.0, 0.05, 0.1), 0.001)
+    [feature] = _derive(
+        _write(tmp_path / "a.gpkg", [left]), region_shape=whole, grid=grid
+    ).features
+
+    key = str(grid.applied["features"][0].id)
+    shares = feature.attributes_json[CELL_PEOPLE_SHARES_ATTRIBUTE]
+    assert shares[key] == pytest.approx(1000.0 / 1500.0, rel=1e-9)
+
+
 def _resolved_key(grid: Any, rule: str = "share") -> dict[str, Any]:
     params = {
         "source_path": "a.gpkg",

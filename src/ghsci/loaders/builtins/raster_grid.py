@@ -1051,6 +1051,9 @@ class RasterGridLoader:
                 )
             if resample_audit is not None:
                 batch.details_json["resample"] = resample_audit
+                self._stamp_resampled_population_shares(
+                    batch, params, analysis_region_polygon_4326
+                )
         if params.analysis_planar_fraction:
             stamp_planar_fractions(
                 batch.features.attributes_json,
@@ -1070,6 +1073,64 @@ class RasterGridLoader:
             params, ctx.source_content_sha256
         )
         return batch
+
+    @staticmethod
+    def _stamp_resampled_population_shares(
+        batch: ColumnarCuratedBatch,
+        params: RasterGridLoaderParams,
+        analysis_region_polygon_4326: Any,
+    ) -> None:
+        """Restamp a resampled run's people shares on the ORIGINAL raster's pixels, in
+        place: a resampled cell is many source pixels, so its share is
+        ``population_shares``' P(cell ∩ region) ÷ P(cell) on them, as the canonical and
+        metric grids' cells are. Every cell gets ``population_share_basis="pixels"``;
+        only the split cells holding people are decoded and measured."""
+        import numpy as np
+        import rasterio
+        import shapely
+
+        from ghsci.loaders.builtins._grid_allocation import population_shares
+        from ghsci.loaders.builtins._raster_preflight import validate_raster_source
+        from ghsci.roi._geometry import AnalysisRegionOverlap
+
+        attributes = batch.features.attributes_json
+        people = np.zeros(len(attributes), dtype="float64")
+        if batch.observations is not None:
+            for i, value in zip(
+                batch.observations.feature_idx,
+                batch.observations.value_numeric,
+                strict=True,
+            ):
+                people[int(i)] = 0.0 if value is None else float(value)
+        fractions = [float(a["analysis_region_area_fraction"]) for a in attributes]
+        split = [
+            i
+            for i, fraction in enumerate(fractions)
+            if 0.0 < fraction < 1.0 and people[i] > 0.0
+        ]
+        if split:
+            with rasterio.open(params.source_path) as src:
+                shares = population_shares(
+                    list(
+                        shapely.from_wkb(
+                            [bytes(batch.features.geometry_wkb[i]) for i in split]
+                        )
+                    ),
+                    [fractions[i] for i in split],
+                    [float(people[i]) for i in split],
+                    boundary_4326=AnalysisRegionOverlap(
+                        analysis_region_polygon_4326
+                    ).region,
+                    src=src,
+                    params=params,
+                    source_profile=validate_raster_source(
+                        src, band=params.band, source_path=str(params.source_path)
+                    ),
+                )
+            for i, share in zip(split, shares, strict=True):
+                attributes[i]["analysis_region_overlap_fraction"] = float(share)
+        for attrs in attributes:
+            attrs["population_share_basis"] = "pixels"
 
     @staticmethod
     def _lattice_cell_size(

@@ -486,7 +486,8 @@ def emit_cell(
             "acquisition_region_overlap_fraction": acquisition_region_overlap_fraction,
             "analysis_region_overlap_fraction": analysis_region_overlap_fraction,
             "analysis_region_area_fraction": analysis_region_overlap_fraction,
-            # Cells here are source pixels: the area fraction is the share.
+            # Cells are pixels of the raster read: the area fraction is the share.
+            # A resampled run is restamped in ``derive_columnar``.
             "population_share_basis": "area",
             "area_km2": area_km2,
             # Stamp the cell value so the Filter phase can threshold on it

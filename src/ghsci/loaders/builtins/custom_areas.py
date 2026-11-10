@@ -186,12 +186,16 @@ def _cell_shares(
 
     Measured as the grid measured each cell's region share: the stored EPSG:4326 cell
     footprints (the ones the grid's fractions were taken on), the geodesic area share,
-    and the cell's ``population_total`` apportioned on the source pixels of the raster
-    the grid read (its resolved ``source_path``). Every area's pieces of the cells it
-    splits are measured in one ``pieces_population`` call, and the raster is opened only
-    when there are any. A cell that is a source pixel (``population_share_basis ==
-    "area"``), holds no people, or lies wholly inside the area takes its area share for
-    people too."""
+    and the people share by ``population_shares``' rule, P(cell ∩ area) ÷ P(cell), both
+    on the source pixels of the raster the grid read (its resolved ``source_path``).
+    Every area's pieces of the cells it splits, plus each distinct split cell's
+    footprint once, are measured in one ``pieces_population`` call, and the raster is
+    opened only when there are any. The region and the areas thus divide by the same
+    pixel people, and areas tiling the region add up to its share. The stored
+    ``population_total`` only says whether a cell holds people. A cell that is a source
+    pixel (``population_share_basis == "area"``), holds no people (stored, or on its
+    pixels), or lies wholly inside the area takes its area share for people too, as
+    does every cell when no piece reaches the raster."""
     cells = [
         feature
         for feature in grid_result.applied.get("features", [])
@@ -208,28 +212,27 @@ def _cell_shares(
     near_by_area: list[list[int]] = []
     area_shares_by_area: list[list[float]] = []
     people_shares_by_area: list[list[float]] = []
-    # (area, position in its near cells, the cell's people, the piece inside the area)
-    pieces: list[tuple[int, int, float, Any]] = []
+    # (area, position in its near cells, the cell, the piece inside the area)
+    pieces: list[tuple[int, int, int, Any]] = []
     for a, area in enumerate(areas):
         # Only the cells the area reaches: every other share is 0.
         near = sorted(int(i) for i in tree.query(area, predicate="intersects"))
         overlap = AnalysisRegionOverlap(area)
         area_shares, _areas = overlap.evaluate([footprints[i] for i in near])
         for position, i in enumerate(near):
-            cell_people = people.get(cells[i].id, 0.0)
             basis = (cells[i].attributes_json or {}).get(
                 "population_share_basis", "pixels"
             )
             if (
                 basis == "pixels"
                 and 0.0 < area_shares[position] < 1.0
-                and cell_people > 0.0
+                and people.get(cells[i].id, 0.0) > 0.0
             ):
                 pieces.append(
                     (
                         a,
                         position,
-                        cell_people,
+                        i,
                         coerce_to_polygonal(
                             footprints[i].intersection(overlap.region),
                             context="cell inside the boundary",
@@ -246,10 +249,14 @@ def _cell_shares(
         from ghsci.loaders.builtins._grid_allocation import pieces_population
         from ghsci.loaders.builtins._raster_preflight import validate_raster_source
 
+        split = sorted({i for _a, _position, i, _piece in pieces})
         params = RasterGridLoaderParams.model_validate(grid_result.params)
         with rasterio.open(params.source_path) as src:
-            inside = pieces_population(
-                [piece for *_, piece in pieces],
+            measured = pieces_population(
+                [
+                    *(piece for *_, piece in pieces),
+                    *(footprints[i] for i in split),
+                ],
                 src=src,
                 params=params,
                 source_profile=validate_raster_source(
@@ -257,13 +264,15 @@ def _cell_shares(
                 ),
             )
         # None: no piece reaches the raster (decided per batch); keep the area shares.
-        if inside is not None:
-            for (a, position, cell_people, _piece), held in zip(
-                pieces, inside, strict=True
+        if measured is not None:
+            whole = dict(zip(split, measured[len(pieces) :], strict=True))
+            for (a, position, i, _piece), held in zip(
+                pieces, measured[: len(pieces)], strict=True
             ):
-                people_shares_by_area[a][position] = min(
-                    1.0, max(0.0, held / cell_people)
-                )
+                if whole[i] > 0.0:
+                    people_shares_by_area[a][position] = min(
+                        1.0, max(0.0, held / whole[i])
+                    )
 
     out: list[tuple[dict[str, float], dict[str, float]]] = []
     for near, area_shares, people_shares in zip(

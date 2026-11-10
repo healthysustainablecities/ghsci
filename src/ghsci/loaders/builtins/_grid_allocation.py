@@ -543,19 +543,30 @@ def population_shares(
 
     A boundary cell's people are not spread evenly over the cell: the raster says where
     they are, at its own pixel size. So the share is measured on the source pixels with
-    the estimator that gave the cell its value,
+    the estimator that gives a cell its value, numerator and denominator alike,
 
-        share = sum(v x |pixel ∩ cell ∩ region| / |pixel|) / sum(v x |pixel ∩ cell| / |pixel|)
+        share = P(cell ∩ boundary) / P(cell),  P(g) = sum(v x |pixel ∩ g| / |pixel|)
 
-    which assumes uniformity only inside a source pixel. Assuming it inside the analysis
-    cell instead (the area fraction) put a coastal city's people in the sea: 11.9% of
-    Las Palmas at the 1000 m level, 3.8% at 500 m, 0.2% on a 100 m fishnet or with
-    WorldPop at 100 m.
+    both from ONE ``pieces_population`` call over the cells' in-boundary pieces and the
+    same cells' whole footprints, clipped to [0, 1]. It assumes uniformity only inside
+    a source pixel. Assuming it inside the analysis cell instead (the area fraction)
+    put a coastal city's people in the sea: 11.9% of Las Palmas at the 1000 m level,
+    3.8% at 500 m, 0.2% on a 100 m fishnet or with WorldPop at 100 m.
 
-    Cells wholly inside or outside keep 1 or 0. A cell holding no population keeps its
-    area fraction: there are no people to locate, and a scenario that puts some there
-    has nothing better to apportion them by. Callers whose cells ARE source pixels skip
-    this, because there the two shares are one and the same number.
+    The denominator is the cell's pixel people, not its stored value: a stored value
+    can be rounded or come from another estimator (a resampled raster), and a share is a
+    fraction of the people the pixels place in the cell. ``cell_people`` (the stored
+    values) only selects the cells that hold people (> 0). Custom areas apportion a
+    cell by the same rule (``custom_areas._cell_shares``), so the areas tiling the
+    region add up to its share.
+
+    Cells wholly inside or outside keep 1 or 0. A cell holding no population (stored,
+    or on its pixels) keeps its area fraction: there are no people to locate, and a
+    scenario that puts some there has nothing better to apportion them by. So does
+    every cell when no piece reaches the raster (no coverage). Callers whose cells ARE
+    source pixels skip this, because there the two shares are one and the same number;
+    a resampled ``raster_pixels`` run (legacy GHSCI's Standard grid) is restamped
+    against the ORIGINAL raster in ``RasterGridLoader.derive_columnar``.
     """
     shares = [float(fraction) for fraction in area_fractions]
     boundary = [
@@ -572,13 +583,18 @@ def population_shares(
         )
         for i in boundary
     ]
-    inside = pieces_population(
-        pieces, src=src, params=params, source_profile=source_profile
+    measured = pieces_population(
+        [*pieces, *(cells_4326[i] for i in boundary)],
+        src=src,
+        params=params,
+        source_profile=source_profile,
     )
-    if inside is None:
+    if measured is None:
         return shares
-    for i, people in zip(boundary, inside, strict=True):
-        shares[i] = min(1.0, max(0.0, people / cell_people[i]))
+    inside, whole = measured[: len(boundary)], measured[len(boundary) :]
+    for i, people, total in zip(boundary, inside, whole, strict=True):
+        if total > 0.0:
+            shares[i] = min(1.0, max(0.0, people / total))
     return shares
 
 

@@ -2240,6 +2240,105 @@ def test_resample_m_cells_are_the_resampled_pixels(tmp_path: Path) -> None:
     } == by_key
 
 
+_UTM_ORIGIN = (400000.0, 3110000.0)  # 10 m pixels in EPSG:32628, near Las Palmas
+
+
+def _utm_split_case(tmp_path: Path) -> tuple[Path, Any, Any]:
+    """A 10 m raster in EPSG:32628 whose people (1 per pixel) live only on the pixels
+    inside the analysis box, and (buffered, analysis) polygons in EPSG:4326.
+
+    The buffered box's corner is a source-pixel corner, so the 100 m resampled lattice
+    starts there, and the analysis box's edges lie 50 m into its cells: on source-pixel
+    boundaries through the middle of the resampled cells."""
+    import pyproj
+    import shapely.ops
+
+    x0, y0 = _UTM_ORIGIN
+    buffered = box(x0 + 500.0, y0 - 2500.0, x0 + 2500.0, y0 - 500.0)
+    analysis = box(x0 + 1050.0, y0 - 1950.0, x0 + 1950.0, y0 - 1050.0)
+    xs = x0 + 5.0 + 10.0 * np.arange(300)
+    ys = y0 - 5.0 - 10.0 * np.arange(300)
+    inside = ((xs > analysis.bounds[0]) & (xs < analysis.bounds[2]))[None, :] & (
+        (ys > analysis.bounds[1]) & (ys < analysis.bounds[3])
+    )[:, None]
+    path = tmp_path / "pop_32628.tif"
+    _make_synthetic_raster(
+        path,
+        pixels=inside.astype("float32"),
+        origin=_UTM_ORIGIN,
+        pixel_size=10.0,
+        crs="EPSG:32628",
+        nodata=-200.0,
+    )
+    to_4326 = pyproj.Transformer.from_crs(
+        "EPSG:32628", "EPSG:4326", always_xy=True
+    ).transform
+    return (
+        path,
+        shapely.ops.transform(to_4326, shapely.segmentize(buffered, 10.0)),
+        shapely.ops.transform(to_4326, shapely.segmentize(analysis, 10.0)),
+    )
+
+
+def _split_run(params: RasterGridLoaderParams, tmp_path: Path, buffered, analysis):
+    upstream, _ = _make_region_upstream_with_refs(
+        {"project_region_buffered": buffered, "project_region": analysis}
+    )
+    params_dict = params.model_dump() | {
+        "region_record_ref": "project_region_buffered",
+        "analysis_region_record_ref": "project_region",
+    }
+    return RasterGridLoader().derive_columnar(
+        _make_ctx(params_dict, tmp_path), {"region": upstream}
+    )
+
+
+@pytest.mark.unit
+def test_resampled_cells_split_their_people_on_the_source_pixels(
+    tmp_path: Path,
+) -> None:
+    """A resampled cell (legacy GHSCI's Standard grid) is many source pixels: its
+    people share is measured on them, not spread evenly over the cell. Here the people
+    of every split cell sit on the source pixels inside the region's edge."""
+    src_tif, buffered, analysis = _utm_split_case(tmp_path)
+    batch = _split_run(_resample_params(src_tif), tmp_path, buffered, analysis)
+
+    attributes = batch.features.attributes_json
+    assert {attrs["population_share_basis"] for attrs in attributes} == {"pixels"}
+    edge = [
+        attrs
+        for attrs in attributes
+        if abs(attrs["analysis_region_area_fraction"] - 0.5) < 0.01
+    ]
+    assert len(edge) >= 4 * 8
+    for attrs in edge:
+        assert attrs["analysis_region_overlap_fraction"] >= 0.99
+    # Cells wholly inside or outside keep their area fraction.
+    for attrs in attributes:
+        fraction = attrs["analysis_region_area_fraction"]
+        if fraction in (0.0, 1.0):
+            assert attrs["analysis_region_overlap_fraction"] == fraction
+
+
+@pytest.mark.unit
+def test_native_raster_pixels_keep_the_area_fraction_as_the_share(
+    tmp_path: Path,
+) -> None:
+    """Without ``resample_m`` the cells are the source pixels: the area fraction is
+    the people share, and nothing is measured again."""
+    src_tif, buffered, analysis = _utm_split_case(tmp_path)
+    params = _resample_params(src_tif, resample_m=None, resample_crs=None)
+    batch = _split_run(params, tmp_path, buffered, analysis)
+
+    attributes = batch.features.attributes_json
+    assert {attrs["population_share_basis"] for attrs in attributes} == {"area"}
+    for attrs in attributes:
+        assert (
+            attrs["analysis_region_overlap_fraction"]
+            == attrs["analysis_region_area_fraction"]
+        )
+
+
 @pytest.mark.unit
 def test_resample_m_without_crs_uses_the_regions_utm_zone(tmp_path: Path) -> None:
     from ghsci.loaders.builtins._raster_grid_resample import resampled_source

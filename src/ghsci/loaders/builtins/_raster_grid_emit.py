@@ -92,8 +92,9 @@ def emit_grid_cells_columnar(
     region: they decide membership (a containment edge for any positive fraction)
     and are stamped as ``analysis_region_area_fraction``. ``population_shares`` (see
     ``_grid_allocation.population_shares``) become ``analysis_region_overlap_fraction``,
-    the multiplier every population weight uses; a caller whose cells are source
-    pixels passes none, and the area fraction is the share.
+    the multiplier every population weight uses; a caller whose cells are pixels of
+    the raster read passes none, and the area fraction is the share (a resampled run
+    is restamped in ``RasterGridLoader.derive_columnar``).
     """
     columns: tuple[Sequence[Any], ...] = (
         record_refs,
@@ -147,7 +148,8 @@ def emit_grid_cells_columnar(
                     else population_shares[i]
                 ),
                 "analysis_region_area_fraction": float(analysis_overlap_fractions[i]),
-                # "area": cells are source pixels, so the area fraction is the share.
+                # "area": cells are pixels of the raster read, so the area fraction
+                # is the share; a resampled run is restamped in ``derive_columnar``.
                 "population_share_basis": (
                     "area" if population_shares is None else "pixels"
                 ),

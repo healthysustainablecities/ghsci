@@ -38,8 +38,8 @@ def _params(path: Path) -> RasterGridLoaderParams:
     )
 
 
-def _raster(tmp_path: Path, left_people: float) -> Path:
-    data = np.zeros((10, 10), dtype="float32")
+def _raster(tmp_path: Path, left_people: float, right_people: float = 0.0) -> Path:
+    data = np.full((10, 10), right_people, dtype="float32")
     data[:, :5] = left_people
     path = tmp_path / "pop.tif"
     with rasterio.open(
@@ -113,3 +113,21 @@ def test_a_region_piece_off_the_raster_keeps_its_area_fraction(
             params=_params(path),
         )
     assert shares == [0.5]
+
+
+def test_people_share_is_a_fraction_of_pixel_people(tmp_path: Path) -> None:
+    """The share divides the piece's pixel people by the cell's pixel people, both
+    measured in one call: a stored value that is not the pixel sum (rounded, or
+    allocated by another estimator) only says the cell holds people. 1000 of the
+    cell's 1500 pixel people are in its left half, whatever the stored 600 says."""
+    path = _raster(tmp_path, 20.0, right_people=10.0)
+    with rasterio.open(path) as src:
+        shares = population_shares(
+            [_WHOLE],
+            [0.5],
+            [600.0],
+            boundary_4326=_LEFT,
+            src=src,
+            params=_params(path),
+        )
+    assert shares == [pytest.approx(1000.0 / 1500.0, rel=1e-9)]
