@@ -69,6 +69,9 @@ def _ctx(**methodology: Any) -> Any:
     )
 
 
+WHOLE = _ctx(population_border_cells="whole")
+"""The planar rule: the arithmetic below needs no stored shares."""
+
 # Two cells side by side, the east one cut in half by the areas' shared edge.
 WEST, EAST = _feature(box(0, 0, 1, 1)), _feature(box(1, 0, 2, 1))
 NEAR, FAR = _feature(box(0, 0, 1.5, 1)), _feature(box(1.5, 0, 2, 1))
@@ -90,35 +93,37 @@ def _by_area(rows: Any) -> dict[Any, float]:
 
 
 def test_a_straddling_cell_splits_its_people_not_its_value() -> None:
-    shares = _cell_shares(None, _inputs())
+    shares = _cell_shares(WHOLE, _inputs())
     assert shares == {NEAR.id: {WEST.id: 1.0, EAST.id: 0.5}, FAR.id: {EAST.id: 0.5}}
 
-    means = _by_area(_weighted_mean(None, _inputs(), None))
+    means = _by_area(_weighted_mean(WHOLE, _inputs(), None))
     assert means[NEAR.id] == pytest.approx((10 * 100 + 40 * 100) / 200)
     assert means[FAR.id] == pytest.approx(40.0)
 
 
 def test_tiled_areas_count_every_person_once() -> None:
-    people = _by_area(compute_area_population(None, _inputs(), None))
+    people = _by_area(compute_area_population(WHOLE, _inputs(), None))
     assert people == {NEAR.id: 200.0, FAR.id: 100.0}
     assert sum(people.values()) == 300.0
 
 
 def test_one_area_over_all_cells_is_the_plain_population_weighted_mean() -> None:
     whole = _feature(box(0, 0, 2, 1))
-    means = _by_area(_weighted_mean(None, _inputs(areas=[whole]), None))
+    means = _by_area(_weighted_mean(WHOLE, _inputs(areas=[whole]), None))
     assert means[whole.id] == pytest.approx((10 * 100 + 40 * 200) / 300)
 
 
 def test_overlapping_areas_each_count_the_cell() -> None:
     other = _feature(box(0, 0, 1, 1))
-    people = _by_area(compute_area_population(None, _inputs(areas=[NEAR, other]), None))
+    people = _by_area(
+        compute_area_population(WHOLE, _inputs(areas=[NEAR, other]), None)
+    )
     assert people == {NEAR.id: 200.0, other.id: 100.0}
 
 
 def test_a_cell_only_touching_an_area_is_not_in_it() -> None:
     touching = _feature(box(2, 0, 3, 1))
-    assert _cell_shares(None, _inputs(areas=[touching])) == {}
+    assert _cell_shares(WHOLE, _inputs(areas=[touching])) == {}
 
 
 def test_a_cell_inside_an_area_is_capped_at_all_of_it() -> None:
@@ -149,25 +154,27 @@ def test_a_cell_inside_an_area_is_capped_at_all_of_it() -> None:
         cells=cells,
         people={cell.id: 1.0 for cell in cells},
     )
-    assert max(_cell_shares(None, inputs)[feature.id].values()) == 1.0
-    people = _by_area(compute_area_population(None, inputs, None))
+    assert max(_cell_shares(WHOLE, inputs)[feature.id].values()) == 1.0
+    people = _by_area(compute_area_population(WHOLE, inputs, None))
     assert people[feature.id] == pytest.approx(500.0)
 
 
 def test_a_reordered_set_of_cells_gives_the_same_bits() -> None:
-    forward = _by_area(_weighted_mean(None, _inputs(), None))
+    forward = _by_area(_weighted_mean(WHOLE, _inputs(), None))
     shuffled = _inputs(cells=[EAST, WEST], areas=[FAR, NEAR])
-    assert _by_area(_weighted_mean(None, shuffled, None)) == forward
-    assert list(_cell_shares(None, shuffled)) == list(_cell_shares(None, _inputs()))
+    assert _by_area(_weighted_mean(WHOLE, shuffled, None)) == forward
+    assert list(_cell_shares(WHOLE, shuffled)) == list(_cell_shares(WHOLE, _inputs()))
 
 
 def test_the_overlaps_run_once_per_scenario_across_the_slugs() -> None:
     cache = RunScopedArtifactCache()
-    ctx = SimpleNamespace(methodology=None, shared_artifacts=cache, scenario_id=None)
+    ctx = SimpleNamespace(
+        methodology=WHOLE.methodology, shared_artifacts=cache, scenario_id=None
+    )
     first = _cell_shares(ctx, _inputs())
     assert _cell_shares(ctx, _inputs()) is first
     other = SimpleNamespace(
-        methodology=None, shared_artifacts=cache, scenario_id=uuid4()
+        methodology=WHOLE.methodology, shared_artifacts=cache, scenario_id=uuid4()
     )
     assert _cell_shares(other, _inputs()) is not first
 
@@ -175,15 +182,17 @@ def test_the_overlaps_run_once_per_scenario_across_the_slugs() -> None:
 def test_missing_population_is_refused_not_counted_as_nobody() -> None:
     inputs = _inputs(people={WEST.id: 100.0})
     with pytest.raises(PreconditionFailedError, match="no population observation"):
-        list(compute_area_population(None, inputs, None))
+        list(compute_area_population(WHOLE, inputs, None))
     with pytest.raises(PreconditionFailedError, match="no population observation"):
-        list(_weighted_mean(None, inputs, None))
+        list(_weighted_mean(WHOLE, inputs, None))
 
 
 def test_a_cell_without_a_value_stays_in_the_denominator_only_under_legacy() -> None:
     inputs = _inputs(value={WEST.id: 10.0, EAST.id: None})
-    assert _by_area(_weighted_mean(None, inputs, None))[NEAR.id] == pytest.approx(10.0)
-    legacy = _ctx(regional_mean_missing_cells="count_weight")
+    assert _by_area(_weighted_mean(WHOLE, inputs, None))[NEAR.id] == pytest.approx(10.0)
+    legacy = _ctx(
+        population_border_cells="whole", regional_mean_missing_cells="count_weight"
+    )
     assert _by_area(_weighted_mean(legacy, inputs, None))[NEAR.id] == pytest.approx(
         10 * 100 / 200
     )
@@ -198,7 +207,7 @@ def test_whole_border_cells_are_a_region_rule_and_areas_ignore_it() -> None:
 
 
 def test_a_row_says_how_its_border_cells_were_apportioned() -> None:
-    [row, *_] = _weighted_mean(None, _inputs(), None)
+    [row, *_] = _weighted_mean(WHOLE, _inputs(), None)
     assert row.lineage_json == {
         "population_boundary_method": "cell_area_share",
         "boundary_allocation_assumption": (
@@ -209,11 +218,11 @@ def test_a_row_says_how_its_border_cells_were_apportioned() -> None:
 
 def test_an_area_with_no_people_has_no_weighted_figure() -> None:
     inputs = _inputs(people={WEST.id: 0.0, EAST.id: 0.0})
-    assert _by_area(_weighted_mean(None, inputs, None)) == {}
+    assert _by_area(_weighted_mean(WHOLE, inputs, None)) == {}
 
 
 def test_a_share_of_a_cell_counts_as_a_cell_in_the_count() -> None:
-    counts = _by_area(compute_area_grid_cell_count(None, _inputs(), None))
+    counts = _by_area(compute_area_grid_cell_count(WHOLE, _inputs(), None))
     assert counts == {NEAR.id: 2, FAR.id: 1}
 
 
@@ -310,23 +319,10 @@ def test_overlapping_areas_keep_their_own_shares() -> None:
     assert people == {a.id: pytest.approx(80.0), b.id: pytest.approx(80.0)}
 
 
-def test_missing_stored_shares_fall_back_to_planar() -> None:
-    stored = _stored(box(50, 50, 51, 51), {WEST.id: 0.25})
-    inputs = _inputs(areas=[stored, NEAR])
-    shares = _cell_shares(_ctx(), inputs)
-    assert shares[stored.id] == {WEST.id: 0.25}
-    assert shares[NEAR.id] == {WEST.id: 1.0, EAST.id: 0.5}
-    rows = {r.feature_id: r for r in compute_area_population(_ctx(), inputs, None)}
-    assert rows[stored.id].lineage_json == {
-        "weight": "cell_share",
-        "assumption": "uniform_population_within_source_pixel",
-    }
-    assert rows[NEAR.id].lineage_json == {
-        "population_boundary_method": "cell_area_share",
-        "boundary_allocation_assumption": (
-            "uniform_population_distribution_within_grid_cell"
-        ),
-    }
+def test_share_rule_requires_stored_shares() -> None:
+    bare = _feature(box(0, 0, 1, 1))
+    with pytest.raises(ValueError, match=f"custom area {bare.id} has no stored cell"):
+        _cell_shares(_ctx(), _inputs(areas=[bare]))
 
 
 def test_the_bases_do_not_share_a_cache_entry() -> None:
@@ -495,7 +491,7 @@ def test_area_green_cover_is_a_rate_over_land() -> None:
     west = _feature(box(0, 0, 1, 1), area_km2=2.0)
     east = _feature(box(1, 0, 2, 1), area_km2=2.0)
     inputs = _green_inputs([west, east], [1.0, 0.5], [1.0, 0.0])
-    (row,) = compute_area_green_cover(_ctx(), inputs, None)
+    (row,) = compute_area_green_cover(WHOLE, inputs, None)
     assert row.value == pytest.approx(100 * 1.0 / 1.5)
 
 
@@ -504,7 +500,7 @@ def test_area_green_cover_weights_by_the_share_of_the_cell_in_the_area() -> None
     east = _feature(box(1, 0, 2, 1), area_km2=1.0)
     inputs = _green_inputs([west, east], [1.0, 1.0], [1.0, 0.0])
     inputs["areas"] = [_feature(box(0, 0, 1.5, 1))]
-    (row,) = compute_area_green_cover(_ctx(), inputs, None)
+    (row,) = compute_area_green_cover(WHOLE, inputs, None)
     assert row.value == pytest.approx(100 * 1.0 / 1.5)
 
 
@@ -512,7 +508,7 @@ def test_area_green_cover_measures_a_cell_without_a_stamped_area() -> None:
     big = _feature(box(0, 0, 1, 1), area_km2=3.0)
     bare = _feature(box(1, 0, 1.01, 0.01))  # ~1.2 km2, geodesic
     inputs = _green_inputs([big, bare], [1.0, 1.0], [0.0, 1.0])
-    (row,) = compute_area_green_cover(_ctx(), inputs, None)
+    (row,) = compute_area_green_cover(WHOLE, inputs, None)
     km2 = geodesic_area_km2(box(1, 0, 1.01, 0.01))
     assert row.value == pytest.approx(100 * km2 / (3.0 + km2))
 
@@ -523,7 +519,7 @@ def test_area_green_cover_skips_cells_without_a_clear_pixel() -> None:
     c = _feature(box(2, 0, 3, 1), area_km2=1.0)
     inputs = _green_inputs([a, b, c], [1.0, 0.0, None], [0.5, 1.0, 1.0])
     inputs["areas"] = [_feature(box(0, 0, 3, 1))]
-    (row,) = compute_area_green_cover(_ctx(), inputs, None)
+    (row,) = compute_area_green_cover(WHOLE, inputs, None)
     assert row.value == pytest.approx(50.0)
 
 
@@ -531,14 +527,14 @@ def test_area_green_cover_has_no_value_where_no_land_was_seen() -> None:
     a = _feature(box(0, 0, 1, 1), area_km2=1.0)
     inputs = _green_inputs([a], [None], [None])
     inputs["areas"] = [_feature(box(0, 0, 1, 1))]
-    assert list(compute_area_green_cover(_ctx(), inputs, None)) == []
+    assert list(compute_area_green_cover(WHOLE, inputs, None)) == []
 
 
 def test_area_green_cover_skips_a_cell_with_land_but_no_green_value() -> None:
     a = _feature(box(0, 0, 1, 1), area_km2=1.0)
     b = _feature(box(1, 0, 2, 1), area_km2=1.0)
     inputs = _green_inputs([a, b], [1.0, 1.0], [0.25, None])
-    (row,) = compute_area_green_cover(_ctx(), inputs, None)
+    (row,) = compute_area_green_cover(WHOLE, inputs, None)
     assert row.value == pytest.approx(25.0)
 
 
@@ -562,7 +558,7 @@ def test_area_z_is_weighted_mean_of_cell_z() -> None:
     whole = _feature(box(0, 0, 2, 1))
     means = _by_area(
         _weighted_mean(
-            None,
+            WHOLE,
             _inputs(
                 areas=[whole],
                 value={WEST.id: 1.0, EAST.id: -1.0},

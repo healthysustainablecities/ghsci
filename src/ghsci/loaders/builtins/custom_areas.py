@@ -94,10 +94,9 @@ class CustomAreasLoaderParams(BaseModel):
     metric_crs: str | None = None
     """The CRS of ``planar_area``; ``None`` is an auto-picked UTM zone."""
 
-    population: dict[str, Any] | None = None
+    population: dict[str, Any]
     """The ``raster_grid`` role's params, as the resolver gives them: the raster the
-    people shares are read from, read as the grid reads it. ``None`` writes no cell
-    shares."""
+    people shares are read from, read as the grid reads it."""
 
 
 class CustomAreasExpectations(ExpectationSet):
@@ -245,7 +244,6 @@ class CustomAreasLoader:
         ingestion run."""
         from ghsci.loaders._fingerprint import sha256_files
 
-        population = params.get("population")
         return canonical_digest(
             {
                 "file_sha256": sha256_files(
@@ -253,11 +251,7 @@ class CustomAreasLoader:
                     error_prefix="CustomAreasLoader.source_fingerprint",
                 ),
                 # The raster the people shares are read from.
-                **(
-                    {}
-                    if population is None
-                    else {"population": RasterGridLoader.source_fingerprint(population)}
-                ),
+                "population": RasterGridLoader.source_fingerprint(params["population"]),
             }
         )
 
@@ -266,12 +260,12 @@ class CustomAreasLoader:
         """What of ``params`` the reuse key reads (``KeyParamsHook``): the population
         params as the grid's own key reads them, without the staged or cached path
         the raster was read from. Its bytes are in ``source_fingerprint``."""
-        population = params.get("population")
-        if not isinstance(population, dict):
-            return params
         from ghsci.loaders._ingestion import params_for_key
 
-        return {**params, "population": params_for_key(RasterGridLoader, population)}
+        return {
+            **params,
+            "population": params_for_key(RasterGridLoader, params["population"]),
+        }
 
     @staticmethod
     def resolve_runtime_params(
@@ -287,13 +281,10 @@ class CustomAreasLoader:
         already refreshed the cache, and a second download could differ from the
         raster the grid's cells were made from."""
         del force_refresh
-        population = params.get("population")
-        if population is None:
-            return params
         return {
             **params,
             "population": RasterGridLoader.resolve_runtime_params(
-                dict(population), upstreams, force_refresh=False
+                dict(params["population"]), upstreams, force_refresh=False
             ),
         }
 
@@ -344,12 +335,8 @@ class CustomAreasLoader:
         )
         covers = bool(abs(region.area - total) <= _OVERLAP_TOLERANCE * region.area)
 
-        cell_shares = (
-            [None] * len(kept)
-            if params.population is None
-            else _cell_shares(
-                params.population, upstreams["raster_grid"], [k[2] for k in kept]
-            )
+        cell_shares = _cell_shares(
+            params.population, upstreams["raster_grid"], [k[2] for k in kept]
         )
 
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
@@ -365,11 +352,10 @@ class CustomAreasLoader:
                 attributes["planar_area_km2"], attributes["planar_area_crs"] = (
                     planar_area_km2(clipped, params.metric_crs)
                 )
-            if shares is not None:
-                (
-                    attributes[CELL_AREA_SHARES_ATTRIBUTE],
-                    attributes[CELL_PEOPLE_SHARES_ATTRIBUTE],
-                ) = shares
+            (
+                attributes[CELL_AREA_SHARES_ATTRIBUTE],
+                attributes[CELL_PEOPLE_SHARES_ATTRIBUTE],
+            ) = shares
             features.append(
                 FeatureWrite(
                     feature_type_id=feature_type_id,

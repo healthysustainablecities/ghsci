@@ -47,6 +47,12 @@ def _derive(
     grid: Any = None,
     **params: Any,
 ) -> Any:
+    if "population" not in params:
+        # The resolver always passes the population raster: a uniform one by default.
+        data = np.ones((10, 10))
+        raster = _raster(Path(source_path).parent, data, "default_pop.tif")
+        params["population"] = _population(raster)
+        grid = grid or _grid(raster, data, _FOUR_CELLS, region_shape, basis="pixels")
     ctx = SimpleNamespace(
         params={
             "source_path": source_path,
@@ -251,14 +257,15 @@ def test_the_fingerprint_follows_the_bytes_not_the_path(tmp_path: Path) -> None:
     _write(first, [box(0, 0, 1, 1)])
     copy.write_bytes(first.read_bytes())
     changed = _write(tmp_path / "changed.geojson", [box(0, 0, 0.5, 1)])
+    population = _population(_raster(tmp_path, np.ones((10, 10))))
 
-    fingerprint = CustomAreasLoader.source_fingerprint
-    assert fingerprint({"source_path": str(first)}) == fingerprint(
-        {"source_path": str(copy)}
-    )
-    assert fingerprint({"source_path": str(first)}) != fingerprint(
-        {"source_path": changed}
-    )
+    def fingerprint(path: Any) -> str:
+        return CustomAreasLoader.source_fingerprint(
+            {"source_path": str(path), "population": population}
+        )
+
+    assert fingerprint(first) == fingerprint(copy)
+    assert fingerprint(first) != fingerprint(changed)
 
 
 def test_the_file_is_in_the_raw_inventory(tmp_path: Path) -> None:
@@ -266,6 +273,13 @@ def test_the_file_is_in_the_raw_inventory(tmp_path: Path) -> None:
     [report] = CustomAreasLoader.external_file_reports({"source_path": path})
     assert report.path == Path(path)
     assert report.format == "geojson"
+
+
+def test_population_is_required() -> None:
+    with pytest.raises(ValueError, match="population"):
+        CustomAreasLoaderParams.model_validate(
+            {"source_path": "a.gpkg", "feature_type_id": "x"}
+        )
 
 
 def test_params_are_strict() -> None:

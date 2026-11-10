@@ -19,9 +19,9 @@ Three families, each a different formula under its own slug:
 
 Under ``population_border_cells == "share"`` the share is the one the loader stored on
 the area (ADR 0021: source-pixel shares, ``cell_people_shares`` / ``cell_area_shares``).
-An area with none stored (no population configured), and every area under ``"whole"``,
-gets the planar share above, as legacy's ``area_weighted``: legacy apportions an area's
-border cells even where it counts the region's whole.
+An area with none stored is an error. Every area under ``"whole"`` gets the planar
+share above, as legacy's ``area_weighted``: legacy apportions an area's border cells
+even where it counts the region's whole.
 
 Points follow one rule under every methodology (ADR 0021). A destination or an
 intersection belongs to every area whose interior holds it, and one on edges only to
@@ -142,27 +142,27 @@ def _area_polygons(inputs: dict[str, Any], crs: str) -> Any:
     )
 
 
-def _stored_shares(ctx: Any, area: Any, basis: str) -> dict[str, float] | None:
-    """The shares the loader stored on ``area`` for ``basis``, or ``None`` where the
-    area has none (no population configured) or the methodology counts border cells
-    whole, whose planar region fractions the geodesic stored shares do not tile with."""
-    if methodology_field(ctx, "population_border_cells", "share") != "share":
-        return None
+def _stored_shares(area: Any, basis: str) -> dict[str, float]:
+    """The shares the loader stored on ``area`` for ``basis``; the area is refused
+    without them (the loader always writes them)."""
     stored = (area.attributes_json or {}).get(_STORED_ATTRIBUTE[basis])
-    return None if stored is None else cast(dict[str, float], stored)
+    if stored is None:
+        raise ValueError(
+            f"custom area {area.id} has no stored cell shares; "
+            "re-run the custom areas loader"
+        )
+    return cast(dict[str, float], stored)
 
 
 def _area_lineages(ctx: Any, inputs: dict[str, Any]) -> dict[Any, dict[str, str]]:
     """``{area id: the lineage of a row weighted by its people shares}``, built once
     per call so a kernel looks each area up instead of scanning the list."""
-    return {
-        area.id: dict(
-            _STORED_LINEAGE
-            if _stored_shares(ctx, area, "people") is not None
-            else _BOUNDARY_LINEAGE
-        )
-        for area in inputs["areas"]
-    }
+    lineage = (
+        _STORED_LINEAGE
+        if methodology_field(ctx, "population_border_cells", "share") == "share"
+        else _BOUNDARY_LINEAGE
+    )
+    return {area.id: dict(lineage) for area in inputs["areas"]}
 
 
 def _cell_shares(
@@ -173,8 +173,8 @@ def _cell_shares(
 
     Under ``population_border_cells == "share"`` an area's shares are the ones the
     loader stored on it for ``basis`` (ADR 0021), kept for the cells in ``inputs``.
-    An area without them, and every area under ``"whole"``, gets the planar share in
-    the network's metric CRS. Capped at 1, as legacy caps it: a cell inside the area
+    An area without them is refused. Every area under ``"whole"`` gets the planar share
+    in the network's metric CRS. Capped at 1, as legacy caps it: a cell inside the area
     can come out a rounding error above, and the weight rules refuse that."""
 
     def planar() -> dict[Any, dict[Any, Any]]:
@@ -207,21 +207,18 @@ def _cell_shares(
         return found
 
     def compute() -> dict[Any, dict[Any, Any]]:
-        areas, cells = inputs["areas"], inputs["cells"]
-        stored = {
-            area.id: kept
-            for area in areas
-            if (kept := _stored_shares(ctx, area, basis)) is not None
-        }
-        found = {} if len(stored) == len(areas) else planar()
-        if stored:
-            by_text = {str(cell.id): cell.id for cell in cells}
-            for area_id, shares in stored.items():
-                found[area_id] = {
+        if rule == "whole":
+            found = planar()
+        else:
+            by_text = {str(cell.id): cell.id for cell in inputs["cells"]}
+            found = {
+                area.id: {
                     by_text[key]: min(1.0, share)
-                    for key, share in sorted(shares.items())
+                    for key, share in sorted(_stored_shares(area, basis).items())
                     if key in by_text and share > 0
                 }
+                for area in inputs["areas"]
+            }
         return dict(sorted(found.items(), key=lambda item: str(item[0])))
 
     rule = methodology_field(ctx, "population_border_cells", "share")
