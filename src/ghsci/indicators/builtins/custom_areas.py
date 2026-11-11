@@ -743,7 +743,8 @@ AREA_TWINS: dict[str, str] = {
 }
 """Custom-area slug → the region slug it is the twin of: the per-person and per-km²
 figures, which mean the same thing on polygons of any size and read against the city's
-own. The only ones a map may colour by: a count would paint polygon size."""
+own. A map may colour by these, and by the twin-less figures the report maps; never by a
+count, which would paint polygon size."""
 
 
 @indicator(

@@ -10,6 +10,7 @@ import pytest
 
 from ghsci.api.area_summary import area_summary
 from ghsci.api.indicator_service import IndicatorListItem
+from ghsci.indicators.builtins.custom_areas import AREA_TWINS
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.feature import FeatureGeoJSONRow
 
@@ -95,6 +96,41 @@ def test_the_figures_a_map_may_colour_by_name_their_region_twin() -> None:
         "area_pop_walkability": "pop_walkability",
         "area_intersection_count": None,
     }
+
+
+def test_the_panel_offers_the_twins_and_the_figures_the_report_maps() -> None:
+    """Every numeric custom-area figure in the catalog: the panel may offer the
+    region twins, read in their twin's words against the city, and the twin-less
+    figure the report maps, read in the words of the grid indicator it averages."""
+    import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
+    from ghsci.indicators import indicator_registry
+
+    every = [
+        _item(spec.slug, result_set_id=uuid4())
+        for spec in indicator_registry.all_specs()
+        if spec.result_grain == "custom_area" and spec.value_type == "numeric"
+    ]
+    summary = area_summary(
+        every,
+        lambda rsid: {},
+        [_row("North")],
+        region_population=None,
+        methodology="legacy_v0",
+    )
+    offered = {
+        i.slug: (i.copy_slug, i.region_slug)
+        for i in summary.indicators
+        if i.copy_slug is not None
+    }
+    assert offered == {
+        **{area: (region, region) for area, region in AREA_TWINS.items()},
+        "area_pop_all_cities_walkability": ("all_cities_walkability", None),
+    }
+    # a count, the population, the z-scores and the sample-point means are not
+    assert {"area_intersection_count", "area_population", "area_sqkm"} <= (
+        {i.slug for i in summary.indicators} - offered.keys()
+    )
+    assert not {s for s in offered if s.startswith(("area_pop_z_", "area_local_"))}
 
 
 def test_only_computed_numeric_figures_of_the_grain_are_read() -> None:
