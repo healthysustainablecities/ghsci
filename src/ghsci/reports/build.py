@@ -273,7 +273,6 @@ def build_context(
             shortfall=areas_shortfall(
                 area_people=people,
                 region_population=region_population,
-                file_overlaps=overlapping,
                 border_cells_whole=border_cells == "whole",
             ),
             areas_population=areas_population(people),

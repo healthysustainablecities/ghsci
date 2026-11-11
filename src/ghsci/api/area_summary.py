@@ -135,7 +135,6 @@ def area_summary(
         shortfall=areas_shortfall(
             area_people=area_people,
             region_population=region_population,
-            file_overlaps=overlaps,
             border_cells_whole=border_cells_whole,
         ),
         areas_population=areas_population(area_people),

@@ -436,38 +436,36 @@ def areas_population(area_people: Sequence[float | None]) -> float | None:
 
 
 AreasShortfall = Literal["overlap", "border_cells_whole", "partial"]
-"""Why the areas' people do not add up to the region's: the file's areas overlap, so
-people in shared parts count in each; the region counts every grid cell touching it
-whole (legacy GHSCI 4.16's ``population_border_cells == "whole"``), so it holds people
-no area does; or the areas leave part of the region out."""
+"""Why the areas' people do not add up to the region's. Above the region's: the file's
+areas overlap, so people in shared parts count in each. Below it: the region counts
+every grid cell touching it whole (legacy GHSCI 4.16's ``population_border_cells ==
+"whole"``), so it holds people no area does; or the areas leave part of the region
+out."""
 
 
 def areas_shortfall(
     *,
     area_people: Sequence[float | None],
     region_population: float | None,
-    file_overlaps: bool,
     border_cells_whole: bool,
 ) -> AreasShortfall | None:
-    """Why the areas do not add up (``areas_add_up``), the first reason that holds of
-    overlap, whole border cells and a partial cover; None when they add up.
+    """Why the areas do not add up (``areas_add_up``), read from the sign of the gap:
+    only overlap puts more people in the areas than in the region, and only whole
+    border cells or a partial cover put fewer. None when they add up.
 
     None too, with no reason and so no note, unless both totals are known: the areas'
     (``areas_population``) and the region's, finite and above zero. A total not yet
     computed is not a shortfall."""
-    if areas_population(area_people) is None:
+    total = areas_population(area_people)
+    if total is None or region_population is None:
         return None
-    if region_population is None or not (
-        math.isfinite(region_population) and region_population > 0
-    ):
+    if not (math.isfinite(region_population) and region_population > 0):
         return None
     if areas_add_up(area_people, region_population):
         return None
-    if file_overlaps:
+    if total > region_population:
         return "overlap"
-    if border_cells_whole:
-        return "border_cells_whole"
-    return "partial"
+    return "border_cells_whole" if border_cells_whole else "partial"
 
 
 # The walkability z-scores per area (ADR 0021, decision 5): the population-weighted
