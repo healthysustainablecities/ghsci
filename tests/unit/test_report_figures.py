@@ -271,3 +271,41 @@ def test_large_green_spaces_lie_over_the_access_map() -> None:
     drawn = F.report_map("green_space_access", [cell], None, on_top=[park])
     assert "#8ecc3c" in drawn.svg and "#8ecc3c" not in plain.svg
     assert drawn.svg.index("#facdfa") < drawn.svg.index("#8ecc3c")
+
+
+def test_area_heat_vulnerability_is_a_percentage() -> None:
+    """By area, heat vulnerability is the share of residents in the most
+    vulnerable class: a 0-100 % scale, not five classes. Every other map keeps
+    its grid kind."""
+    kind = F.map_kind("heat_vulnerability", True)
+    assert kind.value_range == (0.0, 100.0)
+    assert kind.classes == 0
+    assert F.map_kind("heat_vulnerability", False) == F.MAP_KINDS["heat_vulnerability"]
+    assert F.map_kind("walkability", True) == F.MAP_KINDS["walkability"]
+
+
+def test_map_svg_outlines_areas() -> None:
+    """Two neighbouring areas of one colour stay two: their outlines are drawn."""
+    colour = F.batlow_hex(0, 0, 1)
+    areas = [
+        (shapely.box(0, 0, 100, 100), colour),
+        (shapely.box(100, 0, 200, 100), colour),
+    ]
+    extent = (0.0, 0.0, 200.0, 100.0)
+    outlined = F.map_svg(areas, extent=extent, width_pt=200, outline=True)
+    plain = F.map_svg(areas, extent=extent, width_pt=200)
+    outline = '<path fill="none" stroke="#ffffff" stroke-width="0.5"'
+    assert outlined.count(outline) == 1
+    assert outline not in plain
+    assert outlined.index("</g>") < outlined.index(outline)  # over the fills
+    path = outlined[outlined.index(outline) :]
+    assert "M100 0L100 100" in path or "M100 100L100 0" in path  # the shared edge
+
+
+def test_an_area_map_says_so_and_outlines_its_areas() -> None:
+    areas = [(shapely.box(0, 0, 100, 100), 20.0), (shapely.box(100, 0, 200, 100), 80.0)]
+    drawn = F.report_map("heat_vulnerability", areas, None, by_areas=True)
+    assert drawn.by_areas
+    assert 'stroke="#ffffff"' in drawn.svg
+    grid = F.report_map("walkability", areas, None)
+    assert not grid.by_areas and 'stroke="#ffffff"' not in grid.svg

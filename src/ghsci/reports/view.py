@@ -372,15 +372,17 @@ def _map(
     matplotlib lays out legacy's (``figures.map_layout``), with legacy's text:
     the tick labels (the report's own numbers, R-11), the scale bar's length,
     the north arrow's letter and a threshold map's target."""
-    kind = F.MAP_KINDS[name]
+    kind = F.map_kind(name, drawn.by_areas)
     vmin, vmax = kind.value_range or (drawn.data_min, drawn.data_max)
+    # by area, the share of residents in the most vulnerable class
+    vulnerable_share = drawn.by_areas and name == "heat_vulnerability"
 
     def label(tick: float) -> str:
         if name == "walkability":
             return {-6.0: cat.t("low"), 0.0: cat.t("average"), 6.0: cat.t("high")}.get(
                 tick, ""
             )
-        if name == "green_cover":
+        if name == "green_cover" or vulnerable_share:
             return cat.percent(tick, 0)
         if name == "land_surface_temperature":
             return _temperature(cat, tick)
@@ -441,7 +443,9 @@ def _map(
     )
     if kind.captioned:
         caption = (
-            cat.t("guhvi_caption")
+            cat.t("guhvi_area_caption")
+            if vulnerable_share
+            else cat.t("guhvi_caption")
             if kind.classes
             else cat.t("land_surface_temperature", units=_temperature_unit(cat))
         )

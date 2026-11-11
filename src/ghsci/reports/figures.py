@@ -228,12 +228,14 @@ def map_svg(
     fill_opacity: float = 1.0,
     boundary: Any = None,
     on_top: Sequence[Any] = (),
+    outline: bool = False,
 ) -> str:
     """A text-free SVG map: ``cells`` (projected shapely polygons, each with
     its fill colour or None for no fill) inside ``extent``, drawn ``width_pt``
     points wide, over an optional ``boundary`` outline in black at 50% opacity
     (legacy: line width 1, alpha 0.5), under the polygons ``on_top`` in legacy's
-    green space green.
+    green space green. With ``outline`` every polygon's edge is drawn in white
+    over the fills, so neighbours of one colour (areas, not cells) stay apart.
 
     Cells of one colour are drawn as one path, and ``fill_opacity`` applies to
     the cells as a whole (no seams, no double opacity where colours meet).
@@ -252,9 +254,12 @@ def map_svg(
         return shapely.normalize(shapely.set_precision(flipped, SVG_GRID))
 
     by_colour: dict[str, list[Any]] = {}
+    edges: list[Any] = []
     for geometry, colour in cells:
         if colour is not None:
             by_colour.setdefault(colour, []).append(geometry)
+        if outline:
+            edges.append(shapely.boundary(geometry))
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(width_pt)} '
         f'{_n(height_pt)}" width="{_n(width_pt)}pt" height="{_n(height_pt)}pt">'
@@ -276,6 +281,11 @@ def map_svg(
             f'fill-rule="evenodd" d="{_path(shape)}"/>'
         )
     parts.append("</g>")
+    if edges:  # one path, an edge two polygons share drawn once
+        parts.append(
+            f'<path fill="none" stroke="#ffffff" stroke-width="{_AREA_EDGE:g}" '
+            f'd="{_path(to_svg(shapely.union_all(edges)))}"/>'
+        )
     if len(on_top):
         parts.append(
             f'<path fill="{_GREEN_SPACE}" fill-opacity="{fill_opacity:g}" '
@@ -283,6 +293,10 @@ def map_svg(
         )
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
+
+
+_AREA_EDGE = 0.5
+"""The width, in points, of the white edge ``map_svg`` draws around each area."""
 
 
 def _merge(geometries: list[Any]) -> Any:
@@ -461,6 +475,19 @@ MAP_KINDS: dict[str, MapKind] = {
         False, (1.0, 6.0), (1.5, 5.5), classes=5, captioned=True
     ),
 }
+
+
+#: An area map that is not its grid map's kind. By area, heat vulnerability is the
+#: share of residents in the most vulnerable class, 0 to 100 %, not five classes.
+AREA_MAP_KINDS: dict[str, MapKind] = {
+    "heat_vulnerability": MapKind(False, (0.0, 100.0), (0.0, 100.0), captioned=True),
+}
+
+
+def map_kind(name: str, by_areas: bool) -> MapKind:
+    """How a map is drawn: its grid kind, or for areas its ``AREA_MAP_KINDS`` one
+    where it has one."""
+    return AREA_MAP_KINDS.get(name, MAP_KINDS[name]) if by_areas else MAP_KINDS[name]
 
 
 def palette(kind: MapKind) -> list[str]:
@@ -879,11 +906,13 @@ def report_map(
     boundary: Any,
     criteria: float | None = None,
     on_top: Sequence[Any] = (),
+    by_areas: bool = False,
 ) -> ReportMap:
     """A map for the report: ``cells`` (projected polygons with their value;
     NaN for none) coloured as legacy colours them, inside legacy's extent, with
-    the polygons ``on_top`` over them."""
-    kind = MAP_KINDS[name]
+    the polygons ``on_top`` over them. ``by_areas``: the polygons are custom
+    areas, drawn on their area kind (``map_kind``) and outlined."""
+    kind = map_kind(name, by_areas)
     geometries, values = zip(*cells, strict=True)
     finite = [v for v in values if not math.isnan(v)]
     data_min, data_max = (min(finite), max(finite)) if finite else (0.0, 1.0)
@@ -911,9 +940,15 @@ def report_map(
         fill_opacity=kind.opacity,
         boundary=boundary,
         on_top=on_top,
+        outline=by_areas,
     )
     return ReportMap(
-        svg=svg, extent=extent, data_min=data_min, data_max=data_max, criteria=criteria
+        svg=svg,
+        extent=extent,
+        data_min=data_min,
+        data_max=data_max,
+        criteria=criteria,
+        by_areas=by_areas,
     )
 
 
@@ -999,6 +1034,7 @@ __all__ = [
     "CONTEXT_MAP_HEIGHT",
     "CONTEXT_MAP_WIDTH",
     "MAP_HEIGHT",
+    "AREA_MAP_KINDS",
     "MAP_KINDS",
     "MAP_WIDTH",
     "MapKind",
@@ -1026,6 +1062,7 @@ __all__ = [
     "distribution_extent",
     "eng_mantissa",
     "map_file",
+    "map_kind",
     "map_layout",
     "map_overlay_svg",
     "map_svg",

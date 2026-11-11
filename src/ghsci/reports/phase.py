@@ -285,7 +285,11 @@ class ReportPhase:
                 local_path=local_path,
                 green_spaces=large_green_spaces(self._project_backend),
             )
-        result_sets = result_set_ids(snapshot, self._project.street_network.profile)
+        result_sets = result_set_ids(
+            snapshot,
+            self._project.street_network.profile,
+            by_areas=context.areas is not None,
+        )
         # dated by its results, not by the snapshot rewritten above: the date
         # is printed, so it names the PDF, which an unchanged report reuses
         sets = self._project_backend.indicator_result

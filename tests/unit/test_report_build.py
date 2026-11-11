@@ -15,6 +15,8 @@ import shapely
 
 from ghsci.analytics.snapshots import open_generation_snapshot
 from ghsci.reports.build import (
+    AREA_MAPS,
+    MAPS,
     build_context,
     large_green_spaces,
     report_settings_identity,
@@ -22,6 +24,7 @@ from ghsci.reports.build import (
     to_metric_layer,
 )
 from ghsci.reports.context import ReportBasemap
+from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.examples import las_palmas_template
 from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.duckdb.geoparquet import write_geoparquet
@@ -423,3 +426,135 @@ def test_only_a_project_with_urban_heat_moves_the_reports_identity() -> None:
     assert "urban_heat" not in identity
     heat = plain.model_copy(update={"urban_heat": UrbanHeatConfig(enabled=True)})
     assert report_settings_identity(heat) == identity | {"urban_heat": True}
+
+
+# two areas side by side over the cells, and their figures
+AREAS = {
+    "area-west": shapely.box(WEST, SOUTH, WEST + 2 * STEP, SOUTH + 4 * STEP),
+    "area-east": shapely.box(WEST + 2 * STEP, SOUTH, WEST + 4 * STEP, SOUTH + 4 * STEP),
+}
+AREA_SET = "0192f0a0-0000-7000-8000-00000000000b"
+AREA_VALUES = {
+    "area_pop_per_sqkm": (1000.0, 3000.0),
+    "area_population": (600.0, 400.0),
+}
+
+
+def _with_areas(root: Path, *, overlaps: bool = False) -> Path:
+    """The snapshot, with the custom areas' layer and their results."""
+    write_snapshot(root, REGION_VALUES | {"region_population": 1000.0})
+    directory = root / "snapshots" / GENERATION
+    figures = {slug: (10.0 + k, 20.0 + k) for k, slug in enumerate(AREA_MAPS.values())}
+    figures |= AREA_VALUES
+    rows = [
+        (area, slug, pair[n])
+        for slug, pair in figures.items()
+        for n, area in enumerate(AREAS)
+    ]
+    with spatial_session() as con:
+        values = ", ".join(
+            f"('{i}', ST_GeomFromText('{g.wkt}'), '{json.dumps(overlaps)}')"
+            for i, g in AREAS.items()
+        )
+        write_geoparquet(
+            con,
+            select_sql="SELECT col0 AS id, NULL::VARCHAR AS name, "  # noqa: S608
+            f"col2 AS file_overlaps, col1 AS geometry FROM (VALUES {values})",
+            output_path=directory / "custom_area.parquet",
+        )
+        extra = ", ".join(f"('{f}', '{s}', '{MODE}', {v}::DOUBLE)" for f, s, v in rows)
+        path = directory / "indicator_results.parquet"
+        con.execute(
+            f"COPY (SELECT * FROM read_parquet('{path}') UNION ALL "  # noqa: S608
+            f"SELECT col0, col1, col2, '{AREA_SET}', col3 FROM (VALUES {extra})) "
+            f"TO '{directory / 'all.parquet'}' (FORMAT PARQUET)"
+        )
+        (directory / "all.parquet").replace(path)
+        con.execute(  # the hot season the temperature map is of
+            "COPY (SELECT * FROM (VALUES "  # noqa: S608
+            f"('{REGION_ID}', 'hot_season_start', '2025-07-01'), "
+            f"('{REGION_ID}', 'hot_season_end', '2025-11-01')) "
+            "AS t(feature_id, attribute_key, value_text)) "
+            f"TO '{directory / 'observations.parquet'}' (FORMAT PARQUET)"
+        )
+    manifest = json.loads((directory / "manifest.json").read_text())
+    manifest["files"] |= {"custom_area.parquet": {}, "observations.parquet": {}}
+    (directory / "manifest.json").write_text(json.dumps(manifest))
+    return root
+
+
+def _by_areas(report_by_areas: bool = True) -> Any:
+    project = las_palmas_template()
+    areas = CustomAreasConfig(path="areas.gpkg", report_by_areas=report_by_areas)
+    return project.model_copy(update={"custom_areas": areas})
+
+
+def test_area_maps_cover_every_map() -> None:
+    assert AREA_MAPS.keys() == MAPS.keys()
+
+
+def test_build_context_draws_areas_when_reporting_by_areas(tmp_path: Path) -> None:
+    context = build_context(
+        open_generation_snapshot(_with_areas(tmp_path)), _by_areas()
+    )
+    assert set(context.maps) == set(MAPS)
+    assert all(drawn.by_areas for drawn in context.maps.values())
+    density = context.maps["population_density"]
+    # the areas' people per km², with the grid map's 25-city target
+    assert (density.data_min, density.data_max, density.criteria) == (
+        1000.0,
+        3000.0,
+        5700.0,
+    )
+    assert context.areas is not None
+    assert (
+        context.areas.count,
+        context.areas.adds_up,
+        context.areas.overlap,
+        context.areas.areas_population,
+        context.areas.region_population,
+    ) == (2, True, False, 1000.0, 1000.0)
+
+
+def test_the_areas_say_when_they_overlap(tmp_path: Path) -> None:
+    snapshot = open_generation_snapshot(_with_areas(tmp_path, overlaps=True))
+    context = build_context(snapshot, _by_areas())
+    assert context.areas is not None and context.areas.overlap
+
+
+def test_build_context_falls_back_to_grid_without_published_areas(
+    tmp_path: Path,
+) -> None:
+    snapshot = open_generation_snapshot(write_snapshot(tmp_path, REGION_VALUES))
+    context = build_context(snapshot, _by_areas())
+    assert context.areas is None
+    assert not any(drawn.by_areas for drawn in context.maps.values())
+    assert context == build_context(snapshot, las_palmas_template())
+
+
+def test_grid_report_unchanged(tmp_path: Path) -> None:
+    """A project that does not report by areas gets today's report, whether or
+    not its snapshot holds areas."""
+    today = build_context(
+        open_generation_snapshot(write_snapshot(tmp_path / "today", REGION_VALUES)),
+        las_palmas_template(),
+    )
+    with_areas = open_generation_snapshot(_with_areas(tmp_path / "areas"))
+    assert build_context(with_areas, _by_areas(False)) == today
+    assert report_settings_identity(_by_areas(False)) == report_settings_identity(
+        las_palmas_template()
+    )
+
+
+def test_only_a_project_reporting_by_areas_moves_the_reports_identity() -> None:
+    identity = report_settings_identity(las_palmas_template())
+    assert report_settings_identity(_by_areas()) == identity | {
+        "custom_areas_report": True
+    }
+
+
+def test_a_grid_report_keeps_its_lineage(tmp_path: Path) -> None:
+    """The areas' result sets are a report's inputs only when it draws them."""
+    snapshot = open_generation_snapshot(_with_areas(tmp_path))
+    assert result_set_ids(snapshot, MODE) == [RESULT_SET]
+    assert result_set_ids(snapshot, MODE, by_areas=True) == [RESULT_SET, AREA_SET]

@@ -160,6 +160,7 @@
 	"guhvi_header": "Urban heat vulnerability",
 	"guhvi_description": "Inequities in heat vulnerability were evaluated as a function of heat exposure, sensitivity, and adaptive capacity (Turner et al, 2025; https://dx.doi.org/10.2139/ssrn.5251739).",
 	"guhvi_caption": "Heat vulnerability",
+	"guhvi_area_caption": "Residents in the most vulnerable class",
 	"global_urban_heat_vulnerability_index_label": "{percent} of the population live in areas most vulnerable to heat",
 	"example_report_only": "Example report only.  Copy and edit the example .yml file in the configuration/regions folder to define your own study region for analysis and reporting.  Following configuration and analysis, policy and/or spatial indicator reports may be generated according to the directions at",
 	"citation_series": "Full details of the data and methods are available at",

@@ -594,3 +594,26 @@ def test_every_language_can_fill_the_green_and_heat_phrases(path: Path) -> None:
         assert set(re.findall(r"{(.+?)}", messages[key])) == set(
             re.findall(r"{(.+?)}", english[key])
         ), key
+
+
+def test_the_area_heat_map_reads_in_percent_of_residents() -> None:
+    """By area the heat vulnerability map is a share of residents: its ticks are
+    percentages and its caption says what is shared."""
+    import shapely
+
+    base = las_palmas_context()
+    areas = [
+        (shapely.box(1_810_000, 977_000, 1_811_000, 978_000), 12.0),
+        (shapely.box(1_811_000, 977_000, 1_812_000, 978_000), 48.0),
+    ]
+    drawn = F.report_map("heat_vulnerability", areas, None, by_areas=True)
+    view = build_view(
+        base.model_copy(update={"maps": {**base.maps, "heat_vulnerability": drawn}}),
+        "en",
+    )
+    words = [
+        t["body"]
+        for t in view["figures"]["global_urban_heat_vulnerability_index"]["texts"]
+    ]
+    assert {"0%", "100%", "Residents in the most vulnerable class"} <= set(words)
+    assert not {"Low", "High", "Heat vulnerability"} & set(words)

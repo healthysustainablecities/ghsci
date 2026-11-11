@@ -829,6 +829,7 @@ class PostgresTileReader:
         include_indicators: tuple[str, ...] = (),
         indicator_scope: Collection[FeatureId] | None = None,
         file_metadata: Mapping[str, str] | None = None,
+        include_attributes: tuple[str, ...] = (),
     ) -> None:
         """Write a layer as EPSG:4326 GeoParquet. See the port docstring.
 
@@ -856,6 +857,9 @@ class PostgresTileReader:
                 raise ValueError(f"invalid indicator slug: {slug!r}")
         if include_observation is not None and not _IDENT_RE.match(include_observation):
             raise ValueError(f"invalid observation attribute: {include_observation!r}")
+        for key in include_attributes:
+            if not _IDENT_RE.match(key):
+                raise ValueError(f"invalid feature attribute: {key!r}")
         metadata = layer_file_metadata(file_metadata)
 
         columns, sql, params = self._export_sql(
@@ -864,10 +868,13 @@ class PostgresTileReader:
             include_observation=include_observation,
             include_indicators=include_indicators,
             indicator_scope=indicator_scope,
+            include_attributes=include_attributes,
         )
         # The geometry column carries the name the writer expects, not the SQL
         # alias; the batches map columns positionally.
-        schema = self._export_schema(columns, geometry_name=GEOMETRY_COLUMN)
+        schema = self._export_schema(
+            columns, geometry_name=GEOMETRY_COLUMN, text=include_attributes
+        )
         with (
             self._connections.connection() as conn,
             conn.cursor(name=f"ghsci_export_layer_{uuid4().hex[:12]}") as cur,
@@ -955,6 +962,7 @@ class PostgresTileReader:
         include_observation: str | None,
         include_indicators: tuple[str, ...],
         indicator_scope: Collection[FeatureId] | None = None,
+        include_attributes: tuple[str, ...] = (),
     ) -> tuple[list[str], str, list[Any]]:
         """One Postgres query returning the export's attribute columns plus
         EPSG:4326 WKB — as (columns, sql, params), UNEXECUTED, so both
@@ -967,6 +975,7 @@ class PostgresTileReader:
         if include_observation is not None:
             columns.append(include_observation)
         columns.extend(include_indicators)
+        columns.extend(include_attributes)
         columns.append("wkb")
         sql = (
             ("WITH " + ind_cte + " " if ind_cte else "")
@@ -977,6 +986,11 @@ class PostgresTileReader:
                 else ""
             )
             + "".join(f", ind.{slug}" for slug in include_indicators)
+            # validated names: each key's value as JSON text, as DuckDB writes it
+            + "".join(
+                f", (f.attributes_json -> '{key}')::text AS {key}"
+                for key in include_attributes
+            )
             + ", ST_AsBinary(ST_Transform(f.geometry, 4326)) AS wkb"
             + " FROM feature f"
             + obs_join
@@ -1207,15 +1221,21 @@ class PostgresTileReader:
         columns.append("wkb")
         return columns, sql, params
 
-    def _export_schema(self, columns: list[str], *, geometry_name: str) -> pa.Schema:
+    def _export_schema(
+        self,
+        columns: list[str],
+        *,
+        geometry_name: str,
+        text: tuple[str, ...] = (),
+    ) -> pa.Schema:
         """Arrow schema for the export SELECT, positionally aligned with it:
-        id/name are strings, every metric is float64, and the trailing WKB
-        column becomes ``geometry_name`` as plain binary."""
+        id/name and the ``text`` columns are strings, every metric is float64,
+        and the trailing WKB column becomes ``geometry_name`` as plain binary."""
         fields = []
         for column in columns:
             if column == "wkb":
                 fields.append(pa.field(geometry_name, pa.binary()))
-            elif column in ("id", "name"):
+            elif column in ("id", "name", *text):
                 fields.append(pa.field(column, pa.string()))
             else:
                 fields.append(pa.field(column, pa.float64()))

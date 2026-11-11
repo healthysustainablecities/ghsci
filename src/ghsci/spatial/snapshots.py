@@ -95,10 +95,12 @@ SnapshotPhase = Literal["geometry", "results"]
 
 @dataclass(frozen=True)
 class SnapshotLayerSpec:
-    """A layer to write, and the observation to carry inline on it."""
+    """A layer to write, and the observation and feature attributes to carry
+    inline on it."""
 
     type_slug: str
     include_observation: str | None = None
+    include_attributes: tuple[str, ...] = ()
 
 
 #: The layers a snapshot carries. `network` is absent on purpose — see the
@@ -108,6 +110,9 @@ DEFAULT_SNAPSHOT_LAYERS: tuple[SnapshotLayerSpec, ...] = (
     SnapshotLayerSpec("region"),
     SnapshotLayerSpec("grid_cell", include_observation="population_total"),
     SnapshotLayerSpec("sample_point"),
+    # whether the file's areas overlap (``FILE_OVERLAPS_ATTRIBUTE``) decides how
+    # the report reads their people
+    SnapshotLayerSpec("custom_area", include_attributes=("file_overlaps",)),
 )
 
 
@@ -361,6 +366,8 @@ def materialize_generation_snapshots(
                 spec.type_slug,
                 layer_inputs(project_backend, spec.type_slug, spec.include_observation),
                 dict(layer_metadata or {}),
+                # only when set: every other layer keeps its identity
+                *([list(spec.include_attributes)] if spec.include_attributes else []),
             )
             if reuse(name, identity):
                 continue
@@ -372,6 +379,7 @@ def materialize_generation_snapshots(
                         type_slug=spec.type_slug,
                         output_path=staged,
                         include_observation=spec.include_observation,
+                        include_attributes=spec.include_attributes,
                         file_metadata=layer_metadata,
                     )
                 ),

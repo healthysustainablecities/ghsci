@@ -947,6 +947,7 @@ class DuckdbFeatureRepository:
         include_indicators: tuple[str, ...] = (),
         indicator_scope: Collection[FeatureId] | None = None,
         file_metadata: Mapping[str, str] | None = None,
+        include_attributes: tuple[str, ...] = (),
     ) -> None:
         """Database-native, streaming analytics-lane export."""
         self._tiles.export_layer_geoparquet(
@@ -956,6 +957,7 @@ class DuckdbFeatureRepository:
             include_indicators=include_indicators,
             indicator_scope=indicator_scope,
             file_metadata=file_metadata,
+            include_attributes=include_attributes,
         )
 
 

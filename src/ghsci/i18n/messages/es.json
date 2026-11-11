@@ -160,6 +160,7 @@
 	"guhvi_header": "Vulnerabilidad al calor urbano",
 	"guhvi_description": "Las desigualdades en la vulnerabilidad al calor se evaluaron en función de la exposición al calor, la sensibilidad y la capacidad de adaptación (Turner et al., 2025; https://dx.doi.org/10.2139/ssrn.5251739).",
 	"guhvi_caption": "Vulnerabilidad al calor",
+	"guhvi_area_caption": "Residentes en la clase más vulnerable",
 	"global_urban_heat_vulnerability_index_label": "{percent} de la población vive en las zonas más vulnerables al calor.",
 	"example_report_only": "Informe de ejemplo únicamente. Copie y edite el archivo .yml de ejemplo en la carpeta configuración/regiones para definir su propia región de estudio para el análisis y la elaboración de informes. Después de la configuración y el análisis, se pueden generar informes de políticas y/o indicadores espaciales de acuerdo con las instrucciones en",
 	"citation_series": "Los detalles completos de los datos y métodos están disponibles en",

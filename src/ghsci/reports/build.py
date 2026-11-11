@@ -13,6 +13,7 @@ phase gives (frozen from the deployment's source, ``reports.basemap``).
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, timedelta
@@ -25,13 +26,16 @@ import shapely
 from ghsci.analytics.snapshots import GenerationSnapshot
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.indicators.builtins.custom_areas import areas_add_up
 from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
+from ghsci.loaders.builtins._custom_area_shares import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.reports import figures as F
 from ghsci.reports.context import (
     AccessBar,
     AccessDestination,
     MapName,
+    ReportAreas,
     ReportBasemap,
     ReportCitations,
     ReportContext,
@@ -74,6 +78,22 @@ MAPS: dict[MapName, str] = {
     "heat_vulnerability": "urban_heat_guhvi_class",
 }
 _PT_ANY = "pct_access_500m_pt_any_score"
+#: Each map and the custom-area figure it shows when the project reports by
+#: areas. Public transport falls back as the grid map does.
+AREA_MAPS: dict[MapName, str] = {
+    "walkability": "area_pop_all_cities_walkability",
+    "population_density": "area_pop_per_sqkm",
+    "intersection_density": "area_intersections_per_sqkm",
+    "public_transport": "area_pop_pct_access_500m_pt_gtfs_freq_20_score",
+    "public_open_space": "area_pop_pct_access_500m_public_open_space_large_score",
+    "green_cover": "area_green_cover_pct",
+    "green_space_access": "area_pop_pct_access_500m_large_public_green_space_score",
+    "land_surface_temperature": "area_pop_urban_heat_land_surface_temp_c",
+    "heat_vulnerability": "area_pop_pct_urban_heat_guhvi_class_5_most_vulnerable",
+}
+_AREA_PT_ANY = "area_pop_pct_access_500m_pt_any_score"
+_AREA_POPULATION = "area_population"
+_REGION_POPULATION = "region_population"
 _GREEN_COVER = "green_cover_pct"
 _GREEN_ACCESS = "pop_pct_access_500m_large_public_green_space_score"
 _HEAT_MOST_VULNERABLE = "pop_pct_urban_heat_guhvi_class_5_most_vulnerable"
@@ -108,7 +128,15 @@ REPORT_SLUGS: frozenset[str] = frozenset(
         _GREEN_ACCESS,
         _HEAT_MOST_VULNERABLE,
         *(slug for _, slug in ACCESS),
+        *AREA_MAPS.values(),
+        _AREA_PT_ANY,
+        _AREA_POPULATION,
+        _REGION_POPULATION,
     }
+)
+#: What a report by areas reads and a report by grid cells does not.
+_AREA_SLUGS = frozenset(
+    {*AREA_MAPS.values(), _AREA_PT_ANY, _AREA_POPULATION, _REGION_POPULATION}
 )
 
 
@@ -128,7 +156,9 @@ def build_context(
     shipped example assets resolve. ``green_spaces`` (WGS 84) are drawn over
     the green space access map: a snapshot holds no open spaces."""
     resolve = local_path or _bundled_only
-    region_wgs84, cells_wgs84, results = _read(snapshot, project.street_network.profile)
+    region_wgs84, cells_wgs84, results, areas_wgs84 = _read(
+        snapshot, project.street_network.profile
+    )
     crs = resolve_metric_crs(
         region_wgs84, project.metric_crs.id if project.metric_crs else None
     )
@@ -140,22 +170,43 @@ def build_context(
     frequent = (
         region_values.get("pop_pct_access_500m_pt_gtfs_freq_20_score") is not None
     )
+    by_areas = (
+        project.custom_areas is not None
+        and project.custom_areas.report_by_areas
+        and any(
+            area in results.get(slug, {})
+            for slug in AREA_MAPS.values()
+            for area in areas_wgs84
+        )
+    )
     maps: dict[MapName, ReportMap] = {}
-    # every cell in one PROJ call, not one call per cell
-    cells = dict(
+    # every polygon in one PROJ call, not one call per polygon
+    drawn_wgs84 = (
+        {i: geometry for i, (geometry, _) in areas_wgs84.items()}
+        if by_areas
+        else cells_wgs84
+    )
+    shapes = dict(
         zip(
-            cells_wgs84,
-            to_metric(np.array(list(cells_wgs84.values()), dtype=object)),
+            drawn_wgs84,
+            to_metric(np.array(list(drawn_wgs84.values()), dtype=object)),
             strict=True,
         )
     )
     for name, slug in MAPS.items():
         if name == "public_transport" and not frequent:
             slug = _PT_ANY
-        values = results.get(slug, {})
-        valued = [(cells[i], float(v)) for i, v in sorted(values.items()) if i in cells]
+        if by_areas:
+            shown = _AREA_PT_ANY if slug == _PT_ANY else AREA_MAPS[name]
+        else:
+            shown = slug
+        values = results.get(shown, {})
+        valued = [
+            (shapes[i], float(v)) for i, v in sorted(values.items()) if i in shapes
+        ]
         if not valued:
             continue
+        # the target is the grid indicator's, by areas too
         threshold = reference.thresholds.get(slug)
         drawn = F.report_map(
             name,
@@ -167,6 +218,7 @@ def build_context(
                 if name == "green_space_access" and len(green_spaces)
                 else ()
             ),
+            by_areas=by_areas,
         )
         if imagery is not None:
             drawn = drawn.model_copy(
@@ -205,6 +257,21 @@ def build_context(
         )
         if present
     ]
+    areas = None
+    if by_areas:
+        people = [results.get(_AREA_POPULATION, {}).get(i) for i in areas_wgs84]
+        region_population = region_values.get(_REGION_POPULATION)
+        areas = ReportAreas(
+            count=len(areas_wgs84),
+            adds_up=areas_add_up(people, region_population),
+            overlap=any(overlaps for _, overlaps in areas_wgs84.values()),
+            areas_population=(
+                None
+                if any(p is None for p in people)
+                else math.fsum(p for p in people if p is not None)
+            ),
+            region_population=region_population,
+        )
     return ReportContext(
         created_at=datetime.fromisoformat(
             str(snapshot.manifest["created_at"]).replace("Z", "+00:00")
@@ -271,6 +338,7 @@ def build_context(
             )
             for destination, slug in ACCESS
         ],
+        areas=areas,
     )
 
 
@@ -279,15 +347,23 @@ _REGION_KEY = "region"
 
 def _read(
     snapshot: GenerationSnapshot, mode: str
-) -> tuple[Any, dict[str, Any], dict[str, dict[str, float]]]:
+) -> tuple[
+    Any,
+    dict[str, Any],
+    dict[str, dict[str, float]],
+    dict[str, tuple[Any, bool]],
+]:
     """The analysis region (WGS 84), the grid cells it covers by id (WGS 84),
-    and the results the report needs by slug, computed on the ``mode`` network
-    (a snapshot carries every mode the project computed): grid values by cell
-    id, and the region's under ``_REGION_KEY``. Cells and the region are the
-    snapshot's reporting scope when it has one."""
+    the results the report needs by slug, computed on the ``mode`` network
+    (a snapshot carries every mode the project computed): grid and area values
+    by feature id, and the region's under ``_REGION_KEY``; and the custom areas
+    by id (WGS 84) with whether their file's areas overlap, none when the
+    snapshot has no areas. Cells and the region are the snapshot's reporting
+    scope when it has one."""
     slugs = sorted(REPORT_SLUGS)
     with snapshot.session() as con:
-        scoped = "scope" in {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+        tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+        scoped = "scope" in tables
 
         def ids(grain: str) -> str:
             return (
@@ -315,6 +391,16 @@ def _read(
                 strict=True,
             )
         )
+        areas: dict[str, tuple[Any, bool]] = {}
+        if "custom_area" in tables:
+            rows = con.execute(
+                f"SELECT id, ST_AsWKB(geometry), {FILE_OVERLAPS_ATTRIBUTE} "  # noqa: S608 - a constant
+                "FROM custom_area"
+            ).fetchall()
+            areas = {
+                str(i): (shapely.from_wkb(bytes(g)), o is not None and json.loads(o))
+                for i, g, o in rows
+            }
         found = con.execute(
             "SELECT feature_id, indicator_slug, value_numeric FROM indicator_results "  # noqa: S608
             f"WHERE indicator_slug IN ({', '.join('?' for _ in slugs)}) "
@@ -327,7 +413,7 @@ def _read(
             continue
         key = _REGION_KEY if str(feature_id) == region_id else str(feature_id)
         results.setdefault(slug, {})[key] = float(value)
-    return region, cells, results
+    return region, cells, results, areas
 
 
 def _hot_season(snapshot: GenerationSnapshot) -> tuple[str, str]:
@@ -406,12 +492,23 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
         "version": 1,
         # only when on: every other project's report stays as it is
         **({"urban_heat": True} if project.urban_heat.enabled else {}),
+        **(
+            {"custom_areas_report": True}
+            if project.custom_areas is not None
+            and project.custom_areas.report_by_areas
+            and project.custom_areas.path
+            else {}
+        ),
     }
 
 
-def result_set_ids(snapshot: GenerationSnapshot, mode: str) -> list[str]:
-    """The indicator result sets the report's values come from (lineage)."""
-    slugs = sorted(REPORT_SLUGS)
+def result_set_ids(
+    snapshot: GenerationSnapshot, mode: str, *, by_areas: bool = False
+) -> list[str]:
+    """The indicator result sets the report's values come from (lineage): the
+    areas' only for a report drawn by areas, so a report by grid cells keeps its
+    lineage and its date."""
+    slugs = sorted(REPORT_SLUGS if by_areas else REPORT_SLUGS - _AREA_SLUGS)
     with snapshot.session() as con:
         rows = con.execute(
             "SELECT DISTINCT result_set_id FROM indicator_results "  # noqa: S608
@@ -529,6 +626,7 @@ def _picture(
 
 __all__ = [
     "ACCESS",
+    "AREA_MAPS",
     "MAPS",
     "Imagery",
     "build_context",
