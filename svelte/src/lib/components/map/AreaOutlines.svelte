@@ -1,3 +1,9 @@
+<script module lang="ts">
+	// Above this many areas the name labels are left off: hundreds of overlapping
+	// labels bury the map and slow it, while the outlines still show every area.
+	export const AREA_LABEL_LIMIT = 200;
+</script>
+
 <script lang="ts">
 	// The user's custom areas on the settings preview: each outlined in the results
 	// map's area paint and labelled by name, the ones that overlap another tinted
@@ -12,6 +18,7 @@
 		$props();
 
 	const theme = $derived(themeStore.resolved);
+	const labelled = $derived(areas.features.length <= AREA_LABEL_LIMIT);
 </script>
 
 <GeoJSONSource id="preview-areas-outside" data={outside}>
@@ -27,19 +34,21 @@
 		paint={{ 'fill-color': '#f59e0b', 'fill-opacity': 0.25 }}
 	/>
 	<LineLayer id="preview-areas:outline" paint={areaOutlinePaint(theme)} />
-	<SymbolLayer
-		id="preview-areas:label"
-		layout={{
-			'text-field': ['get', 'name'],
-			'text-font': ['Noto Sans Regular'],
-			'text-size': 12,
-			'text-max-width': 8
-		}}
-		paint={{
-			// The outline's colour, haloed in the other theme's so it reads on the basemap.
-			'text-color': HOVER_ACCENT[theme],
-			'text-halo-color': HOVER_ACCENT[theme === 'dark' ? 'light' : 'dark'],
-			'text-halo-width': 1.2
-		}}
-	/>
+	{#if labelled}
+		<SymbolLayer
+			id="preview-areas:label"
+			layout={{
+				'text-field': ['get', 'name'],
+				'text-font': ['Noto Sans Regular'],
+				'text-size': 12,
+				'text-max-width': 8
+			}}
+			paint={{
+				// The outline's colour, haloed in the other theme's so it reads on the basemap.
+				'text-color': HOVER_ACCENT[theme],
+				'text-halo-color': HOVER_ACCENT[theme === 'dark' ? 'light' : 'dark'],
+				'text-halo-width': 1.2
+			}}
+		/>
+	{/if}
 </GeoJSONSource>

@@ -132,10 +132,26 @@ def overlapping_areas(
     return frozenset(found)
 
 
-AREA_FILE_RULES_VERSION = 3
+AREA_FILE_RULES_VERSION = 4
 """The version of the rules ``check_area_file`` applies, in the preview's cache key:
 bump it with any change to what a file's check returns, so no preview keeps an old
 answer."""
+
+
+def _area_name(value: Any, row: int) -> str:
+    """The area's name: the cell as text, or ``Area N`` when it is missing or blank.
+
+    A whole float prints as an integer: pyogrio reads an integer column that has a
+    null as float64, so a code would otherwise come out as ``28079.0``."""
+    import pandas as pd
+
+    if value is None or pd.isna(value):
+        return f"Area {row + 1}"
+    if isinstance(value, float) and value.is_integer():
+        text = str(int(value))
+    else:
+        text = str(value)
+    return text if text.strip() else f"Area {row + 1}"
 
 
 def check_area_file(
@@ -154,7 +170,6 @@ def check_area_file(
     file with several layers and none chosen, a ``where`` filter that is unsafe, cannot
     be evaluated or matches no row, an unknown ``name_column``, no polygon at all, or
     no polygon touching the region."""
-    import pandas as pd
     import pyproj
     from pyogrio.errors import DataSourceError
 
@@ -246,7 +261,7 @@ def check_area_file(
         wholes.append(
             (
                 row,
-                f"Area {row + 1}" if pd.isna(name) else str(name),
+                _area_name(name, row),
                 _polygonal(geometry),
             )
         )

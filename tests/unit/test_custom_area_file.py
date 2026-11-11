@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import geopandas as gpd
+import pandas as pd
 import pytest
 from shapely.geometry import Point, box
 
@@ -50,6 +51,41 @@ def test_names_from_column_and_numbered(tmp_path: Path) -> None:
         "Area 2",
     ]
     assert [a.name for a in _check(path).areas] == ["Area 1", "Area 2"]
+
+
+def test_blank_and_whitespace_names_are_numbered(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0, 0, 0.1, 0.1), box(0.2, 0.2, 0.3, 0.3), box(0.4, 0.4, 0.5, 0.5)],
+        barrio=["", "   ", " Vegueta "],
+    )
+    assert [a.name for a in _check(path, name_column="barrio").areas] == [
+        "Area 1",
+        "Area 2",
+        " Vegueta ",
+    ]
+
+
+def test_integer_codes_with_a_null_print_as_integers(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "a.gpkg",
+        [box(0, 0, 0.1, 0.1), box(0.2, 0.2, 0.3, 0.3), box(0.4, 0.4, 0.5, 0.5)],
+        code=pd.array([28079, None, 28001], dtype="Int64"),
+    )
+    assert [a.name for a in _check(path, name_column="code").areas] == [
+        "28079",
+        "Area 2",
+        "28001",
+    ]
+
+
+def test_a_real_float_name_keeps_its_decimals(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0, 0, 0.1, 0.1), box(0.2, 0.2, 0.3, 0.3)],
+        score=[1.5, 2.0],
+    )
+    assert [a.name for a in _check(path, name_column="score").areas] == ["1.5", "2"]
 
 
 def test_skipped_rows_have_reasons(tmp_path: Path) -> None:
