@@ -626,6 +626,31 @@ def test_only_a_project_reporting_by_areas_moves_the_reports_identity() -> None:
     }
 
 
+def test_one_predicate_decides_a_report_by_areas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report's identity, the graph's links and the drawn maps all ask
+    ``reports_by_areas``: overriding it alone turns all three off."""
+    from ghsci.assets.graph import REPORT, indicator_node, project_graph
+    from ghsci.reports import build
+
+    project = _by_areas()
+    snapshot = open_generation_snapshot(_with_areas(tmp_path))
+    area = indicator_node("area_population")
+    assert report_settings_identity(project).get("custom_areas_report") is True
+    assert all(
+        drawn.by_areas for drawn in build_context(snapshot, project).maps.values()
+    )
+    assert area in project_graph(project).parents[REPORT]
+
+    monkeypatch.setattr(build, "reports_by_areas", lambda _project: False)
+    assert "custom_areas_report" not in report_settings_identity(project)
+    assert not any(
+        drawn.by_areas for drawn in build_context(snapshot, project).maps.values()
+    )
+    assert area not in project_graph(project).parents[REPORT]
+
+
 def test_a_grid_report_keeps_its_lineage(tmp_path: Path) -> None:
     """The areas' result sets are a report's inputs only when it draws them."""
     snapshot = open_generation_snapshot(_with_areas(tmp_path))

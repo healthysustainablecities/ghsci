@@ -126,7 +126,7 @@ def project_graph(project_config: Any) -> AssetGraph:
         planned_indicator_slugs,
         planned_loader_classes,
     )
-    from ghsci.reports.build import report_slugs
+    from ghsci.reports.build import report_slugs, reports_by_areas
 
     specs = [
         cls.__loader_spec__  # type: ignore[attr-defined]
@@ -137,9 +137,11 @@ def project_graph(project_config: Any) -> AssetGraph:
         slug: indicator_registry.get_spec(slug)
         for slug in planned_indicator_slugs(project_config)
     }
-    areas = project_config.custom_areas
-    by_areas = areas is not None and areas.report_by_areas
-    return build_graph(loaders, indicators, report_slugs(by_areas=by_areas))
+    return build_graph(
+        loaders,
+        indicators,
+        report_slugs(by_areas=reports_by_areas(project_config)),
+    )
 
 
 __all__ = [

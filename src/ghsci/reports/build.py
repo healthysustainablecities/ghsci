@@ -503,18 +503,13 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
         "version": 1,
         # only when on: every other project's report stays as it is
         **({"urban_heat": True} if project.urban_heat.enabled else {}),
-        **(
-            {"custom_areas_report": True}
-            if project.custom_areas is not None
-            and project.custom_areas.report_by_areas
-            and project.custom_areas.path
-            else {}
-        ),
+        **({"custom_areas_report": True} if reports_by_areas(project) else {}),
     }
 
 
 def reports_by_areas(project: ProjectConfig) -> bool:
-    """Whether ``project`` asks for a report drawn by its custom areas."""
+    """Whether ``project`` asks for a report drawn by its custom areas: the one
+    test the report's identity, its inputs (``assets.graph``) and its maps ask."""
     return project.custom_areas is not None and project.custom_areas.report_by_areas
 
 
