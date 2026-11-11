@@ -935,7 +935,7 @@ def _about(
 
 def _areas_note(cat: Catalogue, areas: ReportAreas, not_recorded: str) -> str:
     """Whether the areas' residents add up to the city's, and if not, why."""
-    count = cat.number(areas.count)
+    count = areas.count  # a number: the message picks its plural form
     if areas.adds_up:
         return cat.t("about_areas_add_up", count=count)
     key = "about_areas_overlap" if areas.overlap else "about_areas_partial"

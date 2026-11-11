@@ -665,6 +665,18 @@ def test_the_about_page_says_the_areas_leave_part_of_the_city_out() -> None:
     )
 
 
+def test_the_areas_note_says_one_area_not_1_areas() -> None:
+    assert _areas_note("en", count=1) == (
+        "The figures are reported for 1 area. Its residents add up to the city's."
+    )
+    assert _areas_note("es", count=1).startswith(  # type: ignore[union-attr]
+        "Las cifras se presentan para 1 área. "
+    )
+    assert _areas_note("en", count=2).startswith(  # type: ignore[union-attr]
+        "The figures are reported for 2 areas. "
+    )
+
+
 def test_the_areas_note_is_in_the_reports_language() -> None:
     assert _areas_note("es").startswith("Las cifras se presentan para 4 áreas.")  # type: ignore[union-attr]
 

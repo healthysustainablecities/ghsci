@@ -161,7 +161,7 @@
 	"areas_measure_none": "Mostrar la cuadrícula",
 	"areas_overlap_note": "Estas áreas se solapan, así que el mapa muestra solo sus contornos. La lista las ordena igualmente.",
 	"areas_partly_inside": "{share} dentro de la región de estudio",
-	"areas_reading": "Cada área muestra el resultado de quienes viven en ella. Compárelo con toda la ciudad.",
+	"areas_reading": "Cada área muestra el resultado de quienes viven en ella. Compáralo con toda la ciudad.",
 	"areas_whole_city": "Toda la ciudad",
 	"card_alt": "Ficha de la ciudad de {name}",
 	"card_close": "Cerrar",
