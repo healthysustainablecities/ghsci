@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from ghsci._hashing import sha256_file
 from ghsci.api.errors import RegionResolutionError
-from ghsci.bundled_data import resolve_source_locator
+from ghsci.bundled_data import example_asset_paths, resolve_source_locator
 from ghsci.caching import get_cache
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.uploads import (
@@ -60,14 +60,9 @@ def staged_vector_upload(
                 raise RegionResolutionError(f"{field_label} {path!r} does not exist")
             local_path, content_sha256 = path, sha256_file(source_path)
         else:
-            staging_root = Path(tempfile.mkdtemp(prefix="ghsci-region-preview-"))
+            staging_root = Path(tempfile.mkdtemp(prefix="ghsci-preview-"))
             try:
                 ensure_single_file_vector_upload(path, field_label=field_label)
-                # Same exact-file allowlist as the apply path — the bundled Las
-                # Palmas example region lives outside uploads_dir; without this
-                # the preview rejects a region the apply accepts.
-                from ghsci.bundled_data import example_asset_paths
-
                 local_path, content_sha256 = stage_source_file(
                     path,
                     # Per-user root (§6.1): previewing a path copied from another
@@ -76,6 +71,9 @@ def staged_vector_upload(
                     staging_dir=staging_root,
                     max_size_bytes=getattr(storage, "uploads_max_size_bytes", None),
                     field_label=field_label,
+                    # Same exact-file allowlist as the apply path — the bundled
+                    # Las Palmas example region lives outside uploads_dir;
+                    # without it the preview rejects a region the apply accepts.
                     extra_allowed_paths=example_asset_paths(),
                 )
             except UnresolvableConfigError as exc:

@@ -41,7 +41,9 @@ def test_staged_upload_rejects_another_users_file(tmp_path: Path) -> None:
     deployment = _deployment(tmp_path)
     theirs = _write(tmp_path / "uploads" / "bob" / "areas.geojson")
 
-    with pytest.raises(RegionResolutionError):
+    with pytest.raises(
+        RegionResolutionError, match="x.path resolves outside the configured uploads"
+    ):
         with staged_vector_upload(
             str(theirs), deployment=deployment, owner_id="alice", field_label="x.path"
         ):
