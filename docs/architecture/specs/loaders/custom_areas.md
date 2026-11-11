@@ -134,7 +134,7 @@ or raises.
 ## 6. Error conditions
 
 Each message starts `CustomAreasLoader: `, which `diagnostics.py` maps to
-`custom_areas_source_invalid`, so the failure links to Settings › Custom areas.
+`custom_areas_source_invalid`, so the failure links to Settings › Aggregation, where the file and its options (layer, filter, coordinate system) are set.
 
 - The file has several layers and `layer` is unset, `layer` is not one of them, or the file has none. The message names the layers there are.
 - `where` is not a safe column comparison, names a column the file does not have (the message lists the columns), compares a column with a value of another type, or matches no rows.

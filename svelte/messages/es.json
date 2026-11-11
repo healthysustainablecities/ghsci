@@ -956,7 +956,7 @@
 	"run_complete": "Análisis completado",
 	"run_done": "El análisis terminó en {time}.",
 	"run_elapsed": "{time} transcurridos",
-	"run_failure_custom_areas_message": "El archivo debe tener polígonos, una sola capa y un sistema de coordenadas, y debe cubrir la región de estudio. La columna del nombre, si se indica, debe ser una de sus columnas.",
+	"run_failure_custom_areas_message": "El archivo necesita polígonos que cubran la región de estudio. Si tiene varias capas, contiene otros tipos de filas o no indica su sistema de coordenadas, indica la capa, el filtro o el sistema de coordenadas en Ajustes avanzados. La columna del nombre, si la indicas, debe ser una de sus columnas.",
 	"run_failure_custom_areas_title": "No se pudieron leer las áreas propias",
 	"run_failure_edit_custom_areas": "Editar las áreas propias",
 	"run_failure_edit_osm": "Editar datos de OSM",

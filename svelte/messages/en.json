@@ -1081,7 +1081,7 @@
 	"run_complete": "Analysis complete",
 	"run_done": "The analysis finished in {time}.",
 	"run_elapsed": "{time} elapsed",
-	"run_failure_custom_areas_message": "The file needs polygons, one layer and a coordinate system, and it must cover the study region. The name column, if set, must be one of its columns.",
+	"run_failure_custom_areas_message": "The file needs polygons that cover the study region. If it has several layers, holds other kinds of rows or states no coordinate system, set the layer, the filter or the coordinate system under Advanced settings. The name column, if set, must be one of its columns.",
 	"run_failure_custom_areas_title": "The custom areas could not be read",
 	"run_failure_edit_custom_areas": "Edit custom areas",
 	"run_failure_edit_osm": "Edit OSM data",
