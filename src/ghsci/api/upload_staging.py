@@ -13,7 +13,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -36,15 +36,17 @@ def staged_vector_upload(
     deployment: Any | None,
     owner_id: str | None,
     field_label: str,
+    single_file: Literal["staged", "always"] = "staged",
 ) -> Iterator[tuple[str, str]]:
     """Yield ``(local_path, content_sha256)`` for a vector file to preview.
 
     With ``storage.uploads_dir`` set the file is sandboxed to the caller's
     upload tree (or the bundled examples) and copied into a staging directory
     that is removed on exit, normal or error. Without it the path is read in
-    place. A staged dataset of several files is refused, as the run refuses it;
-    the in-place branch applies no file rule (a caller whose run checks one does
-    so itself). Every resolution failure is a ``RegionResolutionError``.
+    place. A dataset of several files is refused where the caller's run refuses
+    it: ``single_file="staged"`` (the region's) when staged only, ``"always"``
+    (the custom areas') in both branches, before anything is read. Every
+    resolution failure is a ``RegionResolutionError``.
     """
     try:
         # ``package://`` bundled-asset locator → absolute path (else unchanged),
@@ -57,6 +59,8 @@ def staged_vector_upload(
     staging_root: Path | None = None
     try:
         try:
+            if single_file == "always" or uploads_dir is not None:
+                ensure_single_file_vector_upload(path, field_label=field_label)
             if uploads_dir is None:
                 source_path = Path(path)
                 if not source_path.exists():
@@ -65,9 +69,6 @@ def staged_vector_upload(
                     )
                 local_path, content_sha256 = path, sha256_file(source_path)
             else:
-                # The staged branch only, as the run: its file rule is the
-                # callers' to add where its own run adds it.
-                ensure_single_file_vector_upload(path, field_label=field_label)
                 staging_root = Path(tempfile.mkdtemp(prefix="ghsci-preview-"))
                 local_path, content_sha256 = stage_source_file(
                     path,

@@ -159,3 +159,26 @@ def test_staged_upload_with_uploads_dir_refuses_a_multi_file_dataset(
             str(shapefile), deployment=deployment, owner_id=None, field_label="x.path"
         ):
             pytest.fail("must not yield a multi-file dataset")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("uploads", [False, True], ids=["in_place", "staged"])
+def test_staged_upload_always_refuses_a_multi_file_dataset(
+    tmp_path: Path, uploads: bool
+) -> None:
+    """``single_file="always"`` checks the file kind in both branches, as the
+    custom-areas run does."""
+    deployment = _deployment(tmp_path) if uploads else None
+    shapefile = tmp_path / "uploads" / "areas.shp"
+    shapefile.parent.mkdir(exist_ok=True)
+    shapefile.write_bytes(b"")
+
+    with pytest.raises(RegionResolutionError, match="single-file vector formats"):
+        with staged_vector_upload(
+            str(shapefile),
+            deployment=deployment,
+            owner_id=None,
+            field_label="x.path",
+            single_file="always",
+        ):
+            pytest.fail("must not yield a multi-file dataset")

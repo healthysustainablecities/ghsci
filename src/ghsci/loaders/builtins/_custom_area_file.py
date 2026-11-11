@@ -131,6 +131,12 @@ def overlapping_areas(
     return frozenset(found)
 
 
+AREA_FILE_RULES_VERSION = 3
+"""The version of the rules ``check_area_file`` applies, in the preview's cache key:
+bump it with any change to what a file's check returns, so no preview keeps an old
+answer."""
+
+
 def check_area_file(
     path: str,
     *,
@@ -282,6 +288,7 @@ def check_area_file(
 
 __all__ = [
     "ANALYSED_SHARE_ATTRIBUTE",
+    "AREA_FILE_RULES_VERSION",
     "FILE_OVERLAPS_ATTRIBUTE",
     "OVERLAP_MIN_WIDTH_M",
     "CheckedAreas",

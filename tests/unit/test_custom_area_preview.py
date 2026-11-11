@@ -15,12 +15,14 @@ import shapely
 from shapely.geometry import Point, box, shape
 
 import ghsci.api.custom_area_service as custom_area_service
+import ghsci.api.upload_staging as upload_staging
 from ghsci.api.custom_area_service import (
     CustomAreasPreviewRequest,
     preview_custom_areas,
 )
 from ghsci.api.errors import RegionResolutionError
 from ghsci.api.region_service import RegionPreviewRequest, preview_region
+from ghsci.loaders.builtins._custom_area_file import AREA_FILE_RULES_VERSION
 from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.settings.deployment import DeploymentConfig
@@ -274,6 +276,66 @@ def test_preview_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     # are the preview's identity: toggling the report choice is still a hit.
     run(name_column="barrio", report_by_areas=True, original_filename="d.geojson")
     assert len(calls) == 2
+
+
+def test_a_new_area_file_rules_version_is_a_new_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The preview's cache key carries the version kept beside ``check_area_file``."""
+    deployment = DeploymentConfig(cache={"dir": str(tmp_path / "cache")})
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1)])
+    calls: list[int] = []
+    real = custom_area_service.check_area_file
+
+    def _spy(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(custom_area_service, "check_area_file", _spy)
+
+    def run() -> Any:
+        return preview_custom_areas(
+            _request(path), geocoder=None, deployment=deployment, owner_id=None
+        )
+
+    assert custom_area_service.AREA_FILE_RULES_VERSION is AREA_FILE_RULES_VERSION
+    run()
+    run()
+    assert len(calls) == 1
+    monkeypatch.setattr(
+        custom_area_service, "AREA_FILE_RULES_VERSION", AREA_FILE_RULES_VERSION + 1
+    )
+    run()
+    assert len(calls) == 2
+
+
+def test_custom_areas_preview_checks_the_file_kind_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {"uploads_dir": str(uploads)},
+            "cache": {"dir": str(tmp_path / "cache")},
+        }
+    )
+    path = _write(uploads / "a.geojson", [box(0, 0, 0.5, 1)])
+    calls: list[str] = []
+    real = upload_staging.ensure_single_file_vector_upload
+
+    def _spy(path: Any, *, field_label: str) -> None:
+        calls.append(field_label)
+        real(path, field_label=field_label)
+
+    monkeypatch.setattr(upload_staging, "ensure_single_file_vector_upload", _spy)
+    monkeypatch.setattr(
+        custom_area_service, "ensure_single_file_vector_upload", _spy, raising=False
+    )
+    preview_custom_areas(
+        _request(path), geocoder=None, deployment=deployment, owner_id=None
+    )
+    assert calls == ["custom_areas.path"]
 
 
 def test_custom_areas_preview_refuses_a_multi_file_dataset_without_uploads_dir(

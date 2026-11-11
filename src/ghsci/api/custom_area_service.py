@@ -26,6 +26,7 @@ from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.api.upload_staging import cached_preview, staged_vector_upload
 from ghsci.geocoding import GeocodingService
 from ghsci.loaders.builtins._custom_area_file import (
+    AREA_FILE_RULES_VERSION,
     CheckedAreas,
     SkipReason,
     check_area_file,
@@ -34,8 +35,6 @@ from ghsci.roi._geometry import geometry_from_geojson
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.project_config import CRSReference, source_crs_for
 from ghsci.settings.region import RegionDefinition
-from ghsci.storage.errors import UnresolvableConfigError
-from ghsci.uploads import ensure_single_file_vector_upload
 
 
 class CustomAreasPreviewRequest(BaseModel):
@@ -181,19 +180,14 @@ def preview_custom_areas(
     source_crs = source_crs_for(areas.source_crs, request.default_source_crs)
     metric_crs = request.metric_crs.id if request.metric_crs is not None else None
     try:
-        # as its run: the file kind is checked before anything is read
-        try:
-            ensure_single_file_vector_upload(
-                areas.path, field_label="custom_areas.path"
-            )
-        except UnresolvableConfigError as exc:
-            raise RegionResolutionError(str(exc)) from exc
         region = geometry_from_geojson(region_geojson)
+        # as its run: the file kind is checked, staged or not, before any read
         with staged_vector_upload(
             areas.path,
             deployment=deployment,
             owner_id=owner_id,
             field_label="custom_areas.path",
+            single_file="always",
         ) as (local_path, content_sha256):
             # The fields the preview reads only: not ``report_by_areas``.
             identity = {
@@ -207,7 +201,8 @@ def preview_custom_areas(
             }
             return cached_preview(
                 "custom_area_preview",
-                f"custom_area_preview:v3:{canonical_digest(identity)}",
+                f"custom_area_preview:v{AREA_FILE_RULES_VERSION}:"
+                f"{canonical_digest(identity)}",
                 CustomAreasPreview,
                 lambda: _preview_from_checked(
                     check_area_file(
