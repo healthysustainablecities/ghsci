@@ -12,6 +12,7 @@ const feature = (id: string, name: string, properties: Record<string, number>) =
 
 const SHARE = 'area_pop_pct_access_500m_fresh_food_market_score';
 const INDEX = 'area_pop_walkability';
+const WALKABILITY = 'area_pop_all_cities_walkability';
 
 const summary = (features: ReturnType<typeof feature>[]): AreaSummary => ({
 	type: 'FeatureCollection',
@@ -22,8 +23,25 @@ const summary = (features: ReturnType<typeof feature>[]): AreaSummary => ({
 	region_population: 100,
 	indicators: [
 		{ slug: 'area_population', name: 'Population', unit: 'people', region_slug: null },
-		{ slug: SHARE, name: 'Share', unit: 'percent_0_100', region_slug: 'pop_food' },
-		{ slug: INDEX, name: 'Walkability', unit: 'index', region_slug: 'pop_walkability' }
+		{
+			slug: SHARE,
+			name: 'Share',
+			unit: 'percent_0_100',
+			region_slug: 'pop_pct_access_500m_fresh_food_market_score'
+		},
+		{ slug: INDEX, name: 'Walkability', unit: 'index', region_slug: 'pop_walkability' },
+		{
+			slug: 'area_dest_count_cafe',
+			name: 'Destination count per custom area: cafes',
+			unit: 'count',
+			region_slug: null
+		},
+		{
+			slug: WALKABILITY,
+			name: 'Population-weighted walkability relative to 25 cities, per custom area',
+			unit: 'z_score',
+			region_slug: null
+		}
 	],
 	features
 });
@@ -37,17 +55,19 @@ const metric = (label: string, slug: string, unit: string) =>
 
 const CATALOG = [
 	metric('Walkability', 'pop_walkability', 'relative score'),
-	metric('Food market', 'pop_food', '% with access'),
+	metric('Food market', 'pop_pct_access_500m_fresh_food_market_score', '% with access'),
 	metric('City population', 'region_population', 'people')
 ];
 
 const ramp = (classes: number) => Array.from({ length: classes }, (_, i) => `#${i}`);
 
 describe('areaMeasures', () => {
-	it('offers only the figures with a region twin, in catalog order, with the city figure', () => {
-		const measures = areaMeasures(summary([]), CATALOG, [{ slug: 'pop_food', value: 69.5 }]);
+	it('offers the figures with a region twin in catalog order, with the city figure', () => {
+		const measures = areaMeasures(summary([]), CATALOG, [
+			{ slug: 'pop_pct_access_500m_fresh_food_market_score', value: 69.5 }
+		]);
 
-		expect(measures.map((m) => m.label)).toEqual(['Walkability', 'Food market']);
+		expect(measures.slice(0, 2).map((m) => m.label)).toEqual(['Walkability', 'Food market']);
 		expect(measures[1]).toMatchObject({
 			slug: SHARE,
 			unit: 'percent_0_100',
@@ -55,6 +75,40 @@ describe('areaMeasures', () => {
 			cityValue: 69.5
 		});
 		expect(measures[0].cityValue).toBeNull();
+	});
+
+	it('offers a figure without a twin under its own name and unit, with no city figure', () => {
+		const measures = areaMeasures(summary([]), CATALOG, []);
+
+		expect(measures.find((m) => m.slug === WALKABILITY)).toEqual({
+			slug: WALKABILITY,
+			regionSlug: null,
+			label: 'Population-weighted walkability relative to 25 cities, per custom area',
+			unit: 'z_score',
+			unitLabel: 'z_score',
+			cityValue: null
+		});
+	});
+
+	it("takes the catalog's copy for a figure without a twin when the catalog has it", () => {
+		const catalog = [
+			...CATALOG,
+			{
+				key: 'walkability-areas',
+				label: 'Walkability by area',
+				grains: [{ grain: 'custom_area', slug: WALKABILITY, unit_label: 'relative score' }]
+			} as unknown as PublishedMetric
+		];
+
+		expect(
+			areaMeasures(summary([]), catalog, []).find((m) => m.slug === WALKABILITY)
+		).toMatchObject({ label: 'Walkability by area', unitLabel: 'relative score', cityValue: null });
+	});
+
+	it('keeps counts and populations out: on areas of unequal size they paint the size', () => {
+		const slugs = areaMeasures(summary([]), CATALOG, []).map((m) => m.slug);
+
+		expect(slugs).toEqual([INDEX, SHARE, WALKABILITY]);
 	});
 });
 
@@ -134,9 +188,9 @@ describe('areaCsv', () => {
 		);
 
 		expect(csv).toBe(
-			`name,analysed_share,area_population,${SHARE},${INDEX}\n` +
-				'"North, west",1,5,10,\n' +
-				'East,1,6,,\n'
+			`name,analysed_share,area_population,${SHARE},${INDEX},area_dest_count_cafe,${WALKABILITY}\n` +
+				'"North, west",1,5,10,,,\n' +
+				'East,1,6,,,,\n'
 		);
 	});
 });

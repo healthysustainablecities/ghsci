@@ -861,8 +861,10 @@ test('the first computed indicator is auto-selected', async () => {
 		.toBeVisible();
 });
 
-// A project with two areas, read by density and by walkability. The grid's
-// density is the first metric; walkability is the measure the areas open on.
+// A project with two areas, read by density and by walkability, as the server sends
+// them: density has a region twin (AREA_TWINS) and the city figure; walkability, the
+// measure the areas open on, has none, so its region_slug is null. The families are
+// the catalog's own: density at the grid and the region, walkability at the grid.
 function wireAreas() {
 	const areaItem = {
 		...densityItem,
@@ -871,59 +873,63 @@ function wireAreas() {
 		result_grain: 'custom_area',
 		result_set_id: 'rs-area'
 	};
-	const area = (id: string, name: string, density: number) => ({
+	const walkabilityItem = {
+		...densityItem,
+		slug: 'area_pop_all_cities_walkability',
+		name: 'Population-weighted walkability relative to 25 cities, per custom area',
+		unit: 'z_score',
+		result_grain: 'custom_area',
+		result_set_id: 'rs-area-walkability'
+	};
+	const area = (id: string, name: string, density: number, walkability: number) => ({
 		type: 'Feature',
 		id,
 		geometry: null,
-		properties: { name, area_pop_per_sqkm: density, area_population: 1000, analysed_share: 1 }
+		properties: {
+			name,
+			area_pop_per_sqkm: density,
+			area_pop_all_cities_walkability: walkability,
+			area_population: 1000,
+			analysed_share: 1
+		}
 	});
-	const twin = {
-		key: 'density-city',
-		label: 'City density',
-		summary: '',
+	const density = {
+		key: 'population_density',
+		label: 'Population density',
+		summary: 'People per km² in each place itself, not its surroundings.',
 		unit_label: 'people per km²',
 		topic: 'density',
-		topic_label: 'Density',
+		topic_label: 'Density and street connectivity',
 		grains: [
+			{
+				grain: 'grid_cell',
+				slug: 'population_per_sqkm',
+				label: 'Map grid',
+				unit_label: 'people per km²',
+				basis_note: ''
+			},
 			{
 				grain: 'region',
 				slug: 'pop_per_sqkm',
 				label: 'Whole city',
-				unit_label: 'x',
+				unit_label: 'people per km²',
 				basis_note: ''
 			}
 		]
 	};
 	const walkability = {
-		key: 'walkability',
-		label: 'Walkability',
+		key: 'all_cities_walkability',
+		label: 'Walkability relative to 25 cities',
 		summary: '',
-		unit_label: 'index',
+		unit_label: 'relative score',
 		topic: 'walkability',
 		topic_label: 'Walkability',
 		grains: [
 			{
-				grain: 'region',
-				slug: 'all_cities_walkability',
-				label: 'Whole city',
-				unit_label: 'index',
-				basis_note: ''
-			}
-		]
-	};
-	const grid = {
-		key: 'population_per_sqkm',
-		label: 'Population density',
-		summary: '',
-		unit_label: 'people per km²',
-		topic: 'density',
-		topic_label: 'Density',
-		grains: [
-			{
 				grain: 'grid_cell',
-				slug: 'population_per_sqkm',
-				label: 'Map',
-				unit_label: 'x',
+				slug: 'all_cities_walkability',
+				label: 'Map grid',
+				unit_label: 'relative score',
 				basis_note: ''
 			}
 		]
@@ -932,9 +938,10 @@ function wireAreas() {
 		indicators: [
 			densityItem,
 			areaItem,
+			walkabilityItem,
 			{ ...densityItem, slug: 'pop_per_sqkm', result_grain: 'region', result_set_id: 'rs-city' }
 		],
-		families: [grid, twin, walkability],
+		families: [density, walkability],
 		values: { c0: 1000, c1: 3000 },
 		cityFigures: [{ slug: 'pop_per_sqkm', value: 5000 }],
 		areaSummary: {
@@ -942,9 +949,15 @@ function wireAreas() {
 			file_overlaps: false,
 			adds_up_to_region: true,
 			shortfall: null,
-			areas_population: 100,
-			region_population: 100,
+			areas_population: 2000,
+			region_population: 2000,
 			indicators: [
+				{
+					slug: 'area_population',
+					name: 'Population of each custom area',
+					unit: 'people',
+					region_slug: null
+				},
 				{
 					slug: 'area_pop_per_sqkm',
 					name: 'Population density per custom area',
@@ -953,12 +966,12 @@ function wireAreas() {
 				},
 				{
 					slug: 'area_pop_all_cities_walkability',
-					name: 'Walkability per custom area',
-					unit: 'index',
-					region_slug: 'all_cities_walkability'
+					name: 'Population-weighted walkability relative to 25 cities, per custom area',
+					unit: 'z_score',
+					region_slug: null
 				}
 			],
-			features: [area('a', 'North', 8000), area('b', 'South', 2000)]
+			features: [area('a', 'North', 8000, 0.4), area('b', 'South', 2000, -1.2)]
 		}
 	});
 }
@@ -969,13 +982,13 @@ test('a measure moves the map to the areas, and a grid metric moves it back', as
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
 
 	await screen.getByTestId('rail-icon-areas').click();
-	await screen.getByRole('combobox').selectOptions('City density');
+	await screen.getByRole('combobox').selectOptions('Population density');
 
 	const map = screen.getByTestId('results-map');
 	await expect.element(map).toHaveAttribute('data-visible', 'false');
 	expect(screen.getByTestId('results-legend').query()).toBeNull();
 	const legend = screen.getByTestId('areas-legend');
-	await expect.element(legend.getByText('City density')).toBeVisible();
+	await expect.element(legend.getByText('Population density')).toBeVisible();
 	await expect.element(legend.getByText('Whole city:', { exact: false })).toBeVisible();
 	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
 
@@ -997,8 +1010,28 @@ test('a project reported by areas opens on them, read by walkability', async () 
 
 	await expect.poll(() => analysisPanels.activePanelId).toBe('areas');
 	await expect.element(screen.getByRole('combobox')).toHaveValue('area_pop_all_cities_walkability');
-	await expect.element(screen.getByTestId('areas-legend').getByText('Walkability')).toBeVisible();
+	const legend = screen.getByTestId('areas-legend');
+	await expect
+		.element(
+			legend.getByText('Population-weighted walkability relative to 25 cities, per custom area')
+		)
+		.toBeVisible();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'false');
+});
+
+test('an area measure without a region twin has no whole-city line in its legend', async () => {
+	projectStore.config = {
+		...projectStore.config,
+		custom_areas: { path: '/uploads/areas.gpkg', report_by_areas: true }
+	};
+	wireAreas();
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect.poll(() => analysisPanels.activePanelId).toBe('areas');
+	const legend = screen.getByTestId('areas-legend');
+	await expect.element(legend).toBeVisible();
+	expect(legend.getByText('Whole city:', { exact: false }).query()).toBeNull();
+	expect(screen.getByRole('option', { name: 'Population of each custom area' }).query()).toBeNull();
 });
 
 test('a project reported by the grid opens on the indicators, with no area measure', async () => {

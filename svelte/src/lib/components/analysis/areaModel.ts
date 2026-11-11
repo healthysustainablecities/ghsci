@@ -1,9 +1,12 @@
 // What the Areas panel and the map read of the area summary. Pure.
 //
 // What a colour says: how the people living in this area score on one measure, read
-// against the whole city. So only per-person and per-km² figures can be chosen (the
-// server marks them with their region twin): a count on polygons of unequal size
-// paints their size. And the classes are pinned, whatever the reader's map
+// against the whole city where the city has the same figure. So only per-person,
+// per-point and per-km² figures can be chosen: a count, a population or an extent on
+// polygons of unequal size paints their size. The server marks the figures with a
+// region twin, which bring the city figure and the catalog's copy; the rest (the
+// walkability index the report maps, its z-scores, the sample-point means) come under
+// their own name and unit, with no city figure. And the classes are pinned, whatever the reader's map
 // preference: quantiles over eight areas would colour by rank, spreading 71.0 to 71.7
 // across the whole ramp. Percentages keep the city map's 0-100 ruler; the rest are
 // five equal bands between the lowest area and the highest.
@@ -20,11 +23,14 @@ import {
 import { csvCell } from '#lib/components/compare/compare.js';
 
 const POPULATION = 'area_population';
+/** Units of figures that grow with the area's size: never a colour. */
+const EXTENSIVE_UNITS: ReadonlySet<string> = new Set(['count', 'people', 'km2']);
 const EQUAL_BANDS: Classification = { method: 'equal', classes: 5 };
 
 export type AreaMeasure = {
 	slug: string;
-	regionSlug: string;
+	/** The region figure this is the twin of; null for a figure only areas have. */
+	regionSlug: string | null;
 	label: string;
 	unit: string | null;
 	unitLabel: string;
@@ -53,19 +59,19 @@ const figure = (properties: Record<string, unknown>, slug: string): number | nul
 	return typeof value === 'number' ? value : null;
 };
 
-/** The measures the published areas can be read by, in catalog order. */
+/** The measures the published areas can be read by: the region twins in catalog
+ *  order, then the figures without a twin in the summary's order. */
 export function areaMeasures(
 	summary: AreaSummary | undefined,
 	metrics: readonly PublishedMetric[],
 	cityFigures: readonly { slug: string; value: number }[]
 ): AreaMeasure[] {
+	const indicators = summary?.indicators ?? [];
 	const twins = new Map(
-		(summary?.indicators ?? []).flatMap((item) =>
-			item.region_slug ? [[item.region_slug, item] as const] : []
-		)
+		indicators.flatMap((item) => (item.region_slug ? [[item.region_slug, item] as const] : []))
 	);
 	const city = new Map(cityFigures.map((item) => [item.slug, item.value]));
-	return metrics.flatMap((metric) => {
+	const twinned = metrics.flatMap((metric) => {
 		const region = metric.grains.find((grain) => grain.grain === 'region');
 		const twin = region && twins.get(region.slug);
 		if (!region || !twin) return [];
@@ -80,6 +86,26 @@ export function areaMeasures(
 			}
 		];
 	});
+	const copy = new Map(
+		metrics.flatMap((metric) =>
+			metric.grains.map((grain) => [grain.slug, { label: metric.label, grain }] as const)
+		)
+	);
+	const own = indicators.flatMap((item) => {
+		if (item.region_slug || EXTENSIVE_UNITS.has(item.unit ?? '')) return [];
+		const catalog = copy.get(item.slug);
+		return [
+			{
+				slug: item.slug,
+				regionSlug: null,
+				label: catalog?.label ?? item.name,
+				unit: item.unit ?? null,
+				unitLabel: catalog?.grain.unit_label ?? item.unit ?? '',
+				cityValue: null
+			}
+		];
+	});
+	return [...twinned, ...own];
 }
 
 /** One row per area: by `slug` highest first, areas without a value last. Without a
