@@ -679,3 +679,39 @@ def test_areas_add_up_rule() -> None:
     assert areas_add_up([60.0, 40.0], None) is False
     assert areas_add_up([60.0, 40.0], math.inf) is False
     assert areas_add_up([], 100.0) is False
+
+
+def test_areas_population_needs_every_area_counted() -> None:
+    import math
+
+    from ghsci.indicators.builtins.custom_areas import areas_population
+
+    assert areas_population([60.0, 40.0]) == 100.0
+    assert areas_population([60.0, None]) is None
+    assert areas_population([60.0, math.nan]) is None
+    assert areas_population([60.0, math.inf]) is None
+    assert areas_population([]) is None
+
+
+@pytest.mark.parametrize(
+    ("adds_up", "file_overlaps", "border_cells_whole", "expected"),
+    [
+        (True, True, True, None),
+        (False, True, True, "overlap"),
+        (False, False, True, "border_cells_whole"),
+        (False, False, False, "partial"),
+    ],
+)
+def test_areas_shortfall_names_the_first_reason(
+    adds_up: bool, file_overlaps: bool, border_cells_whole: bool, expected: str | None
+) -> None:
+    from ghsci.indicators.builtins.custom_areas import areas_shortfall
+
+    assert (
+        areas_shortfall(
+            adds_up=adds_up,
+            file_overlaps=file_overlaps,
+            border_cells_whole=border_cells_whole,
+        )
+        == expected
+    )

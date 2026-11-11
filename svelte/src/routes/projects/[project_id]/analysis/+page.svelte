@@ -205,8 +205,7 @@
 			const summary = areaSummary.data;
 			if (!summary?.features.length) return null;
 			return {
-				addsUp: summary.adds_up_to_region,
-				overlap: summary.file_overlaps,
+				shortfall: summary.shortfall,
 				areas: summary.areas_population,
 				city: summary.region_population
 			};

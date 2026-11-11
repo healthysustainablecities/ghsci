@@ -294,10 +294,6 @@
       "additionalProperties": false,
       "description": "The custom areas a report by areas draws its maps on, and how their\nresidents compare with the city's.",
       "properties": {
-        "adds_up": {
-          "title": "Adds Up",
-          "type": "boolean"
-        },
         "areas_population": {
           "anyOf": [
             {
@@ -313,10 +309,6 @@
           "title": "Count",
           "type": "integer"
         },
-        "overlap": {
-          "title": "Overlap",
-          "type": "boolean"
-        },
         "region_population": {
           "anyOf": [
             {
@@ -327,12 +319,27 @@
             }
           ],
           "title": "Region Population"
+        },
+        "shortfall": {
+          "anyOf": [
+            {
+              "enum": [
+                "overlap",
+                "border_cells_whole",
+                "partial"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Shortfall"
         }
       },
       "required": [
         "count",
-        "adds_up",
-        "overlap",
+        "shortfall",
         "areas_population",
         "region_population"
       ],

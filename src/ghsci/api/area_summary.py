@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable
-from typing import Any, Literal, cast
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -19,8 +19,12 @@ from ghsci.api.indicator_service import IndicatorListItem
 from ghsci.api.layers_service import feature_collection
 from ghsci.indicators.builtins.custom_areas import (
     AREA_TWINS,
+    AreasShortfall,
     areas_add_up,
+    areas_population,
+    areas_shortfall,
 )
+from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
@@ -55,6 +59,8 @@ class AreaSummaryResponse(BaseModel):
     adds_up_to_region: bool
     """The areas' ``area_population`` sums to the region's ``region_population`` within
     a relative 1e-6 (ADR 0021)."""
+    shortfall: AreasShortfall | None
+    """Why the areas do not add up (``areas_shortfall``); None when they do."""
     areas_population: float | None
     """The sum of the areas' ``area_population``; None when an area has none."""
     region_population: float | None
@@ -68,13 +74,15 @@ def area_summary(
     rows: list[FeatureGeoJSONRow],
     *,
     region_population: float | None,
+    methodology: str | None = None,
 ) -> AreaSummaryResponse:
     """The current areas (``rows``) with every computed numeric figure of their grain.
 
     Without a finite value a figure is absent from a feature, not null, so a map's
     no-data test and a list's sort read one thing. ``adds_up_to_region`` is true when
     the areas' ``area_population`` sums to ``region_population`` within a relative
-    ``ADDS_UP_RELATIVE_TOLERANCE``."""
+    ``ADDS_UP_RELATIVE_TOLERANCE``, and ``shortfall`` says why not under the
+    ``methodology`` the results were computed with."""
     computed = [
         item
         for item in items
@@ -106,10 +114,10 @@ def area_summary(
     ]
     overlaps = any(row.properties.get(FILE_OVERLAPS_ATTRIBUTE) for row in rows)
     area_people = [figures[row.id].get("area_population") for row in rows]
-    areas_population = (
-        None
-        if not rows or any(p is None for p in area_people)
-        else math.fsum(cast(list[float], area_people))
+    adds_up = areas_add_up(area_people, region_population)
+    border_cells_whole = (
+        methodology is not None
+        and resolve_methodology(methodology).population_border_cells == "whole"
     )
     return AreaSummaryResponse(
         indicators=[
@@ -122,8 +130,13 @@ def area_summary(
             for item in computed
         ],
         file_overlaps=overlaps,
-        adds_up_to_region=areas_add_up(area_people, region_population),
-        areas_population=areas_population,
+        adds_up_to_region=adds_up,
+        shortfall=areas_shortfall(
+            adds_up=adds_up,
+            file_overlaps=overlaps,
+            border_cells_whole=border_cells_whole,
+        ),
+        areas_population=areas_population(area_people),
         region_population=region_population,
         features=feature_collection(merged, cap=len(merged)).features,
     )

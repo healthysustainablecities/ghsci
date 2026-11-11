@@ -131,6 +131,7 @@ async def get_area_summary(
                 feature_type_slug="custom_area"
             ),
             region_population=region_population,
+            methodology=listing.methodology,
         )
 
     return await get_db_gate(request).run(_build, label="indicators:area-summary")

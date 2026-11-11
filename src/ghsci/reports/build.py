@@ -26,9 +26,14 @@ import shapely
 from ghsci.analytics.snapshots import GenerationSnapshot
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.resolution import resolve_source_selection
-from ghsci.indicators.builtins.custom_areas import areas_add_up
+from ghsci.indicators.builtins.custom_areas import (
+    areas_add_up,
+    areas_population,
+    areas_shortfall,
+)
 from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
+from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins._custom_area_shares import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.reports import figures as F
 from ghsci.reports.context import (
@@ -261,15 +266,15 @@ def build_context(
     if by_areas:
         people = [results.get(_AREA_POPULATION, {}).get(i) for i in areas_wgs84]
         region_population = region_values.get(_REGION_POPULATION)
+        border_cells = resolve_methodology(project.methodology).population_border_cells
         areas = ReportAreas(
             count=len(areas_wgs84),
-            adds_up=areas_add_up(people, region_population),
-            overlap=any(overlaps for _, overlaps in areas_wgs84.values()),
-            areas_population=(
-                None
-                if any(p is None for p in people)
-                else math.fsum(p for p in people if p is not None)
+            shortfall=areas_shortfall(
+                adds_up=areas_add_up(people, region_population),
+                file_overlaps=any(overlaps for _, overlaps in areas_wgs84.values()),
+                border_cells_whole=border_cells == "whole",
             ),
+            areas_population=areas_population(people),
             region_population=region_population,
         )
     return ReportContext(

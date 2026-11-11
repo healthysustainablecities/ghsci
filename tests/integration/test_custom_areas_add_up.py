@@ -523,6 +523,7 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
                 feature_type_slug="custom_area"
             ),
             region_population=one("region_population"),
+            methodology=methodology,
         ),
     )
 
@@ -631,4 +632,8 @@ def test_the_area_summary_says_whether_the_areas_add_up(
 ) -> None:
     methodology, figures = city
     assert figures.summary.adds_up_to_region is (methodology == "legacy_v0")
+    # the tiles cover the city: legacy GHSCI 4.16 falls short of its whole border cells
+    assert figures.summary.shortfall == (
+        None if methodology == "legacy_v0" else "border_cells_whole"
+    )
     assert not figures.summary.file_overlaps

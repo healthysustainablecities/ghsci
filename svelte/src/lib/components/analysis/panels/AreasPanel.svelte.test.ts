@@ -27,7 +27,7 @@ function workspace(overrides: Partial<AnalysisWorkspace>): AnalysisWorkspace {
 		areaMeasure: null,
 		areaRows: [row('North', null)],
 		areasOverlap: false,
-		areasAddUp: { addsUp: true, overlap: false, areas: 1200, city: 1200 },
+		areasAddUp: { shortfall: null, areas: 1200, city: 1200 },
 		selectAreaMeasure: () => {},
 		areaCsv: () => 'name\n',
 		...overrides
@@ -78,7 +78,7 @@ test('areas that overlap say their residents count more than once', async () => 
 	const screen = await render(AreasPanel, {
 		workspace: workspace({
 			areaRows: [row('North', null), row('South', null)],
-			areasAddUp: { addsUp: false, overlap: true, areas: 1520000, city: 1250000 }
+			areasAddUp: { shortfall: 'overlap', areas: 1520000, city: 1250000 }
 		})
 	});
 
@@ -92,14 +92,29 @@ test('areas that overlap say their residents count more than once', async () => 
 test('areas that leave part of the city out say so', async () => {
 	const screen = await render(AreasPanel, {
 		workspace: workspace({
-			areasAddUp: { addsUp: false, overlap: false, areas: 900, city: null }
+			areasAddUp: { shortfall: 'partial', areas: 900, city: null }
 		})
 	});
 
 	await expect
 		.element(screen.getByTestId('areas-add-up'))
 		.toHaveTextContent(
-			"The figures are reported for 1 area. Its residents number 900, the city's —: the areas leave part of the city out."
+			"The figures are reported for 1 area. Its residents number 900, the city's —: the area leaves part of the city out."
+		);
+});
+
+test('under legacy GHSCI 4.16 the city counts its border cells whole', async () => {
+	const screen = await render(AreasPanel, {
+		workspace: workspace({
+			areaRows: [row('North', null), row('South', null)],
+			areasAddUp: { shortfall: 'border_cells_whole', areas: 900, city: 1000 }
+		})
+	});
+
+	await expect
+		.element(screen.getByTestId('areas-add-up'))
+		.toHaveTextContent(
+			"The figures are reported for 2 areas. Their residents number 900, the city's 1,000: under legacy GHSCI 4.16 the city counts every grid cell that touches it whole, so it includes people the areas leave out."
 		);
 });
 

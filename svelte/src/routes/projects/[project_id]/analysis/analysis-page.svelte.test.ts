@@ -941,6 +941,7 @@ function wireAreas() {
 			type: 'FeatureCollection',
 			file_overlaps: false,
 			adds_up_to_region: true,
+			shortfall: null,
 			areas_population: 100,
 			region_population: 100,
 			indicators: [

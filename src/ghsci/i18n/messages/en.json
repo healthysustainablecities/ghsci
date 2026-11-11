@@ -232,7 +232,6 @@
 				"countPlural"
 			],
 			"match": {
-				"countPlural=one": "The figures are reported for {count} area. Its residents number {areas}, the city's {city}: the area overlaps itself, so people in shared parts count in each.",
 				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: the areas overlap, so people in shared parts count in each."
 			}
 		}
@@ -251,6 +250,23 @@
 			"match": {
 				"countPlural=one": "The figures are reported for {count} area. Its residents number {areas}, the city's {city}: the area leaves part of the city out.",
 				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: the areas leave part of the city out."
+			}
+		}
+	],
+	"about_areas_border_cells_whole": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "The figures are reported for {count} area. Its residents number {areas}, the city's {city}: under legacy GHSCI 4.16 the city counts every grid cell that touches it whole, so it includes people the area leaves out.",
+				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: under legacy GHSCI 4.16 the city counts every grid cell that touches it whole, so it includes people the areas leave out."
 			}
 		}
 	],

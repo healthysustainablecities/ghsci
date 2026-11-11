@@ -286,8 +286,7 @@ def test_only_the_pages_with_a_map_print() -> None:
 def test_a_report_by_areas_prints_its_areas_note() -> None:
     areas = ReportAreas(
         count=4,
-        adds_up=False,
-        overlap=True,
+        shortfall="overlap",
         areas_population=1_200_000.0,
         region_population=1_000_000.0,
     )

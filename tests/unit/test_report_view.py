@@ -624,8 +624,7 @@ def _areas_note(tag: str, **fields: object) -> str | None:
     areas = ReportAreas(
         **{
             "count": 4,
-            "adds_up": True,
-            "overlap": False,
+            "shortfall": None,
             "areas_population": 1_000_000.0,
             "region_population": 1_000_000.0,
         }
@@ -646,8 +645,7 @@ def test_the_about_page_says_the_areas_add_up_to_the_city() -> None:
 def test_the_about_page_says_overlapping_areas_count_people_in_each() -> None:
     note = _areas_note(
         "en",
-        adds_up=False,
-        overlap=True,
+        shortfall="overlap",
         areas_population=1_200_000.0,
     )
     assert note == (
@@ -658,10 +656,22 @@ def test_the_about_page_says_overlapping_areas_count_people_in_each() -> None:
 
 
 def test_the_about_page_says_the_areas_leave_part_of_the_city_out() -> None:
-    note = _areas_note("en", adds_up=False, areas_population=800_000.0)
+    note = _areas_note("en", shortfall="partial", areas_population=800_000.0)
     assert note == (
         "The figures are reported for 4 areas. Their residents number 800,000, "
         "the city's 1,000,000: the areas leave part of the city out."
+    )
+
+
+def test_the_about_page_says_legacy_counts_the_citys_border_cells_whole() -> None:
+    note = _areas_note("en", shortfall="border_cells_whole", areas_population=900_000.0)
+    assert note == (
+        "The figures are reported for 4 areas. Their residents number 900,000, "
+        "the city's 1,000,000: under legacy GHSCI 4.16 the city counts every grid "
+        "cell that touches it whole, so it includes people the areas leave out."
+    )
+    assert _areas_note("es", shortfall="border_cells_whole").endswith(  # type: ignore[union-attr]
+        "así que incluye personas que las áreas dejan fuera."
     )
 
 

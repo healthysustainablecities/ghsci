@@ -207,3 +207,29 @@ def test_the_stored_cell_shares_stay_out_of_the_features() -> None:
     assert "cell_people_shares" not in properties
     assert "cell_area_shares" not in properties
     assert properties["analysed_share"] == 0.5
+
+
+def _shortfall(
+    area_people: list[float | None], methodology: str | None, *, overlaps: bool = False
+) -> str | None:
+    rows = [
+        _row(f"Area {n}", file_overlaps=overlaps) for n, _ in enumerate(area_people)
+    ]
+    people = uuid4()
+    values = {people: {r.id: p for r, p in zip(rows, area_people, strict=True)}}
+    return area_summary(
+        [_item("area_population", result_set_id=people)],
+        lambda rsid: values[rsid],
+        rows,
+        region_population=100.0,
+        methodology=methodology,
+    ).shortfall
+
+
+def test_the_shortfall_names_why_the_areas_do_not_add_up() -> None:
+    assert _shortfall([60.0, 40.0], "legacy_v4_16") is None
+    assert _shortfall([70.0, 60.0], "legacy_v4_16", overlaps=True) == "overlap"
+    # legacy GHSCI 4.16 counts the region's border cells whole
+    assert _shortfall([60.0, 30.0], "legacy_v4_16") == "border_cells_whole"
+    assert _shortfall([60.0, 30.0], "legacy_v0") == "partial"
+    assert _shortfall([60.0, 30.0], None) == "partial"

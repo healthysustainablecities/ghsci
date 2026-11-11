@@ -7705,6 +7705,22 @@
             "type": "boolean",
             "title": "Adds Up To Region"
           },
+          "shortfall": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "overlap",
+                  "border_cells_whole",
+                  "partial"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shortfall"
+          },
           "areas_population": {
             "anyOf": [
               {
@@ -7741,6 +7757,7 @@
           "indicators",
           "file_overlaps",
           "adds_up_to_region",
+          "shortfall",
           "areas_population",
           "region_population",
           "features"

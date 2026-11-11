@@ -133,7 +133,7 @@ population-weighted centroid (ONS best-fit, LODES).
    (`snap_to_bounds`, through `bounds_gate`), under this method too. Under it custom areas keep ADR 0020's rule, for
    people (planar area share), the loader storing no shares; their points follow the rule above.
    Whether a project's areas add up to the city is read from the results, not inferred
-   from the method or the file: the area summary's `adds_up_to_region` (`_adds_up`) is
+   from the method or the file: the area summary's `adds_up_to_region` (`areas_add_up`) is
    true when Σ `area_population` equals `region_population` within a relative 1e-6
    (`ADDS_UP_RELATIVE_TOLERANCE`), and false before either has been computed. The region
    figure comes from `region_value`, the reader the city summary uses too. It is a

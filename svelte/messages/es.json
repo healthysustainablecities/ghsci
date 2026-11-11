@@ -125,12 +125,21 @@
 	"appearance_description": "Cómo se ve la aplicación en este dispositivo. Se guarda solo en este navegador, así que se mantiene al cerrar sesión.",
 	"appearance_title": "Apariencia",
 	"areas_column_area": "Área",
+	"areas_dont_add_up_border_cells_whole": [
+		{
+			"declarations": ["input count", "input areas", "input city", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: con el método del GHSCI 4.16 original, la ciudad cuenta enteras todas las celdas de la cuadrícula que la tocan, así que incluye personas que el área deja fuera.",
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: con el método del GHSCI 4.16 original, la ciudad cuenta enteras todas las celdas de la cuadrícula que la tocan, así que incluye personas que las áreas dejan fuera."
+			}
+		}
+	],
 	"areas_dont_add_up_overlap": [
 		{
 			"declarations": ["input count", "input areas", "input city", "local countPlural = count: plural"],
 			"selectors": ["countPlural"],
 			"match": {
-				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: las áreas se superponen, por lo que las personas de las partes compartidas cuentan en cada una.",
 				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las áreas se superponen, por lo que las personas de las partes compartidas cuentan en cada una."
 			}
 		}
@@ -140,7 +149,7 @@
 			"declarations": ["input count", "input areas", "input city", "local countPlural = count: plural"],
 			"selectors": ["countPlural"],
 			"match": {
-				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: las áreas dejan parte de la ciudad fuera.",
+				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: el área deja parte de la ciudad fuera.",
 				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las áreas dejan parte de la ciudad fuera."
 			}
 		}

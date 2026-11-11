@@ -22,10 +22,14 @@
 	const people = (value: number | null) => (value === null ? '—' : formatHeadline(value, 'people'));
 	// The areas' residents against the city's, said as the report says it.
 	const addUp = $derived(workspace.areasAddUp);
+	const notes = {
+		overlap: msg.areas_dont_add_up_overlap,
+		border_cells_whole: msg.areas_dont_add_up_border_cells_whole,
+		partial: msg.areas_dont_add_up_partial
+	};
 	const addUpNote = $derived.by(() => {
-		if (!addUp || addUp.addsUp) return null;
-		const note = addUp.overlap ? msg.areas_dont_add_up_overlap : msg.areas_dont_add_up_partial;
-		return note({
+		if (!addUp?.shortfall) return null;
+		return notes[addUp.shortfall]({
 			count: workspace.areaRows.length,
 			areas: people(addUp.areas),
 			city: people(addUp.city)

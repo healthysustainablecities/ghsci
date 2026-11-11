@@ -427,6 +427,35 @@ def areas_add_up(
     )
 
 
+def areas_population(area_people: Sequence[float | None]) -> float | None:
+    """The areas' people summed; None without areas, or when an area has no finite
+    count."""
+    if not area_people or any(p is None or not math.isfinite(p) for p in area_people):
+        return None
+    return math.fsum(cast(Sequence[float], area_people))
+
+
+AreasShortfall = Literal["overlap", "border_cells_whole", "partial"]
+"""Why the areas' people do not add up to the region's: the file's areas overlap, so
+people in shared parts count in each; the region counts every grid cell touching it
+whole (legacy GHSCI 4.16's ``population_border_cells == "whole"``), so it holds people
+no area does; or the areas leave part of the region out."""
+
+
+def areas_shortfall(
+    *, adds_up: bool, file_overlaps: bool, border_cells_whole: bool
+) -> AreasShortfall | None:
+    """Why the areas do not add up (``areas_add_up``), the first reason that holds of
+    overlap, whole border cells and a partial cover; None when they add up."""
+    if adds_up:
+        return None
+    if file_overlaps:
+        return "overlap"
+    if border_cells_whole:
+        return "border_cells_whole"
+    return "partial"
+
+
 # The walkability z-scores per area (ADR 0021, decision 5): the population-weighted
 # mean of the cell z-scores, the same arithmetic as ``_WEIGHTED``. They are declared
 # here and not as ``Rollup`` rows, which would also generate region ``pop_z_*``
@@ -907,7 +936,10 @@ _REGISTERED = (
 __all__ = [
     "ADDS_UP_RELATIVE_TOLERANCE",
     "AREA_TWINS",
+    "AreasShortfall",
     "areas_add_up",
+    "areas_population",
+    "areas_shortfall",
     "area_slug",
     "compute_area_grid_cell_count",
     "compute_area_intersection_count",

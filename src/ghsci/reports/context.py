@@ -17,6 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.catalog.attribution import Credit
+from ghsci.indicators.builtins.custom_areas import AreasShortfall
 from ghsci.settings.reporting import ReportingConfig
 
 SCHEMA_VERSION = 8
@@ -158,10 +159,9 @@ class ReportAreas(BaseModel):
     model_config = _CONFIG
 
     count: int
-    adds_up: bool
-    """The areas' residents sum to the city's (``areas_add_up``)."""
-    overlap: bool
-    """The file's areas overlap, so people in shared parts count in each."""
+    shortfall: AreasShortfall | None
+    """Why the areas' residents do not sum to the city's (``areas_shortfall``); None
+    when they do."""
     areas_population: float | None
     """The sum of the areas' residents; None when an area has none."""
     region_population: float | None

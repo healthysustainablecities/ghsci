@@ -440,9 +440,11 @@ AREA_VALUES = {
 }
 
 
-def _with_areas(root: Path, *, overlaps: bool = False) -> Path:
+def _with_areas(
+    root: Path, *, overlaps: bool = False, region_population: float = 1000.0
+) -> Path:
     """The snapshot, with the custom areas' layer and their results."""
-    write_snapshot(root, REGION_VALUES | {"region_population": 1000.0})
+    write_snapshot(root, REGION_VALUES | {"region_population": region_population})
     directory = root / "snapshots" / GENERATION
     figures = {slug: (10.0 + k, 20.0 + k) for k, slug in enumerate(AREA_MAPS.values())}
     figures |= AREA_VALUES
@@ -509,17 +511,33 @@ def test_build_context_draws_areas_when_reporting_by_areas(tmp_path: Path) -> No
     assert context.areas is not None
     assert (
         context.areas.count,
-        context.areas.adds_up,
-        context.areas.overlap,
+        context.areas.shortfall,
         context.areas.areas_population,
         context.areas.region_population,
-    ) == (2, True, False, 1000.0, 1000.0)
+    ) == (2, None, 1000.0, 1000.0)
 
 
 def test_the_areas_say_when_they_overlap(tmp_path: Path) -> None:
-    snapshot = open_generation_snapshot(_with_areas(tmp_path, overlaps=True))
+    snapshot = open_generation_snapshot(
+        _with_areas(tmp_path, overlaps=True, region_population=800.0)
+    )
     context = build_context(snapshot, _by_areas())
-    assert context.areas is not None and context.areas.overlap
+    assert context.areas is not None and context.areas.shortfall == "overlap"
+
+
+def test_the_areas_say_why_they_fall_short_of_the_city(tmp_path: Path) -> None:
+    """Short of the city's people: under legacy GHSCI 4.16 its whole border cells
+    hold people no area does; otherwise the areas leave part of it out."""
+    snapshot = open_generation_snapshot(_with_areas(tmp_path, region_population=1200.0))
+
+    def shortfall(methodology: str) -> str | None:
+        project = _by_areas().model_copy(update={"methodology": methodology})
+        context = build_context(snapshot, project)
+        assert context.areas is not None
+        return context.areas.shortfall
+
+    assert shortfall("legacy_v4_16") == "border_cells_whole"
+    assert shortfall("legacy_v0") == "partial"
 
 
 def test_build_context_falls_back_to_grid_without_published_areas(

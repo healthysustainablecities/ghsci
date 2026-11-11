@@ -885,20 +885,32 @@ def _seed_area_populations(
     return items
 
 
+def _area_summary(
+    backend: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    pid: ProjectId,
+    items: list[IndicatorListItem],
+    methodology: str | None = None,
+) -> dict[str, Any]:
+    monkeypatch.setattr(
+        indicator_routes,
+        "_listing",
+        lambda *_: IndicatorListResponse.model_construct(
+            items=items, methodology=methodology
+        ),
+    )
+    resp = TestClient(create_app(backend)).get(f"/api/v1/projects/{pid}/area-summary")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
 def _adds_up(
     backend: Any,
     monkeypatch: pytest.MonkeyPatch,
     pid: ProjectId,
     items: list[IndicatorListItem],
 ) -> bool:
-    monkeypatch.setattr(
-        indicator_routes,
-        "_listing",
-        lambda *_: IndicatorListResponse.model_construct(items=items),
-    )
-    resp = TestClient(create_app(backend)).get(f"/api/v1/projects/{pid}/area-summary")
-    assert resp.status_code == 200, resp.text
-    return resp.json()["adds_up_to_region"]
+    return _area_summary(backend, monkeypatch, pid, items)["adds_up_to_region"]
 
 
 @pytest.mark.integration
@@ -931,3 +943,28 @@ def test_area_summary_adds_up_reads_the_regions_population(
         region_computed=region_computed,
     )
     assert _adds_up(backend, monkeypatch, pid, items) is expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("methodology", "expected"),
+    [("legacy_v4_16", "border_cells_whole"), ("legacy_v0", "partial")],
+)
+def test_area_summary_shortfall_reads_the_runs_methodology(
+    backend: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    methodology: str,
+    expected: str,
+) -> None:
+    """Short of the region's people, the route says why under the methodology the
+    results were computed with."""
+    pid = ProjectId(uuid4())
+    items = _seed_area_populations(
+        backend,
+        pid,
+        region_people=100.0,
+        area_people=[60.0, 30.0],
+        region_computed=True,
+    )
+    summary = _area_summary(backend, monkeypatch, pid, items, methodology)
+    assert summary["shortfall"] == expected
