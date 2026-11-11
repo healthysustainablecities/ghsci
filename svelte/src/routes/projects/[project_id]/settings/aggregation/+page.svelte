@@ -13,13 +13,16 @@
 	const uid = $props.id();
 	const saved = $derived(projectStore.config.custom_areas);
 
-	// `custom_areas` needs a file, so Custom areas chosen before any upload lives
+	// With a file the draft says (`report_by_areas`, absent is the grid). Without one
+	// `custom_areas` cannot exist, so Custom areas chosen before any upload lives
 	// here until the upload saves it. Seeded from the draft, so removing the file
 	// leaves the choice where it was.
 	let chosen = $state<ResultsBy>(
 		untrack(() => (projectStore.config.custom_areas?.report_by_areas ? 'areas' : 'grid'))
 	);
-	const resultsBy = $derived<ResultsBy>(saved?.report_by_areas ? 'areas' : chosen);
+	const resultsBy = $derived<ResultsBy>(
+		saved ? (saved.report_by_areas ? 'areas' : 'grid') : chosen
+	);
 
 	// Grid keeps the file and its settings: removing it is the editor's own button.
 	function choose(value: ResultsBy): void {

@@ -130,3 +130,14 @@ test('a draft saved before report_by_areas existed reads as Grid and still previ
 		.poll(() => post.mock.calls.some(([path]) => path === '/api/v1/custom-areas/preview'))
 		.toBe(true);
 });
+
+test('with a file saved, the choice follows report_by_areas when it changes underneath', async () => {
+	projectStore.config.custom_areas = { ...FILE, report_by_areas: true };
+	const screen = await mount();
+	await expect.element(choice(screen, 'Custom areas')).toBeChecked();
+
+	// e.g. an undo, or a draft reloaded: not a click on the page
+	projectStore.config.custom_areas = { ...FILE, report_by_areas: false };
+
+	await expect.element(choice(screen, 'Grid')).toBeChecked();
+});
