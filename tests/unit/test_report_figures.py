@@ -309,3 +309,37 @@ def test_an_area_map_says_so_and_outlines_its_areas() -> None:
     assert 'stroke="#ffffff"' in drawn.svg
     grid = F.report_map("walkability", areas, None)
     assert not grid.by_areas and 'stroke="#ffffff"' not in grid.svg
+
+
+def test_overlapping_areas_are_painted_largest_first() -> None:
+    """A barrio inside its district stays visible: overlapping areas are filled one
+    by one, largest first, whatever their colours or their order in the file."""
+    district, barrio = shapely.box(0, 0, 200, 200), shapely.box(50, 50, 100, 100)
+    areas = [(barrio, "#111111"), (district, "#eeeeee")]
+    extent = (0.0, 0.0, 200.0, 200.0)
+    svg = F.map_svg(areas, extent=extent, width_pt=200, outline=True, overlapping=True)
+    assert svg.index('fill="#eeeeee"') < svg.index('fill="#111111"')
+    assert 'stroke="#ffffff"' in svg  # the outlines stay
+    drawn = F.report_map(
+        "public_transport",
+        [(barrio, 90.0), (district, 10.0)],
+        None,
+        by_areas=True,
+        overlapping=True,
+    )
+    district_fill = F.batlow_hex(10.0, 0.0, 100.0)
+    barrio_fill = F.batlow_hex(90.0, 0.0, 100.0)
+    assert drawn.svg.index(f'fill="{district_fill}"') < drawn.svg.index(
+        f'fill="{barrio_fill}"'
+    )
+
+
+def test_areas_that_do_not_overlap_are_painted_by_colour() -> None:
+    """Without overlap the map is drawn as before, one path per colour."""
+    areas = [
+        (shapely.box(0, 0, 100, 100), "#111111"),
+        (shapely.box(100, 0, 200, 100), "#111111"),
+    ]
+    extent = (0.0, 0.0, 200.0, 100.0)
+    svg = F.map_svg(areas, extent=extent, width_pt=200, outline=True)
+    assert svg.count('fill="#111111"') == 1

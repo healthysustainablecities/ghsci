@@ -229,6 +229,7 @@ def map_svg(
     boundary: Any = None,
     on_top: Sequence[Any] = (),
     outline: bool = False,
+    overlapping: bool = False,
 ) -> str:
     """A text-free SVG map: ``cells`` (projected shapely polygons, each with
     its fill colour or None for no fill) inside ``extent``, drawn ``width_pt``
@@ -239,6 +240,8 @@ def map_svg(
 
     Cells of one colour are drawn as one path, and ``fill_opacity`` applies to
     the cells as a whole (no seams, no double opacity where colours meet).
+    ``overlapping`` polygons (areas that overlap) are filled one by one instead,
+    largest first, so an area inside another is painted over it and stays seen.
     Coordinates are snapped to a 0.1 pt grid and normalised, so the same cells
     give the same bytes on any machine.
     """
@@ -253,13 +256,20 @@ def map_svg(
         )
         return shapely.normalize(shapely.set_precision(flipped, SVG_GRID))
 
-    by_colour: dict[str, list[Any]] = {}
+    coloured: list[tuple[Any, str]] = []
     edges: list[Any] = []
     for geometry, colour in cells:
         if colour is not None:
-            by_colour.setdefault(colour, []).append(geometry)
+            coloured.append((geometry, colour))
         if outline:
             edges.append(shapely.boundary(geometry))
+    if overlapping:
+        fills = sorted(coloured, key=lambda cell: -shapely.area(cell[0]))
+    else:
+        by_colour: dict[str, list[Any]] = {}
+        for geometry, colour in coloured:
+            by_colour.setdefault(colour, []).append(geometry)
+        fills = [(_merge(by_colour[colour]), colour) for colour in sorted(by_colour)]
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(width_pt)} '
         f'{_n(height_pt)}" width="{_n(width_pt)}pt" height="{_n(height_pt)}pt">'
@@ -274,11 +284,10 @@ def map_svg(
     # colours meet they overlap by the outline instead of leaving a hairline
     # seam, and the overlap is composited before the group's opacity applies.
     parts.append("<g>" if fill_opacity == 1 else f'<g opacity="{fill_opacity:g}">')
-    for colour in sorted(by_colour):
-        shape = to_svg(_merge(by_colour[colour]))
+    for shape, colour in fills:
         parts.append(
             f'<path fill="{colour}" stroke="{colour}" stroke-width="{_SEAM:g}" '
-            f'fill-rule="evenodd" d="{_path(shape)}"/>'
+            f'fill-rule="evenodd" d="{_path(to_svg(shape))}"/>'
         )
     parts.append("</g>")
     if edges:  # one path, an edge two polygons share drawn once
@@ -907,11 +916,13 @@ def report_map(
     criteria: float | None = None,
     on_top: Sequence[Any] = (),
     by_areas: bool = False,
+    overlapping: bool = False,
 ) -> ReportMap:
     """A map for the report: ``cells`` (projected polygons with their value;
     NaN for none) coloured as legacy colours them, inside legacy's extent, with
     the polygons ``on_top`` over them. ``by_areas``: the polygons are custom
-    areas, drawn on their area kind (``map_kind``) and outlined."""
+    areas, drawn on their area kind (``map_kind``) and outlined;
+    ``overlapping``: they overlap, and are painted largest first (``map_svg``)."""
     kind = map_kind(name, by_areas)
     geometries, values = zip(*cells, strict=True)
     finite = [v for v in values if not math.isnan(v)]
@@ -941,6 +952,7 @@ def report_map(
         boundary=boundary,
         on_top=on_top,
         outline=by_areas,
+        overlapping=overlapping,
     )
     return ReportMap(
         svg=svg,

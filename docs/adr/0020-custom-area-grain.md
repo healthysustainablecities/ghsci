@@ -103,8 +103,11 @@ and what the report draws.
 - **Report.** When the project reports by areas and the snapshot has areas, the report
   draws its nine maps by area (`AREA_MAPS` in `reports/build.py`), each area edged in
   white so neighbours of one colour stay apart, and the About these figures page gains an Areas note saying
-  whether the areas' residents add up to the city's. Heat vulnerability by area is the
-  share of the area's people in the most vulnerable class, shown as a percentage. The
+  whether the areas' residents add up to the city's, and if not why (`areas_shortfall`).
+  Overlapping areas are painted largest first, so an area inside another stays seen. A
+  density map by area is each area's gross density, so it carries no neighbourhood
+  target and is titled per km² of each area. Heat vulnerability and the access maps by
+  area are shares of the area's people, their ticks percentages. The
   snapshot now carries the `custom_area` table (`custom_area.parquet`) with its
   `file_overlaps` flag. A project that does not report by areas renders the report it
   did before.

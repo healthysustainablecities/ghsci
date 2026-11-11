@@ -14,6 +14,7 @@ import pytest
 import shapely
 
 from ghsci.analytics.snapshots import open_generation_snapshot
+from ghsci.reports import figures as F
 from ghsci.reports.build import (
     AREA_MAPS,
     MAPS,
@@ -502,12 +503,9 @@ def test_build_context_draws_areas_when_reporting_by_areas(tmp_path: Path) -> No
     assert set(context.maps) == set(MAPS)
     assert all(drawn.by_areas for drawn in context.maps.values())
     density = context.maps["population_density"]
-    # the areas' people per km², with the grid map's 25-city target
-    assert (density.data_min, density.data_max, density.criteria) == (
-        1000.0,
-        3000.0,
-        5700.0,
-    )
+    assert (density.data_min, density.data_max) == (1000.0, 3000.0)
+    # an area's gross density is not a neighbourhood's: no 25-city target
+    assert all(drawn.criteria is None for drawn in context.maps.values())
     assert context.areas is not None
     assert (
         context.areas.count,
@@ -515,6 +513,25 @@ def test_build_context_draws_areas_when_reporting_by_areas(tmp_path: Path) -> No
         context.areas.areas_population,
         context.areas.region_population,
     ) == (2, None, 1000.0, 1000.0)
+
+
+def test_overlapping_areas_are_painted_largest_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drawn: dict[str, bool] = {}
+    report_map = F.report_map
+
+    def spy(name: str, *args: Any, **kwargs: Any) -> Any:
+        drawn[name] = kwargs["overlapping"]
+        return report_map(name, *args, **kwargs)
+
+    monkeypatch.setattr(F, "report_map", spy)
+    for overlaps in (True, False):
+        snapshot = open_generation_snapshot(
+            _with_areas(tmp_path / str(overlaps), overlaps=overlaps)
+        )
+        build_context(snapshot, _by_areas())
+        assert set(drawn.values()) == {overlaps}
 
 
 def test_the_areas_say_when_they_overlap(tmp_path: Path) -> None:

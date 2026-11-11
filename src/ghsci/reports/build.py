@@ -198,6 +198,7 @@ def build_context(
             strict=True,
         )
     )
+    overlapping = by_areas and any(o for _, o in areas_wgs84.values())
     for name, slug in MAPS.items():
         if name == "public_transport" and not frequent:
             slug = _PT_ANY
@@ -211,8 +212,8 @@ def build_context(
         ]
         if not valued:
             continue
-        # the target is the grid indicator's, by areas too
-        threshold = reference.thresholds.get(slug)
+        # the target is a neighbourhood's: an area's gross density has none
+        threshold = None if by_areas else reference.thresholds.get(slug)
         drawn = F.report_map(
             name,
             valued,
@@ -224,6 +225,7 @@ def build_context(
                 else ()
             ),
             by_areas=by_areas,
+            overlapping=overlapping,
         )
         if imagery is not None:
             drawn = drawn.model_copy(
@@ -271,7 +273,7 @@ def build_context(
             count=len(areas_wgs84),
             shortfall=areas_shortfall(
                 adds_up=areas_add_up(people, region_population),
-                file_overlaps=any(overlaps for _, overlaps in areas_wgs84.values()),
+                file_overlaps=overlapping,
                 border_cells_whole=border_cells == "whole",
             ),
             areas_population=areas_population(people),

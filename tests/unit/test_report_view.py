@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -22,7 +23,7 @@ from ghsci.reports.context import (
     ReportPicture,
     ReportStudyRegion,
 )
-from ghsci.reports.view import _temperature, build_view
+from ghsci.reports.view import _MAPS, _temperature, build_view
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
 from tests._support.reports import (
     green_and_heat_maps,
@@ -600,6 +601,17 @@ def test_every_language_can_fill_the_green_and_heat_phrases(path: Path) -> None:
 def test_the_area_heat_map_reads_in_percent_of_residents() -> None:
     """By area the heat vulnerability map is a share of residents: its ticks are
     percentages and its caption says what is shared."""
+    view = _area_view("heat_vulnerability")
+    words = [
+        t["body"]
+        for t in view["figures"]["global_urban_heat_vulnerability_index"]["texts"]
+    ]
+    assert {"0%", "100%", "Residents in the most vulnerable class"} <= set(words)
+    assert not {"Low", "High", "Heat vulnerability"} & set(words)
+
+
+def _area_view(name: str, tag: str = "en") -> dict[str, Any]:
+    """The view of a report whose ``name`` map is drawn by area."""
     import shapely
 
     base = las_palmas_context()
@@ -607,17 +619,52 @@ def test_the_area_heat_map_reads_in_percent_of_residents() -> None:
         (shapely.box(1_810_000, 977_000, 1_811_000, 978_000), 12.0),
         (shapely.box(1_811_000, 977_000, 1_812_000, 978_000), 48.0),
     ]
-    drawn = F.report_map("heat_vulnerability", areas, None, by_areas=True)
-    view = build_view(
-        base.model_copy(update={"maps": {**base.maps, "heat_vulnerability": drawn}}),
-        "en",
-    )
-    words = [
-        t["body"]
-        for t in view["figures"]["global_urban_heat_vulnerability_index"]["texts"]
-    ]
-    assert {"0%", "100%", "Residents in the most vulnerable class"} <= set(words)
-    assert not {"Low", "High", "Heat vulnerability"} & set(words)
+    drawn = F.report_map(name, areas, None, by_areas=True)
+    context = base.model_copy(update={"maps": {**base.maps, name: drawn}})
+    return build_view(context, tag)
+
+
+@pytest.mark.parametrize(
+    ("name", "element", "heading"),
+    [
+        (
+            "population_density",
+            "local_nh_population_density",
+            "Residents per km² of each area",
+        ),
+        (
+            "intersection_density",
+            "local_nh_intersection_density",
+            "Street intersections per km² of each area",
+        ),
+    ],
+)
+def test_the_area_density_maps_are_titled_by_area(
+    name: str, element: str, heading: str
+) -> None:
+    view = _area_view(name)
+    key = _MAPS[element][1]
+    assert view["texts"][key] == heading
+    assert view["figures"][element]["layers"][-2]["alt"] == heading
+    grid = build_view(las_palmas_context(), "en")
+    assert grid["texts"][key].startswith("Neighbourhood ")
+    assert _area_view(name, "es")["texts"][key].endswith("de cada área")
+
+
+@pytest.mark.parametrize(
+    ("name", "element"),
+    [
+        ("public_transport", "pct_access_500m_pt.jpg"),
+        ("public_open_space", "pct_access_500m_public_open_space_large_score"),
+        ("green_space_access", "green_space_accessibility"),
+    ],
+)
+def test_the_area_access_maps_read_in_percent_of_residents(
+    name: str, element: str
+) -> None:
+    words = [t["body"] for t in _area_view(name)["figures"][element]["texts"]]
+    assert {"0%", "100%"} <= set(words)
+    assert not {"No", "Yes"} & set(words)
 
 
 def _areas_note(tag: str, **fields: object) -> str | None:

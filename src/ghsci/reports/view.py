@@ -233,9 +233,10 @@ def build_view(
         )
     for element, (name, heading) in _MAPS.items():
         if name in context.maps:
-            figures[element] = _map(
-                cat, name, context.maps[name], measure, texts[heading]
-            )
+            drawn = context.maps[name]
+            if drawn.by_areas and name in _AREA_HEADINGS:
+                texts[heading] = cat.t(_AREA_HEADINGS[name])
+            figures[element] = _map(cat, name, drawn, measure, texts[heading])
 
     shifts: dict[str, dict[str, float]] = {}
     if len(title_line2) > 70:  # check_and_update_report_title_layout :2370-2384
@@ -354,6 +355,13 @@ _MAPS = {
     "global_urban_heat_vulnerability_index": ("heat_vulnerability", "guhvi_header"),
 }
 
+#: A density map drawn by area is each area's gross density, not a neighbourhood's: its
+#: heading says so.
+_AREA_HEADINGS: dict[MapName, str] = {
+    "population_density": "area_population_density_heading",
+    "intersection_density": "area_intersection_density_heading",
+}
+
 #: A page printed only for a project with its map, as legacy's ``spatial_ee`` sheet
 #: prints these for a project with Earth Engine. A project with neither family has
 #: legacy's twelve pages.
@@ -379,13 +387,17 @@ def _map(
     vmin, vmax = kind.value_range or (drawn.data_min, drawn.data_max)
     # by area, the share of residents in the most vulnerable class
     vulnerable_share = drawn.by_areas and name == "heat_vulnerability"
+    # by area, a 0-100 map is a share of residents, not a cell's no or yes
+    percent = name == "green_cover" or (
+        drawn.by_areas and kind.value_range == (0.0, 100.0)
+    )
 
     def label(tick: float) -> str:
         if name == "walkability":
             return {-6.0: cat.t("low"), 0.0: cat.t("average"), 6.0: cat.t("high")}.get(
                 tick, ""
             )
-        if name == "green_cover" or vulnerable_share:
+        if percent:
             return cat.percent(tick, 0)
         if name == "land_surface_temperature":
             return _temperature(cat, tick)
