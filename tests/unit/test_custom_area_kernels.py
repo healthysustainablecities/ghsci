@@ -694,22 +694,35 @@ def test_areas_population_needs_every_area_counted() -> None:
 
 
 @pytest.mark.parametrize(
-    ("adds_up", "file_overlaps", "border_cells_whole", "expected"),
+    ("area_people", "region", "file_overlaps", "border_cells_whole", "expected"),
     [
-        (True, True, True, None),
-        (False, True, True, "overlap"),
-        (False, False, True, "border_cells_whole"),
-        (False, False, False, "partial"),
+        ([60.0, 40.0], 100.0, True, True, None),
+        ([70.0, 60.0], 100.0, True, True, "overlap"),
+        ([60.0, 30.0], 100.0, False, True, "border_cells_whole"),
+        ([60.0, 30.0], 100.0, False, False, "partial"),
+        # Unknown is no shortfall: no reason, whatever else holds.
+        ([None, None], 100.0, True, True, None),
+        ([60.0, None], 100.0, False, False, None),
+        ([60.0, math.nan], 100.0, False, False, None),
+        ([], 100.0, False, False, None),
+        ([60.0, 30.0], None, True, True, None),
+        ([60.0, 30.0], 0.0, False, False, None),
+        ([60.0, 30.0], math.inf, False, False, None),
     ],
 )
 def test_areas_shortfall_names_the_first_reason(
-    adds_up: bool, file_overlaps: bool, border_cells_whole: bool, expected: str | None
+    area_people: list[float | None],
+    region: float | None,
+    file_overlaps: bool,
+    border_cells_whole: bool,
+    expected: str | None,
 ) -> None:
     from ghsci.indicators.builtins.custom_areas import areas_shortfall
 
     assert (
         areas_shortfall(
-            adds_up=adds_up,
+            area_people=area_people,
+            region_population=region,
             file_overlaps=file_overlaps,
             border_cells_whole=border_cells_whole,
         )

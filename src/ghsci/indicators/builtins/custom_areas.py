@@ -443,11 +443,25 @@ no area does; or the areas leave part of the region out."""
 
 
 def areas_shortfall(
-    *, adds_up: bool, file_overlaps: bool, border_cells_whole: bool
+    *,
+    area_people: Sequence[float | None],
+    region_population: float | None,
+    file_overlaps: bool,
+    border_cells_whole: bool,
 ) -> AreasShortfall | None:
     """Why the areas do not add up (``areas_add_up``), the first reason that holds of
-    overlap, whole border cells and a partial cover; None when they add up."""
-    if adds_up:
+    overlap, whole border cells and a partial cover; None when they add up.
+
+    None too, with no reason and so no note, unless both totals are known: the areas'
+    (``areas_population``) and the region's, finite and above zero. A total not yet
+    computed is not a shortfall."""
+    if areas_population(area_people) is None:
+        return None
+    if region_population is None or not (
+        math.isfinite(region_population) and region_population > 0
+    ):
+        return None
+    if areas_add_up(area_people, region_population):
         return None
     if file_overlaps:
         return "overlap"

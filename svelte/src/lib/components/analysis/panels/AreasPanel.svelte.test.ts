@@ -124,3 +124,12 @@ test('areas that add up to the city need no note', async () => {
 	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
 	expect(screen.getByTestId('areas-add-up').query()).toBeNull();
 });
+
+test('areas whose people are not yet counted say nothing of the city', async () => {
+	const screen = await render(AreasPanel, {
+		workspace: workspace({ areasAddUp: { shortfall: null, areas: null, city: null } })
+	});
+
+	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
+	expect(screen.getByTestId('areas-add-up').query()).toBeNull();
+});

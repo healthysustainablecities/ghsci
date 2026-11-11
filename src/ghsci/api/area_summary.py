@@ -60,7 +60,8 @@ class AreaSummaryResponse(BaseModel):
     """The areas' ``area_population`` sums to the region's ``region_population`` within
     a relative 1e-6 (ADR 0021)."""
     shortfall: AreasShortfall | None
-    """Why the areas do not add up (``areas_shortfall``); None when they do."""
+    """Why the areas do not add up (``areas_shortfall``); None when they do, and while
+    either population is not yet known."""
     areas_population: float | None
     """The sum of the areas' ``area_population``; None when an area has none."""
     region_population: float | None
@@ -74,7 +75,7 @@ def area_summary(
     rows: list[FeatureGeoJSONRow],
     *,
     region_population: float | None,
-    methodology: str | None = None,
+    methodology: str | None,
 ) -> AreaSummaryResponse:
     """The current areas (``rows``) with every computed numeric figure of their grain.
 
@@ -82,7 +83,7 @@ def area_summary(
     no-data test and a list's sort read one thing. ``adds_up_to_region`` is true when
     the areas' ``area_population`` sums to ``region_population`` within a relative
     ``ADDS_UP_RELATIVE_TOLERANCE``, and ``shortfall`` says why not under the
-    ``methodology`` the results were computed with."""
+    ``methodology`` the results were computed with (None: no run yet, so none)."""
     computed = [
         item
         for item in items
@@ -132,7 +133,8 @@ def area_summary(
         file_overlaps=overlaps,
         adds_up_to_region=adds_up,
         shortfall=areas_shortfall(
-            adds_up=adds_up,
+            area_people=area_people,
+            region_population=region_population,
             file_overlaps=overlaps,
             border_cells_whole=border_cells_whole,
         ),

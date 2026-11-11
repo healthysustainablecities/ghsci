@@ -96,8 +96,11 @@ def _region_file_spec(project_config: ProjectConfig) -> dict[str, Any]:
         exclude={"kind", "buffer_m", *_REGION_FILE_PROVENANCE_FIELDS},
         exclude_none=True,
     )
-    if "source_crs" not in spec:
-        spec["source_crs"] = source_crs_for(None, project_config.default_source_crs)
+    # One rule for a region file, here and in the preview: absent or empty falls back
+    # to the project default, then EPSG:4326.
+    spec["source_crs"] = source_crs_for(
+        spec.get("source_crs"), project_config.default_source_crs
+    )
     spec["path"] = _resolved_locator(spec["path"], field_label="region.path")
     return spec
 

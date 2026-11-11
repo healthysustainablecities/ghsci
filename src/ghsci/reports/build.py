@@ -27,7 +27,6 @@ from ghsci.analytics.snapshots import GenerationSnapshot
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.indicators.builtins.custom_areas import (
-    areas_add_up,
     areas_population,
     areas_shortfall,
 )
@@ -272,7 +271,8 @@ def build_context(
         areas = ReportAreas(
             count=len(areas_wgs84),
             shortfall=areas_shortfall(
-                adds_up=areas_add_up(people, region_population),
+                area_people=people,
+                region_population=region_population,
                 file_overlaps=overlapping,
                 border_cells_whole=border_cells == "whole",
             ),

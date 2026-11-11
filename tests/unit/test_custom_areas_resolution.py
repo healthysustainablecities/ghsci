@@ -144,3 +144,19 @@ def test_canonical_params_carry_file_options_and_the_project_source_crs() -> Non
     assert loader_settings_identities(explicit)["custom_areas"]["source_crs"] == (
         "EPSG:25830"
     )
+
+
+def test_an_empty_region_source_crs_reads_like_an_absent_one() -> None:
+    """The run and the preview read a region file through one rule: an empty
+    ``source_crs`` falls back to the project default, then EPSG:4326."""
+    from ghsci.orchestration.resolver.source_canonicalization import _region_file_spec
+    from ghsci.settings.region import RegionFromFile
+
+    config = make_project_config().model_copy(
+        update={"region": RegionFromFile(path="/uploads/region.gpkg", source_crs="")}
+    )
+    assert _region_file_spec(config)["source_crs"] == "EPSG:4326"
+    project = config.model_copy(
+        update={"default_source_crs": CRSReference(id="EPSG:3857")}
+    )
+    assert _region_file_spec(project)["source_crs"] == "EPSG:3857"

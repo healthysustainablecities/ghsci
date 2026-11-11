@@ -65,6 +65,7 @@ def test_each_area_carries_its_figures_under_their_slugs() -> None:
         lambda rsid: values[rsid],
         [north, south],
         region_population=None,
+        methodology="legacy_v0",
     )
 
     first, second = (feature["properties"] for feature in summary.features)
@@ -88,6 +89,7 @@ def test_the_figures_a_map_may_colour_by_name_their_region_twin() -> None:
         lambda rsid: {},
         [_row("North")],
         region_population=None,
+        methodology="legacy_v0",
     )
     assert {i.slug: i.region_slug for i in summary.indicators} == {
         "area_pop_walkability": "pop_walkability",
@@ -113,6 +115,7 @@ def test_only_computed_numeric_figures_of_the_grain_are_read() -> None:
         values_for,
         [_row("North")],
         region_population=None,
+        methodology="legacy_v0",
     )
     assert read == [wanted]
     assert [item.slug for item in summary.indicators] == ["area_sqkm"]
@@ -121,14 +124,18 @@ def test_only_computed_numeric_figures_of_the_grain_are_read() -> None:
 def test_overlap_is_a_property_of_the_file() -> None:
     def overlaps(flag: bool) -> bool:
         rows = [_row("a", file_overlaps=flag)]
-        return area_summary([], dict, rows, region_population=None).file_overlaps
+        return area_summary(
+            [], dict, rows, region_population=None, methodology="legacy_v0"
+        ).file_overlaps
 
     assert overlaps(True) is True
     assert overlaps(False) is False
 
 
 def test_a_project_without_areas_is_an_empty_collection() -> None:
-    summary = area_summary([], dict, [], region_population=None)
+    summary = area_summary(
+        [], dict, [], region_population=None, methodology="legacy_v0"
+    )
     assert summary.features == []
     assert summary.file_overlaps is False
 
@@ -142,6 +149,7 @@ def _adds_up(area_people: list[float | None], region_population: float | None) -
         lambda rsid: values[rsid],
         rows,
         region_population=region_population,
+        methodology="legacy_v0",
     )
     return summary.adds_up_to_region
 
@@ -155,6 +163,7 @@ def test_the_summary_returns_both_populations() -> None:
         lambda rsid: values[rsid],
         rows,
         region_population=100.0,
+        methodology="legacy_v0",
     )
     assert summary.areas_population == 100.0
     assert summary.region_population == 100.0
@@ -164,6 +173,7 @@ def test_the_summary_returns_both_populations() -> None:
         lambda rsid: values[rsid],
         rows,
         region_population=None,
+        methodology="legacy_v0",
     )
     assert summary.areas_population is None
     assert summary.region_population is None
@@ -202,7 +212,9 @@ def test_the_stored_cell_shares_stay_out_of_the_features() -> None:
     """The shares are the kernels' input, up to a megabyte on a city-wide file: the
     map, the list and the CSV read none of them."""
     row = _row("North", cell_people_shares={"c1": 1.0}, cell_area_shares={"c1": 1.0})
-    summary = area_summary([], dict, [row], region_population=None)
+    summary = area_summary(
+        [], dict, [row], region_population=None, methodology="legacy_v0"
+    )
     (properties,) = (feature["properties"] for feature in summary.features)
     assert "cell_people_shares" not in properties
     assert "cell_area_shares" not in properties
@@ -210,7 +222,11 @@ def test_the_stored_cell_shares_stay_out_of_the_features() -> None:
 
 
 def _shortfall(
-    area_people: list[float | None], methodology: str | None, *, overlaps: bool = False
+    area_people: list[float | None],
+    methodology: str | None,
+    *,
+    overlaps: bool = False,
+    region_population: float | None = 100.0,
 ) -> str | None:
     rows = [
         _row(f"Area {n}", file_overlaps=overlaps) for n, _ in enumerate(area_people)
@@ -221,7 +237,7 @@ def _shortfall(
         [_item("area_population", result_set_id=people)],
         lambda rsid: values[rsid],
         rows,
-        region_population=100.0,
+        region_population=region_population,
         methodology=methodology,
     ).shortfall
 
@@ -233,3 +249,21 @@ def test_the_shortfall_names_why_the_areas_do_not_add_up() -> None:
     assert _shortfall([60.0, 30.0], "legacy_v4_16") == "border_cells_whole"
     assert _shortfall([60.0, 30.0], "legacy_v0") == "partial"
     assert _shortfall([60.0, 30.0], None) == "partial"
+
+
+def test_the_methodology_is_required() -> None:
+    with pytest.raises(TypeError, match="methodology"):
+        area_summary([], dict, [], region_population=None)  # type: ignore[call-arg]
+
+
+def test_no_shortfall_before_the_populations_are_known() -> None:
+    """Not yet computed is not a shortfall: no reason, so no note."""
+    assert _shortfall([None, None], "legacy_v0") is None
+    assert _shortfall([60.0, None], "legacy_v4_16") is None
+    assert _shortfall([60.0, 30.0], "legacy_v0", region_population=None) is None
+    assert _shortfall([60.0, 30.0], "legacy_v0", region_population=0.0) is None
+    assert _shortfall([60.0, 30.0], "legacy_v4_16", region_population=None) is None
+    assert (
+        _shortfall([60.0, 30.0], "legacy_v0", overlaps=True, region_population=None)
+        is None
+    )
