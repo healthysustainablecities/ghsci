@@ -27,6 +27,7 @@ from ghsci.analytics.snapshots import GenerationSnapshot
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.indicators.builtins.custom_areas import (
+    AREA_MAPS,
     areas_add_up,
     areas_population,
     areas_shortfall,
@@ -84,19 +85,6 @@ MAPS: dict[MapName, str] = {
     "heat_vulnerability": "urban_heat_guhvi_class",
 }
 _PT_ANY = "pct_access_500m_pt_any_score"
-#: Each map and the custom-area figure it shows when the project reports by
-#: areas. Public transport falls back as the grid map does.
-AREA_MAPS: dict[MapName, str] = {
-    "walkability": "area_pop_all_cities_walkability",
-    "population_density": "area_pop_per_sqkm",
-    "intersection_density": "area_intersections_per_sqkm",
-    "public_transport": "area_pop_pct_access_500m_pt_gtfs_freq_20_score",
-    "public_open_space": "area_pop_pct_access_500m_public_open_space_large_score",
-    "green_cover": "area_green_cover_pct",
-    "green_space_access": "area_pop_pct_access_500m_large_public_green_space_score",
-    "land_surface_temperature": "area_pop_urban_heat_land_surface_temp_c",
-    "heat_vulnerability": "area_pop_pct_urban_heat_guhvi_class_5_most_vulnerable",
-}
 _AREA_PT_ANY = "area_pop_pct_access_500m_pt_any_score"
 _AREA_POPULATION = "area_population"
 _REGION_POPULATION = "region_population"

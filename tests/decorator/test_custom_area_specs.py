@@ -7,7 +7,12 @@ import pytest
 import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.builtins._rollups import ROLLUPS
-from ghsci.indicators.builtins.custom_areas import AREA_TWINS, area_slug
+from ghsci.indicators.builtins.custom_areas import (
+    AREA_COPY_SLUGS,
+    AREA_MAPS,
+    AREA_TWINS,
+    area_slug,
+)
 from ghsci.indicators.idl import IndicatorResultInput
 
 pytestmark = pytest.mark.decorator
@@ -70,3 +75,16 @@ def test_the_sample_point_means_read_their_base_by_value() -> None:
     assert isinstance(value, IndicatorResultInput)
     assert value.dependency_indicator_slug == "sp_walkability_index"
     assert value.projection == "values"
+
+
+def test_each_mapped_figure_reads_its_twins_copy_else_its_maps() -> None:
+    """The report's map → area figure pairing lives beside ``AREA_TWINS``: a mapped
+    figure reads its region twin's catalog copy, else the grid indicator its map
+    shows, and the figures the Areas panel may offer are exactly these."""
+    from ghsci.reports.build import AREA_MAPS as REPORT_AREA_MAPS
+    from ghsci.reports.build import MAPS
+
+    assert REPORT_AREA_MAPS is AREA_MAPS
+    for name, area in AREA_MAPS.items():
+        assert AREA_COPY_SLUGS[area] == AREA_TWINS.get(area, MAPS[name])
+    assert AREA_COPY_SLUGS.keys() == {*AREA_TWINS, *AREA_MAPS.values()}

@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.api.indicator_service import IndicatorListItem
 from ghsci.api.layers_service import feature_collection
 from ghsci.indicators.builtins.custom_areas import (
+    AREA_COPY_SLUGS,
     AREA_TWINS,
     AreasShortfall,
     areas_add_up,
@@ -29,21 +30,12 @@ from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
 )
-from ghsci.reports.build import AREA_MAPS, MAPS
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.feature import FeatureGeoJSONRow
 
 _UNSERVED = frozenset({CELL_AREA_SHARES_ATTRIBUTE, CELL_PEOPLE_SHARES_ATTRIBUTE})
 """Attributes the summary does not serve: the stored cell shares are the kernels'
 input, up to a megabyte on a city-wide file, and no reader of the summary uses them."""
-
-_COPY_SLUGS: dict[str, str] = {
-    **{area: MAPS[name] for name, area in AREA_MAPS.items()},
-    **AREA_TWINS,
-}
-"""Custom-area slug → the slug whose catalog copy reads it: its region twin, else,
-for a figure the report maps, the grid indicator that map shows. The figures the
-Areas panel may offer; a count, which would paint polygon size, is not one."""
 
 
 class AreaIndicator(BaseModel):
@@ -132,7 +124,7 @@ def area_summary(
                 slug=item.slug,
                 name=item.name,
                 unit=item.unit,
-                copy_slug=_COPY_SLUGS.get(item.slug),
+                copy_slug=AREA_COPY_SLUGS.get(item.slug),
                 region_slug=AREA_TWINS.get(item.slug),
             )
             for item in computed

@@ -511,11 +511,15 @@ def _build_z_weighted(z: _ZComponent) -> tuple[dict[str, Any], KernelBody]:
     ), _z_weighted_mean
 
 
+_WALKABILITY = "all_cities_walkability"
+"""The cell walkability index the report's walkability map colours by."""
+
+
 @indicator(
     **_weighted_spec(
-        slug=area_slug("pop_all_cities_walkability"),
-        base_slug="all_cities_walkability",
-        output_of="all_cities_walkability",
+        slug=area_slug(f"pop_{_WALKABILITY}"),
+        base_slug=_WALKABILITY,
+        output_of=_WALKABILITY,
         name="Population-weighted walkability relative to 25 cities, per custom area",
         description=(
             "Per-area population-weighted mean of the cell walkability score "
@@ -746,6 +750,25 @@ figures, which mean the same thing on polygons of any size and read against the 
 own. A map may colour by these, and by the twin-less figures the report maps; never by a
 count, which would paint polygon size."""
 
+AREA_MAPS: dict[str, str] = {
+    "walkability": area_slug(f"pop_{_WALKABILITY}"),
+    "population_density": "area_pop_per_sqkm",
+    "intersection_density": "area_intersections_per_sqkm",
+    "public_transport": "area_pop_pct_access_500m_pt_gtfs_freq_20_score",
+    "public_open_space": "area_pop_pct_access_500m_public_open_space_large_score",
+    "green_cover": "area_green_cover_pct",
+    "green_space_access": "area_pop_pct_access_500m_large_public_green_space_score",
+    "land_surface_temperature": "area_pop_urban_heat_land_surface_temp_c",
+    "heat_vulnerability": "area_pop_pct_urban_heat_guhvi_class_5_most_vulnerable",
+}
+"""Each report map, by name, and the custom-area figure it shows when the project
+reports by areas. Public transport falls back as the grid map does (the report's)."""
+
+AREA_COPY_SLUGS: dict[str, str] = {AREA_MAPS["walkability"]: _WALKABILITY, **AREA_TWINS}
+"""Custom-area slug → the slug whose catalog copy reads it: its region twin, else, for
+the one twin-less figure the report maps, the grid walkability its map shows. The
+figures the Areas panel may offer; a count, which would paint polygon size, is not one."""
+
 
 @indicator(
     slug="area_sqkm",
@@ -958,6 +981,8 @@ _REGISTERED = (
 
 __all__ = [
     "ADDS_UP_RELATIVE_TOLERANCE",
+    "AREA_COPY_SLUGS",
+    "AREA_MAPS",
     "AREA_TWINS",
     "AreasShortfall",
     "areas_add_up",
