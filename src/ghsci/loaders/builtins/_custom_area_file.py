@@ -17,6 +17,7 @@ from ghsci.roi._geometry import (
     SourceCrsBoundsError,
     WhereFilterError,
     WhereMatchedNothingError,
+    WhereUnknownColumnError,
     coerce_to_polygonal,
     read_vector_features,
     resolve_metric_crs,
@@ -168,14 +169,10 @@ def check_area_file(
         features = read_vector_features(
             path, layer=layer, where=where, source_crs=source_crs
         )
-    except (NameError, KeyError) as exc:
-        if where is None:
-            raise
-        # ``DataFrame.query`` on a column the file does not have.
-        have = gpd.read_file(path, layer=layer, rows=1).columns
+    except WhereUnknownColumnError as exc:
         raise ValueError(
             f"the where filter {where!r} uses a column the file does not have. "
-            f"It has: {', '.join(str(c) for c in have if c != 'geometry')}."
+            f"It has: {', '.join(exc.columns)}."
         ) from exc
     except WhereFilterError as exc:
         raise ValueError(

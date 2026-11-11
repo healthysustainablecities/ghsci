@@ -101,6 +101,22 @@ def test_preview_where_comparing_unlike_types_is_400(app: Any, tmp_path: Path) -
 
 
 @pytest.mark.e2e
+def test_preview_where_on_an_unknown_column_is_400(app: Any, tmp_path: Path) -> None:
+    path = _write(tmp_path / "areas.gpkg")
+
+    response = TestClient(app).post(
+        URL,
+        json={"region": REGION, "areas": {"path": str(path), "where": "missing == 1"}},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "region_resolution_failed"
+    assert (
+        "column the file does not have. It has: barrio." in (response.json()["detail"])
+    )
+
+
+@pytest.mark.e2e
 def test_preview_other_users_file_is_400(
     app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

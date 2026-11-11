@@ -138,9 +138,12 @@ def test_unknown_layer_names_the_ones_there_are(tmp_path: Path) -> None:
 
 
 def test_where_on_an_unknown_column_lists_the_columns(tmp_path: Path) -> None:
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"])
-    with pytest.raises(ValueError, match="column the file does not have. It has: kind"):
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"], pop=[1])
+    with pytest.raises(
+        ValueError, match="column the file does not have. It has: kind, pop."
+    ) as refused:
         _check(path, where="missing == 1")
+    assert "ROI" not in str(refused.value)
 
 
 def test_where_matching_nothing_is_worded_for_custom_areas(tmp_path: Path) -> None:

@@ -31,6 +31,7 @@ from ghsci.roi import (
 from ghsci.roi._geometry import (
     SourceCrsBoundsError,
     WhereFilterError,
+    WhereUnknownColumnError,
     _auto_utm_crs,
     assert_crs_covers,
     buffer_polygon,
@@ -1105,6 +1106,24 @@ def test_read_vector_features_where_matching_nothing_raises(tmp_path: Path) -> N
     _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", kind=["x"])
     with pytest.raises(ValueError, match="matched zero rows"):
         read_vector_features(str(path), layer=None, where="kind == 'z'")
+
+
+def test_read_vector_features_where_on_an_unknown_column_is_typed(
+    tmp_path: Path,
+) -> None:
+    """pandas raises ``UndefinedVariableError`` (a ``NameError``) for a column the
+    file does not have; the shared reader turns it into a typed ``ValueError`` that
+    carries the file's columns, so every caller answers it as a bad filter."""
+    path = tmp_path / "u.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", kind=["x"], pop=[1])
+    with pytest.raises(WhereUnknownColumnError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where="missing == 1")
+    assert isinstance(refused.value, ValueError)
+    assert (refused.value.where, refused.value.path) == ("missing == 1", str(path))
+    assert refused.value.columns == ("kind", "pop")
+    assert "It has: kind, pop." in str(refused.value)
+    with pytest.raises(WhereUnknownColumnError):
+        read_polygon_from_file_with_provenance(str(path), None, "missing == 1")
 
 
 def test_read_vector_features_where_comparing_unlike_types_is_a_where_filter_error(

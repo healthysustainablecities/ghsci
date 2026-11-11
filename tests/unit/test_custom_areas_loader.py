@@ -653,7 +653,10 @@ def test_layer_and_where_reach_the_file_and_failures_keep_the_prefix(
     assert feature.name == "Area 2"
     with pytest.raises(ValueError, match="CustomAreasLoader: the file has no layer"):
         _derive(path, layer="nope")
-    with pytest.raises(ValueError, match="CustomAreasLoader: the where filter"):
+    with pytest.raises(
+        ValueError,
+        match="CustomAreasLoader: the where filter 'missing == 1' uses a column",
+    ):
         _derive(path, where="missing == 1")
 
 

@@ -973,6 +973,23 @@ class WhereFilterError(ValueError):
         self.reason = reason
 
 
+class WhereUnknownColumnError(ValueError):
+    """A ``where`` filter names a column the vector file does not have (pandas
+    raises ``UndefinedVariableError``, a ``NameError``). ``columns`` are the file's
+    attribute columns, in file order.
+
+    ``str()`` is the region's message; other callers word their own from the fields."""
+
+    def __init__(self, where: str, *, path: str, columns: tuple[str, ...]) -> None:
+        super().__init__(
+            f"ROI: where filter {where!r} names a column {path!r} does not have. "
+            f"It has: {', '.join(columns)}."
+        )
+        self.where = where
+        self.path = path
+        self.columns = columns
+
+
 @dataclass(frozen=True)
 class VectorFeatures:
     """Rows of a vector file in EPSG:4326, plus how the file's CRS was resolved."""
@@ -998,6 +1015,7 @@ def read_vector_features(
     metre-coordinate file) instead of emitting garbage geometry.
     """
     import geopandas as gpd
+    from pandas.errors import UndefinedVariableError
 
     # Validate the filter BEFORE touching the filesystem: ``query`` is an eval
     # sink, so a malformed/unsafe expression must fail loud, not read the file.
@@ -1013,6 +1031,9 @@ def read_vector_features(
             gdf = gdf.query(where)
         except TypeError as exc:
             raise WhereFilterError(where, path=path, reason=str(exc)) from exc
+        except UndefinedVariableError as exc:
+            columns = tuple(str(c) for c in gdf.columns if c != gdf.geometry.name)
+            raise WhereUnknownColumnError(where, path=path, columns=columns) from exc
         if len(gdf) == 0:
             raise WhereMatchedNothingError(where, path=path)
     declared_file_crs = str(gdf.crs) if gdf.crs is not None else None
@@ -1147,6 +1168,7 @@ __all__ = [
     "planar_area_km2",
     "SourceCrsBoundsError",
     "WhereFilterError",
+    "WhereUnknownColumnError",
     "WhereMatchedNothingError",
     "read_vector_features",
     "read_polygon_from_file_with_provenance",
