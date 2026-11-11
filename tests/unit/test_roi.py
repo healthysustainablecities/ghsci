@@ -15,7 +15,7 @@ import geopandas as gpd
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from shapely.geometry import GeometryCollection, LineString, Point, box
+from shapely.geometry import GeometryCollection, LineString, Point, Polygon, box
 
 from ghsci.roi import (
     BoundsSpec,
@@ -1059,3 +1059,28 @@ def test_read_vector_features_bad_bounds(tmp_path: Path) -> None:
     _write_new_gpkg(path, [box(240000, 1610000, 241000, 1611000)], crs=None)
     with pytest.raises(ValueError, match="source_crs"):
         read_vector_features(str(path), layer=None, where=None)
+
+
+def test_file_with_only_empty_geometries_reports_no_polygonal_area(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "e.gpkg"
+    _write_new_gpkg(path, [Polygon(), Polygon()], crs="EPSG:4326")
+    with pytest.raises(ValueError, match="no polygonal area"):
+        read_polygon_from_file_with_provenance(str(path), None, None)
+
+
+def test_stray_out_of_range_point_is_dropped_not_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "f.gpkg"
+    _write_new_gpkg(
+        path, [box(0, 0, 1, 1), Point(500, 500)], crs=None
+    )
+    result = read_polygon_from_file_with_provenance(str(path), None, None)
+    assert result.geometry.equals(box(0, 0, 1, 1))
+
+
+def test_read_vector_features_where_matching_nothing_raises(tmp_path: Path) -> None:
+    path = tmp_path / "g.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", kind=["x"])
+    with pytest.raises(ValueError, match="matched zero rows"):
+        read_vector_features(str(path), layer=None, where="kind == 'z'")

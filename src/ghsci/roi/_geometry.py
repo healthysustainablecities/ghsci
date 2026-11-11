@@ -12,7 +12,7 @@ import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import shapely
 import shapely.errors
@@ -22,6 +22,9 @@ import shapely.prepared
 import shapely.wkt
 from shapely.geometry.base import BaseMultipartGeometry
 from shapely.geometry.polygon import orient
+
+if TYPE_CHECKING:
+    import geopandas
 
 # Default acquisition buffer (metres): the legacy GHSCI v0 ``study_buffer``.
 # Single source of truth for the ``region.buffer_m`` / RegionLoaderParams default
@@ -915,7 +918,7 @@ def buffer_polygon(
 class VectorFeatures:
     """Rows of a vector file in EPSG:4326, plus how the file's CRS was resolved."""
 
-    frame: Any
+    frame: geopandas.GeoDataFrame
     declared_file_crs: str | None
     source_crs: str | None
     source_crs_used: bool
@@ -961,10 +964,15 @@ def read_vector_features(
         gdf = gdf.set_crs(source_crs)
     if gdf.crs.to_epsg() != 4326:
         gdf = gdf.to_crs("EPSG:4326")
-    if len(gdf) > 0:
+    # Check only the polygonal rows (what coerce_to_polygonal keeps): a stray
+    # out-of-range point/line is dropped there, and a file with no polygon at
+    # all must fail with the "no polygonal area" error, not a CRS hint.
+    polygonal = gdf.geometry[gdf.geometry.geom_type.isin(["Polygon", "MultiPolygon"])]
+    polygonal = polygonal[~polygonal.is_empty]
+    if len(polygonal) > 0:
         try:
             validate_lonlat_bounds(
-                shapely.geometry.box(*gdf.total_bounds),
+                shapely.geometry.box(*polygonal.total_bounds),
                 context=f"polygon from {path!r}",
             )
         except ValueError as exc:
