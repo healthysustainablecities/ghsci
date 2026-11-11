@@ -1061,7 +1061,7 @@ def read_vector_features(
         except TypeError as exc:
             raise WhereFilterError(where, path=path, reason=str(exc)) from exc
         except UndefinedVariableError as exc:
-            columns = tuple(str(c) for c in gdf.columns if c != gdf.geometry.name)
+            columns = attribute_columns(gdf)
             raise WhereUnknownColumnError(where, path=path, columns=columns) from exc
         if len(gdf) == 0:
             raise WhereMatchedNothingError(where, path=path)
@@ -1191,8 +1191,15 @@ def geometry_from_geojson(obj: dict[str, Any]) -> Any:
     return geom
 
 
+def attribute_columns(frame: Any) -> tuple[str, ...]:
+    """The names of a frame's attribute columns: every column but its geometry
+    column, whatever that column is called."""
+    return tuple(str(c) for c in frame.columns if c != frame.geometry.name)
+
+
 __all__ = [
     "AnalysisRegionOverlap",
+    "attribute_columns",
     "buffer_polygon",
     "coerce_to_polygonal",
     "densify_segment_length_m",

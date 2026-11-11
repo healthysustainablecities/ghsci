@@ -106,7 +106,7 @@ and what the report draws.
   overlap, before anything is saved. Bad files raise `RegionResolutionError` (400), as the
   region preview does, and the two previews share their staging and cache code.
 - **Report.** When the project reports by areas and the snapshot has areas, the report
-  draws its nine maps by area (`AREA_MAPS` in `reports/build.py`), each area edged in
+  draws its nine maps by area (`AREA_MAPS` in `indicators/builtins/custom_areas.py`), each area edged in
   white so neighbours of one colour stay apart, and the About these figures page gains an Areas note saying
   whether the areas' residents add up to the city's, and if not why (`areas_shortfall`).
   Overlapping areas are painted largest first, so an area inside another stays seen. A

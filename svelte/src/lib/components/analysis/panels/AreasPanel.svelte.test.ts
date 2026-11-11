@@ -91,15 +91,24 @@ test('areas that overlap say their residents count more than once', async () => 
 test('areas that leave part of the city out say so', async () => {
 	const screen = await render(AreasPanel, {
 		workspace: workspace({
-			areasAddUp: { shortfall: 'partial', areas: 900, city: null }
+			areasAddUp: { shortfall: 'partial', areas: 900, city: 1000 }
 		})
 	});
 
 	await expect
 		.element(screen.getByTestId('areas-add-up'))
 		.toHaveTextContent(
-			"The figures are reported for 1 area. Its residents number 900, the city's —: the area leaves part of the city out."
+			"The figures are reported for 1 area. Its residents number 900, the city's 1,000: the area leaves part of the city out."
 		);
+});
+
+test('a shortfall without both head counts says nothing', async () => {
+	const screen = await render(AreasPanel, {
+		workspace: workspace({ areasAddUp: { shortfall: 'partial', areas: 900, city: null } })
+	});
+
+	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
+	expect(screen.getByTestId('areas-add-up').query()).toBeNull();
 });
 
 test('under legacy GHSCI 4.16 the city counts its border cells whole', async () => {

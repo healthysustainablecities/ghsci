@@ -28,7 +28,8 @@
 		partial: msg.areas_dont_add_up_partial
 	};
 	const addUpNote = $derived.by(() => {
-		if (!addUp?.shortfall) return null;
+		// The server names a shortfall only with both head counts known.
+		if (!addUp?.shortfall || addUp.areas === null || addUp.city === null) return null;
 		return notes[addUp.shortfall]({
 			count: workspace.areaRows.length,
 			areas: people(addUp.areas),

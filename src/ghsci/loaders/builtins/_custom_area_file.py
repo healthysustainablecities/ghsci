@@ -19,6 +19,7 @@ from ghsci.roi._geometry import (
     WhereInvalidError,
     WhereMatchedNothingError,
     WhereUnknownColumnError,
+    attribute_columns,
     coerce_to_polygonal,
     read_vector_features,
     resolve_metric_crs,
@@ -232,7 +233,7 @@ def check_area_file(
             "(Coordinate system)."
         ) from exc
     frame = features.frame
-    columns = [str(column) for column in frame.columns if column != "geometry"]
+    columns = list(attribute_columns(frame))
     if name_column is not None and name_column not in columns:
         raise ValueError(
             f"the file has no column {name_column!r}. It has: {', '.join(columns)}."

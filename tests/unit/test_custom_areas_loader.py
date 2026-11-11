@@ -669,3 +669,13 @@ def test_an_unreadable_file_or_source_crs_keeps_the_prefix(tmp_path: Path) -> No
     path = _write(tmp_path / "b.gpkg", [box(0, 0, 0.1, 0.1)], crs=None)
     with pytest.raises(ValueError, match="CustomAreasLoader: the coordinate system"):
         _derive(path, source_crs="EPSG:nope")
+
+
+def test_attribute_columns_leave_out_the_geometry_column_whatever_its_name() -> None:
+    from ghsci.roi._geometry import attribute_columns
+
+    frame = gpd.GeoDataFrame(
+        {"name": ["a"], "geometry": [1], "geom": [box(0, 0, 1, 1)]}
+    ).set_geometry("geom")
+
+    assert attribute_columns(frame) == ("name", "geometry")
