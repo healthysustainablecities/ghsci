@@ -1011,7 +1011,8 @@ def read_vector_features(
 
     ``source_crs`` is used ONLY when the file carries no CRS metadata (common
     for shapefiles that lost their ``.prj`` sidecar). A lon/lat bounds check on
-    the whole frame fails loud when the source CRS hint is wrong (e.g. a
+    the frame's polygonal parts (a stray point or line is left to the caller)
+    fails loud when the source CRS hint is wrong (e.g. a
     metre-coordinate file) instead of emitting garbage geometry.
     """
     import geopandas as gpd

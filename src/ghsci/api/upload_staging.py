@@ -42,7 +42,8 @@ def staged_vector_upload(
     With ``storage.uploads_dir`` set the file is sandboxed to the caller's
     upload tree (or the bundled examples) and copied into a staging directory
     that is removed on exit, normal or error. Without it the path is read in
-    place. Every resolution failure is a ``RegionResolutionError``.
+    place. Either way a dataset of several files is refused, as the run refuses
+    it. Every resolution failure is a ``RegionResolutionError``.
     """
     try:
         # ``package://`` bundled-asset locator → absolute path (else unchanged),
@@ -54,15 +55,17 @@ def staged_vector_upload(
     uploads_dir = getattr(storage, "uploads_dir", None)
     staging_root: Path | None = None
     try:
-        if uploads_dir is None:
-            source_path = Path(path)
-            if not source_path.exists():
-                raise RegionResolutionError(f"{field_label} {path!r} does not exist")
-            local_path, content_sha256 = path, sha256_file(source_path)
-        else:
-            staging_root = Path(tempfile.mkdtemp(prefix="ghsci-preview-"))
-            try:
-                ensure_single_file_vector_upload(path, field_label=field_label)
+        try:
+            ensure_single_file_vector_upload(path, field_label=field_label)
+            if uploads_dir is None:
+                source_path = Path(path)
+                if not source_path.exists():
+                    raise RegionResolutionError(
+                        f"{field_label} {path!r} does not exist"
+                    )
+                local_path, content_sha256 = path, sha256_file(source_path)
+            else:
+                staging_root = Path(tempfile.mkdtemp(prefix="ghsci-preview-"))
                 local_path, content_sha256 = stage_source_file(
                     path,
                     # Per-user root (§6.1): previewing a path copied from another
@@ -76,8 +79,8 @@ def staged_vector_upload(
                     # without it the preview rejects a region the apply accepts.
                     extra_allowed_paths=example_asset_paths(),
                 )
-            except UnresolvableConfigError as exc:
-                raise RegionResolutionError(str(exc)) from exc
+        except UnresolvableConfigError as exc:
+            raise RegionResolutionError(str(exc)) from exc
         yield local_path, content_sha256
     finally:
         if staging_root is not None:

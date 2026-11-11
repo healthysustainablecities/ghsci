@@ -130,3 +130,17 @@ def test_cached_preview_recomputes_a_stale_entry(tmp_path: Path) -> None:
         == 7
     )
     assert len(calls) == 1
+
+
+@pytest.mark.unit
+def test_staged_upload_without_uploads_dir_refuses_what_the_run_refuses(
+    tmp_path: Path,
+) -> None:
+    shapefile = tmp_path / "areas.shp"
+    shapefile.write_bytes(b"")
+
+    with pytest.raises(RegionResolutionError, match="single-file vector formats"):
+        with staged_vector_upload(
+            str(shapefile), deployment=None, owner_id=None, field_label="x.path"
+        ):
+            pytest.fail("must not yield a multi-file dataset")
