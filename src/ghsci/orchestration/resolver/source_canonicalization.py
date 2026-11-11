@@ -399,11 +399,12 @@ def validate_static_apply_config(
     custom_areas = project_config.custom_areas
     custom_areas_params: dict[str, Any] | None = None
     if custom_areas is not None:
-        ensure_single_file_vector_upload(
+        areas_path = _resolved_locator(
             custom_areas.path, field_label="custom_areas.path"
         )
+        ensure_single_file_vector_upload(areas_path, field_label="custom_areas.path")
         custom_areas_params = {
-            "source_path": custom_areas.path,
+            "source_path": areas_path,
             "name_column": custom_areas.name_column,
             "layer": custom_areas.layer,
             "where": custom_areas.where,
@@ -478,6 +479,7 @@ def validate_static_apply_config(
                 staging_dir=staging_dir,
                 field_label="custom_areas.path",
                 max_size_bytes=uploads_max_size_bytes,
+                extra_allowed_paths=example_asset_paths(),
             )
             custom_areas_params["source_path"] = staged_areas
             staged_paths.append(staged_areas)
