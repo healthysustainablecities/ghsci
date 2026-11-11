@@ -78,7 +78,13 @@
 		no_polygon: m.custom_areas_skipped_no_polygon,
 		outside_region: m.custom_areas_skipped_outside_region
 	} as const;
-	// One line per reason, rows counted from 1 as the areas are numbered.
+	// One line per reason, rows counted from 1 as the areas are numbered. A long
+	// list names the first rows only: the count says how many there are.
+	const SKIPPED_ROWS_SHOWN = 20;
+	const rowList = (rows: number[]) =>
+		rows.length > SKIPPED_ROWS_SHOWN
+			? `${rows.slice(0, SKIPPED_ROWS_SHOWN).join(', ')}, …`
+			: rows.join(', ');
 	const skipped = $derived(
 		(Object.keys(SKIP_REASONS) as (keyof typeof SKIP_REASONS)[])
 			.map((reason) => {
@@ -167,7 +173,7 @@
 							{m.custom_areas_skipped({
 								count: rows.length,
 								reason: SKIP_REASONS[reason](),
-								rows: rows.join(', ')
+								rows: rowList(rows)
 							})}
 						</p>
 					{/each}

@@ -196,7 +196,7 @@
 	"country_none": "Ningún país coincide.",
 	"country_search": "Busca un país o un código...",
 	"country_select": "Elige un país",
-	"custom_areas_description": "Sus propios polígonos, como distritos escolares o barrios, con resultados área por área.",
+	"custom_areas_description": "Tus propios polígonos, como distritos escolares o barrios, con resultados área por área.",
 	"custom_areas_file_hint": "Un archivo de polígonos, como un GeoPackage o un GeoJSON. Cada área se recorta a la región de estudio.",
 	"custom_areas_layer": "Capa",
 	"custom_areas_layer_hint": "En un archivo con varias capas: la que contiene las áreas.",
@@ -204,7 +204,7 @@
 	"custom_areas_number": "Numerar las áreas",
 	"custom_areas_overlap_note": "Algunas áreas se superponen. Un punto en un borde que comparten dos áreas cuenta en cada una, así que la suma de las áreas puede superar el total de la ciudad.",
 	"custom_areas_preview_failed": "No se pudieron leer las áreas.",
-	"custom_areas_region_first": "Primero defina la región de estudio: las áreas se recortan a ella.",
+	"custom_areas_region_first": "Primero define la región de estudio: las áreas se recortan a ella.",
 	"custom_areas_remove": "Quitar las áreas",
 	"custom_areas_skipped": [
 		{

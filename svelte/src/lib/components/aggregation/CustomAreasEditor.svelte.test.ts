@@ -192,6 +192,23 @@ test('the summary counts the areas, says which rows were skipped and why, and th
 	await expect.element(screen.getByText('Some areas overlap', { exact: false })).toBeVisible();
 });
 
+test('a long list of skipped rows names the first twenty', async () => {
+	previewResult = {
+		data: {
+			...PREVIEW,
+			skipped: Array.from({ length: 25 }, (_, row) => ({ row, reason: 'no_polygon' }))
+		},
+		error: undefined
+	};
+	saveFile();
+	const screen = await mount();
+
+	const rows = Array.from({ length: 20 }, (_, i) => i + 1).join(', ');
+	await expect
+		.element(screen.getByText(`Skipped, no polygon: rows ${rows}, …`, { exact: true }))
+		.toBeVisible();
+});
+
 test('a file without overlaps or skipped rows says only how many areas it holds', async () => {
 	previewResult = {
 		data: { ...PREVIEW, skipped: [], file_overlaps: false },
