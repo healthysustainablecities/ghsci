@@ -94,7 +94,12 @@ and what the report draws.
   A file that states no coordinate system is read in `source_crs`, else the project's
   `default_source_crs`, else EPSG:4326; before, it was refused. The three options enter
   the loader's canonical params, so a project that already has a file runs the
-  custom-areas loader once more after the upgrade; its stored output is identical.
+  custom-areas loader once more after the upgrade. Its stored output is the same
+  except in one case: the project's `metric_crs` is now always passed to the loader, so
+  a project with a `metric_crs` and a region area not in a planar CRS measures overlap
+  widths in that CRS, where it used to use the automatic UTM zone. A pair near the 10 m
+  overlap threshold can flip, and with it `file_overlaps` and how points on shared edges
+  are counted.
   `report_by_areas` is not a loader param, since it changes no figure.
 - **Preview.** `POST /api/v1/custom-areas/preview` reads a file over the draft region
   as a run would and returns the areas, the rows it skipped and why, and whether they
