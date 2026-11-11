@@ -42,8 +42,9 @@ def staged_vector_upload(
     With ``storage.uploads_dir`` set the file is sandboxed to the caller's
     upload tree (or the bundled examples) and copied into a staging directory
     that is removed on exit, normal or error. Without it the path is read in
-    place. Either way a dataset of several files is refused, as the run refuses
-    it. Every resolution failure is a ``RegionResolutionError``.
+    place. A staged dataset of several files is refused, as the run refuses it;
+    the in-place branch applies no file rule (a caller whose run checks one does
+    so itself). Every resolution failure is a ``RegionResolutionError``.
     """
     try:
         # ``package://`` bundled-asset locator → absolute path (else unchanged),
@@ -56,7 +57,6 @@ def staged_vector_upload(
     staging_root: Path | None = None
     try:
         try:
-            ensure_single_file_vector_upload(path, field_label=field_label)
             if uploads_dir is None:
                 source_path = Path(path)
                 if not source_path.exists():
@@ -65,6 +65,9 @@ def staged_vector_upload(
                     )
                 local_path, content_sha256 = path, sha256_file(source_path)
             else:
+                # The staged branch only, as the run: its file rule is the
+                # callers' to add where its own run adds it.
+                ensure_single_file_vector_upload(path, field_label=field_label)
                 staging_root = Path(tempfile.mkdtemp(prefix="ghsci-preview-"))
                 local_path, content_sha256 = stage_source_file(
                     path,

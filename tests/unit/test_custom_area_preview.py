@@ -19,6 +19,8 @@ from ghsci.api.custom_area_service import (
     CustomAreasPreviewRequest,
     preview_custom_areas,
 )
+from ghsci.api.errors import RegionResolutionError
+from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.settings.deployment import DeploymentConfig
@@ -272,3 +274,58 @@ def test_preview_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     # are the preview's identity: toggling the report choice is still a hit.
     run(name_column="barrio", report_by_areas=True, original_filename="d.geojson")
     assert len(calls) == 2
+
+
+def test_custom_areas_preview_refuses_a_multi_file_dataset_without_uploads_dir(
+    tmp_path: Path,
+) -> None:
+    """The custom-areas run always checks the file kind, so its preview does."""
+    shapefile = tmp_path / "areas.shp"
+    shapefile.write_bytes(b"")
+    with pytest.raises(RegionResolutionError, match="single-file vector formats"):
+        _preview(str(shapefile))
+
+
+def test_region_preview_accepts_a_shapefile_path_without_uploads_dir(
+    tmp_path: Path,
+) -> None:
+    """The region's run checks only when ``uploads_dir`` is set; so does its preview."""
+    path = tmp_path / "region.shp"
+    gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:4326").to_file(path)
+    summary = preview_region(
+        RegionPreviewRequest.model_validate(
+            {"region": {"kind": "file", "path": str(path)}}
+        ),
+        geocoder=None,
+        deployment=None,
+        owner_id=None,
+    )
+    assert summary.area_sqkm > 0
+
+
+def test_preview_returns_the_region_simplified_but_clips_on_the_full_one(
+    tmp_path: Path,
+) -> None:
+    detailed = Point(0.5, 0.5).buffer(0.45, quad_segs=500)
+    request = CustomAreasPreviewRequest.model_validate(
+        {
+            "region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0], "buffer_m": 0},
+            "areas": {"path": _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)])},
+        }
+    )
+    summary = SimpleNamespace(
+        geometry_geojson=shapely.geometry.mapping(detailed), preview_hash="h"
+    )
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(custom_area_service, "preview_region", lambda *a, **k: summary)
+        result = preview_custom_areas(
+            request, geocoder=None, deployment=None, owner_id=None
+        )
+    returned = shape(result.region)
+    assert len(shapely.get_coordinates(returned)) < len(
+        shapely.get_coordinates(detailed)
+    )
+    assert returned.symmetric_difference(detailed).area < 0.01 * detailed.area
+    # the clip used the full geometry: the area's share is the detailed polygon's
+    kept = result.areas["features"][0]["properties"]["analysed_share"]
+    assert kept == pytest.approx(detailed.area / 1.0)

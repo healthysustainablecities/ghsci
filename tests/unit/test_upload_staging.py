@@ -133,14 +133,29 @@ def test_cached_preview_recomputes_a_stale_entry(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_staged_upload_without_uploads_dir_refuses_what_the_run_refuses(
+def test_staged_upload_without_uploads_dir_applies_no_file_rule(
     tmp_path: Path,
 ) -> None:
+    """The region's run checks the file kind only when ``uploads_dir`` is set."""
     shapefile = tmp_path / "areas.shp"
+    shapefile.write_bytes(b"")
+
+    with staged_vector_upload(
+        str(shapefile), deployment=None, owner_id=None, field_label="x.path"
+    ) as (local, _):
+        assert local == str(shapefile)
+
+
+@pytest.mark.unit
+def test_staged_upload_with_uploads_dir_refuses_a_multi_file_dataset(
+    tmp_path: Path,
+) -> None:
+    deployment = _deployment(tmp_path)
+    shapefile = tmp_path / "uploads" / "areas.shp"
     shapefile.write_bytes(b"")
 
     with pytest.raises(RegionResolutionError, match="single-file vector formats"):
         with staged_vector_upload(
-            str(shapefile), deployment=None, owner_id=None, field_label="x.path"
+            str(shapefile), deployment=deployment, owner_id=None, field_label="x.path"
         ):
             pytest.fail("must not yield a multi-file dataset")

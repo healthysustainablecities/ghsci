@@ -34,6 +34,8 @@ from ghsci.roi._geometry import geometry_from_geojson
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.project_config import CRSReference, source_crs_for
 from ghsci.settings.region import RegionDefinition
+from ghsci.storage.errors import UnresolvableConfigError
+from ghsci.uploads import ensure_single_file_vector_upload
 
 
 class CustomAreasPreviewRequest(BaseModel):
@@ -98,9 +100,7 @@ def _feature(geometry: Any, properties: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _preview_from_checked(
-    checked: CheckedAreas, region: Any, region_geojson: dict[str, Any]
-) -> CustomAreasPreview:
+def _preview_from_checked(checked: CheckedAreas, region: Any) -> CustomAreasPreview:
     x0, y0, x1, y1 = (
         float(b)
         for b in shapely.total_bounds([region, *(k.whole for k in checked.areas)])
@@ -145,7 +145,10 @@ def _preview_from_checked(
         skipped=skipped,
         skipped_counts=dict(counts),
         file_overlaps=checked.file_overlaps,
-        region=region_geojson,
+        # the clip above used the full geometry; the client gets a display copy
+        region=shapely.geometry.mapping(
+            shapely.simplify(region, tolerance, preserve_topology=True)
+        ),
         bbox=(x0, y0, x1, y1),
     )
 
@@ -177,6 +180,13 @@ def preview_custom_areas(
     source_crs = source_crs_for(areas.source_crs, request.default_source_crs)
     metric_crs = request.metric_crs.id if request.metric_crs is not None else None
     try:
+        # as its run: the file kind is checked before anything is read
+        try:
+            ensure_single_file_vector_upload(
+                areas.path, field_label="custom_areas.path"
+            )
+        except UnresolvableConfigError as exc:
+            raise RegionResolutionError(str(exc)) from exc
         region = geometry_from_geojson(region_geojson)
         with staged_vector_upload(
             areas.path,
@@ -196,7 +206,7 @@ def preview_custom_areas(
             }
             return cached_preview(
                 "custom_area_preview",
-                f"custom_area_preview:v2:{canonical_digest(identity)}",
+                f"custom_area_preview:v3:{canonical_digest(identity)}",
                 CustomAreasPreview,
                 lambda: _preview_from_checked(
                     check_area_file(
@@ -209,7 +219,6 @@ def preview_custom_areas(
                         metric_crs=metric_crs,
                     ),
                     region,
-                    region_geojson,
                 ),
                 deployment=deployment,
             )
