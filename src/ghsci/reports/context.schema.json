@@ -294,6 +294,10 @@
       "additionalProperties": false,
       "description": "The custom areas a report by areas draws its maps on, and how their\nresidents compare with the city's.",
       "properties": {
+        "adds_up": {
+          "title": "Adds Up",
+          "type": "boolean"
+        },
         "areas_population": {
           "anyOf": [
             {
@@ -339,6 +343,7 @@
       },
       "required": [
         "count",
+        "adds_up",
         "shortfall",
         "areas_population",
         "region_population"
