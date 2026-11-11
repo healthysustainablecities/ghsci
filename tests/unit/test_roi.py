@@ -29,6 +29,7 @@ from ghsci.roi import (
     resolve_roi,
 )
 from ghsci.roi._geometry import (
+    SourceCrsBoundsError,
     _auto_utm_crs,
     assert_crs_covers,
     buffer_polygon,
@@ -1059,6 +1060,27 @@ def test_read_vector_features_bad_bounds(tmp_path: Path) -> None:
     _write_new_gpkg(path, [box(240000, 1610000, 241000, 1611000)], crs=None)
     with pytest.raises(ValueError, match="source_crs"):
         read_vector_features(str(path), layer=None, where=None)
+
+
+def test_read_vector_features_checks_the_polygons_inside_a_collection(
+    tmp_path: Path,
+) -> None:
+    """A collection row keeps its polygons (``coerce_to_polygonal``), so their metre
+    coordinates under the default source CRS fail the bounds check like a polygon's;
+    the collection's stray point does not."""
+    path = tmp_path / "gc.gpkg"
+    collection = GeometryCollection(
+        [box(240000, 1610000, 241000, 1611000), Point(0.5, 0.5)]
+    )
+    _write_new_gpkg(path, [collection], crs=None)
+    with pytest.raises(SourceCrsBoundsError, match="source_crs"):
+        read_vector_features(str(path), layer=None, where=None)
+
+    in_range = tmp_path / "gc_ok.gpkg"
+    _write_new_gpkg(
+        in_range, [GeometryCollection([box(0, 0, 1, 1), Point(500, 500)])], crs=None
+    )
+    assert len(read_vector_features(str(in_range), layer=None, where=None).frame) == 1
 
 
 def test_file_with_only_empty_geometries_reports_no_polygonal_area(

@@ -525,6 +525,23 @@ class FilePolygonResult:
     output_crs: str = "EPSG:4326"
 
 
+def polygonal_parts(geom: Any) -> list[Any]:
+    """The parts of ``geom`` that ``coerce_to_polygonal`` keeps: ``geom`` itself when
+    a (Multi)Polygon, the (Multi)Polygons directly inside a multipart geometry, and
+    none of a line or point."""
+    if isinstance(geom, shapely.geometry.Polygon | shapely.geometry.MultiPolygon):
+        return [geom]
+    if isinstance(geom, BaseMultipartGeometry):
+        return [
+            part
+            for part in geom.geoms
+            if isinstance(
+                part, shapely.geometry.Polygon | shapely.geometry.MultiPolygon
+            )
+        ]
+    return []  # LineString, Point, LinearRing, …
+
+
 def coerce_to_polygonal(geom: Any, *, context: str) -> Any:
     """Reduce ``geom`` to its polygonal area, dropping non-areal parts.
 
@@ -539,20 +556,12 @@ def coerce_to_polygonal(geom: Any, *, context: str) -> Any:
     has zero area.)
     """
     polygonal: Any
+    parts = polygonal_parts(geom)
     if isinstance(geom, shapely.geometry.Polygon | shapely.geometry.MultiPolygon):
         polygonal = geom
-    elif isinstance(geom, BaseMultipartGeometry):
-        parts = [
-            part
-            for part in geom.geoms
-            if isinstance(
-                part, shapely.geometry.Polygon | shapely.geometry.MultiPolygon
-            )
-        ]
-        polygonal = (
-            shapely.ops.unary_union(parts) if parts else shapely.geometry.Polygon()
-        )
-    else:  # LineString, Point, LinearRing, …
+    elif parts:
+        polygonal = shapely.ops.unary_union(parts)
+    else:
         polygonal = shapely.geometry.Polygon()
     if polygonal.is_empty or polygonal.area == 0.0:
         raise ValueError(
@@ -994,13 +1003,19 @@ def read_vector_features(
         gdf = gdf.set_crs(source_crs)
     if gdf.crs.to_epsg() != 4326:
         gdf = gdf.to_crs("EPSG:4326")
-    # Check only the polygonal rows (what coerce_to_polygonal keeps): a stray
-    # out-of-range point/line is dropped there, and a file with no polygon at
-    # all must fail with the "no polygonal area" error, not a CRS hint.
-    polygonal = gdf.geometry[gdf.geometry.geom_type.isin(["Polygon", "MultiPolygon"])]
-    polygonal = polygonal[~polygonal.is_empty]
-    if len(polygonal) > 0:
-        box = shapely.geometry.box(*polygonal.total_bounds)
+    # Check only the polygonal parts of the rows (what coerce_to_polygonal keeps,
+    # collections' polygons included): a stray out-of-range point/line is dropped
+    # there, and a file with no polygon at all must fail with the "no polygonal
+    # area" error, not a CRS hint.
+    polygonal = [
+        part
+        for geom in gdf.geometry
+        if geom is not None
+        for part in polygonal_parts(geom)
+        if not part.is_empty
+    ]
+    if polygonal:
+        box = shapely.geometry.box(*shapely.total_bounds(polygonal))
         try:
             validate_lonlat_bounds(box, context=f"polygon from {path!r}")
         except ValueError as exc:
