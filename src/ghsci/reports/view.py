@@ -44,6 +44,7 @@ from ghsci.reports import figures as F
 from ghsci.reports.context import (
     MapName,
     ReportAbout,
+    ReportAreas,
     ReportContext,
     ReportImagery,
     ReportMap,
@@ -265,7 +266,9 @@ def build_view(
         ],
         "shifts": shifts,
         "timestamp": int(context.created_at.timestamp()),
-        "about": _about(cat, context.about) if context.about is not None else None,
+        "about": _about(cat, context.about, context.areas)
+        if context.about is not None
+        else None,
     }
 
 
@@ -853,7 +856,9 @@ def _static_images(cat: Catalogue, context: ReportContext) -> dict[str, dict[str
 _GRAIN_CHANGE = (55, 100, 250)
 
 
-def _about(report: Catalogue, about: ReportAbout) -> dict[str, Any]:
+def _about(
+    report: Catalogue, about: ReportAbout, areas: ReportAreas | None = None
+) -> dict[str, Any]:
     """The "About these figures" page: a heading, one labelled line per fact,
     then the data credits, each as its source asks to be credited.
 
@@ -914,6 +919,8 @@ def _about(report: Catalogue, about: ReportAbout) -> dict[str, Any]:
         ("about_grain", f"{grain}. {sensitivity}"),
         ("about_coverage_gate", gate),
     ]
+    if areas is not None:
+        items.append(("about_areas", _areas_note(cat, areas, not_recorded)))
     if about.imagery is not None:
         items.append(("about_imagery", _imagery(cat, about.imagery, not_recorded)))
     return {
@@ -924,6 +931,24 @@ def _about(report: Catalogue, about: ReportAbout) -> dict[str, Any]:
         "credits_title": cat.t("about_credits"),
         "credits": [_credit(cat, credit) for credit in about.credits],
     }
+
+
+def _areas_note(cat: Catalogue, areas: ReportAreas, not_recorded: str) -> str:
+    """Whether the areas' residents add up to the city's, and if not, why."""
+    count = cat.number(areas.count)
+    if areas.adds_up:
+        return cat.t("about_areas_add_up", count=count)
+    key = "about_areas_overlap" if areas.overlap else "about_areas_partial"
+    return cat.t(
+        key,
+        count=count,
+        areas=_people(cat, areas.areas_population, not_recorded),
+        city=_people(cat, areas.region_population, not_recorded),
+    )
+
+
+def _people(cat: Catalogue, residents: float | None, not_recorded: str) -> str:
+    return not_recorded if residents is None else cat.number(residents)
 
 
 def _imagery(cat: Catalogue, imagery: ReportImagery, not_recorded: str) -> str:

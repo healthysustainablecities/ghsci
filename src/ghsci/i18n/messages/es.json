@@ -204,6 +204,10 @@
 	"about_imagery_inputs": "Zonas climáticas locales: {zones}; estructura por edades de WorldPop: {ages}; GRDI: {deprivation}",
 	"about_coverage_gate_on": "Activado: una parada cuenta como frecuente solo si tiene servicio en al menos el {share} de los días analizados",
 	"about_coverage_gate_off": "Desactivado: una parada con servicio solo algunos de los días analizados puede contar como frecuente",
+	"about_areas": "Áreas",
+	"about_areas_add_up": "Las cifras se presentan para {count} áreas. Sus residentes suman los de la ciudad.",
+	"about_areas_overlap": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las áreas se superponen, por lo que las personas de las partes compartidas cuentan en cada una.",
+	"about_areas_partial": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las áreas dejan parte de la ciudad fuera.",
 	"about_credits": "Créditos y licencias de los datos",
 	"about_licence": "Licencia: {licence}",
 	"licence_not_stated": "Licencia no indicada"

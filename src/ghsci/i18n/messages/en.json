@@ -204,6 +204,10 @@
 	"about_imagery_inputs": "Local climate zones: {zones}; WorldPop age structure: {ages}; GRDI: {deprivation}",
 	"about_coverage_gate_on": "On: a stop counts as frequent only with service on at least {share} of the analysed days",
 	"about_coverage_gate_off": "Off: a stop served on only some of the analysed days can count as frequent",
+	"about_areas": "Areas",
+	"about_areas_add_up": "The figures are reported for {count} areas. Their residents add up to the city's.",
+	"about_areas_overlap": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: the areas overlap, so people in shared parts count in each.",
+	"about_areas_partial": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: the areas leave part of the city out.",
 	"about_credits": "Data credits and licences",
 	"about_licence": "Licence: {licence}",
 	"licence_not_stated": "Licence not stated"

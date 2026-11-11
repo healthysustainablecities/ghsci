@@ -19,7 +19,7 @@ import typst
 
 from ghsci.i18n import SHIPPED
 from ghsci.reports import render as R
-from ghsci.reports.context import SCHEMA_VERSION, ReportContext
+from ghsci.reports.context import SCHEMA_VERSION, ReportAreas, ReportContext
 from ghsci.reports.figures import report_files
 from ghsci.reports.view import build_view
 from tests._support.reports import (
@@ -281,3 +281,19 @@ def test_only_the_pages_with_a_map_print() -> None:
     assert len(reader.pages) == 13
     assert "Vegetation cover" in reader.pages[11].extract_text()
     assert "Citation" in reader.pages[12].extract_text()
+
+
+def test_a_report_by_areas_prints_its_areas_note() -> None:
+    areas = ReportAreas(
+        count=4,
+        adds_up=False,
+        overlap=True,
+        areas_population=1_200_000.0,
+        region_population=1_000_000.0,
+    )
+    pdf = render(las_palmas_context(areas=areas), "en")
+    reader = pypdf.PdfReader(io.BytesIO(pdf))
+    assert len(reader.pages) == 13
+    about = " ".join(reader.pages[12].extract_text().split())
+    assert "reported for 4 areas" in about
+    assert "the areas overlap" in about

@@ -15,6 +15,7 @@ import pytest
 from ghsci.i18n import Catalogue
 from ghsci.reports import figures as F
 from ghsci.reports.context import (
+    ReportAreas,
     ReportImagery,
     ReportMap,
     ReportMethod,
@@ -617,3 +618,58 @@ def test_the_area_heat_map_reads_in_percent_of_residents() -> None:
     ]
     assert {"0%", "100%", "Residents in the most vulnerable class"} <= set(words)
     assert not {"Low", "High", "Heat vulnerability"} & set(words)
+
+
+def _areas_note(tag: str, **fields: object) -> str | None:
+    areas = ReportAreas(
+        **{
+            "count": 4,
+            "adds_up": True,
+            "overlap": False,
+            "areas_population": 1_000_000.0,
+            "region_population": 1_000_000.0,
+        }
+        | fields
+    )
+    context = las_palmas_context(about=las_palmas_about(), areas=areas)
+    items = build_view(context, tag)["about"]["items"]  # type: ignore[index]
+    labels = {item["label"]: item["body"] for item in items}
+    return labels.get("Áreas" if tag == "es" else "Areas")
+
+
+def test_the_about_page_says_the_areas_add_up_to_the_city() -> None:
+    assert _areas_note("en") == (
+        "The figures are reported for 4 areas. Their residents add up to the city's."
+    )
+
+
+def test_the_about_page_says_overlapping_areas_count_people_in_each() -> None:
+    note = _areas_note(
+        "en",
+        adds_up=False,
+        overlap=True,
+        areas_population=1_200_000.0,
+    )
+    assert note == (
+        "The figures are reported for 4 areas. Their residents number 1,200,000, "
+        "the city's 1,000,000: the areas overlap, so people in shared parts count "
+        "in each."
+    )
+
+
+def test_the_about_page_says_the_areas_leave_part_of_the_city_out() -> None:
+    note = _areas_note("en", adds_up=False, areas_population=800_000.0)
+    assert note == (
+        "The figures are reported for 4 areas. Their residents number 800,000, "
+        "the city's 1,000,000: the areas leave part of the city out."
+    )
+
+
+def test_the_areas_note_is_in_the_reports_language() -> None:
+    assert _areas_note("es").startswith("Las cifras se presentan para 4 áreas.")  # type: ignore[union-attr]
+
+
+def test_a_report_by_grid_cells_has_no_areas_note() -> None:
+    context = las_palmas_context(about=las_palmas_about())
+    items = build_view(context, "en")["about"]["items"]  # type: ignore[index]
+    assert "Areas" not in {item["label"] for item in items}
