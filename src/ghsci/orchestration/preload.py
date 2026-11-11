@@ -47,6 +47,7 @@ PRELOAD: dict[Phase, tuple[str, ...]] = {
         "osmfinder.exceptions",
         "osmnx",
         "pandas",
+        "pandas.errors",
         "pyarrow",
         "pyarrow.compute",
         "pyarrow.parquet",
