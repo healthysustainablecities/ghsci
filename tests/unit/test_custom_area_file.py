@@ -167,11 +167,24 @@ def test_unknown_name_column_and_empty_files(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no column 'nombre'. It has: barrio"):
         _check(path, name_column="nombre")
     points = _write(tmp_path / "p.geojson", [Point(0.5, 0.5)])
-    with pytest.raises(ValueError, match="no polygons"):
+    with pytest.raises(ValueError, match="The file has no polygons"):
         _check(points)
     far = _write(tmp_path / "f.geojson", [box(5, 5, 6, 6)])
-    with pytest.raises(ValueError, match="no area touches"):
+    with pytest.raises(ValueError, match="No area touches"):
         _check(far)
+
+
+def test_messages_are_full_sentences_and_lower_first_reads_on_after_a_prefix(
+    tmp_path: Path,
+) -> None:
+    from ghsci.loaders.builtins._custom_area_file import lower_first
+
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], barrio=["V"])
+    with pytest.raises(ValueError) as refused:
+        _check(path, name_column="nombre")
+    assert str(refused.value).startswith("The file has no column")
+    assert lower_first(str(refused.value)).startswith("the file has no column")
+    assert lower_first("") == ""
 
 
 def test_unknown_layer_names_the_ones_there_are(tmp_path: Path) -> None:
@@ -179,7 +192,9 @@ def test_unknown_layer_names_the_ones_there_are(tmp_path: Path) -> None:
     gpd.GeoDataFrame(geometry=[box(0, 0, 0.1, 0.1)], crs="EPSG:4326").to_file(
         path, layer="barrios"
     )
-    with pytest.raises(ValueError, match="no layer 'nope'. It has: barrios"):
+    with pytest.raises(
+        ValueError, match="The file has no layer 'nope'. It has: barrios"
+    ):
         _check(str(path), layer="nope")
 
 
@@ -204,7 +219,7 @@ def test_an_invalid_where_is_worded_for_custom_areas(tmp_path: Path) -> None:
     with pytest.raises(ValueError) as bad:
         _check(path, where="kind.str.len() > 1")
     message = str(bad.value)
-    assert message.startswith("the where filter 'kind.str.len() > 1' cannot be used (")
+    assert message.startswith("The where filter 'kind.str.len() > 1' cannot be used (")
     assert "or clear the filter" in message
     assert "ROI" not in message and "custom areas:" not in message
 
@@ -214,7 +229,7 @@ def test_an_invalid_where_is_refused_before_the_file_is_opened(
 ) -> None:
     """The filter is checked before anything reads the file: a missing file with an
     invalid filter is refused for the filter, not as unreadable."""
-    with pytest.raises(ValueError, match="the where filter 'a\\.b == 1' cannot be"):
+    with pytest.raises(ValueError, match="The where filter 'a\\.b == 1' cannot be"):
         _check(str(tmp_path / "missing.gpkg"), where="a.b == 1")
 
 
@@ -288,7 +303,7 @@ def test_a_file_with_no_layers_is_refused(
 
     path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)])
     monkeypatch.setattr(gpd, "list_layers", lambda _p: pd.DataFrame({"name": []}))
-    with pytest.raises(ValueError, match="the file has no layers"):
+    with pytest.raises(ValueError, match="The file has no layers"):
         _check(path)
 
 

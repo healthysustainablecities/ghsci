@@ -759,8 +759,9 @@ class CacheSettings(BaseModel):
         backend="file",
         ttl_s=2_592_000,  # 30 days, as the region preview
     )
-    """The custom-areas preview of a file over a region, keyed on the region's
-    preview hash and the file's content: a file cache like ``region_preview``,
+    """The custom-areas preview of a file over a region, keyed on the digest of the
+    region geometry it clipped to, the rules and shape versions, the file's sha256 and
+    its read options: a file cache like ``region_preview``,
     so reopening Settings reads no file again."""
     map_tiles: MapTileCachePolicy = MapTileCachePolicy(
         backend="file",

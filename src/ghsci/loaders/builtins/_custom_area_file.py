@@ -3,7 +3,8 @@
 ``check_area_file`` is the one place a file of polygons is read against the analysis
 region: the run (``CustomAreasLoader.derive``) and the preview endpoint call it, so
 both see the same names, clipped shapes, skipped rows and overlaps. Failures are plain
-``ValueError``s; the loader adds its prefix.
+``ValueError``s worded as full sentences; the preview shows them as they are, and the
+loader puts its prefix before them (``lower_first``).
 """
 
 from __future__ import annotations
@@ -68,6 +69,9 @@ SkipReason = Literal["no_polygon", "outside_region"]
 class SkippedRow:
     row: int
     reason: SkipReason
+    whole: Any | None = None
+    """For a row skipped as ``outside_region``: its polygonal part, as uploaded, so the
+    preview can draw where the file lies. The loader ignores it."""
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,11 @@ class CheckedAreas:
     @property
     def file_overlaps(self) -> bool:
         return bool(self.overlapping)
+
+
+def lower_first(message: str) -> str:
+    """``message`` with its first letter lower-cased, to read on after a prefix."""
+    return message[:1].lower() + message[1:]
 
 
 def _polygonal(geom: Any) -> Any | None:
@@ -132,7 +141,7 @@ def overlapping_areas(
     return frozenset(found)
 
 
-AREA_FILE_RULES_VERSION = 4
+AREA_FILE_RULES_VERSION = 5
 """The version of the rules ``check_area_file`` applies, in the preview's cache key:
 bump it with any change to what a file's check returns, so no preview keeps an old
 answer."""
@@ -184,23 +193,23 @@ def check_area_file(
         pyproj.CRS.from_user_input(source_crs)
     except pyproj.exceptions.CRSError as exc:
         raise ValueError(
-            f"the coordinate system {source_crs!r} is not one that is known. Under "
+            f"The coordinate system {source_crs!r} is not one that is known. Under "
             "Advanced (Coordinate system), give the file's own as a code such as "
             "EPSG:25830, or clear it."
         ) from exc
 
     def require_layer(layers: list[str]) -> None:
         if not layers:
-            raise ValueError("the file has no layers. Upload a file of areas.")
+            raise ValueError("The file has no layers. Upload a file of areas.")
         if layer is None and len(layers) > 1:
             raise ValueError(
-                f"the file has {len(layers)} layers ({', '.join(layers)}), so which "
+                f"The file has {len(layers)} layers ({', '.join(layers)}), so which "
                 "one to read is not known. Upload a file with one layer, or choose "
                 "the layer under Advanced."
             )
         if layer is not None and layer not in layers:
             raise ValueError(
-                f"the file has no layer {layer!r}. It has: {', '.join(layers)}."
+                f"The file has no layer {layer!r}. It has: {', '.join(layers)}."
             )
 
     try:
@@ -213,43 +222,43 @@ def check_area_file(
         )
     except DataSourceError as exc:
         raise ValueError(
-            f"the file cannot be read as a file of areas ({exc}). Upload a "
+            f"The file cannot be read as a file of areas ({exc}). Upload a "
             "GeoPackage, GeoJSON or FlatGeobuf file of polygons."
         ) from exc
     except WhereInvalidError as exc:
         raise ValueError(
-            f"the where filter {where!r} cannot be used ({exc.reason}). Compare "
+            f"The where filter {where!r} cannot be used ({exc.reason}). Compare "
             "columns with values, combined with and/or, such as type == 'district', "
             "or clear the filter."
         ) from exc
     except WhereUnknownColumnError as exc:
         raise ValueError(
-            f"the where filter {where!r} uses a column the file does not have. "
+            f"The where filter {where!r} uses a column the file does not have. "
             f"It has: {', '.join(exc.columns)}."
         ) from exc
     except WhereFilterError as exc:
         raise ValueError(
-            f"the where filter {where!r} compares a column with a value of another "
+            f"The where filter {where!r} compares a column with a value of another "
             f"type ({exc.reason}). Compare numbers with numbers and text with quoted "
             "text, or clear the filter."
         ) from exc
     except WhereMatchedNothingError as exc:
         raise ValueError(
-            f"the where filter {where!r} matches no rows of the file. Check the "
+            f"The where filter {where!r} matches no rows of the file. Check the "
             "filter, or clear it."
         ) from exc
     except SourceCrsBoundsError as exc:
         x0, y0, x1, y1 = exc.bounds
         if not exc.source_crs_used:
             raise ValueError(
-                f"the areas lie at ({x0:.1f}, {y0:.1f}) to ({x1:.1f}, {y1:.1f}) "
+                f"The areas lie at ({x0:.1f}, {y0:.1f}) to ({x1:.1f}, {y1:.1f}) "
                 f"in the file's own coordinate system, {exc.declared_file_crs}, "
                 "which is not a position on Earth. The file states "
                 f"{exc.declared_file_crs} but its coordinates are not in it: fix "
                 "the file's coordinate system."
             ) from exc
         raise ValueError(
-            f"the areas lie at ({x0:.1f}, {y0:.1f}) to ({x1:.1f}, {y1:.1f}) when "
+            f"The areas lie at ({x0:.1f}, {y0:.1f}) to ({x1:.1f}, {y1:.1f}) when "
             f"read in {exc.source_crs}, which is not a position on Earth. The file "
             "states no coordinate system: choose its own under Advanced "
             "(Coordinate system)."
@@ -258,7 +267,7 @@ def check_area_file(
     columns = list(attribute_columns(frame))
     if name_column is not None and name_column not in columns:
         raise ValueError(
-            f"the file has no column {name_column!r}. It has: {', '.join(columns)}."
+            f"The file has no column {name_column!r}. It has: {', '.join(columns)}."
         )
     names = frame[name_column] if name_column is not None else [None] * len(frame)
 
@@ -274,7 +283,7 @@ def check_area_file(
         )
     if not any(shape is not None for *_, shape in wholes):
         raise ValueError(
-            "the file has no polygons. Upload a file of areas, not points or lines."
+            "The file has no polygons. Upload a file of areas, not points or lines."
         )
 
     areas: list[KeptArea] = []
@@ -285,7 +294,7 @@ def check_area_file(
             continue
         clipped = _polygonal(shapely.intersection(shape, region))
         if clipped is None:
-            skipped.append(SkippedRow(row, "outside_region"))
+            skipped.append(SkippedRow(row, "outside_region", whole=shape))
             continue
         areas.append(
             KeptArea(
@@ -298,7 +307,7 @@ def check_area_file(
         )
     if not areas:
         raise ValueError(
-            "no area touches the study region. Check that the file covers this city "
+            "No area touches the study region. Check that the file covers this city "
             "and states its coordinate system correctly."
         )
     return CheckedAreas(
@@ -319,5 +328,6 @@ __all__ = [
     "SkipReason",
     "SkippedRow",
     "check_area_file",
+    "lower_first",
     "overlapping_areas",
 ]

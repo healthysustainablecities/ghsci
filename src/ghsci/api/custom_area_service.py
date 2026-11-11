@@ -59,7 +59,7 @@ DISPLAY_TOLERANCE_SHARE = 1 / 2000
 """The display simplification's tolerance, as a share of the bbox diagonal: about
 under a pixel on a map that fits the bbox."""
 
-PREVIEW_SHAPE_VERSION = 1
+PREVIEW_SHAPE_VERSION = 2
 """Bump when the cached preview's shape changes through this service's own display
 shaping: ``DISPLAY_TOLERANCE_SHARE``, ``SKIPPED_ROWS_LISTED`` or
 ``_preview_from_checked``. It joins ``AREA_FILE_RULES_VERSION`` in the cache key."""
@@ -81,8 +81,9 @@ class CustomAreasPreview(BaseModel):
     ``row``, ``name``, ``analysed_share`` and ``overlaps``. The shapes are simplified
     for display (``DISPLAY_TOLERANCE_SHARE``); the figures are the file's own."""
     outside: dict[str, Any]
-    """GeoJSON FeatureCollection of the parts of areas outside the region;
-    property ``row``. Simplified for display, as ``areas``."""
+    """GeoJSON FeatureCollection of the parts of areas outside the region, and of
+    the rows wholly outside it (the first ``SKIPPED_ROWS_LISTED``); property ``row``.
+    Simplified for display, as ``areas``."""
     columns: list[str]
     """The file's attribute columns, for the name-column choice."""
     skipped: list[SkippedArea]
@@ -94,7 +95,8 @@ class CustomAreasPreview(BaseModel):
     """The region's (unbuffered) GeoJSON geometry. Simplified for display, as
     ``areas``."""
     bbox: tuple[float, float, float, float]
-    """Bounds of the areas, as uploaded, and the region together."""
+    """Bounds of the areas, as uploaded, the rows wholly outside the region that
+    ``outside`` draws, and the region together."""
 
 
 def _feature(geometry: Any, properties: dict[str, Any]) -> dict[str, Any]:
@@ -106,9 +108,22 @@ def _feature(geometry: Any, properties: dict[str, Any]) -> dict[str, Any]:
 
 
 def _preview_from_checked(checked: CheckedAreas, region: Any) -> CustomAreasPreview:
+    drawn_outside = [
+        s
+        for s in [r for r in checked.skipped if r.reason == "outside_region"][
+            :SKIPPED_ROWS_LISTED
+        ]
+        if s.whole is not None
+    ]
     x0, y0, x1, y1 = (
         float(b)
-        for b in shapely.total_bounds([region, *(k.whole for k in checked.areas)])
+        for b in shapely.total_bounds(
+            [
+                region,
+                *(k.whole for k in checked.areas),
+                *(s.whole for s in drawn_outside),
+            ]
+        )
     )
     tolerance = math.hypot(x1 - x0, y1 - y0) * DISPLAY_TOLERANCE_SHARE
 
@@ -122,6 +137,8 @@ def _preview_from_checked(checked: CheckedAreas, region: Any) -> CustomAreasPrev
         part = kept.whole.difference(region)
         if not part.is_empty and part.area > 0:
             outside.append(drawn(part, {"row": kept.row}))
+    for s in drawn_outside:
+        outside.append(drawn(s.whole, {"row": s.row}))
     counts = Counter(s.reason for s in checked.skipped)
     listed: Counter[SkipReason] = Counter()
     skipped = []

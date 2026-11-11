@@ -75,7 +75,10 @@ def test_preview_lists_areas_columns_and_skips(tmp_path: Path) -> None:
     assert result.skipped_counts == {"no_polygon": 1, "outside_region": 1}
     assert result.file_overlaps is False
     assert shape(result.region).equals(REGION)
-    assert result.bbox == pytest.approx((0.0, 0.0, 1.5, 1.0))
+    # the row wholly outside the region is drawn greyed, and the bbox reaches it
+    assert [f["properties"]["row"] for f in result.outside["features"]] == [2, 3]
+    assert shape(result.outside["features"][1]["geometry"]).equals(box(5, 5, 6, 6))
+    assert result.bbox == pytest.approx((0.0, 0.0, 6.0, 6.0))
 
 
 def test_preview_counts_every_skipped_row_and_lists_the_first_twenty_per_reason(
@@ -95,6 +98,33 @@ def test_preview_counts_every_skipped_row_and_lists_the_first_twenty_per_reason(
         27,
         28,
     ]
+
+
+def test_rows_wholly_outside_are_drawn_capped_and_leave_the_loader_unchanged(
+    tmp_path: Path,
+) -> None:
+    far = [box(5 + i, 5, 5.5 + i, 5.5) for i in range(25)]
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1), *far])
+    preview = _preview(path)
+    rows = [f["properties"]["row"] for f in preview.outside["features"]]
+    assert rows == list(range(1, 21))
+    assert preview.skipped_counts == {"outside_region": 25}
+    assert preview.bbox == pytest.approx((0.0, 0.0, 5 + 19 + 0.5, 5.5))
+    batch = _loader_batch(path)
+    assert [f.source_record_ref for f in batch.features] == ["area:0"]
+    assert batch.details_json["skipped_outside_region"] == 25
+
+
+def test_preview_errors_are_sentences_and_the_loader_lower_cases_them(
+    tmp_path: Path,
+) -> None:
+    from ghsci.api.errors import RegionResolutionError
+
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], barrio=["x"])
+    with pytest.raises(RegionResolutionError, match="^The file has no column 'nope'"):
+        _preview(path, name_column="nope")
+    with pytest.raises(ValueError, match="^CustomAreasLoader: the file has no column"):
+        _loader_batch(path, name_column="nope")
 
 
 def test_preview_geometry_is_simplified_for_display_only(tmp_path: Path) -> None:

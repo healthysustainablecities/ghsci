@@ -112,7 +112,7 @@ DEFAULT_SNAPSHOT_LAYERS: tuple[SnapshotLayerSpec, ...] = (
     SnapshotLayerSpec("grid_cell", include_observation="population_total"),
     SnapshotLayerSpec("sample_point"),
     # whether the file's areas overlap (``FILE_OVERLAPS_ATTRIBUTE``) decides how
-    # the report reads their people
+    # the report paints them (largest first)
     SnapshotLayerSpec("custom_area", include_attributes=(FILE_OVERLAPS_ATTRIBUTE,)),
 )
 

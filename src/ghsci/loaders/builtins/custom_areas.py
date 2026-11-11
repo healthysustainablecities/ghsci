@@ -38,6 +38,7 @@ from ghsci.loaders.builtins._custom_area_file import (
     FILE_OVERLAPS_ATTRIBUTE,
     OVERLAP_MIN_WIDTH_M,
     check_area_file,
+    lower_first,
 )
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
@@ -301,7 +302,7 @@ class CustomAreasLoader:
                 metric_crs=params.metric_crs,
             )
         except ValueError as exc:
-            raise ValueError(f"CustomAreasLoader: {exc}") from exc
+            raise ValueError(f"CustomAreasLoader: {lower_first(str(exc))}") from exc
 
         cell_shares = (
             _cell_shares(upstreams["raster_grid"], [k.clipped for k in checked.areas])
