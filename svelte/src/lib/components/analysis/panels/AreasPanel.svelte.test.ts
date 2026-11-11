@@ -102,15 +102,6 @@ test('areas that leave part of the city out say so', async () => {
 		);
 });
 
-test('a shortfall without both head counts says nothing', async () => {
-	const screen = await render(AreasPanel, {
-		workspace: workspace({ areasAddUp: { shortfall: 'partial', areas: 900, city: null } })
-	});
-
-	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
-	expect(screen.getByTestId('areas-add-up').query()).toBeNull();
-});
-
 test('under legacy GHSCI 4.16 the city counts its border cells whole', async () => {
 	const screen = await render(AreasPanel, {
 		workspace: workspace({

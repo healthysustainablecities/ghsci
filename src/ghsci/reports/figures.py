@@ -928,8 +928,8 @@ def report_map(
     geometries, values = zip(*cells, strict=True)
     finite = [v for v in values if not math.isnan(v)]
     data_min, data_max = (min(finite), max(finite)) if finite else (0.0, 1.0)
-    if kind.data_ends and data_max == data_min:
-        data_max = data_min + 1  # a scale needs two ends
+    if (kind.data_ends or kind.value_range is None) and data_max == data_min:
+        data_max = data_min + 1  # a scale needs two ends (one area: one value)
     vmin, vmax = kind.value_range or (data_min, data_max)
     if name == "walkability":  # clipped before plotting (``_utils.py`` :547-549)
         values = tuple(v if math.isnan(v) else min(6.0, max(-6.0, v)) for v in values)

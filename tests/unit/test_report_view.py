@@ -624,6 +624,18 @@ def _area_view(name: str, tag: str = "en") -> dict[str, Any]:
     return build_view(context, tag)
 
 
+@pytest.mark.parametrize("name", ["population_density", "intersection_density"])
+def test_a_one_area_density_map_has_a_scale(name: str) -> None:
+    """One area gives one value: the scale widens, it does not divide by zero."""
+    import shapely
+
+    base = las_palmas_context()
+    one = [(shapely.box(1_810_000, 977_000, 1_811_000, 978_000), 30.0)]
+    drawn = F.report_map(name, one, None, by_areas=True)
+    context = base.model_copy(update={"maps": {**base.maps, name: drawn}})
+    assert build_view(context, "en")["figures"]
+
+
 @pytest.mark.parametrize(
     ("name", "element", "heading"),
     [

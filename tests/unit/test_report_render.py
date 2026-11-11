@@ -297,3 +297,30 @@ def test_a_report_by_areas_prints_its_areas_note() -> None:
     about = " ".join(reader.pages[12].extract_text().split())
     assert "reported for 4 areas" in about
     assert "the areas overlap" in about
+
+
+def test_a_report_by_one_area_renders_with_the_singular_note() -> None:
+    import shapely
+
+    from ghsci.reports import figures as F
+
+    base = las_palmas_context()
+    one = [(shapely.box(1_810_000, 977_000, 1_811_000, 978_000), 30.0)]
+    maps = {
+        **base.maps,
+        **{
+            n: F.report_map(n, one, None, by_areas=True)
+            for n in ("population_density", "intersection_density")
+        },
+    }
+    areas = ReportAreas(
+        count=1,
+        adds_up=True,
+        shortfall=None,
+        areas_population=1_000_000.0,
+        region_population=1_000_000.0,
+    )
+    context = base.model_copy(update={"maps": maps, "areas": areas})
+    reader = pypdf.PdfReader(io.BytesIO(render(context, "en")))
+    about = " ".join(reader.pages[-1].extract_text().split())
+    assert "reported for 1 area." in about

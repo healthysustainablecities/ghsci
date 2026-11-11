@@ -59,6 +59,11 @@ DISPLAY_TOLERANCE_SHARE = 1 / 2000
 """The display simplification's tolerance, as a share of the bbox diagonal: about
 under a pixel on a map that fits the bbox."""
 
+PREVIEW_SHAPE_VERSION = 1
+"""Bump when the cached preview's shape changes through this service's own display
+shaping: ``DISPLAY_TOLERANCE_SHARE``, ``SKIPPED_ROWS_LISTED`` or
+``_preview_from_checked``. It joins ``AREA_FILE_RULES_VERSION`` in the cache key."""
+
 
 class SkippedArea(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -201,7 +206,7 @@ def preview_custom_areas(
             }
             return cached_preview(
                 "custom_area_preview",
-                f"custom_area_preview:v{AREA_FILE_RULES_VERSION}:"
+                f"custom_area_preview:v{AREA_FILE_RULES_VERSION}.{PREVIEW_SHAPE_VERSION}:"
                 f"{canonical_digest(identity)}",
                 CustomAreasPreview,
                 lambda: _preview_from_checked(

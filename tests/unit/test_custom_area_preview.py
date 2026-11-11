@@ -309,6 +309,37 @@ def test_a_new_area_file_rules_version_is_a_new_preview(
     assert len(calls) == 2
 
 
+def test_custom_areas_preview_cache_key_carries_the_display_shaping_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deployment = DeploymentConfig(cache={"dir": str(tmp_path / "cache")})
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1)])
+    calls: list[int] = []
+    real = custom_area_service.check_area_file
+
+    def _spy(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(custom_area_service, "check_area_file", _spy)
+
+    def run() -> Any:
+        return preview_custom_areas(
+            _request(path), geocoder=None, deployment=deployment, owner_id=None
+        )
+
+    run()
+    run()
+    assert len(calls) == 1
+    monkeypatch.setattr(
+        custom_area_service,
+        "PREVIEW_SHAPE_VERSION",
+        custom_area_service.PREVIEW_SHAPE_VERSION + 1,
+    )
+    run()
+    assert len(calls) == 2
+
+
 def test_custom_areas_preview_checks_the_file_kind_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
