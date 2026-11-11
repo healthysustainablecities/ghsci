@@ -6,7 +6,6 @@ import type { AreaMeasure, AreaRow } from '#lib/components/analysis/areaModel.js
 
 const measure: AreaMeasure = {
 	slug: 'area_pop_food',
-	regionSlug: 'pop_food',
 	label: 'Food market',
 	unit: 'percent_0_100',
 	unitLabel: '% with access',

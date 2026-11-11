@@ -2773,6 +2773,8 @@ export interface components {
             name: string;
             /** Unit */
             unit?: string | null;
+            /** Copy Slug */
+            copy_slug?: string | null;
             /** Region Slug */
             region_slug?: string | null;
         };

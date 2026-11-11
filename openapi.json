@@ -7663,6 +7663,17 @@
             ],
             "title": "Unit"
           },
+          "copy_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy Slug"
+          },
           "region_slug": {
             "anyOf": [
               {

@@ -22,41 +22,62 @@ const summary = (features: ReturnType<typeof feature>[]): AreaSummary => ({
 	areas_population: 100,
 	region_population: 100,
 	indicators: [
-		{ slug: 'area_population', name: 'Population', unit: 'people', region_slug: null },
+		{
+			slug: 'area_population',
+			name: 'Population',
+			unit: 'people',
+			copy_slug: null,
+			region_slug: null
+		},
 		{
 			slug: SHARE,
 			name: 'Share',
 			unit: 'percent_0_100',
+			copy_slug: 'pop_pct_access_500m_fresh_food_market_score',
 			region_slug: 'pop_pct_access_500m_fresh_food_market_score'
 		},
-		{ slug: INDEX, name: 'Walkability', unit: 'index', region_slug: 'pop_walkability' },
+		{
+			slug: INDEX,
+			name: 'Walkability',
+			unit: 'index',
+			copy_slug: 'pop_walkability',
+			region_slug: 'pop_walkability'
+		},
 		{
 			slug: 'area_dest_count_cafe',
 			name: 'Destination count per custom area: cafes',
 			unit: 'count',
+			copy_slug: null,
 			region_slug: null
 		},
 		{
 			slug: WALKABILITY,
 			name: 'Population-weighted walkability relative to 25 cities, per custom area',
 			unit: 'z_score',
+			copy_slug: 'all_cities_walkability',
 			region_slug: null
 		}
 	],
 	features
 });
 
-const metric = (label: string, slug: string, unit: string) =>
+const metric = (label: string, slug: string, unit: string, grain = 'region') =>
 	({
 		key: label,
 		label,
-		grains: [{ grain: 'region', slug, unit_label: unit }]
+		grains: [{ grain, slug, unit_label: unit }]
 	}) as unknown as PublishedMetric;
 
 const CATALOG = [
 	metric('Walkability', 'pop_walkability', 'relative score'),
 	metric('Food market', 'pop_pct_access_500m_fresh_food_market_score', '% with access'),
-	metric('City population', 'region_population', 'people')
+	metric('City population', 'region_population', 'people'),
+	metric(
+		'Walkability relative to 25 cities',
+		'all_cities_walkability',
+		'relative score',
+		'grid_cell'
+	)
 ];
 
 const ramp = (classes: number) => Array.from({ length: classes }, (_, i) => `#${i}`);
@@ -77,35 +98,21 @@ describe('areaMeasures', () => {
 		expect(measures[0].cityValue).toBeNull();
 	});
 
-	it('offers a figure without a twin under its own name and unit, with no city figure', () => {
-		const measures = areaMeasures(summary([]), CATALOG, []);
+	it("reads a figure the report maps without a twin in the grid indicator's words, with no city figure", () => {
+		const measures = areaMeasures(summary([]), CATALOG, [
+			{ slug: 'all_cities_walkability', value: 0.3 }
+		]);
 
 		expect(measures.find((m) => m.slug === WALKABILITY)).toEqual({
 			slug: WALKABILITY,
-			regionSlug: null,
-			label: 'Population-weighted walkability relative to 25 cities, per custom area',
+			label: 'Walkability relative to 25 cities',
 			unit: 'z_score',
-			unitLabel: 'z_score',
+			unitLabel: 'relative score',
 			cityValue: null
 		});
 	});
 
-	it("takes the catalog's copy for a figure without a twin when the catalog has it", () => {
-		const catalog = [
-			...CATALOG,
-			{
-				key: 'walkability-areas',
-				label: 'Walkability by area',
-				grains: [{ grain: 'custom_area', slug: WALKABILITY, unit_label: 'relative score' }]
-			} as unknown as PublishedMetric
-		];
-
-		expect(
-			areaMeasures(summary([]), catalog, []).find((m) => m.slug === WALKABILITY)
-		).toMatchObject({ label: 'Walkability by area', unitLabel: 'relative score', cityValue: null });
-	});
-
-	it('keeps counts and populations out: on areas of unequal size they paint the size', () => {
+	it('offers only the figures the server gives reader copy, in catalog order', () => {
 		const slugs = areaMeasures(summary([]), CATALOG, []).map((m) => m.slug);
 
 		expect(slugs).toEqual([INDEX, SHARE, WALKABILITY]);

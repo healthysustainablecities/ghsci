@@ -862,9 +862,11 @@ test('the first computed indicator is auto-selected', async () => {
 });
 
 // A project with two areas, read by density and by walkability, as the server sends
-// them: density has a region twin (AREA_TWINS) and the city figure; walkability, the
-// measure the areas open on, has none, so its region_slug is null. The families are
-// the catalog's own: density at the grid and the region, walkability at the grid.
+// them: density has a region twin (AREA_TWINS), whose copy it reads in, and the city
+// figure; walkability, the measure the areas open on, has none, so its region_slug is
+// null and it reads in the copy of the grid indicator the report maps it by. The
+// population has no copy_slug: it is not offered. The families are the catalog's own:
+// density at the grid and the region, walkability at the grid.
 function wireAreas() {
 	const areaItem = {
 		...densityItem,
@@ -956,18 +958,21 @@ function wireAreas() {
 					slug: 'area_population',
 					name: 'Population of each custom area',
 					unit: 'people',
+					copy_slug: null,
 					region_slug: null
 				},
 				{
 					slug: 'area_pop_per_sqkm',
 					name: 'Population density per custom area',
 					unit: 'people_per_km2',
+					copy_slug: 'pop_per_sqkm',
 					region_slug: 'pop_per_sqkm'
 				},
 				{
 					slug: 'area_pop_all_cities_walkability',
 					name: 'Population-weighted walkability relative to 25 cities, per custom area',
 					unit: 'z_score',
+					copy_slug: 'all_cities_walkability',
 					region_slug: null
 				}
 			],
@@ -1010,16 +1015,10 @@ test('a project reported by areas opens on them, read by walkability', async () 
 
 	await expect.poll(() => analysisPanels.activePanelId).toBe('areas');
 	await expect.element(screen.getByRole('combobox')).toHaveValue('area_pop_all_cities_walkability');
-	const legend = screen.getByTestId('areas-legend');
-	await expect
-		.element(
-			legend.getByText('Population-weighted walkability relative to 25 cities, per custom area')
-		)
-		.toBeVisible();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'false');
 });
 
-test('an area measure without a region twin has no whole-city line in its legend', async () => {
+test("walkability by area reads in the catalog's words, with no whole-city line", async () => {
 	projectStore.config = {
 		...projectStore.config,
 		custom_areas: { path: '/uploads/areas.gpkg', report_by_areas: true }
@@ -1029,8 +1028,10 @@ test('an area measure without a region twin has no whole-city line in its legend
 
 	await expect.poll(() => analysisPanels.activePanelId).toBe('areas');
 	const legend = screen.getByTestId('areas-legend');
-	await expect.element(legend).toBeVisible();
+	await expect.element(legend.getByText('Walkability relative to 25 cities')).toBeVisible();
+	await expect.element(screen.getByRole('columnheader', { name: 'relative score' })).toBeVisible();
 	expect(legend.getByText('Whole city:', { exact: false }).query()).toBeNull();
+	expect(screen.getByText('z_score').query()).toBeNull();
 	expect(screen.getByRole('option', { name: 'Population of each custom area' }).query()).toBeNull();
 });
 
