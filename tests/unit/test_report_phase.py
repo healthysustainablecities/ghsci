@@ -656,3 +656,29 @@ def test_the_about_page_states_what_the_results_and_the_generation_record(
     assert about.coverage_gate is None  # legacy_v4_16 has none
     assert [c.role for c in about.credits] == ["osm", "population", "gtfs"]
     assert about.credits[1].doi == "10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE"
+
+
+def test_the_areas_read_the_methodology_the_results_were_computed_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project now names another methodology; the report states what its
+    published results record (``legacy_v4_16``, the fake result sets')."""
+    import ghsci.reports.build as B
+    import ghsci.spatial.snapshots as snapshots
+
+    monkeypatch.setattr(snapshots, "materialize_generation_snapshots", lambda **_: None)
+    root = write_snapshot(
+        tmp_path / "artifacts", REGION_VALUES | {"region_population": 1000.0}
+    )
+    seen: list[Any] = []
+    build_context = B.build_context
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("methodology"))
+        return build_context(*args, **kwargs)
+
+    monkeypatch.setattr(B, "build_context", spy)
+    runner, *_ = _phase(root)
+    runner._project = runner._project.model_copy(update={"methodology": "legacy_v0"})
+    runner._context()
+    assert seen == ["legacy_v4_16"]

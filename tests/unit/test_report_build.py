@@ -15,6 +15,7 @@ import pytest
 import shapely
 
 from ghsci.analytics.snapshots import open_generation_snapshot
+from ghsci.indicators.methodology import methodology_identity, resolve_methodology
 from ghsci.reports import figures as F
 from ghsci.reports.build import (
     AREA_MAPS,
@@ -23,6 +24,7 @@ from ghsci.reports.build import (
     large_green_spaces,
     report_settings_identity,
     result_set_ids,
+    results_methodology,
     to_metric_layer,
 )
 from ghsci.reports.context import ReportBasemap
@@ -556,17 +558,41 @@ def test_the_areas_say_when_they_overlap(tmp_path: Path) -> None:
 
 def test_the_areas_say_why_they_fall_short_of_the_city(tmp_path: Path) -> None:
     """Short of the city's people: under legacy GHSCI 4.16 its whole border cells
-    hold people no area does; otherwise the areas leave part of it out."""
+    hold people no area does; otherwise the areas leave part of it out. The
+    methodology is the one the results were computed with, not the project's now."""
     snapshot = open_generation_snapshot(_with_areas(tmp_path, region_population=1200.0))
 
-    def shortfall(methodology: str) -> str | None:
-        project = _by_areas().model_copy(update={"methodology": methodology})
-        context = build_context(snapshot, project)
+    def shortfall(computed_with: str | None, project_now: str) -> str | None:
+        project = _by_areas().model_copy(update={"methodology": project_now})
+        context = build_context(snapshot, project, methodology=computed_with)
         assert context.areas is not None
         return context.areas.shortfall
 
-    assert shortfall("legacy_v4_16") == "border_cells_whole"
-    assert shortfall("legacy_v0") == "partial"
+    assert shortfall("legacy_v4_16", "legacy_v0") == "border_cells_whole"
+    assert shortfall("legacy_v0", "legacy_v4_16") == "partial"
+    assert shortfall(None, "legacy_v4_16") == "partial"  # as the API: none, no claim
+
+
+def test_results_methodology_is_the_one_the_city_population_records(
+    tmp_path: Path,
+) -> None:
+    """Read from the result set of the city's population, as "About these figures"
+    reads each set (``recorded_methodology``); None without one."""
+    snapshot = open_generation_snapshot(_with_areas(tmp_path, region_population=1200.0))
+    asked: list[str] = []
+
+    def result_set(set_id: Any) -> Any:
+        asked.append(str(set_id))
+        return SimpleNamespace(
+            lineage_json={
+                "methodology": methodology_identity(resolve_methodology("legacy_v4_16"))
+            },
+            parameters_json={"methodology": "legacy_v4_16"},
+        )
+
+    assert results_methodology(snapshot, MODE, result_set) == "legacy_v4_16"
+    assert asked == [RESULT_SET]
+    assert results_methodology(snapshot, "cycling", result_set) is None
 
 
 def test_build_context_falls_back_to_grid_without_published_areas(

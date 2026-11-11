@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import numpy as np
 import shapely
@@ -33,7 +34,7 @@ from ghsci.indicators.builtins.custom_areas import (
 )
 from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
-from ghsci.indicators.methodology import resolve_methodology
+from ghsci.indicators.methodology import recorded_methodology, resolve_methodology
 from ghsci.loaders.builtins._custom_area_shares import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.reports import figures as F
 from ghsci.reports.context import (
@@ -51,6 +52,7 @@ from ghsci.reports.context import (
 from ghsci.roi._geometry import resolve_metric_crs, validate_where_expression
 from ghsci.settings import ProjectConfig
 from ghsci.settings.reporting import ReportImage
+from ghsci.storage.ids import IndicatorResultSetId
 
 Imagery = Callable[[tuple[float, float, float, float], str, bool], ReportBasemap | None]
 """``(extent, crs, greyscale)`` -> the frozen imagery, or None without it."""
@@ -152,6 +154,7 @@ def build_context(
     imagery: Imagery | None = None,
     local_path: Callable[[str, str], str] | None = None,
     green_spaces: Sequence[Any] = (),
+    methodology: str | None = None,
 ) -> ReportContext:
     """The report context of ``project``'s published ``snapshot``.
 
@@ -159,7 +162,10 @@ def build_context(
     boundary layer; ``field`` names the setting) into one safe to read; the
     report phase stages it through the uploads sandbox. By default only the
     shipped example assets resolve. ``green_spaces`` (WGS 84) are drawn over
-    the green space access map: a snapshot holds no open spaces."""
+    the green space access map: a snapshot holds no open spaces. ``methodology``
+    is the one the published results were computed with (``results_methodology``),
+    which says whether the city counts its border cells whole; None claims it does
+    not, as the area summary does before a run."""
     resolve = local_path or _bundled_only
     region_wgs84, cells_wgs84, results, areas_wgs84 = _read(
         snapshot, project.street_network.profile
@@ -268,14 +274,17 @@ def build_context(
     if by_areas:
         people = [results.get(_AREA_POPULATION, {}).get(i) for i in areas_wgs84]
         region_population = region_values.get(_REGION_POPULATION)
-        border_cells = resolve_methodology(project.methodology).population_border_cells
+        border_cells_whole = (
+            methodology is not None
+            and resolve_methodology(methodology).population_border_cells == "whole"
+        )
         areas = ReportAreas(
             count=len(areas_wgs84),
             adds_up=areas_add_up(people, region_population),
             shortfall=areas_shortfall(
                 area_people=people,
                 region_population=region_population,
-                border_cells_whole=border_cells == "whole",
+                border_cells_whole=border_cells_whole,
             ),
             areas_population=areas_population(people),
             region_population=region_population,
@@ -524,7 +533,30 @@ def result_set_ids(
     """The indicator result sets the report's values come from (lineage): the
     areas' only for a report drawn by areas, so a report by grid cells keeps its
     lineage and its date."""
-    slugs = sorted(report_slugs(by_areas=by_areas))
+    return _set_ids(snapshot, report_slugs(by_areas=by_areas), mode)
+
+
+def results_methodology(
+    snapshot: GenerationSnapshot,
+    mode: str,
+    result_set: Callable[[IndicatorResultSetId], Any],
+) -> str | None:
+    """The methodology the city's population in ``snapshot`` was computed with, as
+    its result set (``result_set(id)``) records it: ``recorded_methodology``, which
+    "About these figures" reads too. None when the snapshot has no city population."""
+    found = _set_ids(snapshot, {_REGION_POPULATION}, mode)
+    if not found:
+        return None
+    published = result_set(IndicatorResultSetId(UUID(found[0])))
+    recorded = recorded_methodology(published.lineage_json, published.parameters_json)
+    return str(recorded["version"])
+
+
+def _set_ids(
+    snapshot: GenerationSnapshot, slugs: Iterable[str], mode: str
+) -> list[str]:
+    """The result sets of ``slugs`` on the ``mode`` network in ``snapshot``."""
+    slugs = sorted(slugs)
     with snapshot.session() as con:
         rows = con.execute(
             "SELECT DISTINCT result_set_id FROM indicator_results "  # noqa: S608
