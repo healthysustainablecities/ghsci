@@ -393,7 +393,13 @@ def test_uploads_dir_stages_the_custom_areas_file_and_hashes_it(tmp_path: Path) 
     result = resolve()
     params = result.canonical_custom_areas_params
     assert params is not None
-    assert set(params) == {"source_path", "name_column"}  # the upload's name stays out
+    assert set(params) == {
+        "source_path",
+        "name_column",
+        "layer",
+        "where",
+        "source_crs",
+    }  # the upload's name stays out
     assert params["name_column"] == "barrio"
     assert Path(params["source_path"]).is_relative_to(staging)
     assert params["source_path"] in result.staged_paths

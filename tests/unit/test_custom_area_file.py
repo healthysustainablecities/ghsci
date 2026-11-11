@@ -1,0 +1,126 @@
+"""Tier 2 — the area-file checks the loader and the preview share."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import geopandas as gpd
+import pytest
+from shapely.geometry import Point, box
+
+from ghsci.loaders.builtins._custom_area_file import (
+    OVERLAP_MIN_WIDTH_M,
+    check_area_file,
+    overlapping_areas,
+)
+
+pytestmark = pytest.mark.unit
+
+REGION = box(0, 0, 1, 1)
+
+
+def _write(
+    path: Path, geometries: list[Any], crs: str | None = "EPSG:4326", **columns: Any
+) -> str:
+    gpd.GeoDataFrame(columns, geometry=geometries, crs=crs).to_file(path)
+    return str(path)
+
+
+def _check(path: str, **kw: Any) -> Any:
+    kw.setdefault("region", REGION)
+    kw.setdefault("name_column", None)
+    kw.setdefault("layer", None)
+    kw.setdefault("where", None)
+    kw.setdefault("source_crs", "EPSG:4326")
+    kw.setdefault("metric_crs", None)
+    return check_area_file(path, **kw)
+
+
+def test_names_from_column_and_numbered(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0, 0, 0.1, 0.1), box(0.2, 0.2, 0.3, 0.3)],
+        barrio=["Vegueta", None],
+    )
+    assert [a.name for a in _check(path, name_column="barrio").areas] == [
+        "Vegueta",
+        "Area 2",
+    ]
+    assert [a.name for a in _check(path).areas] == ["Area 1", "Area 2"]
+
+
+def test_skipped_rows_have_reasons(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0, 0, 0.1, 0.1), Point(0.5, 0.5), box(5, 5, 6, 6)],
+    )
+    checked = _check(path)
+    assert [a.row for a in checked.areas] == [0]
+    assert {(s.row, s.reason) for s in checked.skipped} == {
+        (1, "no_polygon"),
+        (2, "outside_region"),
+    }
+    assert checked.columns == []
+
+
+def test_clip_and_analysed_share(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.geojson", [box(0.5, 0.2, 1.5, 0.4)])
+    [area] = _check(path).areas
+    assert area.analysed_share == pytest.approx(0.5, abs=1e-9)
+    assert area.clipped.bounds == pytest.approx((0.5, 0.2, 1.0, 0.4))
+    assert area.whole.bounds == pytest.approx((0.5, 0.2, 1.5, 0.4))
+
+
+def test_overlapping_areas_by_width_and_identity() -> None:
+    assert OVERLAP_MIN_WIDTH_M == 10.0
+    m = 1 / 111_320  # about a metre of latitude
+    # Two 100 m-tall boxes; the overlap is 20 m wide / 2 m wide.
+    a = box(0.5, 0.5, 0.5 + 100 * m, 0.5 + 100 * m)
+    wide = box(0.5 + 80 * m, 0.5, 0.5 + 180 * m, 0.5 + 100 * m)
+    sliver = box(0.5 + 98 * m, 0.5, 0.5 + 200 * m, 0.5 + 100 * m)
+    assert overlapping_areas([a, wide], REGION, None) == frozenset({0, 1})
+    assert overlapping_areas([a, sliver], REGION, None) == frozenset()
+    assert overlapping_areas([a, a, sliver], REGION, None) == frozenset({0, 1})
+
+
+def test_several_layers_need_a_layer(tmp_path: Path) -> None:
+    path = tmp_path / "a.gpkg"
+    frame = gpd.GeoDataFrame(geometry=[box(0, 0, 0.1, 0.1)], crs="EPSG:4326")
+    frame.to_file(path, layer="barrios")
+    frame.to_file(path, layer="distritos", mode="a")
+    with pytest.raises(ValueError, match="barrios, distritos.*choose the layer"):
+        _check(str(path))
+    assert len(_check(str(path), layer="distritos").areas) == 1
+
+
+def test_layer_and_where_select_rows(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0, 0, 0.1, 0.1), box(0.2, 0.2, 0.3, 0.3)],
+        kind=["a", "b"],
+    )
+    [area] = _check(path, where="kind == 'b'").areas
+    assert (area.row, area.name) == (1, "Area 2")
+    assert _check(path, where="kind == 'b'").columns == ["kind"]
+
+
+def test_crsless_file_read_in_source_crs(tmp_path: Path) -> None:
+    # Web-Mercator metres: about 0.1 to 0.2 degrees.
+    path = _write(tmp_path / "a.gpkg", [box(11132, 11132, 22264, 22264)], crs=None)
+    [area] = _check(path, source_crs="EPSG:3857").areas
+    assert area.whole.bounds == pytest.approx((0.1, 0.1, 0.2, 0.2), abs=1e-3)
+    with pytest.raises(ValueError, match="source CRS"):
+        _check(path)
+
+
+def test_unknown_name_column_and_empty_files(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], barrio=["V"])
+    with pytest.raises(ValueError, match="no column 'nombre'. It has: barrio"):
+        _check(path, name_column="nombre")
+    points = _write(tmp_path / "p.geojson", [Point(0.5, 0.5)])
+    with pytest.raises(ValueError, match="no polygons"):
+        _check(points)
+    far = _write(tmp_path / "f.geojson", [box(5, 5, 6, 6)])
+    with pytest.raises(ValueError, match="no area touches"):
+        _check(far)

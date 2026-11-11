@@ -140,6 +140,19 @@
       "additionalProperties": false,
       "description": "One uploaded file of polygons.",
       "properties": {
+        "layer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Layer to read from a file with several. Empty: the file's only layer.",
+          "title": "Layer"
+        },
         "name_column": {
           "anyOf": [
             {
@@ -170,6 +183,38 @@
           "description": "Server-side path of the uploaded file. Named ``path`` so ownership transfers\nand the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``).",
           "title": "Path",
           "type": "string"
+        },
+        "report_by_areas": {
+          "default": false,
+          "description": "Report the project's results area by area as well as for the whole city.",
+          "title": "Report By Areas",
+          "type": "boolean"
+        },
+        "source_crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Coordinate system of a file that does not state its own. Empty: the project's\ndefault source CRS (EPSG:4326 when unset).",
+          "title": "Source Crs"
+        },
+        "where": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Filter on the file's rows, e.g. ``kind == 'district'``. Empty: every row.",
+          "title": "Where"
         }
       },
       "required": [

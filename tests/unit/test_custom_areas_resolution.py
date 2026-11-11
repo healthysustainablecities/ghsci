@@ -101,3 +101,24 @@ def test_population_border_cells_follows_the_methodology() -> None:
     legacy = config.model_copy(update={"methodology": "legacy_v4_16"})  # type: ignore[attr-defined]
     params = loader_settings_identities(legacy)["custom_areas"]
     assert params["population_border_cells"] == "whole"
+
+
+def test_canonical_params_carry_file_options_and_the_project_source_crs() -> None:
+    config = _with_areas(layer="barrios", where="a > 1")
+    params = loader_settings_identities(config)["custom_areas"]  # type: ignore[arg-type]
+    assert (params["layer"], params["where"]) == ("barrios", "a > 1")
+    assert params["source_crs"] == "EPSG:4326"
+    assert "report_by_areas" not in params
+
+    project = config.model_copy(  # type: ignore[attr-defined]
+        update={"default_source_crs": CRSReference(id="EPSG:3857")}
+    )
+    assert loader_settings_identities(project)["custom_areas"]["source_crs"] == (
+        "EPSG:3857"
+    )
+    explicit = _with_areas(source_crs="EPSG:25830").model_copy(  # type: ignore[attr-defined]
+        update={"default_source_crs": CRSReference(id="EPSG:3857")}
+    )
+    assert loader_settings_identities(explicit)["custom_areas"]["source_crs"] == (
+        "EPSG:25830"
+    )

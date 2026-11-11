@@ -221,9 +221,12 @@ def test_the_planar_area_is_stamped_when_the_methodology_asks(tmp_path: Path) ->
     assert feature.attributes_json["planar_area_crs"] == "EPSG:32631"
 
 
-def test_a_file_without_a_coordinate_system_is_refused(tmp_path: Path) -> None:
-    path = _write(tmp_path / "a.gpkg", [box(0, 0, 1, 1)], crs=None)
-    with pytest.raises(ValueError, match="does not say which coordinate system"):
+def test_a_file_without_a_coordinate_system_is_read_in_the_source_crs(
+    tmp_path: Path,
+) -> None:
+    path = _write(tmp_path / "a.gpkg", [box(11132, 11132, 22264, 22264)], crs=None)
+    assert len(_derive(path, source_crs="EPSG:3857").features) == 1
+    with pytest.raises(ValueError, match="CustomAreasLoader: .*source CRS"):
         _derive(path)
 
 
@@ -232,7 +235,7 @@ def test_a_file_of_several_layers_is_refused_by_name(tmp_path: Path) -> None:
     frame = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:4326")
     frame.to_file(path, layer="barrios")
     frame.to_file(path, layer="distritos", mode="a")
-    with pytest.raises(ValueError, match="barrios, distritos"):
+    with pytest.raises(ValueError, match="barrios, distritos.*choose the layer"):
         _derive(str(path))
 
 

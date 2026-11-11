@@ -38,3 +38,9 @@ def test_unknown_keys_are_refused() -> None:
 def test_a_path_is_required() -> None:
     with pytest.raises(ValidationError):
         CustomAreasConfig.model_validate({"name_column": "NOMBRE"})
+
+
+def test_new_fields_default_and_an_old_dict_validates() -> None:
+    areas = CustomAreasConfig.model_validate({"path": "/uploads/a.gpkg"})
+    assert areas.report_by_areas is False
+    assert (areas.layer, areas.where, areas.source_crs) == (None, None, None)

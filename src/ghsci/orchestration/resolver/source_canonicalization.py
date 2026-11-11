@@ -74,6 +74,17 @@ class StaticApplyConfigResult(BaseModel):
     staged_paths: list[str] = Field(default_factory=list)
 
 
+def _source_crs_for(project_config: ProjectConfig, explicit: str | None) -> str:
+    """The CRS to read a CRS-less file in: ``explicit``, else the project-level
+    ``default_source_crs``, else EPSG:4326. An input interpretation hint only; it stays
+    separate from ``metric_crs``, the operation CRS for workflows that need projected
+    coordinates."""
+    if explicit is not None:
+        return explicit
+    default_source_crs = project_config.default_source_crs
+    return default_source_crs.id if default_source_crs is not None else "EPSG:4326"
+
+
 def _region_file_spec(project_config: ProjectConfig) -> dict[str, Any]:
     """``RegionFromFile`` → RegionLoader FileSpec-shaped dict.
 
@@ -97,13 +108,7 @@ def _region_file_spec(project_config: ProjectConfig) -> dict[str, Any]:
         exclude_none=True,
     )
     if "source_crs" not in spec:
-        # Source CRS is an input interpretation hint for CRS-less files only.
-        # It must stay separate from metric_crs, which is an operation CRS
-        # for workflows that need projected coordinates.
-        default_source_crs = project_config.default_source_crs
-        spec["source_crs"] = (
-            default_source_crs.id if default_source_crs is not None else "EPSG:4326"
-        )
+        spec["source_crs"] = _source_crs_for(project_config, None)
     spec["path"] = _resolved_locator(spec["path"], field_label="region.path")
     return spec
 
@@ -408,6 +413,9 @@ def validate_static_apply_config(
         custom_areas_params = {
             "source_path": custom_areas.path,
             "name_column": custom_areas.name_column,
+            "layer": custom_areas.layer,
+            "where": custom_areas.where,
+            "source_crs": _source_crs_for(project_config, custom_areas.source_crs),
         }
 
     pop_sha256: str | None = None

@@ -14,13 +14,16 @@ parameters_model: CustomAreasLoaderParams
 parameters_fields:
   [
     feature_type_id,
+    layer,
     metric_crs,
     name_column,
     planar_area,
     population_border_cells,
     population_sha256,
     region_record_ref,
+    source_crs,
     source_path,
+    where,
   ]
 expectation_set: CustomAreasExpectations
 expectation_fields:
@@ -60,6 +63,9 @@ them from the `custom_areas` section and the methodology.
 | ----- | ---- | ------- | ------------- | --------- |
 | `source_path` | `str` | — | always | The staged copy of the uploaded file. Out of the reuse key: the bytes are in `source_fingerprint`. |
 | `name_column` | `str \| None` | `None` | — | Column holding each area's name. `None` numbers the areas in file order. |
+| `layer` | `str \| None` | `None` | — | Layer to read. `None` reads the file's only layer; a file with several is refused. |
+| `where` | `str \| None` | `None` | — | Filter on the file's rows (the region file's safe grammar). |
+| `source_crs` | `str` | `"EPSG:4326"` | — | Coordinate system of a file that states none. |
 | `feature_type_id` | `str` | — | always | The provisioned `custom_area` feature type. |
 | `region_record_ref` | `str` | `project_region` | — | The unbuffered region the areas are clipped to. |
 | `planar_area` | `bool` | `false` | — | Stamp `planar_area_km2` and `planar_area_crs` on each area, as `RegionLoader` stamps the region. Set under a methodology whose `region_area` is `planar`. |
@@ -128,8 +134,8 @@ or raises.
 Each message starts `CustomAreasLoader: `, which `diagnostics.py` maps to
 `custom_areas_source_invalid`, so the failure links to Settings › Custom areas.
 
-- The file has more or fewer than one layer.
-- The file states no coordinate system.
+- The file has several layers and `layer` is unset. The message names them.
+- The file states no coordinate system and its coordinates are not valid in `source_crs`.
 - `name_column` is not a column of the file. The message lists the columns.
 - The file has no polygons.
 - No area touches the study region, usually a wrong CRS or the wrong city's file.

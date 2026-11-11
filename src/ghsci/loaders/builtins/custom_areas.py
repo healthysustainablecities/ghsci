@@ -33,6 +33,11 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import canonical_digest
 from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins._custom_area_file import (
+    ANALYSED_SHARE_ATTRIBUTE,
+    OVERLAP_MIN_WIDTH_M,
+    check_area_file,
+)
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
@@ -57,17 +62,9 @@ from ghsci.roi._geometry import (
     AnalysisRegionOverlap,
     coerce_to_polygonal,
     planar_area_km2,
-    resolve_metric_crs,
 )
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
-
-ANALYSED_SHARE_ATTRIBUTE = "analysed_share"
-"""The share of an area, as uploaded, that lies inside the analysis region."""
-
-OVERLAP_MIN_WIDTH_M = 10.0
-"""The mean width, in metres, above which two areas overlap (``FILE_OVERLAPS_ATTRIBUTE``):
-thicker than the offsets of neighbours digitised along a shared edge."""
 
 
 class CustomAreasLoaderParams(BaseModel):
@@ -80,6 +77,15 @@ class CustomAreasLoaderParams(BaseModel):
 
     name_column: str | None = None
     """Column holding each area's name; ``None`` numbers them in file order."""
+
+    layer: str | None = None
+    """The layer to read; ``None`` reads the only one."""
+
+    where: str | None = None
+    """A filter on the file's rows (the region file's safe grammar)."""
+
+    source_crs: str = "EPSG:4326"
+    """The coordinate system of a file that does not state its own."""
 
     feature_type_id: str
     """The pre-registered ``feature_type.id`` for ``custom_area``."""
@@ -110,80 +116,6 @@ class CustomAreasExpectations(ExpectationSet):
     """``derive`` writes at least one area or raises."""
 
     expected_min_features: int = 1
-
-
-def _polygonal(geom: Any) -> Any | None:
-    """``geom`` made valid and reduced to its polygons; ``None`` if it has none."""
-    if geom is None or geom.is_empty:
-        return None
-    try:
-        return coerce_to_polygonal(shapely.make_valid(geom), context="custom area")
-    except ValueError:
-        return None
-
-
-def _file_overlaps(shapes: list[Any], region: Any, metric_crs: str | None) -> bool:
-    """Whether some pair of ``shapes`` overlaps (``FILE_OVERLAPS_ATTRIBUTE``): a pair
-    of identical shapes (``shapely.equals``) always does, since geometry cannot tell
-    them apart and the seeded draw would depend on row order; otherwise the polygonal
-    part of their intersection, projected to the metric CRS, has an area and
-    a mean width ``2 × area ÷ perimeter`` (holes included) above ``OVERLAP_MIN_WIDTH_M``.
-    The lines and points where a pair touches are left out, of the perimeter too."""
-    from ghsci.spatial.geo import reproject
-
-    tree = shapely.STRtree(shapes)
-    crs: str | None = None
-    for i, j in zip(*tree.query(shapes, predicate="intersects"), strict=True):
-        if i >= j:
-            continue
-        if shapely.equals(shapes[i], shapes[j]):
-            return True
-        parts = shapely.get_parts(shapely.intersection(shapes[i], shapes[j]))
-        polygons = shapely.get_parts(
-            [p for p in parts if p.geom_type in ("Polygon", "MultiPolygon")]
-        )
-        if not len(polygons):
-            continue
-        crs = crs or resolve_metric_crs(region, metric_crs)
-        polygonal = reproject(
-            shapely.MultiPolygon(list(polygons)), src_crs="EPSG:4326", dst_crs=crs
-        )
-        area = polygonal.area
-        if area > 0 and 2 * area / shapely.length(polygonal) > OVERLAP_MIN_WIDTH_M:
-            return True
-    return False
-
-
-def _read_areas(path: str, name_column: str | None) -> list[tuple[str, Any]]:
-    """Every row of the file as ``(name, geometry)`` in EPSG:4326, in file order."""
-    import geopandas as gpd
-    import pandas as pd
-
-    layers = gpd.list_layers(path)["name"].tolist()
-    if len(layers) != 1:
-        raise ValueError(
-            f"CustomAreasLoader: the file has {len(layers)} layers "
-            f"({', '.join(layers)}), so which one to read is not known. Upload a file "
-            "with one layer."
-        )
-    frame = gpd.read_file(path)
-    if frame.crs is None:
-        raise ValueError(
-            "CustomAreasLoader: the file does not say which coordinate system it is "
-            "in. Upload a file that does."
-        )
-    columns = [str(column) for column in frame.columns if column != "geometry"]
-    if name_column is not None and name_column not in columns:
-        raise ValueError(
-            f"CustomAreasLoader: the file has no column {name_column!r}. It has: "
-            f"{', '.join(columns)}."
-        )
-    frame = frame.to_crs("EPSG:4326")
-    names = frame[name_column] if name_column is not None else [None] * len(frame)
-    return [
-        (f"Area {row + 1}" if pd.isna(name) else str(name), geometry)
-        for row, (name, geometry) in enumerate(zip(names, frame.geometry, strict=True))
-    ]
 
 
 def _cell_shares(
@@ -357,45 +289,33 @@ class CustomAreasLoader:
             region_result, params.region_record_ref, loader_name="CustomAreasLoader"
         )
 
-        rows = _read_areas(params.source_path, params.name_column)
-        whole = [(name, _polygonal(geometry)) for name, geometry in rows]
-        polygons = sum(shape is not None for _, shape in whole)
-        if not polygons:
-            raise ValueError(
-                "CustomAreasLoader: the file has no polygons. Upload a file of areas, "
-                "not points or lines."
+        try:
+            checked = check_area_file(
+                params.source_path,
+                region=region,
+                name_column=params.name_column,
+                layer=params.layer,
+                where=params.where,
+                source_crs=params.source_crs,
+                metric_crs=params.metric_crs,
             )
-
-        kept: list[tuple[int, str, Any, float]] = []
-        for row, (name, shape) in enumerate(whole):
-            if shape is None:
-                continue
-            clipped = _polygonal(shapely.intersection(shape, region))
-            if clipped is not None:
-                kept.append((row, name, clipped, clipped.area / shape.area))
-        if not kept:
-            raise ValueError(
-                "CustomAreasLoader: no area touches the study region. Check that the "
-                "file covers this city and states its coordinate system correctly."
-            )
-
-        overlaps = _file_overlaps(
-            [clipped for _, _, clipped, _ in kept], region, params.metric_crs
-        )
+        except ValueError as exc:
+            raise ValueError(f"CustomAreasLoader: {exc}") from exc
 
         cell_shares = (
-            _cell_shares(upstreams["raster_grid"], [k[2] for k in kept])
+            _cell_shares(upstreams["raster_grid"], [k.clipped for k in checked.areas])
             if params.population_border_cells == "share"
-            else [None] * len(kept)
+            else [None] * len(checked.areas)
         )
 
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
         features = []
-        for (row, name, clipped, share), shares in zip(kept, cell_shares, strict=True):
+        for kept, shares in zip(checked.areas, cell_shares, strict=True):
+            clipped = kept.clipped
             attributes: dict[str, Any] = {
                 "crs": "EPSG:4326",
-                ANALYSED_SHARE_ATTRIBUTE: min(1.0, share),
-                FILE_OVERLAPS_ATTRIBUTE: overlaps,
+                ANALYSED_SHARE_ATTRIBUTE: kept.analysed_share,
+                FILE_OVERLAPS_ATTRIBUTE: checked.file_overlaps,
             }
             if params.planar_area:
                 attributes["planar_area_km2"], attributes["planar_area_crs"] = (
@@ -413,8 +333,8 @@ class CustomAreasLoader:
                     source_id=ctx.source_id,
                     ingestion_run_id=ctx.ingestion_run_id,
                     geometry_wkb_hex=wkb_hex(clipped),
-                    name=name,
-                    source_record_ref=f"area:{row}",
+                    name=kept.name,
+                    source_record_ref=f"area:{kept.row}",
                     attributes_json=attributes,
                     valid_from=ctx.started_at,
                 )
@@ -423,9 +343,13 @@ class CustomAreasLoader:
             features=features,
             details_json={
                 "areas": len(features),
-                "skipped_no_polygon": len(whole) - polygons,
-                "skipped_outside_region": polygons - len(kept),
-                FILE_OVERLAPS_ATTRIBUTE: overlaps,
+                "skipped_no_polygon": sum(
+                    s.reason == "no_polygon" for s in checked.skipped
+                ),
+                "skipped_outside_region": sum(
+                    s.reason == "outside_region" for s in checked.skipped
+                ),
+                FILE_OVERLAPS_ATTRIBUTE: checked.file_overlaps,
             },
         )
 

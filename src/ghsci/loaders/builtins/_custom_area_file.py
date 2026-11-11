@@ -1,0 +1,204 @@
+"""Reading and checking a file of custom areas, once, for the loader and the preview.
+
+``check_area_file`` is the one place a file of polygons is read against the analysis
+region: the run (``CustomAreasLoader.derive``) and the preview endpoint call it, so
+both see the same names, clipped shapes, skipped rows and overlaps. Failures are plain
+``ValueError``s; the loader adds its prefix.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import shapely
+
+from ghsci.roi._geometry import (
+    coerce_to_polygonal,
+    read_vector_features,
+    resolve_metric_crs,
+)
+
+ANALYSED_SHARE_ATTRIBUTE = "analysed_share"
+"""The share of an area, as uploaded, that lies inside the analysis region."""
+
+OVERLAP_MIN_WIDTH_M = 10.0
+"""The mean width, in metres, above which two areas overlap (``FILE_OVERLAPS_ATTRIBUTE``):
+thicker than the offsets of neighbours digitised along a shared edge."""
+
+
+@dataclass(frozen=True)
+class KeptArea:
+    """A polygon of the file that touches the region."""
+
+    row: int
+    """0-based row in the file."""
+    name: str
+    whole: Any
+    """The polygonal part of the row, as uploaded."""
+    clipped: Any
+    """``whole`` clipped to the region."""
+    analysed_share: float
+    """``min(1, clipped.area / whole.area)``."""
+
+
+@dataclass(frozen=True)
+class SkippedRow:
+    row: int
+    reason: Literal["no_polygon", "outside_region"]
+
+
+@dataclass(frozen=True)
+class CheckedAreas:
+    areas: list[KeptArea]
+    skipped: list[SkippedRow]
+    columns: list[str]
+    """The file's attribute columns (after ``where``), geometry excluded."""
+    overlapping: frozenset[int]
+    """Indices into ``areas`` of every area in an overlapping pair."""
+
+    @property
+    def file_overlaps(self) -> bool:
+        return bool(self.overlapping)
+
+
+def _polygonal(geom: Any) -> Any | None:
+    """``geom`` made valid and reduced to its polygons; ``None`` if it has none."""
+    if geom is None or geom.is_empty:
+        return None
+    try:
+        return coerce_to_polygonal(shapely.make_valid(geom), context="custom area")
+    except ValueError:
+        return None
+
+
+def overlapping_areas(
+    shapes: list[Any], region: Any, metric_crs: str | None
+) -> frozenset[int]:
+    """Indices of ``shapes`` that overlap another (``FILE_OVERLAPS_ATTRIBUTE``): a pair
+    of identical shapes (``shapely.equals``) always does, since geometry cannot tell
+    them apart and the seeded draw would depend on row order; otherwise the polygonal
+    part of their intersection, projected to the metric CRS, has an area and
+    a mean width ``2 × area ÷ perimeter`` (holes included) above ``OVERLAP_MIN_WIDTH_M``.
+    The lines and points where a pair touches are left out, of the perimeter too."""
+    from ghsci.spatial.geo import reproject
+
+    found: set[int] = set()
+    if len(shapes) < 2:
+        return frozenset()
+    tree = shapely.STRtree(shapes)
+    crs: str | None = None
+    for i, j in zip(*tree.query(shapes, predicate="intersects"), strict=True):
+        if i >= j:
+            continue
+        if shapely.equals(shapes[i], shapes[j]):
+            found.update((int(i), int(j)))
+            continue
+        parts = shapely.get_parts(shapely.intersection(shapes[i], shapes[j]))
+        polygons = shapely.get_parts(
+            [p for p in parts if p.geom_type in ("Polygon", "MultiPolygon")]
+        )
+        if not len(polygons):
+            continue
+        crs = crs or resolve_metric_crs(region, metric_crs)
+        polygonal = reproject(
+            shapely.MultiPolygon(list(polygons)), src_crs="EPSG:4326", dst_crs=crs
+        )
+        area = polygonal.area
+        if area > 0 and 2 * area / shapely.length(polygonal) > OVERLAP_MIN_WIDTH_M:
+            found.update((int(i), int(j)))
+    return frozenset(found)
+
+
+def check_area_file(
+    path: str,
+    *,
+    region: Any,
+    name_column: str | None,
+    layer: str | None,
+    where: str | None,
+    source_crs: str,
+    metric_crs: str | None,
+) -> CheckedAreas:
+    """Read ``path`` and check each row against ``region``.
+
+    Raises ``ValueError`` for a file with several layers and none chosen, an unknown
+    ``name_column``, no polygon at all, or no polygon touching the region."""
+    import geopandas as gpd
+    import pandas as pd
+
+    if layer is None:
+        layers = gpd.list_layers(path)["name"].tolist()
+        if len(layers) > 1:
+            raise ValueError(
+                f"the file has {len(layers)} layers ({', '.join(layers)}), so which "
+                "one to read is not known. Upload a file with one layer, or choose "
+                "the layer under Advanced."
+            )
+    features = read_vector_features(
+        path, layer=layer, where=where, source_crs=source_crs
+    )
+    frame = features.frame
+    columns = [str(column) for column in frame.columns if column != "geometry"]
+    if name_column is not None and name_column not in columns:
+        raise ValueError(
+            f"the file has no column {name_column!r}. It has: {', '.join(columns)}."
+        )
+    names = frame[name_column] if name_column is not None else [None] * len(frame)
+
+    wholes: list[tuple[int, str, Any | None]] = []
+    for label, name, geometry in zip(frame.index, names, frame.geometry, strict=True):
+        row = int(label)
+        wholes.append(
+            (
+                row,
+                f"Area {row + 1}" if pd.isna(name) else str(name),
+                _polygonal(geometry),
+            )
+        )
+    if not any(shape is not None for *_, shape in wholes):
+        raise ValueError(
+            "the file has no polygons. Upload a file of areas, not points or lines."
+        )
+
+    areas: list[KeptArea] = []
+    skipped: list[SkippedRow] = []
+    for row, name, shape in wholes:
+        if shape is None:
+            skipped.append(SkippedRow(row, "no_polygon"))
+            continue
+        clipped = _polygonal(shapely.intersection(shape, region))
+        if clipped is None:
+            skipped.append(SkippedRow(row, "outside_region"))
+            continue
+        areas.append(
+            KeptArea(
+                row=row,
+                name=name,
+                whole=shape,
+                clipped=clipped,
+                analysed_share=min(1.0, clipped.area / shape.area),
+            )
+        )
+    if not areas:
+        raise ValueError(
+            "no area touches the study region. Check that the file covers this city "
+            "and states its coordinate system correctly."
+        )
+    return CheckedAreas(
+        areas=areas,
+        skipped=skipped,
+        columns=columns,
+        overlapping=overlapping_areas([a.clipped for a in areas], region, metric_crs),
+    )
+
+
+__all__ = [
+    "ANALYSED_SHARE_ATTRIBUTE",
+    "OVERLAP_MIN_WIDTH_M",
+    "CheckedAreas",
+    "KeptArea",
+    "SkippedRow",
+    "check_area_file",
+    "overlapping_areas",
+]

@@ -23,3 +23,12 @@ class CustomAreasConfig(BaseModel):
     the settings page can show it. Never a loader input."""
     name_column: str | None = None
     """Column holding each area's name. Empty: areas are numbered in file order."""
+    report_by_areas: bool = False
+    """Report the project's results area by area as well as for the whole city."""
+    layer: str | None = None
+    """Layer to read from a file with several. Empty: the file's only layer."""
+    where: str | None = None
+    """Filter on the file's rows, e.g. ``kind == 'district'``. Empty: every row."""
+    source_crs: str | None = None
+    """Coordinate system of a file that does not state its own. Empty: the project's
+    default source CRS (EPSG:4326 when unset)."""
