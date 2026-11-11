@@ -35,13 +35,13 @@ from ghsci._hashing import canonical_digest
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._custom_area_file import (
     ANALYSED_SHARE_ATTRIBUTE,
+    FILE_OVERLAPS_ATTRIBUTE,
     OVERLAP_MIN_WIDTH_M,
     check_area_file,
 )
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
-    FILE_OVERLAPS_ATTRIBUTE,
 )
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._grid_allocation import (

@@ -24,10 +24,10 @@ from ghsci.indicators.builtins.custom_areas import (
     areas_population,
     areas_shortfall,
 )
+from ghsci.loaders.builtins._custom_area_file import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
-    FILE_OVERLAPS_ATTRIBUTE,
 )
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.feature import FeatureGeoJSONRow

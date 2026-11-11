@@ -67,7 +67,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from ghsci._hashing import sha256_file, tagged_digest
-from ghsci.loaders.builtins._custom_area_shares import FILE_OVERLAPS_ATTRIBUTE
+from ghsci.loaders.builtins._custom_area_file import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.spatial._publish import durable_link, durable_replace
 from ghsci.spatial.geoparquet import (
     PARQUET_COMPRESSION,
