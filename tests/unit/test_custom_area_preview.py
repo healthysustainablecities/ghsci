@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter
+import math
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,9 +68,60 @@ def test_preview_lists_areas_columns_and_skips(tmp_path: Path) -> None:
         (1, "no_polygon"),
         (3, "outside_region"),
     ]
+    assert result.skipped_counts == {"no_polygon": 1, "outside_region": 1}
     assert result.file_overlaps is False
     assert shape(result.region).equals(REGION)
     assert result.bbox == pytest.approx((0.0, 0.0, 1.5, 1.0))
+
+
+def test_preview_counts_every_skipped_row_and_lists_the_first_twenty_per_reason(
+    tmp_path: Path,
+) -> None:
+    pins = [Point(0.01 * i, 0.5) for i in range(25)]
+    far = [box(5 + i, 5, 5.5 + i, 5.5) for i in range(3)]
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1), *pins, *far])
+    result = _preview(path)
+
+    assert result.skipped_counts == {"no_polygon": 25, "outside_region": 3}
+    assert [s.row for s in result.skipped if s.reason == "no_polygon"] == list(
+        range(1, 21)
+    )
+    assert [s.row for s in result.skipped if s.reason == "outside_region"] == [
+        26,
+        27,
+        28,
+    ]
+
+
+def test_preview_geometry_is_simplified_for_display_only(tmp_path: Path) -> None:
+    """The map's shapes are simplified to about 1/2000 of the bbox diagonal; the
+    areas, their names and what the run stores are as the file has them."""
+    rings = [
+        Point(0.3, 0.5).buffer(0.2, quad_segs=500),
+        Point(0.8, 0.5).buffer(0.4, quad_segs=500),  # partly outside the region
+    ]
+    path = _write(tmp_path / "a.geojson", rings, barrio=["Vegueta", "Triana"])
+    result = _preview(path, name_column="barrio")
+    batch = _loader_batch(path, name_column="barrio")
+
+    x0, y0, x1, y1 = result.bbox
+    tolerance = math.hypot(x1 - x0, y1 - y0) / 2000
+    drawn = [shape(f["geometry"]) for f in result.areas["features"]]
+    stored = [shapely.from_wkb(f.geometry_wkb_hex) for f in batch.features]
+    assert [f["properties"]["name"] for f in result.areas["features"]] == [
+        "Vegueta",
+        "Triana",
+    ]
+    assert len(drawn) == len(stored) == 2
+    assert len(result.outside["features"]) == 1
+    for display, kept in zip(drawn, stored, strict=True):
+        assert display.is_valid and not display.is_empty
+        assert shapely.get_num_coordinates(display) < shapely.get_num_coordinates(kept)
+        assert shapely.hausdorff_distance(display, kept) <= tolerance
+    outside = shape(result.outside["features"][0]["geometry"])
+    assert shapely.get_num_coordinates(outside) < shapely.get_num_coordinates(
+        rings[1].difference(REGION)
+    )
 
 
 def test_preview_marks_overlapping_areas(tmp_path: Path) -> None:
@@ -160,7 +211,7 @@ def test_preview_and_loader_agree(tmp_path: Path) -> None:
     assert [p["analysed_share"] for p in props] == pytest.approx(
         [f.attributes_json["analysed_share"] for f in batch.features]
     )
-    reasons = Counter(s.reason for s in preview.skipped)
+    reasons = preview.skipped_counts
     assert reasons["no_polygon"] == batch.details_json["skipped_no_polygon"] == 2
     assert reasons["outside_region"] == batch.details_json["skipped_outside_region"]
     assert preview.file_overlaps is batch.details_json["file_overlaps"] is True

@@ -45,6 +45,7 @@ const PREVIEW = {
 		{ row: 3, reason: 'outside_region' },
 		{ row: 5, reason: 'outside_region' }
 	],
+	skipped_counts: { no_polygon: 1, outside_region: 2 },
 	file_overlaps: true,
 	region: { type: 'Polygon', coordinates: [] },
 	bbox: [7.6, 45.0, 7.7, 45.1]
@@ -215,11 +216,13 @@ test('the summary counts the areas, says which rows were skipped and why, and th
 	await expect.element(screen.getByText('Some areas overlap', { exact: false })).toBeVisible();
 });
 
-test('a long list of skipped rows names the first twenty', async () => {
+test('a long list of skipped rows counts them all and names the rows listed', async () => {
+	// The server lists the first twenty rows of a reason and counts them all.
 	previewResult = {
 		data: {
 			...PREVIEW,
-			skipped: Array.from({ length: 25 }, (_, row) => ({ row, reason: 'no_polygon' }))
+			skipped: Array.from({ length: 20 }, (_, row) => ({ row, reason: 'no_polygon' })),
+			skipped_counts: { no_polygon: 25 }
 		},
 		error: undefined
 	};
@@ -228,13 +231,13 @@ test('a long list of skipped rows names the first twenty', async () => {
 
 	const rows = Array.from({ length: 20 }, (_, i) => i + 1).join(', ');
 	await expect
-		.element(screen.getByText(`Skipped, no polygon: rows ${rows}, …`, { exact: true }))
+		.element(screen.getByText(`Skipped, no polygon: 25 rows (${rows}, …)`, { exact: true }))
 		.toBeVisible();
 });
 
 test('a file without overlaps or skipped rows says only how many areas it holds', async () => {
 	previewResult = {
-		data: { ...PREVIEW, skipped: [], file_overlaps: false },
+		data: { ...PREVIEW, skipped: [], skipped_counts: {}, file_overlaps: false },
 		error: undefined
 	};
 	saveFile();

@@ -53,6 +53,7 @@ def test_preview_returns_the_areas_over_the_region(app: Any, tmp_path: Path) -> 
     assert [f["properties"]["row"] for f in body["outside"]["features"]] == [1]
     assert body["columns"] == ["barrio"]
     assert body["skipped"] == []
+    assert body["skipped_counts"] == {}
     assert body["file_overlaps"] is False
     assert body["region"]["type"] == "Polygon"
     assert body["bbox"] == pytest.approx([0.0, 0.0, 1.5, 1.0])

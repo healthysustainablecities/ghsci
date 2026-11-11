@@ -79,22 +79,18 @@
 		no_polygon: m.custom_areas_skipped_no_polygon,
 		outside_region: m.custom_areas_skipped_outside_region
 	} as const;
-	// One line per reason, rows counted from 1 as the areas are numbered. A long
-	// list names the first rows only: the count says how many there are.
-	const SKIPPED_ROWS_SHOWN = 20;
-	const rowList = (rows: number[]) =>
-		rows.length > SKIPPED_ROWS_SHOWN
-			? `${rows.slice(0, SKIPPED_ROWS_SHOWN).join(', ')}, …`
-			: rows.join(', ');
+	// One line per reason, rows counted from 1 as the areas are numbered. The server
+	// lists the first rows of a long list only; its count says how many there are.
 	const skipped = $derived(
 		(Object.keys(SKIP_REASONS) as (keyof typeof SKIP_REASONS)[])
 			.map((reason) => {
-				const rows = (preview.data?.skipped ?? [])
+				const count = preview.data?.skipped_counts[reason] ?? 0;
+				const listed = (preview.data?.skipped ?? [])
 					.filter((s) => s.reason === reason)
 					.map((s) => s.row + 1);
-				return { reason, rows };
+				return { reason, count, rows: listed.join(', '), all: listed.length === count };
 			})
-			.filter(({ rows }) => rows.length > 0)
+			.filter(({ count }) => count > 0)
 	);
 
 	// A saved column the file no longer lists (or before it is read) stays on offer,
@@ -169,12 +165,12 @@
 							count: (data.areas as unknown as GeoJSON.FeatureCollection).features.length
 						})}
 					</p>
-					{#each skipped as { reason, rows } (reason)}
+					{#each skipped as { reason, count, rows, all } (reason)}
 						<p>
-							{m.custom_areas_skipped({
-								count: rows.length,
+							{(all ? m.custom_areas_skipped : m.custom_areas_skipped_first)({
+								count,
 								reason: SKIP_REASONS[reason](),
-								rows: rowList(rows)
+								rows
 							})}
 						</p>
 					{/each}

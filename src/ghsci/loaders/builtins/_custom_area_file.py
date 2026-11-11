@@ -47,10 +47,14 @@ class KeptArea:
     """``min(1, clipped.area / whole.area)``."""
 
 
+SkipReason = Literal["no_polygon", "outside_region"]
+"""Why a row of the file is not an area."""
+
+
 @dataclass(frozen=True)
 class SkippedRow:
     row: int
-    reason: Literal["no_polygon", "outside_region"]
+    reason: SkipReason
 
 
 @dataclass(frozen=True)
@@ -253,6 +257,7 @@ __all__ = [
     "OVERLAP_MIN_WIDTH_M",
     "CheckedAreas",
     "KeptArea",
+    "SkipReason",
     "SkippedRow",
     "check_area_file",
     "overlapping_areas",

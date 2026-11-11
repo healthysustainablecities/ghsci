@@ -245,6 +245,7 @@
 			}
 		}
 	],
+	"custom_areas_skipped_first": "Omitidas, {reason}: {count} filas ({rows}, …)",
 	"custom_areas_skipped_no_polygon": "sin polígono",
 	"custom_areas_skipped_outside_region": "fuera de la región de estudio",
 	"custom_areas_source_crs": "Sistema de coordenadas de un archivo que no lo indica",

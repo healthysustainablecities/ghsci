@@ -300,6 +300,7 @@
 			}
 		}
 	],
+	"custom_areas_skipped_first": "Skipped, {reason}: {count} rows ({rows}, …)",
 	"custom_areas_skipped_no_polygon": "no polygon",
 	"custom_areas_skipped_outside_region": "outside the study region",
 	"custom_areas_source_crs": "Coordinate system of a file that names none",

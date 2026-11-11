@@ -4,11 +4,17 @@ Reuses, rather than copies, what the run and the region preview use: the region
 comes from ``preview_region`` (one region-resolution path, its own cache), the file
 is staged by ``staged_vector_upload``, read and checked by ``check_area_file`` (the
 loader's own reader), and the result is memoized by ``cached_preview``.
+
+What it returns is bounded for display: the shapes are simplified for the map and
+the skipped rows listed only in part (``SKIPPED_ROWS_LISTED``). Neither touches what
+``check_area_file`` reads, so the run, which stores the areas, is unaffected.
 """
 
 from __future__ import annotations
 
-from typing import Any, Literal
+import math
+from collections import Counter
+from typing import Any
 
 import shapely
 import shapely.geometry
@@ -19,7 +25,11 @@ from ghsci.api.errors import RegionResolutionError
 from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.api.upload_staging import cached_preview, staged_vector_upload
 from ghsci.geocoding import GeocodingService
-from ghsci.loaders.builtins._custom_area_file import CheckedAreas, check_area_file
+from ghsci.loaders.builtins._custom_area_file import (
+    CheckedAreas,
+    SkipReason,
+    check_area_file,
+)
 from ghsci.roi._geometry import geometry_from_geojson
 from ghsci.settings.project_config import CRSReference, source_crs_for
 from ghsci.settings.region import RegionDefinition
@@ -51,12 +61,20 @@ class CustomAreasPreviewRequest(BaseModel):
     areas: CustomAreasFile
 
 
+SKIPPED_ROWS_LISTED = 20
+"""The skipped rows listed per reason; ``skipped_counts`` counts them all."""
+
+DISPLAY_TOLERANCE_SHARE = 1 / 2000
+"""The display simplification's tolerance, as a share of the bbox diagonal: about
+under a pixel on a map that fits the bbox."""
+
+
 class SkippedArea(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     row: int
     """0-based row in the file."""
-    reason: Literal["no_polygon", "outside_region"]
+    reason: SkipReason
 
 
 class CustomAreasPreview(BaseModel):
@@ -64,13 +82,17 @@ class CustomAreasPreview(BaseModel):
 
     areas: dict[str, Any]
     """GeoJSON FeatureCollection of the areas clipped to the region; properties
-    ``row``, ``name``, ``analysed_share`` and ``overlaps``."""
+    ``row``, ``name``, ``analysed_share`` and ``overlaps``. The shapes are simplified
+    for display (``DISPLAY_TOLERANCE_SHARE``); the figures are the file's own."""
     outside: dict[str, Any]
     """GeoJSON FeatureCollection of the parts of areas outside the region;
-    property ``row``."""
+    property ``row``. Simplified for display, as ``areas``."""
     columns: list[str]
     """The file's attribute columns, for the name-column choice."""
     skipped: list[SkippedArea]
+    """The first ``SKIPPED_ROWS_LISTED`` skipped rows of each reason, in file order."""
+    skipped_counts: dict[SkipReason, int]
+    """How many rows were skipped, by reason (only the reasons that occur)."""
     file_overlaps: bool
     region: dict[str, Any]
     """The region's (unbuffered) GeoJSON geometry."""
@@ -89,20 +111,34 @@ def _feature(geometry: Any, properties: dict[str, Any]) -> dict[str, Any]:
 def _preview_from_checked(
     checked: CheckedAreas, region: Any, region_geojson: dict[str, Any]
 ) -> CustomAreasPreview:
-    outside = []
-    for kept in checked.areas:
-        part = kept.whole.difference(region)
-        if not part.is_empty and part.area > 0:
-            outside.append(_feature(part, {"row": kept.row}))
     x0, y0, x1, y1 = (
         float(b)
         for b in shapely.total_bounds([region, *(k.whole for k in checked.areas)])
     )
+    tolerance = math.hypot(x1 - x0, y1 - y0) * DISPLAY_TOLERANCE_SHARE
+
+    def drawn(geometry: Any, properties: dict[str, Any]) -> dict[str, Any]:
+        # display only: topology kept, so no shape collapses or self-intersects
+        simple = shapely.simplify(geometry, tolerance, preserve_topology=True)
+        return _feature(simple, properties)
+
+    outside = []
+    for kept in checked.areas:
+        part = kept.whole.difference(region)
+        if not part.is_empty and part.area > 0:
+            outside.append(drawn(part, {"row": kept.row}))
+    counts = Counter(s.reason for s in checked.skipped)
+    listed: Counter[SkipReason] = Counter()
+    skipped = []
+    for s in checked.skipped:
+        listed[s.reason] += 1
+        if listed[s.reason] <= SKIPPED_ROWS_LISTED:
+            skipped.append(SkippedArea(row=s.row, reason=s.reason))
     return CustomAreasPreview(
         areas={
             "type": "FeatureCollection",
             "features": [
-                _feature(
+                drawn(
                     kept.clipped,
                     {
                         "row": kept.row,
@@ -116,7 +152,8 @@ def _preview_from_checked(
         },
         outside={"type": "FeatureCollection", "features": outside},
         columns=checked.columns,
-        skipped=[SkippedArea(row=s.row, reason=s.reason) for s in checked.skipped],
+        skipped=skipped,
+        skipped_counts=dict(counts),
         file_overlaps=checked.file_overlaps,
         region=region_geojson,
         bbox=(x0, y0, x1, y1),
@@ -168,7 +205,7 @@ def preview_custom_areas(
             }
             return cached_preview(
                 "custom_area_preview",
-                f"custom_area_preview:v1:{canonical_digest(identity)}",
+                f"custom_area_preview:v2:{canonical_digest(identity)}",
                 CustomAreasPreview,
                 lambda: _preview_from_checked(
                     check_area_file(

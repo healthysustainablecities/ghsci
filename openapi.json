@@ -9160,6 +9160,19 @@
             "type": "array",
             "title": "Skipped"
           },
+          "skipped_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "no_polygon",
+                "outside_region"
+              ]
+            },
+            "type": "object",
+            "title": "Skipped Counts"
+          },
           "file_overlaps": {
             "type": "boolean",
             "title": "File Overlaps"
@@ -9197,6 +9210,7 @@
           "outside",
           "columns",
           "skipped",
+          "skipped_counts",
           "file_overlaps",
           "region",
           "bbox"

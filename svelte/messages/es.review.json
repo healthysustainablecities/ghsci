@@ -192,6 +192,7 @@
 	"custom_areas_region_first": "draft",
 	"custom_areas_remove": "draft",
 	"custom_areas_skipped": "draft",
+	"custom_areas_skipped_first": "draft",
 	"custom_areas_skipped_no_polygon": "draft",
 	"custom_areas_skipped_outside_region": "draft",
 	"custom_areas_source_crs": "draft",

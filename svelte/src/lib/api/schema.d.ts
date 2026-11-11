@@ -3339,6 +3339,10 @@ export interface components {
             columns: string[];
             /** Skipped */
             skipped: components["schemas"]["SkippedArea"][];
+            /** Skipped Counts */
+            skipped_counts: {
+                [key: string]: number;
+            };
             /** File Overlaps */
             file_overlaps: boolean;
             /** Region */
