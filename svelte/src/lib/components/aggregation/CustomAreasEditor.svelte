@@ -66,7 +66,8 @@
 			: null
 	);
 	const preview = customAreasPreviewQuery(() => input);
-	// The areas' bounds take in the parts outside the region; the region's until they come.
+	// The region the areas were clipped to, and their bounds, which take in the parts
+	// outside it; the region preview's until they come.
 	type Bbox = [number, number, number, number];
 	const bbox = $derived(
 		(preview.data?.bbox ??
@@ -142,7 +143,7 @@
 			<p class="text-muted-foreground text-sm">{m.custom_areas_region_first()}</p>
 		{:else}
 			<MapPreview
-				regionGeometry={(regionPreview.data?.geometry_geojson as
+				regionGeometry={((preview.data?.region ?? regionPreview.data?.geometry_geojson) as
 					GeoJSON.Geometry | null | undefined) ?? null}
 				{bbox}
 				loading={preview.isFetching}

@@ -47,7 +47,7 @@ from ghsci.roi._geometry import (
     geometry_from_geojson,
     resolve_metric_crs,
 )
-from ghsci.settings.project_config import CRSReference
+from ghsci.settings.project_config import CRSReference, source_crs_for
 from ghsci.settings.region import (
     RegionDefinition,
     RegionFromBounds,
@@ -335,16 +335,11 @@ def _file_spec(
     *,
     default_source_crs: CRSReference | None,
 ) -> FileSpec:
-    source_crs = (
-        region.source_crs
-        or (default_source_crs.id if default_source_crs is not None else None)
-        or "EPSG:4326"
-    )
     return FileSpec(
         path=local_path,
         layer=region.layer,
         where=region.where,
-        source_crs=source_crs,
+        source_crs=source_crs_for(region.source_crs, default_source_crs),
     )
 
 

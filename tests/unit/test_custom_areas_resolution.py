@@ -84,6 +84,28 @@ def test_a_planar_methodology_asks_for_the_planar_area() -> None:
     assert "planar_area" not in loader_settings_identities(plain)["custom_areas"]
 
 
+def test_overlap_widths_are_measured_in_the_projects_metric_crs() -> None:
+    """Under every methodology, as the preview measures them."""
+    config = _with_areas().model_copy(  # type: ignore[attr-defined]
+        update={"methodology": "v1", "metric_crs": CRSReference(id="EPSG:5635")}
+    )
+    assert loader_settings_identities(config)["custom_areas"]["metric_crs"] == (
+        "EPSG:5635"
+    )
+    unset = config.model_copy(update={"metric_crs": None})
+    assert loader_settings_identities(unset)["custom_areas"]["metric_crs"] is None
+
+
+def test_source_crs_for_falls_back_to_the_project_then_wgs84() -> None:
+    from ghsci.settings.project_config import source_crs_for
+
+    project = CRSReference(id="EPSG:3857")
+    assert source_crs_for("EPSG:25830", project) == "EPSG:25830"
+    assert source_crs_for(None, project) == "EPSG:3857"
+    assert source_crs_for("", project) == "EPSG:3857"
+    assert source_crs_for(None, None) == "EPSG:4326"
+
+
 def test_a_shapefile_is_refused_at_the_section_that_supplied_it() -> None:
     with pytest.raises(UnresolvableConfigError) as refused:
         validate_static_apply_config(_with_areas("/uploads/areas.shp"))  # type: ignore[arg-type]

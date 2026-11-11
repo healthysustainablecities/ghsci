@@ -141,7 +141,7 @@ test('the preview is asked with the draft region, its CRSs and the file options'
 	saveFile({
 		name_column: 'NOMBRE',
 		layer: 'barrios',
-		where: "tipo = 'b'",
+		where: "tipo == 'b'",
 		source_crs: 'EPSG:3003'
 	});
 	await mount();
@@ -156,11 +156,34 @@ test('the preview is asked with the draft region, its CRSs and the file options'
 				path: '/uploads/u1/districts.gpkg',
 				name_column: 'NOMBRE',
 				layer: 'barrios',
-				where: "tipo = 'b'",
+				where: "tipo == 'b'",
 				source_crs: 'EPSG:3003'
 			}
 		}
 	});
+});
+
+test('the outline is the region the preview clipped to, the region preview’s until it comes', async () => {
+	const clipped = {
+		type: 'Polygon',
+		coordinates: [
+			[
+				[7.6, 45],
+				[7.7, 45],
+				[7.7, 45.1],
+				[7.6, 45]
+			]
+		]
+	};
+	let arrive: (value: unknown) => void = () => {};
+	previewResult = new Promise((resolve) => (arrive = resolve));
+	saveFile();
+	const screen = await mount();
+	const outline = () => screen.getByTestId('map-stub').element().getAttribute('data-region');
+
+	await expect.poll(outline).toBe(JSON.stringify({ type: 'Polygon', coordinates: [] }));
+	arrive({ data: { ...PREVIEW, region: clipped }, error: undefined });
+	await expect.poll(outline).toBe(JSON.stringify(clipped));
 });
 
 test('the name column lists the file’s columns, numbering first', async () => {

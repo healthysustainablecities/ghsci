@@ -31,6 +31,7 @@
 <div
 	data-testid="map-stub"
 	data-state={`${loading}-${regionGeometry != null}-${bufferGeometry != null}-${bbox != null}`}
+	data-region={regionGeometry ? JSON.stringify(regionGeometry) : ''}
 	data-interactive={interactive}
 	data-fit={fit ? JSON.stringify(fit) : ''}
 	data-refit={refit}

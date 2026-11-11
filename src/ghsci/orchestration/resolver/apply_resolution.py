@@ -770,19 +770,15 @@ def _shape_osm_chain(
             # Shares are stored under the GHSCI method only, read from the raster
             # the grid read in this apply (ADR 0021).
             "population_border_cells": policy.population_border_cells,
-            # Measured as the region is, so an area and its city share one rule.
-            **(
-                {
-                    "planar_area": True,
-                    "metric_crs": (
-                        project_config.metric_crs.id
-                        if project_config.metric_crs is not None
-                        else None
-                    ),
-                }
-                if policy.region_area == "planar"
-                else {}
+            # Overlap widths, and a planar area, in the project's metric CRS, as the
+            # preview measures them.
+            "metric_crs": (
+                project_config.metric_crs.id
+                if project_config.metric_crs is not None
+                else None
             ),
+            # Measured as the region is, so an area and its city share one rule.
+            **({"planar_area": True} if policy.region_area == "planar" else {}),
         }
 
     # ---- Urban heat from imagery (only when enabled; ADR 0019) --------

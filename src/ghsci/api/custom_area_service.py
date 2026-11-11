@@ -21,7 +21,7 @@ from ghsci.api.upload_staging import cached_preview, staged_vector_upload
 from ghsci.geocoding import GeocodingService
 from ghsci.loaders.builtins._custom_area_file import CheckedAreas, check_area_file
 from ghsci.roi._geometry import geometry_from_geojson
-from ghsci.settings.project_config import CRSReference
+from ghsci.settings.project_config import CRSReference, source_crs_for
 from ghsci.settings.region import RegionDefinition
 
 
@@ -147,15 +147,7 @@ def preview_custom_areas(
     region_geojson = summary.geometry_geojson
     assert region_geojson is not None  # include_geometry=True
     areas = request.areas
-    source_crs = (
-        areas.source_crs
-        or (
-            request.default_source_crs.id
-            if request.default_source_crs is not None
-            else None
-        )
-        or "EPSG:4326"
-    )
+    source_crs = source_crs_for(areas.source_crs, request.default_source_crs)
     metric_crs = request.metric_crs.id if request.metric_crs is not None else None
     try:
         region = geometry_from_geojson(region_geojson)

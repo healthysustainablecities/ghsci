@@ -22,7 +22,7 @@ from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.loaders.builtins._population_dataset_registry import (
     get_population_dataset,
 )
-from ghsci.settings.project_config import ProjectConfig
+from ghsci.settings.project_config import ProjectConfig, source_crs_for
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.uploads import (
@@ -74,17 +74,6 @@ class StaticApplyConfigResult(BaseModel):
     staged_paths: list[str] = Field(default_factory=list)
 
 
-def _source_crs_for(project_config: ProjectConfig, explicit: str | None) -> str:
-    """The CRS to read a CRS-less file in: ``explicit``, else the project-level
-    ``default_source_crs``, else EPSG:4326. An input interpretation hint only; it stays
-    separate from ``metric_crs``, the operation CRS for workflows that need projected
-    coordinates."""
-    if explicit is not None:
-        return explicit
-    default_source_crs = project_config.default_source_crs
-    return default_source_crs.id if default_source_crs is not None else "EPSG:4326"
-
-
 def _region_file_spec(project_config: ProjectConfig) -> dict[str, Any]:
     """``RegionFromFile`` → RegionLoader FileSpec-shaped dict.
 
@@ -108,7 +97,7 @@ def _region_file_spec(project_config: ProjectConfig) -> dict[str, Any]:
         exclude_none=True,
     )
     if "source_crs" not in spec:
-        spec["source_crs"] = _source_crs_for(project_config, None)
+        spec["source_crs"] = source_crs_for(None, project_config.default_source_crs)
     spec["path"] = _resolved_locator(spec["path"], field_label="region.path")
     return spec
 
@@ -415,7 +404,9 @@ def validate_static_apply_config(
             "name_column": custom_areas.name_column,
             "layer": custom_areas.layer,
             "where": custom_areas.where,
-            "source_crs": _source_crs_for(project_config, custom_areas.source_crs),
+            "source_crs": source_crs_for(
+                custom_areas.source_crs, project_config.default_source_crs
+            ),
         }
 
     pop_sha256: str | None = None

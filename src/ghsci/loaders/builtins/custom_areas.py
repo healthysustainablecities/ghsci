@@ -99,7 +99,8 @@ class CustomAreasLoaderParams(BaseModel):
     ``"planar"``."""
 
     metric_crs: str | None = None
-    """The CRS of ``planar_area``; ``None`` is an auto-picked UTM zone."""
+    """The project's metric CRS, which the overlap widths and ``planar_area`` are
+    measured in, as the preview measures them; ``None`` is an auto-picked UTM zone."""
 
     population_border_cells: Literal["share", "whole"]
     """The methodology's ``population_border_cells``: under ``"share"`` each area stores
