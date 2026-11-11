@@ -67,6 +67,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from ghsci._hashing import sha256_file, tagged_digest
+from ghsci.loaders.builtins._custom_area_shares import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.spatial._publish import durable_link, durable_replace
 from ghsci.spatial.geoparquet import (
     PARQUET_COMPRESSION,
@@ -112,7 +113,7 @@ DEFAULT_SNAPSHOT_LAYERS: tuple[SnapshotLayerSpec, ...] = (
     SnapshotLayerSpec("sample_point"),
     # whether the file's areas overlap (``FILE_OVERLAPS_ATTRIBUTE``) decides how
     # the report reads their people
-    SnapshotLayerSpec("custom_area", include_attributes=("file_overlaps",)),
+    SnapshotLayerSpec("custom_area", include_attributes=(FILE_OVERLAPS_ATTRIBUTE,)),
 )
 
 

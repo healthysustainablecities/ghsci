@@ -265,10 +265,10 @@ def map_svg(
         f'{_n(height_pt)}" width="{_n(width_pt)}pt" height="{_n(height_pt)}pt">'
     ]
     if boundary is not None:  # under the cells, as legacy plots it first
-        outline = to_svg(shapely.boundary(boundary))
+        region_edge = to_svg(shapely.boundary(boundary))
         parts.append(
             f'<path fill="none" stroke="#000000" stroke-opacity="0.5" '
-            f'stroke-width="1" d="{_path(outline)}"/>'
+            f'stroke-width="1" d="{_path(region_edge)}"/>'
         )
     # One group at the cells' opacity, each colour outlined in itself: where two
     # colours meet they overlap by the outline instead of leaving a hairline

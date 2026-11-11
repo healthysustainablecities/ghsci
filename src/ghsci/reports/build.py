@@ -398,7 +398,10 @@ def _read(
                 "FROM custom_area"
             ).fetchall()
             areas = {
-                str(i): (shapely.from_wkb(bytes(g)), o is not None and json.loads(o))
+                str(i): (
+                    shapely.from_wkb(bytes(g)),
+                    o is not None and json.loads(o) is True,
+                )
                 for i, g, o in rows
             }
         found = con.execute(
