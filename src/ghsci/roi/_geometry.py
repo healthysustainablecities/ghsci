@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import ast
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
@@ -484,8 +484,20 @@ _ALLOWED_WHERE_NODES: tuple[type[ast.AST], ...] = (
 )
 
 
+class WhereInvalidError(ValueError):
+    """A ``where`` filter outside the safe grammar (``validate_where_expression``).
+    ``reason`` says what is wrong: the parser's message, or the construct refused.
+
+    ``str()`` is the region's message; other callers word their own from the fields."""
+
+    def __init__(self, message: str, *, where: str, reason: str) -> None:
+        super().__init__(message)
+        self.where = where
+        self.reason = reason
+
+
 def validate_where_expression(where: str, *, context: str = "ROI") -> None:
-    """Raise ``ValueError`` unless ``where`` is a safe column-comparison filter.
+    """Raise ``WhereInvalidError`` unless ``where`` is a safe column-comparison filter.
 
     The grammar is comparisons of columns to literals (or other columns),
     combined with ``and`` / ``or`` / ``not`` (and ``&`` / ``|``) and ``in``
@@ -500,19 +512,24 @@ def validate_where_expression(where: str, *, context: str = "ROI") -> None:
     try:
         tree = ast.parse(where, mode="eval")
     except SyntaxError as exc:
-        raise ValueError(
+        raise WhereInvalidError(
             f"{context}: where filter {where!r} is not a valid column-comparison "
             f"expression ({exc.msg}). Use comparisons of columns to literals "
             'combined with and/or — e.g. admin_level >= 8 and country == "ES". '
-            "Column names must be plain identifiers (no spaces/backticks)."
+            "Column names must be plain identifiers (no spaces/backticks).",
+            where=where,
+            reason=exc.msg,
         ) from exc
     for node in ast.walk(tree):
         if not isinstance(node, _ALLOWED_WHERE_NODES):
-            raise ValueError(
+            construct = type(node).__name__
+            raise WhereInvalidError(
                 f"{context}: where filter {where!r} uses a disallowed construct "
-                f"({type(node).__name__}). Only column/literal comparisons "
+                f"({construct}). Only column/literal comparisons "
                 "combined with and/or/not are allowed — function calls, "
-                "attribute access, and @-variables are rejected for safety."
+                "attribute access, and @-variables are rejected for safety.",
+                where=where,
+                reason=f"{construct} is not allowed",
             )
 
 
@@ -1010,6 +1027,7 @@ def read_vector_features(
     layer: str | None,
     where: str | None,
     source_crs: str = "EPSG:4326",
+    check_layers: Callable[[list[str]], None] | None = None,
 ) -> VectorFeatures:
     """Read a vector file's rows (optional ``layer`` + ``where`` filter) in EPSG:4326.
 
@@ -1018,6 +1036,10 @@ def read_vector_features(
     the frame's polygonal parts (a stray point or line is left to the caller)
     fails loud when the source CRS hint is wrong (e.g. a
     metre-coordinate file) instead of emitting garbage geometry.
+
+    An unsafe ``where`` is a ``WhereInvalidError``, raised before the file is
+    touched. ``check_layers``, when given, is then called with the file's layer
+    names before any row is read: a caller that refuses some layouts does so there.
     """
     import geopandas as gpd
     from pandas.errors import UndefinedVariableError
@@ -1026,6 +1048,8 @@ def read_vector_features(
     # sink, so a malformed/unsafe expression must fail loud, not read the file.
     if where is not None:
         validate_where_expression(where)
+    if check_layers is not None:
+        check_layers(gpd.list_layers(path)["name"].tolist())
 
     read_kwargs: dict[str, Any] = {}
     if layer is not None:
@@ -1184,6 +1208,7 @@ __all__ = [
     "planar_area_km2",
     "SourceCrsBoundsError",
     "WhereFilterError",
+    "WhereInvalidError",
     "WhereUnknownColumnError",
     "WhereMatchedNothingError",
     "read_vector_features",

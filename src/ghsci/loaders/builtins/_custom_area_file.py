@@ -16,12 +16,12 @@ import shapely
 from ghsci.roi._geometry import (
     SourceCrsBoundsError,
     WhereFilterError,
+    WhereInvalidError,
     WhereMatchedNothingError,
     WhereUnknownColumnError,
     coerce_to_polygonal,
     read_vector_features,
     resolve_metric_crs,
-    validate_where_expression,
 )
 
 ANALYSED_SHARE_ATTRIBUTE = "analysed_share"
@@ -147,7 +147,6 @@ def check_area_file(
     file with several layers and none chosen, a ``where`` filter that is unsafe, cannot
     be evaluated or matches no row, an unknown ``name_column``, no polygon at all, or
     no polygon touching the region."""
-    import geopandas as gpd
     import pandas as pd
     import pyproj
     from pyogrio.errors import DataSourceError
@@ -160,31 +159,40 @@ def check_area_file(
             "Advanced (Coordinate system), give the file's own as a code such as "
             "EPSG:25830, or clear it."
         ) from exc
+
+    def require_layer(layers: list[str]) -> None:
+        if not layers:
+            raise ValueError("the file has no layers. Upload a file of areas.")
+        if layer is None and len(layers) > 1:
+            raise ValueError(
+                f"the file has {len(layers)} layers ({', '.join(layers)}), so which "
+                "one to read is not known. Upload a file with one layer, or choose "
+                "the layer under Advanced."
+            )
+        if layer is not None and layer not in layers:
+            raise ValueError(
+                f"the file has no layer {layer!r}. It has: {', '.join(layers)}."
+            )
+
     try:
-        layers = gpd.list_layers(path)["name"].tolist()
+        features = read_vector_features(
+            path,
+            layer=layer,
+            where=where,
+            source_crs=source_crs,
+            check_layers=require_layer,
+        )
     except DataSourceError as exc:
         raise ValueError(
             f"the file cannot be read as a file of areas ({exc}). Upload a "
             "GeoPackage, GeoJSON or FlatGeobuf file of polygons."
         ) from exc
-    if not layers:
-        raise ValueError("the file has no layers. Upload a file of areas.")
-    if layer is None and len(layers) > 1:
+    except WhereInvalidError as exc:
         raise ValueError(
-            f"the file has {len(layers)} layers ({', '.join(layers)}), so which "
-            "one to read is not known. Upload a file with one layer, or choose "
-            "the layer under Advanced."
-        )
-    if layer is not None and layer not in layers:
-        raise ValueError(
-            f"the file has no layer {layer!r}. It has: {', '.join(layers)}."
-        )
-    if where is not None:
-        validate_where_expression(where, context="custom areas")
-    try:
-        features = read_vector_features(
-            path, layer=layer, where=where, source_crs=source_crs
-        )
+            f"the where filter {where!r} cannot be used ({exc.reason}). Compare "
+            "columns with values, combined with and/or, such as type == 'district', "
+            "or clear the filter."
+        ) from exc
     except WhereUnknownColumnError as exc:
         raise ValueError(
             f"the where filter {where!r} uses a column the file does not have. "

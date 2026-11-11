@@ -31,6 +31,7 @@ from ghsci.roi import (
 from ghsci.roi._geometry import (
     SourceCrsBoundsError,
     WhereFilterError,
+    WhereInvalidError,
     WhereUnknownColumnError,
     _auto_utm_crs,
     assert_crs_covers,
@@ -398,6 +399,19 @@ def test_validate_where_accepts_column_comparisons(expr: str) -> None:
 def test_validate_where_rejects_unsafe_constructs(expr: str) -> None:
     with pytest.raises(ValueError, match="where filter"):
         validate_where_expression(expr)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("expr", "reason"),
+    [("a.b == 1", "Attribute is not allowed"), ("a ==", "invalid syntax")],
+)
+def test_an_invalid_where_is_typed_with_its_reason(expr: str, reason: str) -> None:
+    """Callers word the refusal from the fields; ``str()`` stays the region's."""
+    with pytest.raises(WhereInvalidError, match="ROI: where filter") as refused:
+        validate_where_expression(expr)
+    assert refused.value.where == expr
+    assert refused.value.reason == reason
 
 
 @pytest.mark.unit

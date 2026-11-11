@@ -151,9 +151,25 @@ def test_where_matching_nothing_is_worded_for_custom_areas(tmp_path: Path) -> No
     with pytest.raises(ValueError, match="matches no rows") as refused:
         _check(path, where="kind == 'z'")
     assert "ROI" not in str(refused.value)
-    with pytest.raises(ValueError, match="custom areas: where filter") as bad:
+
+
+def test_an_invalid_where_is_worded_for_custom_areas(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"])
+    with pytest.raises(ValueError) as bad:
         _check(path, where="kind.str.len() > 1")
-    assert "ROI" not in str(bad.value)
+    message = str(bad.value)
+    assert message.startswith("the where filter 'kind.str.len() > 1' cannot be used (")
+    assert "or clear the filter" in message
+    assert "ROI" not in message and "custom areas:" not in message
+
+
+def test_an_invalid_where_is_refused_before_the_file_is_opened(
+    tmp_path: Path,
+) -> None:
+    """The filter is checked before anything reads the file: a missing file with an
+    invalid filter is refused for the filter, not as unreadable."""
+    with pytest.raises(ValueError, match="the where filter 'a\\.b == 1' cannot be"):
+        _check(str(tmp_path / "missing.gpkg"), where="a.b == 1")
 
 
 def test_where_comparing_unlike_types_is_worded_for_custom_areas(
