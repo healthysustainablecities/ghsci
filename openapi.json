@@ -3762,6 +3762,58 @@
         }
       }
     },
+    "/api/v1/custom-areas/preview": {
+      "post": {
+        "tags": [
+          "custom-areas"
+        ],
+        "summary": "Preview Area File",
+        "description": "A file of custom areas over the draft region, as the run would read it.",
+        "operationId": "preview_area_file",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomAreasPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomAreasPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/runs/{run_id}/incidents": {
       "get": {
         "tags": [
@@ -8982,6 +9034,198 @@
         ],
         "title": "CurrentRegionResponse"
       },
+      "CustomAreasFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "name_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Column"
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Where"
+          },
+          "source_crs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Crs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "CustomAreasFile",
+        "description": "The file of areas and how to read it (the ``custom_areas`` file options)."
+      },
+      "CustomAreasPreview": {
+        "properties": {
+          "areas": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Areas"
+          },
+          "outside": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Outside"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedArea"
+            },
+            "type": "array",
+            "title": "Skipped"
+          },
+          "file_overlaps": {
+            "type": "boolean",
+            "title": "File Overlaps"
+          },
+          "region": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Region"
+          },
+          "bbox": {
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Bbox"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "areas",
+          "outside",
+          "columns",
+          "skipped",
+          "file_overlaps",
+          "region",
+          "bbox"
+        ],
+        "title": "CustomAreasPreview"
+      },
+      "CustomAreasPreviewRequest": {
+        "properties": {
+          "region": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RegionFromFile"
+              },
+              {
+                "$ref": "#/components/schemas/RegionFromPlace"
+              },
+              {
+                "$ref": "#/components/schemas/RegionFromWKT"
+              },
+              {
+                "$ref": "#/components/schemas/RegionFromGeoJSON"
+              },
+              {
+                "$ref": "#/components/schemas/RegionFromBounds"
+              }
+            ],
+            "title": "Region",
+            "discriminator": {
+              "propertyName": "kind",
+              "mapping": {
+                "bounds": "#/components/schemas/RegionFromBounds",
+                "file": "#/components/schemas/RegionFromFile",
+                "geojson": "#/components/schemas/RegionFromGeoJSON",
+                "place": "#/components/schemas/RegionFromPlace",
+                "wkt": "#/components/schemas/RegionFromWKT"
+              }
+            }
+          },
+          "default_source_crs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CRSReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metric_crs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CRSReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "areas": {
+            "$ref": "#/components/schemas/CustomAreasFile"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "region",
+          "areas"
+        ],
+        "title": "CustomAreasPreviewRequest"
+      },
       "DataExport": {
         "properties": {
           "format": {
@@ -13674,6 +13918,29 @@
           "end"
         ],
         "title": "ServiceSpan"
+      },
+      "SkippedArea": {
+        "properties": {
+          "row": {
+            "type": "integer",
+            "title": "Row"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "no_polygon",
+              "outside_region"
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "row",
+          "reason"
+        ],
+        "title": "SkippedArea"
       },
       "SnapshotSummary": {
         "properties": {

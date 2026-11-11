@@ -1479,6 +1479,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/custom-areas/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Area File
+         * @description A file of custom areas over the draft region, as the run would read it.
+         */
+        post: operations["preview_area_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{run_id}/incidents": {
         parameters: {
             query?: never;
@@ -3283,6 +3303,58 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * CustomAreasFile
+         * @description The file of areas and how to read it (the ``custom_areas`` file options).
+         */
+        CustomAreasFile: {
+            /** Path */
+            path: string;
+            /** Name Column */
+            name_column?: string | null;
+            /** Layer */
+            layer?: string | null;
+            /** Where */
+            where?: string | null;
+            /** Source Crs */
+            source_crs?: string | null;
+        };
+        /** CustomAreasPreview */
+        CustomAreasPreview: {
+            /** Areas */
+            areas: {
+                [key: string]: unknown;
+            };
+            /** Outside */
+            outside: {
+                [key: string]: unknown;
+            };
+            /** Columns */
+            columns: string[];
+            /** Skipped */
+            skipped: components["schemas"]["SkippedArea"][];
+            /** File Overlaps */
+            file_overlaps: boolean;
+            /** Region */
+            region: {
+                [key: string]: unknown;
+            };
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+        };
+        /** CustomAreasPreviewRequest */
+        CustomAreasPreviewRequest: {
+            /** Region */
+            region: components["schemas"]["RegionFromFile"] | components["schemas"]["RegionFromPlace"] | components["schemas"]["RegionFromWKT"] | components["schemas"]["RegionFromGeoJSON"] | components["schemas"]["RegionFromBounds"];
+            default_source_crs?: components["schemas"]["CRSReference"] | null;
+            metric_crs?: components["schemas"]["CRSReference"] | null;
+            areas: components["schemas"]["CustomAreasFile"];
+        };
         /** DataExport */
         DataExport: {
             /**
@@ -5009,6 +5081,16 @@ export interface components {
             start: string;
             /** End */
             end: string;
+        };
+        /** SkippedArea */
+        SkippedArea: {
+            /** Row */
+            row: number;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_polygon" | "outside_region";
         };
         /**
          * SnapshotSummary
@@ -8009,6 +8091,35 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    preview_area_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomAreasPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomAreasPreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };

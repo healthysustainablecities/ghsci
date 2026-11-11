@@ -755,6 +755,13 @@ class CacheSettings(BaseModel):
         backend="file",
         ttl_s=2_592_000,  # 30 days
     )
+    custom_area_preview: CacheNamespacePolicy = CacheNamespacePolicy(
+        backend="file",
+        ttl_s=2_592_000,  # 30 days, as the region preview
+    )
+    """The custom-areas preview of a file over a region, keyed on the region's
+    preview hash and the file's content: a file cache like ``region_preview``,
+    so reopening Settings reads no file again."""
     map_tiles: MapTileCachePolicy = MapTileCachePolicy(
         backend="file",
         ttl_s=604_800,  # one build generation is immutable for seven days
@@ -781,6 +788,7 @@ class CacheSettings(BaseModel):
         return {
             "geocoding": self.geocoding,
             "region_preview": self.region_preview,
+            "custom_area_preview": self.custom_area_preview,
             "map_tiles": self.map_tiles,
             "gtfs_check": self.gtfs_check,
         }.get(namespace, self.default)

@@ -1,0 +1,206 @@
+"""Tier 2 — the custom-areas preview service: a file of areas over the draft region."""
+
+from __future__ import annotations
+
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import geopandas as gpd
+import pytest
+import shapely
+from shapely.geometry import Point, box, shape
+
+import ghsci.api.custom_area_service as custom_area_service
+from ghsci.api.custom_area_service import (
+    CustomAreasPreviewRequest,
+    preview_custom_areas,
+)
+from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
+from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+from ghsci.settings.deployment import DeploymentConfig
+
+pytestmark = pytest.mark.unit
+
+REGION = box(0, 0, 1, 1)
+
+
+def _write(path: Path, geometries: list[Any], **columns: Any) -> str:
+    gpd.GeoDataFrame(columns, geometry=geometries, crs="EPSG:4326").to_file(path)
+    return str(path)
+
+
+def _request(path: str, **areas: Any) -> CustomAreasPreviewRequest:
+    return CustomAreasPreviewRequest.model_validate(
+        {
+            "region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0], "buffer_m": 0},
+            "areas": {"path": path, **areas},
+        }
+    )
+
+
+def _preview(path: str, **areas: Any) -> Any:
+    return preview_custom_areas(
+        _request(path, **areas), geocoder=None, deployment=None, owner_id=None
+    )
+
+
+def test_preview_lists_areas_columns_and_skips(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0, 0, 0.5, 1), Point(0.5, 0.5), box(0.5, 0, 1.5, 1), box(5, 5, 6, 6)],
+        barrio=["Vegueta", "pin", "Triana", "far"],
+        code=[1, 2, 3, 4],
+    )
+    result = _preview(path, name_column="barrio")
+
+    assert result.areas["type"] == "FeatureCollection"
+    props = [f["properties"] for f in result.areas["features"]]
+    assert [(p["row"], p["name"]) for p in props] == [(0, "Vegueta"), (2, "Triana")]
+    assert [p["analysed_share"] for p in props] == pytest.approx([1.0, 0.5])
+    assert [p["overlaps"] for p in props] == [False, False]
+    assert shape(result.areas["features"][1]["geometry"]).equals(box(0.5, 0, 1, 1))
+    assert result.columns == ["barrio", "code"]
+    assert [(s.row, s.reason) for s in result.skipped] == [
+        (1, "no_polygon"),
+        (3, "outside_region"),
+    ]
+    assert result.file_overlaps is False
+    assert shape(result.region).equals(REGION)
+    assert result.bbox == pytest.approx((0.0, 0.0, 1.5, 1.0))
+
+
+def test_preview_marks_overlapping_areas(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0, 0, 0.6, 1), box(0.4, 0, 1, 1), box(0.2, 0.2, 0.3, 0.3)],
+    )
+    result = _preview(path)
+
+    assert [f["properties"]["overlaps"] for f in result.areas["features"]] == [
+        True,
+        True,
+        True,
+    ]
+    assert result.file_overlaps is True
+
+    apart = _preview(_write(tmp_path / "b.geojson", [box(0, 0, 0.5, 1)]))
+    assert [f["properties"]["overlaps"] for f in apart.areas["features"]] == [False]
+    assert apart.file_overlaps is False
+
+
+def test_preview_outside_parts(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0.2, 0.2, 0.4, 0.4), box(0.5, -1, 1.5, 0.5)],
+    )
+    result = _preview(path)
+
+    assert result.outside["type"] == "FeatureCollection"
+    [part] = result.outside["features"]
+    assert part["properties"] == {"row": 1}
+    expected = box(0.5, -1, 1.5, 0.5).difference(REGION)
+    assert shapely.equals_exact(
+        shapely.normalize(shape(part["geometry"])),
+        shapely.normalize(expected),
+        tolerance=1e-9,
+    )
+    assert result.bbox == pytest.approx((0.0, -1.0, 1.5, 1.0))
+
+
+def _loader_batch(path: str, **params: Any) -> Any:
+    ctx = SimpleNamespace(
+        params={
+            "source_path": path,
+            "feature_type_id": str(uuid4()),
+            "population_border_cells": "whole",
+            **params,
+        },
+        source_id=uuid4(),
+        ingestion_run_id=uuid4(),
+        started_at=datetime.now(UTC),
+    )
+    region = SimpleNamespace(
+        applied={
+            "features": [
+                SimpleNamespace(
+                    source_record_ref=REGION_SOURCE_RECORD_REF,
+                    geometry_wkb_hex=shapely.to_wkb(REGION, hex=True),
+                )
+            ]
+        }
+    )
+    return CustomAreasLoader().derive(ctx, {"region": region})  # type: ignore[arg-type]
+
+
+def test_preview_and_loader_agree(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "a.geojson",
+        [
+            box(0, 0, 0.6, 1),
+            None,
+            box(0.4, 0, 1.2, 1),
+            box(5, 5, 6, 6),
+            Point(0.1, 0.1),
+            box(0.2, 0.2, 0.3, 0.3),
+        ],
+        barrio=["Vegueta", "none", None, "far", "pin", "Triana"],
+    )
+    preview = _preview(path, name_column="barrio")
+    batch = _loader_batch(path, name_column="barrio")
+
+    props = [f["properties"] for f in preview.areas["features"]]
+    assert [p["name"] for p in props] == [f.name for f in batch.features]
+    assert [f"area:{p['row']}" for p in props] == [
+        f.source_record_ref for f in batch.features
+    ]
+    assert [p["analysed_share"] for p in props] == pytest.approx(
+        [f.attributes_json["analysed_share"] for f in batch.features]
+    )
+    reasons = Counter(s.reason for s in preview.skipped)
+    assert reasons["no_polygon"] == batch.details_json["skipped_no_polygon"] == 2
+    assert reasons["outside_region"] == batch.details_json["skipped_outside_region"]
+    assert preview.file_overlaps is batch.details_json["file_overlaps"] is True
+
+
+def test_preview_bad_file_is_a_region_resolution_error(tmp_path: Path) -> None:
+    from ghsci.api.errors import RegionResolutionError
+
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], barrio=["x"])
+    with pytest.raises(RegionResolutionError, match="no column 'nope'"):
+        _preview(path, name_column="nope")
+    with pytest.raises(RegionResolutionError, match="does not exist"):
+        _preview(str(tmp_path / "missing.geojson"))
+
+
+def test_preview_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    deployment = DeploymentConfig(cache={"dir": str(tmp_path / "cache")})
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1)], barrio=["Vegueta"])
+    calls: list[int] = []
+    real = custom_area_service.check_area_file
+
+    def _spy(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(custom_area_service, "check_area_file", _spy)
+
+    def run(**areas: Any) -> Any:
+        return preview_custom_areas(
+            _request(path, **areas),
+            geocoder=None,
+            deployment=deployment,
+            owner_id=None,
+        )
+
+    first = run(name_column="barrio")
+    second = run(name_column="barrio")
+    assert len(calls) == 1
+    assert second.model_dump(mode="json") == first.model_dump(mode="json")
+    assert (tmp_path / "cache" / "custom_area_preview").is_dir()
+
+    run()  # a different name column is a different preview
+    assert len(calls) == 2

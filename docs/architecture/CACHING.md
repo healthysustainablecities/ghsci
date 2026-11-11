@@ -26,6 +26,7 @@ store of its own ([below](#map-tiles--the-sqlite-tile-store)), opened with `open
 |---|---|---|---|
 | `geocoding` | file | 7 d | Nominatim's policy **requires** caching; a reload/restart serves a resolved boundary (e.g. Turin) with **zero** upstream calls |
 | `region_preview` | file | 30 d | memoizes the resolved `RegionSummary` (geometry + area) by `preview_hash` |
+| `custom_area_preview` | file | 30 d | memoizes the `CustomAreasPreview` of a file of custom areas, by the region's `preview_hash`, the file's sha256 and its read options |
 | `gtfs_check` | file | 6 h | one GTFS feed's facts for one study area, keyed by the feed URL and the area's geometry; a feed's trips per date (`days|{url}`), for the days route; and an added feed's full check (`full|{sha256}|{area}|{loader params}`) |
 | `map_tiles` | file (SQLite) | 7 d | baseline MVT tiles of the dynamic tile route, keyed by project, build generation, layer, tile and result set; at most 1024 tiles and 512 MiB |
 | *(default)* | memory | 1 h | any other namespace, ephemeral |
