@@ -155,6 +155,8 @@ test('the preview is asked with the draft region, its CRSs and the file options'
 			metric_crs: { id: 'EPSG:32632' },
 			areas: {
 				path: '/uploads/u1/districts.gpkg',
+				original_filename: 'districts.gpkg',
+				report_by_areas: true,
 				name_column: 'NOMBRE',
 				layer: 'barrios',
 				where: "tipo == 'b'",
@@ -162,6 +164,17 @@ test('the preview is asked with the draft region, its CRSs and the file options'
 			}
 		}
 	});
+});
+
+test('choosing Grid or Results by areas does not ask for the preview again', async () => {
+	saveFile({ name_column: 'NOMBRE' });
+	await mount();
+	await expect.poll(() => previewCalls().length).toBe(1);
+
+	projectStore.config.custom_areas!.report_by_areas = false;
+	await new Promise((resolve) => setTimeout(resolve, 50));
+
+	expect(previewCalls().length).toBe(1);
 });
 
 test('the outline is the region the preview clipped to, the region preview’s until it comes', async () => {

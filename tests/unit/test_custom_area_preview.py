@@ -267,3 +267,8 @@ def test_preview_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
 
     run()  # a different name column is a different preview
     assert len(calls) == 2
+
+    # The request is the config's shape, and only the fields the service reads
+    # are the preview's identity: toggling the report choice is still a hit.
+    run(name_column="barrio", report_by_areas=True, original_filename="d.geojson")
+    assert len(calls) == 2

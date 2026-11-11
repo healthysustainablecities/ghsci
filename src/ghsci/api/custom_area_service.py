@@ -31,22 +31,9 @@ from ghsci.loaders.builtins._custom_area_file import (
     check_area_file,
 )
 from ghsci.roi._geometry import geometry_from_geojson
+from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.project_config import CRSReference, source_crs_for
 from ghsci.settings.region import RegionDefinition
-
-
-class CustomAreasFile(BaseModel):
-    """The file of areas and how to read it (the ``custom_areas`` file options)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    path: str
-    name_column: str | None = None
-    layer: str | None = None
-    where: str | None = None
-    source_crs: str | None = None
-    """The coordinate system of a file that states none; ``None`` falls back to
-    the project's ``default_source_crs``, then EPSG:4326."""
 
 
 class CustomAreasPreviewRequest(BaseModel):
@@ -58,7 +45,10 @@ class CustomAreasPreviewRequest(BaseModel):
     default_source_crs: CRSReference | None = None
     metric_crs: CRSReference | None = None
     """Measures the overlap widths, as the run does; ``None`` auto-picks UTM."""
-    areas: CustomAreasFile
+    areas: CustomAreasConfig
+    """The file and how to read it, as the project saves it. The preview reads
+    ``path``, ``name_column``, ``layer``, ``where`` and ``source_crs``; the
+    rest (``report_by_areas``, ``original_filename``) does not change what is drawn."""
 
 
 SKIPPED_ROWS_LISTED = 20
@@ -194,6 +184,7 @@ def preview_custom_areas(
             owner_id=owner_id,
             field_label="custom_areas.path",
         ) as (local_path, content_sha256):
+            # The fields the preview reads only: not ``report_by_areas``.
             identity = {
                 "region": summary.preview_hash,
                 "file_content_sha256": content_sha256,
@@ -229,7 +220,6 @@ def preview_custom_areas(
 
 
 __all__ = [
-    "CustomAreasFile",
     "CustomAreasPreview",
     "CustomAreasPreviewRequest",
     "SkippedArea",

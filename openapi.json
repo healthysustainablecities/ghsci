@@ -9075,11 +9075,24 @@
         ],
         "title": "CurrentRegionResponse"
       },
-      "CustomAreasFile": {
+      "CustomAreasConfig": {
         "properties": {
           "path": {
             "type": "string",
-            "title": "Path"
+            "title": "Path",
+            "description": "Server-side path of the uploaded file. Named ``path`` so ownership transfers\nand the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``)."
+          },
+          "original_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Filename",
+            "description": "Provenance/UI only: the name of the file as uploaded (``path`` is opaque), so\nthe settings page can show it. Never a loader input."
           },
           "name_column": {
             "anyOf": [
@@ -9090,7 +9103,14 @@
                 "type": "null"
               }
             ],
-            "title": "Name Column"
+            "title": "Name Column",
+            "description": "Column holding each area's name. Empty: areas are numbered in file order."
+          },
+          "report_by_areas": {
+            "type": "boolean",
+            "title": "Report By Areas",
+            "description": "Report the project's results area by area as well as for the whole city.",
+            "default": false
           },
           "layer": {
             "anyOf": [
@@ -9101,7 +9121,8 @@
                 "type": "null"
               }
             ],
-            "title": "Layer"
+            "title": "Layer",
+            "description": "Layer to read from a file with several. Empty: the file's only layer."
           },
           "where": {
             "anyOf": [
@@ -9112,7 +9133,8 @@
                 "type": "null"
               }
             ],
-            "title": "Where"
+            "title": "Where",
+            "description": "Filter on the file's rows, e.g. ``kind == 'district'``. Empty: every row."
           },
           "source_crs": {
             "anyOf": [
@@ -9123,7 +9145,8 @@
                 "type": "null"
               }
             ],
-            "title": "Source Crs"
+            "title": "Source Crs",
+            "description": "Coordinate system of a file that does not state its own. Empty: the project's\ndefault source CRS (EPSG:4326 when unset)."
           }
         },
         "additionalProperties": false,
@@ -9131,8 +9154,8 @@
         "required": [
           "path"
         ],
-        "title": "CustomAreasFile",
-        "description": "The file of areas and how to read it (the ``custom_areas`` file options)."
+        "title": "CustomAreasConfig",
+        "description": "One uploaded file of polygons."
       },
       "CustomAreasPreview": {
         "properties": {
@@ -9270,7 +9293,7 @@
             ]
           },
           "areas": {
-            "$ref": "#/components/schemas/CustomAreasFile"
+            "$ref": "#/components/schemas/CustomAreasConfig"
           }
         },
         "additionalProperties": false,

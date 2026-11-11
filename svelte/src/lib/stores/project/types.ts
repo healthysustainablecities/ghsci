@@ -157,7 +157,7 @@ interface CustomAreasCfg {
 	path: string;
 	original_filename?: string | null;
 	name_column?: string | null;
-	report_by_areas?: boolean;
+	report_by_areas: boolean;
 	layer?: string | null;
 	where?: string | null;
 	source_crs?: string | null;

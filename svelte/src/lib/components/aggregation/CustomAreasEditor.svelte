@@ -55,13 +55,7 @@
 					region: region as RegionInput,
 					defaultSourceCrs: projectStore.config.default_source_crs?.id ?? null,
 					metricCrs: projectStore.config.metric_crs?.id ?? null,
-					areas: {
-						path: saved.path,
-						name_column: saved.name_column ?? null,
-						layer: saved.layer ?? null,
-						where: saved.where ?? null,
-						source_crs: saved.source_crs ?? null
-					}
+					areas: saved
 				}
 			: null
 	);

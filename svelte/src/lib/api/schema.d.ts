@@ -3310,19 +3310,48 @@ export interface components {
             };
         };
         /**
-         * CustomAreasFile
-         * @description The file of areas and how to read it (the ``custom_areas`` file options).
+         * CustomAreasConfig
+         * @description One uploaded file of polygons.
          */
-        CustomAreasFile: {
-            /** Path */
+        CustomAreasConfig: {
+            /**
+             * Path
+             * @description Server-side path of the uploaded file. Named ``path`` so ownership transfers
+             *     and the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``).
+             */
             path: string;
-            /** Name Column */
+            /**
+             * Original Filename
+             * @description Provenance/UI only: the name of the file as uploaded (``path`` is opaque), so
+             *     the settings page can show it. Never a loader input.
+             */
+            original_filename?: string | null;
+            /**
+             * Name Column
+             * @description Column holding each area's name. Empty: areas are numbered in file order.
+             */
             name_column?: string | null;
-            /** Layer */
+            /**
+             * Report By Areas
+             * @description Report the project's results area by area as well as for the whole city.
+             * @default false
+             */
+            report_by_areas: boolean;
+            /**
+             * Layer
+             * @description Layer to read from a file with several. Empty: the file's only layer.
+             */
             layer?: string | null;
-            /** Where */
+            /**
+             * Where
+             * @description Filter on the file's rows, e.g. ``kind == 'district'``. Empty: every row.
+             */
             where?: string | null;
-            /** Source Crs */
+            /**
+             * Source Crs
+             * @description Coordinate system of a file that does not state its own. Empty: the project's
+             *     default source CRS (EPSG:4326 when unset).
+             */
             source_crs?: string | null;
         };
         /** CustomAreasPreview */
@@ -3363,7 +3392,7 @@ export interface components {
             region: components["schemas"]["RegionFromFile"] | components["schemas"]["RegionFromPlace"] | components["schemas"]["RegionFromWKT"] | components["schemas"]["RegionFromGeoJSON"] | components["schemas"]["RegionFromBounds"];
             default_source_crs?: components["schemas"]["CRSReference"] | null;
             metric_crs?: components["schemas"]["CRSReference"] | null;
-            areas: components["schemas"]["CustomAreasFile"];
+            areas: components["schemas"]["CustomAreasConfig"];
         };
         /** DataExport */
         DataExport: {

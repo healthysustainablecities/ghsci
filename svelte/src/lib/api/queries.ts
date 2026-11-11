@@ -182,18 +182,13 @@ export function regionPreviewQuery(region: () => RegionInput | null) {
 }
 
 /** What the custom-areas preview reads: the draft region the areas are clipped
- *  to, the CRSs the run would read and measure them in, and the file's options. */
+ *  to, the CRSs the run would read and measure them in, and the project's
+ *  `custom_areas` config (the server reads the file and its options from it). */
 export type CustomAreasPreviewInput = {
 	region: RegionInput;
 	defaultSourceCrs: string | null;
 	metricCrs: string | null;
-	areas: {
-		path: string;
-		name_column: string | null;
-		layer: string | null;
-		where: string | null;
-		source_crs: string | null;
-	};
+	areas: components['schemas']['CustomAreasConfig'];
 };
 
 async function fetchCustomAreasPreview(input: CustomAreasPreviewInput) {
