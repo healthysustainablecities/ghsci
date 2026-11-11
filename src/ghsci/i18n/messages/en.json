@@ -222,6 +222,21 @@
 			}
 		}
 	],
+	"about_areas_count": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "The figures are reported for {count} area.",
+				"countPlural=other": "The figures are reported for {count} areas."
+			}
+		}
+	],
 	"about_areas_overlap": [
 		{
 			"declarations": [

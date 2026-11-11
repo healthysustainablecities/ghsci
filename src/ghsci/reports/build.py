@@ -28,6 +28,7 @@ from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.indicators.builtins.custom_areas import (
     areas_population,
+    areas_add_up,
     areas_shortfall,
 )
 from ghsci.indicators.builtins.destinations import ROUTED
@@ -270,6 +271,7 @@ def build_context(
         border_cells = resolve_methodology(project.methodology).population_border_cells
         areas = ReportAreas(
             count=len(areas_wgs84),
+            adds_up=areas_add_up(people, region_population),
             shortfall=areas_shortfall(
                 area_people=people,
                 region_population=region_population,

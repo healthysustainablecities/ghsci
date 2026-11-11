@@ -6,6 +6,7 @@ and boundary layers apply."""
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -509,10 +510,21 @@ def test_build_context_draws_areas_when_reporting_by_areas(tmp_path: Path) -> No
     assert context.areas is not None
     assert (
         context.areas.count,
+        context.areas.adds_up,
         context.areas.shortfall,
         context.areas.areas_population,
         context.areas.region_population,
-    ) == (2, None, 1000.0, 1000.0)
+    ) == (2, True, None, 1000.0, 1000.0)
+
+
+def test_unknown_totals_neither_add_up_nor_fall_short(tmp_path: Path) -> None:
+    """A city total not computed: the areas claim nothing either way."""
+    snapshot = open_generation_snapshot(
+        _with_areas(tmp_path, region_population=math.nan)
+    )
+    context = build_context(snapshot, _by_areas())
+    assert context.areas is not None
+    assert (context.areas.adds_up, context.areas.shortfall) == (False, None)
 
 
 def test_overlapping_areas_are_painted_largest_first(

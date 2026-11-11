@@ -159,9 +159,12 @@ class ReportAreas(BaseModel):
     model_config = _CONFIG
 
     count: int
+    adds_up: bool
+    """The areas' residents sum to the city's (``areas_add_up``); false too while
+    either total is unknown."""
     shortfall: AreasShortfall | None
     """Why the areas' residents do not sum to the city's (``areas_shortfall``); None
-    when they do."""
+    when they do, and while either total is unknown."""
     areas_population: float | None
     """The sum of the areas' residents; None when an area has none."""
     region_population: float | None
