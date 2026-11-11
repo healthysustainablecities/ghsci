@@ -141,13 +141,20 @@ answer."""
 def _area_name(value: Any, row: int) -> str:
     """The area's name: the cell as text, or ``Area N`` when it is missing or blank.
 
-    A whole float prints as an integer: pyogrio reads an integer column that has a
+    A whole real number (a Python or numpy float) prints as an integer: pyogrio reads an integer column that has a
     null as float64, so a code would otherwise come out as ``28079.0``."""
+    import numbers
+
+    import numpy as np
     import pandas as pd
 
     if value is None or pd.isna(value):
         return f"Area {row + 1}"
-    if isinstance(value, float) and value.is_integer():
+    if (
+        isinstance(value, numbers.Real | np.floating)
+        and not isinstance(value, bool | np.bool_)
+        and float(value).is_integer()
+    ):
         text = str(int(value))
     else:
         text = str(value)

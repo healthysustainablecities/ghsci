@@ -196,7 +196,7 @@ def preview_custom_areas(
         ) as (local_path, content_sha256):
             # The fields the preview reads only: not ``report_by_areas``.
             identity = {
-                "region": summary.preview_hash,
+                "region": canonical_digest(region_geojson),  # the clip's geometry
                 "file_content_sha256": content_sha256,
                 "name_column": areas.name_column,
                 "layer": areas.layer,

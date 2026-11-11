@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 import pytest
 from shapely.geometry import Point, box
@@ -86,6 +87,15 @@ def test_a_real_float_name_keeps_its_decimals(tmp_path: Path) -> None:
         score=[1.5, 2.0],
     )
     assert [a.name for a in _check(path, name_column="score").areas] == ["1.5", "2"]
+
+
+def test_a_whole_numpy_float_prints_as_an_integer() -> None:
+    from ghsci.loaders.builtins._custom_area_file import _area_name
+
+    assert _area_name(np.float32(1.0), 0) == "1"
+    assert _area_name(np.float64(28079.0), 0) == "28079"
+    assert _area_name(np.float32(1.5), 0) == "1.5"
+    assert _area_name(True, 0) == "True"
 
 
 def test_skipped_rows_have_reasons(tmp_path: Path) -> None:

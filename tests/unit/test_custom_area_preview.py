@@ -422,3 +422,40 @@ def test_preview_returns_the_region_simplified_but_clips_on_the_full_one(
     # the clip used the full geometry: the area's share is the detailed polygon's
     kept = result.areas["features"][0]["properties"]["analysed_share"]
     assert kept == pytest.approx(detailed.area / 1.0)
+
+
+def test_a_different_region_geometry_is_a_different_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cache identity is the geometry the areas were clipped to, not the request."""
+    deployment = DeploymentConfig(cache={"dir": str(tmp_path / "cache")})
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)])
+    calls: list[int] = []
+    real_check = custom_area_service.check_area_file
+    real_region = custom_area_service.preview_region
+    geometry = {"value": box(0, 0, 1, 1)}
+
+    def _spy(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return real_check(*args, **kwargs)
+
+    def _region(*args: Any, **kwargs: Any) -> Any:
+        summary = real_region(*args, **kwargs)
+        return summary.model_copy(
+            update={"geometry_geojson": shapely.geometry.mapping(geometry["value"])}
+        )
+
+    monkeypatch.setattr(custom_area_service, "check_area_file", _spy)
+    monkeypatch.setattr(custom_area_service, "preview_region", _region)
+
+    def run() -> Any:
+        return preview_custom_areas(
+            _request(path), geocoder=None, deployment=deployment, owner_id=None
+        )
+
+    run()
+    run()
+    assert len(calls) == 1
+    geometry["value"] = box(0, 0, 0.5, 1)  # same request, a different clip region
+    run()
+    assert len(calls) == 2
