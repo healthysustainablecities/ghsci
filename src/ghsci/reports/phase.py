@@ -258,6 +258,7 @@ class ReportPhase:
         from ghsci.reports.build import (
             build_context,
             large_green_spaces,
+            reports_by_areas,
             result_set_ids,
             results_methodology,
         )
@@ -280,6 +281,12 @@ class ReportPhase:
         snapshot = open_generation_snapshot(self._artifact_root, self._generation)
         mode = self._project.street_network.profile
         sets = self._project_backend.indicator_result
+        # what only a report by areas reads: a grid report's inputs stay as they are
+        methodology = (
+            results_methodology(snapshot, mode, sets.get_result_set)
+            if reports_by_areas(self._project)
+            else None
+        )
         with self._local_paths() as local_path:
             context = build_context(
                 snapshot,
@@ -287,7 +294,7 @@ class ReportPhase:
                 imagery=self._imagery,
                 local_path=local_path,
                 green_spaces=large_green_spaces(self._project_backend),
-                methodology=results_methodology(snapshot, mode, sets.get_result_set),
+                methodology=methodology,
             )
         result_sets = result_set_ids(snapshot, mode, by_areas=context.areas is not None)
         # dated by its results, not by the snapshot rewritten above: the date

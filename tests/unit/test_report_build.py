@@ -631,3 +631,22 @@ def test_a_grid_report_keeps_its_lineage(tmp_path: Path) -> None:
     snapshot = open_generation_snapshot(_with_areas(tmp_path))
     assert result_set_ids(snapshot, MODE) == [RESULT_SET]
     assert result_set_ids(snapshot, MODE, by_areas=True) == [RESULT_SET, AREA_SET]
+
+
+def test_a_result_sets_methodology_is_the_one_it_records() -> None:
+    """The report and the area summary read it alike: the stamped identity, else the
+    parameters (an absent key means ``legacy_v0``); none without a set."""
+    from uuid import uuid4
+
+    from ghsci.indicators.methodology import result_set_methodology
+
+    stamped = SimpleNamespace(
+        lineage_json={
+            "methodology": methodology_identity(resolve_methodology("legacy_v4_16"))
+        },
+        parameters_json={},
+    )
+    old = SimpleNamespace(lineage_json=None, parameters_json={})
+    assert result_set_methodology(uuid4(), lambda _: stamped) == "legacy_v4_16"
+    assert result_set_methodology(str(uuid4()), lambda _: old) == "legacy_v0"
+    assert result_set_methodology(None, lambda _: stamped) is None

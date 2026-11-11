@@ -19,7 +19,6 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 import numpy as np
 import shapely
@@ -34,7 +33,7 @@ from ghsci.indicators.builtins.custom_areas import (
 )
 from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
-from ghsci.indicators.methodology import recorded_methodology, resolve_methodology
+from ghsci.indicators.methodology import result_set_methodology
 from ghsci.loaders.builtins._custom_area_shares import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.reports import figures as F
 from ghsci.reports.context import (
@@ -181,14 +180,10 @@ def build_context(
     frequent = (
         region_values.get("pop_pct_access_500m_pt_gtfs_freq_20_score") is not None
     )
-    by_areas = (
-        project.custom_areas is not None
-        and project.custom_areas.report_by_areas
-        and any(
-            area in results.get(slug, {})
-            for slug in AREA_MAPS.values()
-            for area in areas_wgs84
-        )
+    by_areas = reports_by_areas(project) and any(
+        area in results.get(slug, {})
+        for slug in AREA_MAPS.values()
+        for area in areas_wgs84
     )
     maps: dict[MapName, ReportMap] = {}
     # every polygon in one PROJ call, not one call per polygon
@@ -274,17 +269,13 @@ def build_context(
     if by_areas:
         people = [results.get(_AREA_POPULATION, {}).get(i) for i in areas_wgs84]
         region_population = region_values.get(_REGION_POPULATION)
-        border_cells_whole = (
-            methodology is not None
-            and resolve_methodology(methodology).population_border_cells == "whole"
-        )
         areas = ReportAreas(
             count=len(areas_wgs84),
             adds_up=areas_add_up(people, region_population),
             shortfall=areas_shortfall(
                 area_people=people,
                 region_population=region_population,
-                border_cells_whole=border_cells_whole,
+                methodology=methodology,
             ),
             areas_population=areas_population(people),
             region_population=region_population,
@@ -522,6 +513,11 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
     }
 
 
+def reports_by_areas(project: ProjectConfig) -> bool:
+    """Whether ``project`` asks for a report drawn by its custom areas."""
+    return project.custom_areas is not None and project.custom_areas.report_by_areas
+
+
 def report_slugs(*, by_areas: bool) -> frozenset[str]:
     """The indicators the report reads: the areas' only for a report drawn by areas."""
     return REPORT_SLUGS if by_areas else REPORT_SLUGS - _AREA_SLUGS
@@ -542,14 +538,10 @@ def results_methodology(
     result_set: Callable[[IndicatorResultSetId], Any],
 ) -> str | None:
     """The methodology the city's population in ``snapshot`` was computed with, as
-    its result set (``result_set(id)``) records it: ``recorded_methodology``, which
-    "About these figures" reads too. None when the snapshot has no city population."""
+    its result set (``result_set(id)``) records it (``result_set_methodology``, which
+    the area summary reads too). None when the snapshot has no city population."""
     found = _set_ids(snapshot, {_REGION_POPULATION}, mode)
-    if not found:
-        return None
-    published = result_set(IndicatorResultSetId(UUID(found[0])))
-    recorded = recorded_methodology(published.lineage_json, published.parameters_json)
-    return str(recorded["version"])
+    return result_set_methodology(found[0] if found else None, result_set)
 
 
 def _set_ids(
@@ -679,6 +671,7 @@ __all__ = [
     "Imagery",
     "build_context",
     "large_green_spaces",
+    "reports_by_areas",
     "result_set_ids",
     "to_metric_layer",
 ]

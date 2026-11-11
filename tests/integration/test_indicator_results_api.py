@@ -710,11 +710,12 @@ def _seed_area_populations(
     region_people: float | None,
     area_people: list[float],
     region_computed: bool = True,
+    methodology: str = "legacy_v0",
 ) -> list[IndicatorListItem]:
     """A region and a buffered region, one custom area per entry of ``area_people``
     with a succeeded ``area_population`` result, and, with ``region_people``, a
     ``region_population`` result (the buffered region carries a different value:
-    only the analysis region's counts). Returns the catalog listing's items for
+    only the analysis region's counts). Each result set records ``methodology``. Returns the catalog listing's items for
     them: the route's listing needs a published build, which is not the subject."""
     backend.project_config.save_intent(pid, _config())
     pb = backend.open_project_backend(pid)
@@ -822,7 +823,7 @@ def _seed_area_populations(
             scenario_id=None,
             config_snapshot_id=ConfigSnapshotId(uuid4()),
             parameters_hash="h",
-            parameters_json={},
+            parameters_json={"methodology": methodology},
             input_fingerprint="fp",
             code_version="v1",
         )
@@ -890,13 +891,13 @@ def _area_summary(
     monkeypatch: pytest.MonkeyPatch,
     pid: ProjectId,
     items: list[IndicatorListItem],
-    methodology: str | None = None,
+    listing_methodology: str | None = None,
 ) -> dict[str, Any]:
     monkeypatch.setattr(
         indicator_routes,
         "_listing",
         lambda *_: IndicatorListResponse.model_construct(
-            items=items, methodology=methodology
+            items=items, methodology=listing_methodology
         ),
     )
     resp = TestClient(create_app(backend)).get(f"/api/v1/projects/{pid}/area-summary")
@@ -950,14 +951,14 @@ def test_area_summary_adds_up_reads_the_regions_population(
     ("methodology", "expected"),
     [("legacy_v4_16", "border_cells_whole"), ("legacy_v0", "partial")],
 )
-def test_area_summary_shortfall_reads_the_runs_methodology(
+def test_area_summary_shortfall_reads_the_methodology_the_results_record(
     backend: Any,
     monkeypatch: pytest.MonkeyPatch,
     methodology: str,
     expected: str,
 ) -> None:
     """Short of the region's people, the route says why under the methodology the
-    results were computed with."""
+    results record, not the one the listing names (the last data preparation's)."""
     pid = ProjectId(uuid4())
     items = _seed_area_populations(
         backend,
@@ -965,6 +966,8 @@ def test_area_summary_shortfall_reads_the_runs_methodology(
         region_people=100.0,
         area_people=[60.0, 30.0],
         region_computed=True,
+        methodology=methodology,
     )
-    summary = _area_summary(backend, monkeypatch, pid, items, methodology)
+    other = "legacy_v0" if methodology == "legacy_v4_16" else "legacy_v4_16"
+    summary = _area_summary(backend, monkeypatch, pid, items, other)
     assert summary["shortfall"] == expected

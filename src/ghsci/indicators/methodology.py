@@ -40,10 +40,13 @@ without moving any hash or fingerprint.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from typing import Any, Literal
+from uuid import UUID
 
 from ghsci._hashing import canonical_digest
+from ghsci.storage.ids import IndicatorResultSetId
 
 MethodologyVersion = Literal["legacy_v0", "v1", "legacy_v4_16"]
 
@@ -735,6 +738,23 @@ def recorded_methodology(
     return {"version": version, "label": version, "policy_sha256": None}
 
 
+def result_set_methodology(
+    result_set_id: str | UUID | None,
+    result_set: Callable[[IndicatorResultSetId], Any],
+) -> str | None:
+    """The version of the methodology the result set ``result_set_id`` was computed
+    with, as the set records it (:func:`recorded_methodology`; ``result_set(id)``
+    reads it). None without a set: no run yet, so no claim."""
+    if result_set_id is None:
+        return None
+    published = result_set(IndicatorResultSetId(UUID(str(result_set_id))))
+    return str(
+        recorded_methodology(published.lineage_json, published.parameters_json)[
+            "version"
+        ]
+    )
+
+
 __all__ = [
     "DEFAULT_METHODOLOGY",
     "MethodologyPolicy",
@@ -744,4 +764,5 @@ __all__ = [
     "policy_sha256",
     "recorded_methodology",
     "resolve_methodology",
+    "result_set_methodology",
 ]

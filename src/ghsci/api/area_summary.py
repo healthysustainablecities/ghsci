@@ -24,7 +24,6 @@ from ghsci.indicators.builtins.custom_areas import (
     areas_population,
     areas_shortfall,
 )
-from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
@@ -116,10 +115,6 @@ def area_summary(
     overlaps = any(row.properties.get(FILE_OVERLAPS_ATTRIBUTE) for row in rows)
     area_people = [figures[row.id].get("area_population") for row in rows]
     adds_up = areas_add_up(area_people, region_population)
-    border_cells_whole = (
-        methodology is not None
-        and resolve_methodology(methodology).population_border_cells == "whole"
-    )
     return AreaSummaryResponse(
         indicators=[
             AreaIndicator(
@@ -135,7 +130,7 @@ def area_summary(
         shortfall=areas_shortfall(
             area_people=area_people,
             region_population=region_population,
-            border_cells_whole=border_cells_whole,
+            methodology=methodology,
         ),
         areas_population=areas_population(area_people),
         region_population=region_population,

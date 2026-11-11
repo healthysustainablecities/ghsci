@@ -97,6 +97,7 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
+from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
@@ -447,7 +448,7 @@ def areas_shortfall(
     *,
     area_people: Sequence[float | None],
     region_population: float | None,
-    border_cells_whole: bool,
+    methodology: str | None,
 ) -> AreasShortfall | None:
     """Why the areas do not add up (``areas_add_up``), read from the sign of the gap:
     only overlap puts more people in the areas than in the region, and only whole
@@ -455,7 +456,10 @@ def areas_shortfall(
 
     None too, with no reason and so no note, unless both totals are known: the areas'
     (``areas_population``) and the region's, finite and above zero. A total not yet
-    computed is not a shortfall."""
+    computed is not a shortfall.
+
+    ``methodology`` is the one the results were computed with (None: no run yet, so
+    no claim that the region counts its border cells whole)."""
     total = areas_population(area_people)
     if total is None or region_population is None:
         return None
@@ -465,6 +469,10 @@ def areas_shortfall(
         return None
     if total > region_population:
         return "overlap"
+    border_cells_whole = (
+        methodology is not None
+        and resolve_methodology(methodology).population_border_cells == "whole"
+    )
     return "border_cells_whole" if border_cells_whole else "partial"
 
 

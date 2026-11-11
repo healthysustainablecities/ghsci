@@ -17,7 +17,12 @@ import shapely.geometry
 from fastapi import APIRouter, Query, Request, Response, status
 
 from ghsci.api.area_summary import AreaSummaryResponse, area_summary
-from ghsci.api.city_summary import CitySummaryResponse, city_figures, region_value
+from ghsci.api.city_summary import (
+    CitySummaryResponse,
+    city_figures,
+    region_result_set,
+    region_value,
+)
 from ghsci.api.dependencies import ProjectConfigRepoDep, get_control_plane, get_db_gate
 from ghsci.api.downloads import file_response
 from ghsci.api.indicator_service import IndicatorListResponse, build_indicator_list
@@ -27,6 +32,7 @@ from ghsci.api.project_db import (
     open_project_backend_or_404,
     project_db_locked,
 )
+from ghsci.indicators.methodology import result_set_methodology
 from ghsci.indicators.metrics import published_metrics
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.reports.card import card_view, outline_svg, render_card
@@ -118,6 +124,7 @@ async def get_area_summary(
                 IndicatorResultSetId(rsid)
             )
 
+        region_population_set_id = region_result_set(listing.items, "region_population")
         region_population = region_value(
             listing.items,
             values_for,
@@ -131,7 +138,9 @@ async def get_area_summary(
                 feature_type_slug="custom_area"
             ),
             region_population=region_population,
-            methodology=listing.methodology,
+            methodology=result_set_methodology(
+                region_population_set_id, backend.indicator_result.get_result_set
+            ),
         )
 
     return await get_db_gate(request).run(_build, label="indicators:area-summary")
