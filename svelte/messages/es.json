@@ -125,6 +125,36 @@
 	"appearance_description": "Cómo se ve la aplicación en este dispositivo. Se guarda solo en este navegador, así que se mantiene al cerrar sesión.",
 	"appearance_title": "Apariencia",
 	"areas_column_area": "Área",
+	"areas_dont_add_up_overlap": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: las áreas se superponen, por lo que las personas de las partes compartidas cuentan en cada una.",
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las áreas se superponen, por lo que las personas de las partes compartidas cuentan en cada una."
+			}
+		}
+	],
+	"areas_dont_add_up_partial": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: las áreas dejan parte de la ciudad fuera.",
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las áreas dejan parte de la ciudad fuera."
+			}
+		}
+	],
 	"areas_download_csv": "Descargar CSV",
 	"areas_list_label": "Áreas por {measure}",
 	"areas_measure": "Medida",

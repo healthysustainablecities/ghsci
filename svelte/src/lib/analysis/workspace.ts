@@ -49,6 +49,15 @@ export type AnalysisWorkspace = {
 	readonly areaRows: AreaRow[];
 	/** The areas' polygons overlap, so the map draws outlines. */
 	readonly areasOverlap: boolean;
+	/** Whether the areas' residents add up to the city's, and if not, whether
+	 *  because they overlap; the two head counts, null where not recorded. Null
+	 *  for a project without areas. */
+	readonly areasAddUp: {
+		addsUp: boolean;
+		overlap: boolean;
+		areas: number | null;
+		city: number | null;
+	} | null;
 	selectAreaMeasure(slug: string | null): void;
 	/** Every figure of every area, one row each. */
 	areaCsv(): string;

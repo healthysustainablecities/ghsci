@@ -442,6 +442,7 @@ beforeEach(() => {
 		...projectStore.config,
 		name: 'Test City',
 		country: { code: 'IT' },
+		custom_areas: undefined,
 		region: {
 			kind: 'place',
 			query: 'Turin, Italy',
@@ -860,7 +861,9 @@ test('the first computed indicator is auto-selected', async () => {
 		.toBeVisible();
 });
 
-test('a measure moves the map to the areas, and a grid metric moves it back', async () => {
+// A project with two areas, read by density and by walkability. The grid's
+// density is the first metric; walkability is the measure the areas open on.
+function wireAreas() {
 	const areaItem = {
 		...densityItem,
 		slug: 'area_pop_per_sqkm',
@@ -891,6 +894,23 @@ test('a measure moves the map to the areas, and a grid metric moves it back', as
 			}
 		]
 	};
+	const walkability = {
+		key: 'walkability',
+		label: 'Walkability',
+		summary: '',
+		unit_label: 'index',
+		topic: 'walkability',
+		topic_label: 'Walkability',
+		grains: [
+			{
+				grain: 'region',
+				slug: 'all_cities_walkability',
+				label: 'Whole city',
+				unit_label: 'index',
+				basis_note: ''
+			}
+		]
+	};
 	const grid = {
 		key: 'population_per_sqkm',
 		label: 'Population density',
@@ -914,7 +934,7 @@ test('a measure moves the map to the areas, and a grid metric moves it back', as
 			areaItem,
 			{ ...densityItem, slug: 'pop_per_sqkm', result_grain: 'region', result_set_id: 'rs-city' }
 		],
-		families: [grid, twin],
+		families: [grid, twin, walkability],
 		values: { c0: 1000, c1: 3000 },
 		cityFigures: [{ slug: 'pop_per_sqkm', value: 5000 }],
 		areaSummary: {
@@ -929,11 +949,21 @@ test('a measure moves the map to the areas, and a grid metric moves it back', as
 					name: 'Population density per custom area',
 					unit: 'people_per_km2',
 					region_slug: 'pop_per_sqkm'
+				},
+				{
+					slug: 'area_pop_all_cities_walkability',
+					name: 'Walkability per custom area',
+					unit: 'index',
+					region_slug: 'all_cities_walkability'
 				}
 			],
 			features: [area('a', 'North', 8000), area('b', 'South', 2000)]
 		}
 	});
+}
+
+test('a measure moves the map to the areas, and a grid metric moves it back', async () => {
+	wireAreas();
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
 
@@ -954,6 +984,34 @@ test('a measure moves the map to the areas, and a grid metric moves it back', as
 	await expect.element(map).toHaveAttribute('data-visible', 'true');
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
 	expect(screen.getByTestId('areas-legend').query()).toBeNull();
+});
+
+test('a project reported by areas opens on them, read by walkability', async () => {
+	projectStore.config = {
+		...projectStore.config,
+		custom_areas: { path: '/uploads/areas.gpkg', report_by_areas: true }
+	};
+	wireAreas();
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect.poll(() => analysisPanels.activePanelId).toBe('areas');
+	await expect.element(screen.getByRole('combobox')).toHaveValue('area_pop_all_cities_walkability');
+	await expect.element(screen.getByTestId('areas-legend').getByText('Walkability')).toBeVisible();
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'false');
+});
+
+test('a project reported by the grid opens on the indicators, with no area measure', async () => {
+	projectStore.config = {
+		...projectStore.config,
+		custom_areas: { path: '/uploads/areas.gpkg', report_by_areas: false }
+	};
+	wireAreas();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+
+	expect(analysisPanels.activePanelId).toBe('indicators');
+	expect(screen.getByTestId('areas-legend').query()).toBeNull();
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'true');
 });
 
 test('nothing is painted until the values arrive, then they are applied to the map', async () => {

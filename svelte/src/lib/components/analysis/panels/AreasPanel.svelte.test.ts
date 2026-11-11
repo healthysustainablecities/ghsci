@@ -27,6 +27,7 @@ function workspace(overrides: Partial<AnalysisWorkspace>): AnalysisWorkspace {
 		areaMeasure: null,
 		areaRows: [row('North', null)],
 		areasOverlap: false,
+		areasAddUp: { addsUp: true, overlap: false, areas: 1200, city: 1200 },
 		selectAreaMeasure: () => {},
 		areaCsv: () => 'name\n',
 		...overrides
@@ -71,4 +72,40 @@ test('overlapping areas say why the map shows outlines', async () => {
 	});
 
 	await expect.element(screen.getByTestId('areas-overlap')).toBeVisible();
+});
+
+test('areas that overlap say their residents count more than once', async () => {
+	const screen = await render(AreasPanel, {
+		workspace: workspace({
+			areaRows: [row('North', null), row('South', null)],
+			areasAddUp: { addsUp: false, overlap: true, areas: 1520000, city: 1250000 }
+		})
+	});
+
+	await expect
+		.element(screen.getByTestId('areas-add-up'))
+		.toHaveTextContent(
+			"The figures are reported for 2 areas. Their residents number 1,520,000, the city's 1,250,000: the areas overlap, so people in shared parts count in each."
+		);
+});
+
+test('areas that leave part of the city out say so', async () => {
+	const screen = await render(AreasPanel, {
+		workspace: workspace({
+			areasAddUp: { addsUp: false, overlap: false, areas: 900, city: null }
+		})
+	});
+
+	await expect
+		.element(screen.getByTestId('areas-add-up'))
+		.toHaveTextContent(
+			"The figures are reported for 1 area. Its residents number 900, the city's —: the areas leave part of the city out."
+		);
+});
+
+test('areas that add up to the city need no note', async () => {
+	const screen = await render(AreasPanel, { workspace: workspace({}) });
+
+	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
+	expect(screen.getByTestId('areas-add-up').query()).toBeNull();
 });

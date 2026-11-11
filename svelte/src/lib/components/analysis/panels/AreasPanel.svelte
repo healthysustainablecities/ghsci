@@ -20,6 +20,17 @@
 	const figure = (value: number | null) =>
 		value === null ? '—' : formatHeadline(value, measure?.unitLabel);
 	const people = (value: number | null) => (value === null ? '—' : formatHeadline(value, 'people'));
+	// The areas' residents against the city's, said as the report says it.
+	const addUp = $derived(workspace.areasAddUp);
+	const addUpNote = $derived.by(() => {
+		if (!addUp || addUp.addsUp) return null;
+		const note = addUp.overlap ? msg.areas_dont_add_up_overlap : msg.areas_dont_add_up_partial;
+		return note({
+			count: workspace.areaRows.length,
+			areas: people(addUp.areas),
+			city: people(addUp.city)
+		});
+	});
 	const percent = (share: number) =>
 		formatNumber(share, { style: 'percent', maximumFractionDigits: 0 });
 
@@ -41,6 +52,10 @@
 		{options}
 		description={msg.areas_reading()}
 	/>
+
+	{#if addUpNote}
+		<p class="text-muted-foreground text-xs" data-testid="areas-add-up">{addUpNote}</p>
+	{/if}
 
 	{#if measure && workspace.areasOverlap}
 		<p class="text-muted-foreground text-xs" data-testid="areas-overlap">
