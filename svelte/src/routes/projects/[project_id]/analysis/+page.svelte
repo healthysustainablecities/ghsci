@@ -134,6 +134,7 @@
 	});
 	// A project that reports by its areas opens on them, once per project: on
 	// walkability when the areas have it, else on the first measure.
+	// Repeats the walkability entry of the backend's AREA_MAPS (src/ghsci/reports/build.py).
 	const OPENING_MEASURE = 'area_pop_all_cities_walkability';
 	let openedOnAreas = $state<string | null>(null);
 	$effect(() => {

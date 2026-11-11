@@ -55,7 +55,7 @@
 					region: region as RegionInput,
 					defaultSourceCrs: projectStore.config.default_source_crs?.id ?? null,
 					metricCrs: projectStore.config.metric_crs?.id ?? null,
-					areas: saved
+					areas: { ...saved, report_by_areas: saved.report_by_areas ?? false }
 				}
 			: null
 	);

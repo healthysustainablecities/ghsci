@@ -119,3 +119,14 @@ test('choosing custom areas with a file already saved reports by it', async () =
 
 	expect(projectStore.config.custom_areas?.report_by_areas).toBe(true);
 });
+
+test('a draft saved before report_by_areas existed reads as Grid and still previews', async () => {
+	// Old drafts hydrate as raw JSON: the key is absent, which means false.
+	projectStore.config.custom_areas = { ...FILE };
+	const screen = await mount();
+
+	await expect.element(choice(screen, 'Grid')).toBeChecked();
+	await expect
+		.poll(() => post.mock.calls.some(([path]) => path === '/api/v1/custom-areas/preview'))
+		.toBe(true);
+});

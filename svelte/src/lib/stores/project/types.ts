@@ -150,14 +150,14 @@ interface GreenSpaceCfg {
 }
 
 // One uploaded file of polygons (settings.custom_areas.CustomAreasConfig).
-// `report_by_areas`: results are shown by these areas, not the grid (the file's
-// indicators run either way). `layer`, `where`, `source_crs`: the file options a
-// boundary file has (RegionFromFile).
+// `report_by_areas`: results are shown by these areas, not the grid (absent in older
+// drafts, which reads as false; the file's indicators run either way). `layer`,
+// `where`, `source_crs`: the file options a boundary file has (RegionFromFile).
 interface CustomAreasCfg {
 	path: string;
 	original_filename?: string | null;
 	name_column?: string | null;
-	report_by_areas: boolean;
+	report_by_areas?: boolean;
 	layer?: string | null;
 	where?: string | null;
 	source_crs?: string | null;
