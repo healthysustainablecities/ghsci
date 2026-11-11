@@ -914,6 +914,39 @@ def buffer_polygon(
     return buffered
 
 
+class SourceCrsBoundsError(ValueError):
+    """The polygons of a vector file fall outside lon/lat once read in ``source_crs``.
+
+    ``str()`` is the region's message; other callers word their own from the fields."""
+
+    def __init__(
+        self,
+        region_message: str,
+        *,
+        bounds: tuple[float, float, float, float],
+        source_crs: str,
+        path: str,
+    ) -> None:
+        super().__init__(region_message)
+        self.bounds = bounds
+        self.source_crs = source_crs
+        self.path = path
+
+
+class WhereMatchedNothingError(ValueError):
+    """A ``where`` filter selected no row of a vector file.
+
+    ``str()`` is the region's message; other callers word their own."""
+
+    def __init__(self, where: str, *, path: str) -> None:
+        super().__init__(
+            f"ROI: where filter {where!r} matched zero rows in {path!r}. "
+            "Check the filter expression — safe column-comparison grammar."
+        )
+        self.where = where
+        self.path = path
+
+
 @dataclass(frozen=True)
 class VectorFeatures:
     """Rows of a vector file in EPSG:4326, plus how the file's CRS was resolved."""
@@ -952,10 +985,7 @@ def read_vector_features(
     if where is not None:
         gdf = gdf.query(where)
         if len(gdf) == 0:
-            raise ValueError(
-                f"ROI: where filter {where!r} matched zero rows in {path!r}. "
-                "Check the filter expression — safe column-comparison grammar."
-            )
+            raise WhereMatchedNothingError(where, path=path)
     declared_file_crs = str(gdf.crs) if gdf.crs is not None else None
     source_crs_used = gdf.crs is None
     if source_crs_used:
@@ -970,16 +1000,17 @@ def read_vector_features(
     polygonal = gdf.geometry[gdf.geometry.geom_type.isin(["Polygon", "MultiPolygon"])]
     polygonal = polygonal[~polygonal.is_empty]
     if len(polygonal) > 0:
+        box = shapely.geometry.box(*polygonal.total_bounds)
         try:
-            validate_lonlat_bounds(
-                shapely.geometry.box(*polygonal.total_bounds),
-                context=f"polygon from {path!r}",
-            )
+            validate_lonlat_bounds(box, context=f"polygon from {path!r}")
         except ValueError as exc:
-            raise ValueError(
+            raise SourceCrsBoundsError(
                 f"{exc} The file likely has no CRS metadata and is not in the "
                 f"configured source CRS ({source_crs!r}); add CRS metadata to the "
-                "file or set the spec's source_crs to the file's CRS."
+                "file or set the spec's source_crs to the file's CRS.",
+                bounds=box.bounds,
+                source_crs=source_crs,
+                path=path,
             ) from exc
     return VectorFeatures(
         frame=gdf,
@@ -1079,6 +1110,8 @@ __all__ = [
     "METRIC_CRS_MAX_SCALE_ERROR",
     "MetricCrsError",
     "planar_area_km2",
+    "SourceCrsBoundsError",
+    "WhereMatchedNothingError",
     "read_vector_features",
     "read_polygon_from_file_with_provenance",
     "reproject_to_4326",

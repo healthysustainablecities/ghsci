@@ -226,7 +226,7 @@ def test_a_file_without_a_coordinate_system_is_read_in_the_source_crs(
 ) -> None:
     path = _write(tmp_path / "a.gpkg", [box(11132, 11132, 22264, 22264)], crs=None)
     assert len(_derive(path, source_crs="EPSG:3857").features) == 1
-    with pytest.raises(ValueError, match="CustomAreasLoader: .*source CRS"):
+    with pytest.raises(ValueError, match="CustomAreasLoader: .*under Advanced"):
         _derive(path)
 
 

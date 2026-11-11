@@ -110,7 +110,7 @@ def test_crsless_file_read_in_source_crs(tmp_path: Path) -> None:
     path = _write(tmp_path / "a.gpkg", [box(11132, 11132, 22264, 22264)], crs=None)
     [area] = _check(path, source_crs="EPSG:3857").areas
     assert area.whole.bounds == pytest.approx((0.1, 0.1, 0.2, 0.2), abs=1e-3)
-    with pytest.raises(ValueError, match="source CRS"):
+    with pytest.raises(ValueError, match="under Advanced"):
         _check(path)
 
 
@@ -155,4 +155,17 @@ def test_a_wrong_source_crs_points_to_advanced(tmp_path: Path) -> None:
     path = _write(tmp_path / "a.gpkg", [box(500000, 500000, 600000, 600000)], crs=None)
     with pytest.raises(ValueError, match="under Advanced") as refused:
         _check(path)
-    assert "spec" not in str(refused.value)
+    message = str(refused.value)
+    assert "ROI" not in message and "spec" not in message
+    assert "polygon from" not in message and "EPSG:4326" in message
+
+
+def test_a_file_with_no_layers_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pandas as pd
+
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)])
+    monkeypatch.setattr(gpd, "list_layers", lambda _p: pd.DataFrame({"name": []}))
+    with pytest.raises(ValueError, match="the file has no layers"):
+        _check(path)

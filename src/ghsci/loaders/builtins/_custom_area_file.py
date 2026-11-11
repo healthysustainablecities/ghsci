@@ -14,6 +14,8 @@ from typing import Any, Literal
 import shapely
 
 from ghsci.roi._geometry import (
+    SourceCrsBoundsError,
+    WhereMatchedNothingError,
     coerce_to_polygonal,
     read_vector_features,
     resolve_metric_crs,
@@ -154,22 +156,19 @@ def check_area_file(
             f"the where filter {where!r} uses a column the file does not have. "
             f"It has: {', '.join(str(c) for c in have if c != 'geometry')}."
         ) from exc
-    except ValueError as exc:
-        message = str(exc)
-        if "matched zero rows" in message:
-            raise ValueError(
-                f"the where filter {where!r} matches no rows of the file. Check "
-                "the filter, or clear it."
-            ) from exc
-        if "source CRS" in message:
-            raise ValueError(
-                message.replace(
-                    "or set the spec's source_crs to the file's CRS",
-                    "or choose the file's coordinate system under Advanced "
-                    "(Coordinate system)",
-                )
-            ) from exc
-        raise
+    except WhereMatchedNothingError as exc:
+        raise ValueError(
+            f"the where filter {where!r} matches no rows of the file. Check the "
+            "filter, or clear it."
+        ) from exc
+    except SourceCrsBoundsError as exc:
+        x0, y0, x1, y1 = exc.bounds
+        raise ValueError(
+            f"the areas lie at ({x0:.1f}, {y0:.1f}) to ({x1:.1f}, {y1:.1f}) when "
+            f"read in {exc.source_crs}, which is not a position on Earth. The file "
+            "states no coordinate system: choose its own under Advanced "
+            "(Coordinate system)."
+        ) from exc
     frame = features.frame
     columns = [str(column) for column in frame.columns if column != "geometry"]
     if name_column is not None and name_column not in columns:
