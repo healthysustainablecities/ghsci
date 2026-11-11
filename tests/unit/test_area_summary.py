@@ -146,6 +146,29 @@ def _adds_up(area_people: list[float | None], region_population: float | None) -
     return summary.adds_up_to_region
 
 
+def test_the_summary_returns_both_populations() -> None:
+    rows = [_row("A"), _row("B")]
+    people = uuid4()
+    values = {people: {rows[0].id: 60.0, rows[1].id: 40.0}}
+    summary = area_summary(
+        [_item("area_population", result_set_id=people)],
+        lambda rsid: values[rsid],
+        rows,
+        region_population=100.0,
+    )
+    assert summary.areas_population == 100.0
+    assert summary.region_population == 100.0
+    values[people][rows[1].id] = None
+    summary = area_summary(
+        [_item("area_population", result_set_id=people)],
+        lambda rsid: values[rsid],
+        rows,
+        region_population=None,
+    )
+    assert summary.areas_population is None
+    assert summary.region_population is None
+
+
 def test_areas_whose_people_sum_to_the_regions_add_up() -> None:
     assert _adds_up([60.0, 40.0], 100.0) is True
     assert _adds_up([60.0, 40.0], 100.0 * (1 + 1e-7)) is True

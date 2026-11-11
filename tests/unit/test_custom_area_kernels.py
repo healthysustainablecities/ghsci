@@ -622,3 +622,60 @@ def test_whole_computes_planar_shares_once(monkeypatch: Any) -> None:
     _read_cell_shares(ctx, _inputs(), basis="people")
     _read_cell_shares(ctx, _inputs(), basis="area")
     assert len(calls) == 1
+
+
+def test_area_all_cities_walkability_is_people_weighted() -> None:
+    """Cell walkability [2, -1] with people [300, 100], wholly inside: 1.25. A cell
+    without a value is left out, not read as zero."""
+    import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.builtins.custom_areas import AREA_TWINS
+
+    [spec] = [
+        s
+        for s in indicator_registry.all_specs()
+        if s.slug == "area_pop_all_cities_walkability"
+    ]
+    assert spec.inputs["value"].dependency_indicator_slug == "all_cities_walkability"
+    assert spec.unit == "z_score"
+    assert spec.valid_min is None and spec.valid_max is None
+    assert spec.result_grain == "custom_area"
+    assert "area_pop_all_cities_walkability" not in AREA_TWINS
+
+    from ghsci.indicators.builtins import custom_areas
+
+    kernel = custom_areas._build_all_cities_walkability()[1]
+    whole = _feature(box(0, 0, 2, 1))
+    people = {WEST.id: 300.0, EAST.id: 100.0}
+    means = _by_area(
+        kernel(
+            WHOLE,
+            _inputs(areas=[whole], value={WEST.id: 2.0, EAST.id: -1.0}, people=people),
+            None,
+        )
+    )
+    assert means[whole.id] == pytest.approx(1.25)
+    means = _by_area(
+        kernel(
+            WHOLE,
+            _inputs(areas=[whole], value={WEST.id: 2.0, EAST.id: None}, people=people),
+            None,
+        )
+    )
+    assert means[whole.id] == pytest.approx(2.0)
+
+
+def test_areas_add_up_rule() -> None:
+    import math
+
+    from ghsci.indicators.builtins.custom_areas import areas_add_up
+
+    assert areas_add_up([60.0, 40.0], 100.0) is True
+    assert areas_add_up([60.0, 40.0], 100.0 * (1 + 1e-7)) is True
+    assert areas_add_up([60.0, 40.0], 100.0 * (1 + 1e-5)) is False
+    assert areas_add_up([60.0, None], 60.0) is False
+    assert areas_add_up([60.0, math.nan], 60.0) is False
+    assert areas_add_up([60.0, 40.0], 0.0) is False
+    assert areas_add_up([60.0, 40.0], None) is False
+    assert areas_add_up([60.0, 40.0], math.inf) is False
+    assert areas_add_up([], 100.0) is False

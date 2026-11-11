@@ -7705,6 +7705,28 @@
             "type": "boolean",
             "title": "Adds Up To Region"
           },
+          "areas_population": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Areas Population"
+          },
+          "region_population": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Population"
+          },
           "features": {
             "items": {
               "additionalProperties": true,
@@ -7719,6 +7741,8 @@
           "indicators",
           "file_overlaps",
           "adds_up_to_region",
+          "areas_population",
+          "region_population",
           "features"
         ],
         "title": "AreaSummaryResponse"

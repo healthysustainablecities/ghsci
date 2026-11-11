@@ -10,14 +10,17 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.indicator_service import IndicatorListItem
 from ghsci.api.layers_service import feature_collection
-from ghsci.indicators.builtins.custom_areas import AREA_TWINS
+from ghsci.indicators.builtins.custom_areas import (
+    AREA_TWINS,
+    areas_add_up,
+)
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
@@ -29,28 +32,6 @@ from ghsci.storage.interfaces.feature import FeatureGeoJSONRow
 _UNSERVED = frozenset({CELL_AREA_SHARES_ATTRIBUTE, CELL_PEOPLE_SHARES_ATTRIBUTE})
 """Attributes the summary does not serve: the stored cell shares are the kernels'
 input, up to a megabyte on a city-wide file, and no reader of the summary uses them."""
-
-
-ADDS_UP_RELATIVE_TOLERANCE = 1e-6
-
-
-def _adds_up(
-    rows: list[FeatureGeoJSONRow],
-    figures: dict[FeatureId, dict[str, float]],
-    region_population: float | None,
-) -> bool:
-    if not rows or region_population is None:
-        return False
-    if not (math.isfinite(region_population) and region_population > 0):
-        return False
-    try:
-        people = [figures[row.id]["area_population"] for row in rows]
-    except KeyError:
-        return False
-    return (
-        abs(math.fsum(people) - region_population)
-        <= ADDS_UP_RELATIVE_TOLERANCE * region_population
-    )
 
 
 class AreaIndicator(BaseModel):
@@ -74,6 +55,10 @@ class AreaSummaryResponse(BaseModel):
     adds_up_to_region: bool
     """The areas' ``area_population`` sums to the region's ``region_population`` within
     a relative 1e-6 (ADR 0021)."""
+    areas_population: float | None
+    """The sum of the areas' ``area_population``; None when an area has none."""
+    region_population: float | None
+    """The region's population, which the areas are read against."""
     features: list[dict[str, Any]]
 
 
@@ -120,6 +105,12 @@ def area_summary(
         for row in rows
     ]
     overlaps = any(row.properties.get(FILE_OVERLAPS_ATTRIBUTE) for row in rows)
+    area_people = [figures[row.id].get("area_population") for row in rows]
+    areas_population = (
+        None
+        if not rows or any(p is None for p in area_people)
+        else math.fsum(cast(list[float], area_people))
+    )
     return AreaSummaryResponse(
         indicators=[
             AreaIndicator(
@@ -131,7 +122,9 @@ def area_summary(
             for item in computed
         ],
         file_overlaps=overlaps,
-        adds_up_to_region=_adds_up(rows, figures, region_population),
+        adds_up_to_region=areas_add_up(area_people, region_population),
+        areas_population=areas_population,
+        region_population=region_population,
         features=feature_collection(merged, cap=len(merged)).features,
     )
 

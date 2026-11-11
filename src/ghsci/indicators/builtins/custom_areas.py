@@ -43,7 +43,7 @@ edge in both areas.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Literal, NamedTuple, cast
 
 import numpy as np
@@ -405,6 +405,28 @@ def _build_weighted(rollup: Rollup) -> tuple[dict[str, Any], KernelBody]:
     ), _weighted_mean
 
 
+ADDS_UP_RELATIVE_TOLERANCE = 1e-6
+"""The areas' people sum to the region's within this share of the region's (ADR 0021)."""
+
+
+def areas_add_up(
+    area_people: Sequence[float | None], region_population: float | None
+) -> bool:
+    """Whether the areas' people sum to the region's population within a relative
+    ``ADDS_UP_RELATIVE_TOLERANCE``. No areas, no usable region population, or an
+    area without people claims nothing."""
+    if not area_people or region_population is None:
+        return False
+    if not (math.isfinite(region_population) and region_population > 0):
+        return False
+    if any(p is None or not math.isfinite(p) for p in area_people):
+        return False
+    total = math.fsum(cast(Sequence[float], area_people))
+    return (
+        abs(total - region_population) <= ADDS_UP_RELATIVE_TOLERANCE * region_population
+    )
+
+
 # The walkability z-scores per area (ADR 0021, decision 5): the population-weighted
 # mean of the cell z-scores, the same arithmetic as ``_WEIGHTED``. They are declared
 # here and not as ``Rollup`` rows, which would also generate region ``pop_z_*``
@@ -432,6 +454,32 @@ def _build_z_weighted(z: _ZComponent) -> tuple[dict[str, Any], KernelBody]:
             "times the share of its people inside the custom area (under the GHSCI "
             "method the share its source pixels place there, under legacy GHSCI 4.16 "
             "the planar share of the cell's area). No region twin."
+        ),
+        unit="z_score",
+        category=Topic.WALKABILITY,
+        valid_min=None,
+        valid_max=None,
+    ), _z_weighted_mean
+
+
+def _build_all_cities_walkability(
+    _row: object = None,
+) -> tuple[dict[str, Any], KernelBody]:
+    """The walkability index per area: the population-weighted mean of the cell
+    ``all_cities_walkability``, which the report colours its map by. Like the z-score
+    terms it has no region twin and stays out of ``AREA_TWINS``."""
+    return _weighted_spec(
+        slug=area_slug("pop_all_cities_walkability"),
+        base_slug="all_cities_walkability",
+        output_of="all_cities_walkability",
+        name="Population-weighted walkability relative to 25 cities, per custom area",
+        description=(
+            "Per-area population-weighted mean of the cell walkability score "
+            "'all_cities_walkability' (the sum of three z-scores relative to 25 "
+            "cities): each grid cell weighs its 'population_total' times the share "
+            "of its people inside the custom area (under the GHSCI method the share "
+            "its source pixels place there, under legacy GHSCI 4.16 the planar share "
+            "of the cell's area). No region twin."
         ),
         unit="z_score",
         category=Topic.WALKABILITY,
@@ -849,6 +897,7 @@ def compute_area_green_cover(
 _REGISTERED = (
     *register_from_table(_WEIGHTED, _build_weighted, module=__name__),
     *register_from_table(_Z_COMPONENTS, _build_z_weighted, module=__name__),
+    *register_from_table((None,), _build_all_cities_walkability, module=__name__),
     *register_from_table(_POINT_MEANS, _build_point_mean, module=__name__),
     *register_from_table(_AREA_RATIOS, _build_ratio, module=__name__),
     *register_from_table(_DEST_COUNTS, _build_dest_count, module=__name__),
@@ -856,7 +905,9 @@ _REGISTERED = (
 
 
 __all__ = [
+    "ADDS_UP_RELATIVE_TOLERANCE",
     "AREA_TWINS",
+    "areas_add_up",
     "area_slug",
     "compute_area_grid_cell_count",
     "compute_area_intersection_count",

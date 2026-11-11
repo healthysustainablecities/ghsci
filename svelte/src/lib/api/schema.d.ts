@@ -2790,6 +2790,10 @@ export interface components {
             file_overlaps: boolean;
             /** Adds Up To Region */
             adds_up_to_region: boolean;
+            /** Areas Population */
+            areas_population: number | null;
+            /** Region Population */
+            region_population: number | null;
             /** Features */
             features: {
                 [key: string]: unknown;
