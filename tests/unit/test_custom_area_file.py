@@ -175,6 +175,50 @@ def test_a_wrong_source_crs_points_to_advanced(tmp_path: Path) -> None:
     assert "polygon from" not in message and "EPSG:4326" in message
 
 
+def test_a_geojson_in_metres_without_a_crs_member_asks_to_fix_the_file(
+    tmp_path: Path,
+) -> None:
+    """GDAL reports a GeoJSON with no ``crs`` member as EPSG:4326, so source_crs is
+    unused and the advice to choose one under Advanced would loop forever."""
+    path = tmp_path / "utm.geojson"
+    path.write_text(
+        json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {},
+                        "geometry": {
+                            "type": "Polygon",
+                            "coordinates": [
+                                [
+                                    [240000, 1610000],
+                                    [241000, 1610000],
+                                    [241000, 1611000],
+                                    [240000, 1611000],
+                                    [240000, 1610000],
+                                ]
+                            ],
+                        },
+                    }
+                ],
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="fix the file's coordinate system") as refused:
+        _check(str(path), source_crs="EPSG:32628")
+    message = str(refused.value)
+    assert "Advanced" not in message and "EPSG:4326" in message
+    assert "ROI" not in message and "polygon from" not in message
+
+
+def test_a_crsless_shapefile_still_points_to_advanced(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.shp", [box(500000, 500000, 600000, 600000)], crs=None)
+    with pytest.raises(ValueError, match="under Advanced"):
+        _check(path)
+
+
 def test_a_file_with_no_layers_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

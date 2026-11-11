@@ -191,6 +191,14 @@ def check_area_file(
         ) from exc
     except SourceCrsBoundsError as exc:
         x0, y0, x1, y1 = exc.bounds
+        if not exc.source_crs_used:
+            raise ValueError(
+                f"the areas lie at ({x0:.1f}, {y0:.1f}) to ({x1:.1f}, {y1:.1f}) "
+                f"in the file's own coordinate system, {exc.declared_file_crs}, "
+                "which is not a position on Earth. The file states "
+                f"{exc.declared_file_crs} but its coordinates are not in it: fix "
+                "the file's coordinate system."
+            ) from exc
         raise ValueError(
             f"the areas lie at ({x0:.1f}, {y0:.1f}) to ({x1:.1f}, {y1:.1f}) when "
             f"read in {exc.source_crs}, which is not a position on Earth. The file "

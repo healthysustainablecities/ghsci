@@ -935,10 +935,14 @@ class SourceCrsBoundsError(ValueError):
         bounds: tuple[float, float, float, float],
         source_crs: str,
         path: str,
+        source_crs_used: bool = True,
+        declared_file_crs: str | None = None,
     ) -> None:
         super().__init__(region_message)
         self.bounds = bounds
         self.source_crs = source_crs
+        self.source_crs_used = source_crs_used
+        self.declared_file_crs = declared_file_crs
         self.path = path
 
 
@@ -1061,13 +1065,24 @@ def read_vector_features(
         try:
             validate_lonlat_bounds(box, context=f"polygon from {path!r}")
         except ValueError as exc:
+            if source_crs_used:
+                advice = (
+                    "The file likely has no CRS metadata and is not in the "
+                    f"configured source CRS ({source_crs!r}); add CRS metadata to "
+                    "the file or set the spec's source_crs to the file's CRS."
+                )
+            else:
+                advice = (
+                    f"The file states {declared_file_crs} but its coordinates are "
+                    "not in it; fix the file's coordinate system."
+                )
             raise SourceCrsBoundsError(
-                f"{exc} The file likely has no CRS metadata and is not in the "
-                f"configured source CRS ({source_crs!r}); add CRS metadata to the "
-                "file or set the spec's source_crs to the file's CRS.",
+                f"{exc} {advice}",
                 bounds=box.bounds,
                 source_crs=source_crs,
                 path=path,
+                source_crs_used=source_crs_used,
+                declared_file_crs=declared_file_crs,
             ) from exc
     return VectorFeatures(
         frame=gdf,

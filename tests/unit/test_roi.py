@@ -1085,6 +1085,23 @@ def test_read_vector_features_checks_the_polygons_inside_a_collection(
     assert len(read_vector_features(str(in_range), layer=None, where=None).frame) == 1
 
 
+def test_read_vector_features_bounds_error_says_whether_source_crs_was_used(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "m.gpkg"
+    _write_new_gpkg(path, [box(240000, 1610000, 241000, 1611000)], crs=None)
+    with pytest.raises(SourceCrsBoundsError) as crsless:
+        read_vector_features(str(path), layer=None, where=None)
+    assert crsless.value.source_crs_used and crsless.value.declared_file_crs is None
+
+    declared = tmp_path / "d.gpkg"
+    _write_new_gpkg(declared, [box(240000, 1610000, 241000, 1611000)], crs="EPSG:4326")
+    with pytest.raises(SourceCrsBoundsError, match="fix the file's coordinate") as e:
+        read_vector_features(str(declared), layer=None, where=None)
+    assert not e.value.source_crs_used and e.value.declared_file_crs == "EPSG:4326"
+    assert "no CRS metadata" not in str(e.value)
+
+
 def test_file_with_only_empty_geometries_reports_no_polygonal_area(
     tmp_path: Path,
 ) -> None:
