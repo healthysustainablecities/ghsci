@@ -921,7 +921,8 @@ def report_map(
     """A map for the report: ``cells`` (projected polygons with their value;
     NaN for none) coloured as legacy colours them, inside legacy's extent, with
     the polygons ``on_top`` over them. ``by_areas``: the polygons are custom
-    areas, drawn on their area kind (``map_kind``) and outlined;
+    areas, drawn on their area kind (``map_kind``), outlined, and framed on the
+    areas and ``boundary`` together;
     ``overlapping``: they overlap, and are painted largest first (``map_svg``)."""
     kind = map_kind(name, by_areas)
     geometries, values = zip(*cells, strict=True)
@@ -932,7 +933,12 @@ def report_map(
     vmin, vmax = kind.value_range or (data_min, data_max)
     if name == "walkability":  # clipped before plotting (``_utils.py`` :547-549)
         values = tuple(v if math.isnan(v) else min(6.0, max(-6.0, v)) for v in values)
-    extent = distribution_extent(shapely.total_bounds(list(geometries)).tolist())
+    # An area map is framed on the city too: areas covering part of it must not
+    # crop its boundary. A grid map keeps legacy's extent, the cells'.
+    framed = (
+        [*geometries, boundary] if by_areas and boundary is not None else geometries
+    )
+    extent = distribution_extent(shapely.total_bounds(list(framed)).tolist())
     ax, _ = _divide(
         (0.125 * MAP_WIDTH, 0.11 * MAP_HEIGHT, 0.775 * MAP_WIDTH, 0.77 * MAP_HEIGHT),
         extent[2] - extent[0],

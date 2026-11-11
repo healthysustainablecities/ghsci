@@ -311,6 +311,22 @@ def test_an_area_map_says_so_and_outlines_its_areas() -> None:
     assert not grid.by_areas and 'stroke="#ffffff"' not in grid.svg
 
 
+def test_an_area_map_is_framed_on_the_areas_and_the_region() -> None:
+    """Areas covering part of the city do not crop its boundary: the extent covers
+    the region's bounds too. A grid map keeps the cells' extent."""
+    region = shapely.box(0, 0, 1000, 500)
+    areas = [
+        (shapely.box(100, 100, 200, 200), 20.0),
+        (shapely.box(200, 100, 300, 200), 80.0),
+    ]
+    drawn = F.report_map("heat_vulnerability", areas, region, by_areas=True)
+    xmin, ymin, xmax, ymax = drawn.extent
+    assert xmin <= 0 and ymin <= 0 and xmax >= 1000 and ymax >= 500
+    assert drawn.extent == F.distribution_extent(region.bounds)
+    grid = F.report_map("walkability", areas, region)
+    assert grid.extent == F.distribution_extent((100, 100, 300, 200))
+
+
 def test_overlapping_areas_are_painted_largest_first() -> None:
     """A barrio inside its district stays visible: overlapping areas are filled one
     by one, largest first, whatever their colours or their order in the file."""
