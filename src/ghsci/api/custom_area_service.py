@@ -87,7 +87,8 @@ class CustomAreasPreview(BaseModel):
     """How many rows were skipped, by reason (only the reasons that occur)."""
     file_overlaps: bool
     region: dict[str, Any]
-    """The region's (unbuffered) GeoJSON geometry."""
+    """The region's (unbuffered) GeoJSON geometry. Simplified for display, as
+    ``areas``."""
     bbox: tuple[float, float, float, float]
     """Bounds of the areas, as uploaded, and the region together."""
 
