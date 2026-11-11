@@ -911,21 +911,29 @@ def buffer_polygon(
     return buffered
 
 
-def read_polygon_from_file_with_provenance(
+@dataclass(frozen=True)
+class VectorFeatures:
+    """Rows of a vector file in EPSG:4326, plus how the file's CRS was resolved."""
+
+    frame: Any
+    declared_file_crs: str | None
+    source_crs: str | None
+    source_crs_used: bool
+
+
+def read_vector_features(
     path: str,
+    *,
     layer: str | None,
     where: str | None,
-    *,
     source_crs: str = "EPSG:4326",
-) -> FilePolygonResult:
-    """Read a polygon (or polygons) from a vector file, apply optional
-    ``layer`` + ``where`` filter, reproject to EPSG:4326, union into a single
-    (Multi)Polygon. Returns the geometry plus CRS provenance.
+) -> VectorFeatures:
+    """Read a vector file's rows (optional ``layer`` + ``where`` filter) in EPSG:4326.
 
     ``source_crs`` is used ONLY when the file carries no CRS metadata (common
-    for shapefiles that lost their ``.prj`` sidecar). A final lon/lat bounds
-    check fails loud when the source CRS hint is wrong (e.g. a metre-coordinate
-    file) instead of emitting a garbage AOI.
+    for shapefiles that lost their ``.prj`` sidecar). A lon/lat bounds check on
+    the whole frame fails loud when the source CRS hint is wrong (e.g. a
+    metre-coordinate file) instead of emitting garbage geometry.
     """
     import geopandas as gpd
 
@@ -953,22 +961,48 @@ def read_polygon_from_file_with_provenance(
         gdf = gdf.set_crs(source_crs)
     if gdf.crs.to_epsg() != 4326:
         gdf = gdf.to_crs("EPSG:4326")
-    polygon = coerce_to_polygonal(
-        gdf.geometry.union_all(), context=f"polygon file {path!r}"
-    )
-    try:
-        validate_lonlat_bounds(polygon, context=f"polygon from {path!r}")
-    except ValueError as exc:
-        raise ValueError(
-            f"{exc} The file likely has no CRS metadata and is not in the "
-            f"configured source CRS ({source_crs!r}); add CRS metadata to the "
-            "file or set the spec's source_crs to the file's CRS."
-        ) from exc
-    return FilePolygonResult(
-        geometry=polygon,
+    if len(gdf) > 0:
+        try:
+            validate_lonlat_bounds(
+                shapely.geometry.box(*gdf.total_bounds),
+                context=f"polygon from {path!r}",
+            )
+        except ValueError as exc:
+            raise ValueError(
+                f"{exc} The file likely has no CRS metadata and is not in the "
+                f"configured source CRS ({source_crs!r}); add CRS metadata to the "
+                "file or set the spec's source_crs to the file's CRS."
+            ) from exc
+    return VectorFeatures(
+        frame=gdf,
         declared_file_crs=declared_file_crs,
         source_crs=source_crs if source_crs_used else None,
         source_crs_used=source_crs_used,
+    )
+
+
+def read_polygon_from_file_with_provenance(
+    path: str,
+    layer: str | None,
+    where: str | None,
+    *,
+    source_crs: str = "EPSG:4326",
+) -> FilePolygonResult:
+    """Read a polygon (or polygons) from a vector file, apply optional
+    ``layer`` + ``where`` filter, reproject to EPSG:4326, union into a single
+    (Multi)Polygon. Returns the geometry plus CRS provenance.
+    """
+    features = read_vector_features(
+        path, layer=layer, where=where, source_crs=source_crs
+    )
+    polygon = coerce_to_polygonal(
+        features.frame.geometry.union_all(), context=f"polygon file {path!r}"
+    )
+    return FilePolygonResult(
+        geometry=polygon,
+        declared_file_crs=features.declared_file_crs,
+        source_crs=features.source_crs,
+        source_crs_used=features.source_crs_used,
     )
 
 
@@ -1037,6 +1071,7 @@ __all__ = [
     "METRIC_CRS_MAX_SCALE_ERROR",
     "MetricCrsError",
     "planar_area_km2",
+    "read_vector_features",
     "read_polygon_from_file_with_provenance",
     "reproject_to_4326",
     "scale_distortion",
@@ -1044,6 +1079,7 @@ __all__ = [
     "to_4326_densified",
     "to_4326_densified_many",
     "transform_densified",
+    "VectorFeatures",
     "validate_metric_crs",
     "validate_lonlat_bounds",
     "validate_where_expression",

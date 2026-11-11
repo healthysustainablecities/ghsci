@@ -36,6 +36,7 @@ from ghsci.roi._geometry import (
     geometry_from_geojson,
     geometry_from_wkt,
     read_polygon_from_file_with_provenance,
+    read_vector_features,
     resolve_metric_crs,
     validate_lonlat_bounds,
     validate_where_expression,
@@ -1010,3 +1011,51 @@ def test_a_self_intersecting_region_is_repaired_once_and_says_so() -> None:
         geodesic_area_km2(shapely.make_valid(bow_tie))
     )
     assert roi.provenance["repaired"] == "make_valid"
+
+
+def _write_new_gpkg(path: Path, geoms: list, crs: str | None, **cols: Any) -> None:
+    gpd.GeoDataFrame(cols, geometry=geoms, crs=crs).to_file(path, driver="GPKG")
+
+
+def test_read_vector_features_keeps_rows_and_reprojects(tmp_path: Path) -> None:
+    gdf = gpd.GeoDataFrame(
+        geometry=[box(0, 0, 1, 1), box(2, 2, 3, 3)], crs="EPSG:4326"
+    ).to_crs("EPSG:3857")
+    path = tmp_path / "a.gpkg"
+    gdf.to_file(path, driver="GPKG")
+    result = read_vector_features(str(path), layer=None, where=None)
+    assert len(result.frame) == 2
+    assert result.frame.crs.to_epsg() == 4326
+    assert result.declared_file_crs is not None
+    assert result.source_crs_used is False
+
+
+def test_read_vector_features_crsless_uses_source_crs(tmp_path: Path) -> None:
+    # Metres in UTM 28N (Dakar area); no CRS stored.
+    path = tmp_path / "b.gpkg"
+    _write_new_gpkg(path, [box(240000, 1610000, 241000, 1611000)], crs=None)
+    result = read_vector_features(
+        str(path), layer=None, where=None, source_crs="EPSG:32628"
+    )
+    assert result.source_crs_used is True
+    assert result.source_crs == "EPSG:32628"
+    assert result.declared_file_crs is None
+
+
+def test_read_vector_features_where_and_layer(tmp_path: Path) -> None:
+    path = tmp_path / "c.gpkg"
+    for name, kinds in (("a", ["x", "y"]), ("b", ["x", "y", "x"])):
+        gpd.GeoDataFrame(
+            {"kind": kinds},
+            geometry=[box(i, 0, i + 1, 1) for i in range(len(kinds))],
+            crs="EPSG:4326",
+        ).to_file(path, layer=name, driver="GPKG")
+    result = read_vector_features(str(path), layer="b", where="kind == 'x'")
+    assert list(result.frame["kind"]) == ["x", "x"]
+
+
+def test_read_vector_features_bad_bounds(tmp_path: Path) -> None:
+    path = tmp_path / "d.gpkg"
+    _write_new_gpkg(path, [box(240000, 1610000, 241000, 1611000)], crs=None)
+    with pytest.raises(ValueError, match="source_crs"):
+        read_vector_features(str(path), layer=None, where=None)
