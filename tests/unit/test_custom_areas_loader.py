@@ -655,3 +655,14 @@ def test_layer_and_where_reach_the_file_and_failures_keep_the_prefix(
         _derive(path, layer="nope")
     with pytest.raises(ValueError, match="CustomAreasLoader: the where filter"):
         _derive(path, where="missing == 1")
+
+
+def test_an_unreadable_file_or_source_crs_keeps_the_prefix(tmp_path: Path) -> None:
+    """They reach the diagnostics link through the loader's prefix."""
+    broken = tmp_path / "a.gpkg"
+    broken.write_bytes(b"not a geopackage")
+    with pytest.raises(ValueError, match="CustomAreasLoader: the file cannot be read"):
+        _derive(str(broken))
+    path = _write(tmp_path / "b.gpkg", [box(0, 0, 0.1, 0.1)], crs=None)
+    with pytest.raises(ValueError, match="CustomAreasLoader: the coordinate system"):
+        _derive(path, source_crs="EPSG:nope")

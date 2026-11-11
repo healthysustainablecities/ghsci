@@ -18,7 +18,8 @@ code itself:
   through the loader that declares an observation it reads, which may write on
   another loader's rows (greenness on the region's);
 - an indicator's ``IndicatorResultInput`` dependencies;
-- the indicators the report draws (``reports.build.REPORT_SLUGS``).
+- the indicators the report draws (``reports.build.report_slugs``), the areas'
+  only for a project that reports by them.
 """
 
 from __future__ import annotations
@@ -125,7 +126,7 @@ def project_graph(project_config: Any) -> AssetGraph:
         planned_indicator_slugs,
         planned_loader_classes,
     )
-    from ghsci.reports.build import REPORT_SLUGS
+    from ghsci.reports.build import report_slugs
 
     specs = [
         cls.__loader_spec__  # type: ignore[attr-defined]
@@ -136,7 +137,9 @@ def project_graph(project_config: Any) -> AssetGraph:
         slug: indicator_registry.get_spec(slug)
         for slug in planned_indicator_slugs(project_config)
     }
-    return build_graph(loaders, indicators, REPORT_SLUGS)
+    areas = project_config.custom_areas
+    by_areas = areas is not None and areas.report_by_areas
+    return build_graph(loaders, indicators, report_slugs(by_areas=by_areas))
 
 
 __all__ = [

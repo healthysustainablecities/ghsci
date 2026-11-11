@@ -512,13 +512,18 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
     }
 
 
+def report_slugs(*, by_areas: bool) -> frozenset[str]:
+    """The indicators the report reads: the areas' only for a report drawn by areas."""
+    return REPORT_SLUGS if by_areas else REPORT_SLUGS - _AREA_SLUGS
+
+
 def result_set_ids(
     snapshot: GenerationSnapshot, mode: str, *, by_areas: bool = False
 ) -> list[str]:
     """The indicator result sets the report's values come from (lineage): the
     areas' only for a report drawn by areas, so a report by grid cells keeps its
     lineage and its date."""
-    slugs = sorted(REPORT_SLUGS if by_areas else REPORT_SLUGS - _AREA_SLUGS)
+    slugs = sorted(report_slugs(by_areas=by_areas))
     with snapshot.session() as con:
         rows = con.execute(
             "SELECT DISTINCT result_set_id FROM indicator_results "  # noqa: S608

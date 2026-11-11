@@ -491,13 +491,8 @@ def _build_z_weighted(z: _ZComponent) -> tuple[dict[str, Any], KernelBody]:
     ), _z_weighted_mean
 
 
-def _build_all_cities_walkability(
-    _row: object = None,
-) -> tuple[dict[str, Any], KernelBody]:
-    """The walkability index per area: the population-weighted mean of the cell
-    ``all_cities_walkability``, which the report colours its map by. Like the z-score
-    terms it has no region twin and stays out of ``AREA_TWINS``."""
-    return _weighted_spec(
+@indicator(
+    **_weighted_spec(
         slug=area_slug("pop_all_cities_walkability"),
         base_slug="all_cities_walkability",
         output_of="all_cities_walkability",
@@ -514,7 +509,15 @@ def _build_all_cities_walkability(
         category=Topic.WALKABILITY,
         valid_min=None,
         valid_max=None,
-    ), _z_weighted_mean
+    )
+)
+def area_pop_all_cities_walkability(
+    ctx: IndicatorContext, inputs: dict[str, Any], params: Any
+) -> Iterable[IndicatorResultRow]:
+    """The walkability index per area: the population-weighted mean of the cell
+    ``all_cities_walkability``, which the report colours its map by. Like the z-score
+    terms it has no region twin and stays out of ``AREA_TWINS``."""
+    return _z_weighted_mean(ctx, inputs, params)
 
 
 class _PointMean(NamedTuple):
@@ -926,7 +929,6 @@ def compute_area_green_cover(
 _REGISTERED = (
     *register_from_table(_WEIGHTED, _build_weighted, module=__name__),
     *register_from_table(_Z_COMPONENTS, _build_z_weighted, module=__name__),
-    *register_from_table((None,), _build_all_cities_walkability, module=__name__),
     *register_from_table(_POINT_MEANS, _build_point_mean, module=__name__),
     *register_from_table(_AREA_RATIOS, _build_ratio, module=__name__),
     *register_from_table(_DEST_COUNTS, _build_dest_count, module=__name__),

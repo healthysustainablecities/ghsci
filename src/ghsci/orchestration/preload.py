@@ -52,6 +52,7 @@ PRELOAD: dict[Phase, tuple[str, ...]] = {
         "pyarrow.parquet",
         "pycountry",
         "pydantic",
+        "pyogrio.errors",
         "pyproj",
         "pyrosm.graph_simplify",
         "quackosm",

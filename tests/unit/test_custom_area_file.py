@@ -173,6 +173,35 @@ def test_a_file_with_no_layers_is_refused(
         _check(path)
 
 
+def test_an_unreadable_file_is_worded_for_custom_areas(tmp_path: Path) -> None:
+    path = tmp_path / "a.gpkg"
+    path.write_bytes(b"not a geopackage")
+    with pytest.raises(ValueError, match="cannot be read as a file of areas"):
+        _check(str(path))
+
+
+def test_an_invalid_source_crs_is_worded_for_custom_areas(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.gpkg", [box(0, 0, 1, 1)], crs=None)
+    with pytest.raises(
+        ValueError, match="'EPSG:nope' is not one that is known. Under Advanced"
+    ):
+        _check(path, source_crs="EPSG:nope")
+
+
+def test_a_key_error_without_a_where_is_not_a_where_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.loaders.builtins import _custom_area_file
+
+    def broken(*_a: Any, **_k: Any) -> Any:
+        raise KeyError("geometry")
+
+    path = _write(tmp_path / "a.gpkg", [box(0, 0, 1, 1)])
+    monkeypatch.setattr(_custom_area_file, "read_vector_features", broken)
+    with pytest.raises(KeyError):
+        _check(path)
+
+
 @pytest.mark.parametrize(("locale", "lead"), [("en", "such as "), ("es", "como ")])
 def test_where_hint_example_is_valid_where(locale: str, lead: str) -> None:
     """The settings hint's example passes the filter grammar it describes."""

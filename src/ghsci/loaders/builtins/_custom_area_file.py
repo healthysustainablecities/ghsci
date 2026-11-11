@@ -125,12 +125,29 @@ def check_area_file(
 ) -> CheckedAreas:
     """Read ``path`` and check each row against ``region``.
 
-    Raises ``ValueError`` for a file with several layers and none chosen, an unknown
-    ``name_column``, no polygon at all, or no polygon touching the region."""
+    Raises ``ValueError`` for a file that cannot be read, an invalid ``source_crs``, a
+    file with several layers and none chosen, an unknown ``name_column``, no polygon at
+    all, or no polygon touching the region."""
     import geopandas as gpd
     import pandas as pd
+    import pyproj
+    from pyogrio.errors import DataSourceError
 
-    layers = gpd.list_layers(path)["name"].tolist()
+    try:
+        pyproj.CRS.from_user_input(source_crs)
+    except pyproj.exceptions.CRSError as exc:
+        raise ValueError(
+            f"the coordinate system {source_crs!r} is not one that is known. Under "
+            "Advanced (Coordinate system), give the file's own as a code such as "
+            "EPSG:25830, or clear it."
+        ) from exc
+    try:
+        layers = gpd.list_layers(path)["name"].tolist()
+    except DataSourceError as exc:
+        raise ValueError(
+            f"the file cannot be read as a file of areas ({exc}). Upload a "
+            "GeoPackage, GeoJSON or FlatGeobuf file of polygons."
+        ) from exc
     if not layers:
         raise ValueError("the file has no layers. Upload a file of areas.")
     if layer is None and len(layers) > 1:
@@ -150,6 +167,8 @@ def check_area_file(
             path, layer=layer, where=where, source_crs=source_crs
         )
     except (NameError, KeyError) as exc:
+        if where is None:
+            raise
         # ``DataFrame.query`` on a column the file does not have.
         have = gpd.read_file(path, layer=layer, rows=1).columns
         raise ValueError(

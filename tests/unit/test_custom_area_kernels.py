@@ -644,7 +644,7 @@ def test_area_all_cities_walkability_is_people_weighted() -> None:
 
     from ghsci.indicators.builtins import custom_areas
 
-    kernel = custom_areas._build_all_cities_walkability()[1]
+    kernel = custom_areas.area_pop_all_cities_walkability
     whole = _feature(box(0, 0, 2, 1))
     people = {WEST.id: 300.0, EAST.id: 100.0}
     means = _by_area(

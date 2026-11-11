@@ -186,8 +186,8 @@ def preview_custom_areas(
                 deployment=deployment,
             )
     except (ValueError, OSError, RuntimeError) as exc:
-        # RuntimeError: pyogrio's DataSourceError for a file it cannot open, as
-        # ``preview_region`` catches it.
+        # RuntimeError: a pyogrio or pyproj error past the ones ``check_area_file``
+        # words, as ``preview_region`` catches them.
         raise RegionResolutionError(str(exc)) from exc
 
 
