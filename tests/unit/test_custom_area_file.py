@@ -124,3 +124,35 @@ def test_unknown_name_column_and_empty_files(tmp_path: Path) -> None:
     far = _write(tmp_path / "f.geojson", [box(5, 5, 6, 6)])
     with pytest.raises(ValueError, match="no area touches"):
         _check(far)
+
+
+def test_unknown_layer_names_the_ones_there_are(tmp_path: Path) -> None:
+    path = tmp_path / "a.gpkg"
+    gpd.GeoDataFrame(geometry=[box(0, 0, 0.1, 0.1)], crs="EPSG:4326").to_file(
+        path, layer="barrios"
+    )
+    with pytest.raises(ValueError, match="no layer 'nope'. It has: barrios"):
+        _check(str(path), layer="nope")
+
+
+def test_where_on_an_unknown_column_lists_the_columns(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"])
+    with pytest.raises(ValueError, match="column the file does not have. It has: kind"):
+        _check(path, where="missing == 1")
+
+
+def test_where_matching_nothing_is_worded_for_custom_areas(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"])
+    with pytest.raises(ValueError, match="matches no rows") as refused:
+        _check(path, where="kind == 'z'")
+    assert "ROI" not in str(refused.value)
+    with pytest.raises(ValueError, match="custom areas: where filter") as bad:
+        _check(path, where="kind.str.len() > 1")
+    assert "ROI" not in str(bad.value)
+
+
+def test_a_wrong_source_crs_points_to_advanced(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.gpkg", [box(500000, 500000, 600000, 600000)], crs=None)
+    with pytest.raises(ValueError, match="under Advanced") as refused:
+        _check(path)
+    assert "spec" not in str(refused.value)

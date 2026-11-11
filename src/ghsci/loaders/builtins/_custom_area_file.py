@@ -17,6 +17,7 @@ from ghsci.roi._geometry import (
     coerce_to_polygonal,
     read_vector_features,
     resolve_metric_crs,
+    validate_where_expression,
 )
 
 ANALYSED_SHARE_ATTRIBUTE = "analysed_share"
@@ -127,17 +128,48 @@ def check_area_file(
     import geopandas as gpd
     import pandas as pd
 
-    if layer is None:
-        layers = gpd.list_layers(path)["name"].tolist()
-        if len(layers) > 1:
+    layers = gpd.list_layers(path)["name"].tolist()
+    if not layers:
+        raise ValueError("the file has no layers. Upload a file of areas.")
+    if layer is None and len(layers) > 1:
+        raise ValueError(
+            f"the file has {len(layers)} layers ({', '.join(layers)}), so which "
+            "one to read is not known. Upload a file with one layer, or choose "
+            "the layer under Advanced."
+        )
+    if layer is not None and layer not in layers:
+        raise ValueError(
+            f"the file has no layer {layer!r}. It has: {', '.join(layers)}."
+        )
+    if where is not None:
+        validate_where_expression(where, context="custom areas")
+    try:
+        features = read_vector_features(
+            path, layer=layer, where=where, source_crs=source_crs
+        )
+    except (NameError, KeyError) as exc:
+        # ``DataFrame.query`` on a column the file does not have.
+        have = gpd.read_file(path, layer=layer, rows=1).columns
+        raise ValueError(
+            f"the where filter {where!r} uses a column the file does not have. "
+            f"It has: {', '.join(str(c) for c in have if c != 'geometry')}."
+        ) from exc
+    except ValueError as exc:
+        message = str(exc)
+        if "matched zero rows" in message:
             raise ValueError(
-                f"the file has {len(layers)} layers ({', '.join(layers)}), so which "
-                "one to read is not known. Upload a file with one layer, or choose "
-                "the layer under Advanced."
-            )
-    features = read_vector_features(
-        path, layer=layer, where=where, source_crs=source_crs
-    )
+                f"the where filter {where!r} matches no rows of the file. Check "
+                "the filter, or clear it."
+            ) from exc
+        if "source CRS" in message:
+            raise ValueError(
+                message.replace(
+                    "or set the spec's source_crs to the file's CRS",
+                    "or choose the file's coordinate system under Advanced "
+                    "(Coordinate system)",
+                )
+            ) from exc
+        raise
     frame = features.frame
     columns = [str(column) for column in frame.columns if column != "geometry"]
     if name_column is not None and name_column not in columns:

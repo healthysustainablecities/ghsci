@@ -134,8 +134,9 @@ or raises.
 Each message starts `CustomAreasLoader: `, which `diagnostics.py` maps to
 `custom_areas_source_invalid`, so the failure links to Settings › Custom areas.
 
-- The file has several layers and `layer` is unset. The message names them.
-- The file states no coordinate system and its coordinates are not valid in `source_crs`.
+- The file has several layers and `layer` is unset, `layer` is not one of them, or the file has none. The message names the layers there are.
+- `where` is not a safe column comparison, names a column the file does not have (the message lists the columns), or matches no rows.
+- The file states no coordinate system and its coordinates are not valid in `source_crs`. The message points to the coordinate system option under Advanced.
 - `name_column` is not a column of the file. The message lists the columns.
 - The file has no polygons.
 - No area touches the study region, usually a wrong CRS or the wrong city's file.

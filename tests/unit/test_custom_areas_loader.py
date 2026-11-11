@@ -639,3 +639,19 @@ def test_batched_shares_equal_per_area_shares(tmp_path: Path) -> None:
         assert any(0.0 < share < 1.0 for share in single.values())
         for key, share in single.items():
             assert abs(batched[key] - share) < 1e-12
+
+
+def test_layer_and_where_reach_the_file_and_failures_keep_the_prefix(
+    tmp_path: Path,
+) -> None:
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0, 0, 0.1, 0.1), box(0.2, 0.2, 0.3, 0.3)],
+        kind=["a", "b"],
+    )
+    [feature] = _derive(path, where="kind == 'b'").features
+    assert feature.name == "Area 2"
+    with pytest.raises(ValueError, match="CustomAreasLoader: the file has no layer"):
+        _derive(path, layer="nope")
+    with pytest.raises(ValueError, match="CustomAreasLoader: the where filter"):
+        _derive(path, where="missing == 1")
