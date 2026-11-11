@@ -489,3 +489,17 @@ def test_a_different_region_geometry_is_a_different_preview(
     geometry["value"] = box(0, 0, 0.5, 1)  # same request, a different clip region
     run()
     assert len(calls) == 2
+
+
+def test_a_region_preview_without_geometry_is_a_region_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)])
+    real = custom_area_service.preview_region
+
+    def _no_geometry(*args: Any, **kwargs: Any) -> Any:
+        return real(*args, **kwargs).model_copy(update={"geometry_geojson": None})
+
+    monkeypatch.setattr(custom_area_service, "preview_region", _no_geometry)
+    with pytest.raises(RegionResolutionError):
+        _preview(path)

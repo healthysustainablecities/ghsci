@@ -197,7 +197,8 @@ def preview_custom_areas(
         owner_id=owner_id,
     )
     region_geojson = summary.geometry_geojson
-    assert region_geojson is not None  # include_geometry=True
+    if region_geojson is None:  # include_geometry=True asked for it
+        raise RegionResolutionError("The region preview returned no geometry.")
     areas = request.areas
     source_crs = source_crs_for(areas.source_crs, request.default_source_crs)
     metric_crs = request.metric_crs.id if request.metric_crs is not None else None

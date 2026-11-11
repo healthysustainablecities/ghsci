@@ -160,3 +160,10 @@ def test_an_empty_region_source_crs_reads_like_an_absent_one() -> None:
         update={"default_source_crs": CRSReference(id="EPSG:3857")}
     )
     assert _region_file_spec(project)["source_crs"] == "EPSG:3857"
+
+
+def test_blank_file_options_reach_the_canonical_params_as_none() -> None:
+    config = _with_areas(layer="", where="  ", source_crs=" ")
+    params = loader_settings_identities(config)["custom_areas"]  # type: ignore[arg-type]
+    assert (params["layer"], params["where"]) == (None, None)
+    assert params["source_crs"] == "EPSG:4326"

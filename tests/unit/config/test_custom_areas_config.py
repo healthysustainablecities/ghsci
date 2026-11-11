@@ -44,3 +44,18 @@ def test_new_fields_default_and_an_old_dict_validates() -> None:
     areas = CustomAreasConfig.model_validate({"path": "/uploads/a.gpkg"})
     assert areas.report_by_areas is False
     assert (areas.layer, areas.where, areas.source_crs) == (None, None, None)
+
+
+@pytest.mark.parametrize("blank", ["", " ", "\t \n"])
+def test_blank_layer_where_and_source_crs_read_as_unset(blank: str) -> None:
+    areas = CustomAreasConfig(
+        path="/uploads/a.gpkg", layer=blank, where=blank, source_crs=blank
+    )
+    assert (areas.layer, areas.where, areas.source_crs) == (None, None, None)
+
+
+def test_a_set_layer_and_where_are_kept_as_given() -> None:
+    areas = CustomAreasConfig(
+        path="/uploads/a.gpkg", layer="barrios", where=" kind == 'district' "
+    )
+    assert (areas.layer, areas.where) == ("barrios", " kind == 'district' ")

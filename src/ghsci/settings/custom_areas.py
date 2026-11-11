@@ -7,7 +7,7 @@ schedules nothing of this grain.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class CustomAreasConfig(BaseModel):
@@ -32,3 +32,10 @@ class CustomAreasConfig(BaseModel):
     source_crs: str | None = None
     """Coordinate system of a file that does not state its own. Empty: the project's
     default source CRS (EPSG:4326 when unset)."""
+
+    @field_validator("layer", "where", "source_crs")
+    @classmethod
+    def _blank_is_unset(cls, value: str | None) -> str | None:
+        """A blank string is "empty", as the field docs say: the run, the preview and
+        the canonical params all see ``None``."""
+        return None if value is not None and not value.strip() else value
