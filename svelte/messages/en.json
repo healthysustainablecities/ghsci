@@ -301,7 +301,7 @@
 		}
 	],
 	"custom_areas_where": "Only the rows where",
-	"custom_areas_where_hint": "A condition on the file's columns, such as type = 'district'.",
+	"custom_areas_where_hint": "A condition on the file's columns, such as type == 'district'.",
 	"date_choose": "Choose date",
 	"date_field_day": "dd",
 	"date_field_month": "mm",

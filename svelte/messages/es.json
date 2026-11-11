@@ -251,7 +251,7 @@
 		}
 	],
 	"custom_areas_where": "Solo las filas donde",
-	"custom_areas_where_hint": "Una condición sobre las columnas del archivo, como tipo = 'distrito'.",
+	"custom_areas_where_hint": "Una condición sobre las columnas del archivo, como tipo == 'distrito'.",
 	"date_choose": "Elegir la fecha",
 	"date_field_day": "dd",
 	"date_field_month": "mm",

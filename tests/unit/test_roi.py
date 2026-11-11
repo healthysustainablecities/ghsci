@@ -1072,9 +1072,7 @@ def test_file_with_only_empty_geometries_reports_no_polygonal_area(
 
 def test_stray_out_of_range_point_is_dropped_not_rejected(tmp_path: Path) -> None:
     path = tmp_path / "f.gpkg"
-    _write_new_gpkg(
-        path, [box(0, 0, 1, 1), Point(500, 500)], crs=None
-    )
+    _write_new_gpkg(path, [box(0, 0, 1, 1), Point(500, 500)], crs=None)
     result = read_polygon_from_file_with_provenance(str(path), None, None)
     assert result.geometry.equals(box(0, 0, 1, 1))
 

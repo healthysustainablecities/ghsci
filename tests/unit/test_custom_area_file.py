@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from ghsci.loaders.builtins._custom_area_file import (
     check_area_file,
     overlapping_areas,
 )
+from ghsci.roi._geometry import validate_where_expression
 
 pytestmark = pytest.mark.unit
 
@@ -169,3 +171,12 @@ def test_a_file_with_no_layers_is_refused(
     monkeypatch.setattr(gpd, "list_layers", lambda _p: pd.DataFrame({"name": []}))
     with pytest.raises(ValueError, match="the file has no layers"):
         _check(path)
+
+
+@pytest.mark.parametrize(("locale", "lead"), [("en", "such as "), ("es", "como ")])
+def test_where_hint_example_is_valid_where(locale: str, lead: str) -> None:
+    """The settings hint's example passes the filter grammar it describes."""
+    repo = Path(__file__).resolve().parents[2]
+    messages = json.loads((repo / f"svelte/messages/{locale}.json").read_text())
+    example = messages["custom_areas_where_hint"].split(lead, 1)[1].rstrip(".")
+    validate_where_expression(example)
