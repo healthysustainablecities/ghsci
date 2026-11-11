@@ -408,6 +408,45 @@ def test_uploads_dir_stages_the_custom_areas_file_and_hashes_it(tmp_path: Path) 
     assert resolve().content_sha256 != result.content_sha256
 
 
+@pytest.mark.parametrize("sandboxed", [False, True])
+@pytest.mark.unit
+def test_a_bundled_custom_areas_file_canonicalises_like_the_region(
+    tmp_path: Path, sandboxed: bool
+) -> None:
+    """A ``package://`` locator resolves to the shipped file, and the bundled examples'
+    allowlist admits it to the uploads sandbox, for the custom areas as for the
+    region: the run reads the file the preview reads."""
+    from ghsci.bundled_data import LAS_PALMAS_REGION_GEOJSON, bundled_data_locator
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    pop = uploads / "pop.tif"
+    _make_pop_raster(pop)
+    locator = bundled_data_locator(LAS_PALMAS_REGION_GEOJSON)
+    result = validate_static_apply_config(
+        _config(pop, None).model_copy(
+            update={
+                "region": RegionFromFile(path=locator),
+                "custom_areas": CustomAreasConfig(path=locator),
+            }
+        ),
+        **({"uploads_dir": uploads, "staging_dir": staging} if sandboxed else {}),
+    )
+    region = result.canonical_region_params
+    areas = result.canonical_custom_areas_params
+    assert region is not None and areas is not None
+    region_path, areas_path = Path(region["path"]), Path(areas["source_path"])
+    if sandboxed:
+        assert region_path.is_relative_to(staging)
+        assert areas_path.is_relative_to(staging)
+        assert areas_path.read_bytes() == region_path.read_bytes()
+    else:
+        assert areas_path == region_path
+        assert areas_path.is_file()
+
+
 @pytest.mark.unit
 def test_uploads_dir_stages_region_file_and_hashes_content(tmp_path: Path) -> None:
     uploads = tmp_path / "uploads"
