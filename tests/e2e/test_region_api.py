@@ -446,6 +446,25 @@ def test_region_preview_rejects_unreadable_file_as_region_resolution_error(
 
 
 @pytest.mark.e2e
+def test_region_preview_where_comparing_unlike_types_is_400(
+    client: TestClient, tmp_path: Path
+) -> None:
+    path = tmp_path / "pop.gpkg"
+    gpd.GeoDataFrame(
+        [{"pop": 10}], geometry=[box(0.0, 0.0, 1.0, 1.0)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG")
+
+    response = client.post(
+        "/api/v1/regions/preview",
+        json={"region": {"kind": "file", "path": str(path), "where": "pop > 'x'"}},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "region_resolution_failed"
+    assert "ROI: where filter" in response.json()["detail"]
+
+
+@pytest.mark.e2e
 def test_region_preview_respects_uploads_dir_sandbox(
     app_and_backend: tuple[Any, Any], tmp_path: Path
 ) -> None:

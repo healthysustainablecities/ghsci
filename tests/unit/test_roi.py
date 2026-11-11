@@ -30,6 +30,7 @@ from ghsci.roi import (
 )
 from ghsci.roi._geometry import (
     SourceCrsBoundsError,
+    WhereFilterError,
     _auto_utm_crs,
     assert_crs_covers,
     buffer_polygon,
@@ -1104,3 +1105,19 @@ def test_read_vector_features_where_matching_nothing_raises(tmp_path: Path) -> N
     _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", kind=["x"])
     with pytest.raises(ValueError, match="matched zero rows"):
         read_vector_features(str(path), layer=None, where="kind == 'z'")
+
+
+def test_read_vector_features_where_comparing_unlike_types_is_a_where_filter_error(
+    tmp_path: Path,
+) -> None:
+    """pandas raises ``TypeError`` for ``pop > 'x'`` on a number column; the shared
+    reader turns it into a typed ``ValueError`` whose ``str()`` is the region's."""
+    path = tmp_path / "h.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[10])
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where="pop > 'x'")
+    assert refused.value.where == "pop > 'x'"
+    assert refused.value.path == str(path)
+    assert "Invalid comparison" in refused.value.reason
+    with pytest.raises(WhereFilterError, match="ROI: where filter"):
+        read_polygon_from_file_with_provenance(str(path), None, "pop > 'x'")

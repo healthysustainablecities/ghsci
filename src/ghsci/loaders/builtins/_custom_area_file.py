@@ -15,6 +15,7 @@ import shapely
 
 from ghsci.roi._geometry import (
     SourceCrsBoundsError,
+    WhereFilterError,
     WhereMatchedNothingError,
     coerce_to_polygonal,
     read_vector_features,
@@ -126,8 +127,9 @@ def check_area_file(
     """Read ``path`` and check each row against ``region``.
 
     Raises ``ValueError`` for a file that cannot be read, an invalid ``source_crs``, a
-    file with several layers and none chosen, an unknown ``name_column``, no polygon at
-    all, or no polygon touching the region."""
+    file with several layers and none chosen, a ``where`` filter that is unsafe, cannot
+    be evaluated or matches no row, an unknown ``name_column``, no polygon at all, or
+    no polygon touching the region."""
     import geopandas as gpd
     import pandas as pd
     import pyproj
@@ -174,6 +176,12 @@ def check_area_file(
         raise ValueError(
             f"the where filter {where!r} uses a column the file does not have. "
             f"It has: {', '.join(str(c) for c in have if c != 'geometry')}."
+        ) from exc
+    except WhereFilterError as exc:
+        raise ValueError(
+            f"the where filter {where!r} compares a column with a value of another "
+            f"type ({exc.reason}). Compare numbers with numbers and text with quoted "
+            "text, or clear the filter."
         ) from exc
     except WhereMatchedNothingError as exc:
         raise ValueError(

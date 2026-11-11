@@ -153,6 +153,16 @@ def test_where_matching_nothing_is_worded_for_custom_areas(tmp_path: Path) -> No
     assert "ROI" not in str(bad.value)
 
 
+def test_where_comparing_unlike_types_is_worded_for_custom_areas(
+    tmp_path: Path,
+) -> None:
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], pop=[10])
+    with pytest.raises(ValueError, match="compares a column") as refused:
+        _check(path, where="pop > 'x'")
+    message = str(refused.value)
+    assert "ROI" not in message and "pop > 'x'" in message
+
+
 def test_a_wrong_source_crs_points_to_advanced(tmp_path: Path) -> None:
     path = _write(tmp_path / "a.gpkg", [box(500000, 500000, 600000, 600000)], crs=None)
     with pytest.raises(ValueError, match="under Advanced") as refused:

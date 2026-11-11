@@ -85,6 +85,22 @@ def test_preview_bad_file_is_400(app: Any, tmp_path: Path) -> None:
 
 
 @pytest.mark.e2e
+def test_preview_where_comparing_unlike_types_is_400(app: Any, tmp_path: Path) -> None:
+    path = tmp_path / "areas.gpkg"
+    gpd.GeoDataFrame(
+        {"pop": [10]}, geometry=[box(0, 0, 1, 1)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG")
+
+    response = TestClient(app).post(
+        URL, json={"region": REGION, "areas": {"path": str(path), "where": "pop > 'x'"}}
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "region_resolution_failed"
+    assert "compares a column" in response.json()["detail"]
+
+
+@pytest.mark.e2e
 def test_preview_other_users_file_is_400(
     app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

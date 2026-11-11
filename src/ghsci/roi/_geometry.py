@@ -956,6 +956,23 @@ class WhereMatchedNothingError(ValueError):
         self.path = path
 
 
+class WhereFilterError(ValueError):
+    """A ``where`` filter could not be evaluated on a vector file's rows: it compares
+    a column with a value of another type (``pop > 'x'`` on a number column), so
+    pandas raises ``TypeError``. ``reason`` is that error's message.
+
+    ``str()`` is the region's message; other callers word their own from the fields."""
+
+    def __init__(self, where: str, *, path: str, reason: str) -> None:
+        super().__init__(
+            f"ROI: where filter {where!r} cannot be evaluated on {path!r} "
+            f"({reason}). Compare each column with a value of its own type."
+        )
+        self.where = where
+        self.path = path
+        self.reason = reason
+
+
 @dataclass(frozen=True)
 class VectorFeatures:
     """Rows of a vector file in EPSG:4326, plus how the file's CRS was resolved."""
@@ -992,7 +1009,10 @@ def read_vector_features(
         read_kwargs["layer"] = layer
     gdf = gpd.read_file(path, **read_kwargs)
     if where is not None:
-        gdf = gdf.query(where)
+        try:
+            gdf = gdf.query(where)
+        except TypeError as exc:
+            raise WhereFilterError(where, path=path, reason=str(exc)) from exc
         if len(gdf) == 0:
             raise WhereMatchedNothingError(where, path=path)
     declared_file_crs = str(gdf.crs) if gdf.crs is not None else None
@@ -1126,6 +1146,7 @@ __all__ = [
     "MetricCrsError",
     "planar_area_km2",
     "SourceCrsBoundsError",
+    "WhereFilterError",
     "WhereMatchedNothingError",
     "read_vector_features",
     "read_polygon_from_file_with_provenance",

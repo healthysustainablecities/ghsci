@@ -176,6 +176,18 @@ def test_preview_bad_file_is_a_region_resolution_error(tmp_path: Path) -> None:
         _preview(str(tmp_path / "missing.geojson"))
 
 
+def test_where_comparing_unlike_types_is_refused_by_preview_and_loader(
+    tmp_path: Path,
+) -> None:
+    from ghsci.api.errors import RegionResolutionError
+
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], pop=[10])
+    with pytest.raises(RegionResolutionError, match="compares a column"):
+        _preview(path, where="pop > 'x'")
+    with pytest.raises(ValueError, match="^CustomAreasLoader: .*compares a column"):
+        _loader_batch(path, where="pop > 'x'")
+
+
 def test_preview_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     deployment = DeploymentConfig(cache={"dir": str(tmp_path / "cache")})
     path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1)], barrio=["Vegueta"])
