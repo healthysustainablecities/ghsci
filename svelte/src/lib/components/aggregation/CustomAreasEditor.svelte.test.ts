@@ -248,6 +248,29 @@ test('a long list of skipped rows counts them all and names the rows listed', as
 		.toBeVisible();
 });
 
+test('rows wholly outside the city beyond the listed ones say the map shows the first of them', async () => {
+	previewResult = {
+		data: {
+			...PREVIEW,
+			skipped: Array.from({ length: 20 }, (_, row) => ({ row, reason: 'outside_region' })),
+			skipped_counts: { outside_region: 25 }
+		},
+		error: undefined
+	};
+	saveFile();
+	const screen = await mount();
+
+	await expect.element(screen.getByText(/The map shows the first 20\./)).toBeVisible();
+});
+
+test('a short list of rows outside the city does not mention a limit on the map', async () => {
+	saveFile();
+	const screen = await mount();
+
+	await expect.element(screen.getByText(/Skipped, outside the study region/)).toBeVisible();
+	await expect.element(screen.getByText(/The map shows the first/)).not.toBeInTheDocument();
+});
+
 test('a file without overlaps or skipped rows says only how many areas it holds', async () => {
 	previewResult = {
 		data: { ...PREVIEW, skipped: [], skipped_counts: {}, file_overlaps: false },

@@ -74,7 +74,8 @@
 		outside_region: m.custom_areas_skipped_outside_region
 	} as const;
 	// One line per reason, rows counted from 1 as the areas are numbered. The server
-	// lists the first rows of a long list only; its count says how many there are.
+	// lists the first rows of a long list only; its count says how many there are. The
+	// rows wholly outside the region are drawn on the map only as far as they are listed.
 	const skipped = $derived(
 		(Object.keys(SKIP_REASONS) as (keyof typeof SKIP_REASONS)[])
 			.map((reason) => {
@@ -82,7 +83,13 @@
 				const listed = (preview.data?.skipped ?? [])
 					.filter((s) => s.reason === reason)
 					.map((s) => s.row + 1);
-				return { reason, count, rows: listed.join(', '), all: listed.length === count };
+				return {
+					reason,
+					count,
+					rows: listed.join(', '),
+					all: listed.length === count,
+					listedCount: listed.length
+				};
 			})
 			.filter(({ count }) => count > 0)
 	);
@@ -159,13 +166,16 @@
 							count: (data.areas as unknown as GeoJSON.FeatureCollection).features.length
 						})}
 					</p>
-					{#each skipped as { reason, count, rows, all } (reason)}
+					{#each skipped as { reason, count, rows, all, listedCount } (reason)}
 						<p>
 							{(all ? m.custom_areas_skipped : m.custom_areas_skipped_first)({
 								count,
 								reason: SKIP_REASONS[reason](),
 								rows
 							})}
+							{#if !all && reason === 'outside_region'}
+								{m.custom_areas_skipped_map_first({ count: listedCount })}
+							{/if}
 						</p>
 					{/each}
 					{#if data.file_overlaps}
