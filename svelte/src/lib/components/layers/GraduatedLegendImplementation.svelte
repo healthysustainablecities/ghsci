@@ -53,7 +53,7 @@
 	let expanded = $state(window.matchMedia('(min-width: 40rem)').matches);
 
 	const iconButton =
-		'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2';
+		'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2';
 
 	const percent = (share: number) =>
 		formatNumber(share, { style: 'percent', maximumFractionDigits: 0 });

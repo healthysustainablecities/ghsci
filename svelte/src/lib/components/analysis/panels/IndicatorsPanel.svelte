@@ -73,7 +73,7 @@
 				type="search"
 				placeholder="Search indicators…"
 				aria-label="Search indicators"
-				class="placeholder:text-muted-foreground h-full w-full min-w-0 bg-transparent text-sm outline-none"
+				class="placeholder:text-muted-foreground h-full w-full min-w-0 bg-transparent text-sm outline-hidden"
 			/>
 		</label>
 		{#each groups as group (group.topic)}

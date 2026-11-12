@@ -158,7 +158,7 @@
 			role="group"
 			aria-labelledby={`region-method-${open}`}
 			tabindex="-1"
-			class="border-input space-y-3 rounded-lg border p-3 outline-none"
+			class="border-input space-y-3 rounded-lg border p-3 outline-hidden"
 			onkeydown={(event) => {
 				if (event.key === 'Escape') collapse(open as Method);
 			}}

@@ -37,7 +37,7 @@
 >
 	<button
 		type="button"
-		class="hover:text-foreground focus-visible:ring-ring inline-flex items-center gap-1 rounded-sm outline-none focus-visible:ring-2 {active
+		class="hover:text-foreground focus-visible:ring-ring inline-flex items-center gap-1 rounded-sm outline-hidden focus-visible:ring-2 {active
 			? 'text-foreground'
 			: ''} {numeric ? 'flex-row-reverse' : ''}"
 		aria-label={`Sort by ${label}, ${nextOrder}`}

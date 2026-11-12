@@ -81,7 +81,7 @@
 				<DropdownMenu.Content
 					align="end"
 					sideOffset={6}
-					class="bg-popover text-popover-foreground z-50 max-h-80 min-w-[16rem] overflow-y-auto rounded-lg border p-1 shadow-md outline-none"
+					class="bg-popover text-popover-foreground z-50 max-h-80 min-w-[16rem] overflow-y-auto rounded-lg border p-1 shadow-md outline-hidden"
 				>
 					{#each others as project (project.project_id)}
 						<DropdownMenu.Item
@@ -137,7 +137,7 @@
 										aria-label={`Remove ${cityNames[index]}`}
 										title={`Remove ${cityNames[index]}`}
 										onclick={() => choose(ids.filter((other) => other !== id))}
-										class="text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2"
+										class="text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2"
 									>
 										<X class="size-3.5" />
 									</button>

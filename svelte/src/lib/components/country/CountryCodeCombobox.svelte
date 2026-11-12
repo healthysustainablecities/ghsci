@@ -88,7 +88,7 @@
 		aria-label={name}
 		data-slot="country-code-combobox"
 		class={cn(
-			'border-input bg-background hover:bg-accent focus-visible:border-ring focus-visible:ring-ring dark:bg-input/30 flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-sm outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50',
+			'border-input bg-background hover:bg-accent focus-visible:border-ring focus-visible:ring-ring dark:bg-input/30 flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-sm outline-hidden transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50',
 			className
 		)}
 	>
@@ -108,7 +108,7 @@
 	<Popover.Content
 		align="start"
 		sideOffset={6}
-		class="bg-popover text-popover-foreground z-50 w-[var(--bits-floating-anchor-width)] min-w-[18rem] overflow-hidden rounded-lg border shadow-md outline-none"
+		class="bg-popover text-popover-foreground z-50 w-[var(--bits-floating-anchor-width)] min-w-[18rem] overflow-hidden rounded-lg border shadow-md outline-hidden"
 	>
 		<Command.Root
 			class="flex max-h-[22rem] flex-col"
@@ -120,7 +120,7 @@
 				<Command.Input
 					bind:value={search}
 					placeholder={m.country_search()}
-					class="placeholder:text-muted-foreground h-9 w-full bg-transparent text-sm outline-none"
+					class="placeholder:text-muted-foreground h-9 w-full bg-transparent text-sm outline-hidden"
 				/>
 			</div>
 

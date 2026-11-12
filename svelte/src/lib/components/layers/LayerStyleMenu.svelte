@@ -59,7 +59,7 @@
 		title={`Style ${label}`}
 		data-testid={`layer-style-${slug}`}
 		class={[
-			'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2',
+			'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2',
 			className
 		]}
 	>
@@ -69,7 +69,7 @@
 	<Popover.Content
 		align="end"
 		sideOffset={6}
-		class="bg-popover text-popover-foreground z-50 w-64 rounded-lg border p-3 shadow-md outline-none"
+		class="bg-popover text-popover-foreground z-50 w-64 rounded-lg border p-3 shadow-md outline-hidden"
 	>
 		<div class="flex items-center justify-between gap-2">
 			<p class="truncate text-xs font-semibold">{label}</p>

@@ -401,6 +401,10 @@ seeded from the report's validated catalogue.
 
 - All interactive elements keyboard-accessible.
 - Visible focus indicators on every focusable element.
+- Focus rings are `outline-hidden` plus a ring, never `outline-none`: in forced
+  colours a ring (a box-shadow) disappears and only the outline remains.
+  `ghsci/no-outline-none` enforces it; `app.css` draws a `Highlight` outline on
+  `:focus-visible` in forced colours for third-party markup.
 - Color contrast ≥ 4.5:1 for body text (Tailwind palette tested).
 - ARIA roles on custom components; landmark regions on layouts.
 - The application shell owns one main landmark and a first-focus skip link;

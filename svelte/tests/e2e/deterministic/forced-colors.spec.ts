@@ -1,0 +1,90 @@
+import type { Page } from '@playwright/test';
+import {
+	ARTIFACT_SCENARIOS,
+	FIXTURE_PROJECT_ID,
+	installArtifactFixture
+} from './artifact-fixtures';
+import { expect, test } from './fixtures';
+
+// Forced colours (Windows High Contrast) strips backgrounds and box-shadows,
+// keeping only borders, outlines and text — a focus ring drawn as
+// `focus-visible:ring-*` (a box-shadow) is invisible there, and only an
+// `outline` survives. `app.css`'s unlayered `:focus-visible` rule is the
+// safety net; `ghsci/no-outline-none` keeps our own markup from suppressing it.
+
+type FocusStop = { element: string; outlineStyle: string; outlineWidth: string };
+
+/** Tab `presses` times, recording each distinct keyboard focus stop once: a
+ *  short description of the element and its computed `outline-style` /
+ *  `outline-width` — what the forced-colours safety net and
+ *  `ghsci/no-outline-none` are checked against. */
+export async function focusStops(page: Page, presses: number): Promise<FocusStop[]> {
+	const stops: FocusStop[] = [];
+	for (let i = 0; i < presses; i += 1) {
+		await page.keyboard.press('Tab');
+		const stop = await page.evaluate(() => {
+			const element = document.activeElement;
+			if (!element || element === document.body) return null;
+			if (element.hasAttribute('data-ghsci-focus-seen')) return null;
+			element.setAttribute('data-ghsci-focus-seen', '');
+			const tag = element.tagName.toLowerCase();
+			const id = element.id ? `#${element.id}` : '';
+			const firstClass = element.classList.length ? `.${element.classList[0]}` : '';
+			const name =
+				element.getAttribute('aria-label') ??
+				(element as HTMLElement).innerText?.trim().slice(0, 40) ??
+				'';
+			const style = getComputedStyle(element);
+			return {
+				element: `${tag}${id}${firstClass}${name ? ` "${name}"` : ''}`,
+				outlineStyle: style.outlineStyle,
+				outlineWidth: style.outlineWidth
+			};
+		});
+		if (stop) stops.push(stop);
+	}
+	return stops;
+}
+
+// Each journey's own readiness signal: `focusStops` must Tab across the page's
+// real content, not chrome rendered before its data arrives.
+const JOURNEYS: { path: string; ready: (page: Page) => Promise<unknown> }[] = [
+	{
+		path: `/projects/${FIXTURE_PROJECT_ID}`,
+		ready: (page) => expect(page.getByRole('heading', { name: 'Deterministic City' })).toBeVisible()
+	},
+	{
+		path: `/projects/${FIXTURE_PROJECT_ID}/analysis`,
+		ready: (page) => expect(page.getByRole('button', { name: 'Indicators' })).toBeVisible()
+	},
+	{
+		// schema-driven form widgets: the threshold toggle is the signal the schema
+		// has actually loaded (an empty `[data-slot="skeleton"]` count is ALSO true
+		// before it mounts).
+		path: `/projects/${FIXTURE_PROJECT_ID}/settings/open-space`,
+		ready: (page) => expect(page.getByText('Minimum public area')).toBeVisible()
+	}
+];
+
+test('every keyboard focus stop shows an outline in forced colours', async ({ page }) => {
+	// A second page in the same context, not the fixture's own `page`: axe-core
+	// (4.14) has no concept of forced colours, so the shared fixture's end-of-test
+	// WCAG audit would read `getComputedStyle` values forced-colours mode painted
+	// over and report false contrast violations unrelated to focus visibility.
+	// The fixture's own `page` is left on `about:blank`, so its own audit
+	// short-circuits (`fixtures.ts` skips it for a page whose URL isn't http(s)).
+	const forcedColorsPage = await page.context().newPage();
+	await installArtifactFixture(forcedColorsPage, ARTIFACT_SCENARIOS.current);
+	await forcedColorsPage.emulateMedia({ forcedColors: 'active' });
+	for (const { path, ready } of JOURNEYS) {
+		await forcedColorsPage.goto(path);
+		await ready(forcedColorsPage);
+		const stops = await focusStops(forcedColorsPage, 40);
+		expect(stops.length, path).toBeGreaterThan(5);
+		expect(
+			stops.filter((s) => s.outlineStyle === 'none' || parseFloat(s.outlineWidth) === 0),
+			path
+		).toEqual([]);
+	}
+	await forcedColorsPage.close();
+});

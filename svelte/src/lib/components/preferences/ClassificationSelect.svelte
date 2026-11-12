@@ -34,7 +34,7 @@
 						{...props}
 						data-testid={`classify-method-${option.id}`}
 						class={cn(
-							'focus-visible:ring-ring grid gap-0.5 rounded-sm px-2 py-1.5 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none',
+							'focus-visible:ring-ring grid gap-0.5 rounded-sm px-2 py-1.5 text-left transition-colors focus-visible:ring-2 focus-visible:outline-hidden',
 							checked ? 'bg-accent text-accent-foreground' : 'hover:bg-accent'
 						)}
 					>
@@ -65,7 +65,7 @@
 							{...props}
 							data-testid={`classify-classes-${c}`}
 							class={cn(
-								'focus-visible:ring-ring h-7 rounded-md border text-xs tabular-nums transition-colors focus-visible:ring-2 focus-visible:outline-none',
+								'focus-visible:ring-ring h-7 rounded-md border text-xs tabular-nums transition-colors focus-visible:ring-2 focus-visible:outline-hidden',
 								checked
 									? 'border-ring bg-accent text-accent-foreground'
 									: 'border-input hover:bg-accent'

@@ -210,7 +210,7 @@
 				aria-haspopup="dialog"
 				aria-expanded={sheetOpen}
 				onclick={() => (sheetOpen = true)}
-				class="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2"
+				class="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md text-left outline-hidden focus-visible:ring-2"
 				aria-label={`${view.headline}. ${m.run_show()}`}
 			>
 				{@render headline()}
@@ -251,7 +251,7 @@
 					<DropdownMenu.Content
 						align="end"
 						sideOffset={6}
-						class="bg-popover text-popover-foreground z-50 w-72 rounded-lg border p-1 shadow-md outline-none"
+						class="bg-popover text-popover-foreground z-50 w-72 rounded-lg border p-1 shadow-md outline-hidden"
 					>
 						<DropdownMenu.Item
 							onSelect={() => void onAction?.()}

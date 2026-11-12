@@ -274,3 +274,17 @@
 		scroll-behavior: auto !important;
 	}
 }
+
+/* Forced colours (Windows High Contrast): a focus ring drawn as a box-shadow
+   (`focus-visible:ring-*`) is invisible here — forced-colors mode strips
+   backgrounds and shadows, keeping only borders, outlines and text. This is
+   the safety net for every focusable element, ours and third-party (MapLibre,
+   @sjsf/shadcn4-theme), which is why it is UNLAYERED: it must beat unlayered
+   third-party CSS, and `@layer base` would lose that fight. `ghsci/no-outline-none`
+   keeps our own markup from suppressing the outline this net relies on. */
+@media (forced-colors: active) {
+	:focus-visible {
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
+}

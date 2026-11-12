@@ -101,7 +101,7 @@
 					type="button"
 					onclick={onDismiss}
 					aria-label="Dismiss"
-					class="text-muted-foreground hover:text-foreground focus-visible:ring-ring -mt-1 -mr-1 shrink-0 rounded p-1 focus-visible:ring-2 focus-visible:outline-none"
+					class="text-muted-foreground hover:text-foreground focus-visible:ring-ring -mt-1 -mr-1 shrink-0 rounded p-1 focus-visible:ring-2 focus-visible:outline-hidden"
 				>
 					<X class="size-4" />
 				</button>

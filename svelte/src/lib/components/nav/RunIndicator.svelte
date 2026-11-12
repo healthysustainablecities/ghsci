@@ -48,7 +48,7 @@
 	};
 	// A phone's top bar has room for the ring alone; its label carries the rest.
 	const trigger = $derived(
-		'border-border bg-card hover:bg-accent focus-visible:ring-ring relative inline-flex h-8 items-center gap-2 rounded-full border text-sm outline-none after:absolute after:-inset-1.5 focus-visible:ring-2 ' +
+		'border-border bg-card hover:bg-accent focus-visible:ring-ring relative inline-flex h-8 items-center gap-2 rounded-full border text-sm outline-hidden after:absolute after:-inset-1.5 focus-visible:ring-2 ' +
 			(wide.current ? 'pr-3 pl-1.5' : 'w-8 justify-center')
 	);
 </script>

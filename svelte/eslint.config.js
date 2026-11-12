@@ -84,5 +84,14 @@ export default defineConfig(
 		],
 		plugins: { ghsci },
 		rules: { 'ghsci/no-raw-text': 'error' }
+	},
+	{
+		// outline-none removes the focus ring entirely, including in forced
+		// colours where it cannot be redrawn with a custom style; outline-hidden
+		// is the accessible replacement (see eslint-rules/no-outline-none.js).
+		files: ['src/**/*.{svelte,ts}'],
+		ignores: ['src/**/*.test.*', 'src/lib/test/**'],
+		plugins: { ghsci },
+		rules: { 'ghsci/no-outline-none': 'error' }
 	}
 );
