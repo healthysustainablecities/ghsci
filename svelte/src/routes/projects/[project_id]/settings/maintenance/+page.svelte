@@ -200,7 +200,7 @@
 		<!-- Curated integrity -->
 		<div class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
 			<div class="flex items-center justify-between">
-				<h3 class="text-md font-bold tracking-tight">{m.maintenance_integrity()}</h3>
+				<h2 class="text-md font-bold tracking-tight">{m.maintenance_integrity()}</h2>
 				<Button
 					variant="outline"
 					size="sm"
@@ -263,11 +263,11 @@
 
 		<!-- Destructive zone -->
 		<div class="border-destructive/40 space-y-4 rounded-xl border p-6">
-			<h3
+			<h2
 				class="text-destructive text-md font-bold tracking-tight border-b border-destructive/30 pb-2"
 			>
 				{m.maintenance_danger_zone()}
-			</h3>
+			</h2>
 
 			<!-- Current project -->
 			<div class="flex items-start justify-between gap-4">

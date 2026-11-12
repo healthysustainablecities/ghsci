@@ -408,7 +408,11 @@ seeded from the report's validated catalogue.
 - Color contrast ≥ 4.5:1 for body text (Tailwind palette tested).
 - ARIA roles on custom components; landmark regions on layouts.
 - The application shell owns one main landmark and a first-focus skip link;
-  nested pages do not create competing main landmarks.
+  nested pages do not create competing main landmarks. One `<h1>` per view
+  (visually hidden where the design has no title) and no skipped heading
+  levels. `ghsci/main-landmark-in-shell-only` keeps `<main>` in the shell
+  layouts; every e2e journey also runs axe's page-structure rules
+  (`STRUCTURE_RULES` in `tests/e2e/deterministic/fixtures.ts`).
 - Forms have associated `<label>` elements and inline error messages announced via `aria-live`.
 - Run progress updates announced via `aria-live="polite"` for screen readers.
 - The results map reads without a pointer or sight: Enter on the focused map

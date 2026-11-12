@@ -144,7 +144,7 @@
 		<AdvancedSection>
 			<div class="space-y-4">
 				<div>
-					<h3 class="text-sm font-semibold tracking-wide">{m.population_display()}</h3>
+					<h2 class="text-sm font-semibold tracking-wide">{m.population_display()}</h2>
 					<p class="text-muted-foreground text-xs">{m.population_display_hint()}</p>
 				</div>
 				<ThresholdControl

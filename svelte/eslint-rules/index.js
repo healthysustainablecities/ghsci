@@ -4,10 +4,12 @@
 
 import noRawText from './no-raw-text.js';
 import noOutlineNone from './no-outline-none.js';
+import mainLandmarkInShellOnly from './main-landmark-in-shell-only.js';
 
 export default {
 	rules: {
 		'no-raw-text': noRawText,
-		'no-outline-none': noOutlineNone
+		'no-outline-none': noOutlineNone,
+		'main-landmark-in-shell-only': mainLandmarkInShellOnly
 	}
 };

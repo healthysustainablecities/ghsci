@@ -89,9 +89,12 @@ export default defineConfig(
 		// outline-none removes the focus ring entirely, including in forced
 		// colours where it cannot be redrawn with a custom style; outline-hidden
 		// is the accessible replacement (see eslint-rules/no-outline-none.js).
+		// <main> outside the shell layouts risks landmark-no-duplicate-main once
+		// mounted inside the layout's own <main> (see
+		// eslint-rules/main-landmark-in-shell-only.js).
 		files: ['src/**/*.{svelte,ts}'],
 		ignores: ['src/**/*.test.*', 'src/lib/test/**'],
 		plugins: { ghsci },
-		rules: { 'ghsci/no-outline-none': 'error' }
+		rules: { 'ghsci/no-outline-none': 'error', 'ghsci/main-landmark-in-shell-only': 'error' }
 	}
 );

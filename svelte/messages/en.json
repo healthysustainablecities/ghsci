@@ -116,6 +116,7 @@
 	"aggregation_standard": "Standard",
 	"aggregation_standard_description": "100 m cells in your project's map projection. Matches published GHSCI results.",
 	"aggregation_too_fine": "This grid is too fine for your region",
+	"analysis_page_heading": "Analysis",
 	"analysis_preparing_data": "Preparing data",
 	"analysis_preparing_data_hint": "Indicators are computed next. Progress by step is in the workflow panel.",
 	"analysis_reconnecting": "Reconnecting…",
