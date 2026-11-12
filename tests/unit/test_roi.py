@@ -31,9 +31,6 @@ from ghsci.roi import (
 from ghsci.roi._geometry import (
     NoGeometryError,
     SourceCrsBoundsError,
-    WhereFilterError,
-    WhereInvalidError,
-    WhereUnknownColumnError,
     _auto_utm_crs,
     assert_crs_covers,
     buffer_polygon,
@@ -44,7 +41,14 @@ from ghsci.roi._geometry import (
     read_vector_features,
     resolve_metric_crs,
     validate_lonlat_bounds,
+)
+from ghsci.roi._where import (
+    WHERE_MAX_DEPTH,
+    WHERE_MESSAGES,
+    WhereError,
+    respell_gdal_where,
     validate_where_expression,
+    where_excerpt,
 )
 from ghsci.testing import FakeGeocodingService, make_geocode_result
 
@@ -409,8 +413,9 @@ def test_validate_where_rejects_unsafe_constructs(expr: str) -> None:
 )
 def test_an_invalid_where_is_typed_with_its_reason(expr: str, reason: str) -> None:
     """Callers word the refusal from the fields; ``str()`` stays the region's."""
-    with pytest.raises(WhereInvalidError, match="ROI: where filter") as refused:
+    with pytest.raises(WhereError, match="ROI: where filter") as refused:
         validate_where_expression(expr)
+    assert refused.value.kind in ("syntax", "construct")
     assert refused.value.where == expr
     assert refused.value.reason == reason
 
@@ -1148,13 +1153,14 @@ def test_read_vector_features_where_on_an_unknown_column_is_typed(
     carries the file's columns, so every caller answers it as a bad filter."""
     path = tmp_path / "u.gpkg"
     _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", kind=["x"], pop=[1])
-    with pytest.raises(WhereUnknownColumnError, match="ROI: where filter") as refused:
+    with pytest.raises(WhereError, match="ROI: where filter") as refused:
         read_vector_features(str(path), layer=None, where="missing == 1")
     assert isinstance(refused.value, ValueError)
+    assert refused.value.kind == "unknown_column"
     assert (refused.value.where, refused.value.path) == ("missing == 1", str(path))
     assert refused.value.columns == ("kind", "pop")
     assert "It has: kind, pop." in str(refused.value)
-    with pytest.raises(WhereUnknownColumnError):
+    with pytest.raises(WhereError, match="names a column"):
         read_polygon_from_file_with_provenance(str(path), None, "missing == 1")
 
 
@@ -1165,12 +1171,13 @@ def test_read_vector_features_where_comparing_unlike_types_is_a_where_filter_err
     reader turns it into a typed ``ValueError`` whose ``str()`` is the region's."""
     path = tmp_path / "h.gpkg"
     _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[10])
-    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+    with pytest.raises(WhereError, match="ROI: where filter") as refused:
         read_vector_features(str(path), layer=None, where="pop > 'x'")
+    assert refused.value.kind == "mismatch"
     assert refused.value.where == "pop > 'x'"
     assert refused.value.path == str(path)
-    assert "Invalid comparison" in refused.value.reason
-    with pytest.raises(WhereFilterError, match="ROI: where filter"):
+    assert "Invalid comparison" in str(refused.value.reason)
+    with pytest.raises(WhereError, match="ROI: where filter"):
         read_polygon_from_file_with_provenance(str(path), None, "pop > 'x'")
 
 
@@ -1178,14 +1185,14 @@ def test_read_vector_features_where_comparing_unlike_types_is_a_where_filter_err
 def test_read_vector_features_where_that_is_not_a_condition_is_a_where_filter_error(
     tmp_path: Path, where: str
 ) -> None:
-    """A bare column (text or number) is not a true/false condition; it must be the
-    typed ``WhereFilterError``, not pandas' ``KeyError``."""
+    """A bare column (text or number) is not a true/false condition."""
     path = tmp_path / "bare.gpkg"
     _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", district=["a"], pop=[10])
-    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+    with pytest.raises(WhereError, match="ROI: where filter") as refused:
         read_vector_features(str(path), layer=None, where=where)
     assert refused.value.where == where
-    assert "not a true/false condition" in refused.value.reason
+    assert refused.value.kind == "not_a_condition"
+    assert "not a true/false condition" in str(refused.value)
 
 
 @pytest.mark.parametrize(
@@ -1212,6 +1219,47 @@ def test_read_vector_features_where_that_is_not_a_condition_is_a_where_filter_er
         ('admin_level >= 8 | country == "FR"', False),
         ("flag & admin_level > 8", False),
         ("(pop & 4) > 0", True),
+        ("(code & 4) > 0 or flag", True),
+        ("not (pop > 1) and kind", True),
+        ("pop > 1 and (kind == 'a' or pop)", True),
+        ("[pop and flag] == [True]", True),
+        ("~kind", True),
+        ("pop > 1 & 2", True),
+        # Accepted, as before: the rows must be the rows ``gdf.query`` selects.
+        ("pop > 1 and not flag", False),
+        ("1 < pop <= 4", False),
+        ("1 <= pop < 4 < admin_level", False),
+        ("pop in [1, 4]", False),
+        ("pop not in (2,)", False),
+        ("pop == [1, 2]", False),
+        ("pop != [1, 2]", False),
+        ("kind in ['a', 'b']", False),
+        ("'a' == kind", False),
+        ("'a' != kind", False),
+        ("kind != ''", False),
+        ("kind in 'a'", False),
+        ("kind > 'a'", False),
+        ("kind != country", False),
+        ("country == ['ES']", False),
+        ("pop in [admin_level, 4]", False),
+        ("pop not in [admin_level, 4]", False),
+        ("1 < pop in [code]", False),
+        ("not (pop > 1) | flag", False),
+        ("~flag | (pop == 2)", False),
+        ("admin_level >= 8 & country == 'ES' | pop == 4", False),
+        ("flag == True", False),
+        ("flag != 1", False),
+        ("flag and True", False),
+        ("not not flag", False),
+        ("pop < inf", False),
+        ("pop > -inf and pop != None", False),
+        ("index > 0", False),
+        ("index in [0, 2]", False),
+        ("(pop > 1) == flag", False),
+        ("-pop < -1", False),
+        ("+pop >= 2.5", False),
+        ("pop > 1\n", False),
+        ("pop > 1  # a note", False),
     ],
 )
 def test_read_vector_features_where_operands_must_be_conditions(
@@ -1230,6 +1278,7 @@ def test_read_vector_features_where_operands_must_be_conditions(
         flag=[True, False, True],
         admin_level=[9, 8, 7],
         country=["ES", "FR", "ES"],
+        code=[1, 2, 5],
     )
     if not refused:
         kept = read_vector_features(str(path), layer=None, where=where).frame
@@ -1237,10 +1286,10 @@ def test_read_vector_features_where_operands_must_be_conditions(
         assert list(kept["pop"]) == list(gpd.read_file(path).query(where)["pop"])
         assert len(kept)
         return
-    with pytest.raises(WhereFilterError, match="ROI: where filter") as error:
+    with pytest.raises(WhereError, match="ROI: where filter") as error:
         read_vector_features(str(path), layer=None, where=where)
-    assert error.value.not_a_condition
-    assert "not a true/false condition" in error.value.reason
+    assert error.value.kind == "not_a_condition"
+    assert "not a true/false condition" in str(error.value)
 
 
 def test_region_filter_with_bit_operators_between_comparisons_loads(
@@ -1260,11 +1309,202 @@ def test_region_filter_with_bit_operators_between_comparisons_loads(
     assert result.geometry.bounds == (0.0, 0.0, 1.0, 1.0)
 
 
-def test_respell_where_drops_a_comment() -> None:
-    """``#`` is not GDAL SQL comment syntax, so the respeller drops it."""
-    from ghsci.roi._geometry import respell_where
+def _every_dtype_frame() -> gpd.GeoDataFrame:
+    """Columns of each dtype a reader can give a filter: numbers with gaps, pandas'
+    nullable dtypes, ``float32``, text with gaps, objects, dates with and without a
+    time zone."""
+    import numpy as np
+    import pandas as pd
 
-    assert respell_where("name = 'A' # note", from_gdal=True) == "name == 'A'"
+    dates = ["2020-01-01", None, "2021-06-01", "2019-12-31", "2020-01-01", "2030-01-01"]
+    return gpd.GeoDataFrame(
+        {
+            "pop": [1, 2, 4, 0, 7, -3],
+            "f": [1.5, np.nan, 0.0, 2.0, -1.0, 4.0],
+            "f32": np.array([0.1, 0.2, np.nan, 1.0, 2.5, 0.1], dtype="float32"),
+            "nint": pd.array([1, None, 3, 0, 2, 1], dtype="Int64"),
+            "nflt": pd.array([0.5, None, 1.0, 0.1, 2.0, 0.0], dtype="Float64"),
+            "kind": pd.array(["a", "", None, "b", "a", "district"], dtype="str"),
+            "obj": pd.Series(["a", 1, None, True, 2.5, "b"], dtype=object),
+            "flag": [True, False, True, False, True, True],
+            "nb": pd.array([True, None, False, True, False, None], dtype="boolean"),
+            "date": pd.to_datetime(dates).astype("datetime64[ms]"),
+            "tzdate": pd.to_datetime(dates).tz_localize("UTC"),
+            "code": [0, 4, 5, 1, 6, 12],
+        },
+        geometry=[box(i, 0, i + 1, 1) for i in range(6)],
+        crs="EPSG:4326",
+    )
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "pop > 1",
+        "f > 0",
+        "f != 1.5",
+        "f32 == 0.1",
+        "0.1 == f32",
+        "f32 < 1",
+        "nint > 0",
+        "nint != 1",
+        "nint in [1, 3]",
+        "nflt >= 0.5",
+        "nb",
+        "nb == True",
+        "nb and pop > 0",
+        "not nb or flag",
+        "pop > 0 and not nb",
+        "kind == 'a'",
+        "kind != 'a'",
+        "kind < 'b'",
+        "kind in ['a', '']",
+        "kind not in ['a']",
+        "kind == None",
+        "kind != None",
+        "obj == 'a'",
+        "obj in [1, 'b']",
+        "obj != None",
+        "date > '2020-01-01'",
+        "date >= '2020-01-01' and date < '2021-01-01'",
+        "date == '2020-01-01'",
+        "date != None",
+        "tzdate < '2020-06-01T00:00:00Z'",
+        "code in [4, 12] or f32 > 2",
+        "pop in [code, 7]",
+        "-1 < pop <= 4 < code",
+        "index >= 2 & kind == 'a' | flag & nint > 2",
+        "(pop > 0) & ~(kind == '')",
+    ],
+)
+def test_where_selects_the_rows_pandas_selected_on_every_dtype(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """The evaluator selects what ``DataFrame.eval`` (gaps as no match) selected,
+    for each dtype: the rows ``read_vector_features`` kept before. ``query`` cannot
+    be the oracle here: it refuses a mask with gaps (nullable dtypes)."""
+    frame = _every_dtype_frame()
+    monkeypatch.setattr(gpd, "read_file", lambda *_a, **_k: frame.copy())
+    expected = frame.eval(where)
+    expected = list(frame.index[expected.fillna(False).astype(bool)])
+    try:
+        kept = read_vector_features(str(tmp_path / "x.gpkg"), layer=None, where=where)
+    except WhereError as refused:
+        assert refused.kind == "matched_nothing" and expected == []
+        return
+    assert list(kept.frame.index) == expected
+
+
+@pytest.mark.parametrize(
+    ("where", "kind"),
+    [
+        ("kind is None", "construct"),
+        ("kind is not None", "construct"),
+        ("kind.str.len() > 1", "construct"),
+        ("pop + 1 > 2", "construct"),
+        ("pop ^ flag", "construct"),
+        ("@pop > 1", "syntax"),
+        ("pop >", "syntax"),
+        ("pop > 1\nor flag", "syntax"),
+        ("pop > 1\n# a note", "syntax"),
+        ("kind in [obj]", "syntax"),
+        ("kind not in (obj,)", "syntax"),
+        ("missing > 1", "unknown_column"),
+        ("columns == 'pop'", "unknown_column"),
+        ("flag and missing", "unknown_column"),
+        ("pop > 'x'", "mismatch"),
+        ("date > 'soon'", "mismatch"),
+        ("date > 0", "mismatch"),
+        ("tzdate >= '2021-01-01'", "mismatch"),
+        ("kind > 1", "mismatch"),
+        ("pop > (1, 2)", "mismatch"),
+        ("pop", "not_a_condition"),
+        ("kind", "not_a_condition"),
+        ("nint", "not_a_condition"),
+        ("obj", "not_a_condition"),
+        ("index", "not_a_condition"),
+        ("inf", "not_a_condition"),
+        ("True", "not_a_condition"),
+        ("1 == 1", "not_a_condition"),
+        ("pop and flag", "not_a_condition"),
+        ("flag or kind", "not_a_condition"),
+        ("not pop", "not_a_condition"),
+        ("~kind", "not_a_condition"),
+        ("(code & 4) > 0", "not_a_condition"),
+        ("(pop and flag) == True", "not_a_condition"),
+        ("pop > 1 and (kind == 'a' or obj)", "not_a_condition"),
+        ("flag and 3", "not_a_condition"),
+        ("True and not nb", "not_a_condition"),
+        ("[pop or flag] == [1]", "not_a_condition"),
+        ("pop > 100", "matched_nothing"),
+    ],
+)
+def test_every_refused_where_is_refused_with_its_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, kind: str
+) -> None:
+    """What the reader refused before, it still refuses: unsafe or invalid
+    expressions, names that are no column, comparisons pandas could not make, parts
+    that are no true/false condition (a number taken bitwise, a text by truthiness,
+    a bit mask), and a list of one column after ``in``, which pandas lost."""
+    frame = _every_dtype_frame()
+    monkeypatch.setattr(gpd, "read_file", lambda *_a, **_k: frame.copy())
+    with pytest.raises(WhereError) as refused:
+        read_vector_features(str(tmp_path / "x.gpkg"), layer=None, where=where)
+    assert refused.value.kind == kind
+    assert str(refused.value).startswith("ROI: where filter ")
+    assert refused.value.message("upload").startswith("The where filter ")
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda n: " or ".join(["(pop == 1)"] * n),
+        lambda n: " & ".join(["pop == 1"] * n),
+        lambda n: "not " * n + "flag",
+        lambda n: "-" * (n - 1) + "pop > -5",
+        lambda n: " < ".join(["pop"] * n) + " or flag",
+    ],
+)
+def test_where_nested_past_the_depth_limit_is_too_long(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make: Any
+) -> None:
+    """Each shape is ``WHERE_MAX_DEPTH`` deep at ``n = WHERE_MAX_DEPTH`` (pandas
+    nested ``and`` / ``or`` of ``n`` parts ``n - 1`` deep): accepted there, too long
+    one deeper."""
+    frame = _every_dtype_frame()
+    monkeypatch.setattr(gpd, "read_file", lambda *_a, **_k: frame.copy())
+    path = str(tmp_path / "x.gpkg")
+    try:
+        read_vector_features(path, layer=None, where=make(WHERE_MAX_DEPTH))
+    except WhereError as refused:
+        assert refused.kind == "matched_nothing"
+    with pytest.raises(WhereError) as deeper:
+        read_vector_features(path, layer=None, where=make(WHERE_MAX_DEPTH + 1))
+    assert deeper.value.kind == "too_long"
+
+
+def test_where_messages_word_each_refusal_for_regions_and_uploads() -> None:
+    """One table, both callers: each kind has a region message (``str()``) and an
+    upload message, and only the region's names the setting and the file."""
+    for kind in WHERE_MESSAGES:
+        error = WhereError(
+            kind,
+            where="pop > 1",
+            path="/data/areas.gpkg",
+            reason="the reason",
+            construct="Call",
+            operand="pop",
+            columns=("kind", "pop"),
+        )
+        region, upload = str(error), error.message("upload")
+        assert region.startswith("ROI: where filter 'pop > 1' "), kind
+        assert upload.startswith("The where filter 'pop > 1' "), kind
+        assert "ROI" not in upload and "areas.gpkg" not in upload, kind
+
+
+def test_respell_gdal_where_drops_a_comment() -> None:
+    """``#`` is not GDAL SQL comment syntax, so the respeller drops it."""
+    assert respell_gdal_where("name = 'A' # note") == "name == 'A'"
 
 
 def test_read_vector_features_takes_a_nullable_boolean_column_as_a_condition(
@@ -1291,16 +1531,18 @@ def test_read_vector_features_names_the_operand_that_is_not_a_condition(
 ) -> None:
     path = tmp_path / "ops.gpkg"
     _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
-    with pytest.raises(WhereFilterError) as part:
+    with pytest.raises(WhereError) as part:
         read_vector_features(str(path), layer=None, where="pop > 0 and pop")
     assert part.value.operand == "pop"
     assert "`pop` is not a true/false condition" in str(part.value)
-    with pytest.raises(WhereFilterError) as whole:
+    with pytest.raises(WhereError) as whole:
         read_vector_features(str(path), layer=None, where="pop")
     # The region's wording for a bare column is unchanged.
     assert whole.value.operand is None
-    assert whole.value.reason == (
-        "it is not a true/false condition (e.g. `kind == 'district'`)"
+    assert str(whole.value) == (
+        f"ROI: where filter 'pop' cannot be evaluated on {str(path)!r} (it is not a "
+        "true/false condition (e.g. `kind == 'district'`)). Write a comparison, such "
+        "as `pop == 1` (a true/false column with blanks reads as numbers)."
     )
 
 
@@ -1308,33 +1550,35 @@ def test_read_vector_features_where_pandas_cannot_compare_is_a_where_filter_erro
     tmp_path: Path,
 ) -> None:
     """``pop > (1, 2, 3)`` on a one-row file: pandas raises ``ValueError`` (lengths
-    must match); it must be the typed ``WhereFilterError``."""
+    must match); it is refused as a comparison it cannot make."""
     path = tmp_path / "len.gpkg"
     _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
-    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+    with pytest.raises(WhereError, match="ROI: where filter") as refused:
         read_vector_features(str(path), layer=None, where="pop > (1, 2, 3)")
-    assert "Lengths must match" in refused.value.reason
-    assert not refused.value.not_a_condition and not refused.value.too_long
+    assert "Lengths must match" in str(refused.value.reason)
+    assert refused.value.kind == "mismatch"
 
 
 @pytest.mark.parametrize("op", [" or ", " | "])
 def test_read_vector_features_where_too_long_to_evaluate_is_a_where_filter_error(
     tmp_path: Path, op: str
 ) -> None:
-    """A 2000-term chain exhausts pandas' recursion: a typed ``WhereFilterError``."""
+    """A 2000-term chain nests deeper than ``WHERE_MAX_DEPTH``: too long."""
     path = tmp_path / "long.gpkg"
     _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
     where = op.join(["(pop == 1)"] * 2000)
-    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+    with pytest.raises(WhereError, match="ROI: where filter") as refused:
         read_vector_features(str(path), layer=None, where=where)
-    assert refused.value.too_long and not refused.value.not_a_condition
+    assert refused.value.kind == "too_long"
+    assert "(it is too long to evaluate). Write a shorter filter." in str(refused.value)
 
 
 @pytest.mark.parametrize("where", ["kind is None", "kind is not None"])
 def test_where_with_is_is_refused_by_the_grammar(where: str) -> None:
     """pandas never evaluates ``is`` / ``is not``: the grammar refuses them."""
-    with pytest.raises(WhereInvalidError, match="ROI: where filter") as refused:
+    with pytest.raises(WhereError, match="ROI: where filter") as refused:
         validate_where_expression(where)
+    assert refused.value.kind == "construct"
     assert refused.value.where == where
 
 
@@ -1342,13 +1586,12 @@ def test_where_with_is_is_refused_by_the_grammar(where: str) -> None:
 def test_read_vector_features_where_pandas_cannot_evaluate_is_a_where_filter_error(
     tmp_path: Path, where: str
 ) -> None:
-    """The grammar accepts these but pandas raises ``NotImplementedError``: it must
-    be the typed ``WhereFilterError`` (not a true/false condition)."""
+    """The grammar accepts these, but a number column is no operand of and/or."""
     path = tmp_path / "ops.gpkg"
     _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", flag=[1], code=[3])
-    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+    with pytest.raises(WhereError, match="ROI: where filter") as refused:
         read_vector_features(str(path), layer=None, where=where)
-    assert refused.value.not_a_condition
+    assert refused.value.kind == "not_a_condition"
 
 
 @pytest.mark.parametrize(
@@ -1443,12 +1686,12 @@ def test_read_vector_features_names_the_number_column_to_write_instead(
     _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", flag=[1], kind=["a"])
     hint = "(a true/false column with blanks reads as numbers)"
     for where in ("flag", "flag and kind == 'a'"):
-        with pytest.raises(WhereFilterError) as number:
+        with pytest.raises(WhereError) as number:
             read_vector_features(str(path), layer=None, where=where)
         assert number.value.number_column == "flag"
         assert "such as `flag == 1`" in str(number.value)
         assert hint in str(number.value)
-    with pytest.raises(WhereFilterError) as text:
+    with pytest.raises(WhereError) as text:
         read_vector_features(str(path), layer=None, where="kind")
     assert text.value.number_column is None
     assert "such as kind == 'district'" in str(text.value)
@@ -1458,15 +1701,13 @@ def test_read_vector_features_names_the_number_column_to_write_instead(
 def test_where_excerpt_keeps_at_most_80_characters_and_is_used_in_messages(
     tmp_path: Path,
 ) -> None:
-    from ghsci.roi._geometry import where_excerpt
-
     assert where_excerpt("pop > 1") == "'pop > 1'"
     assert where_excerpt("x" * 80) == repr("x" * 80)
     assert where_excerpt("x" * 81) == repr("x" * 80 + "\u2026")
     path = tmp_path / "long.gpkg"
     _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
     where = " or ".join(["pop == 1"] * 2000)
-    with pytest.raises(WhereFilterError) as refused:
+    with pytest.raises(WhereError) as refused:
         read_vector_features(str(path), layer=None, where=where)
     assert len(str(refused.value)) < 400
     assert where not in str(refused.value)

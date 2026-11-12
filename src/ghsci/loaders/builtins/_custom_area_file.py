@@ -18,16 +18,12 @@ import shapely
 from ghsci.roi._geometry import (
     NoGeometryError,
     SourceCrsBoundsError,
-    WhereFilterError,
-    WhereInvalidError,
-    WhereMatchedNothingError,
-    WhereUnknownColumnError,
     attribute_columns,
     coerce_to_polygonal,
     read_vector_features,
     resolve_metric_crs,
-    where_excerpt,
 )
+from ghsci.roi._where import WhereError
 
 logger = logging.getLogger(__name__)
 
@@ -237,51 +233,8 @@ def check_area_file(
             f"The file cannot be read as a file of areas ({exc}). Upload a "
             "GeoPackage, GeoJSON or FlatGeobuf file of polygons."
         ) from exc
-    except WhereInvalidError as exc:
-        raise ValueError(
-            f"The where filter {where_excerpt(where)} cannot be used ({exc.reason}). Compare "
-            "columns with values, combined with and/or, such as type == 'district', "
-            "or clear the filter."
-        ) from exc
-    except WhereUnknownColumnError as exc:
-        raise ValueError(
-            f"The where filter {where_excerpt(where)} uses a column the file does not have. "
-            f"It has: {', '.join(exc.columns)}."
-        ) from exc
-    except WhereFilterError as exc:
-        if exc.too_long:
-            raise ValueError(
-                f"The where filter {where_excerpt(where)} is too long to evaluate. Shorten it, "
-                "for example with in ['a', 'b'] in place of a chain of or, or "
-                "clear the filter."
-            ) from exc
-        if exc.not_a_condition:
-            part = (
-                f" (`{where_excerpt(exc.operand, quoted=False)}` is not one)"
-                if exc.operand
-                else ""
-            )
-            example = (
-                f"`{exc.number_column} == 1` (a true/false column with blanks reads "
-                "as numbers)"
-                if exc.number_column
-                else "kind == 'district'"
-            )
-            raise ValueError(
-                f"The where filter {where_excerpt(where)} is not a true/false "
-                f"condition{part}. Compare a column with a value, such as {example}, "
-                "or clear the filter."
-            ) from exc
-        raise ValueError(
-            f"The where filter {where_excerpt(where)} compares a column with a value of another "
-            f"type ({exc.reason}). Compare numbers with numbers and text with quoted "
-            "text, or clear the filter."
-        ) from exc
-    except WhereMatchedNothingError as exc:
-        raise ValueError(
-            f"The where filter {where_excerpt(where)} matches no rows of the file. Check the "
-            "filter, or clear it."
-        ) from exc
+    except WhereError as exc:
+        raise ValueError(exc.message("upload")) from exc
     except SourceCrsBoundsError as exc:
         x0, y0, x1, y1 = exc.bounds
         if not exc.source_crs_used:
