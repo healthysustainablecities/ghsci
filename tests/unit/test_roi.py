@@ -29,6 +29,7 @@ from ghsci.roi import (
     resolve_roi,
 )
 from ghsci.roi._geometry import (
+    NoGeometryError,
     SourceCrsBoundsError,
     WhereFilterError,
     WhereInvalidError,
@@ -1223,6 +1224,42 @@ def test_region_preview_with_a_where_pandas_cannot_evaluate_is_a_resolution_erro
         {"region": {"kind": "file", "path": str(path), "where": where}}
     )
     with pytest.raises(RegionResolutionError, match="ROI: where filter"):
+        preview_region(request, geocoder=None, deployment=None)
+
+
+def _write_table_gpkg(path: Path, layer: str = "table") -> None:
+    """A GeoPackage layer with attributes and no geometry (as QGIS saves its
+    ``layer_styles``)."""
+    import pandas as pd
+    import pyogrio
+
+    pyogrio.write_dataframe(
+        pd.DataFrame({"styleName": ["x"]}), path, layer=layer, driver="GPKG"
+    )
+
+
+def test_read_vector_features_of_a_table_is_a_no_geometry_error(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "table.gpkg"
+    _write_table_gpkg(path)
+    with pytest.raises(NoGeometryError, match="ROI: ") as refused:
+        read_vector_features(str(path), layer=None, where=None)
+    assert refused.value.path == str(path)
+
+
+def test_region_preview_of_a_file_with_no_geometry_is_a_resolution_error(
+    tmp_path: Path,
+) -> None:
+    from ghsci.api.errors import RegionResolutionError
+    from ghsci.api.region_service import RegionPreviewRequest, preview_region
+
+    path = tmp_path / "table.gpkg"
+    _write_table_gpkg(path)
+    request = RegionPreviewRequest.model_validate(
+        {"region": {"kind": "file", "path": str(path)}}
+    )
+    with pytest.raises(RegionResolutionError, match="no geometry"):
         preview_region(request, geocoder=None, deployment=None)
 
 

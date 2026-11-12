@@ -188,3 +188,19 @@ def test_preview_where_pandas_cannot_evaluate_is_400(
     assert response.status_code == 400, response.text
     assert response.json()["code"] == "region_resolution_failed"
     assert "The where filter" in response.json()["detail"]
+
+
+@pytest.mark.e2e
+def test_preview_of_a_file_with_no_geometry_is_400(app: Any, tmp_path: Path) -> None:
+    import pandas as pd
+    import pyogrio
+
+    path = tmp_path / "areas.gpkg"
+    pyogrio.write_dataframe(pd.DataFrame({"a": [1]}), path, driver="GPKG")
+
+    response = TestClient(app).post(
+        URL, json={"region": REGION, "areas": {"path": str(path)}}
+    )
+
+    assert response.status_code == 400, response.text
+    assert "no shapes" in response.json()["detail"]

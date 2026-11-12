@@ -15,6 +15,7 @@ from typing import Any, Literal
 import shapely
 
 from ghsci.roi._geometry import (
+    NoGeometryError,
     SourceCrsBoundsError,
     WhereFilterError,
     WhereInvalidError,
@@ -86,6 +87,10 @@ class CheckedAreas:
     @property
     def file_overlaps(self) -> bool:
         return bool(self.overlapping)
+
+
+class _LayerChoiceError(ValueError):
+    """The file's layers do not say which to read: worded here, passed on as is."""
 
 
 def lower_first(message: str) -> str:
@@ -183,9 +188,9 @@ def check_area_file(
     """Read ``path`` and check each row against ``region``.
 
     Raises ``ValueError`` for a file that cannot be read, an invalid ``source_crs``, a
-    file with several layers and none chosen, a ``where`` filter that is unsafe, cannot
-    be evaluated or matches no row, an unknown ``name_column``, no polygon at all, or
-    no polygon touching the region."""
+    file with several layers and none chosen, a file or layer with no shapes, a
+    ``where`` filter that is unsafe, cannot be evaluated or matches no row, an unknown
+    ``name_column``, no polygon at all, or no polygon touching the region."""
     import pyproj
     from pyogrio.errors import DataLayerError, DataSourceError
 
@@ -200,15 +205,15 @@ def check_area_file(
 
     def require_layer(layers: list[str]) -> None:
         if not layers:
-            raise ValueError("The file has no layers. Upload a file of areas.")
+            raise _LayerChoiceError("The file has no layers. Upload a file of areas.")
         if layer is None and len(layers) > 1:
-            raise ValueError(
+            raise _LayerChoiceError(
                 f"The file has {len(layers)} layers ({', '.join(layers)}), so which "
                 "one to read is not known. Upload a file with one layer, or choose "
                 "the layer under Advanced."
             )
         if layer is not None and layer not in layers:
-            raise ValueError(
+            raise _LayerChoiceError(
                 f"The file has no layer {layer!r}. It has: {', '.join(layers)}."
             )
 
@@ -268,6 +273,16 @@ def check_area_file(
             f"read in {exc.source_crs}, which is not a position on Earth. The file "
             "states no coordinate system: choose its own under Advanced "
             "(Coordinate system)."
+        ) from exc
+    except NoGeometryError as exc:
+        if exc.layer is not None and layer is not None:
+            raise ValueError(
+                f"The layer {exc.layer!r} has no shapes: it is a table of attributes "
+                "only. Choose the layer of areas under Advanced."
+            ) from exc
+        raise ValueError(
+            "The file has no shapes: it is a table of attributes only. Upload a "
+            "GeoPackage, GeoJSON or FlatGeobuf file of polygons."
         ) from exc
     frame = features.frame
     columns = list(attribute_columns(frame))

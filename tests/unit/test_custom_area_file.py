@@ -389,3 +389,58 @@ def test_where_pandas_cannot_evaluate_is_worded_for_custom_areas(
         _check(path, where=where)
     message = str(refused.value)
     assert "ROI" not in message and f"'{where}'" in message
+
+
+def _write_table(path: Path, layer: str) -> None:
+    """A GeoPackage layer of attributes only, as QGIS saves ``layer_styles``."""
+    import pyogrio
+
+    pyogrio.write_dataframe(
+        pd.DataFrame({"styleName": ["x"]}), path, layer=layer, driver="GPKG"
+    )
+
+
+def test_a_file_with_no_geometry_is_worded_for_custom_areas(tmp_path: Path) -> None:
+    from ghsci.roi._geometry import NoGeometryError
+
+    path = tmp_path / "a.gpkg"
+    _write_table(path, "table")
+    with pytest.raises(ValueError, match="no shapes") as refused:
+        _check(str(path))
+    assert "ROI" not in str(refused.value)
+    assert isinstance(refused.value.__cause__, NoGeometryError)
+
+
+def test_a_layer_styles_table_beside_the_areas_does_not_count_as_a_layer(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a.gpkg"
+    _write_table(path, "layer_styles")  # first, so a plain read would pick it
+    gpd.GeoDataFrame(
+        {"barrio": ["Vegueta"]}, geometry=[box(0, 0, 1, 1)], crs="EPSG:4326"
+    ).to_file(path, layer="barrios", driver="GPKG")
+    checked = _check(str(path), name_column="barrio")
+    assert [a.name for a in checked.areas] == ["Vegueta"]
+
+
+def test_several_layers_names_only_the_layers_with_shapes(tmp_path: Path) -> None:
+    path = tmp_path / "a.gpkg"
+    for name in ("barrios", "distritos"):
+        gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:4326").to_file(
+            path, layer=name, driver="GPKG"
+        )
+    _write_table(path, "layer_styles")
+    with pytest.raises(ValueError, match="2 layers") as refused:
+        _check(str(path))
+    assert "layer_styles" not in str(refused.value)
+
+
+def test_choosing_a_layer_with_no_shapes_is_worded(tmp_path: Path) -> None:
+    path = tmp_path / "a.gpkg"
+    gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:4326").to_file(
+        path, layer="barrios", driver="GPKG"
+    )
+    _write_table(path, "layer_styles")
+    with pytest.raises(ValueError, match="'layer_styles' has no shapes") as refused:
+        _check(str(path), layer="layer_styles")
+    assert "ROI" not in str(refused.value)

@@ -1024,6 +1024,23 @@ class WhereUnknownColumnError(ValueError):
         self.columns = columns
 
 
+class NoGeometryError(ValueError):
+    """A vector file, or its chosen ``layer``, has no geometry: a table of attributes
+    only (QGIS saves its ``layer_styles`` so into a GeoPackage). ``layer`` is the
+    layer read, or ``None`` when none was chosen.
+
+    ``str()`` is the region's message; other callers word their own from the fields."""
+
+    def __init__(self, *, path: str, layer: str | None) -> None:
+        where = f"layer {layer!r} of {path!r}" if layer is not None else repr(path)
+        super().__init__(
+            f"ROI: {where} has no geometry; it is a table of attributes only. "
+            "Use a file (or layer) of polygons."
+        )
+        self.path = path
+        self.layer = layer
+
+
 @dataclass(frozen=True)
 class VectorFeatures:
     """Rows of a vector file in EPSG:4326, plus how the file's CRS was resolved."""
@@ -1051,8 +1068,12 @@ def read_vector_features(
     metre-coordinate file) instead of emitting garbage geometry.
 
     An unsafe ``where`` is a ``WhereInvalidError``, raised before the file is
-    touched. ``check_layers``, when given, is then called with the file's layer
-    names before any row is read: a caller that refuses some layouts does so there.
+    touched. ``check_layers``, when given, is then called with the names of the
+    file's layers that have geometry (a GeoPackage's attribute tables, such as
+    QGIS's ``layer_styles``, are left out) before any row is read: a caller that
+    refuses some layouts does so there; with no ``layer`` chosen and one such layer,
+    that layer is read. A file, or chosen layer, with no geometry is a
+    ``NoGeometryError``.
     """
     import geopandas as gpd
     import pandas as pd
@@ -1063,12 +1084,28 @@ def read_vector_features(
     if where is not None:
         validate_where_expression(where)
     if check_layers is not None:
-        check_layers(gpd.list_layers(path)["name"].tolist())
+        listed = gpd.list_layers(path)
+        names = listed["name"].tolist()
+        types = listed["geometry_type"] if "geometry_type" in listed else None
+        spatial = (
+            names
+            if types is None
+            else [n for n, t in zip(names, types, strict=True) if pd.notna(t)]
+        )
+        if (layer is not None and layer in names and layer not in spatial) or (
+            names and not spatial
+        ):
+            raise NoGeometryError(path=path, layer=layer)
+        check_layers(spatial)
+        if layer is None and len(spatial) == 1 and len(names) > 1:
+            layer = spatial[0]
 
     read_kwargs: dict[str, Any] = {}
     if layer is not None:
         read_kwargs["layer"] = layer
     gdf = gpd.read_file(path, **read_kwargs)
+    if not isinstance(gdf, gpd.GeoDataFrame) or gdf.active_geometry_name is None:
+        raise NoGeometryError(path=path, layer=layer)
     if where is not None:
         try:
             mask = gdf.eval(where)
@@ -1250,6 +1287,7 @@ __all__ = [
     "METRIC_CRS_MAX_ANGULAR_DISTORTION_DEG",
     "METRIC_CRS_MAX_SCALE_ERROR",
     "MetricCrsError",
+    "NoGeometryError",
     "planar_area_km2",
     "SourceCrsBoundsError",
     "WhereFilterError",

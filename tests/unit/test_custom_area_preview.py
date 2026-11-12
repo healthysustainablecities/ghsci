@@ -551,3 +551,17 @@ def test_where_pandas_cannot_evaluate_is_refused_by_preview_and_loader(
         assert "ROI" not in str(shown.value)
         with pytest.raises(ValueError, match="^CustomAreasLoader: the where filter"):
             _loader_batch(path, where=where)
+
+
+def test_a_file_with_no_geometry_is_refused_by_preview_and_loader(
+    tmp_path: Path,
+) -> None:
+    import pandas as pd
+    import pyogrio
+
+    path = tmp_path / "a.gpkg"
+    pyogrio.write_dataframe(pd.DataFrame({"a": [1]}), path, driver="GPKG")
+    with pytest.raises(RegionResolutionError, match="no shapes"):
+        _preview(str(path))
+    with pytest.raises(ValueError, match="^CustomAreasLoader: the file has no shapes"):
+        _loader_batch(str(path))
