@@ -556,7 +556,10 @@ def respell_where(where: str, *, from_gdal: bool = False) -> str | None:
     ``from_gdal`` instead reads GDAL's comparison subset (``=``, ``<>``, ``AND``,
     ``OR``, ``NOT``, ``IN``, ``'…'`` strings with ``''`` for a quote) and writes it
     in the region grammar. It only respells: the result is validated like any
-    other filter, so nothing more is allowed."""
+    other filter, so nothing more is allowed.
+
+    Comments are dropped in both modes, on purpose: ``#`` is not comment syntax in
+    GDAL/OGR SQL, so no valid legacy filter carries one."""
     import io
     import tokenize
 

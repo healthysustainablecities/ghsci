@@ -1260,6 +1260,13 @@ def test_region_filter_with_bit_operators_between_comparisons_loads(
     assert result.geometry.bounds == (0.0, 0.0, 1.0, 1.0)
 
 
+def test_respell_where_drops_a_comment() -> None:
+    """``#`` is not GDAL SQL comment syntax, so the respeller drops it."""
+    from ghsci.roi._geometry import respell_where
+
+    assert respell_where("name = 'A' # note", from_gdal=True) == "name == 'A'"
+
+
 def test_read_vector_features_takes_a_nullable_boolean_column_as_a_condition(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
