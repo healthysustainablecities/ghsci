@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Literal
 
 AreasShortfall = Literal["overlap", "edge_slivers", "border_cells_whole", "partial"]
-"""Why the areas' people do not add up to the region's (``areas_shortfall``). Above the
+"""Why the areas' people do not add up to the region's (``AreaTotals.shortfall``). Above the
 region's: the file's areas overlap, so people in shared parts count in each; or, in a
 file not flagged as overlapping (under the 10 m width rule), thin slivers along shared
 edges count their residents in both areas. Below it:

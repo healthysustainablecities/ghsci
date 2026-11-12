@@ -38,7 +38,7 @@ from ghsci.orchestration.resolver.source_canonicalization import (
     validate_static_apply_config,
 )
 from ghsci.roi._geometry import DEFAULT_BUFFER_QUAD_SEGS
-from ghsci.settings.project_config import ProjectConfig
+from ghsci.settings.project_config import ProjectConfig, crs_id
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.ids import DataSourceId, FeatureTypeId
@@ -772,11 +772,7 @@ def _shape_osm_chain(
             "population_border_cells": policy.population_border_cells,
             # Overlap widths, and a planar area, in the project's metric CRS, as the
             # preview measures them.
-            "metric_crs": (
-                project_config.metric_crs.id
-                if project_config.metric_crs is not None
-                else None
-            ),
+            "metric_crs": crs_id(project_config.metric_crs),
             # Measured as the region is, so an area and its city share one rule.
             **({"planar_area": True} if policy.region_area == "planar" else {}),
         }

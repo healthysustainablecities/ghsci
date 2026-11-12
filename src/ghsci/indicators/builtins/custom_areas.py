@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple, cast
 
 import numpy as np
@@ -133,6 +134,10 @@ _PEOPLE = ObservationInput(
     feature_type_slug="grid_cell",
     projection="values_with_nulls",
 )
+
+
+AREA_POPULATION_SLUG = "area_population"
+"""The people of each custom area, which the report and the area summary sum."""
 
 
 def area_slug(slug: str) -> str:
@@ -411,67 +416,69 @@ ADDS_UP_RELATIVE_TOLERANCE = 1e-6
 """The areas' people sum to the region's within this share of the region's (ADR 0021)."""
 
 
-def areas_add_up(
-    area_people: Sequence[float | None], region_population: float | None
-) -> bool:
-    """Whether the areas' people sum to the region's population within a relative
-    ``ADDS_UP_RELATIVE_TOLERANCE``. No areas, no usable region population, or an
-    area without people claims nothing."""
-    if not area_people or region_population is None:
-        return False
-    if not (math.isfinite(region_population) and region_population > 0):
-        return False
-    if any(p is None or not math.isfinite(p) for p in area_people):
-        return False
-    total = math.fsum(cast(Sequence[float], area_people))
-    return (
-        abs(total - region_population) <= ADDS_UP_RELATIVE_TOLERANCE * region_population
-    )
+@dataclass(frozen=True)
+class AreaTotals:
+    """The areas' people against the region's (ADR 0021), as the report and the area
+    summary print them."""
 
-
-def areas_population(area_people: Sequence[float | None]) -> float | None:
+    adds_up: bool
+    """The areas' people sum to the region's population within a relative
+    ``ADDS_UP_RELATIVE_TOLERANCE``. False with no areas, no usable region population,
+    or an area without people."""
+    shortfall: AreasShortfall | None
+    """Why they do not add up, read from the sign of the gap: only shared parts put
+    more people in the areas than in the region, and only whole border cells or a
+    partial cover put fewer. None when they add up, and unless both totals are known:
+    a total not yet computed is not a shortfall."""
+    areas_population: float | None
     """The areas' people summed; None without areas, or when an area has no finite
     count."""
-    if not area_people or any(p is None or not math.isfinite(p) for p in area_people):
-        return None
-    return math.fsum(cast(Sequence[float], area_people))
+    region_population: float | None
 
 
-def areas_shortfall(
-    *,
+def area_totals(
     area_people: Sequence[float | None],
     region_population: float | None,
     methodology: str | None,
     file_overlaps: bool,
-) -> AreasShortfall | None:
-    """Why the areas do not add up (``areas_add_up``), read from the sign of the gap:
-    only shared parts put more people in the areas than in the region, and only whole
-    border cells or a partial cover put fewer. None when they add up.
+) -> AreaTotals:
+    """The areas' totals (``AreaTotals``) of ``area_people`` against
+    ``region_population``.
 
     Above the region's, ``file_overlaps`` (``FILE_OVERLAPS_ATTRIBUTE``) names the
     sharing: the areas overlap, or, in a file not flagged as overlapping (under the
-    10 m width rule), thin slivers along shared edges.
-
-    None too, with no reason and so no note, unless both totals are known: the areas'
-    (``areas_population``) and the region's, finite and above zero. A total not yet
-    computed is not a shortfall.
-
-    ``methodology`` is the one the results were computed with (None: no run yet, so
-    no claim that the region counts its border cells whole)."""
-    total = areas_population(area_people)
-    if total is None or region_population is None:
-        return None
-    if not (math.isfinite(region_population) and region_population > 0):
-        return None
-    if areas_add_up(area_people, region_population):
-        return None
+    10 m width rule), thin slivers along shared edges. ``methodology`` is the one the
+    results were computed with (None: no run yet, so no claim that the region counts
+    its border cells whole)."""
+    total = (
+        None
+        if not area_people
+        or any(p is None or not math.isfinite(p) for p in area_people)
+        else math.fsum(cast(Sequence[float], area_people))
+    )
+    region_known = (
+        region_population is not None
+        and math.isfinite(region_population)
+        and region_population > 0
+    )
+    if total is None or not region_known:
+        return AreaTotals(False, None, total, region_population)
+    assert region_population is not None
+    if abs(total - region_population) <= (
+        ADDS_UP_RELATIVE_TOLERANCE * region_population
+    ):
+        return AreaTotals(True, None, total, region_population)
+    shortfall: AreasShortfall
     if total > region_population:
-        return "overlap" if file_overlaps else "edge_slivers"
-    border_cells_whole = (
+        shortfall = "overlap" if file_overlaps else "edge_slivers"
+    elif (
         methodology is not None
         and resolve_methodology(methodology).population_border_cells == "whole"
-    )
-    return "border_cells_whole" if border_cells_whole else "partial"
+    ):
+        shortfall = "border_cells_whole"
+    else:
+        shortfall = "partial"
+    return AreaTotals(False, shortfall, total, region_population)
 
 
 # The walkability z-scores per area (ADR 0021, decision 5): the population-weighted
@@ -714,7 +721,7 @@ _AREA_RATIOS: tuple[Ratio, ...] = (
         ),
         grain="custom_area",
         unit="people_per_km2",
-        numerator=("population", "area_population"),
+        numerator=("population", AREA_POPULATION_SLUG),
         denominator=("area", "area_sqkm"),
         category=Topic.DENSITY,
         aggregation_method="weighted_mean",
@@ -797,7 +804,7 @@ def compute_area_sqkm(
 
 
 @indicator(
-    slug="area_population",
+    slug=AREA_POPULATION_SLUG,
     name="Population of each custom area",
     description=(
         "People in each custom area: every overlapping grid cell's "
@@ -981,11 +988,11 @@ __all__ = [
     "ADDS_UP_RELATIVE_TOLERANCE",
     "AREA_COPY_SLUGS",
     "AREA_MAPS",
+    "AREA_POPULATION_SLUG",
     "AREA_TWINS",
-    "areas_add_up",
-    "areas_population",
-    "areas_shortfall",
+    "AreaTotals",
     "area_slug",
+    "area_totals",
     "compute_area_grid_cell_count",
     "compute_area_intersection_count",
     "compute_area_population",

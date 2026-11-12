@@ -62,6 +62,11 @@ def source_crs_for(
     return default_source_crs.id if default_source_crs is not None else "EPSG:4326"
 
 
+def crs_id(ref: CRSReference | None) -> str | None:
+    """The CRS id of ``ref``; None when no CRS is set."""
+    return ref.id if ref is not None else None
+
+
 class CountryReference(BaseModel):
     """ISO 3166-1 alpha-2 reference into the app catalog's country lookup."""
 

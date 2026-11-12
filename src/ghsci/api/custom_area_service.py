@@ -17,12 +17,15 @@ from collections import Counter
 from typing import Any
 
 import shapely
-import shapely.geometry
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import canonical_digest
 from ghsci.api.errors import RegionResolutionError
-from ghsci.api.region_service import RegionPreviewRequest, preview_region
+from ghsci.api.region_service import (
+    RegionPreviewRequest,
+    geometry_geojson,
+    preview_region,
+)
 from ghsci.api.upload_staging import cached_preview, staged_vector_upload
 from ghsci.geocoding import GeocodingService
 from ghsci.loaders.builtins._custom_area_file import (
@@ -33,7 +36,7 @@ from ghsci.loaders.builtins._custom_area_file import (
 )
 from ghsci.roi._geometry import geometry_from_geojson
 from ghsci.settings.custom_areas import CustomAreasConfig
-from ghsci.settings.project_config import CRSReference, source_crs_for
+from ghsci.settings.project_config import CRSReference, crs_id, source_crs_for
 from ghsci.settings.region import RegionDefinition
 
 
@@ -99,14 +102,6 @@ class CustomAreasPreview(BaseModel):
     ``outside`` draws, and the region together."""
 
 
-def _feature(geometry: Any, properties: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "type": "Feature",
-        "geometry": shapely.geometry.mapping(geometry),
-        "properties": properties,
-    }
-
-
 def _preview_from_checked(checked: CheckedAreas, region: Any) -> CustomAreasPreview:
     drawn_outside = [
         s
@@ -128,9 +123,12 @@ def _preview_from_checked(checked: CheckedAreas, region: Any) -> CustomAreasPrev
     tolerance = math.hypot(x1 - x0, y1 - y0) * DISPLAY_TOLERANCE_SHARE
 
     def drawn(geometry: Any, properties: dict[str, Any]) -> dict[str, Any]:
-        # display only: topology kept, so no shape collapses or self-intersects
-        simple = shapely.simplify(geometry, tolerance, preserve_topology=True)
-        return _feature(simple, properties)
+        # display only
+        return {
+            "type": "Feature",
+            "geometry": geometry_geojson(geometry, tolerance),
+            "properties": properties,
+        }
 
     outside = []
     for kept in checked.areas:
@@ -168,9 +166,7 @@ def _preview_from_checked(checked: CheckedAreas, region: Any) -> CustomAreasPrev
         skipped_counts=dict(counts),
         file_overlaps=checked.file_overlaps,
         # the clip above used the full geometry; the client gets a display copy
-        region=shapely.geometry.mapping(
-            shapely.simplify(region, tolerance, preserve_topology=True)
-        ),
+        region=geometry_geojson(region, tolerance),
         bbox=(x0, y0, x1, y1),
     )
 
@@ -201,7 +197,7 @@ def preview_custom_areas(
         raise RegionResolutionError("The region preview returned no geometry.")
     areas = request.areas
     source_crs = source_crs_for(areas.source_crs, request.default_source_crs)
-    metric_crs = request.metric_crs.id if request.metric_crs is not None else None
+    metric_crs = crs_id(request.metric_crs)
     try:
         region = geometry_from_geojson(region_geojson)
         # as its run: the file kind is checked, staged or not, before any read

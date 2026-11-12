@@ -47,7 +47,7 @@ from ghsci.roi._geometry import (
     geometry_from_geojson,
     resolve_metric_crs,
 )
-from ghsci.settings.project_config import CRSReference, source_crs_for
+from ghsci.settings.project_config import CRSReference, crs_id, source_crs_for
 from ghsci.settings.region import (
     RegionDefinition,
     RegionFromBounds,
@@ -261,11 +261,10 @@ def localized_summary(
     return summary.model_copy(update={"grid_cell_warning": warning})
 
 
-def _geometry_geojson(
-    geom: Any, *, include_geometry: bool, simplify_tolerance: float | None
-) -> dict[str, Any] | None:
-    if not include_geometry:
-        return None
+def geometry_geojson(geom: Any, simplify_tolerance: float | None) -> dict[str, Any]:
+    """``geom`` as a GeoJSON geometry, simplified for display by
+    ``simplify_tolerance`` when above zero. Topology is kept, so no shape collapses
+    or self-intersects."""
     out = geom
     if simplify_tolerance is not None and simplify_tolerance > 0:
         out = geom.simplify(simplify_tolerance, preserve_topology=True)
@@ -309,19 +308,15 @@ def _summary_from_roi(
         ),
         utm_crs=resolve_metric_crs(roi.geometry, None),
         provenance=roi.provenance,
-        geometry_geojson=_geometry_geojson(
-            roi.geometry,
-            include_geometry=include_geometry,
-            simplify_tolerance=simplify_tolerance,
+        geometry_geojson=(
+            geometry_geojson(roi.geometry, simplify_tolerance)
+            if include_geometry
+            else None
         ),
         buffer_geojson=(
             None
-            if buffer_geom is None
-            else _geometry_geojson(
-                buffer_geom,
-                include_geometry=include_geometry,
-                simplify_tolerance=simplify_tolerance,
-            )
+            if buffer_geom is None or not include_geometry
+            else geometry_geojson(buffer_geom, simplify_tolerance)
         ),
         preview_hash=preview_hash,
         estimated_grid_cells=estimated_cells,
@@ -401,9 +396,7 @@ def preview_region(
             deployment=deployment,
             owner_id=owner_id,
         ) as (spec, content_sha256):
-            buffer_crs = (
-                request.buffer_crs.id if request.buffer_crs is not None else None
-            )
+            buffer_crs = crs_id(request.buffer_crs)
             identity = {
                 # ``region.buffer_m`` is part of this dump, so the buffer is
                 # already folded into the preview hash.

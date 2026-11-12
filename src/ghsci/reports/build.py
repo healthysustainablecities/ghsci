@@ -28,9 +28,9 @@ from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.indicators.builtins.custom_areas import (
     AREA_MAPS,
-    areas_add_up,
-    areas_population,
-    areas_shortfall,
+    AREA_POPULATION_SLUG,
+    area_slug,
+    area_totals,
 )
 from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
@@ -89,8 +89,7 @@ MAPS: dict[MapName, str] = {
     "heat_vulnerability": "urban_heat_guhvi_class",
 }
 _PT_ANY = "pct_access_500m_pt_any_score"
-_AREA_PT_ANY = "area_pop_pct_access_500m_pt_any_score"
-_AREA_POPULATION = "area_population"
+_AREA_PT_ANY = area_slug(f"pop_{_PT_ANY}")
 _REGION_POPULATION = "region_population"
 _GREEN_COVER = "green_cover_pct"
 _GREEN_ACCESS = "pop_pct_access_500m_large_public_green_space_score"
@@ -116,6 +115,10 @@ _SHARES = (
     "pop_pct_nh_population_density_meets_threshold",
     "pop_pct_nh_intersection_density_meets_threshold",
 )
+#: What a report by areas reads and a report by grid cells does not.
+_AREA_SLUGS = frozenset(
+    {*AREA_MAPS.values(), _AREA_PT_ANY, AREA_POPULATION_SLUG, _REGION_POPULATION}
+)
 #: Every indicator the report draws: its lineage, and its edges in the asset graph.
 REPORT_SLUGS: frozenset[str] = frozenset(
     {
@@ -126,16 +129,11 @@ REPORT_SLUGS: frozenset[str] = frozenset(
         _GREEN_ACCESS,
         _HEAT_MOST_VULNERABLE,
         *(slug for _, slug in ACCESS),
-        *AREA_MAPS.values(),
-        _AREA_PT_ANY,
-        _AREA_POPULATION,
-        _REGION_POPULATION,
+        *_AREA_SLUGS,
     }
 )
-#: What a report by areas reads and a report by grid cells does not.
-_AREA_SLUGS = frozenset(
-    {*AREA_MAPS.values(), _AREA_PT_ANY, _AREA_POPULATION, _REGION_POPULATION}
-)
+#: What a report by grid cells reads.
+_GRID_SLUGS = REPORT_SLUGS - _AREA_SLUGS
 
 
 def build_context(
@@ -265,19 +263,19 @@ def build_context(
     ]
     areas = None
     if by_areas:
-        people = [results.get(_AREA_POPULATION, {}).get(i) for i in areas_wgs84]
-        region_population = region_values.get(_REGION_POPULATION)
+        people = results.get(AREA_POPULATION_SLUG, {})
+        totals = area_totals(
+            [people.get(i) for i in areas_wgs84],
+            region_values.get(_REGION_POPULATION),
+            methodology,
+            overlapping,
+        )
         areas = ReportAreas(
             count=len(areas_wgs84),
-            adds_up=areas_add_up(people, region_population),
-            shortfall=areas_shortfall(
-                area_people=people,
-                region_population=region_population,
-                methodology=methodology,
-                file_overlaps=overlapping,
-            ),
-            areas_population=areas_population(people),
-            region_population=region_population,
+            adds_up=totals.adds_up,
+            shortfall=totals.shortfall,
+            areas_population=totals.areas_population,
+            region_population=totals.region_population,
         )
     return ReportContext(
         created_at=datetime.fromisoformat(
@@ -514,7 +512,7 @@ def reports_by_areas(project: ProjectConfig) -> bool:
 
 def report_slugs(*, by_areas: bool) -> frozenset[str]:
     """The indicators the report reads: the areas' only for a report drawn by areas."""
-    return REPORT_SLUGS if by_areas else REPORT_SLUGS - _AREA_SLUGS
+    return REPORT_SLUGS if by_areas else _GRID_SLUGS
 
 
 def result_set_ids(

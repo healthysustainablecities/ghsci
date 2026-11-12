@@ -668,7 +668,10 @@ def test_area_all_cities_walkability_is_people_weighted() -> None:
 def test_areas_add_up_rule() -> None:
     import math
 
-    from ghsci.indicators.builtins.custom_areas import areas_add_up
+    from ghsci.indicators.builtins.custom_areas import area_totals
+
+    def areas_add_up(people: list[float | None], region: float | None) -> bool:
+        return area_totals(people, region, None, False).adds_up
 
     assert areas_add_up([60.0, 40.0], 100.0) is True
     assert areas_add_up([60.0, 40.0], 100.0 * (1 + 1e-7)) is True
@@ -684,7 +687,12 @@ def test_areas_add_up_rule() -> None:
 def test_areas_population_needs_every_area_counted() -> None:
     import math
 
-    from ghsci.indicators.builtins.custom_areas import areas_population
+    from ghsci.indicators.builtins.custom_areas import area_totals
+
+    def areas_population(people: list[float | None]) -> float | None:
+        totals = area_totals(people, 100.0, None, False)
+        assert totals.region_population == 100.0
+        return totals.areas_population
 
     assert areas_population([60.0, 40.0]) == 100.0
     assert areas_population([60.0, None]) is None
@@ -713,17 +721,11 @@ def test_unknown_totals_are_no_shortfall(
     file_overlaps: bool,
 ) -> None:
     """Not yet computed is not a shortfall: no reason, whatever else holds."""
-    from ghsci.indicators.builtins.custom_areas import areas_shortfall
+    from ghsci.indicators.builtins.custom_areas import area_totals
 
-    assert (
-        areas_shortfall(
-            area_people=area_people,
-            region_population=region,
-            methodology=methodology,
-            file_overlaps=file_overlaps,
-        )
-        is None
-    )
+    totals = area_totals(area_people, region, methodology, file_overlaps)
+    assert totals.shortfall is None
+    assert totals.adds_up is False
 
 
 @pytest.mark.parametrize("methodology", ["legacy_v4_16", "legacy_v0", None])
@@ -738,14 +740,13 @@ def test_the_shortfall_never_contradicts_the_sign_of_the_gap(
     edges (under the 10 m width rule, so not flagged); below it, whatever the file,
     the city's whole border cells or a partial cover; level, no reason. The flag
     decides only which sharing it was, never the side of the gap."""
-    from ghsci.indicators.builtins.custom_areas import areas_shortfall
+    from ghsci.indicators.builtins.custom_areas import area_totals
 
-    reason = areas_shortfall(
-        area_people=[areas_total / areas] * areas,
-        region_population=100.0,
-        methodology=methodology,
-        file_overlaps=file_overlaps,
+    totals = area_totals(
+        [areas_total / areas] * areas, 100.0, methodology, file_overlaps
     )
+    reason = totals.shortfall
+    assert totals.adds_up is (reason is None)
     if areas_total > 100.0:
         assert reason == ("overlap" if file_overlaps else "edge_slivers")
     elif areas_total < 100.0:
@@ -767,16 +768,8 @@ def test_the_shortfall_never_contradicts_the_sign_of_the_gap(
 def test_the_methodology_decides_whether_the_region_counts_its_border_cells_whole(
     methodology: str | None, expected: str
 ) -> None:
-    """The whole shortfall rule is ``areas_shortfall``'s: callers pass the methodology
+    """The whole shortfall rule is ``area_totals``': callers pass the methodology
     the results were computed with, none before a run."""
-    from ghsci.indicators.builtins.custom_areas import areas_shortfall
+    from ghsci.indicators.builtins.custom_areas import area_totals
 
-    assert (
-        areas_shortfall(
-            area_people=[60.0, 30.0],
-            region_population=100.0,
-            methodology=methodology,
-            file_overlaps=False,
-        )
-        == expected
-    )
+    assert area_totals([60.0, 30.0], 100.0, methodology, False).shortfall == expected

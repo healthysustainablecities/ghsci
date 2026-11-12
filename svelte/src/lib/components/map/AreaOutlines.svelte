@@ -11,7 +11,12 @@
 	// off before anything is counted).
 	import type * as GeoJSON from 'geojson';
 	import { FillLayer, GeoJSONSource, LineLayer, SymbolLayer } from 'svelte-maplibre-gl';
-	import { HOVER_ACCENT, areaOutlinePaint } from '#lib/components/layers/paint.js';
+	import {
+		AREA_OUTSIDE_FILL_PAINT,
+		AREA_OVERLAP_FILL_PAINT,
+		HOVER_ACCENT,
+		areaOutlinePaint
+	} from '#lib/components/layers/paint.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 
 	let { areas, outside }: { areas: GeoJSON.FeatureCollection; outside: GeoJSON.FeatureCollection } =
@@ -22,16 +27,13 @@
 </script>
 
 <GeoJSONSource id="preview-areas-outside" data={outside}>
-	<FillLayer
-		id="preview-areas-outside:fill"
-		paint={{ 'fill-color': '#6b7280', 'fill-opacity': 0.35 }}
-	/>
+	<FillLayer id="preview-areas-outside:fill" paint={AREA_OUTSIDE_FILL_PAINT} />
 </GeoJSONSource>
 <GeoJSONSource id="preview-areas" data={areas}>
 	<FillLayer
 		id="preview-areas:overlap"
 		filter={['==', ['get', 'overlaps'], true]}
-		paint={{ 'fill-color': '#f59e0b', 'fill-opacity': 0.25 }}
+		paint={AREA_OVERLAP_FILL_PAINT}
 	/>
 	<LineLayer id="preview-areas:outline" paint={areaOutlinePaint(theme)} />
 	{#if labelled}

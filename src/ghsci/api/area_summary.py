@@ -19,10 +19,9 @@ from ghsci.api.indicator_service import IndicatorListItem
 from ghsci.api.layers_service import feature_collection
 from ghsci.indicators.builtins.custom_areas import (
     AREA_COPY_SLUGS,
+    AREA_POPULATION_SLUG,
     AREA_TWINS,
-    areas_add_up,
-    areas_population,
-    areas_shortfall,
+    area_totals,
 )
 from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.loaders.builtins._custom_area_file import FILE_OVERLAPS_ATTRIBUTE
@@ -62,7 +61,7 @@ class AreaSummaryResponse(BaseModel):
     """The areas' ``area_population`` sums to the region's ``region_population`` within
     a relative 1e-6 (ADR 0021)."""
     shortfall: AreasShortfall | None
-    """Why the areas do not add up (``areas_shortfall``); None when they do, and while
+    """Why the areas do not add up (``AreaTotals.shortfall``); None when they do, and while
     either population is not yet known."""
     areas_population: float | None
     """The sum of the areas' ``area_population``; None when an area has none."""
@@ -116,8 +115,12 @@ def area_summary(
         for row in rows
     ]
     overlaps = any(row.properties.get(FILE_OVERLAPS_ATTRIBUTE) for row in rows)
-    area_people = [figures[row.id].get("area_population") for row in rows]
-    adds_up = areas_add_up(area_people, region_population)
+    totals = area_totals(
+        [figures[row.id].get(AREA_POPULATION_SLUG) for row in rows],
+        region_population,
+        methodology,
+        overlaps,
+    )
     return AreaSummaryResponse(
         indicators=[
             AreaIndicator(
@@ -130,15 +133,10 @@ def area_summary(
             for item in computed
         ],
         file_overlaps=overlaps,
-        adds_up_to_region=adds_up,
-        shortfall=areas_shortfall(
-            area_people=area_people,
-            region_population=region_population,
-            methodology=methodology,
-            file_overlaps=overlaps,
-        ),
-        areas_population=areas_population(area_people),
-        region_population=region_population,
+        adds_up_to_region=totals.adds_up,
+        shortfall=totals.shortfall,
+        areas_population=totals.areas_population,
+        region_population=totals.region_population,
         features=feature_collection(merged, cap=len(merged)).features,
     )
 

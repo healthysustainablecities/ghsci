@@ -6,6 +6,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+	import type { AreaSummary } from '#lib/api/areaSummary.js';
 	import { formatHeadline, formatNumber } from '#lib/utils.js';
 	import * as msg from '#lib/paraglide/messages.js';
 
@@ -22,7 +23,13 @@
 	const people = (value: number | null) => (value === null ? '—' : formatHeadline(value, 'people'));
 	// The areas' residents against the city's, said as the report says it.
 	const addUp = $derived(workspace.areasAddUp);
-	const notes = {
+	// One `areas_dont_add_up_${shortfall}` message per reason, as the report's
+	// `about_areas_${shortfall}`. Named, not looked up by a built key: a computed key
+	// on the messages namespace would keep every message in the bundle.
+	const notes: Record<
+		NonNullable<AreaSummary['shortfall']>,
+		typeof msg.areas_dont_add_up_partial
+	> = {
 		overlap: msg.areas_dont_add_up_overlap,
 		edge_slivers: msg.areas_dont_add_up_edge_slivers,
 		border_cells_whole: msg.areas_dont_add_up_border_cells_whole,
