@@ -1270,6 +1270,7 @@ def read_vector_features(
     ``WhereFilterError``.
     """
     import geopandas as gpd
+    import numpy as np
     import pandas as pd
     from pandas.errors import UndefinedVariableError
 
@@ -1407,14 +1408,17 @@ def read_vector_features(
     # collections' polygons included): a stray out-of-range point/line is dropped
     # there, and a file with no polygon at all must fail with the "no polygonal
     # area" error, not a CRS hint.
-    polygonal = [
-        part
-        for geom in gdf.geometry
-        if geom is not None
-        for part in polygonal_parts(geom)
-        if not part.is_empty
+    # One level down, as ``polygonal_parts``: a MultiPolygon's polygons bound what it
+    # does, and a collection's (Multi)Polygons are kept, its lines and points not.
+    parts = shapely.get_parts(np.asarray(gdf.geometry.array, dtype=object))
+    polygonal = parts[
+        np.isin(
+            shapely.get_type_id(parts),
+            (shapely.GeometryType.POLYGON, shapely.GeometryType.MULTIPOLYGON),
+        )
+        & ~shapely.is_empty(parts)
     ]
-    if polygonal:
+    if len(polygonal):
         box = shapely.geometry.box(*shapely.total_bounds(polygonal))
         try:
             validate_lonlat_bounds(box, context=f"polygon from {path!r}")
