@@ -11,7 +11,7 @@
 import css from 'maplibre-gl/dist/maplibre-gl.css?inline';
 
 // MapLibre's stylesheet sets `outline: none` on its zoom/compass controls at
-// `.maplibregl-ctrl-group button` (specificity 0,2,0), which beats app.css's
+// `.maplibregl-ctrl-group button` (specificity 0,1,1), which beats app.css's
 // forced-colours `:focus-visible` safety net (0,1,0) regardless of cascade
 // order. The override travels with MapLibre's own CSS, not app.css, so a page
 // with no map ships no `.maplibregl-` rule at all (map-load.spec.ts).
