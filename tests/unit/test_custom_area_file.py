@@ -368,7 +368,7 @@ def test_where_that_is_not_a_condition_is_worded_for_custom_areas(
         _check(path, where=where)
     message = str(refused.value)
     assert "ROI" not in message and f"'{where}'" in message
-    assert "kind == 'district'" in message
+    assert ("such as `pop == 1`" if where == "pop" else "kind == 'district'") in message
 
 
 @pytest.mark.parametrize("where", ["kind is None", "kind is not None"])
@@ -506,3 +506,17 @@ def test_a_where_too_long_to_evaluate_is_worded_as_a_filter(tmp_path: Path) -> N
     with pytest.raises(ValueError, match="^The where filter ") as refused:
         _check(path, where=where)
     assert "too long" in str(refused.value)
+    assert where not in str(refused.value) and len(str(refused.value)) < 400
+    assert "\u2026" in str(refused.value)
+
+
+def test_a_number_column_as_a_condition_says_what_to_write(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.gpkg", [box(0, 0, 1, 1)], flag=[1], kind=["a"])
+    with pytest.raises(ValueError, match="not a true/false condition") as number:
+        _check(path, where="flag")
+    assert "such as `flag == 1` (" in str(number.value)
+    assert "(a true/false column with blanks reads as numbers)" in str(number.value)
+    with pytest.raises(ValueError, match="not a true/false condition") as text:
+        _check(path, where="kind")
+    assert "such as kind == 'district'" in str(text.value)
+    assert "blanks" not in str(text.value)

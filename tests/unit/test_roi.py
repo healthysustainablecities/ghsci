@@ -1204,6 +1204,9 @@ def test_read_vector_features_where_that_is_not_a_condition_is_a_where_filter_er
         ("(pop > 1) & kind", True),
         ("pop > 1 or True", False),
         ("pop > 1 and 'x'", True),
+        ("(pop > 1 and kind) == True", True),
+        ("(pop and flag) == True", True),
+        ("(flag & pop) == 1", True),
     ],
 )
 def test_read_vector_features_where_operands_must_be_conditions(
@@ -1395,3 +1398,41 @@ def test_region_preview_with_a_bare_column_where_is_a_resolution_error(
     )
     with pytest.raises(RegionResolutionError, match="ROI: where filter"):
         preview_region(request, geocoder=None, deployment=None)
+
+
+def test_read_vector_features_names_the_number_column_to_write_instead(
+    tmp_path: Path,
+) -> None:
+    """A true/false column with blanks reads back as numbers: the refusal of a number
+    column as a condition says what to write, and why."""
+    path = tmp_path / "num.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", flag=[1], kind=["a"])
+    hint = "(a true/false column with blanks reads as numbers)"
+    for where in ("flag", "flag and kind == 'a'"):
+        with pytest.raises(WhereFilterError) as number:
+            read_vector_features(str(path), layer=None, where=where)
+        assert number.value.number_column == "flag"
+        assert "such as `flag == 1`" in str(number.value)
+        assert hint in str(number.value)
+    with pytest.raises(WhereFilterError) as text:
+        read_vector_features(str(path), layer=None, where="kind")
+    assert text.value.number_column is None
+    assert "such as kind == 'district'" in str(text.value)
+    assert hint not in str(text.value)
+
+
+def test_where_excerpt_keeps_at_most_80_characters_and_is_used_in_messages(
+    tmp_path: Path,
+) -> None:
+    from ghsci.roi._geometry import where_excerpt
+
+    assert where_excerpt("pop > 1") == "'pop > 1'"
+    assert where_excerpt("x" * 80) == repr("x" * 80)
+    assert where_excerpt("x" * 81) == repr("x" * 80 + "\u2026")
+    path = tmp_path / "long.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
+    where = " or ".join(["pop == 1"] * 2000)
+    with pytest.raises(WhereFilterError) as refused:
+        read_vector_features(str(path), layer=None, where=where)
+    assert len(str(refused.value)) < 400
+    assert where not in str(refused.value)

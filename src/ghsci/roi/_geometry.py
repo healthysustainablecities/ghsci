@@ -518,7 +518,7 @@ def parse_where_expression(where: str, *, context: str = "ROI") -> ast.Expressio
         tree = ast.parse(where, mode="eval")
     except SyntaxError as exc:
         raise WhereInvalidError(
-            f"{context}: where filter {where!r} is not a valid column-comparison "
+            f"{context}: where filter {where_excerpt(where)} is not a valid column-comparison "
             f"expression ({exc.msg}). Use comparisons of columns to literals "
             'combined with and/or — e.g. admin_level >= 8 and country == "ES". '
             "Column names must be plain identifiers (no spaces/backticks).",
@@ -529,7 +529,7 @@ def parse_where_expression(where: str, *, context: str = "ROI") -> ast.Expressio
         if not isinstance(node, _ALLOWED_WHERE_NODES):
             construct = type(node).__name__
             raise WhereInvalidError(
-                f"{context}: where filter {where!r} uses a disallowed construct "
+                f"{context}: where filter {where_excerpt(where)} uses a disallowed construct "
                 f"({construct}). Only column/literal comparisons "
                 "combined with and/or/not are allowed — function calls, "
                 "attribute access, and @-variables are rejected for safety.",
@@ -542,36 +542,62 @@ def parse_where_expression(where: str, *, context: str = "ROI") -> ast.Expressio
 _LOGICAL_BINOPS = (ast.BitAnd, ast.BitOr, ast.BitXor)
 
 
+def _is_logical(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.BoolOp)
+        or (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not | ast.Invert))
+        or (isinstance(node, ast.BinOp) and isinstance(node.op, _LOGICAL_BINOPS))
+    )
+
+
+def _operands(node: ast.AST) -> list[ast.AST]:
+    if isinstance(node, ast.BoolOp):
+        return list(node.values)
+    if isinstance(node, ast.UnaryOp):
+        return [node.operand]
+    if isinstance(node, ast.BinOp):
+        return [node.left, node.right]
+    return []
+
+
 def first_non_condition(
     tree: ast.Expression, is_condition_name: Callable[[str], bool]
 ) -> ast.AST | None:
     """The first part of a parsed ``where`` that is not a true/false condition, or
-    ``None``. The whole expression, and each operand of ``and`` / ``or`` / ``not`` /
-    ``&`` / ``|`` / ``^`` / ``~``, must be a comparison, another such logical
+    ``None``. The whole expression, and each operand of every ``and`` / ``or`` /
+    ``not`` / ``&`` / ``|`` / ``^`` / ``~`` anywhere in it (inside a comparison too:
+    ``(pop and flag) == True``), must be a comparison, another such logical
     operation, a boolean constant, or a ``Name`` for which ``is_condition_name``
     holds (a boolean column). pandas would otherwise take a number column bitwise
-    and a text column by truthiness. Walked without recursion: a long chain of
-    ``|`` nests deeply."""
-    stack: list[ast.AST] = [tree.body]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, ast.BoolOp):
-            stack.extend(node.values)
-        elif isinstance(node, ast.UnaryOp) and isinstance(
-            node.op, ast.Not | ast.Invert
-        ):
-            stack.append(node.operand)
-        elif isinstance(node, ast.BinOp) and isinstance(node.op, _LOGICAL_BINOPS):
-            stack.extend((node.left, node.right))
-        elif isinstance(node, ast.Compare):
-            continue
-        elif isinstance(node, ast.Constant) and isinstance(node.value, bool):
-            continue
-        elif isinstance(node, ast.Name) and is_condition_name(node.id):
-            continue
-        else:
-            return node
+    and a text column by truthiness. Walked without recursion (``ast.walk``): a long
+    chain of ``|`` nests deeply."""
+
+    def is_condition(node: ast.AST) -> bool:
+        return (
+            _is_logical(node)
+            or isinstance(node, ast.Compare)
+            or (isinstance(node, ast.Constant) and isinstance(node.value, bool))
+            or (isinstance(node, ast.Name) and is_condition_name(node.id))
+        )
+
+    if not is_condition(tree.body):
+        return tree.body
+    for node in ast.walk(tree):
+        if _is_logical(node):
+            for operand in _operands(node):
+                if not is_condition(operand):
+                    return operand
     return None
+
+
+WHERE_EXCERPT_LENGTH = 80
+
+
+def where_excerpt(text: str) -> str:
+    """``text`` as quoted in a message: at most the first 80 characters, then ``…``."""
+    if len(text) > WHERE_EXCERPT_LENGTH:
+        text = text[:WHERE_EXCERPT_LENGTH] + "\u2026"
+    return repr(text)
 
 
 @dataclass(frozen=True)
@@ -1011,7 +1037,7 @@ class WhereMatchedNothingError(ValueError):
 
     def __init__(self, where: str, *, path: str) -> None:
         super().__init__(
-            f"ROI: where filter {where!r} matched zero rows in {path!r}. "
+            f"ROI: where filter {where_excerpt(where)} matched zero rows in {path!r}. "
             "Check the filter expression — safe column-comparison grammar."
         )
         self.where = where
@@ -1039,15 +1065,21 @@ class WhereFilterError(ValueError):
         not_a_condition: bool = False,
         operand: str | None = None,
         too_long: bool = False,
+        number_column: str | None = None,
     ) -> None:
         if too_long:
             advice = "Write a shorter filter."
+        elif number_column is not None:
+            advice = (
+                f"Write a comparison, such as `{number_column} == 1` "
+                "(a true/false column with blanks reads as numbers)."
+            )
         elif not_a_condition:
             advice = "Write a comparison, such as kind == 'district'."
         else:
             advice = "Compare each column with a value of its own type."
         super().__init__(
-            f"ROI: where filter {where!r} cannot be evaluated on {path!r} "
+            f"ROI: where filter {where_excerpt(where)} cannot be evaluated on {path!r} "
             f"({reason}). {advice}"
         )
         self.where = where
@@ -1056,6 +1088,7 @@ class WhereFilterError(ValueError):
         self.not_a_condition = not_a_condition
         self.operand = operand
         self.too_long = too_long
+        self.number_column = number_column
 
 
 class WhereUnknownColumnError(ValueError):
@@ -1067,7 +1100,7 @@ class WhereUnknownColumnError(ValueError):
 
     def __init__(self, where: str, *, path: str, columns: tuple[str, ...]) -> None:
         super().__init__(
-            f"ROI: where filter {where!r} names a column {path!r} does not have. "
+            f"ROI: where filter {where_excerpt(where)} names a column {path!r} does not have. "
             f"It has: {', '.join(columns)}."
         )
         self.where = where
@@ -1168,6 +1201,13 @@ def read_vector_features(
             return name in columns and pd.api.types.is_bool_dtype(gdf[name].dtype)
 
         def refuse_non_condition(part: ast.AST) -> NoReturn:
+            number_column = (
+                part.id
+                if isinstance(part, ast.Name)
+                and part.id in columns
+                and pd.api.types.is_numeric_dtype(gdf[part.id].dtype)
+                else None
+            )
             if part is tree.body:
                 raise WhereFilterError(
                     where,
@@ -1176,17 +1216,19 @@ def read_vector_features(
                         "it is not a true/false condition (e.g. `kind == 'district'`)"
                     ),
                     not_a_condition=True,
+                    number_column=number_column,
                 )
             operand = ast.unparse(part)
             raise WhereFilterError(
                 where,
                 path=path,
                 reason=(
-                    f"`{operand}` is not a true/false condition "
+                    f"`{where_excerpt(operand)[1:-1]}` is not a true/false condition "
                     "(e.g. `kind == 'district'`)"
                 ),
                 not_a_condition=True,
                 operand=operand,
+                number_column=number_column,
             )
 
         # Before pandas evaluates it (a text operand is taken by truthiness): a name
