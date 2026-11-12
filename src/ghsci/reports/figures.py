@@ -258,20 +258,10 @@ def map_svg(
         )
         return shapely.normalize(shapely.set_precision(flipped, SVG_GRID))
 
-    coloured: list[tuple[Any, str]] = []
-    edges: list[Any] = []
-    for geometry, colour in cells:
-        if colour is not None:
-            coloured.append((geometry, colour))
-        if outline:
-            edges.append(shapely.boundary(geometry))
-    if overlapping:
-        fills = sorted(coloured, key=lambda cell: -shapely.area(cell[0]))
-    else:
-        by_colour: dict[str, list[Any]] = {}
-        for geometry, colour in coloured:
-            by_colour.setdefault(colour, []).append(geometry)
-        fills = [(_merge(by_colour[colour]), colour) for colour in sorted(by_colour)]
+    cells = list(cells)
+    coloured = [(geometry, colour) for geometry, colour in cells if colour is not None]
+    fills = _largest_first(coloured) if overlapping else _merged_by_colour(coloured)
+    edges = _edges([geometry for geometry, _ in cells]) if outline else None
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(width_pt)} '
         f'{_n(height_pt)}" width="{_n(width_pt)}pt" height="{_n(height_pt)}pt">'
@@ -292,10 +282,10 @@ def map_svg(
             f'fill-rule="evenodd" d="{_path(to_svg(shape))}"/>'
         )
     parts.append("</g>")
-    if edges:  # one path, an edge two polygons share drawn once
+    if edges is not None:
         parts.append(
             f'<path fill="none" stroke="#ffffff" stroke-width="{_AREA_EDGE:g}" '
-            f'd="{_path(to_svg(shapely.union_all(edges)))}"/>'
+            f'd="{_path(to_svg(edges))}"/>'
         )
     if len(on_top):
         parts.append(
@@ -304,6 +294,29 @@ def map_svg(
         )
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
+
+
+def _largest_first(coloured: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
+    """Overlapping polygons, each filled on its own, largest first: one inside
+    another is painted over it and stays seen."""
+    return sorted(coloured, key=lambda cell: -shapely.area(cell[0]))
+
+
+def _merged_by_colour(coloured: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
+    """The polygons of each colour merged into one shape, by colour: no seams
+    between cells of one colour."""
+    by_colour: dict[str, list[Any]] = {}
+    for geometry, colour in coloured:
+        by_colour.setdefault(colour, []).append(geometry)
+    return [(_merge(by_colour[colour]), colour) for colour in sorted(by_colour)]
+
+
+def _edges(geometries: list[Any]) -> Any | None:
+    """Every polygon's edge as one shape, an edge two polygons share once; None
+    without polygons."""
+    if not geometries:
+        return None
+    return shapely.union_all([shapely.boundary(g) for g in geometries])
 
 
 NO_DATA_FILL = "#c8c8c8"

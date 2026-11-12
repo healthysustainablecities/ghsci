@@ -75,8 +75,9 @@ class SkippedRow:
     row: int
     reason: SkipReason
     whole: Any | None = None
-    """For a row skipped as ``outside_region``: its polygonal part, as uploaded, so the
-    preview can draw where the file lies. The loader ignores it."""
+    """For a row skipped as ``outside_region``, always: its polygonal part, as
+    uploaded, so the preview can draw where the file lies. None for ``no_polygon``.
+    The loader ignores it."""
 
 
 @dataclass(frozen=True)
@@ -256,7 +257,7 @@ def check_area_file(
             ) from exc
         if exc.not_a_condition:
             part = (
-                f" (`{where_excerpt(exc.operand)[1:-1]}` is not one)"
+                f" (`{where_excerpt(exc.operand, quoted=False)}` is not one)"
                 if exc.operand
                 else ""
             )

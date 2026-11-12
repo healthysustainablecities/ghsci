@@ -8,7 +8,9 @@ pyproj.
 from __future__ import annotations
 
 import ast
+import io
 import math
+import tokenize
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -549,24 +551,51 @@ def respell_where(where: str, *, from_gdal: bool = False) -> str | None:
     ``from_gdal``, is not in GDAL's comparison subset).
 
     By default only ``&`` / ``|`` become ``and`` / ``or``, as pandas does before it
-    parses a ``query`` / ``eval``: the result parses to the tree pandas evaluates
-    (``a >= 8 & b == "ES"`` is ``(a >= 8) and (b == "ES")``, not Python's
-    ``a >= (8 & b) == "ES"``).
+    parses a ``query`` / ``eval`` (``_pandas_booleans``): the result parses to the
+    tree pandas evaluates (``a >= 8 & b == "ES"`` is ``(a >= 8) and (b == "ES")``,
+    not Python's ``a >= (8 & b) == "ES"``).
 
     ``from_gdal`` instead reads GDAL's comparison subset (``=``, ``<>``, ``AND``,
     ``OR``, ``NOT``, ``IN``, ``'…'`` strings with ``''`` for a quote) and writes it
-    in the region grammar. It only respells: the result is validated like any
-    other filter, so nothing more is allowed.
+    in the region grammar (``_gdal_comparisons``). It only respells: the result is
+    validated like any other filter, so nothing more is allowed.
 
     Comments are dropped in both modes, on purpose: ``#`` is not comment syntax in
     GDAL/OGR SQL, so no valid legacy filter carries one."""
-    import io
-    import tokenize
+    tokens = _where_tokens(where)
+    if tokens is None:
+        return None
+    pieces = _gdal_comparisons(tokens) if from_gdal else _pandas_booleans(tokens)
+    if pieces is None:
+        return None
+    return " ".join(piece for piece in pieces if piece.strip())
 
+
+def _where_tokens(where: str) -> list[tokenize.TokenInfo] | None:
+    """``where``'s Python tokens, or None when it does not tokenize."""
     try:
-        tokens = list(tokenize.generate_tokens(io.StringIO(where.strip()).readline))
+        return list(tokenize.generate_tokens(io.StringIO(where.strip()).readline))
     except (tokenize.TokenError, SyntaxError):
         return None
+
+
+def _pandas_booleans(tokens: list[tokenize.TokenInfo]) -> list[str]:
+    """``tokens`` written out with ``&`` / ``|`` as ``and`` / ``or``, comments
+    dropped."""
+    pieces: list[str] = []
+    for token in tokens:
+        kind, text = token.type, token.string
+        if kind == tokenize.COMMENT:
+            text = ""
+        elif kind == tokenize.OP and text in _PANDAS_BOOLEANS:
+            text = _PANDAS_BOOLEANS[text]
+        pieces.append(text)
+    return pieces
+
+
+def _gdal_comparisons(tokens: list[tokenize.TokenInfo]) -> list[str] | None:
+    """``tokens`` read as GDAL's comparison subset and written in the region
+    grammar, comments dropped; None for a string GDAL would not read as one."""
     pieces: list[str] = []
     literal: str | None = None  # the string just written, which '' continues
     end = (0, 0)
@@ -574,9 +603,6 @@ def respell_where(where: str, *, from_gdal: bool = False) -> str | None:
         kind, text = token.type, token.string
         if kind == tokenize.COMMENT:
             text = ""
-        elif not from_gdal:
-            if kind == tokenize.OP and text in _PANDAS_BOOLEANS:
-                text = _PANDAS_BOOLEANS[text]
         elif kind == tokenize.STRING:
             if len(text) < 2 or text[0] != "'" or text[-1] != "'":
                 return None  # "…" is an identifier in SQL; prefixes are Python's
@@ -606,7 +632,7 @@ def respell_where(where: str, *, from_gdal: bool = False) -> str | None:
                 text = _SQL_WORDS[text.upper()]
         pieces.append(text)
         end = token.end
-    return " ".join(piece for piece in pieces if piece.strip())
+    return pieces
 
 
 def parse_where_as_pandas(where: str) -> ast.Expression:
@@ -673,11 +699,14 @@ def first_non_condition(
 WHERE_EXCERPT_LENGTH = 80
 
 
-def where_excerpt(text: str) -> str:
-    """``text`` as quoted in a message: at most the first 80 characters, then ``…``."""
+def where_excerpt(text: str, *, quoted: bool = True) -> str:
+    """``text`` as quoted in a message: at most the first 80 characters, then ``…``.
+    Not ``quoted``: the same, escaped as quoted, without the quotes (for a message
+    that sets it in backticks)."""
     if len(text) > WHERE_EXCERPT_LENGTH:
         text = text[:WHERE_EXCERPT_LENGTH] + "\u2026"
-    return repr(text)
+    excerpt = repr(text)
+    return excerpt if quoted else excerpt[1:-1]
 
 
 @dataclass(frozen=True)
@@ -721,7 +750,7 @@ def coerce_to_polygonal(geom: Any, *, context: str) -> Any:
     """
     polygonal: Any
     parts = polygonal_parts(geom)
-    if isinstance(geom, shapely.geometry.Polygon | shapely.geometry.MultiPolygon):
+    if len(parts) == 1 and parts[0] is geom:  # a (Multi)Polygon is its own part
         polygonal = geom
     elif parts:
         polygonal = shapely.ops.unary_union(parts)
@@ -1098,7 +1127,6 @@ class SourceCrsBoundsError(ValueError):
         *,
         bounds: tuple[float, float, float, float],
         source_crs: str,
-        path: str,
         source_crs_used: bool = True,
         declared_file_crs: str | None = None,
     ) -> None:
@@ -1107,7 +1135,6 @@ class SourceCrsBoundsError(ValueError):
         self.source_crs = source_crs
         self.source_crs_used = source_crs_used
         self.declared_file_crs = declared_file_crs
-        self.path = path
 
 
 class WhereMatchedNothingError(ValueError):
@@ -1120,8 +1147,6 @@ class WhereMatchedNothingError(ValueError):
             f"ROI: where filter {where_excerpt(where)} matched zero rows in {path!r}. "
             "Check the filter expression — safe column-comparison grammar."
         )
-        self.where = where
-        self.path = path
 
 
 class WhereFilterError(ValueError):
@@ -1250,7 +1275,8 @@ def read_vector_features(
 
     # Validate the filter BEFORE touching the filesystem: ``query`` is an eval
     # sink, so a malformed/unsafe expression must fail loud, not read the file.
-    tree = parse_where_expression(where) if where is not None else None
+    if where is not None:
+        parse_where_expression(where)
     if check_layers is not None:
         listed = gpd.list_layers(path)
         names = listed["name"].tolist()
@@ -1274,7 +1300,10 @@ def read_vector_features(
     gdf = gpd.read_file(path, **read_kwargs)
     if not isinstance(gdf, gpd.GeoDataFrame) or gdf.active_geometry_name is None:
         raise NoGeometryError(path=path, layer=layer)
-    if where is not None and tree is not None:
+    if where is not None:
+        # The operands are pandas' (``&`` / ``|`` below a comparison), on the tree
+        # it evaluates; the grammar was checked on the plain parse.
+        tree = parse_where_as_pandas(where)
         columns = gdf.columns
 
         def is_bool_column(name: str) -> bool:
@@ -1303,7 +1332,7 @@ def read_vector_features(
                 where,
                 path=path,
                 reason=(
-                    f"`{where_excerpt(operand)[1:-1]}` is not a true/false condition "
+                    f"`{where_excerpt(operand, quoted=False)}` is not a true/false condition "
                     "(e.g. `kind == 'district'`)"
                 ),
                 not_a_condition=True,
@@ -1313,9 +1342,6 @@ def read_vector_features(
 
         # Before pandas evaluates it (a text operand is taken by truthiness): a name
         # that is not a column is left to ``eval``, which knows unknown ones.
-        # The operands are pandas' (``&`` / ``|`` below a comparison), on the tree it
-        # evaluates; the grammar was checked on the plain parse.
-        tree = parse_where_as_pandas(where)
         part = first_non_condition(
             tree, lambda name: name not in columns or is_bool_column(name)
         )
@@ -1408,7 +1434,6 @@ def read_vector_features(
                 f"{exc} {advice}",
                 bounds=box.bounds,
                 source_crs=source_crs,
-                path=path,
                 source_crs_used=source_crs_used,
                 declared_file_crs=declared_file_crs,
             ) from exc

@@ -949,25 +949,23 @@ def _areas_note(cat: Catalogue, areas: ReportAreas, not_recorded: str) -> str:
     """Whether the areas' residents add up to the city's, and if not, why; only
     their count while either total is unknown. Then what an area in grey means:
     the maps by areas fill an area with no value in the no-data grey."""
-    return f"{_areas_total(cat, areas, not_recorded)} {cat.t('about_areas_no_value')}"
 
+    def people(residents: float | None) -> str:
+        return not_recorded if residents is None else cat.number(residents)
 
-def _areas_total(cat: Catalogue, areas: ReportAreas, not_recorded: str) -> str:
     count = areas.count  # a number: the message picks its plural form
     if areas.adds_up:
-        return cat.t("about_areas_add_up", count=count)
-    if areas.shortfall is None:
-        return cat.t("about_areas_count", count=count)
-    return cat.t(
-        f"about_areas_{areas.shortfall}",
-        count=count,
-        areas=_people(cat, areas.areas_population, not_recorded),
-        city=_people(cat, areas.region_population, not_recorded),
-    )
-
-
-def _people(cat: Catalogue, residents: float | None, not_recorded: str) -> str:
-    return not_recorded if residents is None else cat.number(residents)
+        total = cat.t("about_areas_add_up", count=count)
+    elif areas.shortfall is None:
+        total = cat.t("about_areas_count", count=count)
+    else:
+        total = cat.t(
+            f"about_areas_{areas.shortfall}",
+            count=count,
+            areas=people(areas.areas_population),
+            city=people(areas.region_population),
+        )
+    return f"{total} {cat.t('about_areas_no_value')}"
 
 
 def _imagery(cat: Catalogue, imagery: ReportImagery, not_recorded: str) -> str:

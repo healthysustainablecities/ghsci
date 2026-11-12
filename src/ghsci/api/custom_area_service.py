@@ -103,12 +103,8 @@ class CustomAreasPreview(BaseModel):
 
 
 def _preview_from_checked(checked: CheckedAreas, region: Any) -> CustomAreasPreview:
-    drawn_outside = [
-        s
-        for s in [r for r in checked.skipped if r.reason == "outside_region"][
-            :SKIPPED_ROWS_LISTED
-        ]
-        if s.whole is not None
+    drawn_outside = [r for r in checked.skipped if r.reason == "outside_region"][
+        :SKIPPED_ROWS_LISTED
     ]
     x0, y0, x1, y1 = (
         float(b)
