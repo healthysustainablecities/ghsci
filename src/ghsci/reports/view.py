@@ -947,7 +947,12 @@ def _about(
 
 def _areas_note(cat: Catalogue, areas: ReportAreas, not_recorded: str) -> str:
     """Whether the areas' residents add up to the city's, and if not, why; only
-    their count while either total is unknown."""
+    their count while either total is unknown. Then what an area in grey means:
+    the maps by areas fill an area with no value in the no-data grey."""
+    return f"{_areas_total(cat, areas, not_recorded)} {cat.t('about_areas_no_value')}"
+
+
+def _areas_total(cat: Catalogue, areas: ReportAreas, not_recorded: str) -> str:
     count = areas.count  # a number: the message picks its plural form
     if areas.adds_up:
         return cat.t("about_areas_add_up", count=count)

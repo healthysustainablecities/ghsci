@@ -202,8 +202,8 @@ def build_context(
         values = results.get(shown, {})
         if not any(i in shapes for i in values):
             continue
-        # every area, one without a value as NaN: outlined and left unfilled, not a
-        # hole in the city; a grid map draws only its valued cells
+        # every area, one without a value as NaN: filled in the no-data grey and
+        # outlined, not a hole in the city; a grid map draws only its valued cells
         valued = (
             [(shapes[i], values.get(i, math.nan)) for i in sorted(shapes)]
             if by_areas

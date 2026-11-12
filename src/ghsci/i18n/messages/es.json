@@ -303,6 +303,7 @@
 			}
 		}
 	],
+	"about_areas_no_value": "Las áreas en gris no tienen valor en un mapa, por ejemplo porque nadie vive allí.",
 	"about_credits": "Créditos y licencias de los datos",
 	"about_licence": "Licencia: {licence}",
 	"licence_not_stated": "Licencia no indicada"

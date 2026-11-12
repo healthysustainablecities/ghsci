@@ -303,6 +303,7 @@
 			}
 		}
 	],
+	"about_areas_no_value": "Areas in grey have no value on a map, for example because no one lives there.",
 	"about_credits": "Data credits and licences",
 	"about_licence": "Licence: {licence}",
 	"licence_not_stated": "Licence not stated"

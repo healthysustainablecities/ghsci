@@ -696,24 +696,39 @@ def _areas_note(tag: str, **fields: object) -> str | None:
     return labels.get("Áreas" if tag == "es" else "Areas")
 
 
+_GREY = {
+    "en": " Areas in grey have no value on a map, for example because no one lives "
+    "there.",
+    "es": " Las áreas en gris no tienen valor en un mapa, por ejemplo porque nadie "
+    "vive allí.",
+}
+
+
+def _areas_total(tag: str, **fields: object) -> str:
+    """The areas note before its closing sentence on the grey areas."""
+    note = _areas_note(tag, **fields)
+    assert note is not None and note.endswith(_GREY[tag])
+    return note.removesuffix(_GREY[tag])
+
+
 def test_the_about_page_says_the_areas_add_up_to_the_city() -> None:
-    assert _areas_note("en") == (
+    assert _areas_total("en") == (
         "The figures are reported for 4 areas. Their residents add up to the city's."
     )
 
 
 def test_the_about_page_gives_only_the_count_while_the_totals_are_unknown() -> None:
     """Neither adding up nor short: a total not yet computed claims nothing."""
-    note = _areas_note("en", adds_up=False, region_population=None)
+    note = _areas_total("en", adds_up=False, region_population=None)
     assert note == "The figures are reported for 4 areas."
-    assert _areas_note("en", adds_up=False, count=1) == (
+    assert _areas_total("en", adds_up=False, count=1) == (
         "The figures are reported for 1 area."
     )
-    assert _areas_note("es", adds_up=False) == "Las cifras se presentan para 4 áreas."
+    assert _areas_total("es", adds_up=False) == "Las cifras se presentan para 4 áreas."
 
 
 def test_the_about_page_says_overlapping_areas_count_people_in_each() -> None:
-    note = _areas_note(
+    note = _areas_total(
         "en",
         adds_up=False,
         shortfall="overlap",
@@ -727,7 +742,7 @@ def test_the_about_page_says_overlapping_areas_count_people_in_each() -> None:
 
 
 def test_the_about_page_says_edge_slivers_count_people_in_both_areas() -> None:
-    note = _areas_note(
+    note = _areas_total(
         "en",
         adds_up=False,
         shortfall="edge_slivers",
@@ -738,14 +753,14 @@ def test_the_about_page_says_edge_slivers_count_people_in_both_areas() -> None:
         "the city's 1,000,000: thin slivers along shared edges count their "
         "residents in both areas."
     )
-    assert _areas_note("es", adds_up=False, shortfall="edge_slivers").endswith(  # type: ignore[union-attr]
+    assert _areas_total("es", adds_up=False, shortfall="edge_slivers").endswith(
         "las franjas finas a lo largo de los bordes compartidos cuentan a sus "
         "residentes en ambas áreas."
     )
 
 
 def test_the_about_page_says_the_areas_leave_part_of_the_city_out() -> None:
-    note = _areas_note(
+    note = _areas_total(
         "en", adds_up=False, shortfall="partial", areas_population=800_000.0
     )
     assert note == (
@@ -755,7 +770,7 @@ def test_the_about_page_says_the_areas_leave_part_of_the_city_out() -> None:
 
 
 def test_the_about_page_says_legacy_counts_the_citys_border_cells_whole() -> None:
-    note = _areas_note(
+    note = _areas_total(
         "en",
         adds_up=False,
         shortfall="border_cells_whole",
@@ -766,25 +781,35 @@ def test_the_about_page_says_legacy_counts_the_citys_border_cells_whole() -> Non
         "the city's 1,000,000: under legacy GHSCI 4.16 the city counts every grid "
         "cell that touches it whole, so it includes people the areas leave out."
     )
-    assert _areas_note("es", adds_up=False, shortfall="border_cells_whole").endswith(  # type: ignore[union-attr]
+    assert _areas_total("es", adds_up=False, shortfall="border_cells_whole").endswith(
         "así que incluye personas que las áreas dejan fuera."
     )
 
 
 def test_the_areas_note_says_one_area_not_1_areas() -> None:
-    assert _areas_note("en", count=1) == (
+    assert _areas_total("en", count=1) == (
         "The figures are reported for 1 area. Its residents add up to the city's."
     )
-    assert _areas_note("es", count=1).startswith(  # type: ignore[union-attr]
+    assert _areas_total("es", count=1).startswith(
         "Las cifras se presentan para 1 área. "
     )
-    assert _areas_note("en", count=2).startswith(  # type: ignore[union-attr]
+    assert _areas_total("en", count=2).startswith(
         "The figures are reported for 2 areas. "
     )
 
 
 def test_the_areas_note_is_in_the_reports_language() -> None:
-    assert _areas_note("es").startswith("Las cifras se presentan para 4 áreas.")  # type: ignore[union-attr]
+    assert _areas_total("es").startswith("Las cifras se presentan para 4 áreas.")
+
+
+def test_the_areas_note_explains_the_grey_areas() -> None:
+    """A map by areas fills an area with no value in grey; the note says why."""
+    assert _areas_note("en").endswith(_GREY["en"])  # type: ignore[union-attr]
+    assert _areas_note("en", adds_up=False, region_population=None) == (
+        "The figures are reported for 4 areas. Areas in grey have no value on a "
+        "map, for example because no one lives there."
+    )
+    assert _areas_note("es").endswith(_GREY["es"])  # type: ignore[union-attr]
 
 
 def test_a_report_by_grid_cells_has_no_areas_note() -> None:

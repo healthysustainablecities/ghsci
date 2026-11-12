@@ -242,11 +242,8 @@ def map_svg(
     the cells as a whole (no seams, no double opacity where colours meet).
     ``overlapping`` polygons (areas that overlap) are filled one by one instead,
     largest first, so an area inside another is painted over it and stays seen.
-    An area with no fill is painted white, in its place in that order, over the
-    part of it that larger filled areas cover (its intersection with their
-    union), so no parent's colour shows through it; where no larger filled area
-    covers it over a positive area it gets no fill, and is only outlined, as in
-    a file without overlap.
+    A polygon with no fill is only outlined (``report_map`` gives an area with
+    no value ``NO_DATA_FILL``, so it is painted like any other).
     Coordinates are snapped to a 0.1 pt grid and normalised, so the same cells
     give the same bytes on any machine.
     """
@@ -263,14 +260,13 @@ def map_svg(
 
     coloured: list[tuple[Any, str]] = []
     edges: list[Any] = []
-    cells = list(cells)
     for geometry, colour in cells:
         if colour is not None:
             coloured.append((geometry, colour))
         if outline:
             edges.append(shapely.boundary(geometry))
     if overlapping:
-        fills = _largest_first(cells)
+        fills = sorted(coloured, key=lambda cell: -shapely.area(cell[0]))
     else:
         by_colour: dict[str, list[Any]] = {}
         for geometry, colour in coloured:
@@ -310,46 +306,12 @@ def map_svg(
     return "\n".join(parts) + "\n"
 
 
-_NO_DATA_FILL = "#ffffff"
-"""The fill ``map_svg`` paints an overlapping area with no value in."""
+NO_DATA_FILL = "#c8c8c8"
+"""The fill of an area with no value on a map by areas: a neutral grey, no colour
+any area map's scale can draw. A grid map leaves its cells with none unfilled."""
 
 _AREA_EDGE = 0.5
 """The width, in points, of the white edge ``map_svg`` draws around each area."""
-
-
-def _largest_first(cells: list[tuple[Any, str | None]]) -> list[tuple[Any, str]]:
-    """``map_svg``'s fills for areas that overlap: the areas largest first, each
-    filled area in its colour, each area with no fill as the white part of it
-    that larger filled areas cover (skipped where that part has no area). The
-    larger filled areas an area meets are found in a tree of the filled areas,
-    so the cost grows with what lies under each area, not with all larger ones."""
-    ordered = sorted(cells, key=lambda cell: -shapely.area(cell[0]))
-    filled = [i for i, (_, colour) in enumerate(ordered) if colour is not None]
-    tree = shapely.STRtree([ordered[i][0] for i in filled])
-    fills: list[tuple[Any, str]] = []
-    for i, (geometry, colour) in enumerate(ordered):
-        if colour is not None:
-            fills.append((geometry, colour))
-            continue
-        under = [
-            ordered[filled[k]][0]
-            for k in sorted(tree.query(geometry, predicate="intersects"))
-            if filled[k] < i
-        ]
-        if not under:
-            continue
-        covered = _polygonal(shapely.intersection(geometry, shapely.union_all(under)))
-        if shapely.area(covered) > 0:
-            fills.append((covered, _NO_DATA_FILL))
-    return fills
-
-
-def _polygonal(geometry: Any) -> Any:
-    """The polygons of ``geometry``, without the lines or points an
-    intersection leaves where shapes only touch."""
-    parts = shapely.get_parts(geometry)
-    polygons = parts[shapely.area(parts) > 0]
-    return shapely.union_all(polygons) if len(polygons) else shapely.Polygon()
 
 
 def _merge(geometries: list[Any]) -> Any:
@@ -535,7 +497,7 @@ MAP_KINDS: dict[str, MapKind] = {
 #: green space access draws 0 % rather than leaving it undrawn.
 AREA_MAP_KINDS: dict[str, MapKind] = {
     "heat_vulnerability": MapKind(False, (0.0, 100.0), (0.0, 100.0), captioned=True),
-    # An area at 0 % is a value, the ramp's white end; only one with none is unfilled.
+    # An area at 0 % is a value, the ramp's white end; one with none is grey.
     "green_space_access": replace(MAP_KINDS["green_space_access"], empty_at_zero=False),
 }
 
@@ -968,8 +930,8 @@ def report_map(
     """A map for the report: ``cells`` (projected polygons with their value;
     NaN for none) coloured as legacy colours them, inside legacy's extent, with
     the polygons ``on_top`` over them. ``by_areas``: the polygons are custom
-    areas, drawn on their area kind (``map_kind``), outlined, and framed on the
-    areas and ``boundary`` together;
+    areas, drawn on their area kind (``map_kind``), an area with no value in
+    ``NO_DATA_FILL``, outlined, and framed on the areas and ``boundary`` together;
     ``overlapping``: they overlap, and are painted largest first (``map_svg``)."""
     kind = map_kind(name, by_areas)
     geometries, values = zip(*cells, strict=True)
@@ -996,7 +958,12 @@ def report_map(
     svg = map_svg(
         zip(
             geometries,
-            (cell_colour(kind, v, vmin, vmax, colours) for v in values),
+            (
+                NO_DATA_FILL
+                if by_areas and math.isnan(v)
+                else cell_colour(kind, v, vmin, vmax, colours)
+                for v in values
+            ),
             strict=True,
         ),
         extent=extent,
