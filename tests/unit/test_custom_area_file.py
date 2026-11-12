@@ -444,3 +444,23 @@ def test_choosing_a_layer_with_no_shapes_is_worded(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="'layer_styles' has no shapes") as refused:
         _check(str(path), layer="layer_styles")
     assert "ROI" not in str(refused.value)
+
+
+def test_any_other_read_failure_is_worded_and_logged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from ghsci.loaders.builtins import _custom_area_file
+
+    def _raise(*_a: Any, **_k: Any) -> Any:
+        raise AttributeError("'DataFrame' object has no attribute 'crs'")
+
+    monkeypatch.setattr(_custom_area_file, "read_vector_features", _raise)
+    path = _write(tmp_path / "a.gpkg", [box(0, 0, 1, 1)])
+    with caplog.at_level(logging.WARNING, logger=_custom_area_file.__name__):
+        with pytest.raises(ValueError, match="^The file could not be read: ") as e:
+            _check(path)
+    assert "no attribute 'crs'" in str(e.value)
+    assert isinstance(e.value.__cause__, AttributeError)
+    assert any(r.exc_info for r in caplog.records)

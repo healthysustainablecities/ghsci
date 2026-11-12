@@ -9,6 +9,7 @@ loader puts its prefix before them (``lower_first``).
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -26,6 +27,8 @@ from ghsci.roi._geometry import (
     read_vector_features,
     resolve_metric_crs,
 )
+
+logger = logging.getLogger(__name__)
 
 ANALYSED_SHARE_ATTRIBUTE = "analysed_share"
 """The share of an area, as uploaded, that lies inside the analysis region."""
@@ -190,7 +193,8 @@ def check_area_file(
     Raises ``ValueError`` for a file that cannot be read, an invalid ``source_crs``, a
     file with several layers and none chosen, a file or layer with no shapes, a
     ``where`` filter that is unsafe, cannot be evaluated or matches no row, an unknown
-    ``name_column``, no polygon at all, or no polygon touching the region."""
+    ``name_column``, no polygon at all, or no polygon touching the region. Any other
+    failure to read the file is worded as one it could not read, and logged."""
     import pyproj
     from pyogrio.errors import DataLayerError, DataSourceError
 
@@ -283,6 +287,15 @@ def check_area_file(
         raise ValueError(
             "The file has no shapes: it is a table of attributes only. Upload a "
             "GeoPackage, GeoJSON or FlatGeobuf file of polygons."
+        ) from exc
+    except _LayerChoiceError:
+        raise
+    except Exception as exc:
+        # Opening and reading the user's file can fail in ways the handlers above
+        # do not know (a GDAL driver, pandas, geopandas): word it, keep the cause.
+        logger.warning("reading the custom areas file %r failed", path, exc_info=True)
+        raise ValueError(
+            f"The file could not be read: {str(exc) or type(exc).__name__}"
         ) from exc
     frame = features.frame
     columns = list(attribute_columns(frame))
