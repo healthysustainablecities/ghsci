@@ -242,8 +242,10 @@ def map_svg(
     the cells as a whole (no seams, no double opacity where colours meet).
     ``overlapping`` polygons (areas that overlap) are filled one by one instead,
     largest first, so an area inside another is painted over it and stays seen;
-    one with no fill is painted white there, so its parent's colour does not show
-    through it.
+    one with no fill that lies within a larger area (it intersects the union of
+    the larger areas over a positive area) is painted white there, so its
+    parent's colour does not show through it. Any other area with no fill is
+    only outlined, as in a file without overlap.
     Coordinates are snapped to a 0.1 pt grid and normalised, so the same cells
     give the same bytes on any machine.
     """
@@ -261,14 +263,20 @@ def map_svg(
     coloured: list[tuple[Any, str]] = []
     painted: list[tuple[Any, str]] = []
     edges: list[Any] = []
+    cells = list(cells)
     for geometry, colour in cells:
         if colour is not None:
             coloured.append((geometry, colour))
-        painted.append((geometry, _NO_DATA_FILL if colour is None else colour))
         if outline:
             edges.append(shapely.boundary(geometry))
     if overlapping:
-        fills = sorted(painted, key=lambda cell: -shapely.area(cell[0]))
+        ordered = sorted(cells, key=lambda cell: -shapely.area(cell[0]))
+        for i, (geometry, colour) in enumerate(ordered):
+            if colour is not None:
+                painted.append((geometry, colour))
+            elif i and _within_larger(geometry, [g for g, _ in ordered[:i]]):
+                painted.append((geometry, _NO_DATA_FILL))
+        fills = painted
     else:
         by_colour: dict[str, list[Any]] = {}
         for geometry, colour in coloured:
@@ -313,6 +321,11 @@ _NO_DATA_FILL = "#ffffff"
 
 _AREA_EDGE = 0.5
 """The width, in points, of the white edge ``map_svg`` draws around each area."""
+
+
+def _within_larger(geometry: Any, larger: list[Any]) -> bool:
+    """Whether ``geometry`` intersects the union of ``larger`` over a positive area."""
+    return bool(shapely.area(shapely.intersection(geometry, _merge(larger))) > 0)
 
 
 def _merge(geometries: list[Any]) -> Any:

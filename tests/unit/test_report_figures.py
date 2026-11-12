@@ -393,6 +393,24 @@ def test_an_overlapping_area_with_no_value_is_painted_white_over_its_parent() ->
     )
 
 
+def test_only_a_nested_unvalued_area_is_painted_white_when_overlapping() -> None:
+    """An unvalued area outside every larger area is outlined only, so it does not
+    cover the basemap in white; one within a larger area is filled white."""
+    district = shapely.box(0, 0, 200, 200)
+    barrio = shapely.box(50, 50, 100, 100)
+    apart = shapely.box(300, 0, 340, 40)
+    svg = F.map_svg(
+        [(barrio, None), (apart, None), (district, "#eeeeee")],
+        extent=(0.0, 0.0, 340.0, 200.0),
+        width_pt=340,
+        outline=True,
+        overlapping=True,
+    )
+    assert svg.count('fill="#ffffff"') == 1
+    assert svg.index('fill="#eeeeee"') < svg.index('fill="#ffffff"')
+    assert 'stroke="#ffffff"' in svg  # the separate area is still outlined
+
+
 def test_an_area_with_no_value_is_left_unfilled_without_overlap() -> None:
     """Without overlap an area with no value stays unfilled, as before."""
     areas = [
