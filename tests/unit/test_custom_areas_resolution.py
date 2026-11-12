@@ -167,3 +167,8 @@ def test_blank_file_options_reach_the_canonical_params_as_none() -> None:
     params = loader_settings_identities(config)["custom_areas"]  # type: ignore[arg-type]
     assert (params["layer"], params["where"]) == (None, None)
     assert params["source_crs"] == "EPSG:4326"
+
+
+def test_blank_name_column_validates_to_none() -> None:
+    for blank in ("", "   "):
+        assert CustomAreasConfig(path="a.gpkg", name_column=blank).name_column is None

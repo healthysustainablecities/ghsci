@@ -33,7 +33,7 @@ class CustomAreasConfig(BaseModel):
     """Coordinate system of a file that does not state its own. Empty: the project's
     default source CRS (EPSG:4326 when unset)."""
 
-    @field_validator("layer", "where", "source_crs")
+    @field_validator("name_column", "layer", "where", "source_crs")
     @classmethod
     def _blank_is_unset(cls, value: str | None) -> str | None:
         """A blank string is "empty", as the field docs say: the run, the preview and
