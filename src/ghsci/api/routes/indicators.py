@@ -120,9 +120,12 @@ async def get_area_summary(
         listing = _listing(request, repo, project_id, backend)
 
         def values_for(rsid: UUID) -> dict[FeatureId, float | None]:
-            return backend.indicator_result.list_values_for_set(
-                IndicatorResultSetId(rsid)
+            # ``backend`` is ``Any`` (open_project_backend_or_404), so name the
+            # port's return type here instead of returning Any.
+            values: dict[FeatureId, float | None] = (
+                backend.indicator_result.list_values_for_set(IndicatorResultSetId(rsid))
             )
+            return values
 
         region_population_set_id = region_result_set(listing.items, "region_population")
         region_population = region_value(
