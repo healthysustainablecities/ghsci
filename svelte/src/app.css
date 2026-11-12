@@ -287,4 +287,21 @@
 		outline: 2px solid Highlight;
 		outline-offset: 2px;
 	}
+
+	/* Selected state, same reasoning: a selected segment/radio/row drawn only as a
+	   background tint (`bg-accent`, `bg-primary/5`) disappears here too, so it gets
+	   the system's own selection colour. `[role='checkbox']`, `[role='switch']` and
+	   `input` are excluded — their own checked/thumb painting already survives
+	   (ui/checkbox, ui/switch), and this rule would otherwise double up on them. */
+	:where(
+		[aria-checked='true'],
+		[aria-selected='true'],
+		[aria-pressed='true'],
+		[aria-current='page'],
+		[aria-current='true'],
+		[data-selected]
+	):not([role='checkbox'], [role='switch'], input) {
+		background-color: Highlight;
+		color: HighlightText;
+	}
 }

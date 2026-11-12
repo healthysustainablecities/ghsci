@@ -67,6 +67,14 @@ test('each recovery code is one numbered line, copied as issued', async () => {
 	expect(getComputedStyle(items[0].parentElement!).listStyleType).toBe('decimal');
 });
 
+test('the setup QR keeps its own colours in forced colours', async () => {
+	await enroll();
+	const qr = document.querySelector('svg[aria-label="Authenticator setup QR code"]')!;
+	const style = getComputedStyle(qr);
+	expect(style.forcedColorAdjust).toBe('none');
+	expect(style.backgroundColor).toBe('rgb(255, 255, 255)');
+});
+
 test('on a narrow phone a code wraps between groups, and the page never scrolls sideways', async () => {
 	await browser.viewport(320, 640);
 	const items = await enroll();

@@ -428,6 +428,11 @@ seeded from the report's validated catalogue.
   automated WCAG 2 A/AA finding fails CI. Keyboard flow, focus order and visual
   contrast still require targeted assertions or manual review because an
   automated scanner cannot prove them.
+- In forced colours, state never rests on a background alone: status dots and
+  progress segments map to system colours in their shared class tables,
+  selected options get `Highlight` from one rule in `app.css`, and the MFA QR
+  code opts out (`forced-color-adjust: none`) because its colours are the
+  information.
 
 ## Build and deployment
 

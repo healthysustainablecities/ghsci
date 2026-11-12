@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
 	ARTIFACT_SCENARIOS,
 	FIXTURE_PROJECT_ID,
@@ -86,5 +86,29 @@ test('every keyboard focus stop shows an outline in forced colours', async ({ pa
 			path
 		).toEqual([]);
 	}
+	await forcedColorsPage.close();
+});
+
+test('status dots and the selected option stay visible in forced colours', async ({ page }) => {
+	// Same reasoning as above: a second page, left off axe's own audit.
+	const forcedColorsPage = await page.context().newPage();
+	// `ready_to_run`, not `current`: "up to date" renders link chips in place of
+	// the per-stage state block (`+page.svelte`'s `links` branch), which is where
+	// `data-slot="status-dot"` actually lives.
+	await installArtifactFixture(forcedColorsPage, ARTIFACT_SCENARIOS.ready_to_run);
+	await forcedColorsPage.emulateMedia({ forcedColors: 'active' });
+	await forcedColorsPage.goto(`/projects/${FIXTURE_PROJECT_ID}`);
+	await expect(forcedColorsPage.getByRole('heading', { name: 'Deterministic City' })).toBeVisible();
+	const canvas = await forcedColorsPage.evaluate(
+		() => getComputedStyle(document.body).backgroundColor
+	);
+	const dot = forcedColorsPage.locator('[data-slot="status-dot"]').first();
+	expect(await dot.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(canvas);
+
+	await forcedColorsPage.goto('/preferences/appearance');
+	const bg = (l: Locator) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
+	expect(await bg(forcedColorsPage.getByRole('radio', { checked: true }).first())).not.toBe(
+		await bg(forcedColorsPage.getByRole('radio', { checked: false }).first())
+	);
 	await forcedColorsPage.close();
 });
