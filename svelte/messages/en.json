@@ -145,6 +145,20 @@
 			}
 		}
 	],
+	"areas_dont_add_up_edge_slivers": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: thin slivers along shared edges count their residents in both areas."
+			}
+		}
+	],
 	"areas_dont_add_up_overlap": [
 		{
 			"declarations": [

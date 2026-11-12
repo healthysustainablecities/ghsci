@@ -117,6 +117,7 @@
 	"appearance_title": "draft",
 	"areas_column_area": "draft",
 	"areas_dont_add_up_border_cells_whole": "draft",
+	"areas_dont_add_up_edge_slivers": "draft",
 	"areas_dont_add_up_overlap": "draft",
 	"areas_dont_add_up_partial": "draft",
 	"areas_download_csv": "draft",

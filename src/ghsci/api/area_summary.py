@@ -135,6 +135,7 @@ def area_summary(
             area_people=area_people,
             region_population=region_population,
             methodology=methodology,
+            file_overlaps=overlaps,
         ),
         areas_population=areas_population(area_people),
         region_population=region_population,

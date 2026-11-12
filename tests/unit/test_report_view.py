@@ -726,6 +726,24 @@ def test_the_about_page_says_overlapping_areas_count_people_in_each() -> None:
     )
 
 
+def test_the_about_page_says_edge_slivers_count_people_in_both_areas() -> None:
+    note = _areas_note(
+        "en",
+        adds_up=False,
+        shortfall="edge_slivers",
+        areas_population=1_000_100.0,
+    )
+    assert note == (
+        "The figures are reported for 4 areas. Their residents number 1,000,100, "
+        "the city's 1,000,000: thin slivers along shared edges count their "
+        "residents in both areas."
+    )
+    assert _areas_note("es", adds_up=False, shortfall="edge_slivers").endswith(  # type: ignore[union-attr]
+        "las franjas finas a lo largo de los bordes compartidos cuentan a sus "
+        "residentes en ambas áreas."
+    )
+
+
 def test_the_about_page_says_the_areas_leave_part_of_the_city_out() -> None:
     note = _areas_note(
         "en", adds_up=False, shortfall="partial", areas_population=800_000.0

@@ -705,8 +705,12 @@ def test_areas_population_needs_every_area_counted() -> None:
         ([60.0, 30.0], math.inf, None),
     ],
 )
+@pytest.mark.parametrize("file_overlaps", [True, False])
 def test_unknown_totals_are_no_shortfall(
-    area_people: list[float | None], region: float | None, methodology: str | None
+    area_people: list[float | None],
+    region: float | None,
+    methodology: str | None,
+    file_overlaps: bool,
 ) -> None:
     """Not yet computed is not a shortfall: no reason, whatever else holds."""
     from ghsci.indicators.builtins.custom_areas import areas_shortfall
@@ -716,31 +720,34 @@ def test_unknown_totals_are_no_shortfall(
             area_people=area_people,
             region_population=region,
             methodology=methodology,
+            file_overlaps=file_overlaps,
         )
         is None
     )
 
 
 @pytest.mark.parametrize("methodology", ["legacy_v4_16", "legacy_v0", None])
-@pytest.mark.parametrize("overlapping", [True, False])
+@pytest.mark.parametrize("file_overlaps", [True, False])
+@pytest.mark.parametrize("areas", [3, 2])
 @pytest.mark.parametrize("areas_total", [130.0, 100.0, 90.0])
 def test_the_shortfall_never_contradicts_the_sign_of_the_gap(
-    areas_total: float, overlapping: bool, methodology: str | None
+    areas_total: float, areas: int, file_overlaps: bool, methodology: str | None
 ) -> None:
-    """Overlap only adds people: above the city's total the reason is the overlap;
-    below it, whatever the file, the city's whole border cells or a partial cover;
-    level, no reason. Overlapping or not, the file never decides the reason."""
+    """Only shared people add people: above the city's total the reason is the
+    overlap when the file is flagged as overlapping, else thin slivers along shared
+    edges (under the 10 m width rule, so not flagged); below it, whatever the file,
+    the city's whole border cells or a partial cover; level, no reason. The flag
+    decides only which sharing it was, never the side of the gap."""
     from ghsci.indicators.builtins.custom_areas import areas_shortfall
 
-    # An overlapping file splits the same total over more, shared areas.
-    people = [areas_total / 3] * 3 if overlapping else [areas_total / 2] * 2
     reason = areas_shortfall(
-        area_people=people,
+        area_people=[areas_total / areas] * areas,
         region_population=100.0,
         methodology=methodology,
+        file_overlaps=file_overlaps,
     )
     if areas_total > 100.0:
-        assert reason == "overlap"
+        assert reason == ("overlap" if file_overlaps else "edge_slivers")
     elif areas_total < 100.0:
         assert reason == (
             "border_cells_whole" if methodology == "legacy_v4_16" else "partial"
@@ -766,7 +773,10 @@ def test_the_methodology_decides_whether_the_region_counts_its_border_cells_whol
 
     assert (
         areas_shortfall(
-            area_people=[60.0, 30.0], region_population=100.0, methodology=methodology
+            area_people=[60.0, 30.0],
+            region_population=100.0,
+            methodology=methodology,
+            file_overlaps=False,
         )
         == expected
     )

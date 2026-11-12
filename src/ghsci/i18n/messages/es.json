@@ -253,6 +253,22 @@
 			}
 		}
 	],
+	"about_areas_edge_slivers": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las franjas finas a lo largo de los bordes compartidos cuentan a sus residentes en ambas áreas."
+			}
+		}
+	],
 	"about_areas_partial": [
 		{
 			"declarations": [

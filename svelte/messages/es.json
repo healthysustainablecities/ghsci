@@ -135,6 +135,15 @@
 			}
 		}
 	],
+	"areas_dont_add_up_edge_slivers": [
+		{
+			"declarations": ["input count", "input areas", "input city", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las franjas finas a lo largo de los bordes compartidos cuentan a sus residentes en ambas áreas."
+			}
+		}
+	],
 	"areas_dont_add_up_overlap": [
 		{
 			"declarations": ["input count", "input areas", "input city", "local countPlural = count: plural"],

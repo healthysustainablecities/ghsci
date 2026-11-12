@@ -442,10 +442,15 @@ def areas_shortfall(
     area_people: Sequence[float | None],
     region_population: float | None,
     methodology: str | None,
+    file_overlaps: bool,
 ) -> AreasShortfall | None:
     """Why the areas do not add up (``areas_add_up``), read from the sign of the gap:
-    only overlap puts more people in the areas than in the region, and only whole
+    only shared parts put more people in the areas than in the region, and only whole
     border cells or a partial cover put fewer. None when they add up.
+
+    Above the region's, ``file_overlaps`` (``FILE_OVERLAPS_ATTRIBUTE``) names the
+    sharing: the areas overlap, or, in a file not flagged as overlapping (under the
+    10 m width rule), thin slivers along shared edges.
 
     None too, with no reason and so no note, unless both totals are known: the areas'
     (``areas_population``) and the region's, finite and above zero. A total not yet
@@ -461,7 +466,7 @@ def areas_shortfall(
     if areas_add_up(area_people, region_population):
         return None
     if total > region_population:
-        return "overlap"
+        return "overlap" if file_overlaps else "edge_slivers"
     border_cells_whole = (
         methodology is not None
         and resolve_methodology(methodology).population_border_cells == "whole"

@@ -264,6 +264,7 @@ def build_context(
                 area_people=people,
                 region_population=region_population,
                 methodology=methodology,
+                file_overlaps=overlapping,
             ),
             areas_population=areas_population(people),
             region_population=region_population,

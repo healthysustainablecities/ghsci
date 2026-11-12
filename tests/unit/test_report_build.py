@@ -556,6 +556,16 @@ def test_the_areas_say_when_they_overlap(tmp_path: Path) -> None:
     assert context.areas is not None and context.areas.shortfall == "overlap"
 
 
+def test_areas_not_flagged_as_overlapping_blame_edge_slivers(tmp_path: Path) -> None:
+    """More residents in the areas than in the city, yet the file is not flagged as
+    overlapping (under the 10 m width rule): thin slivers along shared edges."""
+    snapshot = open_generation_snapshot(
+        _with_areas(tmp_path, overlaps=False, region_population=800.0)
+    )
+    context = build_context(snapshot, _by_areas())
+    assert context.areas is not None and context.areas.shortfall == "edge_slivers"
+
+
 def test_the_areas_say_why_they_fall_short_of_the_city(tmp_path: Path) -> None:
     """Short of the city's people: under legacy GHSCI 4.16 its whole border cells
     hold people no area does; otherwise the areas leave part of it out. The

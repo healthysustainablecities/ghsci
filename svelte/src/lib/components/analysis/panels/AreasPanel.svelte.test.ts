@@ -88,6 +88,21 @@ test('areas that overlap say their residents count more than once', async () => 
 		);
 });
 
+test('areas above the city but not overlapping blame slivers along shared edges', async () => {
+	const screen = await render(AreasPanel, {
+		workspace: workspace({
+			areaRows: [row('North', null), row('South', null)],
+			areasAddUp: { shortfall: 'edge_slivers', areas: 1250040, city: 1250000 }
+		})
+	});
+
+	await expect
+		.element(screen.getByTestId('areas-add-up'))
+		.toHaveTextContent(
+			"The figures are reported for 2 areas. Their residents number 1,250,040, the city's 1,250,000: thin slivers along shared edges count their residents in both areas."
+		);
+});
+
 test('areas that leave part of the city out say so', async () => {
 	const screen = await render(AreasPanel, {
 		workspace: workspace({

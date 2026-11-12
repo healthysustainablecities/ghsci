@@ -281,6 +281,8 @@ def _shortfall(
 def test_the_shortfall_names_why_the_areas_do_not_add_up() -> None:
     assert _shortfall([60.0, 40.0], "legacy_v4_16") is None
     assert _shortfall([70.0, 60.0], "legacy_v4_16", overlaps=True) == "overlap"
+    # above the city's but not flagged as overlapping: slivers along shared edges
+    assert _shortfall([70.0, 60.0], "legacy_v4_16") == "edge_slivers"
     # legacy GHSCI 4.16 counts the region's border cells whole
     assert _shortfall([60.0, 30.0], "legacy_v4_16") == "border_cells_whole"
     assert _shortfall([60.0, 30.0], "legacy_v0") == "partial"

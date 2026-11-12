@@ -24,6 +24,7 @@
 	const addUp = $derived(workspace.areasAddUp);
 	const notes = {
 		overlap: msg.areas_dont_add_up_overlap,
+		edge_slivers: msg.areas_dont_add_up_edge_slivers,
 		border_cells_whole: msg.areas_dont_add_up_border_cells_whole,
 		partial: msg.areas_dont_add_up_partial
 	};

@@ -2793,7 +2793,7 @@ export interface components {
             /** Adds Up To Region */
             adds_up_to_region: boolean;
             /** Shortfall */
-            shortfall: ("overlap" | "border_cells_whole" | "partial") | null;
+            shortfall: ("overlap" | "edge_slivers" | "border_cells_whole" | "partial") | null;
             /** Areas Population */
             areas_population: number | null;
             /** Region Population */

@@ -329,6 +329,7 @@
             {
               "enum": [
                 "overlap",
+                "edge_slivers",
                 "border_cells_whole",
                 "partial"
               ],
