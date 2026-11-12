@@ -63,7 +63,7 @@ them from the `custom_areas` section and the methodology.
 | ----- | ---- | ------- | ------------- | --------- |
 | `source_path` | `str` | — | always | The staged copy of the uploaded file. Out of the reuse key: the bytes are in `source_fingerprint`. |
 | `name_column` | `str \| None` | `None` | — | Column holding each area's name. `None` numbers the areas in file order. |
-| `layer` | `str \| None` | `None` | — | Layer to read. `None` reads the file's only layer; a file with several is refused. |
+| `layer` | `str \| None` | `None` | — | Layer to read. Only layers with shapes count: `None` reads the file's only such layer, so a file whose other layers are attribute tables (QGIS's `layer_styles`) reads its one spatial layer; a file with several spatial layers is refused. |
 | `where` | `str \| None` | `None` | — | Filter on the file's rows (the region file's safe grammar). |
 | `source_crs` | `str` | `"EPSG:4326"` | — | Coordinate system of a file that states none. |
 | `feature_type_id` | `str` | — | always | The provisioned `custom_area` feature type. |
@@ -136,9 +136,12 @@ or raises.
 Each message starts `CustomAreasLoader: `, which `diagnostics.py` maps to
 `custom_areas_source_invalid`, so the failure links to Settings › Aggregation, where the file and its options (layer, filter, coordinate system) are set.
 
-- The file has several layers and `layer` is unset, `layer` is not one of them, or the file has none. The message names the layers there are.
-- `where` is not a safe column comparison, names a column the file does not have (the message lists the columns), compares a column with a value of another type, or matches no rows.
-- The file states no coordinate system and its coordinates are not valid in `source_crs`. The message points to the coordinate system option under Advanced.
+- The file cannot be read as a file of areas (GDAL cannot open it). Any other failure to read it says "The file could not be read" with the cause, and is logged.
+- The file has several layers with shapes and `layer` is unset, `layer` is not one of the file's layers, or the file has none. The message names the layers with shapes (or "none").
+- The file, or the chosen layer, has no shapes: it is a table of attributes only.
+- `where` is not a safe column comparison, names a column the file does not have (the message lists the columns), compares a column with a value of another type, is not a true/false condition (a bare column, or an operand of `and` / `or` / `not` / `&` / `|` / `~` that is not a comparison or a boolean column; the message names it), is too long to evaluate, or matches no rows.
+- `source_crs` is not a coordinate system that is known.
+- The file states no coordinate system and its coordinates are not valid in `source_crs`, or it states one its coordinates are not in. The message points to the coordinate system option under Advanced.
 - `name_column` is not a column of the file. The message lists the columns.
 - The file has no polygons.
 - No area touches the study region, usually a wrong CRS or the wrong city's file.
