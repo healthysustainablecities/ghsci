@@ -153,7 +153,8 @@ revert alone.
   `routes/+layout.svelte`, and every `ui/` primitive (button, input, textarea, select,
   checkbox, switch, slider, segmented, dialog close, dropzone, date picker, help hint,
   command, popover, sheet, inline message).
-- **Safety net** in `app.css` (`@layer base`): under `@media (forced-colors: active)`,
+- **Safety net** in `app.css`, unlayered (a layered rule loses to unlayered third-party
+  CSS whatever its specificity): under `@media (forced-colors: active)`,
   `:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }`. This catches
   third-party markup (bits-ui internals, MapLibre controls, sjsf form theme) that the
   codemod cannot reach.
