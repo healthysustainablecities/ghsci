@@ -3,7 +3,7 @@
 // inside the layout's <main> (see docs/architecture/18_FRONTEND_ARCHITECTURE.md
 // § Accessibility); it should use a <div> or <section> instead.
 
-const ALLOWED_FILES = new Set(['src/routes/+layout.svelte', 'src/routes/(auth)/+layout.svelte']);
+const ALLOWED_FILES = ['src/routes/+layout.svelte', 'src/routes/(auth)/+layout.svelte'];
 
 /** @type {import('eslint').Rule.RuleModule} */
 export default {
@@ -17,7 +17,7 @@ export default {
 	},
 	create(context) {
 		const filename = context.filename.replace(/\\/g, '/');
-		if ([...ALLOWED_FILES].some((allowed) => filename.endsWith(allowed))) return {};
+		if (ALLOWED_FILES.some((allowed) => filename.endsWith(allowed))) return {};
 		return {
 			SvelteElement(node) {
 				if (node.name.name === 'main') {
