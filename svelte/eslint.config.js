@@ -7,7 +7,7 @@ import { defineConfig } from 'eslint/config';
 import globals from 'globals';
 import ts from 'typescript-eslint';
 import { loadConfig } from '@sveltejs/load-config';
-import noRawText from './eslint-rules/no-raw-text.js';
+import ghsci from './eslint-rules/index.js';
 
 const svelteConfig = (await loadConfig('./', { traverse: false }))?.config;
 
@@ -82,7 +82,7 @@ export default defineConfig(
 			'src/**/*Harness*.svelte',
 			'src/lib/test/**'
 		],
-		plugins: { ghsci: { rules: { 'no-raw-text': noRawText } } },
+		plugins: { ghsci },
 		rules: { 'ghsci/no-raw-text': 'error' }
 	}
 );
