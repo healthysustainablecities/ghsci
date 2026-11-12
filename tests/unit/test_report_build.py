@@ -531,9 +531,9 @@ def _edges(svg: str) -> str:
     return svg[start : svg.index("/>", start)]
 
 
-def test_an_area_without_a_value_is_outlined_and_left_unfilled(tmp_path: Path) -> None:
-    """An area with no value is no hole in the city: drawn as an edge, not a fill,
-    and outside the map's data range."""
+def test_an_area_without_a_value_is_outlined_and_filled_grey(tmp_path: Path) -> None:
+    """An area with no value is no hole in the city: outlined and filled in the
+    no-data grey, and outside the map's data range."""
     full = build_context(
         open_generation_snapshot(_with_areas(tmp_path / "full")), _by_areas()
     ).maps["population_density"]
@@ -545,7 +545,8 @@ def test_an_area_without_a_value_is_outlined_and_left_unfilled(tmp_path: Path) -
     )
     drawn = build_context(snapshot, _by_areas()).maps["population_density"]
     assert _edges(drawn.svg) == _edges(full.svg)
-    assert drawn.svg.count('<path fill="#') == 1  # the valued area's fill alone
+    assert drawn.svg.count('<path fill="#') == 2  # the valued area's, and the grey
+    assert f'<path fill="{F.NO_DATA_FILL}"' in drawn.svg
     alone = F.report_map(
         "population_density",
         [(shapely.box(0, 0, 1, 1), 1000.0)],
