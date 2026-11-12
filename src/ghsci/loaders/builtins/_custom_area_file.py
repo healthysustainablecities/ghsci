@@ -181,18 +181,12 @@ def _area_name(value: Any, row: int) -> str:
 
     A whole real number (a Python or numpy float) prints as an integer: pyogrio reads an integer column that has a
     null as float64, so a code would otherwise come out as ``28079.0``."""
-    import numbers
-
     import numpy as np
     import pandas as pd
 
     if value is None or pd.isna(value):
         return f"Area {row + 1}"
-    if (
-        isinstance(value, numbers.Real | np.floating)
-        and not isinstance(value, bool | np.bool_)
-        and float(value).is_integer()
-    ):
+    if isinstance(value, float | np.floating) and float(value).is_integer():
         text = str(int(value))
     else:
         text = str(value)
@@ -228,6 +222,9 @@ def check_area_file(
             "EPSG:25830, or clear it."
         ) from exc
 
+    # Only the where errors below quote the filter, and they arise only when it is set.
+    quoted_where = where_excerpt(where) if where is not None else "''"
+
     def require_layer(layers: list[str]) -> None:
         if layer is not None and layer not in layers:
             raise _LayerChoiceError(
@@ -258,19 +255,19 @@ def check_area_file(
         ) from exc
     except WhereInvalidError as exc:
         raise ValueError(
-            f"The where filter {where_excerpt(where)} cannot be used ({exc.reason}). Compare "
+            f"The where filter {quoted_where} cannot be used ({exc.reason}). Compare "
             "columns with values, combined with and/or, such as type == 'district', "
             "or clear the filter."
         ) from exc
     except WhereUnknownColumnError as exc:
         raise ValueError(
-            f"The where filter {where_excerpt(where)} uses a column the file does not have. "
+            f"The where filter {quoted_where} uses a column the file does not have. "
             f"It has: {', '.join(exc.columns)}."
         ) from exc
     except WhereFilterError as exc:
         if exc.too_long:
             raise ValueError(
-                f"The where filter {where_excerpt(where)} is too long to evaluate. Shorten it, "
+                f"The where filter {quoted_where} is too long to evaluate. Shorten it, "
                 "for example with in ['a', 'b'] in place of a chain of or, or "
                 "clear the filter."
             ) from exc
@@ -287,18 +284,18 @@ def check_area_file(
                 else "kind == 'district'"
             )
             raise ValueError(
-                f"The where filter {where_excerpt(where)} is not a true/false "
+                f"The where filter {quoted_where} is not a true/false "
                 f"condition{part}. Compare a column with a value, such as {example}, "
                 "or clear the filter."
             ) from exc
         raise ValueError(
-            f"The where filter {where_excerpt(where)} compares a column with a value of another "
+            f"The where filter {quoted_where} compares a column with a value of another "
             f"type ({exc.reason}). Compare numbers with numbers and text with quoted "
             "text, or clear the filter."
         ) from exc
     except WhereMatchedNothingError as exc:
         raise ValueError(
-            f"The where filter {where_excerpt(where)} matches no rows of the file. Check the "
+            f"The where filter {quoted_where} matches no rows of the file. Check the "
             "filter, or clear it."
         ) from exc
     except SourceCrsBoundsError as exc:
