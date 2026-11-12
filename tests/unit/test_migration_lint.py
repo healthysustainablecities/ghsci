@@ -99,6 +99,7 @@ def test_both_trees_are_linted_whole() -> None:
         "postgres/0020_scrub_gtfs_secret.sql",  # UPDATE: a data fix, not destructive
         "embedded/auth/0004_invite_delivery.sql",  # NOT NULL *with* DEFAULT
         "embedded/global/0003_pin_implicit_draft_defaults.sql",
+        "embedded/global/0004_pin_legacy_defaults.sql",
     ],
 )
 def test_additive_migrations_pass(migration_id: str) -> None:

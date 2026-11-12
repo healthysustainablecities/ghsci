@@ -920,6 +920,7 @@ test('a measure moves the map to the areas, and a grid metric moves it back', as
 		areaSummary: {
 			type: 'FeatureCollection',
 			file_overlaps: false,
+			adds_up_to_region: true,
 			indicators: [
 				{
 					slug: 'area_pop_per_sqkm',

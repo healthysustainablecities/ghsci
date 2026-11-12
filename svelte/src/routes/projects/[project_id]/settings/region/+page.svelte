@@ -2,7 +2,7 @@
 	import type * as GeoJSON from 'geojson';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
-	import { legacyGrid, projectStore } from '#lib/stores/project.svelte.js';
+	import { canonicalGrid, projectStore } from '#lib/stores/project.svelte.js';
 	import {
 		DEFAULT_CANONICAL_GRID,
 		DEFAULT_FISHNET_SIZE_M,
@@ -229,13 +229,13 @@
 	// the aggregation editor passes a DEBOUNCED grain that is legitimately null
 	// mid-edit, and defaulting that to 100 would make it quote the wrong ceiling
 	// for a project configured at 1000 m. Here a missing value means the draft
-	// never said, and the run will use the backend default — legacy GHSCI's grid,
-	// which streams the raster's pixels and has no ceiling to quote.
+	// never said, and the run will use the backend default: the canonical grid at
+	// its default lattice.
 	// `defaultProjectDraft()` does not seed the section, so a draft created outside
 	// `create()` reaches this page without one.
 	const aggregation = $derived(projectStore.config.aggregation ?? null);
 	const effectiveAggregation = $derived({
-		method: (aggregation ?? legacyGrid()).method,
+		method: (aggregation ?? canonicalGrid()).method,
 		grid_size_m: aggregation?.grid_size_m ?? DEFAULT_FISHNET_SIZE_M,
 		active_grid_name: aggregation?.active_grid_name ?? DEFAULT_CANONICAL_GRID
 	});

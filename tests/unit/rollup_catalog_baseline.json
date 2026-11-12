@@ -60,6 +60,206 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "area_dest_count_bar": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'bar' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: bars",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_cafe": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'cafe' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: cafes",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_convenience": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'convenience' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: convenience stores",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_fast_food": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'fast_food' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: fast food outlets",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_food_court": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'food_court' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: food courts",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_fresh_food_market": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'fresh_food_market' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: fresh food shops and markets",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_pt_osm_any": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'pt_any' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: public transport stops",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_pub": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'pub' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: pubs",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_dest_count_restaurant": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "destinations",
+      "computation_kind": "direct",
+      "description": "Number of 'restaurant' destinations in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Destination count per custom area: restaurants",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_green_cover_pct": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "city_profile",
+      "computation_kind": "direct",
+      "description": "Percentage of the custom area's valid Sentinel-2 pixels whose annual mean NDVI is at least the green threshold (0.2 by default): 100 \u00d7 the area's ``green_share`` observation, measured on the pixels as the region's is (ADR 0021), so it is the custom-area twin of ``green_cover_pct``. An area no clear pixel saw has no value. Only in a project with green space enabled.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Green cover per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "area_grid_cell_count": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -85,7 +285,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Consolidated street intersections inside the custom area, its edge included (legacy ``ST_Intersects``; the region's own count leaves the edge out).",
+      "description": "Consolidated street intersections in each custom area: each point once; a point on an edge two areas share in one of them, by a seeded draw \u2014 in a file whose areas overlap, in every area that touches it (ADR 0021).",
       "materializations_json": {
         "kinds": []
       },
@@ -425,7 +625,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_daily_living': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_daily_living'.",
+      "description": "Per-area population-weighted mean of upstream 'local_daily_living': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_daily_living'.",
       "materializations_json": {
         "kinds": []
       },
@@ -445,7 +645,7 @@
       "applies_to": [],
       "category": "density",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_nh_intersection_density': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_intersection_density'.",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_intersection_density': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_intersection_density'.",
       "materializations_json": {
         "kinds": []
       },
@@ -465,7 +665,7 @@
       "applies_to": [],
       "category": "density",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_nh_population_density': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_pop_density'.",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_population_density': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_pop_density'.",
       "materializations_json": {
         "kinds": []
       },
@@ -485,7 +685,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_convenience_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_convenience_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_convenience_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_convenience_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -505,7 +705,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_fresh_food_market_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_fresh_food_market_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_fresh_food_market_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_fresh_food_market_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -525,7 +725,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_large_public_green_space_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_large_public_green_space_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_large_public_green_space_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_large_public_green_space_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -545,7 +745,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_any_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_any_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_any_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -565,7 +765,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_any_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_any_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_any_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -585,7 +785,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_20_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_freq_20_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_20_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_freq_20_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -605,7 +805,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_30_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_freq_30_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_30_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_gtfs_freq_30_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -625,7 +825,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_osm_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_osm_any_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_pt_osm_any_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_pt_osm_any_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -645,7 +845,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_public_open_space_any_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_public_open_space_any_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_public_open_space_any_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_public_open_space_any_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -665,7 +865,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_public_open_space_large_score': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_public_open_space_large_score'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_access_500m_public_open_space_large_score': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_access_500m_public_open_space_large_score'.",
       "materializations_json": {
         "kinds": []
       },
@@ -685,7 +885,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'all_cities_walkability_above_median': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_cities_walkability_above_median'.",
+      "description": "Per-area population-weighted mean of upstream 'all_cities_walkability_above_median': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_cities_walkability_above_median'.",
       "materializations_json": {
         "kinds": []
       },
@@ -705,7 +905,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'all_cities_walkability_below_median': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_cities_walkability_below_median'.",
+      "description": "Per-area population-weighted mean of upstream 'all_cities_walkability_below_median': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_cities_walkability_below_median'.",
       "materializations_json": {
         "kinds": []
       },
@@ -725,7 +925,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_nh_intersection_density_meets_threshold': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_nh_intersection_density_meets_threshold'.",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_intersection_density_meets_threshold': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_nh_intersection_density_meets_threshold'.",
       "materializations_json": {
         "kinds": []
       },
@@ -745,7 +945,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_nh_population_density_meets_threshold': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_nh_population_density_meets_threshold'.",
+      "description": "Per-area population-weighted mean of upstream 'local_nh_population_density_meets_threshold': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_nh_population_density_meets_threshold'.",
       "materializations_json": {
         "kinds": []
       },
@@ -765,7 +965,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'pct_urban_heat_guhvi_class_5_most_vulnerable': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_urban_heat_guhvi_class_5_most_vulnerable'.",
+      "description": "Per-area population-weighted mean of upstream 'pct_urban_heat_guhvi_class_5_most_vulnerable': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_urban_heat_guhvi_class_5_most_vulnerable'.",
       "materializations_json": {
         "kinds": []
       },
@@ -805,7 +1005,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_adaptive_capability_index': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_adaptive_capability_index'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_adaptive_capability_index': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_adaptive_capability_index'.",
       "materializations_json": {
         "kinds": []
       },
@@ -825,7 +1025,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_child_dependency_ratio': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_child_dependency_ratio'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_child_dependency_ratio': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_child_dependency_ratio'.",
       "materializations_json": {
         "kinds": []
       },
@@ -845,7 +1045,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_exposure_index': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_exposure_index'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_exposure_index': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_exposure_index'.",
       "materializations_json": {
         "kinds": []
       },
@@ -865,7 +1065,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_guhvi': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_guhvi'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_guhvi': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_guhvi'.",
       "materializations_json": {
         "kinds": []
       },
@@ -885,7 +1085,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_infant_mortality_rate': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_infant_mortality_rate'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_infant_mortality_rate': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_infant_mortality_rate'.",
       "materializations_json": {
         "kinds": []
       },
@@ -905,7 +1105,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_land_surface_albedo': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_land_surface_albedo'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_land_surface_albedo': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_land_surface_albedo'.",
       "materializations_json": {
         "kinds": []
       },
@@ -925,7 +1125,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_land_surface_temp_c': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_land_surface_temp_c'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_land_surface_temp_c': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_land_surface_temp_c'.",
       "materializations_json": {
         "kinds": []
       },
@@ -945,7 +1145,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_local_climate_zone_ordered': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_local_climate_zone_ordered'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_local_climate_zone_ordered': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_local_climate_zone_ordered'.",
       "materializations_json": {
         "kinds": []
       },
@@ -965,7 +1165,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_ndbi': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_ndbi'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_ndbi': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_ndbi'.",
       "materializations_json": {
         "kinds": []
       },
@@ -985,7 +1185,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_ndvi': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_ndvi'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_ndvi': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_ndvi'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1005,7 +1205,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_population_density_per_sqkm': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_population_density_per_sqkm'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_population_density_per_sqkm': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_population_density_per_sqkm'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1025,7 +1225,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_sensitivity_index': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_sensitivity_index'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_sensitivity_index': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_sensitivity_index'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1045,7 +1245,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_subnational_hdi': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_subnational_hdi'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_subnational_hdi': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_subnational_hdi'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1065,7 +1265,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_vulnerable_pop_pct': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_vulnerable_pop_pct'.",
+      "description": "Per-area population-weighted mean of upstream 'urban_heat_vulnerable_pop_pct': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_vulnerable_pop_pct'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1085,7 +1285,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'local_walkability': each grid cell weighs its 'population_total' times the share of its area inside the custom area, so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_walkability'.",
+      "description": "Per-area population-weighted mean of upstream 'local_walkability': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_walkability'.",
       "materializations_json": {
         "kinds": []
       },
@@ -1100,12 +1300,72 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "area_pop_z_local_daily_living": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of the cell z-score 'z_local_daily_living' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area). No region twin.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted daily living amenities relative to 25 cities, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "z_score",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_z_local_nh_intersection_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of the cell z-score 'z_local_nh_intersection_density' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area). No region twin.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted neighbourhood street connectivity relative to 25 cities, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "z_score",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "area_pop_z_local_nh_population_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of the cell z-score 'z_local_nh_population_density' (relative to 25 cities): each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area). No region twin.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted neighbourhood population density relative to 25 cities, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "z_score",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "area_population": {
       "aggregation_method": "sum",
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "People in each custom area: every overlapping grid cell's 'population_total' times the share of its area inside the custom area. Assumes people are spread evenly within a cell. Counts every cell, under every methodology; legacy's ``pop_est`` stops at the cells of its grid table.",
+      "description": "People in each custom area: every overlapping grid cell's 'population_total' times the share of its people inside the custom area. Under the GHSCI method that share comes from the source pixels, people assumed spread evenly within a pixel; under legacy GHSCI 4.16 it is the planar share of the cell's area, people spread evenly within a cell. Counts every cell, under every methodology; legacy's ``pop_est`` stops at the cells of its grid table.",
       "materializations_json": {
         "kinds": []
       },
@@ -1125,7 +1385,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Number of sample points inside the custom area, its edge included.",
+      "description": "Sample points in the area or on its edge; a point on an edge two areas share is in both, so the areas' counts may sum to more than the city's.",
       "materializations_json": {
         "kinds": []
       },
@@ -1745,7 +2005,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'bar' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_bar'. Cells with none emit 0.",
+      "description": "Number of 'bar' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_bar'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1765,7 +2025,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'cafe' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_cafe'. Cells with none emit 0.",
+      "description": "Number of 'cafe' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_cafe'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1785,7 +2045,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'convenience' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_convenience'. Cells with none emit 0.",
+      "description": "Number of 'convenience' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_convenience'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1805,7 +2065,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'fast_food' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_fast_food'. Cells with none emit 0.",
+      "description": "Number of 'fast_food' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_fast_food'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1825,7 +2085,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'food_court' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_food_court'. Cells with none emit 0.",
+      "description": "Number of 'food_court' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_food_court'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1845,7 +2105,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'fresh_food_market' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_fresh_food_market'. Cells with none emit 0.",
+      "description": "Number of 'fresh_food_market' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_fresh_food_market'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1865,7 +2125,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'pt_any' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_pt_osm_any'. Cells with none emit 0.",
+      "description": "Number of 'pt_any' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_pt_osm_any'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1885,7 +2145,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'pub' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_pub'. Cells with none emit 0.",
+      "description": "Number of 'pub' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_pub'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1905,7 +2165,7 @@
       "applies_to": [],
       "category": "destinations",
       "computation_kind": "direct",
-      "description": "Number of 'restaurant' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in every cell it touches; the grid-grain twin of 'dest_count_restaurant'. Cells with none emit 0.",
+      "description": "Number of 'restaurant' destinations in each grid cell (legacy ``population_dest_summary``), a point on a cell's edge counted in one cell (every cell it touches under legacy_v4_16); the grid-grain twin of 'dest_count_restaurant'. Cells with none emit 0.",
       "materializations_json": {
         "kinds": []
       },
@@ -1945,7 +2205,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Number of consolidated street intersections inside each grid cell (legacy ``intersection_count`` of the population grid) \u2014 the grid-grain twin of ``intersection_count``. Cells with no intersection emit ``0``.",
+      "description": "Number of consolidated street intersections in each grid cell, one on a cell edge counted in one cell (legacy GHSCI 4.16: inside only, ``ST_Contains``, legacy ``intersection_count`` of the population grid) \u2014 the grid-grain twin of ``intersection_count``. Cells with no intersection emit ``0``.",
       "materializations_json": {
         "kinds": []
       },
@@ -2045,7 +2305,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Count of street intersections (consolidated at the legacy 12 m tolerance by default) within the unbuffered analysis region; under legacy_v4_16, in the grid cells that touch it, each counted whole, as legacy GHSCI sums them.",
+      "description": "Count of street intersections (consolidated at the legacy 12 m tolerance by default) within the unbuffered analysis region, its boundary included; under legacy_v4_16, in the grid cells that touch it, each counted whole, as legacy GHSCI sums them.",
       "materializations_json": {
         "kinds": []
       },
@@ -5424,6 +5684,30 @@
         "weight": null
       }
     ],
+    "area_pop_z_local_daily_living": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "z_local_daily_living",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_z_local_nh_intersection_density": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "z_local_nh_intersection_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_z_local_nh_population_density": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "z_local_nh_population_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "dest_per_sqkm_bar": [
       {
         "dependency_role": "area",
@@ -6373,6 +6657,374 @@
         "input_kind": "indicator_result",
         "metadata_json": {},
         "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_bar": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_cafe": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_convenience": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_fast_food": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_food_court": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_fresh_food_market": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_pt_osm_any": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_pub": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_dest_count_restaurant": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_green_cover_pct": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "green",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "green_share",
         "required": true
       }
     ],
@@ -9229,6 +9881,192 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": "local_walkability",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_z_local_daily_living": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "z_local_daily_living",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_z_local_nh_intersection_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "z_local_nh_intersection_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_z_local_nh_population_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "z_local_nh_population_density",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "value",

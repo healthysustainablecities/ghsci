@@ -4,8 +4,9 @@ import { baseLocale, getLocale } from '#lib/paraglide/runtime.js';
 import { untrack } from 'svelte';
 
 import {
+	canonicalGrid,
+	DEFAULT_METHODOLOGY,
 	defaultProjectDraft,
-	legacyGrid,
 	normalizeCreateInput,
 	projectCodenameFrom,
 	SAVE_DEBOUNCE_MS,
@@ -37,10 +38,11 @@ export type {
 } from './project/types';
 export { OSM_METADATA } from './project/types';
 export {
+	canonicalGrid,
 	DEFAULT_INTERSECTION_TOLERANCE_M,
+	DEFAULT_METHODOLOGY,
 	defaultStreetNetwork,
 	disabledThreshold,
-	legacyGrid,
 	restoreDefaultSettings
 } from './project/defaults';
 
@@ -237,16 +239,16 @@ export class ProjectStore {
 	 *  project list must invalidate the `['projects']` query on success. */
 	async create(input: string | ProjectCreateInput): Promise<ProjectOpenResult> {
 		const id = crypto.randomUUID();
-		// New projects record their method and lattice explicitly: legacy GHSCI
-		// 4.16 on its 100 m population grid (the backend defaults), so no later
+		// New projects record their method and lattice explicitly: the GHSCI
+		// method on the canonical grid (the backend defaults, ADR 0021), so no later
 		// change of default can move them. HERE and only here, the one brand-new-project path:
 		// `defaultProjectDraft()` is spread under every hydration, where a seed
 		// would stand in for a stored draft that never chose a grid and get saved
 		// back as if it had. Such drafts resolve to the backend default; the ones
 		// saved under earlier defaults were pinned to those by storage migrations
-		// global/0002 and 0003 (Postgres 0017 and 0018).
-		const methodology = 'legacy_v4_16';
-		const aggregation = legacyGrid();
+		// global/0002, 0003 and 0004 (Postgres 0017, 0018 and 0025).
+		const methodology = DEFAULT_METHODOLOGY;
+		const aggregation = canonicalGrid();
 		let draft: ProjectDraftConfig;
 		if (typeof input === 'string') {
 			const name = input.trim();

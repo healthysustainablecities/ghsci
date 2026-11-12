@@ -4,6 +4,7 @@
 // from #lib/stores/project.svelte are still re-exported there.
 
 import { OSM_METADATA } from './types';
+import { populationIsUpload } from './population';
 import type {
 	AggregationCfg,
 	ProjectCreateInput,
@@ -16,9 +17,12 @@ import type {
  *  timers by exactly this window, not a hardcoded copy that silently drifts. */
 export const SAVE_DEBOUNCE_MS = 1000;
 
-/** Legacy GHSCI's 100 m population grid: the backend's default analysis grid
- *  (ProjectConfig.aggregation). */
-export const legacyGrid = (): AggregationCfg => ({ method: 'legacy_grid' });
+/** The canonical grid (Settings › Aggregation › Custom): the backend's default
+ *  analysis grid (ProjectConfig.aggregation; ADR 0021). */
+export const canonicalGrid = (): AggregationCfg => ({ method: 'canonical' });
+
+/** The backend's default method (ProjectConfig.methodology): the GHSCI method. */
+export const DEFAULT_METHODOLOGY = 'legacy_v0' as const;
 
 /** The backend's default acquisition buffer around the study area, in metres
  *  (legacy GHSCI's `study_buffer`; `Region.buffer_m`). */
@@ -167,14 +171,18 @@ export function defaultProjectDraft(): ProjectDraftConfig {
 	};
 }
 
-/** Every analysis option back to its default, on every settings page: the defaults
- *  reproduce legacy GHSCI 4.16's results. What describes the study stays: name,
+/** Every analysis option back to its default, on every settings page: the GHSCI
+ *  method on the canonical grid (ADR 0021). What describes the study stays: name,
  *  description, year, country, study area (its buffer goes back to the default),
- *  map projection, data sources and destination files. */
+ *  map projection, data sources and destination files. A project whose population
+ *  raster is an upload keeps its grid and method too: the canonical grid only
+ *  accepts GHS-POP-like rasters, so an upload would fail on the next run. */
 export function restoreDefaultSettings(cfg: ProjectDraftConfig): void {
 	const fresh = defaultProjectDraft();
-	cfg.methodology = 'legacy_v4_16';
-	cfg.aggregation = legacyGrid();
+	if (!populationIsUpload(cfg.sources.population)) {
+		cfg.methodology = DEFAULT_METHODOLOGY;
+		cfg.aggregation = canonicalGrid();
+	}
 	cfg.street_network = fresh.street_network;
 	cfg.sample_points = fresh.sample_points;
 	cfg.indicators = fresh.indicators;

@@ -8,8 +8,9 @@
 	import { settingsHref } from '#lib/nav/paths.js';
 	import {
 		projectStore,
+		canonicalGrid,
+		DEFAULT_METHODOLOGY,
 		disabledThreshold,
-		legacyGrid,
 		type ProjectDraftConfig
 	} from '#lib/stores/project.svelte.js';
 	import { DEFAULT_CANONICAL_GRID, DEFAULT_FISHNET_SIZE_M } from '#lib/stores/project/defaults.js';
@@ -38,7 +39,7 @@
 	// backend union makes unrepresentable).
 	$effect(() => {
 		const cfg = projectStore.config;
-		if (!cfg.aggregation?.method) cfg.aggregation = legacyGrid();
+		if (!cfg.aggregation?.method) cfg.aggregation = canonicalGrid();
 		const agg = cfg.aggregation;
 		if (agg.method === 'metric_regular' && agg.grid_size_m == null) {
 			agg.grid_size_m = DEFAULT_FISHNET_SIZE_M;
@@ -112,7 +113,7 @@
 	// grid, and leaving it runs the GHSCI method. A project on the reviewed method
 	// keeps it on every grid: it is offered nowhere else.
 	type Version = NonNullable<ProjectDraftConfig['methodology']>;
-	const method = $derived<Version>(projectStore.config.methodology ?? 'legacy_v4_16');
+	const method = $derived<Version>(projectStore.config.methodology ?? DEFAULT_METHODOLOGY);
 	const gridMethod = (grid: Method): Version =>
 		grid === 'legacy_grid' ? 'legacy_v4_16' : 'legacy_v0';
 	function chooseGrid(grid: Method) {
@@ -147,13 +148,13 @@
 		{
 			value: 'legacy_grid',
 			label: m.aggregation_standard(),
-			badge: m.aggregation_badge_default(),
-			badgeVariant: 'ok',
 			description: m.aggregation_standard_description()
 		},
 		{
 			value: 'canonical',
 			label: m.aggregation_custom(),
+			badge: m.aggregation_badge_default(),
+			badgeVariant: 'ok',
 			description: m.aggregation_custom_description()
 		},
 		...(showFishnet
@@ -220,7 +221,7 @@
 				</p>
 			</div>
 			<ChoiceGroup
-				value={agg.method ?? 'legacy_grid'}
+				value={agg.method ?? 'canonical'}
 				onValueChange={chooseGrid}
 				choices={METHODS}
 				labelledby="{uid}-type"

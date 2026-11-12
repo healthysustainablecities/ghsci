@@ -99,21 +99,23 @@ The canonical grid defaults to the 100 m level, the finest of the ladder; every 
 100 m step up to 1000 m is an exact aggregation of it, and a boundary cell at any level brings the people
 its 100 m pixels put inside the region.
 
-## Legacy GHSCI's grid (the default): `legacy_grid`
+## Legacy GHSCI's grid (opt-in, for parity): `legacy_grid`
 
 Legacy GHSCI (main, since v4.15) does not read the product on its own grid. It clips the
 raster to the buffered region's bounds (whole source pixels, `gdal.Translate(projWin=…)`),
 resamples the clip with GDAL's `sum` onto 100 m cells in the project CRS, on a lattice GDAL
 anchors at the clip's corner, and stores each cell's value as an integer.
-`aggregation: {method: legacy_grid}`, the default, builds that grid inside ghsci, in the
+`aggregation: {method: legacy_grid}` builds that grid inside ghsci, in the
 project's `metric_crs`, with the same rasterio calls, and stores whole people on it. The
 resolver hands the loader `raster_pixels` with `resample_m: 100` and `round_value: true`,
 which can also be spelled out by hand.
 On legacy's Las Palmas 2025 example it gives legacy's lattice and the same integer on
 every cell (raw values agree to 6e-9 across GDAL builds).
 
-It is the default so that results continue the legacy series (`METHODOLOGY_DECISIONS.md`,
-"The default method is legacy GHSCI 4.16"); the canonical grid is the more exact choice. GDAL's `sum` conserves the total
+It was the default from 2026-10-08 to 2026-11-08, so that results continued the legacy
+series (`METHODOLOGY_DECISIONS.md`, "The default method is legacy GHSCI 4.16"); the
+canonical grid, the default again ([ADR 0021](../adr/0021-one-cell-transfer-rule.md)), is
+the more exact choice. GDAL's `sum` conserves the total
 but weights source pixels by approximate coverage, so a cell differs from exact area
 weighting by up to about a quarter of its population (20% of the Las Palmas cells round to
 a different integer), and every cell blends several source pixels. It requires

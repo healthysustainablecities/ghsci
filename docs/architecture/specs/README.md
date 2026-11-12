@@ -51,8 +51,8 @@ test fails.
 Comparison rules:
 
 - `transformation_steps` is **order-significant** — compared as a list.
-- `upstream_loaders`, `produces_*`, `parameters_fields`, `expectation_fields`
-  are compared as **sets**.
+- `upstream_loaders`, `optional_upstream_loaders`, `produces_*`,
+  `parameters_fields`, `expectation_fields` are compared as **sets**.
 - `parameters_fields` / `expectation_fields` record the **field names** of
   the Pydantic models, not the model classes.
 

@@ -55,6 +55,7 @@ def test_an_indicator_holds_every_way_of_reading_it() -> None:
     assert set(indicators["dest_count_bar"]) == {
         "grid_dest_count_bar",
         "dest_count_bar",
+        "area_dest_count_bar",  # custom area, count of the points
         "dest_per_sqkm_bar",
         "dest_per_sqkm_per_10kpop_bar",
     }

@@ -7649,6 +7649,10 @@
             "type": "boolean",
             "title": "File Overlaps"
           },
+          "adds_up_to_region": {
+            "type": "boolean",
+            "title": "Adds Up To Region"
+          },
           "features": {
             "items": {
               "additionalProperties": true,
@@ -7662,6 +7666,7 @@
         "required": [
           "indicators",
           "file_overlaps",
+          "adds_up_to_region",
           "features"
         ],
         "title": "AreaSummaryResponse"

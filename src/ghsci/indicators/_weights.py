@@ -67,10 +67,11 @@ ANALYSIS_REGION_OVERLAP_ATTRIBUTE = "analysis_region_overlap_fraction"
 """The ``curated.feature.attributes_json`` key holding the share of a grid cell's
 population that lies inside the unbuffered analysis region.
 
-Stamped on every cell by ``RasterGridLoader``, measured on the source pixels
-(``_grid_allocation.population_shares``); where a cell is one source pixel, or holds no
-population, it is the cell's geodesic area fraction (``analysis_region_area_fraction``,
-stamped alongside). Named here so the indicators that weight by it, the SQL that
+Stamped on every cell by ``RasterGridLoader``, measured on the source pixels as
+P(cell ∩ region) ÷ P(cell) (``_grid_allocation.population_shares``), resampled cells
+(``resample_m``) included, on the original raster's pixels; where a cell is one source
+pixel, or holds no population, it is the cell's geodesic area fraction
+(``analysis_region_area_fraction``, stamped alongside). Named here so the indicators that weight by it, the SQL that
 multiplies by it, and the scenario service that derives it for an added cell all say the
 same word."""
 

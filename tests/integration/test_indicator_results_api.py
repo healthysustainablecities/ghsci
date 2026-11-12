@@ -12,12 +12,14 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.api.indicator_service import IndicatorListItem, IndicatorListResponse
+from ghsci.api.routes import indicators as indicator_routes
 from ghsci.loaders.builtins.region import (
     REGION_BUFFERED_SOURCE_RECORD_REF,
     REGION_SOURCE_RECORD_REF,
@@ -25,6 +27,7 @@ from ghsci.loaders.builtins.region import (
 from ghsci.settings import CountryReference, CRSReference, RegionFromBounds
 from ghsci.storage.ids import (
     ConfigSnapshotId,
+    FeatureId,
     ProjectId,
     RunId,
     TaskId,
@@ -698,3 +701,233 @@ def test_city_card_needs_whole_city_results(backend: Any) -> None:
         assert resp.json()["code"] == "not_found"
     bad = client.get(f"/api/v1/projects/{pid}/city-card", params={"format": "svg"})
     assert bad.status_code == 400
+
+
+def _seed_area_populations(
+    backend: Any,
+    pid: ProjectId,
+    *,
+    region_people: float | None,
+    area_people: list[float],
+    region_computed: bool = True,
+) -> list[IndicatorListItem]:
+    """A region and a buffered region, one custom area per entry of ``area_people``
+    with a succeeded ``area_population`` result, and, with ``region_people``, a
+    ``region_population`` result (the buffered region carries a different value:
+    only the analysis region's counts). Returns the catalog listing's items for
+    them: the route's listing needs a published build, which is not the subject."""
+    backend.project_config.save_intent(pid, _config())
+    pb = backend.open_project_backend(pid)
+
+    def definition(slug: str, grain: str) -> IndicatorDefinitionRow:
+        return IndicatorDefinitionRow(
+            slug=slug,
+            name=slug,
+            version="v1",
+            status="active",
+            computation_kind="direct",
+            implementation_ref="tests:fake",
+            result_grain=grain,
+            value_type="numeric",
+            synced_at=_NOW,
+        )
+
+    definitions = [definition("area_population", "custom_area")]
+    if region_people is not None:
+        definitions.append(definition("region_population", "region"))
+    pb.indicator_catalog.sync(
+        CatalogManifest(
+            definitions=definitions,
+            inputs=[],
+            dependencies=[],
+            manifest_hash=f"area_summary_{uuid4()}",
+        )
+    )
+    region_ft = pb.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+    area_ft = pb.feature_type.upsert_feature_type(
+        type_slug="custom_area", name="Area", geometry_family="polygon"
+    )
+    src = pb.source_catalog.register_or_get_source(
+        slot_name="areas",
+        provider="synthetic",
+        storage_type="vector",
+        integration_role="custom",
+        loader="custom_areas",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "T",
+            "attribution": "T",
+            "license": "CC0-1.0",
+            "citations": ["T"],
+        },
+    )
+    run = pb.ingestion_run.start_ingestion_run(
+        source_id=src.id,
+        orchestrator="test",
+        phase_run_id=RunId(uuid4()),
+        transformation_step="derive",
+        code_version="v1",
+        idempotency_key=f"area_summary_{uuid4()}",
+        source_content_sha256=None,
+        parameters_json={},
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+
+    def feature(ft: Any, type_slug: str, ref: str, **ids: Any) -> FeatureWrite:
+        return FeatureWrite(
+            **ids,
+            feature_type_id=ft.id,
+            type_slug=type_slug,
+            source_id=src.id,
+            ingestion_run_id=run.id,
+            geometry_wkb_hex=_BOX_WKB,
+            source_record_ref=ref,
+            valid_from=_NOW,
+        )
+
+    regions = pb.feature.bulk_insert_features(
+        [
+            feature(
+                region_ft,
+                "region",
+                REGION_SOURCE_RECORD_REF,
+                id=FeatureId(UUID(int=2)),
+            ),
+            feature(
+                region_ft,
+                "region",
+                REGION_BUFFERED_SOURCE_RECORD_REF,
+                id=FeatureId(UUID(int=1)),
+            ),
+        ]
+    )
+    # The buffered region sorts first: a reader that ignores the scope and takes the
+    # first value would read it, and fail.
+    assert min(f.id for f in regions) == next(
+        f.id
+        for f in regions
+        if f.source_record_ref == REGION_BUFFERED_SOURCE_RECORD_REF
+    )
+    areas = pb.feature.bulk_insert_features(
+        [feature(area_ft, "custom_area", f"area:{n}") for n in range(len(area_people))]
+    )
+
+    def write(slug: str, values: list[tuple[Any, float]], *, succeeded: bool) -> Any:
+        rs = pb.indicator_result.open_result_set(
+            indicator_slug=slug,
+            task_run_id=TaskId(uuid4()),
+            scenario_id=None,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="h",
+            parameters_json={},
+            input_fingerprint="fp",
+            code_version="v1",
+        )
+        pb.indicator_result.write_indicator_results(
+            rs.id,
+            [
+                IndicatorResultRow(
+                    result_set_id=rs.id,
+                    feature_id=f.id,
+                    value_type="numeric",
+                    value_numeric=v,
+                    quality_flag="ok",
+                    computed_at=_NOW,
+                )
+                for f, v in values
+            ],
+        )
+        pb.indicator_result.complete_result_set(
+            rs.id, status="succeeded" if succeeded else "failed", completed_at=_NOW
+        )
+        return rs.id
+
+    def item(slug: str, grain: str, result_set_id: Any) -> IndicatorListItem:
+        return IndicatorListItem(
+            slug=slug,
+            name=slug,
+            result_grain=grain,
+            computation_kind="direct",
+            value_type="numeric",
+            unit="people",
+            execution_order=1,
+            computed=result_set_id is not None,
+            result_set_id=result_set_id,
+        )
+
+    items = [
+        item(
+            "area_population",
+            "custom_area",
+            write(
+                "area_population",
+                list(zip(areas, area_people, strict=True)),
+                succeeded=True,
+            ),
+        )
+    ]
+    if region_people is not None:
+        by_ref = {f.source_record_ref: f for f in regions}
+        region_set = write(
+            "region_population",
+            [
+                (by_ref[REGION_SOURCE_RECORD_REF], region_people),
+                (by_ref[REGION_BUFFERED_SOURCE_RECORD_REF], region_people * 10),
+            ],
+            succeeded=region_computed,
+        )
+        items.append(
+            item("region_population", "region", region_set if region_computed else None)
+        )
+    return items
+
+
+def _adds_up(
+    backend: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    pid: ProjectId,
+    items: list[IndicatorListItem],
+) -> bool:
+    monkeypatch.setattr(
+        indicator_routes,
+        "_listing",
+        lambda *_: IndicatorListResponse.model_construct(items=items),
+    )
+    resp = TestClient(create_app(backend)).get(f"/api/v1/projects/{pid}/area-summary")
+    assert resp.status_code == 200, resp.text
+    return resp.json()["adds_up_to_region"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("region_people", "area_people", "region_computed", "expected"),
+    [
+        (100.0, [60.0, 40.0], True, True),
+        (100.0, [60.0, 30.0], True, False),
+        (100.0, [60.0, 40.0], False, False),
+        (None, [100.0], True, False),
+    ],
+    ids=["sums", "short", "region-not-computed", "no-region-item"],
+)
+def test_area_summary_adds_up_reads_the_regions_population(
+    backend: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    region_people: float | None,
+    area_people: list[float],
+    region_computed: bool,
+    expected: bool,
+) -> None:
+    """The route reads ``region_population`` at the analysis region, as the city
+    summary does, and compares it with the areas' people."""
+    pid = ProjectId(uuid4())
+    items = _seed_area_populations(
+        backend,
+        pid,
+        region_people=region_people,
+        area_people=area_people,
+        region_computed=region_computed,
+    )
+    assert _adds_up(backend, monkeypatch, pid, items) is expected

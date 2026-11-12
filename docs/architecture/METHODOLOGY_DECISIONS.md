@@ -428,6 +428,13 @@ reports the density as a whole number (`population_density_integer`), because le
 stores "Population per sqkm" in an integer column; that is a storage artefact, kept
 only so the figures match.
 
+How a point on the edge of two grid cells is counted is a separate field,
+`grid_point_ownership` ([ADR 0021](../adr/0021-one-cell-transfer-rule.md)): `one_owner` in
+`legacy_v0` and `v1` (one cell, by the seeded draw), `legacy_predicates` in
+`legacy_v4_16` (`ST_Intersects` for destinations, `ST_Contains` for intersections). It
+used to follow `population_border_cells`; a custom area's point counts follow the file
+instead (`_area_point_counts`).
+
 **Why.** A region's population is the people who live inside it. A border cell's
 people are partly outside, and counting them whole adds those to the region. The
 excess is not a fixed bias: it is the population of the border cells' outer parts, so
@@ -462,6 +469,11 @@ method is legacy GHSCI 4.16" below), so a new project counts border cells whole.
 reasoning above is unchanged: counting by share is the exact count, and it is one choice
 away (Settings › Aggregation: any grid but legacy GHSCI's runs `legacy_v0`). Existing
 projects keep the method they had.
+
+*Revisited 2026-11-08.* The GHSCI method (`legacy_v0`) is the project default again
+([ADR 0021](../adr/0021-one-cell-transfer-rule.md)), so a new project counts border cells
+by share. Whole-cell counting stays under `legacy_v4_16` (Settings › Aggregation ›
+Standard). Existing projects keep the method they had.
 
 ## The acquisition buffer is drawn with 16 segments per quarter circle
 
@@ -517,6 +529,9 @@ rule; the default of 16 stays either way.
 
 *Revisited 2026-10-08.* `legacy_v4_16` is now the project default, so a new project draws
 8 segments. `legacy_v0` and `v1` keep 16.
+
+*Revisited 2026-11-08.* `legacy_v0` is the project default again (ADR 0021), so a new
+project draws 16 segments; `legacy_v4_16` keeps 8.
 
 ## The default method is legacy GHSCI 4.16
 
@@ -575,6 +590,27 @@ study projection EPSG:5635 (the GHS-POP tile uploaded, and GHS-POP downloaded by
 **What would change our mind.** A project mix that needs comparability across cities and
 years, or exact counts, more than continuity with legacy figures; or a reviewed method
 (`v1`) validated against the legacy series, which would become the default in its turn.
+
+*Revisited 2026-11-08.* The first of these happened: custom areas (ADR 0020) need the
+areas of a file that tiles the region to add up to it, and under legacy GHSCI 4.16 they
+cannot, because the region counts its border cells whole and an area counts its share.
+Decided 2026-11-08 (Rossano): new projects default to the GHSCI method on the canonical
+grid, `methodology: legacy_v0` and `aggregation: {method: canonical}` (Settings ›
+Aggregation › Custom), where every grid value counts toward a boundary by the share of
+the cell inside it ([ADR 0021](../adr/0021-one-cell-transfer-rule.md), Decisions 3 and 4).
+Legacy GHSCI 4.16 stays opt-in for parity (Settings › Aggregation › Standard) and keeps
+its figures: under it, Las Palmas 2025 still gives 379,235 people and 10,192 per km². On
+the defaults it gives the canonical grid's 375,997.862 people (Evidence above). The area summary says whether a project's areas add up to
+the region (`adds_up_to_region`): true when the areas' people add up to the city's within
+a relative 1e-6, read from the results; so a file that overlaps or leaves out part of the
+city where people live is false, while overlaps or gaps where nobody lives do not show
+in it. Existing projects keep what they ran on:
+storage migrations `global/0004` and Postgres `0025` write `legacy_v4_16` and
+`legacy_grid` into every draft that relied on the 2026-10-08 defaults, key by key, as
+`global/0003` did the other way. Settings › General › Restore default settings now puts a
+project on the GHSCI method and the canonical grid. The built-in Las Palmas example
+follows the defaults; the Las Palmas 2025 reference run, which exists to reproduce
+legacy's figures, states `legacy_v4_16` on legacy's grid.
 
 ## The street network keeps one edge per street, in the direction legacy GHSCI stored it
 
@@ -1709,6 +1745,10 @@ portal, the unweighted ones can be hidden from the picker without changing what 
 - the four are the only new indicators and no existing indicator moves against the run before; `legacy_v0` and `v1` store the
   same results as before plus the four, all equal within 1e-12;
 - 15 of 15 mutants caught.
+
+Parity with legacy has one stated exception (ADR 0021, decision 6): a value outside a
+declared bound by at most 1e-9 × max(1, |bound|) is stored at the bound (`snap_to_bounds`,
+through `bounds_gate`), under `legacy_v4_16` too. Every other figure above is bit for bit.
 
 **What would change our mind.** Reproducing the floor origins needs legacy's GEOS overlay and PROJ build. If the two rows
 of one metric confuse readers in the portal, hide the unweighted ones from the picker.

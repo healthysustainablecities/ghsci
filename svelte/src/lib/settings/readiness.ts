@@ -1,6 +1,7 @@
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { relativeSettingsPath } from '#lib/nav/paths.js';
 import * as m from '#lib/paraglide/messages.js';
+import { hasText } from '#lib/stores/project/population.js';
 import { SECTION_LABEL } from '#lib/settings/sections.js';
 
 type ReadinessStatus = 'complete' | 'missing' | 'warning' | 'optional';
@@ -95,10 +96,6 @@ export type ProjectReadiness = {
 	complete: boolean;
 	firstMissingHref: string;
 };
-
-function hasText(value: unknown): value is string {
-	return typeof value === 'string' && value.trim().length > 0;
-}
 
 function validYear(value: unknown): value is number {
 	return typeof value === 'number' && Number.isInteger(value) && value >= 1900 && value <= 2100;

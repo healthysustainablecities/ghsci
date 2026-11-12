@@ -29,10 +29,10 @@ export type ProjectDraftConfig = {
 	codename: string;
 	description: string;
 	target_year: number;
-	// Science version (backend ProjectConfig.methodology; legacy_v4_16 = the
-	// default, legacy_v0 = the published pre-review pipeline). No setting of its
-	// own: the Aggregation editor's grid choice writes it (legacy GHSCI's grid =
-	// legacy_v4_16) and gates plain raster pixels on it.
+	// Science version (backend ProjectConfig.methodology; legacy_v0 = the
+	// default, the GHSCI method; legacy_v4_16 = legacy GHSCI 4.16, for parity).
+	// No setting of its own: the Aggregation editor's grid choice writes it
+	// (legacy GHSCI's grid = legacy_v4_16) and gates plain raster pixels on it.
 	methodology?: 'legacy_v0' | 'v1' | 'legacy_v4_16';
 	country?: {
 		code: string;

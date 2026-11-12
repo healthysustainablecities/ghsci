@@ -188,7 +188,9 @@ LAS_PALMAS = ProjectTemplate(
     # project defaults. Same bump rule.
     # v7: the project description says the map is the latest OpenStreetMap
     # extract, so the figures move with it. Same bump rule.
-    version="7",
+    # v8: the GHSCI method on the canonical grid, the project defaults again
+    # (ADR 0021). Same bump rule.
+    version="8",
     name="Las Palmas de Gran Canaria",
     description=(
         "A complete worked example — published boundary, population raster and "

@@ -64,6 +64,7 @@ def test_each_area_carries_its_figures_under_their_slugs() -> None:
         ],
         lambda rsid: values[rsid],
         [north, south],
+        region_population=None,
     )
 
     first, second = (feature["properties"] for feature in summary.features)
@@ -86,6 +87,7 @@ def test_the_figures_a_map_may_colour_by_name_their_region_twin() -> None:
         ],
         lambda rsid: {},
         [_row("North")],
+        region_population=None,
     )
     assert {i.slug: i.region_slug for i in summary.indicators} == {
         "area_pop_walkability": "pop_walkability",
@@ -110,6 +112,7 @@ def test_only_computed_numeric_figures_of_the_grain_are_read() -> None:
         ],
         values_for,
         [_row("North")],
+        region_population=None,
     )
     assert read == [wanted]
     assert [item.slug for item in summary.indicators] == ["area_sqkm"]
@@ -117,13 +120,67 @@ def test_only_computed_numeric_figures_of_the_grain_are_read() -> None:
 
 def test_overlap_is_a_property_of_the_file() -> None:
     def overlaps(flag: bool) -> bool:
-        return area_summary([], dict, [_row("a", file_overlaps=flag)]).file_overlaps
+        rows = [_row("a", file_overlaps=flag)]
+        return area_summary([], dict, rows, region_population=None).file_overlaps
 
     assert overlaps(True) is True
     assert overlaps(False) is False
 
 
 def test_a_project_without_areas_is_an_empty_collection() -> None:
-    summary = area_summary([], dict, [])
+    summary = area_summary([], dict, [], region_population=None)
     assert summary.features == []
     assert summary.file_overlaps is False
+
+
+def _adds_up(area_people: list[float | None], region_population: float | None) -> bool:
+    rows = [_row(f"Area {n}") for n, _ in enumerate(area_people)]
+    people = uuid4()
+    values = {people: {r.id: p for r, p in zip(rows, area_people, strict=True)}}
+    summary = area_summary(
+        [_item("area_population", result_set_id=people)],
+        lambda rsid: values[rsid],
+        rows,
+        region_population=region_population,
+    )
+    return summary.adds_up_to_region
+
+
+def test_areas_whose_people_sum_to_the_regions_add_up() -> None:
+    assert _adds_up([60.0, 40.0], 100.0) is True
+    assert _adds_up([60.0, 40.0], 100.0 * (1 + 1e-7)) is True
+
+
+def test_areas_short_of_the_region_do_not_add_up() -> None:
+    assert _adds_up([60.0, 40.0], 100.0 / 0.999) is False
+    assert _adds_up([60.0, 39.9], 100.0) is False
+
+
+def test_overlapping_areas_summing_above_the_region_do_not_add_up() -> None:
+    assert _adds_up([70.0, 60.0], 100.0) is False
+
+
+def test_without_a_region_population_nothing_is_claimed() -> None:
+    assert _adds_up([60.0, 40.0], None) is False
+    assert _adds_up([60.0, 40.0], 0.0) is False
+    assert _adds_up([60.0, 40.0], math.nan) is False
+
+
+def test_no_areas_do_not_add_up() -> None:
+    assert _adds_up([], 100.0) is False
+
+
+def test_an_area_without_people_does_not_add_up() -> None:
+    assert _adds_up([60.0, None], 60.0) is False
+    assert _adds_up([60.0, math.nan], 60.0) is False
+
+
+def test_the_stored_cell_shares_stay_out_of_the_features() -> None:
+    """The shares are the kernels' input, up to a megabyte on a city-wide file: the
+    map, the list and the CSV read none of them."""
+    row = _row("North", cell_people_shares={"c1": 1.0}, cell_area_shares={"c1": 1.0})
+    summary = area_summary([], dict, [row], region_population=None)
+    (properties,) = (feature["properties"] for feature in summary.features)
+    assert "cell_people_shares" not in properties
+    assert "cell_area_shares" not in properties
+    assert properties["analysed_share"] == 0.5

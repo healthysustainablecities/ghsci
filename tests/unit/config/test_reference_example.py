@@ -124,6 +124,21 @@ def test_reference_example_states_legacy_4_16s_settings() -> None:
 
 
 @pytest.mark.unit
+def test_new_projects_run_the_ghsci_method_and_the_reference_keeps_legacy() -> None:
+    """ADR 0021: a project that states no method or grid runs the GHSCI method on
+    the canonical grid (Settings › Aggregation › Custom). Legacy GHSCI 4.16 is
+    opt-in, and the reference run opts in: it exists to reproduce legacy's
+    figures."""
+    reference = las_palmas_2025_reference_template()
+    stated = reference.model_dump(mode="json", exclude={"methodology", "aggregation"})
+    fresh = ProjectConfig.model_validate(stated)
+    assert fresh.methodology == "legacy_v0"
+    assert fresh.aggregation.method == "canonical"
+    assert reference.methodology == "legacy_v4_16"
+    assert reference.aggregation.method == "legacy_grid"
+
+
+@pytest.mark.unit
 def test_every_reference_input_is_bundled_and_pinned_by_sha256() -> None:
     """Each input is a ``package://`` locator that names its SHA-256, resolves
     to a file shipped in the package and in the sandbox allowlist, and the file

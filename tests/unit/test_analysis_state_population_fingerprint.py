@@ -37,6 +37,7 @@ from ghsci.loaders.builtins._raster_grid_canonical import (
 from ghsci.settings.accessibility import AccessScoresConfig, OpenSpaceConfig
 from ghsci.settings.aggregation import (
     CanonicalGridAggregation,
+    LegacyGridAggregation,
     NativeGridAggregation,
     RegularGridAggregation,
 )
@@ -115,7 +116,11 @@ def test_aggregation_or_value_change_invalidates_the_map(
 def test_rounding_on_legacys_grid_feeds_no_loader() -> None:
     """Legacy's grid stores whole people whatever ``round_value`` says, so the
     knob is in no loader's params and must not mark the map out of date."""
-    assert _digests(population=PopulationConfig(round_value=True)) == _digests()
+    legacy = LegacyGridAggregation(method="legacy_grid")
+    rounded = PopulationConfig(round_value=True)
+    assert _digests(aggregation=legacy, population=rounded) == _digests(
+        aggregation=legacy
+    )
 
 
 @pytest.mark.unit

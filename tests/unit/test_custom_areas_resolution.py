@@ -88,3 +88,16 @@ def test_a_shapefile_is_refused_at_the_section_that_supplied_it() -> None:
     with pytest.raises(UnresolvableConfigError) as refused:
         validate_static_apply_config(_with_areas("/uploads/areas.shp"))  # type: ignore[arg-type]
     assert refused.value.context["error_code"] == "custom_areas_source_invalid"
+
+
+def test_population_border_cells_follows_the_methodology() -> None:
+    """The loader stores people shares under the GHSCI method only; it reads the
+    raster from the grid's run, so no population params are passed."""
+    config = _with_areas()
+    shared = loader_settings_identities(config)["custom_areas"]  # type: ignore[arg-type]
+    assert shared["population_border_cells"] == "share"
+    assert "population" not in shared
+
+    legacy = config.model_copy(update={"methodology": "legacy_v4_16"})  # type: ignore[attr-defined]
+    params = loader_settings_identities(legacy)["custom_areas"]
+    assert params["population_border_cells"] == "whole"

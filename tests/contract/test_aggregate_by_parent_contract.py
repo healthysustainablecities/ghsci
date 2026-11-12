@@ -434,6 +434,54 @@ def test_aggregate_weighted_by_parent_mean(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
+def test_aggregate_weighted_by_parent_mean_of_100s_is_stored_as_100(
+    project_backend: Any,
+) -> None:
+    """ADR 0021 decision 6: the SQL rollup returns a raw float (it knows no bound);
+    the result writer is the single place that snaps it onto ``valid_max`` and
+    stores it ``ok``. Every cell is 100, so the mean is 100 up to rounding."""
+    from ghsci.indicators._result_writer import to_persisted_rows
+    from ghsci.indicators.decorator import IndicatorSpec
+    from ghsci.indicators.idl import FeatureInput
+    from ghsci.indicators.idl import IndicatorResultRow as KernelRow
+
+    pb = project_backend
+    rs, parents, child_ids = _seed_containment(pb)
+    pb.indicator_result.write_indicator_results(
+        rs.id, _result_rows(rs.id, child_ids, [100.0, 100.0, 100.0, 100.0])
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+    _seed_weight_observations(pb, child_ids, [0.1, 0.7, 0.3, 0.3])
+    result = pb.indicator_result.aggregate_weighted_by_parent(
+        rs.id,
+        parent_type_slug="grid_cell",
+        weight_attribute_key="population_total",
+        weight_feature_type_slug="sample_point",
+    )
+    spec = IndicatorSpec(
+        slug="test_pct",
+        name="test",
+        computation_kind="direct",
+        implementation_ref="tests:test",
+        result_grain="grid_cell",
+        value_type="numeric",
+        valid_min=0.0,
+        valid_max=100.0,
+        inputs={"features": FeatureInput(feature_type_slug="grid_cell")},
+    )
+    rows = to_persisted_rows(
+        spec,
+        rs.id,
+        [KernelRow(feature_id=fid, value=v) for fid, v in result.items()],
+    )
+    assert len(rows) == 2
+    assert [r.value_numeric for r in rows] == [100.0, 100.0]
+    assert [r.quality_flag for r in rows] == ["ok", "ok"]
+
+
+@pytest.mark.contract
 def test_aggregate_weighted_by_parent_rejects_invalid_weights(
     project_backend: Any,
 ) -> None:

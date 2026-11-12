@@ -18,9 +18,39 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.api.indicator_service import IndicatorListItem
 from ghsci.api.layers_service import feature_collection
 from ghsci.indicators.builtins.custom_areas import AREA_TWINS
-from ghsci.loaders.builtins.custom_areas import FILE_OVERLAPS_ATTRIBUTE
+from ghsci.loaders.builtins._custom_area_shares import (
+    CELL_AREA_SHARES_ATTRIBUTE,
+    CELL_PEOPLE_SHARES_ATTRIBUTE,
+    FILE_OVERLAPS_ATTRIBUTE,
+)
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.feature import FeatureGeoJSONRow
+
+_UNSERVED = frozenset({CELL_AREA_SHARES_ATTRIBUTE, CELL_PEOPLE_SHARES_ATTRIBUTE})
+"""Attributes the summary does not serve: the stored cell shares are the kernels'
+input, up to a megabyte on a city-wide file, and no reader of the summary uses them."""
+
+
+ADDS_UP_RELATIVE_TOLERANCE = 1e-6
+
+
+def _adds_up(
+    rows: list[FeatureGeoJSONRow],
+    figures: dict[FeatureId, dict[str, float]],
+    region_population: float | None,
+) -> bool:
+    if not rows or region_population is None:
+        return False
+    if not (math.isfinite(region_population) and region_population > 0):
+        return False
+    try:
+        people = [figures[row.id]["area_population"] for row in rows]
+    except KeyError:
+        return False
+    return (
+        abs(math.fsum(people) - region_population)
+        <= ADDS_UP_RELATIVE_TOLERANCE * region_population
+    )
 
 
 class AreaIndicator(BaseModel):
@@ -41,6 +71,9 @@ class AreaSummaryResponse(BaseModel):
     indicators: list[AreaIndicator]
     file_overlaps: bool
     """The file's polygons overlap, so colours would stack: the map draws outlines."""
+    adds_up_to_region: bool
+    """The areas' ``area_population`` sums to the region's ``region_population`` within
+    a relative 1e-6 (ADR 0021)."""
     features: list[dict[str, Any]]
 
 
@@ -48,11 +81,15 @@ def area_summary(
     items: Iterable[IndicatorListItem],
     values_for: Callable[[UUID], dict[FeatureId, float | None]],
     rows: list[FeatureGeoJSONRow],
+    *,
+    region_population: float | None,
 ) -> AreaSummaryResponse:
     """The current areas (``rows``) with every computed numeric figure of their grain.
 
     Without a finite value a figure is absent from a feature, not null, so a map's
-    no-data test and a list's sort read one thing."""
+    no-data test and a list's sort read one thing. ``adds_up_to_region`` is true when
+    the areas' ``area_population`` sums to ``region_population`` within a relative
+    ``ADDS_UP_RELATIVE_TOLERANCE``."""
     computed = [
         item
         for item in items
@@ -68,9 +105,21 @@ def area_summary(
             if value is not None and math.isfinite(value) and feature_id in figures:
                 figures[feature_id][item.slug] = value
     merged = [
-        row.model_copy(update={"properties": {**row.properties, **figures[row.id]}})
+        row.model_copy(
+            update={
+                "properties": {
+                    **{
+                        key: value
+                        for key, value in row.properties.items()
+                        if key not in _UNSERVED
+                    },
+                    **figures[row.id],
+                }
+            }
+        )
         for row in rows
     ]
+    overlaps = any(row.properties.get(FILE_OVERLAPS_ATTRIBUTE) for row in rows)
     return AreaSummaryResponse(
         indicators=[
             AreaIndicator(
@@ -81,7 +130,8 @@ def area_summary(
             )
             for item in computed
         ],
-        file_overlaps=any(row.properties.get(FILE_OVERLAPS_ATTRIBUTE) for row in rows),
+        file_overlaps=overlaps,
+        adds_up_to_region=_adds_up(rows, figures, region_population),
         features=feature_collection(merged, cap=len(merged)).features,
     )
 

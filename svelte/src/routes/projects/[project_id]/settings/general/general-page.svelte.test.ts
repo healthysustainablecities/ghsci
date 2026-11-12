@@ -93,10 +93,10 @@ test('Restore default settings puts every option back and keeps what describes t
 	await screen.getByRole('button', { name: 'Restore defaults' }).click();
 	await expect.element(screen.getByRole('alertdialog')).not.toBeInTheDocument();
 
-	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v4_16'));
+	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v0'));
 	const fresh = defaultProjectDraft();
 	expect(projectStore.config).toMatchObject({
-		aggregation: { method: 'legacy_grid' },
+		aggregation: { method: 'canonical' },
 		street_network: fresh.street_network,
 		sample_points: fresh.sample_points,
 		indicators: fresh.indicators

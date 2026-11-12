@@ -293,7 +293,7 @@ def test_the_indicator_listing_reflects_what_was_computed(
     assert before["network_mode"] == _NETWORK_PROFILE
     # The built configuration's methodology (here the default): what makes two
     # cities comparable.
-    assert before["methodology"] == "legacy_v4_16"
+    assert before["methodology"] == "legacy_v0"
     assert before["gtfs_coverage_gate"] is None  # legacy gates on headway alone
     by_slug = {i["slug"]: i for i in before["items"]}
     assert "population_per_sqkm" in by_slug

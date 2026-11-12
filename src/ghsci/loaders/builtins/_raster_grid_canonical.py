@@ -105,8 +105,12 @@ _ALLOCATION_ALGORITHM_VERSION = "canonical-count-v1"
 # certified dataset's own CRS and resolution (an upload must be GHS-POP R2023A on the
 # lattice); any other count raster goes on the page's "Standard" grid (`legacy_grid`).
 _NOT_THIS_RASTER = (
-    "Use a raster in that CRS and resolution, or choose the Standard grid "
-    "(aggregation method 'legacy_grid'), which accepts any population raster."
+    "Use a raster in that CRS and resolution (like GHS-POP: 100 m cells in World "
+    "Mollweide), as the Custom grid (aggregation method 'canonical'), the default, "
+    "needs. Or choose a grid that accepts any population count raster: the Standard "
+    "grid ('legacy_grid'), or, under the GHSCI method, the regular grid "
+    "('metric_regular', shown in Settings as \"Earlier custom grid\" to a project "
+    "that already uses it)."
 )
 
 
@@ -445,8 +449,8 @@ def emit_canonical_grid_columnar(
             else population_shares(
                 cells_4326,
                 fractions,
-                allocations,
-                region_4326=overlap.region,
+                [a.valid_value for a in allocations],
+                boundary_4326=overlap.region,
                 src=src,
                 params=params,
                 source_profile=source_profile,

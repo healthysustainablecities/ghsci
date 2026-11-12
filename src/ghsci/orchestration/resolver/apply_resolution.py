@@ -767,6 +767,9 @@ def _shape_osm_chain(
             **areas_canonical,
             "feature_type_id": str(ft["custom_area"]),
             "region_record_ref": REGION_SOURCE_RECORD_REF,
+            # Shares are stored under the GHSCI method only, read from the raster
+            # the grid read in this apply (ADR 0021).
+            "population_border_cells": policy.population_border_cells,
             # Measured as the region is, so an area and its city share one rule.
             **(
                 {

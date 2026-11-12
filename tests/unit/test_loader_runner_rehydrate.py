@@ -111,7 +111,11 @@ def _rehydrate(
     )
     runner._cache_enabled = False  # noqa: SLF001
     result = runner._rehydrate_reused_result(  # noqa: SLF001
-        type("FakeGrid", (), {}), spec=_SPEC, ingestion_run_id=uuid4()
+        type("FakeGrid", (), {}),
+        spec=_SPEC,
+        ingestion_run_id=uuid4(),
+        params={},
+        source_content_sha256=None,
     )
     return result, calls
 

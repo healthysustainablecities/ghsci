@@ -31,11 +31,16 @@ Observations (coverage-weighted means over valid pixels, exactextract):
   ``ndvi_threshold`` (legacy's LPUGS test), else 0;
 - ``grid_cell``: ``ndvi_mean``; ``green_share`` (the share of valid pixels with
   NDVI ≥ ``ndvi_threshold``);
-- the unbuffered region: ``green_share``.
+- the unbuffered region and each ``custom_area``: ``green_share``, measured the same
+  way on the same pixels (ADR 0021). The areas come from ``custom_areas``, an optional
+  upstream: a run without it (no area file, or that loader failed) writes nothing
+  on them, so areas still current keep their last value.
 
-No scene, or no clear pixel, is not an error: the loader writes no NDVI
-observations, retires what an earlier run wrote, and records why in the run's
-details, and the indicators that need them are not scheduled.
+No scene, or no clear pixel on any open space, cell or the region (the custom areas
+never decide it), is not an error: the loader writes no NDVI observations, retires
+what an earlier run wrote (every ``green_share``, the areas' included, with or
+without ``custom_areas``), and records why in the run's details, and the indicators
+that need them are not scheduled.
 
 The loader is optional, because a run of every project reads a public service. If
 the catalogue or the images cannot be reached, the step fails, the phase succeeds
@@ -78,6 +83,7 @@ OBSERVATION_SCOPES = (
     ("grid_cell", "ndvi_mean"),
     ("grid_cell", "green_share"),
     ("region", "green_share"),
+    ("custom_area", "green_share"),
 )
 OBSERVATION_KEYS = tuple(dict.fromkeys(key for _, key in OBSERVATION_SCOPES))
 
@@ -174,6 +180,7 @@ def _zonal_means(
     provider="derived",
     integration_role="greenness",
     upstream_loaders=["region", "raster_grid", "open_space"],
+    optional_upstream_loaders=["custom_areas"],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
     produces_observation_keys=list(OBSERVATION_KEYS),
@@ -182,8 +189,8 @@ def _zonal_means(
     required=False,
 )
 class GreennessLoader:
-    """Annual Sentinel-2 NDVI as observations on open spaces, grid cells and the
-    region (see the module docstring)."""
+    """Annual Sentinel-2 NDVI as observations on open spaces, grid cells, the
+    region and custom areas (see the module docstring)."""
 
     @classmethod
     def resolve_runtime_params(
@@ -331,7 +338,16 @@ class GreennessLoader:
             for f in upstreams["raster_grid"].applied.get("features", [])
             if f.type_slug == "grid_cell"
         ]
-        targets = [*spaces, *cells, region]
+        areas = (
+            [
+                f
+                for f in upstreams["custom_areas"].applied.get("features", [])
+                if f.type_slug == "custom_area"
+            ]
+            if "custom_areas" in upstreams
+            else []
+        )
+        targets = [*spaces, *cells, region, *areas]
         zonal = legacy_ee.centre_means if legacy else _zonal_means
         stats = zonal(
             composite,
@@ -339,7 +355,8 @@ class GreennessLoader:
             p.ndvi_threshold,
         )
         details["clear_observations_median"] = _clear_median(composite)
-        if not np.isfinite(stats["ndvi"]).any():
+        # the areas never decide it: with or without them, the same outcome
+        if not np.isfinite(stats["ndvi"][: len(targets) - len(areas)]).any():
             _LOG.warning("greenness: no clear pixel over the region in %s", p.year)
             return _nothing_found(details, "no_clear_pixel")
 
@@ -377,7 +394,7 @@ class GreennessLoader:
                     obs(f, "ndvi_mean", ndvi, "NDVI"),
                     obs(f, "green_share", green, "fraction"),
                 ]
-            else:
+            else:  # the region and the custom areas
                 out.append(obs(f, "green_share", green, "fraction"))
         return CuratedWriteBatch(
             observations=out,
@@ -389,7 +406,8 @@ class GreennessLoader:
 
 def _nothing_found(details: dict[str, Any], outcome: str) -> CuratedWriteBatch:
     """No observation, and none left of an earlier run: they sit on features other
-    loaders keep, so an empty batch would leave them current."""
+    loaders keep, so an empty batch would leave them current. Retirement is by key,
+    so every ``green_share`` goes, the areas' included."""
     return CuratedWriteBatch(
         retired_observation_scopes=list(OBSERVATION_SCOPES),
         details_json=details | {"outcome": outcome},

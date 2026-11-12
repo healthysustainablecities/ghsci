@@ -93,6 +93,7 @@ def _code_facts(loader_cls: type) -> dict[str, Any]:
         "standardized_contract": spec.standardized_contract,
         "transformation_steps": list(spec.transformation_steps),
         "upstream_loaders": sorted(spec.upstream_loaders),
+        "optional_upstream_loaders": sorted(spec.optional_upstream_loaders),
         "produces_feature_types": sorted(spec.produces_feature_types),
         "produces_relationship_kinds": sorted(spec.produces_relationship_kinds),
         "produces_observation_keys": sorted(spec.produces_observation_keys),

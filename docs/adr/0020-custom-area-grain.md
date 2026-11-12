@@ -48,13 +48,18 @@ idea. They cannot carry this:
 
 - No migration, and no change to the resolver, the rollup SQL or `_weights.py`, so the
   three existing grains cannot move. Las Palmas confirms it to the bit.
-- Scenario cells count automatically: they reach the kernels through the same inputs,
-  with no edge to maintain. A scenario that replaced the region would keep areas clipped
-  to the old one. Scenario runs are refused today; clip in the kernels when they open.
+- Scenario cells reach the kernels through the same inputs, with no edge to maintain.
+  Under the share rule ([ADR 0021](0021-one-cell-transfer-rule.md)) a scenario-added
+  cell has no stored share, so it is not counted in the areas; compute its share when
+  scenarios open. A scenario that replaced the region would also keep areas clipped to
+  the old one. Scenario runs are refused today (`CreateWorkflowRequest`).
 - `area_population` under `legacy_v4_16` counts every overlapping cell. Legacy stops at
   the cells of its grid table, those at least a tenth inside with a sample point. Tiled
   areas do not sum exactly to `region_population`, which uses pixel shares, or whole
-  border cells under `legacy_v4_16`.
+  border cells under `legacy_v4_16`. (Revisited 2026-11-08, [ADR 0021](0021-one-cell-transfer-rule.md):
+  under the GHSCI method, now the default again, areas use the region's own shares and
+  tiled areas add up to it; under `legacy_v4_16` they still do not, and the area summary
+  says so with `adds_up_to_region`.)
 - A change to the area file alone rebuilds the rowless sample-point values for the means.
   About 0.4 s per distance on Las Palmas.
 - An area with very few residents paints at full strength. The list and hover show its

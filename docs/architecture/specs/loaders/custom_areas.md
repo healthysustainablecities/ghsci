@@ -5,13 +5,23 @@ integration_role: custom_areas
 provider: derived
 standardized_contract: vector_v1
 transformation_steps: [derive]
-upstream_loaders: [region]
+upstream_loaders: [region, raster_grid]
+optional_upstream_loaders: []
 produces_feature_types: [custom_area]
 produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: CustomAreasLoaderParams
 parameters_fields:
-  [feature_type_id, metric_crs, name_column, planar_area, region_record_ref, source_path]
+  [
+    feature_type_id,
+    metric_crs,
+    name_column,
+    planar_area,
+    population_border_cells,
+    population_sha256,
+    region_record_ref,
+    source_path,
+  ]
 expectation_set: CustomAreasExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -30,8 +40,11 @@ census tracts) into `custom_area` features, the fourth result grain. See
 - **Integration role** — `custom_areas`
 - **Provider** — `derived` (reads the uploaded file during `derive`)
 - **Standardized contract** — `vector_v1`
-- **Required upstreams** — `region`
+- **Required upstreams** — `region`, `raster_grid` (its cells, their `population_total`
+  and `population_share_basis`)
 - **Optional upstreams** — none
+- **Read by** — `greenness`, which lists this role as an optional upstream and measures
+  each area's `green_share` on the pixels (ADR 0021); a change to the areas reruns it.
 - **Produces** — `custom_area` features, in EPSG:4326, clipped to the analysis region.
   No relationships and no observations.
 - **Runs when** — the project's `custom_areas` section is set. The data source is
@@ -51,6 +64,8 @@ them from the `custom_areas` section and the methodology.
 | `region_record_ref` | `str` | `project_region` | — | The unbuffered region the areas are clipped to. |
 | `planar_area` | `bool` | `false` | — | Stamp `planar_area_km2` and `planar_area_crs` on each area, as `RegionLoader` stamps the region. Set under a methodology whose `region_area` is `planar`. |
 | `metric_crs` | `str \| None` | `None` | — | The CRS of `planar_area`; `None` is an auto-picked UTM zone. |
+| `population_border_cells` | `"share" \| "whole"` | — | always (set by the resolver) | The methodology's `population_border_cells`. Under `share` each area stores its cells' shares (step 6); under `whole` it stores none, since the kernels share cells by planar area. |
+| `population_sha256` | `str \| None` | `None` | — | Under `share`, the digest of the raster the grid read in this apply, copied by `resolve_runtime_params` from the grid's run result (`source_content_sha256`); nothing is fetched or hashed. A param, so it is in the reuse key: the grid can store identical rows from a raster whose bytes changed. |
 
 ## 4. Behavior
 
@@ -65,9 +80,30 @@ The single `derive` step:
 5. Write one feature per remaining polygon, `source_record_ref = "area:<row>"`, with the
    attributes `analysed_share` (clipped area over the area as uploaded) and
    `file_overlaps` (see below).
+6. Under `population_border_cells = "share"` only, stamp `cell_area_shares` and
+   `cell_people_shares` on each area (ADR 0021): `{cell id: share}` for every grid cell
+   with a share above 0, keys sorted. On the stored cell footprints: the geodesic share
+   of the cell's area, and the share of its people on the source pixels, measured by
+   `pieces_population`, the call that measures each cell's region share. Every area's
+   pieces of the cells it splits (with people, on cells whose
+   `population_share_basis` is `pixels`) go to one `pieces_population` call over the
+   raster the grid read (`source_path` from the grid's resolved params); the raster is
+   opened only when there is such a piece. Other cells take the area share for people.
+   So for areas that tile the region, each cell's shares add up to its region shares.
+   Under `share` the indicators refuse an area without them (`_stored_shares`), so
+   areas stored without them raise until this loader runs again. A cell a scenario
+   adds has no stored share and is not counted; compute its share when scenarios open.
 
-`file_overlaps` is true on every area when the clipped polygons sum to more than their
-union by over 0.1 %. Boundary files rarely share edges exactly, so slivers do not count.
+`file_overlaps` (`FILE_OVERLAPS_ATTRIBUTE`) is true on every area when some pair of the
+clipped areas overlaps (`_file_overlaps`): the polygonal part of the pair's intersection,
+projected to the metric CRS (`resolve_metric_crs`), has an area and a mean width
+`2 × area ÷ perimeter` (holes included) above `OVERLAP_MIN_WIDTH_M` (10 m). Pairs that
+only touch never count. A pair of identical areas (`shapely.equals`) always counts,
+however thin: geometry cannot tell them apart, so the seeded draw would depend on row
+order. A strip left by neighbours digitised a few metres apart is that
+thin however long the edge, so such a file still tiles; a nested area is as wide as
+itself, so it overlaps. The indicators read it to count destinations and intersections
+once (no overlap) or in every area that covers them (`_area_point_counts`).
 
 `details_json` records `areas`, `skipped_no_polygon`, `skipped_outside_region` and
 `file_overlaps`.

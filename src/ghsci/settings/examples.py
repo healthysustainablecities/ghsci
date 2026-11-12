@@ -71,13 +71,19 @@ LAS_PALMAS_CODENAME = "las-palmas"
 #: first example are recognised by that prefix (``_clone_for_owner``).
 LAS_PALMAS_2025_CODENAME = "las-palmas-2025-reference"
 LAS_PALMAS_2025_NAME = "Las Palmas 2025 — reference run (legacy 4.16 inputs)"
+#: The SHA-256 of the first example's population tile (``LAS_PALMAS_POP_TIF``). No
+#: certified dataset is GHS-POP R2022A, so the example declares it by digest for the
+#: canonical grid, and staging refuses a tile with other bytes.
+_LAS_PALMAS_POP_SHA256 = (
+    "23bbd77833b35129b17f733383cc0e3d197322f545cdccf9f0ea2d0164c088e1"
+)
 
 
 def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig:
     """The bundled, apply-ready Las Palmas web example — a frozen snapshot.
 
-    Reproducibility pins (all deliberate, all matching the published legacy
-    Las Palmas study):
+    Pins (all deliberate; the inputs are the published legacy Las Palmas
+    study's, the method and grid are the project defaults):
 
     - **Region** = the exact legacy ``urban_study_region`` polygon (municipal
       boundary ∩ GHS urban centre, 62.99 km²), bundled as package data — not a
@@ -93,28 +99,29 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
       this example's figures move with the map and the description says so
       (the pinned one is ``las_palmas_2025_reference_template``).
     - **Street network** = the canonical PBF-to-OSMnx graph path.
-    - **metric_crs = EPSG:5635** (the legacy analysis CRS) so the buffer and
-      legacy's 100 m population grid match the published geometry. A *new*
+    - **metric_crs = EPSG:5635** (the legacy analysis CRS) so the buffer
+      matches the published geometry. A *new*
       project leaves ``metric_crs`` unset (backend auto-picks the local UTM
       zone); this pin is Las-Palmas-specific.
-    - **Method and grid** = the project defaults: ``methodology: legacy_v4_16``
-      and legacy GHSCI's 100 m population grid (``aggregation.method:
-      legacy_grid``), so the population grid and the region's population and
-      density are computed as legacy GHSCI 4.16 computes them.
+    - **Method and grid** = the project defaults: the GHSCI method
+      (``legacy_v0``) on the canonical 100 m grid, so its custom areas add up to
+      the region (ADR 0021). This example's map moves with OpenStreetMap, so it
+      reproduces no fixed figures; legacy GHSCI 4.16's parity run is
+      ``las_palmas_2025_reference_template``.
     - **Population** = the GHS-POP R2022A E2020 tile the published study used
       (bundled, Mode A ``source_path``; SHA256-identical to the study's own
       copy). That study ran legacy up to v4.14, which warped the raster with
       ``Resampling.nearest`` onto a 104.63 m lattice GDAL picked itself and so
-      lost ~8.7 % of the population; legacy 4.16 sums onto 100 m instead, which
-      is what this example reproduces. Its figures therefore differ from that
-      older publication.
-    - **Sample points** carry the published methodology's full filter set
-      (grid clip + open-space exclusion; the coincident dedup is the
-      methodology's, ``dedup_junctions``, and ``dedup_coincident`` below is not
-      read; the population threshold is already the backend default) — without
-      them the origin set runs ~27 % over the published 33.6k and every
-      within-city z-score (walkability) shifts. New projects keep the looser
-      backend defaults; these switches are part of the frozen-study reproduction.
+      lost ~8.7 % of the population. This example allocates the tile onto the
+      canonical grid instead, so its figures differ from that older publication.
+    - **Sample points** carry the published study's filters: the grid clip,
+      the open-space exclusion and the one-person population gate. Without them
+      the origin set runs ~27 % over the published 33.6k and every within-city
+      z-score (walkability) shifts. The coincident dedup is the methodology's
+      (``dedup_junctions``, off under the default ``legacy_v0``), and
+      ``dedup_coincident`` below is not read. New projects keep the looser
+      backend defaults; these switches keep the example's origins close to the
+      published study's.
 
     - **Report** = legacy's example report text (its ``reporting:`` block, with
       "region configuration file" read as the project's report settings) in
@@ -144,8 +151,6 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
             buffer_m=1600.0,
         ),
         metric_crs=CRSReference(id="EPSG:5635"),
-        methodology="legacy_v4_16",
-        aggregation=LegacyGridAggregation(method="legacy_grid"),
         street_network=StreetNetworkConfig(),
         sample_points=SamplePointsConfig(
             clip_to_grid_cells=True,
@@ -174,13 +179,15 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
                     # ``"error"`` precisely so nobody inherits the assumption by
                     # accident. Cited: JRC GHSL Data Package 2023.
                     "nodata_policy": "zero",
-                    # Same rule, same reason: legacy's grid sums the raster's
-                    # people onto new cells, which is only defined for extensive
-                    # counts, so the params validator requires this explicitly.
+                    # Same rule, same reason: the canonical grid shares the
+                    # raster's people out onto its cells, which is only defined
+                    # for extensive counts, so this is stated explicitly.
                     # GHS-POP is a count surface (the GHS-POP preset states the
                     # same value for this product); preset-less sources have to
                     # say it themselves.
                     "value_semantics": "count",
+                    # The canonical grid cites the dataset it allocates.
+                    "dataset_id": f"custom:{_LAS_PALMAS_POP_SHA256}",
                 },
                 metadata=GHS_POP_R2022A_DATASET_METADATA,
             ),
@@ -268,8 +275,11 @@ def las_palmas_2025_reference_template(
       the other example reads its tile (a count surface, NoData as no residents).
     - **Timetable** = legacy's Guaguas feed over its window 20250405-20250605
       (end-exclusive), weekdays, 07:00-19:00 (legacy's ``analysis_period``).
-    - **Method** = ``legacy_v4_16`` on legacy's 100 m grid, and the other
-      example's sample-point filters (legacy's ``pop_min_threshold: 1`` among them).
+    - **Method** = ``legacy_v4_16`` on legacy's 100 m grid, stated here rather
+      than taken from the project defaults (the GHSCI method on the canonical
+      grid since ADR 0021): this run exists to reproduce legacy's figures. And the
+      other example's sample-point filters (legacy's ``pop_min_threshold: 1``
+      among them).
     - **Report** = the other example's, with the R2024A urban centre on the map.
     """
     pin = pinned_bundled_data_locator

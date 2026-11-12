@@ -11,7 +11,8 @@ Per ``docs/architecture/05_DATA_PIPELINE.md`` "Loader contract":
   separately at apply time (via the project backend's
   ``source_catalog`` repository) when a source is first selected.
 - The loader DAG runner resolves dependencies via ``upstream_loaders``
-  and runs steps in topological order.
+  (required) and ``optional_upstream_loaders`` (read when the project has
+  them; ``upstream_roles`` is the rule) and runs steps in topological order.
 
 This module is the public surface; internal organization:
 
@@ -32,7 +33,7 @@ This module is the public surface; internal organization:
 # can resolve them by integration_role without callers needing to
 # know the import path.
 from ghsci.loaders import builtins as _builtins  # noqa: E402, F401
-from ghsci.loaders.dag import topological_order
+from ghsci.loaders.dag import topological_order, upstream_roles
 from ghsci.loaders.decorator import LoaderSpec, source_loader
 from ghsci.loaders.registry import LoaderRegistry, loader_registry
 from ghsci.loaders.result import LoaderRunResult
@@ -58,4 +59,5 @@ __all__ = [
     "loader_registry",
     "source_loader",
     "topological_order",
+    "upstream_roles",
 ]

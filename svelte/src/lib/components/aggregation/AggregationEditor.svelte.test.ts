@@ -49,8 +49,8 @@ beforeEach(() => {
 	projectStore.config.methodology = undefined;
 });
 
-const STANDARD = 'Standard Default';
-const CUSTOM = 'Custom';
+const STANDARD = 'Standard';
+const CUSTOM = 'Custom Default';
 const FISHNET = 'Earlier custom grid';
 const PIXELS = 'Raster pixels Legacy';
 
@@ -58,11 +58,14 @@ async function mount() {
 	return await render(Harness, { editor: AggregationEditor, client: new QueryClient() });
 }
 
-test("seeds the backend default: Standard, legacy GHSCI's 100 m grid", async () => {
+test('seeds the backend default: Custom, the canonical 100 m grid', async () => {
 	const screen = await mount();
-	await expect.element(screen.getByRole('radio', { exact: true, name: STANDARD })).toBeChecked();
+	await expect.element(screen.getByRole('radio', { exact: true, name: CUSTOM })).toBeChecked();
 	await vi.waitFor(() =>
-		expect(projectStore.config.aggregation).toEqual({ method: 'legacy_grid' })
+		expect(projectStore.config.aggregation).toEqual({
+			method: 'canonical',
+			active_grid_name: 'g1_mollweide_100m'
+		})
 	);
 });
 
@@ -77,7 +80,7 @@ test('a new project is offered two choices, whatever its method', async () => {
 		.elements()
 		.map((radio) => radio.getAttribute('aria-labelledby'))
 		.map((id) => document.getElementById(id ?? '')?.textContent?.trim());
-	expect(names).toEqual(['Standard Default', 'Custom']);
+	expect(names).toEqual(['Standard', 'Custom Default']);
 });
 
 test('a draft pinned to the earlier custom grid keeps it', async () => {
@@ -284,6 +287,7 @@ test('leaving raster pixels removes the legacy grid setting', async () => {
 });
 
 test('the arrow keys move between the choices', async () => {
+	projectStore.config.aggregation = { method: 'legacy_grid' };
 	const screen = await mount();
 	(screen.getByRole('radio', { exact: true, name: STANDARD }).element() as HTMLElement).focus();
 	await userEvent.keyboard('{ArrowDown}');
@@ -349,11 +353,11 @@ function expectPlainWords(container: HTMLElement) {
 
 test('the grid carries the method: Standard ⇄ legacy GHSCI 4.16, Custom ⇄ the GHSCI method', async () => {
 	const screen = await mount();
-	await screen.getByRole('radio', { exact: true, name: CUSTOM }).click();
-	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v0'));
-
 	await screen.getByRole('radio', { exact: true, name: STANDARD }).click();
 	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v4_16'));
+
+	await screen.getByRole('radio', { exact: true, name: CUSTOM }).click();
+	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v0'));
 });
 
 test('a project on the reviewed method keeps it whatever grid is clicked', async () => {
@@ -396,13 +400,13 @@ test('the copy stays short: one line per choice, no method essay', async () => {
 });
 
 test('a draft that never chose a method is not given one by opening the page', async () => {
-	// What storage migration global/0002 left behind: a fishnet and no method,
-	// which the backend runs under its default, legacy GHSCI 4.16. The page says so.
-	projectStore.config.aggregation = { method: 'metric_regular' };
+	// Legacy GHSCI's grid and no method: the backend runs it under its default, the
+	// GHSCI method (ADR 0021), not the grid's own. The page says so.
+	projectStore.config.aggregation = { method: 'legacy_grid' };
 	const screen = await mount();
 	await expect
-		.element(screen.getByText("This project uses legacy GHSCI 4.16's method on this grid."))
+		.element(screen.getByText('This project uses the GHSCI method on this grid.'))
 		.toBeVisible();
-	await vi.waitFor(() => expect(projectStore.config.aggregation?.grid_size_m).toBe(100));
+	expect(projectStore.config.aggregation).toEqual({ method: 'legacy_grid' });
 	expect(projectStore.config.methodology).toBeUndefined();
 });

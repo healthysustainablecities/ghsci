@@ -10,10 +10,13 @@ import httpx
 import numpy as np
 import pytest
 import rasterio
+import shapely.wkb
+from rasterio.features import geometry_mask
 
 from ghsci.cache.maintenance import prune_stale_project_artifacts
+from ghsci.imagery import legacy_ee
 from ghsci.loaders._artifact_cache import required_artifacts_available
-from ghsci.loaders.builtins.greenness import GreennessLoader
+from ghsci.loaders.builtins.greenness import GreennessLoader, _zonal_means
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support import sentinel2 as s2
@@ -193,3 +196,175 @@ def test_no_scene_writes_no_observation(tmp_path: Path, setup: dict[str, Any]) -
     batch = GreennessLoader().derive(s2.context(tmp_path), setup["upstreams"])
     assert batch.observations == []
     assert batch.details_json["outcome"] == "no_scenes"
+
+
+# Custom areas (ADR 0021): measured on the pixels, as the region is.
+
+METHODS = {
+    "reviewed": (_zonal_means, {}),
+    "legacy_ee": (
+        legacy_ee.centre_means,
+        {"method": "legacy_ee", "metric_crs": s2.CRS},
+    ),
+}
+
+
+@pytest.fixture
+def bucket(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scenes' cloud masks, which ``legacy_ee`` reads from the public bucket."""
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        s2.fake_bucket(
+            {
+                s2.classi_key("S2A_a"): s2.classi(west_flagged=False),
+                s2.classi_key("S2B_b"): s2.classi(west_flagged=True),
+            }
+        ),
+    )
+
+
+def _with_areas(
+    setup: dict[str, Any], spans: list[tuple[float, float]]
+) -> tuple[dict[str, Any], list[Any]]:
+    areas = [
+        s2.feature("custom_area", f"area_{i}", s2.utm_box(*span))
+        for i, span in enumerate(spans)
+    ]
+    return setup["upstreams"] | {
+        "custom_areas": s2.upstream("custom_areas", areas)
+    }, areas
+
+
+def _composite(tmp_path: Path) -> Path:
+    (path,) = tmp_path.rglob("ndvi.tif")
+    return path
+
+
+@pytest.mark.parametrize("method", list(METHODS))
+def test_greenness_measures_each_custom_area(
+    tmp_path: Path, setup: dict[str, Any], bucket: None, method: str
+) -> None:
+    zonal, params = METHODS[method]
+    # one inside the green half, one across both, one overlapping the other two
+    upstreams, areas = _with_areas(setup, [(0, 150), (150, 300), (100, 250)])
+    batch = GreennessLoader().derive(s2.context(tmp_path, **params), upstreams)
+    v = _values(batch)
+    expected = zonal(
+        _composite(tmp_path),
+        [shapely.wkb.loads(bytes.fromhex(a.geometry_wkb_hex)) for a in areas],
+        0.2,
+    )["green"]
+    for area, green in zip(areas, expected, strict=True):
+        assert np.isfinite(green)
+        assert v[area.id, "green_share"] == green
+        assert [
+            o.attribute_key for o in batch.observations if o.feature_id == area.id
+        ] == ["green_share"]
+    assert 0 < v[areas[1].id, "green_share"] < 1
+
+
+def _valid_pixels(composite: Path, geometry: Any) -> int:
+    """Clear pixels whose centre is inside ``geometry`` (EPSG:4326)."""
+    import geopandas as gpd
+
+    with rasterio.open(composite) as src:
+        ndvi = src.read(1)
+        projected = gpd.GeoSeries([geometry], crs="EPSG:4326").to_crs(src.crs)
+        inside = ~geometry_mask(projected, ndvi.shape, src.transform)
+    return int((inside & np.isfinite(ndvi)).sum())
+
+
+@pytest.mark.parametrize("method", list(METHODS))
+def test_tiling_areas_green_adds_up(
+    tmp_path: Path, setup: dict[str, Any], bucket: None, method: str
+) -> None:
+    """Edges on pixel edges of both grids (10 m and 50 m), so every pixel is wholly
+    in one area: the areas' green pixels add up to the region's."""
+    _, params = METHODS[method]
+    upstreams, areas = _with_areas(setup, [(0, 150), (150, 250), (250, 400)])
+    batch = GreennessLoader().derive(s2.context(tmp_path, **params), upstreams)
+    v, composite = _values(batch), _composite(tmp_path)
+    region = setup["upstreams"]["region"].applied["features"][0]
+
+    def green_pixels(f: Any) -> float:
+        geometry = shapely.wkb.loads(bytes.fromhex(f.geometry_wkb_hex))
+        return v[f.id, "green_share"] * _valid_pixels(composite, geometry)
+
+    total = sum(green_pixels(a) for a in areas)
+    assert total > 0
+    assert total == pytest.approx(green_pixels(region), rel=1e-12, abs=0)
+
+
+def test_greenness_without_custom_areas_is_unchanged(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    upstreams, areas = _with_areas(setup, [(0, 150), (150, 400)])
+    loader = GreennessLoader()
+    without = loader.derive(s2.context(tmp_path), setup["upstreams"])
+    with_areas = loader.derive(s2.context(tmp_path), upstreams)
+    ids = setup["ids"]
+    expected = {
+        (ids["park"], "ndvi_mean"),
+        (ids["park"], "ndvi_valid_share"),
+        (ids["park"], "ndvi_green"),
+        (ids["west"], "ndvi_mean"),
+        (ids["west"], "green_share"),
+        (ids["east"], "ndvi_mean"),
+        (ids["east"], "green_share"),
+        (ids["region"], "green_share"),
+    }
+    assert set(_values(without)) == expected
+    assert {
+        k: x
+        for k, x in _values(with_areas).items()
+        if k[0] not in {a.id for a in areas}
+    } == _values(without)
+    assert without.retired_observation_scopes == []
+
+
+def test_an_area_with_clear_pixels_does_not_make_a_clear_region(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only scene B, cloudy over the west half: the region (west) has no clear pixel,
+    an area in the east does, and the run finds nothing."""
+    (cloudy_west, _) = s2.scenes(tmp_path)
+    monkeypatch.setattr(httpx, "post", s2.fake_search([cloudy_west], []))
+    region = s2.feature("region", "unbuffered", s2.utm_box(0, 200))
+    acquisition = s2.feature("region", "project_region", s2.utm_box(0, 400))
+    east = s2.feature("custom_area", "east", s2.utm_box(200, 400))
+    upstreams = {
+        "region": s2.upstream("region", [region, acquisition]),
+        "open_space": s2.upstream("open_space", []),
+        "raster_grid": s2.upstream("raster_grid", []),
+        "custom_areas": s2.upstream("custom_areas", [east]),
+    }
+    batch = GreennessLoader().derive(
+        s2.context(tmp_path, region_record_ref="unbuffered"), upstreams
+    )
+    assert batch.details_json["outcome"] == "no_clear_pixel"
+    assert batch.observations == []
+
+
+def test_a_clear_open_space_keeps_a_cloudy_region_ok(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As before custom areas: a clear open space in the buffer is enough, and keeps
+    its values; the cloudy region's green_share is null."""
+    (cloudy_west, _) = s2.scenes(tmp_path)
+    monkeypatch.setattr(httpx, "post", s2.fake_search([cloudy_west], []))
+    region = s2.feature("region", "unbuffered", s2.utm_box(0, 200))
+    acquisition = s2.feature("region", "project_region", s2.utm_box(0, 400))
+    park = s2.feature("open_space", "open_space_1", s2.utm_box(250, 350))
+    upstreams = {
+        "region": s2.upstream("region", [region, acquisition]),
+        "open_space": s2.upstream("open_space", [park]),
+        "raster_grid": s2.upstream("raster_grid", []),
+    }
+    batch = GreennessLoader().derive(
+        s2.context(tmp_path, region_record_ref="unbuffered"), upstreams
+    )
+    assert batch.details_json["outcome"] == "ok"
+    v = _values(batch)
+    assert v[park.id, "ndvi_mean"] == pytest.approx(1 / 3, abs=1e-3)
+    assert v[region.id, "green_share"] is None

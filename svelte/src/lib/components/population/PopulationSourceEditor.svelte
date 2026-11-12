@@ -5,8 +5,9 @@
 	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
 	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
 	import ThresholdControl from '#lib/components/settings/ThresholdControl.svelte';
-	import { projectStore, disabledThreshold, legacyGrid } from '#lib/stores/project.svelte.js';
+	import { projectStore, disabledThreshold, canonicalGrid } from '#lib/stores/project.svelte.js';
 	import { sourceMode } from '#lib/components/config/sourceMode.svelte.js';
+	import { populationIsUpload } from '#lib/stores/project/population.js';
 	import * as m from '#lib/paraglide/messages.js';
 
 	// Ids that tie each switch to the visible text naming it.
@@ -45,19 +46,20 @@
 	});
 	const pop = $derived(projectStore.config.population);
 	// The lattice choice gates which value knobs apply; unset = the backend
-	// default (legacy GHSCI's grid). The AggregationEditor owns the forcing rules
+	// default (the canonical grid). The AggregationEditor owns the forcing rules
 	// (rounding off outside raster_pixels, threshold disabled under canonical).
-	const aggMethod = $derived((projectStore.config.aggregation ?? legacyGrid()).method);
+	const aggMethod = $derived((projectStore.config.aggregation ?? canonicalGrid()).method);
 
 	// The user's chosen source, reconciled from the draft only on a definite signal (a configured
 	// fetch.provider ⇒ that dataset; a stored file ⇒ upload); a pending state never overrides the
 	// choice. See `sourceMode` for the shared subtlety.
 	const mode = sourceMode<Mode>('upload', () => {
 		const p = projectStore.config.sources.population.params;
+		// An explicit file wins over a fetch, as in the backend: check it before the providers.
+		if (populationIsUpload(projectStore.config.sources.population)) return 'upload';
 		const provider = (p.fetch as { provider?: string } | undefined)?.provider;
 		if (provider === 'worldpop') return 'worldpop';
 		if (provider === 'ghsl') return 'ghsl';
-		if (p.source_path) return 'upload';
 		return undefined;
 	});
 
