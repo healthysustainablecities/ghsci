@@ -165,3 +165,26 @@ def test_preview_where_that_is_not_a_condition_is_400(app: Any, tmp_path: Path) 
     assert response.status_code == 400, response.text
     assert response.json()["code"] == "region_resolution_failed"
     assert "not a true/false condition" in response.json()["detail"]
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    "where", ["kind is None", "kind is not None", "flag and 3", "code | 1"]
+)
+def test_preview_where_pandas_cannot_evaluate_is_400(
+    app: Any, tmp_path: Path, where: str
+) -> None:
+    path = tmp_path / "areas.gpkg"
+    gpd.GeoDataFrame(
+        {"kind": ["a"], "flag": [1], "code": [3]},
+        geometry=[box(0, 0, 1, 1)],
+        crs="EPSG:4326",
+    ).to_file(path, driver="GPKG")
+
+    response = TestClient(app).post(
+        URL, json={"region": REGION, "areas": {"path": str(path), "where": where}}
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "region_resolution_failed"
+    assert "The where filter" in response.json()["detail"]

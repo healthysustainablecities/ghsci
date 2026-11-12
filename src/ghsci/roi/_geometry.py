@@ -452,6 +452,7 @@ def _as_unit_fraction(value: float) -> float:
 # access / ``@``-locals would otherwise be a code-injection sink). We allow only
 # comparisons of columns/literals combined with and/or/not (& / |), and reject
 # everything else by AST-node allowlist rather than a leaky string blacklist.
+# ``is`` / ``is not`` are left out: pandas never evaluates them.
 _ALLOWED_WHERE_NODES: tuple[type[ast.AST], ...] = (
     ast.Expression,
     ast.BoolOp,
@@ -474,8 +475,6 @@ _ALLOWED_WHERE_NODES: tuple[type[ast.AST], ...] = (
     ast.GtE,
     ast.In,
     ast.NotIn,
-    ast.Is,
-    ast.IsNot,
     ast.Name,
     ast.Load,
     ast.Constant,
@@ -1075,6 +1074,18 @@ def read_vector_features(
             mask = gdf.eval(where)
         except TypeError as exc:
             raise WhereFilterError(where, path=path, reason=str(exc)) from exc
+        except NotImplementedError as exc:
+            # The grammar admits it but pandas cannot evaluate it as a condition
+            # (``flag and 3``, ``code | 1``: a bool op on a scalar).
+            raise WhereFilterError(
+                where,
+                path=path,
+                reason=(
+                    f"it is not a true/false condition ({exc}; "
+                    "e.g. `kind == 'district'`)"
+                ),
+                not_a_condition=True,
+            ) from exc
         except UndefinedVariableError as exc:
             columns = attribute_columns(gdf)
             raise WhereUnknownColumnError(where, path=path, columns=columns) from exc

@@ -369,3 +369,23 @@ def test_where_that_is_not_a_condition_is_worded_for_custom_areas(
     message = str(refused.value)
     assert "ROI" not in message and f"'{where}'" in message
     assert "kind == 'district'" in message
+
+
+@pytest.mark.parametrize("where", ["kind is None", "kind is not None"])
+def test_where_with_is_is_worded_for_custom_areas(tmp_path: Path, where: str) -> None:
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"])
+    with pytest.raises(ValueError, match="cannot be used") as refused:
+        _check(path, where=where)
+    message = str(refused.value)
+    assert "ROI" not in message and f"'{where}'" in message
+
+
+@pytest.mark.parametrize("where", ["flag and 3", "code | 1"])
+def test_where_pandas_cannot_evaluate_is_worded_for_custom_areas(
+    tmp_path: Path, where: str
+) -> None:
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], flag=[1], code=[3])
+    with pytest.raises(ValueError, match="not a true/false condition") as refused:
+        _check(path, where=where)
+    message = str(refused.value)
+    assert "ROI" not in message and f"'{where}'" in message

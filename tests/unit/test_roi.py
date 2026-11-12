@@ -1187,6 +1187,45 @@ def test_read_vector_features_where_that_is_not_a_condition_is_a_where_filter_er
     assert "not a true/false condition" in refused.value.reason
 
 
+@pytest.mark.parametrize("where", ["kind is None", "kind is not None"])
+def test_where_with_is_is_refused_by_the_grammar(where: str) -> None:
+    """pandas never evaluates ``is`` / ``is not``: the grammar refuses them."""
+    with pytest.raises(WhereInvalidError, match="ROI: where filter") as refused:
+        validate_where_expression(where)
+    assert refused.value.where == where
+
+
+@pytest.mark.parametrize("where", ["flag and 3", "code | 1"])
+def test_read_vector_features_where_pandas_cannot_evaluate_is_a_where_filter_error(
+    tmp_path: Path, where: str
+) -> None:
+    """The grammar accepts these but pandas raises ``NotImplementedError``: it must
+    be the typed ``WhereFilterError`` (not a true/false condition)."""
+    path = tmp_path / "ops.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", flag=[1], code=[3])
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where=where)
+    assert refused.value.not_a_condition
+
+
+@pytest.mark.parametrize(
+    "where", ["kind is None", "kind is not None", "flag and 3", "code | 1"]
+)
+def test_region_preview_with_a_where_pandas_cannot_evaluate_is_a_resolution_error(
+    tmp_path: Path, where: str
+) -> None:
+    from ghsci.api.errors import RegionResolutionError
+    from ghsci.api.region_service import RegionPreviewRequest, preview_region
+
+    path = tmp_path / "ops.gpkg"
+    _write_gpkg(path, [box(0.0, 0.0, 1.0, 1.0)], [{"kind": "a", "flag": 1, "code": 3}])
+    request = RegionPreviewRequest.model_validate(
+        {"region": {"kind": "file", "path": str(path), "where": where}}
+    )
+    with pytest.raises(RegionResolutionError, match="ROI: where filter"):
+        preview_region(request, geocoder=None, deployment=None)
+
+
 def test_read_vector_features_where_with_missing_values_keeps_the_true_rows(
     tmp_path: Path,
 ) -> None:

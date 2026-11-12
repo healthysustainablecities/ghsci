@@ -537,3 +537,17 @@ def test_where_that_is_not_a_condition_is_refused_by_preview_and_loader(
             ValueError, match="^CustomAreasLoader: .*not a true/false condition"
         ):
             _loader_batch(path, where=where)
+
+
+def test_where_pandas_cannot_evaluate_is_refused_by_preview_and_loader(
+    tmp_path: Path,
+) -> None:
+    path = _write(
+        tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"], flag=[1], code=[3]
+    )
+    for where in ("kind is None", "kind is not None", "flag and 3", "code | 1"):
+        with pytest.raises(RegionResolutionError, match="The where filter") as shown:
+            _preview(path, where=where)
+        assert "ROI" not in str(shown.value)
+        with pytest.raises(ValueError, match="^CustomAreasLoader: the where filter"):
+            _loader_batch(path, where=where)

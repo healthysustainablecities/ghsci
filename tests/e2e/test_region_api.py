@@ -1041,3 +1041,27 @@ def test_region_preview_where_that_is_not_a_condition_is_400(
     assert response.status_code == 400, response.text
     assert response.json()["code"] == "region_resolution_failed"
     assert "ROI: where filter" in response.json()["detail"]
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    "where", ["kind is None", "kind is not None", "flag and 3", "code | 1"]
+)
+def test_region_preview_where_pandas_cannot_evaluate_is_400(
+    client: TestClient, tmp_path: Path, where: str
+) -> None:
+    path = tmp_path / "ops.gpkg"
+    gpd.GeoDataFrame(
+        [{"kind": "a", "flag": 1, "code": 3}],
+        geometry=[box(0.0, 0.0, 1.0, 1.0)],
+        crs="EPSG:4326",
+    ).to_file(path, driver="GPKG")
+
+    response = client.post(
+        "/api/v1/regions/preview",
+        json={"region": {"kind": "file", "path": str(path), "where": where}},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "region_resolution_failed"
+    assert "ROI: where filter" in response.json()["detail"]
