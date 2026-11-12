@@ -88,6 +88,7 @@ from ghsci.indicators.builtins.destinations import (
     score_slug,
 )
 from ghsci.indicators.builtins.green_space import _percent
+from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     FeatureInput,
@@ -434,14 +435,6 @@ def areas_population(area_people: Sequence[float | None]) -> float | None:
     if not area_people or any(p is None or not math.isfinite(p) for p in area_people):
         return None
     return math.fsum(cast(Sequence[float], area_people))
-
-
-AreasShortfall = Literal["overlap", "border_cells_whole", "partial"]
-"""Why the areas' people do not add up to the region's. Above the region's: the file's
-areas overlap, so people in shared parts count in each. Below it: the region counts
-every grid cell touching it whole (legacy GHSCI 4.16's ``population_border_cells ==
-"whole"``), so it holds people no area does; or the areas leave part of the region
-out."""
 
 
 def areas_shortfall(
@@ -984,7 +977,6 @@ __all__ = [
     "AREA_COPY_SLUGS",
     "AREA_MAPS",
     "AREA_TWINS",
-    "AreasShortfall",
     "areas_add_up",
     "areas_population",
     "areas_shortfall",

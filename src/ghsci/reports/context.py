@@ -17,7 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.catalog.attribution import Credit
-from ghsci.indicators.builtins.custom_areas import AreasShortfall
+from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.settings.reporting import ReportingConfig
 
 SCHEMA_VERSION = 8
