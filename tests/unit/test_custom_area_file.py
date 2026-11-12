@@ -464,3 +464,35 @@ def test_any_other_read_failure_is_worded_and_logged(
     assert "no attribute 'crs'" in str(e.value)
     assert isinstance(e.value.__cause__, AttributeError)
     assert any(r.exc_info for r in caplog.records)
+
+
+@pytest.mark.parametrize("where", ["pop > 0 and pop", "pop > 1 and kind"])
+def test_where_with_an_operand_that_is_not_a_condition_is_worded(
+    tmp_path: Path, where: str
+) -> None:
+    path = _write(
+        tmp_path / "a.gpkg",
+        [box(0, 0, 0.1, 0.1), box(0.2, 0.2, 0.3, 0.3)],
+        pop=[1, 2],
+        kind=["a", ""],
+    )
+    with pytest.raises(ValueError, match="not a true/false condition") as refused:
+        _check(path, where=where)
+    message = str(refused.value)
+    assert "ROI" not in message and f"'{where}'" in message
+    assert f"`{where.rsplit(' ', 1)[1]}` is not one" in message
+
+
+def test_a_where_pandas_cannot_compare_is_worded_as_a_filter(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.gpkg", [box(0, 0, 1, 1)], pop=[1])
+    with pytest.raises(ValueError, match="^The where filter ") as refused:
+        _check(path, where="pop > (1, 2, 3)")
+    assert "Lengths must match" in str(refused.value)
+
+
+def test_a_where_too_long_to_evaluate_is_worded_as_a_filter(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.gpkg", [box(0, 0, 1, 1)], pop=[1])
+    where = " or ".join(["pop == 1"] * 2000)
+    with pytest.raises(ValueError, match="^The where filter ") as refused:
+        _check(path, where=where)
+    assert "too long" in str(refused.value)

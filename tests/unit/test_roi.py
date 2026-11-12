@@ -1188,6 +1188,111 @@ def test_read_vector_features_where_that_is_not_a_condition_is_a_where_filter_er
     assert "not a true/false condition" in refused.value.reason
 
 
+@pytest.mark.parametrize(
+    ("where", "refused"),
+    [
+        ("pop > 0 and pop", True),
+        ("pop > 1 and kind", True),
+        ("flag and pop > 0", False),
+        ("not flag", False),
+        ("~(pop > 1)", False),
+        ("(pop > 1) | (kind == 'a')", False),
+        ("pop", True),
+        ("flag", False),
+        ("not pop", True),
+        ("~pop", True),
+        ("(pop > 1) & kind", True),
+        ("pop > 1 or True", False),
+        ("pop > 1 and 'x'", True),
+    ],
+)
+def test_read_vector_features_where_operands_must_be_conditions(
+    tmp_path: Path, where: str, refused: bool
+) -> None:
+    """pandas evaluates ``and`` / ``&`` between a condition and a number column
+    bitwise, and takes a text column by truthiness: each operand of a logical
+    operator, and the whole filter, must itself be a true/false condition."""
+    path = tmp_path / "ops.gpkg"
+    _write_new_gpkg(
+        path,
+        [box(i, 0, i + 1, 1) for i in range(3)],
+        crs="EPSG:4326",
+        pop=[1, 2, 4],
+        kind=["a", "", "b"],
+        flag=[True, False, True],
+    )
+    if not refused:
+        assert len(read_vector_features(str(path), layer=None, where=where).frame)
+        return
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as error:
+        read_vector_features(str(path), layer=None, where=where)
+    assert error.value.not_a_condition
+    assert "not a true/false condition" in error.value.reason
+
+
+def test_read_vector_features_takes_a_nullable_boolean_column_as_a_condition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file's reader can give a boolean column with gaps pandas' nullable
+    ``boolean`` dtype: it is a condition; a gap is not a match."""
+    import pandas as pd
+
+    frame = gpd.GeoDataFrame(
+        {"flag": pd.array([True, None, False], dtype="boolean"), "pop": [1, 2, 4]},
+        geometry=[box(i, 0, i + 1, 1) for i in range(3)],
+        crs="EPSG:4326",
+    )
+    monkeypatch.setattr(gpd, "read_file", lambda *_a, **_k: frame.copy())
+    features = read_vector_features(
+        str(tmp_path / "x.gpkg"), layer=None, where="flag and pop > 0"
+    )
+    assert list(features.frame["pop"]) == [1]
+
+
+def test_read_vector_features_names_the_operand_that_is_not_a_condition(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "ops.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
+    with pytest.raises(WhereFilterError) as part:
+        read_vector_features(str(path), layer=None, where="pop > 0 and pop")
+    assert part.value.operand == "pop"
+    assert "`pop` is not a true/false condition" in str(part.value)
+    with pytest.raises(WhereFilterError) as whole:
+        read_vector_features(str(path), layer=None, where="pop")
+    # The region's wording for a bare column is unchanged.
+    assert whole.value.operand is None
+    assert whole.value.reason == (
+        "it is not a true/false condition (e.g. `kind == 'district'`)"
+    )
+
+
+def test_read_vector_features_where_pandas_cannot_compare_is_a_where_filter_error(
+    tmp_path: Path,
+) -> None:
+    """``pop > (1, 2, 3)`` on a one-row file: pandas raises ``ValueError`` (lengths
+    must match); it must be the typed ``WhereFilterError``."""
+    path = tmp_path / "len.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where="pop > (1, 2, 3)")
+    assert "Lengths must match" in refused.value.reason
+    assert not refused.value.not_a_condition and not refused.value.too_long
+
+
+@pytest.mark.parametrize("op", [" or ", " | "])
+def test_read_vector_features_where_too_long_to_evaluate_is_a_where_filter_error(
+    tmp_path: Path, op: str
+) -> None:
+    """A 2000-term chain exhausts pandas' recursion: a typed ``WhereFilterError``."""
+    path = tmp_path / "long.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
+    where = op.join(["(pop == 1)"] * 2000)
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where=where)
+    assert refused.value.too_long and not refused.value.not_a_condition
+
+
 @pytest.mark.parametrize("where", ["kind is None", "kind is not None"])
 def test_where_with_is_is_refused_by_the_grammar(where: str) -> None:
     """pandas never evaluates ``is`` / ``is not``: the grammar refuses them."""

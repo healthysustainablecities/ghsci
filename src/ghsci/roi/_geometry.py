@@ -12,7 +12,7 @@ import math
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import shapely
 import shapely.errors
@@ -496,7 +496,13 @@ class WhereInvalidError(ValueError):
 
 
 def validate_where_expression(where: str, *, context: str = "ROI") -> None:
-    """Raise ``WhereInvalidError`` unless ``where`` is a safe column-comparison filter.
+    """Raise ``WhereInvalidError`` unless ``where`` is a safe column-comparison filter
+    (see ``parse_where_expression``)."""
+    parse_where_expression(where, context=context)
+
+
+def parse_where_expression(where: str, *, context: str = "ROI") -> ast.Expression:
+    """The parsed ``where``; raise ``WhereInvalidError`` unless ``where`` is a safe column-comparison filter.
 
     The grammar is comparisons of columns to literals (or other columns),
     combined with ``and`` / ``or`` / ``not`` (and ``&`` / ``|``) and ``in``
@@ -530,6 +536,42 @@ def validate_where_expression(where: str, *, context: str = "ROI") -> None:
                 where=where,
                 reason=f"{construct} is not allowed",
             )
+    return tree
+
+
+_LOGICAL_BINOPS = (ast.BitAnd, ast.BitOr, ast.BitXor)
+
+
+def first_non_condition(
+    tree: ast.Expression, is_condition_name: Callable[[str], bool]
+) -> ast.AST | None:
+    """The first part of a parsed ``where`` that is not a true/false condition, or
+    ``None``. The whole expression, and each operand of ``and`` / ``or`` / ``not`` /
+    ``&`` / ``|`` / ``^`` / ``~``, must be a comparison, another such logical
+    operation, a boolean constant, or a ``Name`` for which ``is_condition_name``
+    holds (a boolean column). pandas would otherwise take a number column bitwise
+    and a text column by truthiness. Walked without recursion: a long chain of
+    ``|`` nests deeply."""
+    stack: list[ast.AST] = [tree.body]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.BoolOp):
+            stack.extend(node.values)
+        elif isinstance(node, ast.UnaryOp) and isinstance(
+            node.op, ast.Not | ast.Invert
+        ):
+            stack.append(node.operand)
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, _LOGICAL_BINOPS):
+            stack.extend((node.left, node.right))
+        elif isinstance(node, ast.Compare):
+            continue
+        elif isinstance(node, ast.Constant) and isinstance(node.value, bool):
+            continue
+        elif isinstance(node, ast.Name) and is_condition_name(node.id):
+            continue
+        else:
+            return node
+    return None
 
 
 @dataclass(frozen=True)
@@ -980,7 +1022,11 @@ class WhereFilterError(ValueError):
     """A ``where`` filter could not be evaluated on a vector file's rows: it compares
     a column with a value of another type (``pop > 'x'`` on a number column), so
     pandas raises ``TypeError``; or it is not a true/false condition at all (a bare
-    column), ``not_a_condition``. ``reason`` is the error's message.
+    column, or a number or text column as an operand of ``and`` / ``or``),
+    ``not_a_condition``, with ``operand`` the part that is not one when that is not
+    the whole filter; or pandas cannot evaluate it, a comparison it cannot make
+    (``pop > (1, 2, 3)``) or a chain too long for its recursion, ``too_long``.
+    ``reason`` is the error's message.
 
     ``str()`` is the region's message; other callers word their own from the fields."""
 
@@ -991,12 +1037,15 @@ class WhereFilterError(ValueError):
         path: str,
         reason: str,
         not_a_condition: bool = False,
+        operand: str | None = None,
+        too_long: bool = False,
     ) -> None:
-        advice = (
-            "Write a comparison, such as kind == 'district'."
-            if not_a_condition
-            else "Compare each column with a value of its own type."
-        )
+        if too_long:
+            advice = "Write a shorter filter."
+        elif not_a_condition:
+            advice = "Write a comparison, such as kind == 'district'."
+        else:
+            advice = "Compare each column with a value of its own type."
         super().__init__(
             f"ROI: where filter {where!r} cannot be evaluated on {path!r} "
             f"({reason}). {advice}"
@@ -1005,6 +1054,8 @@ class WhereFilterError(ValueError):
         self.path = path
         self.reason = reason
         self.not_a_condition = not_a_condition
+        self.operand = operand
+        self.too_long = too_long
 
 
 class WhereUnknownColumnError(ValueError):
@@ -1074,6 +1125,10 @@ def read_vector_features(
     refuses some layouts does so there; with no ``layer`` chosen and one such layer,
     that layer is read. A file, or chosen layer, with no geometry is a
     ``NoGeometryError``.
+
+    A filter that is not a true/false condition, has an operand of ``and`` / ``or``
+    that is not one (``first_non_condition``), or that pandas cannot evaluate is a
+    ``WhereFilterError``.
     """
     import geopandas as gpd
     import pandas as pd
@@ -1081,8 +1136,7 @@ def read_vector_features(
 
     # Validate the filter BEFORE touching the filesystem: ``query`` is an eval
     # sink, so a malformed/unsafe expression must fail loud, not read the file.
-    if where is not None:
-        validate_where_expression(where)
+    tree = parse_where_expression(where) if where is not None else None
     if check_layers is not None:
         listed = gpd.list_layers(path)
         names = listed["name"].tolist()
@@ -1106,11 +1160,52 @@ def read_vector_features(
     gdf = gpd.read_file(path, **read_kwargs)
     if not isinstance(gdf, gpd.GeoDataFrame) or gdf.active_geometry_name is None:
         raise NoGeometryError(path=path, layer=layer)
-    if where is not None:
+    if where is not None and tree is not None:
+        columns = gdf.columns
+
+        def is_bool_column(name: str) -> bool:
+            return name in columns and pd.api.types.is_bool_dtype(gdf[name].dtype)
+
+        def refuse_non_condition(part: ast.AST) -> NoReturn:
+            if part is tree.body:
+                raise WhereFilterError(
+                    where,
+                    path=path,
+                    reason=(
+                        "it is not a true/false condition (e.g. `kind == 'district'`)"
+                    ),
+                    not_a_condition=True,
+                )
+            operand = ast.unparse(part)
+            raise WhereFilterError(
+                where,
+                path=path,
+                reason=(
+                    f"`{operand}` is not a true/false condition "
+                    "(e.g. `kind == 'district'`)"
+                ),
+                not_a_condition=True,
+                operand=operand,
+            )
+
+        # Before pandas evaluates it (a text operand is taken by truthiness): a name
+        # that is not a column is left to ``eval``, which knows unknown ones.
+        part = first_non_condition(
+            tree, lambda name: name not in columns or is_bool_column(name)
+        )
+        if part is not None:
+            refuse_non_condition(part)
         try:
             mask = gdf.eval(where)
         except TypeError as exc:
             raise WhereFilterError(where, path=path, reason=str(exc)) from exc
+        except RecursionError as exc:
+            raise WhereFilterError(
+                where,
+                path=path,
+                reason="it is too long to evaluate",
+                too_long=True,
+            ) from exc
         except NotImplementedError as exc:
             # The grammar admits it but pandas cannot evaluate it as a condition
             # (``flag and 3``, ``code | 1``: a bool op on a scalar).
@@ -1124,8 +1219,16 @@ def read_vector_features(
                 not_a_condition=True,
             ) from exc
         except UndefinedVariableError as exc:
-            columns = attribute_columns(gdf)
-            raise WhereUnknownColumnError(where, path=path, columns=columns) from exc
+            raise WhereUnknownColumnError(
+                where, path=path, columns=attribute_columns(gdf)
+            ) from exc
+        except ValueError as exc:
+            # A comparison pandas cannot make (``pop > (1, 2, 3)``: lengths differ).
+            raise WhereFilterError(where, path=path, reason=str(exc)) from exc
+        # A name pandas resolved that is not a column (the index) is no condition.
+        part = first_non_condition(tree, is_bool_column)
+        if part is not None:
+            refuse_non_condition(part)
         if not (
             isinstance(mask, pd.Series)
             and pd.api.types.is_bool_dtype(mask.dtype)

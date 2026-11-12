@@ -149,7 +149,7 @@ def overlapping_areas(
     return frozenset(found)
 
 
-AREA_FILE_RULES_VERSION = 5
+AREA_FILE_RULES_VERSION = 6
 """The version of the rules ``check_area_file`` applies, in the preview's cache key:
 bump it with any change to what a file's check returns, so no preview keeps an old
 answer."""
@@ -246,9 +246,16 @@ def check_area_file(
             f"It has: {', '.join(exc.columns)}."
         ) from exc
     except WhereFilterError as exc:
-        if exc.not_a_condition:
+        if exc.too_long:
             raise ValueError(
-                f"The where filter {where!r} is not a true/false condition. "
+                f"The where filter {where!r} is too long to evaluate. Shorten it, "
+                "for example with in ['a', 'b'] in place of a chain of or, or "
+                "clear the filter."
+            ) from exc
+        if exc.not_a_condition:
+            part = f" (`{exc.operand}` is not one)" if exc.operand else ""
+            raise ValueError(
+                f"The where filter {where!r} is not a true/false condition{part}. "
                 "Compare a column with a value, such as kind == 'district', or "
                 "clear the filter."
             ) from exc
