@@ -196,11 +196,17 @@ def build_context(
         else:
             shown = slug
         values = results.get(shown, {})
-        valued = [
-            (shapes[i], float(v)) for i, v in sorted(values.items()) if i in shapes
-        ]
-        if not valued:
+        if not any(i in shapes for i in values):
             continue
+        # every area, one without a value as NaN: outlined and left unfilled, not a
+        # hole in the city; a grid map draws only its valued cells
+        valued = (
+            [(shapes[i], values.get(i, math.nan)) for i in sorted(shapes)]
+            if by_areas
+            else [
+                (shapes[i], float(v)) for i, v in sorted(values.items()) if i in shapes
+            ]
+        )
         # the target is a neighbourhood's: an area's gross density has none
         threshold = None if by_areas else reference.thresholds.get(slug)
         drawn = F.report_map(

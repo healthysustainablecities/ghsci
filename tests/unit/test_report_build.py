@@ -445,9 +445,14 @@ AREA_VALUES = {
 
 
 def _with_areas(
-    root: Path, *, overlaps: bool = False, region_population: float = 1000.0
+    root: Path,
+    *,
+    overlaps: bool = False,
+    region_population: float = 1000.0,
+    unvalued: frozenset[tuple[str, str]] = frozenset(),
 ) -> Path:
-    """The snapshot, with the custom areas' layer and their results."""
+    """The snapshot, with the custom areas' layer and their results; none for the
+    ``unvalued`` (area, slug) pairs."""
     write_snapshot(root, REGION_VALUES | {"region_population": region_population})
     directory = root / "snapshots" / GENERATION
     figures = {slug: (10.0 + k, 20.0 + k) for k, slug in enumerate(AREA_MAPS.values())}
@@ -456,6 +461,7 @@ def _with_areas(
         (area, slug, pair[n])
         for slug, pair in figures.items()
         for n, area in enumerate(AREAS)
+        if (area, slug) not in unvalued
     ]
     with spatial_session() as con:
         values = ", ".join(
@@ -517,6 +523,57 @@ def test_build_context_draws_areas_when_reporting_by_areas(tmp_path: Path) -> No
         context.areas.areas_population,
         context.areas.region_population,
     ) == (2, True, None, 1000.0, 1000.0)
+
+
+def _edges(svg: str) -> str:
+    """The areas' outlines: the one white path ``map_svg`` draws over the fills."""
+    start = svg.index('<path fill="none" stroke="#ffffff"')
+    return svg[start : svg.index("/>", start)]
+
+
+def test_an_area_without_a_value_is_outlined_and_left_unfilled(tmp_path: Path) -> None:
+    """An area with no value is no hole in the city: drawn as an edge, not a fill,
+    and outside the map's data range."""
+    full = build_context(
+        open_generation_snapshot(_with_areas(tmp_path / "full")), _by_areas()
+    ).maps["population_density"]
+    snapshot = open_generation_snapshot(
+        _with_areas(
+            tmp_path / "gap",
+            unvalued=frozenset({("area-east", AREA_MAPS["population_density"])}),
+        )
+    )
+    drawn = build_context(snapshot, _by_areas()).maps["population_density"]
+    assert _edges(drawn.svg) == _edges(full.svg)
+    assert drawn.svg.count('<path fill="#') == 1  # the valued area's fill alone
+    alone = F.report_map(
+        "population_density",
+        [(shapely.box(0, 0, 1, 1), 1000.0)],
+        None,
+        by_areas=True,
+    )
+    assert (drawn.data_min, drawn.data_max) == (alone.data_min, alone.data_max)
+
+
+def test_a_grid_map_draws_only_its_valued_cells(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report by grid cells is as it was: a cell without a value is not drawn."""
+    passed: dict[str, list[float]] = {}
+    report_map = F.report_map
+
+    def spy(name: str, cells: Any, *args: Any, **kwargs: Any) -> Any:
+        cells = list(cells)
+        passed[name] = [v for _, v in cells]
+        return report_map(name, cells, *args, **kwargs)
+
+    monkeypatch.setattr(F, "report_map", spy)
+    build_context(
+        open_generation_snapshot(_with_areas(tmp_path)),
+        _by_areas(report_by_areas=False),
+    )
+    assert passed
+    assert all(math.isfinite(v) for values in passed.values() for v in values)
 
 
 def test_unknown_totals_neither_add_up_nor_fall_short(tmp_path: Path) -> None:
