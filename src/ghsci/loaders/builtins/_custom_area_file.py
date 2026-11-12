@@ -150,7 +150,7 @@ def overlapping_areas(
     return frozenset(found)
 
 
-AREA_FILE_RULES_VERSION = 7
+AREA_FILE_RULES_VERSION = 8
 """The version of the rules ``check_area_file`` applies, in the preview's cache key:
 bump it with any change to what a file's check returns, so no preview keeps an old
 answer."""

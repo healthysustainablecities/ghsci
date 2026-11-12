@@ -139,7 +139,7 @@ Each message starts `CustomAreasLoader: `, which `diagnostics.py` maps to
 - The file cannot be read as a file of areas (GDAL cannot open it). Any other failure to read it says "The file could not be read" with the cause, and is logged.
 - The file has several layers with shapes and `layer` is unset, `layer` is not one of the file's layers, or the file has none. The message names the layers with shapes (or "none").
 - The file, or the chosen layer, has no shapes: it is a table of attributes only.
-- `where` is not a safe column comparison, names a column the file does not have (the message lists the columns), compares a column with a value of another type, is not a true/false condition (a bare column, or an operand of `and` / `or` / `not` / `&` / `|` / `~` that is not a comparison or a boolean column; the message names it), is too long to evaluate, or matches no rows.
+- `where` is not a safe column comparison, names a column the file does not have (the message lists the columns), compares a column with a value of another type, is not a true/false condition (a bare column, or an operand of `and` / `or` / `not` / `&` / `|` / `~` that is not a comparison or a boolean column; the message names it — `&` / `|` are read as pandas reads them, so `a == 1 & b == 2` is `(a == 1) & (b == 2)`), is too long to evaluate, or matches no rows.
 - `source_crs` is not a coordinate system that is known.
 - The file states no coordinate system and its coordinates are not valid in `source_crs`, or it states one its coordinates are not in. The message points to the coordinate system option under Advanced.
 - `name_column` is not a column of the file. The message lists the columns.

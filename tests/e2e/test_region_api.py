@@ -1044,6 +1044,34 @@ def test_region_preview_where_that_is_not_a_condition_is_400(
 
 
 @pytest.mark.e2e
+def test_region_preview_where_joining_comparisons_with_bit_operators_loads(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """pandas reads ``a == 1 & b == 2`` as ``(a == 1) & (b == 2)``."""
+    path = tmp_path / "ab.gpkg"
+    gpd.GeoDataFrame(
+        [{"a": 1, "b": 2}, {"a": 1, "b": 3}],
+        geometry=[box(0.0, 0.0, 1.0, 1.0), box(5.0, 5.0, 6.0, 6.0)],
+        crs="EPSG:4326",
+    ).to_file(path, driver="GPKG")
+
+    response = client.post(
+        "/api/v1/regions/preview",
+        json={
+            "region": {
+                "kind": "file",
+                "path": str(path),
+                "where": "a == 1 & b == 2",
+                "buffer_m": 0.0,
+            }
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["bbox"] == [0.0, 0.0, 1.0, 1.0]
+
+
+@pytest.mark.e2e
 @pytest.mark.parametrize(
     "where", ["kind is None", "kind is not None", "flag and 3", "code | 1"]
 )

@@ -539,6 +539,83 @@ def parse_where_expression(where: str, *, context: str = "ROI") -> ast.Expressio
     return tree
 
 
+#: GDAL's comparison words, as the region grammar spells them.
+_SQL_WORDS = {"AND": "and", "OR": "or", "NOT": "not", "IN": "in"}
+_PANDAS_BOOLEANS = {"&": "and", "|": "or"}
+
+
+def respell_where(where: str, *, from_gdal: bool = False) -> str | None:
+    """``where`` with its tokens respelled, or None when it does not tokenize (or,
+    ``from_gdal``, is not in GDAL's comparison subset).
+
+    By default only ``&`` / ``|`` become ``and`` / ``or``, as pandas does before it
+    parses a ``query`` / ``eval``: the result parses to the tree pandas evaluates
+    (``a >= 8 & b == "ES"`` is ``(a >= 8) and (b == "ES")``, not Python's
+    ``a >= (8 & b) == "ES"``).
+
+    ``from_gdal`` instead reads GDAL's comparison subset (``=``, ``<>``, ``AND``,
+    ``OR``, ``NOT``, ``IN``, ``'…'`` strings with ``''`` for a quote) and writes it
+    in the region grammar. It only respells: the result is validated like any
+    other filter, so nothing more is allowed."""
+    import io
+    import tokenize
+
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(where.strip()).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return None
+    pieces: list[str] = []
+    literal: str | None = None  # the string just written, which '' continues
+    end = (0, 0)
+    for token in tokens:
+        kind, text = token.type, token.string
+        if kind == tokenize.COMMENT:
+            text = ""
+        elif not from_gdal:
+            if kind == tokenize.OP and text in _PANDAS_BOOLEANS:
+                text = _PANDAS_BOOLEANS[text]
+        elif kind == tokenize.STRING:
+            if len(text) < 2 or text[0] != "'" or text[-1] != "'":
+                return None  # "…" is an identifier in SQL; prefixes are Python's
+            value = text[1:-1]  # SQL has no backslash escapes
+            if literal is not None and token.start == end:
+                literal += "'" + value
+                pieces[-1] = repr(literal)
+            else:
+                literal = value
+                pieces.append(repr(value))
+            end = token.end
+            continue
+        else:
+            literal = None
+            if kind == tokenize.OP and text == "=":
+                text = "=="
+            elif kind == tokenize.OP and text == "<>":  # one token before 3.13
+                text = "!="
+            elif (
+                kind == tokenize.OP
+                and text == ">"
+                and pieces[-1:] == ["<"]
+                and token.start == end
+            ):
+                pieces[-1], text = "!=", ""
+            elif kind == tokenize.NAME and text.upper() in _SQL_WORDS:
+                text = _SQL_WORDS[text.upper()]
+        pieces.append(text)
+        end = token.end
+    return " ".join(piece for piece in pieces if piece.strip())
+
+
+def parse_where_as_pandas(where: str) -> ast.Expression:
+    """The tree pandas evaluates for a ``where`` that ``parse_where_expression``
+    accepted: ``&`` / ``|`` read as ``and`` / ``or`` (``respell_where``). Bit
+    operators stay logical: ``(code & 4) > 0`` is ``(code and 4) > 0``."""
+    respelled = respell_where(where)
+    if respelled is None:  # it parsed, so it tokenizes
+        return ast.parse(where, mode="eval")
+    return ast.parse(respelled, mode="eval")
+
+
 _LOGICAL_BINOPS = (ast.BitAnd, ast.BitOr, ast.BitXor)
 
 
@@ -1233,6 +1310,9 @@ def read_vector_features(
 
         # Before pandas evaluates it (a text operand is taken by truthiness): a name
         # that is not a column is left to ``eval``, which knows unknown ones.
+        # The operands are pandas' (``&`` / ``|`` below a comparison), on the tree it
+        # evaluates; the grammar was checked on the plain parse.
+        tree = parse_where_as_pandas(where)
         part = first_non_condition(
             tree, lambda name: name not in columns or is_bool_column(name)
         )
@@ -1442,6 +1522,7 @@ __all__ = [
     "WhereMatchedNothingError",
     "read_vector_features",
     "read_polygon_from_file_with_provenance",
+    "respell_where",
     "reproject_to_4326",
     "scale_distortion",
     "ScaleDistortion",

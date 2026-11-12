@@ -1207,6 +1207,11 @@ def test_read_vector_features_where_that_is_not_a_condition_is_a_where_filter_er
         ("(pop > 1 and kind) == True", True),
         ("(pop and flag) == True", True),
         ("(flag & pop) == 1", True),
+        # pandas reads ``&`` / ``|`` as ``and`` / ``or``, below a comparison.
+        ('admin_level >= 8 & country == "ES"', False),
+        ('admin_level >= 8 | country == "FR"', False),
+        ("flag & admin_level > 8", False),
+        ("(pop & 4) > 0", True),
     ],
 )
 def test_read_vector_features_where_operands_must_be_conditions(
@@ -1223,14 +1228,36 @@ def test_read_vector_features_where_operands_must_be_conditions(
         pop=[1, 2, 4],
         kind=["a", "", "b"],
         flag=[True, False, True],
+        admin_level=[9, 8, 7],
+        country=["ES", "FR", "ES"],
     )
     if not refused:
-        assert len(read_vector_features(str(path), layer=None, where=where).frame)
+        kept = read_vector_features(str(path), layer=None, where=where).frame
+        # The checker's grammar is pandas': the rows kept are the rows it selects.
+        assert list(kept["pop"]) == list(gpd.read_file(path).query(where)["pop"])
+        assert len(kept)
         return
     with pytest.raises(WhereFilterError, match="ROI: where filter") as error:
         read_vector_features(str(path), layer=None, where=where)
     assert error.value.not_a_condition
     assert "not a true/false condition" in error.value.reason
+
+
+def test_region_filter_with_bit_operators_between_comparisons_loads(
+    tmp_path: Path,
+) -> None:
+    """``a == 1 & b == 2`` is ``(a == 1) & (b == 2)`` to pandas: a region filter
+    written that way loads, as it did before operands were checked."""
+    path = tmp_path / "ab.gpkg"
+    _write_new_gpkg(
+        path,
+        [box(0, 0, 1, 1), box(5, 5, 6, 6)],
+        crs="EPSG:4326",
+        a=[1, 1],
+        b=[2, 3],
+    )
+    result = read_polygon_from_file_with_provenance(str(path), None, "a == 1 & b == 2")
+    assert result.geometry.bounds == (0.0, 0.0, 1.0, 1.0)
 
 
 def test_read_vector_features_takes_a_nullable_boolean_column_as_a_condition(
