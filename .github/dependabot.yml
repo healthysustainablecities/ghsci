@@ -33,6 +33,10 @@ updates:
       # at 6. Lift this when they accept 7.
       - dependency-name: "typescript"
         versions: [">=7"]
+      # @sjsf/shadcn4-theme peers tailwind-variants ^1 || ^2 || ^3, so 4 fails
+      # `npm ci` with ERESOLVE. Lift this when the theme accepts 4.
+      - dependency-name: "tailwind-variants"
+        versions: [">=4"]
 
   # Backend (Python) — pyproject.toml and uv.lock at the repo root, one grouped
   # PR. The uv ecosystem, not pip: pip's PRs edited exported lockfiles and never
