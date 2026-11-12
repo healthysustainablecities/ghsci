@@ -165,27 +165,38 @@ def _plural(english: list[dict[str, Any]], texts: list[str]) -> list[dict[str, A
 
 
 def _dumps(messages: dict[str, Any]) -> str:
-    """The catalogue as Prettier leaves it: tabs, one key per line, a list of
-    strings on one line."""
+    """The catalogue as Prettier leaves it (tabs, one key per line): a list of
+    strings stays on one line while it fits the print width, else one per line."""
     return _json({"$schema": SCHEMA, **messages}, 0) + "\n"
 
 
-def _json(value: Any, depth: int) -> str:
+#: Prettier's ``printWidth`` and default ``tabWidth`` (svelte/.prettierrc).
+_PRINT_WIDTH = 100
+_TAB_WIDTH = 2
+
+
+def _json(value: Any, depth: int, used: int = 0) -> str:
+    """``value`` at ``depth`` tabs; ``used`` is the width already taken on its line."""
+    inner = "\t" * (depth + 1)
     if isinstance(value, dict):
-        inner = "\t" * (depth + 1)
         items = (
-            f"{inner}{json.dumps(k)}: {_json(v, depth + 1)}" for k, v in value.items()
+            f"{inner}{json.dumps(k)}: "
+            + _json(v, depth + 1, (depth + 1) * _TAB_WIDTH + len(json.dumps(k)) + 2)
+            for k, v in value.items()
         )
         return "{\n" + ",\n".join(items) + "\n" + "\t" * depth + "}"
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        strings = [json.dumps(item, ensure_ascii=False) for item in value]
+        one_line = "[" + ", ".join(strings) + "]"
+        if used + len(one_line) + 1 <= _PRINT_WIDTH:
+            return one_line
         return (
-            "["
-            + ", ".join(json.dumps(item, ensure_ascii=False) for item in value)
-            + "]"
+            "[\n" + ",\n".join(inner + s for s in strings) + "\n" + "\t" * depth + "]"
         )
     if isinstance(value, list):
-        inner = "\t" * (depth + 1)
-        items = (inner + _json(item, depth + 1) for item in value)
+        items = (
+            inner + _json(item, depth + 1, (depth + 1) * _TAB_WIDTH) for item in value
+        )
         return "[\n" + ",\n".join(items) + "\n" + "\t" * depth + "]"
     return json.dumps(value, ensure_ascii=False)
 

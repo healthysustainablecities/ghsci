@@ -127,7 +127,12 @@
 	"areas_column_area": "Área",
 	"areas_dont_add_up_border_cells_whole": [
 		{
-			"declarations": ["input count", "input areas", "input city", "local countPlural = count: plural"],
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
 			"selectors": ["countPlural"],
 			"match": {
 				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: con el método del GHSCI 4.16 original, la ciudad cuenta enteras todas las celdas de la cuadrícula que la tocan, así que incluye personas que el área deja fuera.",
@@ -137,7 +142,12 @@
 	],
 	"areas_dont_add_up_edge_slivers": [
 		{
-			"declarations": ["input count", "input areas", "input city", "local countPlural = count: plural"],
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
 			"selectors": ["countPlural"],
 			"match": {
 				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las franjas finas a lo largo de los bordes compartidos cuentan a sus residentes en ambas áreas."
@@ -146,7 +156,12 @@
 	],
 	"areas_dont_add_up_overlap": [
 		{
-			"declarations": ["input count", "input areas", "input city", "local countPlural = count: plural"],
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
 			"selectors": ["countPlural"],
 			"match": {
 				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las áreas se superponen, por lo que las personas de las partes compartidas cuentan en cada una."
@@ -155,7 +170,12 @@
 	],
 	"areas_dont_add_up_partial": [
 		{
-			"declarations": ["input count", "input areas", "input city", "local countPlural = count: plural"],
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
 			"selectors": ["countPlural"],
 			"match": {
 				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: el área deja parte de la ciudad fuera.",
@@ -246,7 +266,12 @@
 	"custom_areas_remove": "Quitar las áreas",
 	"custom_areas_skipped": [
 		{
-			"declarations": ["input count", "input reason", "input rows", "local countPlural = count: plural"],
+			"declarations": [
+				"input count",
+				"input reason",
+				"input rows",
+				"local countPlural = count: plural"
+			],
 			"selectors": ["countPlural"],
 			"match": {
 				"countPlural=one": "Omitida, {reason}: fila {rows}",
