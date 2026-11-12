@@ -208,6 +208,11 @@ def check_area_file(
         ) from exc
 
     def require_layer(layers: list[str]) -> None:
+        if layer is not None and layer not in layers:
+            raise _LayerChoiceError(
+                f"The file has no layer {layer!r}. It has: "
+                f"{', '.join(layers) or 'none'}."
+            )
         if not layers:
             raise _LayerChoiceError("The file has no layers. Upload a file of areas.")
         if layer is None and len(layers) > 1:
@@ -215,10 +220,6 @@ def check_area_file(
                 f"The file has {len(layers)} layers ({', '.join(layers)}), so which "
                 "one to read is not known. Upload a file with one layer, or choose "
                 "the layer under Advanced."
-            )
-        if layer is not None and layer not in layers:
-            raise _LayerChoiceError(
-                f"The file has no layer {layer!r}. It has: {', '.join(layers)}."
             )
 
     try:

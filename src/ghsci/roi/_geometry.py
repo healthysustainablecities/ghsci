@@ -1124,7 +1124,8 @@ def read_vector_features(
     QGIS's ``layer_styles``, are left out) before any row is read: a caller that
     refuses some layouts does so there; with no ``layer`` chosen and one such layer,
     that layer is read. A file, or chosen layer, with no geometry is a
-    ``NoGeometryError``.
+    ``NoGeometryError``; a chosen layer the file does not have is left to
+    ``check_layers`` (which then gets no names when no layer has geometry).
 
     A filter that is not a true/false condition, has an operand of ``and`` / ``or``
     that is not one (``first_non_condition``), or that pandas cannot evaluate is a
@@ -1147,7 +1148,7 @@ def read_vector_features(
             else [n for n, t in zip(names, types, strict=True) if pd.notna(t)]
         )
         if (layer is not None and layer in names and layer not in spatial) or (
-            names and not spatial
+            layer is None and names and not spatial
         ):
             raise NoGeometryError(path=path, layer=layer)
         check_layers(spatial)

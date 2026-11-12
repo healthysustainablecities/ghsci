@@ -483,6 +483,16 @@ def test_where_with_an_operand_that_is_not_a_condition_is_worded(
     assert f"`{where.rsplit(' ', 1)[1]}` is not one" in message
 
 
+def test_a_missing_layer_in_a_file_of_tables_names_the_layer(tmp_path: Path) -> None:
+    path = tmp_path / "a.gpkg"
+    _write_table(path, "layer_styles")
+    _write_table(path, "notes")
+    with pytest.raises(
+        ValueError, match="^The file has no layer 'barrios'. It has: none."
+    ):
+        _check(str(path), layer="barrios")
+
+
 def test_a_where_pandas_cannot_compare_is_worded_as_a_filter(tmp_path: Path) -> None:
     path = _write(tmp_path / "a.gpkg", [box(0, 0, 1, 1)], pop=[1])
     with pytest.raises(ValueError, match="^The where filter ") as refused:
