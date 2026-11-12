@@ -9,7 +9,7 @@
 // key (e.g. `layers(projectId)`) and the broader PREFIX that `invalidateQueries`
 // matches against (e.g. `layersAll()`, since TanStack invalidation matches by
 // key prefix).
-import type { RegionInput } from '#lib/api/queries.js';
+import type { CustomAreasPreviewInput, RegionInput } from '#lib/api/queries.js';
 
 export const queryKeys = {
 	projects: () => ['projects'] as const,
@@ -26,6 +26,22 @@ export const queryKeys = {
 	uploadProfiles: () => ['upload-profiles'] as const,
 	configSchema: () => ['config', 'schema'] as const,
 	regionPreview: (region: RegionInput | null) => ['region-preview', region] as const,
+	// Keyed on what the preview reads of the config, so choosing Grid or Results by
+	// areas does not fetch it again.
+	customAreasPreview: (input: CustomAreasPreviewInput | null) =>
+		[
+			'custom-areas-preview',
+			input && {
+				...input,
+				areas: {
+					path: input.areas.path,
+					name_column: input.areas.name_column,
+					layer: input.areas.layer,
+					where: input.areas.where,
+					source_crs: input.areas.source_crs
+				}
+			}
+		] as const,
 	// GTFS answers depend on the project's saved draft (its study area, its
 	// timetables), which the server reads; `draft` is the part they depend on.
 	gtfsCandidates: (projectId: string, region: unknown, q: string) =>

@@ -501,6 +501,7 @@ class FeatureRepository(Protocol):
         include_indicators: tuple[str, ...] = (),
         indicator_scope: Collection[FeatureId] | None = None,
         file_metadata: Mapping[str, str] | None = None,
+        include_attributes: tuple[str, ...] = (),
     ) -> None:
         """Write a current baseline layer as EPSG:4326 GeoParquet.
 
@@ -525,7 +526,9 @@ class FeatureRepository(Protocol):
         help. An empty layer has no ``geo`` key, only the native type.
         ``file_metadata`` adds key-value pairs beside it (the snapshot's
         ``attribution``); a key is a lowercase name, and ``geo`` is the
-        writer's own.
+        writer's own. Each of ``include_attributes`` (a lowercase name) is a
+        string column of that ``attributes_json`` key's value as JSON text
+        (``true``), null where a feature has no such key.
         """
 
 

@@ -40,6 +40,11 @@ export type ProjectDraftConfig = {
 	metric_crs?: {
 		id: string;
 	} | null;
+	// How a file without CRS metadata is read (backend ProjectConfig.default_source_crs).
+	// No setting of its own here; carried so previews read files as the run does.
+	default_source_crs?: {
+		id: string;
+	} | null;
 	region: {
 		kind: 'bounds' | 'place' | 'wkt' | 'geojson' | 'file';
 		// Acquisition buffer in metres (edge-effect mitigation; default 1600 =
@@ -145,10 +150,17 @@ interface GreenSpaceCfg {
 }
 
 // One uploaded file of polygons (settings.custom_areas.CustomAreasConfig).
+// `report_by_areas`: results are shown by these areas, not the grid (absent in older
+// drafts, which reads as false; the file's indicators run either way). `layer`,
+// `where`, `source_crs`: the file options a boundary file has (RegionFromFile).
 interface CustomAreasCfg {
 	path: string;
 	original_filename?: string | null;
 	name_column?: string | null;
+	report_by_areas?: boolean;
+	layer?: string | null;
+	where?: string | null;
+	source_crs?: string | null;
 }
 
 // Project-level access-score method, seeded under per-slug indicator

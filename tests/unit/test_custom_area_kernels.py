@@ -622,3 +622,154 @@ def test_whole_computes_planar_shares_once(monkeypatch: Any) -> None:
     _read_cell_shares(ctx, _inputs(), basis="people")
     _read_cell_shares(ctx, _inputs(), basis="area")
     assert len(calls) == 1
+
+
+def test_area_all_cities_walkability_is_people_weighted() -> None:
+    """Cell walkability [2, -1] with people [300, 100], wholly inside: 1.25. A cell
+    without a value is left out, not read as zero."""
+    import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.builtins.custom_areas import AREA_TWINS
+
+    [spec] = [
+        s
+        for s in indicator_registry.all_specs()
+        if s.slug == "area_pop_all_cities_walkability"
+    ]
+    assert spec.inputs["value"].dependency_indicator_slug == "all_cities_walkability"
+    assert spec.unit == "z_score"
+    assert spec.valid_min is None and spec.valid_max is None
+    assert spec.result_grain == "custom_area"
+    assert "area_pop_all_cities_walkability" not in AREA_TWINS
+
+    from ghsci.indicators.builtins import custom_areas
+
+    kernel = custom_areas.area_pop_all_cities_walkability
+    whole = _feature(box(0, 0, 2, 1))
+    people = {WEST.id: 300.0, EAST.id: 100.0}
+    means = _by_area(
+        kernel(
+            WHOLE,
+            _inputs(areas=[whole], value={WEST.id: 2.0, EAST.id: -1.0}, people=people),
+            None,
+        )
+    )
+    assert means[whole.id] == pytest.approx(1.25)
+    means = _by_area(
+        kernel(
+            WHOLE,
+            _inputs(areas=[whole], value={WEST.id: 2.0, EAST.id: None}, people=people),
+            None,
+        )
+    )
+    assert means[whole.id] == pytest.approx(2.0)
+
+
+def test_areas_add_up_rule() -> None:
+    import math
+
+    from ghsci.indicators.builtins.custom_areas import area_totals
+
+    def areas_add_up(people: list[float | None], region: float | None) -> bool:
+        return area_totals(people, region, None, False).adds_up
+
+    assert areas_add_up([60.0, 40.0], 100.0) is True
+    assert areas_add_up([60.0, 40.0], 100.0 * (1 + 1e-7)) is True
+    assert areas_add_up([60.0, 40.0], 100.0 * (1 + 1e-5)) is False
+    assert areas_add_up([60.0, None], 60.0) is False
+    assert areas_add_up([60.0, math.nan], 60.0) is False
+    assert areas_add_up([60.0, 40.0], 0.0) is False
+    assert areas_add_up([60.0, 40.0], None) is False
+    assert areas_add_up([60.0, 40.0], math.inf) is False
+    assert areas_add_up([], 100.0) is False
+
+
+def test_areas_population_needs_every_area_counted() -> None:
+    import math
+
+    from ghsci.indicators.builtins.custom_areas import area_totals
+
+    def areas_population(people: list[float | None]) -> float | None:
+        totals = area_totals(people, 100.0, None, False)
+        assert totals.region_population == 100.0
+        return totals.areas_population
+
+    assert areas_population([60.0, 40.0]) == 100.0
+    assert areas_population([60.0, None]) is None
+    assert areas_population([60.0, math.nan]) is None
+    assert areas_population([60.0, math.inf]) is None
+    assert areas_population([]) is None
+
+
+@pytest.mark.parametrize(
+    ("area_people", "region", "methodology"),
+    [
+        ([None, None], 100.0, "legacy_v4_16"),
+        ([60.0, None], 100.0, "legacy_v0"),
+        ([60.0, math.nan], 100.0, "legacy_v0"),
+        ([], 100.0, "legacy_v0"),
+        ([60.0, 30.0], None, "legacy_v4_16"),
+        ([60.0, 30.0], 0.0, "legacy_v0"),
+        ([60.0, 30.0], math.inf, None),
+    ],
+)
+@pytest.mark.parametrize("file_overlaps", [True, False])
+def test_unknown_totals_are_no_shortfall(
+    area_people: list[float | None],
+    region: float | None,
+    methodology: str | None,
+    file_overlaps: bool,
+) -> None:
+    """Not yet computed is not a shortfall: no reason, whatever else holds."""
+    from ghsci.indicators.builtins.custom_areas import area_totals
+
+    totals = area_totals(area_people, region, methodology, file_overlaps)
+    assert totals.shortfall is None
+    assert totals.adds_up is False
+
+
+@pytest.mark.parametrize("methodology", ["legacy_v4_16", "legacy_v0", None])
+@pytest.mark.parametrize("file_overlaps", [True, False])
+@pytest.mark.parametrize("areas", [3, 2])
+@pytest.mark.parametrize("areas_total", [130.0, 100.0, 90.0])
+def test_the_shortfall_never_contradicts_the_sign_of_the_gap(
+    areas_total: float, areas: int, file_overlaps: bool, methodology: str | None
+) -> None:
+    """Only shared people add people: above the city's total the reason is the
+    overlap when the file is flagged as overlapping, else thin slivers along shared
+    edges (under the 10 m width rule, so not flagged); below it, whatever the file,
+    the city's whole border cells or a partial cover; level, no reason. The flag
+    decides only which sharing it was, never the side of the gap."""
+    from ghsci.indicators.builtins.custom_areas import area_totals
+
+    totals = area_totals(
+        [areas_total / areas] * areas, 100.0, methodology, file_overlaps
+    )
+    reason = totals.shortfall
+    assert totals.adds_up is (reason is None)
+    if areas_total > 100.0:
+        assert reason == ("overlap" if file_overlaps else "edge_slivers")
+    elif areas_total < 100.0:
+        assert reason == (
+            "border_cells_whole" if methodology == "legacy_v4_16" else "partial"
+        )
+    else:
+        assert reason is None
+
+
+@pytest.mark.parametrize(
+    ("methodology", "expected"),
+    [
+        ("legacy_v4_16", "border_cells_whole"),
+        ("legacy_v0", "partial"),
+        (None, "partial"),
+    ],
+)
+def test_the_methodology_decides_whether_the_region_counts_its_border_cells_whole(
+    methodology: str | None, expected: str
+) -> None:
+    """The whole shortfall rule is ``area_totals``': callers pass the methodology
+    the results were computed with, none before a run."""
+    from ghsci.indicators.builtins.custom_areas import area_totals
+
+    assert area_totals([60.0, 30.0], 100.0, methodology, False).shortfall == expected

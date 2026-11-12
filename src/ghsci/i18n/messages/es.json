@@ -160,6 +160,9 @@
 	"guhvi_header": "Vulnerabilidad al calor urbano",
 	"guhvi_description": "Las desigualdades en la vulnerabilidad al calor se evaluaron en función de la exposición al calor, la sensibilidad y la capacidad de adaptación (Turner et al., 2025; https://dx.doi.org/10.2139/ssrn.5251739).",
 	"guhvi_caption": "Vulnerabilidad al calor",
+	"guhvi_area_caption": "Residentes en la clase más vulnerable",
+	"area_population_density_heading": "Residentes por km² de cada área",
+	"area_intersection_density_heading": "Intersecciones de calles por km² de cada área",
 	"global_urban_heat_vulnerability_index_label": "{percent} de la población vive en las zonas más vulnerables al calor.",
 	"example_report_only": "Informe de ejemplo únicamente. Copie y edite el archivo .yml de ejemplo en la carpeta configuración/regiones para definir su propia región de estudio para el análisis y la elaboración de informes. Después de la configuración y el análisis, se pueden generar informes de políticas y/o indicadores espaciales de acuerdo con las instrucciones en",
 	"citation_series": "Los detalles completos de los datos y métodos están disponibles en",
@@ -203,6 +206,104 @@
 	"about_imagery_inputs": "Zonas climáticas locales: {zones}; estructura por edades de WorldPop: {ages}; GRDI: {deprivation}",
 	"about_coverage_gate_on": "Activado: una parada cuenta como frecuente solo si tiene servicio en al menos el {share} de los días analizados",
 	"about_coverage_gate_off": "Desactivado: una parada con servicio solo algunos de los días analizados puede contar como frecuente",
+	"about_areas": "Áreas",
+	"about_areas_add_up": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes suman los de la ciudad.",
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes suman los de la ciudad."
+			}
+		}
+	],
+	"about_areas_count": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Las cifras se presentan para {count} área.",
+				"countPlural=other": "Las cifras se presentan para {count} áreas."
+			}
+		}
+	],
+	"about_areas_overlap": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las áreas se superponen, por lo que las personas de las partes compartidas cuentan en cada una."
+			}
+		}
+	],
+	"about_areas_edge_slivers": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las franjas finas a lo largo de los bordes compartidos cuentan a sus residentes en ambas áreas."
+			}
+		}
+	],
+	"about_areas_partial": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: el área deja parte de la ciudad fuera.",
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las áreas dejan parte de la ciudad fuera."
+			}
+		}
+	],
+	"about_areas_border_cells_whole": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: con el método del GHSCI 4.16 original, la ciudad cuenta enteras todas las celdas de la cuadrícula que la tocan, así que incluye personas que el área deja fuera.",
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: con el método del GHSCI 4.16 original, la ciudad cuenta enteras todas las celdas de la cuadrícula que la tocan, así que incluye personas que las áreas dejan fuera."
+			}
+		}
+	],
+	"about_areas_no_value": "Las áreas en gris no tienen valor en un mapa, por ejemplo porque nadie vive allí.",
 	"about_credits": "Créditos y licencias de los datos",
 	"about_licence": "Licencia: {licence}",
 	"licence_not_stated": "Licencia no indicada"

@@ -446,6 +446,44 @@ def test_region_preview_rejects_unreadable_file_as_region_resolution_error(
 
 
 @pytest.mark.e2e
+def test_region_preview_where_comparing_unlike_types_is_400(
+    client: TestClient, tmp_path: Path
+) -> None:
+    path = tmp_path / "pop.gpkg"
+    gpd.GeoDataFrame(
+        [{"pop": 10}], geometry=[box(0.0, 0.0, 1.0, 1.0)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG")
+
+    response = client.post(
+        "/api/v1/regions/preview",
+        json={"region": {"kind": "file", "path": str(path), "where": "pop > 'x'"}},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "region_resolution_failed"
+    assert "ROI: where filter" in response.json()["detail"]
+
+
+@pytest.mark.e2e
+def test_region_preview_where_on_an_unknown_column_is_400(
+    client: TestClient, tmp_path: Path
+) -> None:
+    path = tmp_path / "pop.gpkg"
+    gpd.GeoDataFrame(
+        [{"pop": 10}], geometry=[box(0.0, 0.0, 1.0, 1.0)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG")
+
+    response = client.post(
+        "/api/v1/regions/preview",
+        json={"region": {"kind": "file", "path": str(path), "where": "missing == 1"}},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "region_resolution_failed"
+    assert "It has: pop." in response.json()["detail"]
+
+
+@pytest.mark.e2e
 def test_region_preview_respects_uploads_dir_sandbox(
     app_and_backend: tuple[Any, Any], tmp_path: Path
 ) -> None:
@@ -984,3 +1022,94 @@ def test_place_resolve_describes_the_same_footprint_as_preview(
     # file digest), and only preview's is a cache key. Equal footprints, separate
     # identities.
     assert body["preview_hash"] != preview["preview_hash"]
+
+
+@pytest.mark.e2e
+def test_region_preview_where_that_is_not_a_condition_is_400(
+    client: TestClient, tmp_path: Path
+) -> None:
+    path = tmp_path / "pop.gpkg"
+    gpd.GeoDataFrame(
+        [{"pop": 10}], geometry=[box(0.0, 0.0, 1.0, 1.0)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG")
+
+    response = client.post(
+        "/api/v1/regions/preview",
+        json={"region": {"kind": "file", "path": str(path), "where": "pop"}},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "region_resolution_failed"
+    assert "ROI: where filter" in response.json()["detail"]
+
+
+@pytest.mark.e2e
+def test_region_preview_where_joining_comparisons_with_bit_operators_loads(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """pandas reads ``a == 1 & b == 2`` as ``(a == 1) & (b == 2)``."""
+    path = tmp_path / "ab.gpkg"
+    gpd.GeoDataFrame(
+        [{"a": 1, "b": 2}, {"a": 1, "b": 3}],
+        geometry=[box(0.0, 0.0, 1.0, 1.0), box(5.0, 5.0, 6.0, 6.0)],
+        crs="EPSG:4326",
+    ).to_file(path, driver="GPKG")
+
+    response = client.post(
+        "/api/v1/regions/preview",
+        json={
+            "region": {
+                "kind": "file",
+                "path": str(path),
+                "where": "a == 1 & b == 2",
+                "buffer_m": 0.0,
+            }
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["bbox"] == [0.0, 0.0, 1.0, 1.0]
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    "where", ["kind is None", "kind is not None", "flag and 3", "code | 1"]
+)
+def test_region_preview_where_pandas_cannot_evaluate_is_400(
+    client: TestClient, tmp_path: Path, where: str
+) -> None:
+    path = tmp_path / "ops.gpkg"
+    gpd.GeoDataFrame(
+        [{"kind": "a", "flag": 1, "code": 3}],
+        geometry=[box(0.0, 0.0, 1.0, 1.0)],
+        crs="EPSG:4326",
+    ).to_file(path, driver="GPKG")
+
+    response = client.post(
+        "/api/v1/regions/preview",
+        json={"region": {"kind": "file", "path": str(path), "where": where}},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "region_resolution_failed"
+    assert "ROI: where filter" in response.json()["detail"]
+
+
+@pytest.mark.e2e
+def test_region_preview_of_a_file_with_no_geometry_is_400(
+    client: TestClient, tmp_path: Path
+) -> None:
+    import pandas as pd
+    import pyogrio
+
+    path = tmp_path / "table.gpkg"
+    pyogrio.write_dataframe(pd.DataFrame({"a": [1]}), path, driver="GPKG")
+
+    response = client.post(
+        "/api/v1/regions/preview",
+        json={"region": {"kind": "file", "path": str(path)}},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "region_resolution_failed"
+    assert "no geometry" in response.json()["detail"]

@@ -7,9 +7,8 @@ remains owned by ``RegionLoader``.
 
 from __future__ import annotations
 
-import shutil
-import tempfile
-from pathlib import Path
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Literal
 
 # Loads pyogrio + geopandas at startup, off request threads.
@@ -19,11 +18,10 @@ import shapely.wkb
 from pydantic import BaseModel, ConfigDict, Field
 from pyproj import Geod
 
-from ghsci._hashing import canonical_digest, sha256_file
+from ghsci._hashing import canonical_digest
 from ghsci.api.errors import GeocoderUnavailableError, RegionResolutionError
+from ghsci.api.upload_staging import cached_preview, staged_vector_upload
 from ghsci.api.vocabulary import number, translate
-from ghsci.bundled_data import resolve_source_locator
-from ghsci.caching import get_cache
 from ghsci.geocoding import (
     GeocodeCandidate,
     GeocodingError,
@@ -49,7 +47,7 @@ from ghsci.roi._geometry import (
     geometry_from_geojson,
     resolve_metric_crs,
 )
-from ghsci.settings.project_config import CRSReference
+from ghsci.settings.project_config import CRSReference, crs_id, source_crs_for
 from ghsci.settings.region import (
     RegionDefinition,
     RegionFromBounds,
@@ -58,13 +56,7 @@ from ghsci.settings.region import (
     RegionFromPlace,
     RegionFromWKT,
 )
-from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.interfaces.feature import FeatureRow
-from ghsci.uploads import (
-    ensure_single_file_vector_upload,
-    stage_source_file,
-    user_uploads_root,
-)
 
 _GEOD = Geod(ellps="WGS84")
 
@@ -269,11 +261,10 @@ def localized_summary(
     return summary.model_copy(update={"grid_cell_warning": warning})
 
 
-def _geometry_geojson(
-    geom: Any, *, include_geometry: bool, simplify_tolerance: float | None
-) -> dict[str, Any] | None:
-    if not include_geometry:
-        return None
+def geometry_geojson(geom: Any, simplify_tolerance: float | None) -> dict[str, Any]:
+    """``geom`` as a GeoJSON geometry, simplified for display by
+    ``simplify_tolerance`` when above zero. Topology is kept, so no shape collapses
+    or self-intersects."""
     out = geom
     if simplify_tolerance is not None and simplify_tolerance > 0:
         out = geom.simplify(simplify_tolerance, preserve_topology=True)
@@ -317,19 +308,15 @@ def _summary_from_roi(
         ),
         utm_crs=resolve_metric_crs(roi.geometry, None),
         provenance=roi.provenance,
-        geometry_geojson=_geometry_geojson(
-            roi.geometry,
-            include_geometry=include_geometry,
-            simplify_tolerance=simplify_tolerance,
+        geometry_geojson=(
+            geometry_geojson(roi.geometry, simplify_tolerance)
+            if include_geometry
+            else None
         ),
         buffer_geojson=(
             None
-            if buffer_geom is None
-            else _geometry_geojson(
-                buffer_geom,
-                include_geometry=include_geometry,
-                simplify_tolerance=simplify_tolerance,
-            )
+            if buffer_geom is None or not include_geometry
+            else geometry_geojson(buffer_geom, simplify_tolerance)
         ),
         preview_hash=preview_hash,
         estimated_grid_cells=estimated_cells,
@@ -337,58 +324,18 @@ def _summary_from_roi(
     )
 
 
-def _file_spec_for_preview(
+def _file_spec(
     region: RegionFromFile,
+    local_path: str,
     *,
     default_source_crs: CRSReference | None,
-    deployment: Any | None,
-    owner_id: str | None = None,
-) -> tuple[FileSpec, str | None, Path | None]:
-    source_crs = (
-        region.source_crs
-        or (default_source_crs.id if default_source_crs is not None else None)
-        or "EPSG:4326"
+) -> FileSpec:
+    return FileSpec(
+        path=local_path,
+        layer=region.layer,
+        where=region.where,
+        source_crs=source_crs_for(region.source_crs, default_source_crs),
     )
-    try:
-        # ``package://`` bundled-asset locator → absolute path (else unchanged),
-        # mirroring the apply path's canonicalization.
-        path = str(resolve_source_locator(region.path))
-    except ValueError as exc:
-        raise RegionResolutionError(str(exc)) from exc
-    storage = getattr(deployment, "storage", None)
-    uploads_dir = getattr(storage, "uploads_dir", None)
-    staging_root: Path | None = None
-    if uploads_dir is None:
-        source_path = Path(path)
-        if not source_path.exists():
-            raise RegionResolutionError(f"region.path {path!r} does not exist")
-        content_sha256 = sha256_file(source_path)
-    else:
-        staging_root = Path(tempfile.mkdtemp(prefix="ghsci-region-preview-"))
-        try:
-            ensure_single_file_vector_upload(path, field_label="region.path")
-            # Same exact-file allowlist as the apply path — the bundled Las
-            # Palmas example region lives outside uploads_dir; without this
-            # the preview rejects a region the apply accepts.
-            from ghsci.bundled_data import example_asset_paths
-
-            path, content_sha256 = stage_source_file(
-                path,
-                # Per-user root (§6.1): previewing a path copied from another
-                # user's tree fails the sandbox here, before any read happens.
-                uploads_dir=user_uploads_root(uploads_dir, owner_id),
-                staging_dir=staging_root,
-                max_size_bytes=getattr(storage, "uploads_max_size_bytes", None),
-                field_label="region.path",
-                extra_allowed_paths=example_asset_paths(),
-            )
-        except UnresolvableConfigError as exc:
-            shutil.rmtree(staging_root, ignore_errors=True)
-            raise RegionResolutionError(str(exc)) from exc
-    spec = FileSpec(
-        path=path, layer=region.layer, where=region.where, source_crs=source_crs
-    )
-    return spec, content_sha256, staging_root
 
 
 def _place_spec(place: RegionFromPlace | PlaceResolveRequest) -> PlaceSpec:
@@ -402,29 +349,37 @@ def _place_spec(place: RegionFromPlace | PlaceResolveRequest) -> PlaceSpec:
     )
 
 
+@contextmanager
 def _spec_from_region(
     region: RegionDefinition,
     *,
     default_source_crs: CRSReference | None,
     deployment: Any | None,
     owner_id: str | None = None,
-) -> tuple[ROISpec, str | None, Path | None]:
+) -> Iterator[tuple[ROISpec, str | None]]:
+    """Yield ``(spec, file_content_sha256)``; a file region's staged copy lives
+    until the ``with`` block exits."""
     if isinstance(region, RegionFromBounds):
-        return BoundsSpec(bbox=region.bbox), None, None
-    if isinstance(region, RegionFromFile):
-        return _file_spec_for_preview(
-            region,
-            default_source_crs=default_source_crs,
+        yield BoundsSpec(bbox=region.bbox), None
+    elif isinstance(region, RegionFromFile):
+        with staged_vector_upload(
+            region.path,
             deployment=deployment,
             owner_id=owner_id,
-        )
-    if isinstance(region, RegionFromPlace):
-        return _place_spec(region), None, None
-    if isinstance(region, RegionFromWKT):
-        return WKTSpec(wkt=region.wkt, crs=region.crs), None, None
-    if isinstance(region, RegionFromGeoJSON):
-        return GeoJSONSpec(geojson=region.geojson), None, None
-    raise RegionResolutionError(f"unsupported region kind: {type(region).__name__}")
+            field_label="region.path",
+        ) as (local_path, content_sha256):
+            yield (
+                _file_spec(region, local_path, default_source_crs=default_source_crs),
+                content_sha256,
+            )
+    elif isinstance(region, RegionFromPlace):
+        yield _place_spec(region), None
+    elif isinstance(region, RegionFromWKT):
+        yield WKTSpec(wkt=region.wkt, crs=region.crs), None
+    elif isinstance(region, RegionFromGeoJSON):
+        yield GeoJSONSpec(geojson=region.geojson), None
+    else:
+        raise RegionResolutionError(f"unsupported region kind: {type(region).__name__}")
 
 
 def preview_region(
@@ -434,102 +389,107 @@ def preview_region(
     deployment: Any | None,
     owner_id: str | None = None,
 ) -> RegionSummary:
-    staged_dir: Path | None = None
     try:
-        spec, content_sha256, staged_dir = _spec_from_region(
+        with _spec_from_region(
             request.region,
             default_source_crs=request.default_source_crs,
             deployment=deployment,
             owner_id=owner_id,
-        )
-        buffer_crs = request.buffer_crs.id if request.buffer_crs is not None else None
-        identity = {
-            # ``region.buffer_m`` is part of this dump, so the buffer is already
-            # folded into the preview hash.
-            "region": request.region.model_dump(mode="json"),
-            "default_source_crs": (
-                request.default_source_crs.model_dump(mode="json")
-                if request.default_source_crs is not None
-                else None
-            ),
-            "buffer_crs": buffer_crs,
-            "derive_country_code": request.derive_country_code,
-            "file_content_sha256": content_sha256,
-        }
-        preview_hash = canonical_digest(identity)
+        ) as (spec, content_sha256):
+            buffer_crs = crs_id(request.buffer_crs)
+            identity = {
+                # ``region.buffer_m`` is part of this dump, so the buffer is
+                # already folded into the preview hash.
+                "region": request.region.model_dump(mode="json"),
+                "default_source_crs": (
+                    request.default_source_crs.model_dump(mode="json")
+                    if request.default_source_crs is not None
+                    else None
+                ),
+                "buffer_crs": buffer_crs,
+                "derive_country_code": request.derive_country_code,
+                "file_content_sha256": content_sha256,
+            }
+            preview_hash = canonical_digest(identity)
 
-        # Memoize the resolved summary on disk. The key folds in the two output-
-        # shaping params (geometry inclusion + simplification) since they change
-        # the result for the same region, plus a schema version so a geometry/
-        # area-logic change on deploy invalidates rather than serving stale
-        # shapes. Geocoding inside resolve_roi is *also* cached, so a miss here
-        # still won't re-hit Nominatim.
-        cache = get_cache("region_preview", deployment)
-        cache_key = (
-            # v5: the areas no longer depend on ring winding (a v4 entry could
-            # hold 0 km² for a two-part region), and the summary carries
-            # `utm_crs`. Both fields would validate from a v4 entry, wrong or
-            # null — the version segment is the only thing that retires it.
-            f"region_preview:v5:{preview_hash}:"
-            f"{int(request.include_geometry)}:{request.simplify_tolerance}:"
-            f"{request.grid_size_m}"
-        )
-        cached = cache.get(cache_key)
-        if cached is not None:
-            try:
-                return RegionSummary.model_validate(cached)
-            except Exception:  # noqa: BLE001 — stale shape → recompute
-                pass
-
-        # Resolve the REAL analysis boundary (buffer_m=0), then derive the buffer
-        # halo separately via the same canonical helper RegionLoader uses, so the
-        # AOI map can draw the boundary solid + the buffer dashed.
-        roi = resolve_roi(
-            spec,
-            geocoder=geocoder if isinstance(spec, PlaceSpec) else None,
-            buffer_m=0,
-            buffer_crs=buffer_crs,
-        )
-        if (
-            request.derive_country_code
-            and geocoder is not None
-            and roi.provenance.get("country_code") is None
-        ):
-            centroid = roi.geometry.centroid
-            country_code = geocoder.reverse_country_code(
-                float(centroid.x), float(centroid.y)
+            # Memoize the resolved summary on disk. The key folds in the two
+            # output-shaping params (geometry inclusion + simplification) since
+            # they change the result for the same region, plus a schema version
+            # so a geometry/area-logic change on deploy invalidates rather than
+            # serving stale shapes. Geocoding inside resolve_roi is *also*
+            # cached, so a miss here still won't re-hit Nominatim.
+            cache_key = (
+                # v5: the areas no longer depend on ring winding (a v4 entry
+                # could hold 0 km² for a two-part region), and the summary
+                # carries `utm_crs`. Both fields would validate from a v4 entry,
+                # wrong or null — the version segment is the only thing that
+                # retires it.
+                f"region_preview:v5:{preview_hash}:"
+                f"{int(request.include_geometry)}:{request.simplify_tolerance}:"
+                f"{request.grid_size_m}"
             )
-            if country_code is not None:
-                roi = roi.model_copy(
-                    update={
-                        "provenance": {
-                            **roi.provenance,
-                            "country_code": country_code,
-                        }
-                    }
-                )
-        buffer_geom = (
-            buffer_polygon(roi.geometry, request.region.buffer_m, crs=buffer_crs)
-            if request.region.buffer_m > 0
-            else None
-        )
-        summary = _summary_from_roi(
-            roi,
-            kind=request.region.kind,
-            include_geometry=request.include_geometry,
-            simplify_tolerance=request.simplify_tolerance,
-            preview_hash=preview_hash,
-            buffer_geom=buffer_geom,
-            grid_size_m=request.grid_size_m,
-            boundary_geom=roi.geometry,
-        )
-        cache.set(cache_key, summary.model_dump(mode="json"))
-        return summary
+            return cached_preview(
+                "region_preview",
+                cache_key,
+                RegionSummary,
+                lambda: _compute_region_summary(
+                    request,
+                    spec=spec,
+                    preview_hash=preview_hash,
+                    buffer_crs=buffer_crs,
+                    geocoder=geocoder,
+                ),
+                deployment=deployment,
+            )
     except (GeocodingError, ROIError, RuntimeError, ValueError, OSError) as exc:
         raise RegionResolutionError(str(exc)) from exc
-    finally:
-        if staged_dir is not None:
-            shutil.rmtree(staged_dir, ignore_errors=True)
+
+
+def _compute_region_summary(
+    request: RegionPreviewRequest,
+    *,
+    spec: ROISpec,
+    preview_hash: str,
+    buffer_crs: str | None,
+    geocoder: GeocodingService | None,
+) -> RegionSummary:
+    # Resolve the REAL analysis boundary (buffer_m=0), then derive the buffer
+    # halo separately via the same canonical helper RegionLoader uses, so the
+    # AOI map can draw the boundary solid + the buffer dashed.
+    roi = resolve_roi(
+        spec,
+        geocoder=geocoder if isinstance(spec, PlaceSpec) else None,
+        buffer_m=0,
+        buffer_crs=buffer_crs,
+    )
+    if (
+        request.derive_country_code
+        and geocoder is not None
+        and roi.provenance.get("country_code") is None
+    ):
+        centroid = roi.geometry.centroid
+        country_code = geocoder.reverse_country_code(
+            float(centroid.x), float(centroid.y)
+        )
+        if country_code is not None:
+            roi = roi.model_copy(
+                update={"provenance": {**roi.provenance, "country_code": country_code}}
+            )
+    buffer_geom = (
+        buffer_polygon(roi.geometry, request.region.buffer_m, crs=buffer_crs)
+        if request.region.buffer_m > 0
+        else None
+    )
+    return _summary_from_roi(
+        roi,
+        kind=request.region.kind,
+        include_geometry=request.include_geometry,
+        simplify_tolerance=request.simplify_tolerance,
+        preview_hash=preview_hash,
+        buffer_geom=buffer_geom,
+        grid_size_m=request.grid_size_m,
+        boundary_geom=roi.geometry,
+    )
 
 
 def _candidate_area_sqkm(candidate: GeocodeCandidate) -> float | None:

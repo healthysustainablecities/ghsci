@@ -14,6 +14,7 @@
 // `bind:checked`.
 import type { Component } from 'svelte';
 import type { AreaMeasure, AreaRow } from '#lib/components/analysis/areaModel.js';
+import type { AreaSummary } from '#lib/api/areaSummary.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 import type { WorkspaceReports } from '#lib/api/workspace.js';
 import type { PickableMetric } from '#lib/components/analysis/indicatorModel.js';
@@ -49,6 +50,14 @@ export type AnalysisWorkspace = {
 	readonly areaRows: AreaRow[];
 	/** The areas' polygons overlap, so the map draws outlines. */
 	readonly areasOverlap: boolean;
+	/** Why the areas' residents do not add up to the city's, null when they do
+	 *  (the server's `shortfall`); the two head counts, null where not recorded.
+	 *  Null for a project without areas. */
+	readonly areasAddUp: {
+		shortfall: AreaSummary['shortfall'];
+		areas: number | null;
+		city: number | null;
+	} | null;
 	selectAreaMeasure(slug: string | null): void;
 	/** Every figure of every area, one row each. */
 	areaCsv(): string;

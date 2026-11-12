@@ -17,11 +17,17 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.indicator_service import IndicatorListItem
 from ghsci.api.layers_service import feature_collection
-from ghsci.indicators.builtins.custom_areas import AREA_TWINS
+from ghsci.indicators.builtins.custom_areas import (
+    AREA_COPY_SLUGS,
+    AREA_POPULATION_SLUG,
+    AREA_TWINS,
+    area_totals,
+)
+from ghsci.indicators.custom_area_terms import AreasShortfall
+from ghsci.loaders.builtins._custom_area_file import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
-    FILE_OVERLAPS_ATTRIBUTE,
 )
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.feature import FeatureGeoJSONRow
@@ -31,37 +37,17 @@ _UNSERVED = frozenset({CELL_AREA_SHARES_ATTRIBUTE, CELL_PEOPLE_SHARES_ATTRIBUTE}
 input, up to a megabyte on a city-wide file, and no reader of the summary uses them."""
 
 
-ADDS_UP_RELATIVE_TOLERANCE = 1e-6
-
-
-def _adds_up(
-    rows: list[FeatureGeoJSONRow],
-    figures: dict[FeatureId, dict[str, float]],
-    region_population: float | None,
-) -> bool:
-    if not rows or region_population is None:
-        return False
-    if not (math.isfinite(region_population) and region_population > 0):
-        return False
-    try:
-        people = [figures[row.id]["area_population"] for row in rows]
-    except KeyError:
-        return False
-    return (
-        abs(math.fsum(people) - region_population)
-        <= ADDS_UP_RELATIVE_TOLERANCE * region_population
-    )
-
-
 class AreaIndicator(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     slug: str
     name: str
     unit: str | None = None
+    copy_slug: str | None = None
+    """The indicator whose catalog copy (label, summary, unit label) reads this figure.
+    Set only on the figures the Areas panel may offer."""
     region_slug: str | None = None
-    """The region figure this is the twin of, which gives it reader copy and the city
-    number to read it against. Set only on the figures a map may colour by."""
+    """The region figure this is the twin of: the city number to read it against."""
 
 
 class AreaSummaryResponse(BaseModel):
@@ -74,6 +60,13 @@ class AreaSummaryResponse(BaseModel):
     adds_up_to_region: bool
     """The areas' ``area_population`` sums to the region's ``region_population`` within
     a relative 1e-6 (ADR 0021)."""
+    shortfall: AreasShortfall | None
+    """Why the areas do not add up (``AreaTotals.shortfall``); None when they do, and while
+    either population is not yet known."""
+    areas_population: float | None
+    """The sum of the areas' ``area_population``; None when an area has none."""
+    region_population: float | None
+    """The region's population, which the areas are read against."""
     features: list[dict[str, Any]]
 
 
@@ -83,13 +76,15 @@ def area_summary(
     rows: list[FeatureGeoJSONRow],
     *,
     region_population: float | None,
+    methodology: str | None,
 ) -> AreaSummaryResponse:
     """The current areas (``rows``) with every computed numeric figure of their grain.
 
     Without a finite value a figure is absent from a feature, not null, so a map's
     no-data test and a list's sort read one thing. ``adds_up_to_region`` is true when
     the areas' ``area_population`` sums to ``region_population`` within a relative
-    ``ADDS_UP_RELATIVE_TOLERANCE``."""
+    ``ADDS_UP_RELATIVE_TOLERANCE``, and ``shortfall`` says why not under the
+    ``methodology`` the results were computed with (None: no run yet, so none)."""
     computed = [
         item
         for item in items
@@ -120,18 +115,28 @@ def area_summary(
         for row in rows
     ]
     overlaps = any(row.properties.get(FILE_OVERLAPS_ATTRIBUTE) for row in rows)
+    totals = area_totals(
+        [figures[row.id].get(AREA_POPULATION_SLUG) for row in rows],
+        region_population,
+        methodology,
+        overlaps,
+    )
     return AreaSummaryResponse(
         indicators=[
             AreaIndicator(
                 slug=item.slug,
                 name=item.name,
                 unit=item.unit,
+                copy_slug=AREA_COPY_SLUGS.get(item.slug),
                 region_slug=AREA_TWINS.get(item.slug),
             )
             for item in computed
         ],
         file_overlaps=overlaps,
-        adds_up_to_region=_adds_up(rows, figures, region_population),
+        adds_up_to_region=totals.adds_up,
+        shortfall=totals.shortfall,
+        areas_population=totals.areas_population,
+        region_population=totals.region_population,
         features=feature_collection(merged, cap=len(merged)).features,
     )
 

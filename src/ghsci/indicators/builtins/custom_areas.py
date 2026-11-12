@@ -43,7 +43,8 @@ edge in both areas.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple, cast
 
 import numpy as np
@@ -88,6 +89,7 @@ from ghsci.indicators.builtins.destinations import (
     score_slug,
 )
 from ghsci.indicators.builtins.green_space import _percent
+from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     FeatureInput,
@@ -97,10 +99,11 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
+from ghsci.indicators.methodology import resolve_methodology
+from ghsci.loaders.builtins._custom_area_file import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
     CELL_PEOPLE_SHARES_ATTRIBUTE,
-    FILE_OVERLAPS_ATTRIBUTE,
 )
 from ghsci.spatial.geo import reproject_many
 
@@ -131,6 +134,10 @@ _PEOPLE = ObservationInput(
     feature_type_slug="grid_cell",
     projection="values_with_nulls",
 )
+
+
+AREA_POPULATION_SLUG = "area_population"
+"""The people of each custom area, which the report and the area summary sum."""
 
 
 def area_slug(slug: str) -> str:
@@ -405,6 +412,75 @@ def _build_weighted(rollup: Rollup) -> tuple[dict[str, Any], KernelBody]:
     ), _weighted_mean
 
 
+ADDS_UP_RELATIVE_TOLERANCE = 1e-6
+"""The areas' people sum to the region's within this share of the region's (ADR 0021)."""
+
+
+@dataclass(frozen=True)
+class AreaTotals:
+    """The areas' people against the region's (ADR 0021), as the report and the area
+    summary print them."""
+
+    adds_up: bool
+    """The areas' people sum to the region's population within a relative
+    ``ADDS_UP_RELATIVE_TOLERANCE``. False with no areas, no usable region population,
+    or an area without people."""
+    shortfall: AreasShortfall | None
+    """Why they do not add up, read from the sign of the gap: only shared parts put
+    more people in the areas than in the region, and only whole border cells or a
+    partial cover put fewer. None when they add up, and unless both totals are known:
+    a total not yet computed is not a shortfall."""
+    areas_population: float | None
+    """The areas' people summed; None without areas, or when an area has no finite
+    count."""
+    region_population: float | None
+
+
+def area_totals(
+    area_people: Sequence[float | None],
+    region_population: float | None,
+    methodology: str | None,
+    file_overlaps: bool,
+) -> AreaTotals:
+    """The areas' totals (``AreaTotals``) of ``area_people`` against
+    ``region_population``.
+
+    Above the region's, ``file_overlaps`` (``FILE_OVERLAPS_ATTRIBUTE``) names the
+    sharing: the areas overlap, or, in a file not flagged as overlapping (under the
+    10 m width rule), thin slivers along shared edges. ``methodology`` is the one the
+    results were computed with (None: no run yet, so no claim that the region counts
+    its border cells whole)."""
+    total = (
+        None
+        if not area_people
+        or any(p is None or not math.isfinite(p) for p in area_people)
+        else math.fsum(cast(Sequence[float], area_people))
+    )
+    region_known = (
+        region_population is not None
+        and math.isfinite(region_population)
+        and region_population > 0
+    )
+    if total is None or not region_known:
+        return AreaTotals(False, None, total, region_population)
+    assert region_population is not None
+    if abs(total - region_population) <= (
+        ADDS_UP_RELATIVE_TOLERANCE * region_population
+    ):
+        return AreaTotals(True, None, total, region_population)
+    shortfall: AreasShortfall
+    if total > region_population:
+        shortfall = "overlap" if file_overlaps else "edge_slivers"
+    elif (
+        methodology is not None
+        and resolve_methodology(methodology).population_border_cells == "whole"
+    ):
+        shortfall = "border_cells_whole"
+    else:
+        shortfall = "partial"
+    return AreaTotals(False, shortfall, total, region_population)
+
+
 # The walkability z-scores per area (ADR 0021, decision 5): the population-weighted
 # mean of the cell z-scores, the same arithmetic as ``_WEIGHTED``. They are declared
 # here and not as ``Rollup`` rows, which would also generate region ``pop_z_*``
@@ -438,6 +514,39 @@ def _build_z_weighted(z: _ZComponent) -> tuple[dict[str, Any], KernelBody]:
         valid_min=None,
         valid_max=None,
     ), _z_weighted_mean
+
+
+_WALKABILITY = "all_cities_walkability"
+"""The cell walkability index the report's walkability map colours by."""
+
+
+@indicator(
+    **_weighted_spec(
+        slug=area_slug(f"pop_{_WALKABILITY}"),
+        base_slug=_WALKABILITY,
+        output_of=_WALKABILITY,
+        name="Population-weighted walkability relative to 25 cities, per custom area",
+        description=(
+            "Per-area population-weighted mean of the cell walkability score "
+            "'all_cities_walkability' (the sum of three z-scores relative to 25 "
+            "cities): each grid cell weighs its 'population_total' times the share "
+            "of its people inside the custom area (under the GHSCI method the share "
+            "its source pixels place there, under legacy GHSCI 4.16 the planar share "
+            "of the cell's area). No region twin."
+        ),
+        unit="z_score",
+        category=Topic.WALKABILITY,
+        valid_min=None,
+        valid_max=None,
+    )
+)
+def area_pop_all_cities_walkability(
+    ctx: IndicatorContext, inputs: dict[str, Any], params: Any
+) -> Iterable[IndicatorResultRow]:
+    """The walkability index per area: the population-weighted mean of the cell
+    ``all_cities_walkability``, which the report colours its map by. Like the z-score
+    terms it has no region twin and stays out of ``AREA_TWINS``."""
+    return _z_weighted_mean(ctx, inputs, params)
 
 
 class _PointMean(NamedTuple):
@@ -612,7 +721,7 @@ _AREA_RATIOS: tuple[Ratio, ...] = (
         ),
         grain="custom_area",
         unit="people_per_km2",
-        numerator=("population", "area_population"),
+        numerator=("population", AREA_POPULATION_SLUG),
         denominator=("area", "area_sqkm"),
         category=Topic.DENSITY,
         aggregation_method="weighted_mean",
@@ -643,7 +752,27 @@ AREA_TWINS: dict[str, str] = {
 }
 """Custom-area slug → the region slug it is the twin of: the per-person and per-km²
 figures, which mean the same thing on polygons of any size and read against the city's
-own. The only ones a map may colour by: a count would paint polygon size."""
+own. A map may colour by these, and by the twin-less figures the report maps; never by a
+count, which would paint polygon size."""
+
+AREA_MAPS: dict[str, str] = {
+    "walkability": area_slug(f"pop_{_WALKABILITY}"),
+    "population_density": "area_pop_per_sqkm",
+    "intersection_density": "area_intersections_per_sqkm",
+    "public_transport": "area_pop_pct_access_500m_pt_gtfs_freq_20_score",
+    "public_open_space": "area_pop_pct_access_500m_public_open_space_large_score",
+    "green_cover": "area_green_cover_pct",
+    "green_space_access": "area_pop_pct_access_500m_large_public_green_space_score",
+    "land_surface_temperature": "area_pop_urban_heat_land_surface_temp_c",
+    "heat_vulnerability": "area_pop_pct_urban_heat_guhvi_class_5_most_vulnerable",
+}
+"""Each report map, by name, and the custom-area figure it shows when the project
+reports by areas. Public transport falls back as the grid map does (the report's)."""
+
+AREA_COPY_SLUGS: dict[str, str] = {AREA_MAPS["walkability"]: _WALKABILITY, **AREA_TWINS}
+"""Custom-area slug → the slug whose catalog copy reads it: its region twin, else, for
+the one twin-less figure the report maps, the grid walkability its map shows. The
+figures the Areas panel may offer; a count, which would paint polygon size, is not one."""
 
 
 @indicator(
@@ -675,7 +804,7 @@ def compute_area_sqkm(
 
 
 @indicator(
-    slug="area_population",
+    slug=AREA_POPULATION_SLUG,
     name="Population of each custom area",
     description=(
         "People in each custom area: every overlapping grid cell's "
@@ -856,8 +985,14 @@ _REGISTERED = (
 
 
 __all__ = [
+    "ADDS_UP_RELATIVE_TOLERANCE",
+    "AREA_COPY_SLUGS",
+    "AREA_MAPS",
+    "AREA_POPULATION_SLUG",
     "AREA_TWINS",
+    "AreaTotals",
     "area_slug",
+    "area_totals",
     "compute_area_grid_cell_count",
     "compute_area_intersection_count",
     "compute_area_population",

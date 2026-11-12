@@ -15,7 +15,7 @@ import geopandas as gpd
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from shapely.geometry import GeometryCollection, LineString, Point, box
+from shapely.geometry import GeometryCollection, LineString, Point, Polygon, box
 
 from ghsci.roi import (
     BoundsSpec,
@@ -29,6 +29,11 @@ from ghsci.roi import (
     resolve_roi,
 )
 from ghsci.roi._geometry import (
+    NoGeometryError,
+    SourceCrsBoundsError,
+    WhereFilterError,
+    WhereInvalidError,
+    WhereUnknownColumnError,
     _auto_utm_crs,
     assert_crs_covers,
     buffer_polygon,
@@ -36,6 +41,7 @@ from ghsci.roi._geometry import (
     geometry_from_geojson,
     geometry_from_wkt,
     read_polygon_from_file_with_provenance,
+    read_vector_features,
     resolve_metric_crs,
     validate_lonlat_bounds,
     validate_where_expression,
@@ -394,6 +400,19 @@ def test_validate_where_accepts_column_comparisons(expr: str) -> None:
 def test_validate_where_rejects_unsafe_constructs(expr: str) -> None:
     with pytest.raises(ValueError, match="where filter"):
         validate_where_expression(expr)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("expr", "reason"),
+    [("a.b == 1", "Attribute is not allowed"), ("a ==", "invalid syntax")],
+)
+def test_an_invalid_where_is_typed_with_its_reason(expr: str, reason: str) -> None:
+    """Callers word the refusal from the fields; ``str()`` stays the region's."""
+    with pytest.raises(WhereInvalidError, match="ROI: where filter") as refused:
+        validate_where_expression(expr)
+    assert refused.value.where == expr
+    assert refused.value.reason == reason
 
 
 @pytest.mark.unit
@@ -1010,3 +1029,444 @@ def test_a_self_intersecting_region_is_repaired_once_and_says_so() -> None:
         geodesic_area_km2(shapely.make_valid(bow_tie))
     )
     assert roi.provenance["repaired"] == "make_valid"
+
+
+def _write_new_gpkg(path: Path, geoms: list, crs: str | None, **cols: Any) -> None:
+    gpd.GeoDataFrame(cols, geometry=geoms, crs=crs).to_file(path, driver="GPKG")
+
+
+def test_read_vector_features_keeps_rows_and_reprojects(tmp_path: Path) -> None:
+    gdf = gpd.GeoDataFrame(
+        geometry=[box(0, 0, 1, 1), box(2, 2, 3, 3)], crs="EPSG:4326"
+    ).to_crs("EPSG:3857")
+    path = tmp_path / "a.gpkg"
+    gdf.to_file(path, driver="GPKG")
+    result = read_vector_features(str(path), layer=None, where=None)
+    assert len(result.frame) == 2
+    assert result.frame.crs.to_epsg() == 4326
+    assert result.declared_file_crs is not None
+    assert result.source_crs_used is False
+
+
+def test_read_vector_features_crsless_uses_source_crs(tmp_path: Path) -> None:
+    # Metres in UTM 28N (Dakar area); no CRS stored.
+    path = tmp_path / "b.gpkg"
+    _write_new_gpkg(path, [box(240000, 1610000, 241000, 1611000)], crs=None)
+    result = read_vector_features(
+        str(path), layer=None, where=None, source_crs="EPSG:32628"
+    )
+    assert result.source_crs_used is True
+    assert result.source_crs == "EPSG:32628"
+    assert result.declared_file_crs is None
+
+
+def test_read_vector_features_where_and_layer(tmp_path: Path) -> None:
+    path = tmp_path / "c.gpkg"
+    for name, kinds in (("a", ["x", "y"]), ("b", ["x", "y", "x"])):
+        gpd.GeoDataFrame(
+            {"kind": kinds},
+            geometry=[box(i, 0, i + 1, 1) for i in range(len(kinds))],
+            crs="EPSG:4326",
+        ).to_file(path, layer=name, driver="GPKG")
+    result = read_vector_features(str(path), layer="b", where="kind == 'x'")
+    assert list(result.frame["kind"]) == ["x", "x"]
+
+
+def test_read_vector_features_bad_bounds(tmp_path: Path) -> None:
+    path = tmp_path / "d.gpkg"
+    _write_new_gpkg(path, [box(240000, 1610000, 241000, 1611000)], crs=None)
+    with pytest.raises(ValueError, match="source_crs"):
+        read_vector_features(str(path), layer=None, where=None)
+
+
+def test_read_vector_features_checks_the_polygons_inside_a_collection(
+    tmp_path: Path,
+) -> None:
+    """A collection row keeps its polygons (``coerce_to_polygonal``), so their metre
+    coordinates under the default source CRS fail the bounds check like a polygon's;
+    the collection's stray point does not."""
+    path = tmp_path / "gc.gpkg"
+    collection = GeometryCollection(
+        [box(240000, 1610000, 241000, 1611000), Point(0.5, 0.5)]
+    )
+    _write_new_gpkg(path, [collection], crs=None)
+    with pytest.raises(SourceCrsBoundsError, match="source_crs"):
+        read_vector_features(str(path), layer=None, where=None)
+
+    in_range = tmp_path / "gc_ok.gpkg"
+    _write_new_gpkg(
+        in_range, [GeometryCollection([box(0, 0, 1, 1), Point(500, 500)])], crs=None
+    )
+    assert len(read_vector_features(str(in_range), layer=None, where=None).frame) == 1
+
+
+def test_read_vector_features_bounds_error_says_whether_source_crs_was_used(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "m.gpkg"
+    _write_new_gpkg(path, [box(240000, 1610000, 241000, 1611000)], crs=None)
+    with pytest.raises(SourceCrsBoundsError) as crsless:
+        read_vector_features(str(path), layer=None, where=None)
+    assert crsless.value.source_crs_used and crsless.value.declared_file_crs is None
+
+    declared = tmp_path / "d.gpkg"
+    _write_new_gpkg(declared, [box(240000, 1610000, 241000, 1611000)], crs="EPSG:4326")
+    with pytest.raises(SourceCrsBoundsError, match="fix the file's coordinate") as e:
+        read_vector_features(str(declared), layer=None, where=None)
+    assert not e.value.source_crs_used and e.value.declared_file_crs == "EPSG:4326"
+    assert "no CRS metadata" not in str(e.value)
+
+
+def test_file_with_only_empty_geometries_reports_no_polygonal_area(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "e.gpkg"
+    _write_new_gpkg(path, [Polygon(), Polygon()], crs="EPSG:4326")
+    with pytest.raises(ValueError, match="no polygonal area"):
+        read_polygon_from_file_with_provenance(str(path), None, None)
+
+
+def test_stray_out_of_range_point_is_dropped_not_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "f.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1), Point(500, 500)], crs=None)
+    result = read_polygon_from_file_with_provenance(str(path), None, None)
+    assert result.geometry.equals(box(0, 0, 1, 1))
+
+
+def test_read_vector_features_where_matching_nothing_raises(tmp_path: Path) -> None:
+    path = tmp_path / "g.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", kind=["x"])
+    with pytest.raises(ValueError, match="matched zero rows"):
+        read_vector_features(str(path), layer=None, where="kind == 'z'")
+
+
+def test_read_vector_features_where_on_an_unknown_column_is_typed(
+    tmp_path: Path,
+) -> None:
+    """pandas raises ``UndefinedVariableError`` (a ``NameError``) for a column the
+    file does not have; the shared reader turns it into a typed ``ValueError`` that
+    carries the file's columns, so every caller answers it as a bad filter."""
+    path = tmp_path / "u.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", kind=["x"], pop=[1])
+    with pytest.raises(WhereUnknownColumnError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where="missing == 1")
+    assert isinstance(refused.value, ValueError)
+    assert (refused.value.where, refused.value.path) == ("missing == 1", str(path))
+    assert refused.value.columns == ("kind", "pop")
+    assert "It has: kind, pop." in str(refused.value)
+    with pytest.raises(WhereUnknownColumnError):
+        read_polygon_from_file_with_provenance(str(path), None, "missing == 1")
+
+
+def test_read_vector_features_where_comparing_unlike_types_is_a_where_filter_error(
+    tmp_path: Path,
+) -> None:
+    """pandas raises ``TypeError`` for ``pop > 'x'`` on a number column; the shared
+    reader turns it into a typed ``ValueError`` whose ``str()`` is the region's."""
+    path = tmp_path / "h.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[10])
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where="pop > 'x'")
+    assert refused.value.where == "pop > 'x'"
+    assert refused.value.path == str(path)
+    assert "Invalid comparison" in refused.value.reason
+    with pytest.raises(WhereFilterError, match="ROI: where filter"):
+        read_polygon_from_file_with_provenance(str(path), None, "pop > 'x'")
+
+
+@pytest.mark.parametrize("where", ["district", "pop"])
+def test_read_vector_features_where_that_is_not_a_condition_is_a_where_filter_error(
+    tmp_path: Path, where: str
+) -> None:
+    """A bare column (text or number) is not a true/false condition; it must be the
+    typed ``WhereFilterError``, not pandas' ``KeyError``."""
+    path = tmp_path / "bare.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", district=["a"], pop=[10])
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where=where)
+    assert refused.value.where == where
+    assert "not a true/false condition" in refused.value.reason
+
+
+@pytest.mark.parametrize(
+    ("where", "refused"),
+    [
+        ("pop > 0 and pop", True),
+        ("pop > 1 and kind", True),
+        ("flag and pop > 0", False),
+        ("not flag", False),
+        ("~(pop > 1)", False),
+        ("(pop > 1) | (kind == 'a')", False),
+        ("pop", True),
+        ("flag", False),
+        ("not pop", True),
+        ("~pop", True),
+        ("(pop > 1) & kind", True),
+        ("pop > 1 or True", False),
+        ("pop > 1 and 'x'", True),
+        ("(pop > 1 and kind) == True", True),
+        ("(pop and flag) == True", True),
+        ("(flag & pop) == 1", True),
+        # pandas reads ``&`` / ``|`` as ``and`` / ``or``, below a comparison.
+        ('admin_level >= 8 & country == "ES"', False),
+        ('admin_level >= 8 | country == "FR"', False),
+        ("flag & admin_level > 8", False),
+        ("(pop & 4) > 0", True),
+    ],
+)
+def test_read_vector_features_where_operands_must_be_conditions(
+    tmp_path: Path, where: str, refused: bool
+) -> None:
+    """pandas evaluates ``and`` / ``&`` between a condition and a number column
+    bitwise, and takes a text column by truthiness: each operand of a logical
+    operator, and the whole filter, must itself be a true/false condition."""
+    path = tmp_path / "ops.gpkg"
+    _write_new_gpkg(
+        path,
+        [box(i, 0, i + 1, 1) for i in range(3)],
+        crs="EPSG:4326",
+        pop=[1, 2, 4],
+        kind=["a", "", "b"],
+        flag=[True, False, True],
+        admin_level=[9, 8, 7],
+        country=["ES", "FR", "ES"],
+    )
+    if not refused:
+        kept = read_vector_features(str(path), layer=None, where=where).frame
+        # The checker's grammar is pandas': the rows kept are the rows it selects.
+        assert list(kept["pop"]) == list(gpd.read_file(path).query(where)["pop"])
+        assert len(kept)
+        return
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as error:
+        read_vector_features(str(path), layer=None, where=where)
+    assert error.value.not_a_condition
+    assert "not a true/false condition" in error.value.reason
+
+
+def test_region_filter_with_bit_operators_between_comparisons_loads(
+    tmp_path: Path,
+) -> None:
+    """``a == 1 & b == 2`` is ``(a == 1) & (b == 2)`` to pandas: a region filter
+    written that way loads, as it did before operands were checked."""
+    path = tmp_path / "ab.gpkg"
+    _write_new_gpkg(
+        path,
+        [box(0, 0, 1, 1), box(5, 5, 6, 6)],
+        crs="EPSG:4326",
+        a=[1, 1],
+        b=[2, 3],
+    )
+    result = read_polygon_from_file_with_provenance(str(path), None, "a == 1 & b == 2")
+    assert result.geometry.bounds == (0.0, 0.0, 1.0, 1.0)
+
+
+def test_respell_where_drops_a_comment() -> None:
+    """``#`` is not GDAL SQL comment syntax, so the respeller drops it."""
+    from ghsci.roi._geometry import respell_where
+
+    assert respell_where("name = 'A' # note", from_gdal=True) == "name == 'A'"
+
+
+def test_read_vector_features_takes_a_nullable_boolean_column_as_a_condition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file's reader can give a boolean column with gaps pandas' nullable
+    ``boolean`` dtype: it is a condition; a gap is not a match."""
+    import pandas as pd
+
+    frame = gpd.GeoDataFrame(
+        {"flag": pd.array([True, None, False], dtype="boolean"), "pop": [1, 2, 4]},
+        geometry=[box(i, 0, i + 1, 1) for i in range(3)],
+        crs="EPSG:4326",
+    )
+    monkeypatch.setattr(gpd, "read_file", lambda *_a, **_k: frame.copy())
+    features = read_vector_features(
+        str(tmp_path / "x.gpkg"), layer=None, where="flag and pop > 0"
+    )
+    assert list(features.frame["pop"]) == [1]
+
+
+def test_read_vector_features_names_the_operand_that_is_not_a_condition(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "ops.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
+    with pytest.raises(WhereFilterError) as part:
+        read_vector_features(str(path), layer=None, where="pop > 0 and pop")
+    assert part.value.operand == "pop"
+    assert "`pop` is not a true/false condition" in str(part.value)
+    with pytest.raises(WhereFilterError) as whole:
+        read_vector_features(str(path), layer=None, where="pop")
+    # The region's wording for a bare column is unchanged.
+    assert whole.value.operand is None
+    assert whole.value.reason == (
+        "it is not a true/false condition (e.g. `kind == 'district'`)"
+    )
+
+
+def test_read_vector_features_where_pandas_cannot_compare_is_a_where_filter_error(
+    tmp_path: Path,
+) -> None:
+    """``pop > (1, 2, 3)`` on a one-row file: pandas raises ``ValueError`` (lengths
+    must match); it must be the typed ``WhereFilterError``."""
+    path = tmp_path / "len.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where="pop > (1, 2, 3)")
+    assert "Lengths must match" in refused.value.reason
+    assert not refused.value.not_a_condition and not refused.value.too_long
+
+
+@pytest.mark.parametrize("op", [" or ", " | "])
+def test_read_vector_features_where_too_long_to_evaluate_is_a_where_filter_error(
+    tmp_path: Path, op: str
+) -> None:
+    """A 2000-term chain exhausts pandas' recursion: a typed ``WhereFilterError``."""
+    path = tmp_path / "long.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
+    where = op.join(["(pop == 1)"] * 2000)
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where=where)
+    assert refused.value.too_long and not refused.value.not_a_condition
+
+
+@pytest.mark.parametrize("where", ["kind is None", "kind is not None"])
+def test_where_with_is_is_refused_by_the_grammar(where: str) -> None:
+    """pandas never evaluates ``is`` / ``is not``: the grammar refuses them."""
+    with pytest.raises(WhereInvalidError, match="ROI: where filter") as refused:
+        validate_where_expression(where)
+    assert refused.value.where == where
+
+
+@pytest.mark.parametrize("where", ["flag and 3", "code | 1"])
+def test_read_vector_features_where_pandas_cannot_evaluate_is_a_where_filter_error(
+    tmp_path: Path, where: str
+) -> None:
+    """The grammar accepts these but pandas raises ``NotImplementedError``: it must
+    be the typed ``WhereFilterError`` (not a true/false condition)."""
+    path = tmp_path / "ops.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", flag=[1], code=[3])
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where=where)
+    assert refused.value.not_a_condition
+
+
+@pytest.mark.parametrize(
+    "where", ["kind is None", "kind is not None", "flag and 3", "code | 1"]
+)
+def test_region_preview_with_a_where_pandas_cannot_evaluate_is_a_resolution_error(
+    tmp_path: Path, where: str
+) -> None:
+    from ghsci.api.errors import RegionResolutionError
+    from ghsci.api.region_service import RegionPreviewRequest, preview_region
+
+    path = tmp_path / "ops.gpkg"
+    _write_gpkg(path, [box(0.0, 0.0, 1.0, 1.0)], [{"kind": "a", "flag": 1, "code": 3}])
+    request = RegionPreviewRequest.model_validate(
+        {"region": {"kind": "file", "path": str(path), "where": where}}
+    )
+    with pytest.raises(RegionResolutionError, match="ROI: where filter"):
+        preview_region(request, geocoder=None, deployment=None)
+
+
+def _write_table_gpkg(path: Path, layer: str = "table") -> None:
+    """A GeoPackage layer with attributes and no geometry (as QGIS saves its
+    ``layer_styles``)."""
+    import pandas as pd
+    import pyogrio
+
+    pyogrio.write_dataframe(
+        pd.DataFrame({"styleName": ["x"]}), path, layer=layer, driver="GPKG"
+    )
+
+
+def test_read_vector_features_of_a_table_is_a_no_geometry_error(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "table.gpkg"
+    _write_table_gpkg(path)
+    with pytest.raises(NoGeometryError, match="ROI: ") as refused:
+        read_vector_features(str(path), layer=None, where=None)
+    assert refused.value.path == str(path)
+
+
+def test_region_preview_of_a_file_with_no_geometry_is_a_resolution_error(
+    tmp_path: Path,
+) -> None:
+    from ghsci.api.errors import RegionResolutionError
+    from ghsci.api.region_service import RegionPreviewRequest, preview_region
+
+    path = tmp_path / "table.gpkg"
+    _write_table_gpkg(path)
+    request = RegionPreviewRequest.model_validate(
+        {"region": {"kind": "file", "path": str(path)}}
+    )
+    with pytest.raises(RegionResolutionError, match="no geometry"):
+        preview_region(request, geocoder=None, deployment=None)
+
+
+def test_read_vector_features_where_with_missing_values_keeps_the_true_rows(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "na.gpkg"
+    _write_new_gpkg(
+        path,
+        [box(0, 0, 1, 1), box(2, 0, 3, 1)],
+        crs="EPSG:4326",
+        flag=[1, None],
+    )
+    features = read_vector_features(str(path), layer=None, where="flag == 1")
+    assert len(features.frame) == 1
+
+
+def test_region_preview_with_a_bare_column_where_is_a_resolution_error(
+    tmp_path: Path,
+) -> None:
+    from ghsci.api.errors import RegionResolutionError
+    from ghsci.api.region_service import RegionPreviewRequest, preview_region
+
+    path = tmp_path / "bare.gpkg"
+    _write_gpkg(path, [box(0.0, 0.0, 1.0, 1.0)], [{"pop": 10}])
+    request = RegionPreviewRequest.model_validate(
+        {"region": {"kind": "file", "path": str(path), "where": "pop"}}
+    )
+    with pytest.raises(RegionResolutionError, match="ROI: where filter"):
+        preview_region(request, geocoder=None, deployment=None)
+
+
+def test_read_vector_features_names_the_number_column_to_write_instead(
+    tmp_path: Path,
+) -> None:
+    """A true/false column with blanks reads back as numbers: the refusal of a number
+    column as a condition says what to write, and why."""
+    path = tmp_path / "num.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", flag=[1], kind=["a"])
+    hint = "(a true/false column with blanks reads as numbers)"
+    for where in ("flag", "flag and kind == 'a'"):
+        with pytest.raises(WhereFilterError) as number:
+            read_vector_features(str(path), layer=None, where=where)
+        assert number.value.number_column == "flag"
+        assert "such as `flag == 1`" in str(number.value)
+        assert hint in str(number.value)
+    with pytest.raises(WhereFilterError) as text:
+        read_vector_features(str(path), layer=None, where="kind")
+    assert text.value.number_column is None
+    assert "such as kind == 'district'" in str(text.value)
+    assert hint not in str(text.value)
+
+
+def test_where_excerpt_keeps_at_most_80_characters_and_is_used_in_messages(
+    tmp_path: Path,
+) -> None:
+    from ghsci.roi._geometry import where_excerpt
+
+    assert where_excerpt("pop > 1") == "'pop > 1'"
+    assert where_excerpt("x" * 80) == repr("x" * 80)
+    assert where_excerpt("x" * 81) == repr("x" * 80 + "\u2026")
+    path = tmp_path / "long.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", pop=[1])
+    where = " or ".join(["pop == 1"] * 2000)
+    with pytest.raises(WhereFilterError) as refused:
+        read_vector_features(str(path), layer=None, where=where)
+    assert len(str(refused.value)) < 400
+    assert where not in str(refused.value)

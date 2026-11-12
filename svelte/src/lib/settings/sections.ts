@@ -15,7 +15,6 @@ export const SECTION_LABEL = {
 	'green-space': m.settings_section_green_space,
 	'urban-heat': m.settings_section_urban_heat,
 	gtfs: m.settings_section_gtfs,
-	'custom-areas': m.settings_section_custom_areas,
 	indicators: m.settings_section_indicators,
 	report: m.settings_section_report,
 	config: m.settings_section_config,

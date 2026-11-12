@@ -65,6 +65,15 @@ def _scoped_value(
     )
 
 
+def region_result_set(items: Iterable[IndicatorListItem], slug: str) -> UUID | None:
+    """The result set of the computed numeric region result ``slug``; ``None`` when
+    it is missing or not computed."""
+    for item in items:
+        if item.slug == slug and _is_computed_region_figure(item):
+            return item.result_set_id
+    return None
+
+
 def region_value(
     items: Iterable[IndicatorListItem],
     values_for: Callable[[UUID], dict[FeatureId, float | None]],
@@ -73,11 +82,10 @@ def region_value(
 ) -> float | None:
     """The computed numeric region result ``slug`` at the region in ``scope``;
     ``None`` when it is missing, not computed, or has no finite value there."""
-    for item in items:
-        if item.slug == slug and _is_computed_region_figure(item):
-            assert item.result_set_id is not None
-            return _scoped_value(values_for(item.result_set_id), scope)
-    return None
+    result_set_id = region_result_set(items, slug)
+    if result_set_id is None:
+        return None
+    return _scoped_value(values_for(result_set_id), scope)
 
 
 def _is_computed_region_figure(item: IndicatorListItem) -> bool:

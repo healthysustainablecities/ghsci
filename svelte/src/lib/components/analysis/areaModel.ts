@@ -1,11 +1,13 @@
 // What the Areas panel and the map read of the area summary. Pure.
 //
 // What a colour says: how the people living in this area score on one measure, read
-// against the whole city. So only per-person and per-km² figures can be chosen (the
-// server marks them with their region twin): a count on polygons of unequal size
-// paints their size. And the classes are pinned, whatever the reader's map
-// preference: quantiles over eight areas would colour by rank, spreading 71.0 to 71.7
-// across the whole ramp. Percentages keep the city map's 0-100 ruler; the rest are
+// against the whole city where the city has the same figure. The server marks the figures
+// the panel may offer with the slug whose catalog copy reads them (`copy_slug`): the
+// per-person and per-km² figures, which read against their region twin, and the figures
+// the report maps, which read as the grid indicator the map shows. A count, a population
+// or an extent is never offered: on polygons of unequal size it paints their size. And
+// the classes are pinned, whatever the reader's map preference: quantiles over eight
+// areas would colour by rank, spreading 71.0 to 71.7 across the whole ramp. Percentages keep the city map's 0-100 ruler; the rest are
 // five equal bands between the lowest area and the highest.
 import { bisectRight } from 'd3-array';
 import type { AreaSummary } from '#lib/api/areaSummary.js';
@@ -24,11 +26,10 @@ const EQUAL_BANDS: Classification = { method: 'equal', classes: 5 };
 
 export type AreaMeasure = {
 	slug: string;
-	regionSlug: string;
 	label: string;
 	unit: string | null;
 	unitLabel: string;
-	/** The region's own figure, to read the areas against. */
+	/** The region's own figure, to read the areas against; null without a twin. */
 	cityValue: number | null;
 };
 
@@ -53,33 +54,34 @@ const figure = (properties: Record<string, unknown>, slug: string): number | nul
 	return typeof value === 'number' ? value : null;
 };
 
-/** The measures the published areas can be read by, in catalog order. */
+/** The measures the published areas can be read by, in catalog order: each figure the
+ *  server gives reader copy, in the words of its `copy_slug`. */
 export function areaMeasures(
 	summary: AreaSummary | undefined,
 	metrics: readonly PublishedMetric[],
 	cityFigures: readonly { slug: string; value: number }[]
 ): AreaMeasure[] {
-	const twins = new Map(
+	const offered = new Map(
 		(summary?.indicators ?? []).flatMap((item) =>
-			item.region_slug ? [[item.region_slug, item] as const] : []
+			item.copy_slug ? [[item.copy_slug, item] as const] : []
 		)
 	);
 	const city = new Map(cityFigures.map((item) => [item.slug, item.value]));
-	return metrics.flatMap((metric) => {
-		const region = metric.grains.find((grain) => grain.grain === 'region');
-		const twin = region && twins.get(region.slug);
-		if (!region || !twin) return [];
-		return [
-			{
-				slug: twin.slug,
-				regionSlug: region.slug,
-				label: metric.label,
-				unit: twin.unit ?? null,
-				unitLabel: region.unit_label,
-				cityValue: city.get(region.slug) ?? null
-			}
-		];
-	});
+	return metrics.flatMap((metric) =>
+		metric.grains.flatMap((grain) => {
+			const area = offered.get(grain.slug);
+			if (!area) return [];
+			return [
+				{
+					slug: area.slug,
+					label: metric.label,
+					unit: area.unit ?? null,
+					unitLabel: grain.unit_label,
+					cityValue: area.region_slug ? (city.get(area.region_slug) ?? null) : null
+				}
+			];
+		})
+	);
 }
 
 /** One row per area: by `slug` highest first, areas without a value last. Without a

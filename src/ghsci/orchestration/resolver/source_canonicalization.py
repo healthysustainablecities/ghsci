@@ -22,7 +22,7 @@ from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.loaders.builtins._population_dataset_registry import (
     get_population_dataset,
 )
-from ghsci.settings.project_config import ProjectConfig
+from ghsci.settings.project_config import ProjectConfig, source_crs_for
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.uploads import (
@@ -96,14 +96,11 @@ def _region_file_spec(project_config: ProjectConfig) -> dict[str, Any]:
         exclude={"kind", "buffer_m", *_REGION_FILE_PROVENANCE_FIELDS},
         exclude_none=True,
     )
-    if "source_crs" not in spec:
-        # Source CRS is an input interpretation hint for CRS-less files only.
-        # It must stay separate from metric_crs, which is an operation CRS
-        # for workflows that need projected coordinates.
-        default_source_crs = project_config.default_source_crs
-        spec["source_crs"] = (
-            default_source_crs.id if default_source_crs is not None else "EPSG:4326"
-        )
+    # One rule for a region file, here and in the preview: absent or empty falls back
+    # to the project default, then EPSG:4326.
+    spec["source_crs"] = source_crs_for(
+        spec.get("source_crs"), project_config.default_source_crs
+    )
     spec["path"] = _resolved_locator(spec["path"], field_label="region.path")
     return spec
 
@@ -402,12 +399,18 @@ def validate_static_apply_config(
     custom_areas = project_config.custom_areas
     custom_areas_params: dict[str, Any] | None = None
     if custom_areas is not None:
-        ensure_single_file_vector_upload(
+        areas_path = _resolved_locator(
             custom_areas.path, field_label="custom_areas.path"
         )
+        ensure_single_file_vector_upload(areas_path, field_label="custom_areas.path")
         custom_areas_params = {
-            "source_path": custom_areas.path,
+            "source_path": areas_path,
             "name_column": custom_areas.name_column,
+            "layer": custom_areas.layer,
+            "where": custom_areas.where,
+            "source_crs": source_crs_for(
+                custom_areas.source_crs, project_config.default_source_crs
+            ),
         }
 
     pop_sha256: str | None = None
@@ -476,6 +479,7 @@ def validate_static_apply_config(
                 staging_dir=staging_dir,
                 field_label="custom_areas.path",
                 max_size_bytes=uploads_max_size_bytes,
+                extra_allowed_paths=example_asset_paths(),
             )
             custom_areas_params["source_path"] = staged_areas
             staged_paths.append(staged_areas)

@@ -54,13 +54,21 @@ _FEED = SourceSelection(
 
 
 def _project(
-    *, gtfs: bool = False, heat: bool = False, areas: bool = False
+    *,
+    gtfs: bool = False,
+    heat: bool = False,
+    areas: bool = False,
+    report_by_areas: bool = True,
 ) -> ProjectConfig:
     return make_project_config(gtfs=[_FEED] if gtfs else []).model_copy(
         update={
             "urban_heat": UrbanHeatConfig(enabled=heat),
             "custom_areas": (
-                CustomAreasConfig(path="/uploads/areas.gpkg") if areas else None
+                CustomAreasConfig(
+                    path="/uploads/areas.gpkg", report_by_areas=report_by_areas
+                )
+                if areas
+                else None
             ),
         }
     )
@@ -122,6 +130,14 @@ def test_the_report_draws_only_indicators_that_exist() -> None:
     graph = _full_graph()
     assert REPORT_SLUGS <= {spec.slug for spec in indicator_registry.all_specs()}
     assert graph.parents[REPORT] == {indicator_node(s) for s in REPORT_SLUGS}
+
+
+def test_the_report_reads_the_areas_only_when_it_reports_by_them() -> None:
+    by_grid = project_graph(_project(areas=True, report_by_areas=False))
+    by_areas = project_graph(_project(areas=True))
+    area = indicator_node("area_population")
+    assert area in by_grid.parents and area not in by_grid.parents[REPORT]
+    assert area in by_areas.parents[REPORT]
 
 
 def test_a_transit_change_reaches_the_indicators_that_read_stops() -> None:

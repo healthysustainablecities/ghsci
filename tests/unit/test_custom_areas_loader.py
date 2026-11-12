@@ -221,9 +221,12 @@ def test_the_planar_area_is_stamped_when_the_methodology_asks(tmp_path: Path) ->
     assert feature.attributes_json["planar_area_crs"] == "EPSG:32631"
 
 
-def test_a_file_without_a_coordinate_system_is_refused(tmp_path: Path) -> None:
-    path = _write(tmp_path / "a.gpkg", [box(0, 0, 1, 1)], crs=None)
-    with pytest.raises(ValueError, match="does not say which coordinate system"):
+def test_a_file_without_a_coordinate_system_is_read_in_the_source_crs(
+    tmp_path: Path,
+) -> None:
+    path = _write(tmp_path / "a.gpkg", [box(11132, 11132, 22264, 22264)], crs=None)
+    assert len(_derive(path, source_crs="EPSG:3857").features) == 1
+    with pytest.raises(ValueError, match="CustomAreasLoader: .*under Advanced"):
         _derive(path)
 
 
@@ -232,7 +235,7 @@ def test_a_file_of_several_layers_is_refused_by_name(tmp_path: Path) -> None:
     frame = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:4326")
     frame.to_file(path, layer="barrios")
     frame.to_file(path, layer="distritos", mode="a")
-    with pytest.raises(ValueError, match="barrios, distritos"):
+    with pytest.raises(ValueError, match="barrios, distritos.*choose the layer"):
         _derive(str(path))
 
 
@@ -636,3 +639,59 @@ def test_batched_shares_equal_per_area_shares(tmp_path: Path) -> None:
         assert any(0.0 < share < 1.0 for share in single.values())
         for key, share in single.items():
             assert abs(batched[key] - share) < 1e-12
+
+
+def test_layer_and_where_reach_the_file_and_failures_keep_the_prefix(
+    tmp_path: Path,
+) -> None:
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0, 0, 0.1, 0.1), box(0.2, 0.2, 0.3, 0.3)],
+        kind=["a", "b"],
+    )
+    [feature] = _derive(path, where="kind == 'b'").features
+    assert feature.name == "Area 2"
+    with pytest.raises(ValueError, match="CustomAreasLoader: the file has no layer"):
+        _derive(path, layer="nope")
+    with pytest.raises(
+        ValueError,
+        match="CustomAreasLoader: the where filter 'missing == 1' uses a column",
+    ):
+        _derive(path, where="missing == 1")
+
+
+def test_an_unreadable_file_or_source_crs_keeps_the_prefix(tmp_path: Path) -> None:
+    """They reach the diagnostics link through the loader's prefix."""
+    broken = tmp_path / "a.gpkg"
+    broken.write_bytes(b"not a geopackage")
+    with pytest.raises(ValueError, match="CustomAreasLoader: the file cannot be read"):
+        _derive(str(broken))
+    path = _write(tmp_path / "b.gpkg", [box(0, 0, 0.1, 0.1)], crs=None)
+    with pytest.raises(ValueError, match="CustomAreasLoader: the coordinate system"):
+        _derive(path, source_crs="EPSG:nope")
+
+
+def test_a_gdal_crs_failure_keeps_the_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyogrio.errors import CRSError
+
+    from ghsci.loaders.builtins import _custom_area_file
+
+    def _raise(*_a: Any, **_k: Any) -> Any:
+        raise CRSError("cannot make sense of the CRS")
+
+    monkeypatch.setattr(_custom_area_file, "read_vector_features", _raise)
+    path = _write(tmp_path / "a.gpkg", [box(0, 0, 0.1, 0.1)])
+    with pytest.raises(ValueError, match="CustomAreasLoader: the file cannot be read"):
+        _derive(path)
+
+
+def test_attribute_columns_leave_out_the_geometry_column_whatever_its_name() -> None:
+    from ghsci.roi._geometry import attribute_columns
+
+    frame = gpd.GeoDataFrame(
+        {"name": ["a"], "geometry": [1], "geom": [box(0, 0, 1, 1)]}
+    ).set_geometry("geom")
+
+    assert attribute_columns(frame) == ("name", "geometry")

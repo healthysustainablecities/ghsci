@@ -50,6 +50,23 @@ class CRSReference(BaseModel):
         return value
 
 
+def source_crs_for(
+    explicit: str | None, default_source_crs: CRSReference | None
+) -> str:
+    """The CRS to read a CRS-less file in: ``explicit``, else the project-level
+    ``default_source_crs``, else EPSG:4326. An input interpretation hint only; it stays
+    separate from ``metric_crs``, the operation CRS for workflows that need projected
+    coordinates. The run and the previews read a file through this one rule."""
+    if explicit:
+        return explicit
+    return default_source_crs.id if default_source_crs is not None else "EPSG:4326"
+
+
+def crs_id(ref: CRSReference | None) -> str | None:
+    """The CRS id of ``ref``; None when no CRS is set."""
+    return ref.id if ref is not None else None
+
+
 class CountryReference(BaseModel):
     """ISO 3166-1 alpha-2 reference into the app catalog's country lookup."""
 

@@ -6,6 +6,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+	import type { AreaSummary } from '#lib/api/areaSummary.js';
 	import { formatHeadline, formatNumber } from '#lib/utils.js';
 	import * as msg from '#lib/paraglide/messages.js';
 
@@ -20,6 +21,28 @@
 	const figure = (value: number | null) =>
 		value === null ? '—' : formatHeadline(value, measure?.unitLabel);
 	const people = (value: number | null) => (value === null ? '—' : formatHeadline(value, 'people'));
+	// The areas' residents against the city's, said as the report says it.
+	const addUp = $derived(workspace.areasAddUp);
+	// One `areas_dont_add_up_${shortfall}` message per reason, as the report's
+	// `about_areas_${shortfall}`. Named, not looked up by a built key: a computed key
+	// on the messages namespace would keep every message in the bundle.
+	const notes: Record<
+		NonNullable<AreaSummary['shortfall']>,
+		typeof msg.areas_dont_add_up_partial
+	> = {
+		overlap: msg.areas_dont_add_up_overlap,
+		edge_slivers: msg.areas_dont_add_up_edge_slivers,
+		border_cells_whole: msg.areas_dont_add_up_border_cells_whole,
+		partial: msg.areas_dont_add_up_partial
+	};
+	const addUpNote = $derived.by(() => {
+		if (!addUp?.shortfall) return null;
+		return notes[addUp.shortfall]({
+			count: workspace.areaRows.length,
+			areas: people(addUp.areas),
+			city: people(addUp.city)
+		});
+	});
 	const percent = (share: number) =>
 		formatNumber(share, { style: 'percent', maximumFractionDigits: 0 });
 
@@ -41,6 +64,10 @@
 		{options}
 		description={msg.areas_reading()}
 	/>
+
+	{#if addUpNote}
+		<p class="text-muted-foreground text-xs" data-testid="areas-add-up">{addUpNote}</p>
+	{/if}
 
 	{#if measure && workspace.areasOverlap}
 		<p class="text-muted-foreground text-xs" data-testid="areas-overlap">

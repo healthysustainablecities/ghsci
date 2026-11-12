@@ -18,6 +18,7 @@ const workspace = {
 	areaMeasure: null,
 	areaRows: [],
 	areasOverlap: false,
+	areasAddUp: null,
 	selectAreaMeasure: () => {},
 	areaCsv: () => '',
 	layers: [{ type_slug: 'network', name: 'Street network', count: 37559 } as VisibleLayer],

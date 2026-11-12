@@ -8,11 +8,13 @@ pyproj.
 from __future__ import annotations
 
 import ast
+import io
 import math
-from collections.abc import Iterable, Sequence
+import tokenize
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import shapely
 import shapely.errors
@@ -22,6 +24,9 @@ import shapely.prepared
 import shapely.wkt
 from shapely.geometry.base import BaseMultipartGeometry
 from shapely.geometry.polygon import orient
+
+if TYPE_CHECKING:
+    import geopandas
 
 # Default acquisition buffer (metres): the legacy GHSCI v0 ``study_buffer``.
 # Single source of truth for the ``region.buffer_m`` / RegionLoaderParams default
@@ -449,6 +454,7 @@ def _as_unit_fraction(value: float) -> float:
 # access / ``@``-locals would otherwise be a code-injection sink). We allow only
 # comparisons of columns/literals combined with and/or/not (& / |), and reject
 # everything else by AST-node allowlist rather than a leaky string blacklist.
+# ``is`` / ``is not`` are left out: pandas never evaluates them.
 _ALLOWED_WHERE_NODES: tuple[type[ast.AST], ...] = (
     ast.Expression,
     ast.BoolOp,
@@ -471,8 +477,6 @@ _ALLOWED_WHERE_NODES: tuple[type[ast.AST], ...] = (
     ast.GtE,
     ast.In,
     ast.NotIn,
-    ast.Is,
-    ast.IsNot,
     ast.Name,
     ast.Load,
     ast.Constant,
@@ -481,8 +485,26 @@ _ALLOWED_WHERE_NODES: tuple[type[ast.AST], ...] = (
 )
 
 
+class WhereInvalidError(ValueError):
+    """A ``where`` filter outside the safe grammar (``validate_where_expression``).
+    ``reason`` says what is wrong: the parser's message, or the construct refused.
+
+    ``str()`` is the region's message; other callers word their own from the fields."""
+
+    def __init__(self, message: str, *, where: str, reason: str) -> None:
+        super().__init__(message)
+        self.where = where
+        self.reason = reason
+
+
 def validate_where_expression(where: str, *, context: str = "ROI") -> None:
-    """Raise ``ValueError`` unless ``where`` is a safe column-comparison filter.
+    """Raise ``WhereInvalidError`` unless ``where`` is a safe column-comparison filter
+    (see ``parse_where_expression``)."""
+    parse_where_expression(where, context=context)
+
+
+def parse_where_expression(where: str, *, context: str = "ROI") -> ast.Expression:
+    """The parsed ``where``; raise ``WhereInvalidError`` unless ``where`` is a safe column-comparison filter.
 
     The grammar is comparisons of columns to literals (or other columns),
     combined with ``and`` / ``or`` / ``not`` (and ``&`` / ``|``) and ``in``
@@ -497,20 +519,194 @@ def validate_where_expression(where: str, *, context: str = "ROI") -> None:
     try:
         tree = ast.parse(where, mode="eval")
     except SyntaxError as exc:
-        raise ValueError(
-            f"{context}: where filter {where!r} is not a valid column-comparison "
+        raise WhereInvalidError(
+            f"{context}: where filter {where_excerpt(where)} is not a valid column-comparison "
             f"expression ({exc.msg}). Use comparisons of columns to literals "
             'combined with and/or — e.g. admin_level >= 8 and country == "ES". '
-            "Column names must be plain identifiers (no spaces/backticks)."
+            "Column names must be plain identifiers (no spaces/backticks).",
+            where=where,
+            reason=exc.msg,
         ) from exc
     for node in ast.walk(tree):
         if not isinstance(node, _ALLOWED_WHERE_NODES):
-            raise ValueError(
-                f"{context}: where filter {where!r} uses a disallowed construct "
-                f"({type(node).__name__}). Only column/literal comparisons "
+            construct = type(node).__name__
+            raise WhereInvalidError(
+                f"{context}: where filter {where_excerpt(where)} uses a disallowed construct "
+                f"({construct}). Only column/literal comparisons "
                 "combined with and/or/not are allowed — function calls, "
-                "attribute access, and @-variables are rejected for safety."
+                "attribute access, and @-variables are rejected for safety.",
+                where=where,
+                reason=f"{construct} is not allowed",
             )
+    return tree
+
+
+#: GDAL's comparison words, as the region grammar spells them.
+_SQL_WORDS = {"AND": "and", "OR": "or", "NOT": "not", "IN": "in"}
+_PANDAS_BOOLEANS = {"&": "and", "|": "or"}
+
+
+def respell_where(where: str, *, from_gdal: bool = False) -> str | None:
+    """``where`` with its tokens respelled, or None when it does not tokenize (or,
+    ``from_gdal``, is not in GDAL's comparison subset).
+
+    By default only ``&`` / ``|`` become ``and`` / ``or``, as pandas does before it
+    parses a ``query`` / ``eval`` (``_pandas_booleans``): the result parses to the
+    tree pandas evaluates (``a >= 8 & b == "ES"`` is ``(a >= 8) and (b == "ES")``,
+    not Python's ``a >= (8 & b) == "ES"``).
+
+    ``from_gdal`` instead reads GDAL's comparison subset (``=``, ``<>``, ``AND``,
+    ``OR``, ``NOT``, ``IN``, ``'…'`` strings with ``''`` for a quote) and writes it
+    in the region grammar (``_gdal_comparisons``). It only respells: the result is
+    validated like any other filter, so nothing more is allowed.
+
+    Comments are dropped in both modes, on purpose: ``#`` is not comment syntax in
+    GDAL/OGR SQL, so no valid legacy filter carries one."""
+    tokens = _where_tokens(where)
+    if tokens is None:
+        return None
+    pieces = _gdal_comparisons(tokens) if from_gdal else _pandas_booleans(tokens)
+    if pieces is None:
+        return None
+    return " ".join(piece for piece in pieces if piece.strip())
+
+
+def _where_tokens(where: str) -> list[tokenize.TokenInfo] | None:
+    """``where``'s Python tokens, or None when it does not tokenize."""
+    try:
+        return list(tokenize.generate_tokens(io.StringIO(where.strip()).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return None
+
+
+def _pandas_booleans(tokens: list[tokenize.TokenInfo]) -> list[str]:
+    """``tokens`` written out with ``&`` / ``|`` as ``and`` / ``or``, comments
+    dropped."""
+    pieces: list[str] = []
+    for token in tokens:
+        kind, text = token.type, token.string
+        if kind == tokenize.COMMENT:
+            text = ""
+        elif kind == tokenize.OP and text in _PANDAS_BOOLEANS:
+            text = _PANDAS_BOOLEANS[text]
+        pieces.append(text)
+    return pieces
+
+
+def _gdal_comparisons(tokens: list[tokenize.TokenInfo]) -> list[str] | None:
+    """``tokens`` read as GDAL's comparison subset and written in the region
+    grammar, comments dropped; None for a string GDAL would not read as one."""
+    pieces: list[str] = []
+    literal: str | None = None  # the string just written, which '' continues
+    end = (0, 0)
+    for token in tokens:
+        kind, text = token.type, token.string
+        if kind == tokenize.COMMENT:
+            text = ""
+        elif kind == tokenize.STRING:
+            if len(text) < 2 or text[0] != "'" or text[-1] != "'":
+                return None  # "…" is an identifier in SQL; prefixes are Python's
+            value = text[1:-1]  # SQL has no backslash escapes
+            if literal is not None and token.start == end:
+                literal += "'" + value
+                pieces[-1] = repr(literal)
+            else:
+                literal = value
+                pieces.append(repr(value))
+            end = token.end
+            continue
+        else:
+            literal = None
+            if kind == tokenize.OP and text == "=":
+                text = "=="
+            elif kind == tokenize.OP and text == "<>":  # one token before 3.13
+                text = "!="
+            elif (
+                kind == tokenize.OP
+                and text == ">"
+                and pieces[-1:] == ["<"]
+                and token.start == end
+            ):
+                pieces[-1], text = "!=", ""
+            elif kind == tokenize.NAME and text.upper() in _SQL_WORDS:
+                text = _SQL_WORDS[text.upper()]
+        pieces.append(text)
+        end = token.end
+    return pieces
+
+
+def parse_where_as_pandas(where: str) -> ast.Expression:
+    """The tree pandas evaluates for a ``where`` that ``parse_where_expression``
+    accepted: ``&`` / ``|`` read as ``and`` / ``or`` (``respell_where``). Bit
+    operators stay logical: ``(code & 4) > 0`` is ``(code and 4) > 0``."""
+    respelled = respell_where(where)
+    if respelled is None:  # it parsed, so it tokenizes
+        return ast.parse(where, mode="eval")
+    return ast.parse(respelled, mode="eval")
+
+
+_LOGICAL_BINOPS = (ast.BitAnd, ast.BitOr, ast.BitXor)
+
+
+def _is_logical(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.BoolOp)
+        or (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not | ast.Invert))
+        or (isinstance(node, ast.BinOp) and isinstance(node.op, _LOGICAL_BINOPS))
+    )
+
+
+def _operands(node: ast.AST) -> list[ast.AST]:
+    if isinstance(node, ast.BoolOp):
+        return list(node.values)
+    if isinstance(node, ast.UnaryOp):
+        return [node.operand]
+    if isinstance(node, ast.BinOp):
+        return [node.left, node.right]
+    return []
+
+
+def first_non_condition(
+    tree: ast.Expression, is_condition_name: Callable[[str], bool]
+) -> ast.AST | None:
+    """The first part of a parsed ``where`` that is not a true/false condition, or
+    ``None``. The whole expression, and each operand of every ``and`` / ``or`` /
+    ``not`` / ``&`` / ``|`` / ``^`` / ``~`` anywhere in it (inside a comparison too:
+    ``(pop and flag) == True``), must be a comparison, another such logical
+    operation, a boolean constant, or a ``Name`` for which ``is_condition_name``
+    holds (a boolean column). pandas would otherwise take a number column bitwise
+    and a text column by truthiness. Walked without recursion (``ast.walk``): a long
+    chain of ``|`` nests deeply."""
+
+    def is_condition(node: ast.AST) -> bool:
+        return (
+            _is_logical(node)
+            or isinstance(node, ast.Compare)
+            or (isinstance(node, ast.Constant) and isinstance(node.value, bool))
+            or (isinstance(node, ast.Name) and is_condition_name(node.id))
+        )
+
+    if not is_condition(tree.body):
+        return tree.body
+    for node in ast.walk(tree):
+        if _is_logical(node):
+            for operand in _operands(node):
+                if not is_condition(operand):
+                    return operand
+    return None
+
+
+WHERE_EXCERPT_LENGTH = 80
+
+
+def where_excerpt(text: str, *, quoted: bool = True) -> str:
+    """``text`` as quoted in a message: at most the first 80 characters, then ``…``.
+    Not ``quoted``: the same, escaped as quoted, without the quotes (for a message
+    that sets it in backticks)."""
+    if len(text) > WHERE_EXCERPT_LENGTH:
+        text = text[:WHERE_EXCERPT_LENGTH] + "\u2026"
+    excerpt = repr(text)
+    return excerpt if quoted else excerpt[1:-1]
 
 
 @dataclass(frozen=True)
@@ -520,6 +716,23 @@ class FilePolygonResult:
     source_crs: str | None
     source_crs_used: bool
     output_crs: str = "EPSG:4326"
+
+
+def polygonal_parts(geom: Any) -> list[Any]:
+    """The parts of ``geom`` that ``coerce_to_polygonal`` keeps: ``geom`` itself when
+    a (Multi)Polygon, the (Multi)Polygons directly inside a multipart geometry, and
+    none of a line or point."""
+    if isinstance(geom, shapely.geometry.Polygon | shapely.geometry.MultiPolygon):
+        return [geom]
+    if isinstance(geom, BaseMultipartGeometry):
+        return [
+            part
+            for part in geom.geoms
+            if isinstance(
+                part, shapely.geometry.Polygon | shapely.geometry.MultiPolygon
+            )
+        ]
+    return []  # LineString, Point, LinearRing, …
 
 
 def coerce_to_polygonal(geom: Any, *, context: str) -> Any:
@@ -536,20 +749,12 @@ def coerce_to_polygonal(geom: Any, *, context: str) -> Any:
     has zero area.)
     """
     polygonal: Any
-    if isinstance(geom, shapely.geometry.Polygon | shapely.geometry.MultiPolygon):
+    parts = polygonal_parts(geom)
+    if len(parts) == 1 and parts[0] is geom:  # a (Multi)Polygon is its own part
         polygonal = geom
-    elif isinstance(geom, BaseMultipartGeometry):
-        parts = [
-            part
-            for part in geom.geoms
-            if isinstance(
-                part, shapely.geometry.Polygon | shapely.geometry.MultiPolygon
-            )
-        ]
-        polygonal = (
-            shapely.ops.unary_union(parts) if parts else shapely.geometry.Polygon()
-        )
-    else:  # LineString, Point, LinearRing, …
+    elif parts:
+        polygonal = shapely.ops.unary_union(parts)
+    else:
         polygonal = shapely.geometry.Polygon()
     if polygonal.is_empty or polygonal.area == 0.0:
         raise ValueError(
@@ -911,6 +1116,339 @@ def buffer_polygon(
     return buffered
 
 
+class SourceCrsBoundsError(ValueError):
+    """The polygons of a vector file fall outside lon/lat once read in ``source_crs``.
+
+    ``str()`` is the region's message; other callers word their own from the fields."""
+
+    def __init__(
+        self,
+        region_message: str,
+        *,
+        bounds: tuple[float, float, float, float],
+        source_crs: str,
+        source_crs_used: bool = True,
+        declared_file_crs: str | None = None,
+    ) -> None:
+        super().__init__(region_message)
+        self.bounds = bounds
+        self.source_crs = source_crs
+        self.source_crs_used = source_crs_used
+        self.declared_file_crs = declared_file_crs
+
+
+class WhereMatchedNothingError(ValueError):
+    """A ``where`` filter selected no row of a vector file.
+
+    ``str()`` is the region's message; other callers word their own."""
+
+    def __init__(self, where: str, *, path: str) -> None:
+        super().__init__(
+            f"ROI: where filter {where_excerpt(where)} matched zero rows in {path!r}. "
+            "Check the filter expression — safe column-comparison grammar."
+        )
+
+
+class WhereFilterError(ValueError):
+    """A ``where`` filter could not be evaluated on a vector file's rows: it compares
+    a column with a value of another type (``pop > 'x'`` on a number column), so
+    pandas raises ``TypeError``; or it is not a true/false condition at all (a bare
+    column, or a number or text column as an operand of ``and`` / ``or``),
+    ``not_a_condition``, with ``operand`` the part that is not one when that is not
+    the whole filter; or pandas cannot evaluate it, a comparison it cannot make
+    (``pop > (1, 2, 3)``) or a chain too long for its recursion, ``too_long``.
+    ``reason`` is the error's message.
+
+    ``str()`` is the region's message; other callers word their own from the fields."""
+
+    def __init__(
+        self,
+        where: str,
+        *,
+        path: str,
+        reason: str,
+        not_a_condition: bool = False,
+        operand: str | None = None,
+        too_long: bool = False,
+        number_column: str | None = None,
+    ) -> None:
+        if too_long:
+            advice = "Write a shorter filter."
+        elif number_column is not None:
+            advice = (
+                f"Write a comparison, such as `{number_column} == 1` "
+                "(a true/false column with blanks reads as numbers)."
+            )
+        elif not_a_condition:
+            advice = "Write a comparison, such as kind == 'district'."
+        else:
+            advice = "Compare each column with a value of its own type."
+        super().__init__(
+            f"ROI: where filter {where_excerpt(where)} cannot be evaluated on {path!r} "
+            f"({reason}). {advice}"
+        )
+        self.where = where
+        self.path = path
+        self.reason = reason
+        self.not_a_condition = not_a_condition
+        self.operand = operand
+        self.too_long = too_long
+        self.number_column = number_column
+
+
+class WhereUnknownColumnError(ValueError):
+    """A ``where`` filter names a column the vector file does not have (pandas
+    raises ``UndefinedVariableError``, a ``NameError``). ``columns`` are the file's
+    attribute columns, in file order.
+
+    ``str()`` is the region's message; other callers word their own from the fields."""
+
+    def __init__(self, where: str, *, path: str, columns: tuple[str, ...]) -> None:
+        super().__init__(
+            f"ROI: where filter {where_excerpt(where)} names a column {path!r} does not have. "
+            f"It has: {', '.join(columns)}."
+        )
+        self.where = where
+        self.path = path
+        self.columns = columns
+
+
+class NoGeometryError(ValueError):
+    """A vector file, or its chosen ``layer``, has no geometry: a table of attributes
+    only (QGIS saves its ``layer_styles`` so into a GeoPackage). ``layer`` is the
+    layer read, or ``None`` when none was chosen.
+
+    ``str()`` is the region's message; other callers word their own from the fields."""
+
+    def __init__(self, *, path: str, layer: str | None) -> None:
+        where = f"layer {layer!r} of {path!r}" if layer is not None else repr(path)
+        super().__init__(
+            f"ROI: {where} has no geometry; it is a table of attributes only. "
+            "Use a file (or layer) of polygons."
+        )
+        self.path = path
+        self.layer = layer
+
+
+@dataclass(frozen=True)
+class VectorFeatures:
+    """Rows of a vector file in EPSG:4326, plus how the file's CRS was resolved."""
+
+    frame: geopandas.GeoDataFrame
+    declared_file_crs: str | None
+    source_crs: str | None
+    source_crs_used: bool
+
+
+def read_vector_features(
+    path: str,
+    *,
+    layer: str | None,
+    where: str | None,
+    source_crs: str = "EPSG:4326",
+    check_layers: Callable[[list[str]], None] | None = None,
+) -> VectorFeatures:
+    """Read a vector file's rows (optional ``layer`` + ``where`` filter) in EPSG:4326.
+
+    ``source_crs`` is used ONLY when the file carries no CRS metadata (common
+    for shapefiles that lost their ``.prj`` sidecar). A lon/lat bounds check on
+    the frame's polygonal parts (a stray point or line is left to the caller)
+    fails loud when the source CRS hint is wrong (e.g. a
+    metre-coordinate file) instead of emitting garbage geometry.
+
+    An unsafe ``where`` is a ``WhereInvalidError``, raised before the file is
+    touched. ``check_layers``, when given, is then called with the names of the
+    file's layers that have geometry (a GeoPackage's attribute tables, such as
+    QGIS's ``layer_styles``, are left out) before any row is read: a caller that
+    refuses some layouts does so there; with no ``layer`` chosen and one such layer,
+    that layer is read. A file, or chosen layer, with no geometry is a
+    ``NoGeometryError``; a chosen layer the file does not have is left to
+    ``check_layers`` (which then gets no names when no layer has geometry).
+
+    A filter that is not a true/false condition, has an operand of ``and`` / ``or``
+    that is not one (``first_non_condition``), or that pandas cannot evaluate is a
+    ``WhereFilterError``.
+    """
+    import geopandas as gpd
+    import numpy as np
+    import pandas as pd
+    from pandas.errors import UndefinedVariableError
+
+    # Validate the filter BEFORE touching the filesystem: ``query`` is an eval
+    # sink, so a malformed/unsafe expression must fail loud, not read the file.
+    if where is not None:
+        parse_where_expression(where)
+    if check_layers is not None:
+        listed = gpd.list_layers(path)
+        names = listed["name"].tolist()
+        types = listed["geometry_type"] if "geometry_type" in listed else None
+        spatial = (
+            names
+            if types is None
+            else [n for n, t in zip(names, types, strict=True) if pd.notna(t)]
+        )
+        if (layer is not None and layer in names and layer not in spatial) or (
+            layer is None and names and not spatial
+        ):
+            raise NoGeometryError(path=path, layer=layer)
+        check_layers(spatial)
+        if layer is None and len(spatial) == 1 and len(names) > 1:
+            layer = spatial[0]
+
+    read_kwargs: dict[str, Any] = {}
+    if layer is not None:
+        read_kwargs["layer"] = layer
+    gdf = gpd.read_file(path, **read_kwargs)
+    if not isinstance(gdf, gpd.GeoDataFrame) or gdf.active_geometry_name is None:
+        raise NoGeometryError(path=path, layer=layer)
+    if where is not None:
+        # The operands are pandas' (``&`` / ``|`` below a comparison), on the tree
+        # it evaluates; the grammar was checked on the plain parse.
+        tree = parse_where_as_pandas(where)
+        columns = gdf.columns
+
+        def is_bool_column(name: str) -> bool:
+            return name in columns and pd.api.types.is_bool_dtype(gdf[name].dtype)
+
+        def refuse_non_condition(part: ast.AST) -> NoReturn:
+            number_column = (
+                part.id
+                if isinstance(part, ast.Name)
+                and part.id in columns
+                and pd.api.types.is_numeric_dtype(gdf[part.id].dtype)
+                else None
+            )
+            if part is tree.body:
+                raise WhereFilterError(
+                    where,
+                    path=path,
+                    reason=(
+                        "it is not a true/false condition (e.g. `kind == 'district'`)"
+                    ),
+                    not_a_condition=True,
+                    number_column=number_column,
+                )
+            operand = ast.unparse(part)
+            raise WhereFilterError(
+                where,
+                path=path,
+                reason=(
+                    f"`{where_excerpt(operand, quoted=False)}` is not a true/false condition "
+                    "(e.g. `kind == 'district'`)"
+                ),
+                not_a_condition=True,
+                operand=operand,
+                number_column=number_column,
+            )
+
+        # Before pandas evaluates it (a text operand is taken by truthiness): a name
+        # that is not a column is left to ``eval``, which knows unknown ones.
+        part = first_non_condition(
+            tree, lambda name: name not in columns or is_bool_column(name)
+        )
+        if part is not None:
+            refuse_non_condition(part)
+        try:
+            mask = gdf.eval(where)
+        except TypeError as exc:
+            raise WhereFilterError(where, path=path, reason=str(exc)) from exc
+        except RecursionError as exc:
+            raise WhereFilterError(
+                where,
+                path=path,
+                reason="it is too long to evaluate",
+                too_long=True,
+            ) from exc
+        except NotImplementedError as exc:
+            # The grammar admits it but pandas cannot evaluate it as a condition
+            # (``flag and 3``, ``code | 1``: a bool op on a scalar).
+            raise WhereFilterError(
+                where,
+                path=path,
+                reason=(
+                    f"it is not a true/false condition ({exc}; "
+                    "e.g. `kind == 'district'`)"
+                ),
+                not_a_condition=True,
+            ) from exc
+        except UndefinedVariableError as exc:
+            raise WhereUnknownColumnError(
+                where, path=path, columns=attribute_columns(gdf)
+            ) from exc
+        except ValueError as exc:
+            # A comparison pandas cannot make (``pop > (1, 2, 3)``: lengths differ).
+            raise WhereFilterError(where, path=path, reason=str(exc)) from exc
+        # A name pandas resolved that is not a column (the index) is no condition.
+        part = first_non_condition(tree, is_bool_column)
+        if part is not None:
+            refuse_non_condition(part)
+        if not (
+            isinstance(mask, pd.Series)
+            and pd.api.types.is_bool_dtype(mask.dtype)
+            and len(mask) == len(gdf)
+        ):
+            raise WhereFilterError(
+                where,
+                path=path,
+                reason="it is not a true/false condition (e.g. `kind == 'district'`)",
+                not_a_condition=True,
+            )
+        gdf = gdf[mask.fillna(False).astype(bool)]
+        if len(gdf) == 0:
+            raise WhereMatchedNothingError(where, path=path)
+    declared_file_crs = str(gdf.crs) if gdf.crs is not None else None
+    source_crs_used = gdf.crs is None
+    if source_crs_used:
+        # No CRS metadata: interpret coordinates in the source CRS (rather than
+        # blindly as lon/lat). The bounds check below catches a wrong guess.
+        gdf = gdf.set_crs(source_crs)
+    if gdf.crs.to_epsg() != 4326:
+        gdf = gdf.to_crs("EPSG:4326")
+    # Check only the polygonal parts of the rows (what coerce_to_polygonal keeps,
+    # collections' polygons included): a stray out-of-range point/line is dropped
+    # there, and a file with no polygon at all must fail with the "no polygonal
+    # area" error, not a CRS hint.
+    # One level down, as ``polygonal_parts``: a MultiPolygon's polygons bound what it
+    # does, and a collection's (Multi)Polygons are kept, its lines and points not.
+    parts = shapely.get_parts(np.asarray(gdf.geometry.array, dtype=object))
+    polygonal = parts[
+        np.isin(
+            shapely.get_type_id(parts),
+            (shapely.GeometryType.POLYGON, shapely.GeometryType.MULTIPOLYGON),
+        )
+        & ~shapely.is_empty(parts)
+    ]
+    if len(polygonal):
+        box = shapely.geometry.box(*shapely.total_bounds(polygonal))
+        try:
+            validate_lonlat_bounds(box, context=f"polygon from {path!r}")
+        except ValueError as exc:
+            if source_crs_used:
+                advice = (
+                    "The file likely has no CRS metadata and is not in the "
+                    f"configured source CRS ({source_crs!r}); add CRS metadata to "
+                    "the file or set the spec's source_crs to the file's CRS."
+                )
+            else:
+                advice = (
+                    f"The file states {declared_file_crs} but its coordinates are "
+                    "not in it; fix the file's coordinate system."
+                )
+            raise SourceCrsBoundsError(
+                f"{exc} {advice}",
+                bounds=box.bounds,
+                source_crs=source_crs,
+                source_crs_used=source_crs_used,
+                declared_file_crs=declared_file_crs,
+            ) from exc
+    return VectorFeatures(
+        frame=gdf,
+        declared_file_crs=declared_file_crs,
+        source_crs=source_crs if source_crs_used else None,
+        source_crs_used=source_crs_used,
+    )
+
+
 def read_polygon_from_file_with_provenance(
     path: str,
     layer: str | None,
@@ -921,54 +1459,18 @@ def read_polygon_from_file_with_provenance(
     """Read a polygon (or polygons) from a vector file, apply optional
     ``layer`` + ``where`` filter, reproject to EPSG:4326, union into a single
     (Multi)Polygon. Returns the geometry plus CRS provenance.
-
-    ``source_crs`` is used ONLY when the file carries no CRS metadata (common
-    for shapefiles that lost their ``.prj`` sidecar). A final lon/lat bounds
-    check fails loud when the source CRS hint is wrong (e.g. a metre-coordinate
-    file) instead of emitting a garbage AOI.
     """
-    import geopandas as gpd
-
-    # Validate the filter BEFORE touching the filesystem: ``query`` is an eval
-    # sink, so a malformed/unsafe expression must fail loud, not read the file.
-    if where is not None:
-        validate_where_expression(where)
-
-    read_kwargs: dict[str, Any] = {}
-    if layer is not None:
-        read_kwargs["layer"] = layer
-    gdf = gpd.read_file(path, **read_kwargs)
-    if where is not None:
-        gdf = gdf.query(where)
-        if len(gdf) == 0:
-            raise ValueError(
-                f"ROI: where filter {where!r} matched zero rows in {path!r}. "
-                "Check the filter expression — safe column-comparison grammar."
-            )
-    declared_file_crs = str(gdf.crs) if gdf.crs is not None else None
-    source_crs_used = gdf.crs is None
-    if source_crs_used:
-        # No CRS metadata: interpret coordinates in the source CRS (rather than
-        # blindly as lon/lat). The bounds check below catches a wrong guess.
-        gdf = gdf.set_crs(source_crs)
-    if gdf.crs.to_epsg() != 4326:
-        gdf = gdf.to_crs("EPSG:4326")
-    polygon = coerce_to_polygonal(
-        gdf.geometry.union_all(), context=f"polygon file {path!r}"
+    features = read_vector_features(
+        path, layer=layer, where=where, source_crs=source_crs
     )
-    try:
-        validate_lonlat_bounds(polygon, context=f"polygon from {path!r}")
-    except ValueError as exc:
-        raise ValueError(
-            f"{exc} The file likely has no CRS metadata and is not in the "
-            f"configured source CRS ({source_crs!r}); add CRS metadata to the "
-            "file or set the spec's source_crs to the file's CRS."
-        ) from exc
+    polygon = coerce_to_polygonal(
+        features.frame.geometry.union_all(), context=f"polygon file {path!r}"
+    )
     return FilePolygonResult(
         geometry=polygon,
-        declared_file_crs=declared_file_crs,
-        source_crs=source_crs if source_crs_used else None,
-        source_crs_used=source_crs_used,
+        declared_file_crs=features.declared_file_crs,
+        source_crs=features.source_crs,
+        source_crs_used=features.source_crs_used,
     )
 
 
@@ -1022,8 +1524,15 @@ def geometry_from_geojson(obj: dict[str, Any]) -> Any:
     return geom
 
 
+def attribute_columns(frame: Any) -> tuple[str, ...]:
+    """The names of a frame's attribute columns: every column but its geometry
+    column, whatever that column is called."""
+    return tuple(str(c) for c in frame.columns if c != frame.geometry.name)
+
+
 __all__ = [
     "AnalysisRegionOverlap",
+    "attribute_columns",
     "buffer_polygon",
     "coerce_to_polygonal",
     "densify_segment_length_m",
@@ -1036,14 +1545,23 @@ __all__ = [
     "METRIC_CRS_MAX_ANGULAR_DISTORTION_DEG",
     "METRIC_CRS_MAX_SCALE_ERROR",
     "MetricCrsError",
+    "NoGeometryError",
     "planar_area_km2",
+    "SourceCrsBoundsError",
+    "WhereFilterError",
+    "WhereInvalidError",
+    "WhereUnknownColumnError",
+    "WhereMatchedNothingError",
+    "read_vector_features",
     "read_polygon_from_file_with_provenance",
+    "respell_where",
     "reproject_to_4326",
     "scale_distortion",
     "ScaleDistortion",
     "to_4326_densified",
     "to_4326_densified_many",
     "transform_densified",
+    "VectorFeatures",
     "validate_metric_crs",
     "validate_lonlat_bounds",
     "validate_where_expression",

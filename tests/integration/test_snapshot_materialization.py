@@ -20,6 +20,7 @@ from ghsci.loaders.builtins.region import (
     REGION_SOURCE_RECORD_REF,
 )
 from ghsci.spatial.snapshots import (
+    DEFAULT_SNAPSHOT_LAYERS,
     MANIFEST_NAME,
     OBSERVATIONS_NAME,
     RESULTS_NAME,
@@ -252,6 +253,70 @@ def test_each_layer_file_credits_the_generations_data(
     assert credits[0]["attribution"] == "© OpenStreetMap contributors"
     assert credits[0]["notice"].startswith("Contains information from OpenStreetMap")
     assert credits[1]["doi"] == "10.5258/SOTON/WP00839"
+
+
+def _seed_areas(backend: Any) -> list[Any]:
+    """Two custom areas from one file whose polygons overlap."""
+    atype = backend.feature_type.upsert_feature_type(
+        type_slug="custom_area", name="Custom area", geometry_family="polygon"
+    )
+    source = backend.source_catalog.register_or_get_source(
+        slot_name="custom_areas",
+        provider="test",
+        storage_type="vector",
+        integration_role="custom",
+        loader="custom_areas",
+        upstream_version="v1",
+        preset_id=None,
+        citation={"title": "t", "attribution": "t", "license": "t", "citations": []},
+    )
+    run = ingestion_run(backend)
+    return backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=atype.id,
+                type_slug="custom_area",
+                source_id=source.id,
+                ingestion_run_id=run,
+                geometry_wkb_hex=_POLY_WKB_HEX,
+                source_record_ref=f"area-{index}",
+                name=f"Area {index}",
+                attributes_json={"file_overlaps": True, "other": "not exported"},
+                valid_from=datetime.now(UTC),
+            )
+            for index in range(2)
+        ]
+    )
+
+
+@pytest.mark.integration
+def test_a_project_with_areas_writes_them_with_whether_they_overlap(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """The report reads the areas from the snapshot: their polygons, and the file's
+    overlap, which decides how the report reads their populations."""
+    import pyarrow.parquet as pq
+
+    _seed(project_backend)
+    areas = _seed_areas(project_backend)
+    root = tmp_path / "artifacts"
+
+    materialize_generation_snapshots(
+        project_backend=project_backend,
+        artifact_root=root,
+        data_generation=_GENERATION,
+        phase="geometry",
+        layers=DEFAULT_SNAPSHOT_LAYERS,
+    )
+
+    path = snapshots_root(root) / _GENERATION / "custom_area.parquet"
+    table = pq.read_table(path, columns=["id", "name", "file_overlaps"])
+    rows = sorted(zip(*table.to_pydict().values(), strict=True), key=lambda r: r[1])
+    assert rows == [
+        (str(area.id), f"Area {index}", "true") for index, area in enumerate(areas)
+    ]
+    manifest = json.loads((path.parent / MANIFEST_NAME).read_text())
+    assert "custom_area.parquet" in manifest["files"]
 
 
 @pytest.mark.integration

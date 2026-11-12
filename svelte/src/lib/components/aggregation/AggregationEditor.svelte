@@ -215,7 +215,9 @@
 	{#if agg}
 		<div class="space-y-3">
 			<div class="space-y-1">
-				<p id="{uid}-type" class="text-sm font-semibold tracking-wide">{m.aggregation_grid()}</p>
+				<p id="{uid}-type" class="text-sm font-semibold tracking-wide">
+					{m.aggregation_grid_heading()}
+				</p>
 				<p id="{uid}-type-hint" class="text-muted-foreground text-sm">
 					{m.aggregation_grid_hint()}
 				</p>

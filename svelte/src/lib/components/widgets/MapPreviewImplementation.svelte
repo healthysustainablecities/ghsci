@@ -10,6 +10,7 @@
 	import type { ControlPosition, Map as MlMap, PaddingOptions } from 'maplibre-gl';
 	import type { RegionInput } from '#lib/api/queries.js';
 	import AoiGeometry from '#lib/components/map/AoiGeometry.svelte';
+	import AreaOutlines from '#lib/components/map/AreaOutlines.svelte';
 	import BaseMap from '#lib/components/map/BaseMap.svelte';
 	import { CircleLayer, GeoJSONSource } from 'svelte-maplibre-gl';
 	import RegionDrawControl from '#lib/components/region/RegionDrawControl.svelte';
@@ -27,6 +28,7 @@
 		fitKey = 'preview',
 		draw = null,
 		points = null,
+		areas = null,
 		class: className
 	}: {
 		regionGeometry?: GeoJSON.Geometry | null;
@@ -47,6 +49,9 @@
 		/** Points over the area, in the results map's transit-stop paint (the stops
 		 *  of a timetable, on the public transport settings). */
 		points?: GeoJSON.FeatureCollection | null;
+		/** The custom areas over the region, and their parts outside it (the
+		 *  aggregation settings' preview). */
+		areas?: { areas: GeoJSON.FeatureCollection; outside: GeoJSON.FeatureCollection } | null;
 		class?: string;
 	} = $props();
 
@@ -75,6 +80,9 @@
 		showFitControl={!!draw}
 	>
 		<AoiGeometry {regionGeometry} {bufferGeometry} />
+		{#if areas}
+			<AreaOutlines areas={areas.areas} outside={areas.outside} />
+		{/if}
 		{#if points}
 			<GeoJSONSource id="preview-points" data={points}>
 				<CircleLayer

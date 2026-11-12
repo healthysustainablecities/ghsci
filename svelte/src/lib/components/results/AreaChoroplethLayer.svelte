@@ -12,14 +12,13 @@
 	import type * as GeoJSON from 'geojson';
 	import { FillLayer, GeoJSONSource, LineLayer } from 'svelte-maplibre-gl';
 	import type { AreaFrame } from '#lib/components/analysis/areaModel.js';
-	import { HOVER_ACCENT, choroplethFillPaint } from '#lib/components/layers/paint.js';
+	import { areaOutlinePaint, choroplethFillPaint } from '#lib/components/layers/paint.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 
 	let { frame }: { frame: AreaFrame } = $props();
 
 	const OPACITY = 0.75;
-	const OUTLINE_WIDTH = 1.2;
 
 	const paint = $derived(
 		choroplethFillPaint(
@@ -41,10 +40,5 @@
 	{#if !frame.summary.file_overlaps}
 		<FillLayer id={AREA_FILL} paint={paint.fill} />
 	{/if}
-	<!-- Solid, not the grid's faint seam: a few polygons, and the outline may be all
-		 there is. -->
-	<LineLayer
-		id="custom-areas:outline"
-		paint={{ 'line-color': HOVER_ACCENT[themeStore.resolved], 'line-width': OUTLINE_WIDTH }}
-	/>
+	<LineLayer id="custom-areas:outline" paint={areaOutlinePaint(themeStore.resolved)} />
 </GeoJSONSource>

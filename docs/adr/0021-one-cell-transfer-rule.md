@@ -84,13 +84,13 @@ population-weighted centroid (ONS best-fit, LODES).
    `owned_counts` is the number of points `one_owner` gives each polygon.
 
    **Custom-area counts follow the file** (`_area_point_counts`). The loader stamps
-   `file_overlaps` on every area (`FILE_OVERLAPS_ATTRIBUTE`, set by `_file_overlaps`).
+   `file_overlaps` on every area (`FILE_OVERLAPS_ATTRIBUTE`, set by `overlapping_areas`).
    If it is false, destination and intersection counts are `owned_counts`: each point
    once, so a file that tiles the region adds up to the city. If it is true on any area,
    they are `points_per_polygon(..., predicate="covers")`: a point counts in every area
    that touches it, so a district and each of its barrios count the points on their
    edges. `point_owners`, which split a point between overlapping areas by interior and
-   edge, is gone. The test is per pair of areas (`_file_overlaps`): the polygonal parts
+   edge, is gone. The test is per pair of areas (`overlapping_areas`): the polygonal parts
    of their intersection, projected to the metric CRS, must have a mean width
    `2 × area ÷ perimeter` above `OVERLAP_MIN_WIDTH_M` (10 m); pairs that only touch never
    count; a pair of identical areas (`shapely.equals`) always overlaps, because
@@ -133,7 +133,7 @@ population-weighted centroid (ONS best-fit, LODES).
    (`snap_to_bounds`, through `bounds_gate`), under this method too. Under it custom areas keep ADR 0020's rule, for
    people (planar area share), the loader storing no shares; their points follow the rule above.
    Whether a project's areas add up to the city is read from the results, not inferred
-   from the method or the file: the area summary's `adds_up_to_region` (`_adds_up`) is
+   from the method or the file: the area summary's `adds_up_to_region` (`areas_add_up`) is
    true when Σ `area_population` equals `region_population` within a relative 1e-6
    (`ADDS_UP_RELATIVE_TOLERANCE`), and false before either has been computed. The region
    figure comes from `region_value`, the reader the city summary uses too. It is a

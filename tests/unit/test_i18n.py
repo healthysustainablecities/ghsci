@@ -96,7 +96,8 @@ def test_shipped_languages_have_every_key_and_placeholder(tag: str) -> None:
     differ = {
         key
         for key, text in english.items()
-        if set(_PLACEHOLDER.findall(text)) != set(_PLACEHOLDER.findall(other[key]))
+        if set(_PLACEHOLDER.findall(json.dumps(text)))
+        != set(_PLACEHOLDER.findall(json.dumps(other[key])))
     }
     assert differ <= _LEGACY_PLACEHOLDER_DEFECTS, sorted(differ)
 

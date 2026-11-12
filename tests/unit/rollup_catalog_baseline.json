@@ -620,6 +620,26 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "area_pop_all_cities_walkability": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of the cell walkability score 'all_cities_walkability' (the sum of three z-scores relative to 25 cities): each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area). No region twin.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted walkability relative to 25 cities, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "z_score",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "area_pop_daily_living": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -5406,6 +5426,14 @@
         "weight": null
       }
     ],
+    "area_pop_all_cities_walkability": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "all_cities_walkability",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "area_pop_daily_living": [
       {
         "dependency_role": "value",
@@ -7809,6 +7837,68 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": "sp_access_public_open_space_large_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_all_cities_walkability": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "all_cities_walkability",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "value",

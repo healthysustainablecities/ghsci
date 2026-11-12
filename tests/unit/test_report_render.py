@@ -19,7 +19,7 @@ import typst
 
 from ghsci.i18n import SHIPPED
 from ghsci.reports import render as R
-from ghsci.reports.context import SCHEMA_VERSION, ReportContext
+from ghsci.reports.context import SCHEMA_VERSION, ReportAreas, ReportContext
 from ghsci.reports.figures import report_files
 from ghsci.reports.view import build_view
 from tests._support.reports import (
@@ -281,3 +281,46 @@ def test_only_the_pages_with_a_map_print() -> None:
     assert len(reader.pages) == 13
     assert "Vegetation cover" in reader.pages[11].extract_text()
     assert "Citation" in reader.pages[12].extract_text()
+
+
+def test_a_report_by_areas_prints_its_areas_note() -> None:
+    areas = ReportAreas(
+        count=4,
+        adds_up=False,
+        shortfall="overlap",
+        areas_population=1_200_000.0,
+        region_population=1_000_000.0,
+    )
+    pdf = render(las_palmas_context(areas=areas), "en")
+    reader = pypdf.PdfReader(io.BytesIO(pdf))
+    assert len(reader.pages) == 13
+    about = " ".join(reader.pages[12].extract_text().split())
+    assert "reported for 4 areas" in about
+    assert "the areas overlap" in about
+
+
+def test_a_report_by_one_area_renders_with_the_singular_note() -> None:
+    import shapely
+
+    from ghsci.reports import figures as F
+
+    base = las_palmas_context()
+    one = [(shapely.box(1_810_000, 977_000, 1_811_000, 978_000), 30.0)]
+    maps = {
+        **base.maps,
+        **{
+            n: F.report_map(n, one, None, by_areas=True)
+            for n in ("population_density", "intersection_density")
+        },
+    }
+    areas = ReportAreas(
+        count=1,
+        adds_up=True,
+        shortfall=None,
+        areas_population=1_000_000.0,
+        region_population=1_000_000.0,
+    )
+    context = base.model_copy(update={"maps": maps, "areas": areas})
+    reader = pypdf.PdfReader(io.BytesIO(render(context, "en")))
+    about = " ".join(reader.pages[-1].extract_text().split())
+    assert "reported for 1 area." in about

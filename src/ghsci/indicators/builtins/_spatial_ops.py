@@ -154,7 +154,7 @@ def one_owner(points_xy: Any, polygons: Any) -> Any:
     start, ring direction and byte order do not matter; never an id or the input order) and one is
     drawn with a fixed-seed hash of the point's coordinates. The one tie-break. Identical
     candidates would be interchangeable, so the draw could not be told from row order:
-    custom-area files with identical areas never reach it (they overlap, ``_file_overlaps``)."""
+    custom-area files with identical areas never reach it (they overlap, ``overlapping_areas``)."""
     from hashlib import blake2b
 
     from shapely.strtree import STRtree

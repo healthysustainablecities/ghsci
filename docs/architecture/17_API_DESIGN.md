@@ -110,6 +110,7 @@ POST   /api/v1/runs/{run_id}/cancel
 POST   /api/v1/regions/place/resolve
 POST   /api/v1/regions/place/search
 POST   /api/v1/regions/preview
+POST   /api/v1/custom-areas/preview                   # a custom-area file read and clipped to a draft region, for display
 POST   /api/v1/uploads                                # (+ GET /uploads/profiles)
 GET    /api/v1/catalog/enums
 GET    /api/v1/catalog/presets
@@ -914,7 +915,7 @@ A tile addressed by the current `v` is `Cache-Control: private, max-age=31536000
 
 ### Indicator catalog browse — **planned (not yet routed)**
 
-The indicator registry is fully built (215 slugs), but no indicator-catalog *browse*
+The indicator registry is fully built (216 slugs), but no indicator-catalog *browse*
 HTTP route is wired yet; these are the target surface (see the Catalog status note below).
 
 | Method | Path | Owner doc | Status |
