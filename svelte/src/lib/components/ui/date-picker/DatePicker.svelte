@@ -9,10 +9,6 @@
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 
-	// `aria-invalid` is hyphenated, so it must be aliased (`ariaInvalid`) in the
-	// destructuring; svelte/no-unused-props can't follow the alias and false-flags
-	// it as unused, but it IS forwarded to <Input> below (and the caller passes it).
-	// eslint-disable-next-line svelte/no-unused-props
 	let {
 		id,
 		value = $bindable(''),
