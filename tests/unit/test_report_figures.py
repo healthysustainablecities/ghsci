@@ -365,6 +365,44 @@ def test_overlapping_areas_are_painted_largest_first() -> None:
     )
 
 
+def test_an_overlapping_area_with_no_value_is_painted_white_over_its_parent() -> None:
+    """A barrio without a value inside a district with one does not show the
+    district's colour: it is filled white, after the district."""
+    district, barrio = shapely.box(0, 0, 200, 200), shapely.box(50, 50, 100, 100)
+    extent = (0.0, 0.0, 200.0, 200.0)
+    svg = F.map_svg(
+        [(barrio, None), (district, "#eeeeee")],
+        extent=extent,
+        width_pt=200,
+        fill_opacity=0.7,
+        outline=True,
+        overlapping=True,
+    )
+    assert svg.index('fill="#eeeeee"') < svg.index('fill="#ffffff"')
+    assert '<g opacity="0.7">' in svg
+    drawn = F.report_map(
+        "public_transport",
+        [(barrio, float("nan")), (district, 10.0)],
+        None,
+        by_areas=True,
+        overlapping=True,
+    )
+    district_fill = F.batlow_hex(10.0, 0.0, 100.0)
+    assert drawn.svg.index(f'fill="{district_fill}"') < drawn.svg.index(
+        'fill="#ffffff"'
+    )
+
+
+def test_an_area_with_no_value_is_left_unfilled_without_overlap() -> None:
+    """Without overlap an area with no value stays unfilled, as before."""
+    areas = [
+        (shapely.box(0, 0, 100, 100), None),
+        (shapely.box(100, 0, 200, 100), "#111111"),
+    ]
+    svg = F.map_svg(areas, extent=(0.0, 0.0, 200.0, 100.0), width_pt=200, outline=True)
+    assert 'fill="#ffffff"' not in svg
+
+
 def test_areas_that_do_not_overlap_are_painted_by_colour() -> None:
     """Without overlap the map is drawn as before, one path per colour."""
     areas = [

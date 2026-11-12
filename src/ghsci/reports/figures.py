@@ -241,7 +241,9 @@ def map_svg(
     Cells of one colour are drawn as one path, and ``fill_opacity`` applies to
     the cells as a whole (no seams, no double opacity where colours meet).
     ``overlapping`` polygons (areas that overlap) are filled one by one instead,
-    largest first, so an area inside another is painted over it and stays seen.
+    largest first, so an area inside another is painted over it and stays seen;
+    one with no fill is painted white there, so its parent's colour does not show
+    through it.
     Coordinates are snapped to a 0.1 pt grid and normalised, so the same cells
     give the same bytes on any machine.
     """
@@ -257,14 +259,16 @@ def map_svg(
         return shapely.normalize(shapely.set_precision(flipped, SVG_GRID))
 
     coloured: list[tuple[Any, str]] = []
+    painted: list[tuple[Any, str]] = []
     edges: list[Any] = []
     for geometry, colour in cells:
         if colour is not None:
             coloured.append((geometry, colour))
+        painted.append((geometry, _NO_DATA_FILL if colour is None else colour))
         if outline:
             edges.append(shapely.boundary(geometry))
     if overlapping:
-        fills = sorted(coloured, key=lambda cell: -shapely.area(cell[0]))
+        fills = sorted(painted, key=lambda cell: -shapely.area(cell[0]))
     else:
         by_colour: dict[str, list[Any]] = {}
         for geometry, colour in coloured:
@@ -303,6 +307,9 @@ def map_svg(
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
 
+
+_NO_DATA_FILL = "#ffffff"
+"""The fill ``map_svg`` paints an overlapping area with no value in."""
 
 _AREA_EDGE = 0.5
 """The width, in points, of the white edge ``map_svg`` draws around each area."""
