@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 import math
+import random
+import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 import shapely
@@ -430,3 +433,92 @@ def test_areas_that_do_not_overlap_are_painted_by_colour() -> None:
     extent = (0.0, 0.0, 200.0, 100.0)
     svg = F.map_svg(areas, extent=extent, width_pt=200, outline=True)
     assert svg.count('fill="#111111"') == 1
+
+
+def _white_fill(svg: str) -> shapely.Geometry:
+    """The union of the white-filled paths of ``svg`` (SVG coordinates, y down)."""
+    rings = []
+    for d in re.findall(r'<path fill="#ffffff"[^>]* d="([^"]*)"', svg):
+        for ring in re.findall(r"M([^Z]*)Z", d):
+            xy = [tuple(map(float, p.split())) for p in ring.split("L")]
+            rings.append(shapely.Polygon(xy))
+    shapes = [shapely.make_valid(r) for r in rings]
+    return shapely.union_all(shapes) if shapes else shapely.Polygon()
+
+
+def test_an_unvalued_area_is_white_only_where_a_painted_larger_area_covers_it() -> None:
+    """White hides a painted parent's colour and nothing more: a nested barrio is
+    white all over, a neighbour overlapping by a sliver gets no visible white, and
+    an area overlapping the district in part is white only inside it."""
+    district = shapely.box(0, 0, 200, 200)
+    barrio = shapely.box(50, 50, 100, 100)
+    sliver = shapely.box(199.99, 0, 300, 100)
+    partly = shapely.box(150, 120, 250, 200)
+    svg = F.map_svg(
+        [(barrio, None), (sliver, None), (partly, None), (district, "#eeeeee")],
+        extent=(0.0, 0.0, 300.0, 200.0),
+        width_pt=300,
+        outline=True,
+        overlapping=True,
+    )
+    expected = shapely.transform(  # the SVG's y axis points down
+        shapely.union_all([barrio, shapely.box(150, 120, 200, 200)]),
+        lambda xy: xy * [1, -1] + [0, 200],
+    )
+    white = _white_fill(svg)
+    assert white.symmetric_difference(expected).area < 1e-6
+    assert svg.index('fill="#eeeeee"') < svg.index('fill="#ffffff"')
+    assert 'stroke="#ffffff"' in svg  # every area keeps its outline
+
+
+def test_an_unvalued_area_inside_an_unvalued_parent_is_not_painted_white() -> None:
+    """With no parent colour to hide, a nested unvalued area is outlined only."""
+    district = shapely.box(0, 0, 200, 200)
+    barrio = shapely.box(50, 50, 100, 100)
+    svg = F.map_svg(
+        [(barrio, None), (district, None), (shapely.box(300, 0, 340, 40), "#111111")],
+        extent=(0.0, 0.0, 340.0, 200.0),
+        width_pt=340,
+        outline=True,
+        overlapping=True,
+    )
+    assert 'fill="#ffffff"' not in svg
+    assert 'stroke="#ffffff"' in svg
+
+
+def test_unvalued_overlapping_areas_cost_linear_union_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding what lies under each unvalued area unions only the painted larger
+    areas it meets: 1,500 nested areas, 30% unvalued, union a few thousand
+    shapes in all, not one union of every larger area per unvalued area."""
+    rng = random.Random(28)
+    areas: list[tuple[shapely.Geometry, str | None]] = []
+    for i in range(10):
+        for j in range(10):
+            x, y = i * 100, j * 100
+            areas.append((shapely.box(x, y, x + 100, y + 100), "#eeeeee"))
+            for k in range(14):
+                bx, by = x + 5 + (k % 4) * 23, y + 5 + (k // 4) * 23
+                areas.append((shapely.box(bx, by, bx + 20, by + 20), "#111111"))
+    areas = [(g, None if rng.random() < 0.3 else c) for g, c in areas]
+    unioned = []
+    for name in ("union_all", "coverage_union_all"):
+        real = getattr(shapely, name)
+
+        def counted(
+            geometries: Any, *args: Any, _real: Any = real, **kwargs: Any
+        ) -> Any:
+            unioned.append(len(geometries))
+            return _real(geometries, *args, **kwargs)
+
+        monkeypatch.setattr(shapely, name, counted)
+    svg = F.map_svg(
+        areas,
+        extent=(0.0, 0.0, 1000.0, 1000.0),
+        width_pt=500,
+        outline=True,
+        overlapping=True,
+    )
+    assert 'fill="#ffffff"' in svg
+    assert sum(unioned) < 10 * len(areas)

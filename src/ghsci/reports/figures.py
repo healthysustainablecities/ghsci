@@ -241,11 +241,12 @@ def map_svg(
     Cells of one colour are drawn as one path, and ``fill_opacity`` applies to
     the cells as a whole (no seams, no double opacity where colours meet).
     ``overlapping`` polygons (areas that overlap) are filled one by one instead,
-    largest first, so an area inside another is painted over it and stays seen;
-    one with no fill that lies within a larger area (it intersects the union of
-    the larger areas over a positive area) is painted white there, so its
-    parent's colour does not show through it. Any other area with no fill is
-    only outlined, as in a file without overlap.
+    largest first, so an area inside another is painted over it and stays seen.
+    An area with no fill is painted white, in its place in that order, over the
+    part of it that larger filled areas cover (its intersection with their
+    union), so no parent's colour shows through it; where no larger filled area
+    covers it over a positive area it gets no fill, and is only outlined, as in
+    a file without overlap.
     Coordinates are snapped to a 0.1 pt grid and normalised, so the same cells
     give the same bytes on any machine.
     """
@@ -261,7 +262,6 @@ def map_svg(
         return shapely.normalize(shapely.set_precision(flipped, SVG_GRID))
 
     coloured: list[tuple[Any, str]] = []
-    painted: list[tuple[Any, str]] = []
     edges: list[Any] = []
     cells = list(cells)
     for geometry, colour in cells:
@@ -270,13 +270,7 @@ def map_svg(
         if outline:
             edges.append(shapely.boundary(geometry))
     if overlapping:
-        ordered = sorted(cells, key=lambda cell: -shapely.area(cell[0]))
-        for i, (geometry, colour) in enumerate(ordered):
-            if colour is not None:
-                painted.append((geometry, colour))
-            elif i and _within_larger(geometry, [g for g, _ in ordered[:i]]):
-                painted.append((geometry, _NO_DATA_FILL))
-        fills = painted
+        fills = _largest_first(cells)
     else:
         by_colour: dict[str, list[Any]] = {}
         for geometry, colour in coloured:
@@ -323,9 +317,39 @@ _AREA_EDGE = 0.5
 """The width, in points, of the white edge ``map_svg`` draws around each area."""
 
 
-def _within_larger(geometry: Any, larger: list[Any]) -> bool:
-    """Whether ``geometry`` intersects the union of ``larger`` over a positive area."""
-    return bool(shapely.area(shapely.intersection(geometry, _merge(larger))) > 0)
+def _largest_first(cells: list[tuple[Any, str | None]]) -> list[tuple[Any, str]]:
+    """``map_svg``'s fills for areas that overlap: the areas largest first, each
+    filled area in its colour, each area with no fill as the white part of it
+    that larger filled areas cover (skipped where that part has no area). The
+    larger filled areas an area meets are found in a tree of the filled areas,
+    so the cost grows with what lies under each area, not with all larger ones."""
+    ordered = sorted(cells, key=lambda cell: -shapely.area(cell[0]))
+    filled = [i for i, (_, colour) in enumerate(ordered) if colour is not None]
+    tree = shapely.STRtree([ordered[i][0] for i in filled])
+    fills: list[tuple[Any, str]] = []
+    for i, (geometry, colour) in enumerate(ordered):
+        if colour is not None:
+            fills.append((geometry, colour))
+            continue
+        under = [
+            ordered[filled[k]][0]
+            for k in sorted(tree.query(geometry, predicate="intersects"))
+            if filled[k] < i
+        ]
+        if not under:
+            continue
+        covered = _polygonal(shapely.intersection(geometry, shapely.union_all(under)))
+        if shapely.area(covered) > 0:
+            fills.append((covered, _NO_DATA_FILL))
+    return fills
+
+
+def _polygonal(geometry: Any) -> Any:
+    """The polygons of ``geometry``, without the lines or points an
+    intersection leaves where shapes only touch."""
+    parts = shapely.get_parts(geometry)
+    polygons = parts[shapely.area(parts) > 0]
+    return shapely.union_all(polygons) if len(polygons) else shapely.Polygon()
 
 
 def _merge(geometries: list[Any]) -> Any:
