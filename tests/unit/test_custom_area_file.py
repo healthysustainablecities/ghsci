@@ -357,3 +357,15 @@ def test_where_hint_example_is_valid_where(locale: str, lead: str) -> None:
     messages = json.loads((repo / f"svelte/messages/{locale}.json").read_text())
     example = messages["custom_areas_where_hint"].split(lead, 1)[1].rstrip(".")
     validate_where_expression(example)
+
+
+@pytest.mark.parametrize("where", ["kind", "pop"])
+def test_where_that_is_not_a_condition_is_worded_for_custom_areas(
+    tmp_path: Path, where: str
+) -> None:
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"], pop=[10])
+    with pytest.raises(ValueError, match="not a true/false condition") as refused:
+        _check(path, where=where)
+    message = str(refused.value)
+    assert "ROI" not in message and f"'{where}'" in message
+    assert "kind == 'district'" in message

@@ -522,3 +522,18 @@ def test_a_region_preview_without_geometry_is_a_region_error(
     monkeypatch.setattr(custom_area_service, "preview_region", _no_geometry)
     with pytest.raises(RegionResolutionError):
         _preview(path)
+
+
+def test_where_that_is_not_a_condition_is_refused_by_preview_and_loader(
+    tmp_path: Path,
+) -> None:
+    from ghsci.api.errors import RegionResolutionError
+
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"], pop=[10])
+    for where in ("kind", "pop"):
+        with pytest.raises(RegionResolutionError, match="not a true/false condition"):
+            _preview(path, where=where)
+        with pytest.raises(
+            ValueError, match="^CustomAreasLoader: .*not a true/false condition"
+        ):
+            _loader_batch(path, where=where)

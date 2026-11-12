@@ -1171,3 +1171,46 @@ def test_read_vector_features_where_comparing_unlike_types_is_a_where_filter_err
     assert "Invalid comparison" in refused.value.reason
     with pytest.raises(WhereFilterError, match="ROI: where filter"):
         read_polygon_from_file_with_provenance(str(path), None, "pop > 'x'")
+
+
+@pytest.mark.parametrize("where", ["district", "pop"])
+def test_read_vector_features_where_that_is_not_a_condition_is_a_where_filter_error(
+    tmp_path: Path, where: str
+) -> None:
+    """A bare column (text or number) is not a true/false condition; it must be the
+    typed ``WhereFilterError``, not pandas' ``KeyError``."""
+    path = tmp_path / "bare.gpkg"
+    _write_new_gpkg(path, [box(0, 0, 1, 1)], crs="EPSG:4326", district=["a"], pop=[10])
+    with pytest.raises(WhereFilterError, match="ROI: where filter") as refused:
+        read_vector_features(str(path), layer=None, where=where)
+    assert refused.value.where == where
+    assert "not a true/false condition" in refused.value.reason
+
+
+def test_read_vector_features_where_with_missing_values_keeps_the_true_rows(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "na.gpkg"
+    _write_new_gpkg(
+        path,
+        [box(0, 0, 1, 1), box(2, 0, 3, 1)],
+        crs="EPSG:4326",
+        flag=[1, None],
+    )
+    features = read_vector_features(str(path), layer=None, where="flag == 1")
+    assert len(features.frame) == 1
+
+
+def test_region_preview_with_a_bare_column_where_is_a_resolution_error(
+    tmp_path: Path,
+) -> None:
+    from ghsci.api.errors import RegionResolutionError
+    from ghsci.api.region_service import RegionPreviewRequest, preview_region
+
+    path = tmp_path / "bare.gpkg"
+    _write_gpkg(path, [box(0.0, 0.0, 1.0, 1.0)], [{"pop": 10}])
+    request = RegionPreviewRequest.model_validate(
+        {"region": {"kind": "file", "path": str(path), "where": "pop"}}
+    )
+    with pytest.raises(RegionResolutionError, match="ROI: where filter"):
+        preview_region(request, geocoder=None, deployment=None)

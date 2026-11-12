@@ -980,18 +980,32 @@ class WhereMatchedNothingError(ValueError):
 class WhereFilterError(ValueError):
     """A ``where`` filter could not be evaluated on a vector file's rows: it compares
     a column with a value of another type (``pop > 'x'`` on a number column), so
-    pandas raises ``TypeError``. ``reason`` is that error's message.
+    pandas raises ``TypeError``; or it is not a true/false condition at all (a bare
+    column), ``not_a_condition``. ``reason`` is the error's message.
 
     ``str()`` is the region's message; other callers word their own from the fields."""
 
-    def __init__(self, where: str, *, path: str, reason: str) -> None:
+    def __init__(
+        self,
+        where: str,
+        *,
+        path: str,
+        reason: str,
+        not_a_condition: bool = False,
+    ) -> None:
+        advice = (
+            "Write a comparison, such as kind == 'district'."
+            if not_a_condition
+            else "Compare each column with a value of its own type."
+        )
         super().__init__(
             f"ROI: where filter {where!r} cannot be evaluated on {path!r} "
-            f"({reason}). Compare each column with a value of its own type."
+            f"({reason}). {advice}"
         )
         self.where = where
         self.path = path
         self.reason = reason
+        self.not_a_condition = not_a_condition
 
 
 class WhereUnknownColumnError(ValueError):
@@ -1042,6 +1056,7 @@ def read_vector_features(
     names before any row is read: a caller that refuses some layouts does so there.
     """
     import geopandas as gpd
+    import pandas as pd
     from pandas.errors import UndefinedVariableError
 
     # Validate the filter BEFORE touching the filesystem: ``query`` is an eval
@@ -1057,12 +1072,24 @@ def read_vector_features(
     gdf = gpd.read_file(path, **read_kwargs)
     if where is not None:
         try:
-            gdf = gdf.query(where)
+            mask = gdf.eval(where)
         except TypeError as exc:
             raise WhereFilterError(where, path=path, reason=str(exc)) from exc
         except UndefinedVariableError as exc:
             columns = attribute_columns(gdf)
             raise WhereUnknownColumnError(where, path=path, columns=columns) from exc
+        if not (
+            isinstance(mask, pd.Series)
+            and pd.api.types.is_bool_dtype(mask.dtype)
+            and len(mask) == len(gdf)
+        ):
+            raise WhereFilterError(
+                where,
+                path=path,
+                reason="it is not a true/false condition (e.g. `kind == 'district'`)",
+                not_a_condition=True,
+            )
+        gdf = gdf[mask.fillna(False).astype(bool)]
         if len(gdf) == 0:
             raise WhereMatchedNothingError(where, path=path)
     declared_file_crs = str(gdf.crs) if gdf.crs is not None else None

@@ -237,6 +237,12 @@ def check_area_file(
             f"It has: {', '.join(exc.columns)}."
         ) from exc
     except WhereFilterError as exc:
+        if exc.not_a_condition:
+            raise ValueError(
+                f"The where filter {where!r} is not a true/false condition. "
+                "Compare a column with a value, such as kind == 'district', or "
+                "clear the filter."
+            ) from exc
         raise ValueError(
             f"The where filter {where!r} compares a column with a value of another "
             f"type ({exc.reason}). Compare numbers with numbers and text with quoted "

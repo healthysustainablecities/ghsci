@@ -149,3 +149,19 @@ def test_preview_malformed_body_is_400(app: Any) -> None:
         response = client.post(URL, json=body)
         assert response.status_code == 400, body
         assert response.json()["code"] == "request_validation_failed"
+
+
+@pytest.mark.e2e
+def test_preview_where_that_is_not_a_condition_is_400(app: Any, tmp_path: Path) -> None:
+    path = tmp_path / "areas.gpkg"
+    gpd.GeoDataFrame(
+        {"pop": [10]}, geometry=[box(0, 0, 1, 1)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG")
+
+    response = TestClient(app).post(
+        URL, json={"region": REGION, "areas": {"path": str(path), "where": "pop"}}
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "region_resolution_failed"
+    assert "not a true/false condition" in response.json()["detail"]
