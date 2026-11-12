@@ -187,7 +187,7 @@ def check_area_file(
     be evaluated or matches no row, an unknown ``name_column``, no polygon at all, or
     no polygon touching the region."""
     import pyproj
-    from pyogrio.errors import DataSourceError
+    from pyogrio.errors import DataLayerError, DataSourceError
 
     try:
         pyproj.CRS.from_user_input(source_crs)
@@ -220,7 +220,7 @@ def check_area_file(
             source_crs=source_crs,
             check_layers=require_layer,
         )
-    except DataSourceError as exc:
+    except (DataSourceError, DataLayerError, pyproj.exceptions.CRSError) as exc:
         raise ValueError(
             f"The file cannot be read as a file of areas ({exc}). Upload a "
             "GeoPackage, GeoJSON or FlatGeobuf file of polygons."

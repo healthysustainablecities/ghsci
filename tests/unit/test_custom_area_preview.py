@@ -127,6 +127,25 @@ def test_preview_errors_are_sentences_and_the_loader_lower_cases_them(
         _loader_batch(path, name_column="nope")
 
 
+def test_a_gdal_crs_failure_is_a_worded_preview_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyogrio.errors import CRSError
+
+    from ghsci.api.errors import RegionResolutionError
+    from ghsci.loaders.builtins import _custom_area_file
+
+    def _raise(*_a: Any, **_k: Any) -> Any:
+        raise CRSError("cannot make sense of the CRS")
+
+    monkeypatch.setattr(_custom_area_file, "read_vector_features", _raise)
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)])
+    with pytest.raises(
+        RegionResolutionError, match="cannot be read as a file of areas"
+    ):
+        _preview(path)
+
+
 def test_preview_geometry_is_simplified_for_display_only(tmp_path: Path) -> None:
     """The map's shapes are simplified to about 1/2000 of the bbox diagonal; the
     areas, their names and what the run stores are as the file has them."""

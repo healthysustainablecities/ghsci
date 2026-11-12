@@ -322,6 +322,34 @@ def test_an_invalid_source_crs_is_worded_for_custom_areas(tmp_path: Path) -> Non
         _check(path, source_crs="EPSG:nope")
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(("pyogrio.errors", "CRSError"), id="gdal-crs"),
+        pytest.param(("pyogrio.errors", "FieldError"), id="gdal-field"),
+        pytest.param(("pyproj.exceptions", "CRSError"), id="pyproj-crs"),
+    ],
+)
+def test_a_gdal_or_pyproj_read_failure_is_worded_for_custom_areas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: tuple[str, str]
+) -> None:
+    """A declared CRS GDAL cannot read raises a RuntimeError family that is not
+    ``DataSourceError``: it is still worded as a ``ValueError``."""
+    import importlib
+
+    from ghsci.loaders.builtins import _custom_area_file
+
+    exc_type = getattr(importlib.import_module(error[0]), error[1])
+
+    def _raise(*_a: Any, **_k: Any) -> Any:
+        raise exc_type("cannot make sense of the CRS")
+
+    monkeypatch.setattr(_custom_area_file, "read_vector_features", _raise)
+    path = _write(tmp_path / "a.gpkg", [box(0, 0, 1, 1)])
+    with pytest.raises(ValueError, match="cannot be read as a file of areas"):
+        _check(path)
+
+
 @pytest.mark.parametrize(("locale", "lead"), [("en", "such as "), ("es", "como ")])
 def test_where_hint_example_is_valid_where(locale: str, lead: str) -> None:
     """The settings hint's example passes the filter grammar it describes."""

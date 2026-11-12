@@ -284,6 +284,21 @@ def test_area_heat_vulnerability_is_a_percentage() -> None:
     assert F.map_kind("walkability", True) == F.MAP_KINDS["walkability"]
 
 
+def test_area_green_space_access_draws_zero_as_the_ramps_white_end() -> None:
+    """By area, 0 % is a value (the white end of the ramp), not an absent one;
+    NaN stays unfilled, and the grid map keeps its cells of no access undrawn."""
+    kind = F.map_kind("green_space_access", True)
+    grid = F.map_kind("green_space_access", False)
+    assert grid == F.MAP_KINDS["green_space_access"]
+    assert grid.empty_at_zero
+    assert not kind.empty_at_zero
+    colours = F.palette(kind)
+    assert colours[0] == "#ffffff"
+    assert F.cell_colour(kind, 0.0, 0.0, 100.0, colours) == "#ffffff"
+    assert F.cell_colour(kind, float("nan"), 0.0, 100.0, colours) is None
+    assert F.cell_colour(grid, 0.0, 0.0, 100.0, F.palette(grid)) is None
+
+
 def test_map_svg_outlines_areas() -> None:
     """Two neighbouring areas of one colour stay two: their outlines are drawn."""
     colour = F.batlow_hex(0, 0, 1)

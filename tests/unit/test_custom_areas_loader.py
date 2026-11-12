@@ -671,6 +671,22 @@ def test_an_unreadable_file_or_source_crs_keeps_the_prefix(tmp_path: Path) -> No
         _derive(path, source_crs="EPSG:nope")
 
 
+def test_a_gdal_crs_failure_keeps_the_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyogrio.errors import CRSError
+
+    from ghsci.loaders.builtins import _custom_area_file
+
+    def _raise(*_a: Any, **_k: Any) -> Any:
+        raise CRSError("cannot make sense of the CRS")
+
+    monkeypatch.setattr(_custom_area_file, "read_vector_features", _raise)
+    path = _write(tmp_path / "a.gpkg", [box(0, 0, 0.1, 0.1)])
+    with pytest.raises(ValueError, match="CustomAreasLoader: the file cannot be read"):
+        _derive(path)
+
+
 def test_attribute_columns_leave_out_the_geometry_column_whatever_its_name() -> None:
     from ghsci.roi._geometry import attribute_columns
 

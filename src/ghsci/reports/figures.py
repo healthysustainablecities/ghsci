@@ -22,7 +22,7 @@ import hashlib
 import json
 import math
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from importlib import resources
 from itertools import chain, repeat
@@ -487,9 +487,12 @@ MAP_KINDS: dict[str, MapKind] = {
 
 
 #: An area map that is not its grid map's kind. By area, heat vulnerability is the
-#: share of residents in the most vulnerable class, 0 to 100 %, not five classes.
+#: share of residents in the most vulnerable class, 0 to 100 %, not five classes; and
+#: green space access draws 0 % rather than leaving it undrawn.
 AREA_MAP_KINDS: dict[str, MapKind] = {
     "heat_vulnerability": MapKind(False, (0.0, 100.0), (0.0, 100.0), captioned=True),
+    # An area at 0 % is a value, the ramp's white end; only one with none is unfilled.
+    "green_space_access": replace(MAP_KINDS["green_space_access"], empty_at_zero=False),
 }
 
 
