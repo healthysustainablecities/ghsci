@@ -551,7 +551,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend != 'false'
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    timeout-minutes: 15
+    # A pull request builds twice (its head, then its merge base for the bundle
+    # comparison) and takes 12-15 minutes on the shared runner; 15 left no room
+    # when the other jobs ran beside it.
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: svelte
