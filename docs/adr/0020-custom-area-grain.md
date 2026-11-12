@@ -4,7 +4,6 @@
 - **Deciders:** Rossano (owner)
 - **Related:** [`specs/loaders/custom_areas.md`](../architecture/specs/loaders/custom_areas.md);
   [`11_INDICATOR_CATALOG.md`](../architecture/11_INDICATOR_CATALOG.md);
-  gap G6 in [`LEGACY_INDICATOR_GAP_2026-11-01.md`](../LEGACY_INDICATOR_GAP_2026-11-01.md);
   legacy `_12_aggregation.py` `custom_aggregation`, branch `cycling-2025`.
 
 ## Context

@@ -3,8 +3,7 @@
 Three v1 kinds (``spatial_containment``, ``network_proximity``,
 ``euclidean_proximity``) per ``06_CANONICAL_DATA_MODEL.md``. Transitive
 containment descendants are **recomputed on read** (a recursive CTE in each
-adapter) — there is no materialized closure table (removed; see
-``docs/ARCH_REMEDIATION_PLAN_2026-06-14.md`` P1-03').
+adapter) — there is no materialized closure table.
 """
 
 from __future__ import annotations
