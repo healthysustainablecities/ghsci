@@ -13,6 +13,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Literal
 
+import numpy as np
 import shapely
 
 from ghsci.roi._geometry import (
@@ -117,37 +118,55 @@ def overlapping_areas(
     them apart and the seeded draw would depend on row order; otherwise the polygonal
     part of their intersection, projected to the metric CRS, has an area and
     a mean width ``2 × area ÷ perimeter`` (holes included) above ``OVERLAP_MIN_WIDTH_M``.
-    The lines and points where a pair touches are left out, of the perimeter too."""
-    from ghsci.spatial.geo import reproject
+    The lines and points where a pair touches are left out, of the perimeter too.
 
-    found: set[int] = set()
+    Every candidate pair from the tree is tested at once: equal, then intersected,
+    then the polygonal parts projected and measured together."""
+    from ghsci.spatial.geo import reproject_many
+
     if len(shapes) < 2:
         return frozenset()
-    tree = shapely.STRtree(shapes)
-    crs: str | None = None
-    for i, j in zip(*tree.query(shapes, predicate="intersects"), strict=True):
-        if i >= j:
-            continue
-        if shapely.equals(shapes[i], shapes[j]):
-            found.update((int(i), int(j)))
-            continue
-        parts = shapely.get_parts(shapely.intersection(shapes[i], shapes[j]))
-        polygons = shapely.get_parts(
-            [p for p in parts if p.geom_type in ("Polygon", "MultiPolygon")]
-        )
-        if not len(polygons):
-            continue
-        crs = crs or resolve_metric_crs(region, metric_crs)
-        polygonal = reproject(
-            shapely.MultiPolygon(list(polygons)), src_crs="EPSG:4326", dst_crs=crs
-        )
-        area = polygonal.area
-        if area > 0 and 2 * area / shapely.length(polygonal) > OVERLAP_MIN_WIDTH_M:
-            found.update((int(i), int(j)))
+    geometries = np.empty(len(shapes), dtype=object)
+    geometries[:] = shapes
+    first, second = shapely.STRtree(geometries).query(
+        geometries, predicate="intersects"
+    )
+    pair = first < second
+    first, second = first[pair], second[pair]
+    same = shapely.equals(geometries[first], geometries[second])
+    found = {int(i) for i in (*first[same], *second[same])}
+    first, second = first[~same], second[~same]
+    # the polygonal part of each intersection: its (Multi)Polygons, one level down
+    parts, owner = shapely.get_parts(
+        shapely.intersection(geometries[first], geometries[second]),
+        return_index=True,
+    )
+    polygonal = np.isin(shapely.get_type_id(parts), _POLYGONAL_TYPE_IDS)
+    polygons, index = shapely.get_parts(parts[polygonal], return_index=True)
+    if not len(polygons):
+        return frozenset(found)
+    owner = owner[polygonal][index]
+    pairs = np.unique(owner)
+    overlaps = reproject_many(
+        shapely.multipolygons(polygons, indices=np.searchsorted(pairs, owner)),
+        src_crs="EPSG:4326",
+        dst_crs=resolve_metric_crs(region, metric_crs),
+    )
+    area = shapely.area(overlaps)
+    with np.errstate(divide="ignore", invalid="ignore"):  # no area: not wide
+        wide = (area > 0) & (2 * area / shapely.length(overlaps) > OVERLAP_MIN_WIDTH_M)
+    found.update(int(i) for i in first[pairs[wide]])
+    found.update(int(j) for j in second[pairs[wide]])
     return frozenset(found)
 
 
-AREA_FILE_RULES_VERSION = 8
+_POLYGONAL_TYPE_IDS = (
+    shapely.GeometryType.POLYGON,
+    shapely.GeometryType.MULTIPOLYGON,
+)
+
+
+AREA_FILE_RULES_VERSION = 9
 """The version of the rules ``check_area_file`` applies, in the preview's cache key:
 bump it with any change to what a file's check returns, so no preview keeps an old
 answer."""
@@ -158,18 +177,12 @@ def _area_name(value: Any, row: int) -> str:
 
     A whole real number (a Python or numpy float) prints as an integer: pyogrio reads an integer column that has a
     null as float64, so a code would otherwise come out as ``28079.0``."""
-    import numbers
-
     import numpy as np
     import pandas as pd
 
     if value is None or pd.isna(value):
         return f"Area {row + 1}"
-    if (
-        isinstance(value, numbers.Real | np.floating)
-        and not isinstance(value, bool | np.bool_)
-        and float(value).is_integer()
-    ):
+    if isinstance(value, float | np.floating) and float(value).is_integer():
         text = str(int(value))
     else:
         text = str(value)
@@ -293,11 +306,21 @@ def check_area_file(
             "The file has no polygons. Upload a file of areas, not points or lines."
         )
 
+    # one prepared test for every shape: a shape inside the region is its own clip
+    shapely.prepare(region)
+    inside = iter(
+        shapely.contains(
+            region, [shape for *_, shape in wholes if shape is not None]
+        ).tolist()
+    )
     areas: list[KeptArea] = []
     skipped: list[SkippedRow] = []
     for row, name, shape in wholes:
         if shape is None:
             skipped.append(SkippedRow(row, "no_polygon"))
+            continue
+        if next(inside):
+            areas.append(KeptArea(row, name, shape, shape, 1.0))
             continue
         clipped = _polygonal(shapely.intersection(shape, region))
         if clipped is None:

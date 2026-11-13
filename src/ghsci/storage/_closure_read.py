@@ -2,7 +2,7 @@
 
 The materialized ``feature_relationship_closure`` table was removed (it had
 zero production readers and was the riskiest, most-duplicated code in the
-storage layer — see ``docs/ARCH_REMEDIATION_PLAN_2026-06-14.md`` P1-03').
+storage layer).
 Transitive descendants are recomputed on read by a recursive CTE over the
 base ``feature_relationship`` edges in each adapter, and cycle prevention on
 write walks the same base edges with :func:`assert_acyclic_containment` — a

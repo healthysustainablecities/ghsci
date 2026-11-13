@@ -154,7 +154,7 @@ def build_context(
     not, as the area summary does before a run."""
     resolve = local_path or _bundled_only
     region_wgs84, cells_wgs84, results, areas_wgs84 = _read(
-        snapshot, project.street_network.profile
+        snapshot, project.street_network.profile, by_areas=reports_by_areas(project)
     )
     crs = resolve_metric_crs(
         region_wgs84, project.metric_crs.id if project.metric_crs else None
@@ -187,6 +187,8 @@ def build_context(
         )
     )
     overlapping = by_areas and any(o for _, o in areas_wgs84.values())
+    # the areas' outline, the same on every map: computed once, in the maps' order
+    edges = F.polygon_edges([shapes[i] for i in sorted(shapes)]) if by_areas else None
     for name, slug in MAPS.items():
         if name == "public_transport" and not frequent:
             slug = _PT_ANY
@@ -220,6 +222,7 @@ def build_context(
             ),
             by_areas=by_areas,
             overlapping=overlapping,
+            edges=edges,
         )
         if imagery is not None:
             drawn = drawn.model_copy(
@@ -348,7 +351,7 @@ _REGION_KEY = "region"
 
 
 def _read(
-    snapshot: GenerationSnapshot, mode: str
+    snapshot: GenerationSnapshot, mode: str, *, by_areas: bool
 ) -> tuple[
     Any,
     dict[str, Any],
@@ -360,9 +363,10 @@ def _read(
     (a snapshot carries every mode the project computed): grid and area values
     by feature id, and the region's under ``_REGION_KEY``; and the custom areas
     by id (WGS 84) with whether their file's areas overlap, none when the
-    snapshot has no areas. Cells and the region are the snapshot's reporting
+    snapshot has no areas or the report is not ``by_areas``, which reads neither
+    the areas nor their results. Cells and the region are the snapshot's reporting
     scope when it has one."""
-    slugs = sorted(REPORT_SLUGS)
+    slugs = sorted(report_slugs(by_areas=by_areas))
     with snapshot.session() as con:
         tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
         scoped = "scope" in tables
@@ -394,7 +398,7 @@ def _read(
             )
         )
         areas: dict[str, tuple[Any, bool]] = {}
-        if "custom_area" in tables:
+        if by_areas and "custom_area" in tables:
             rows = con.execute(
                 f"SELECT id, ST_AsWKB(geometry), {FILE_OVERLAPS_ATTRIBUTE} "  # noqa: S608 - a constant
                 "FROM custom_area"

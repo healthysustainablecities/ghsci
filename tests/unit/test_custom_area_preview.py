@@ -389,6 +389,49 @@ def test_custom_areas_preview_cache_key_carries_the_display_shaping_version(
     assert len(calls) == 2
 
 
+def test_a_cached_preview_does_not_parse_the_region(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The region is parsed for the clip only, on a miss; a hit reads the cache."""
+    deployment = DeploymentConfig(cache={"dir": str(tmp_path / "cache")})
+    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1)])
+    parsed: list[int] = []
+    real = custom_area_service.geometry_from_geojson
+
+    def _spy(*args: Any, **kwargs: Any) -> Any:
+        parsed.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(custom_area_service, "geometry_from_geojson", _spy)
+
+    def run() -> Any:
+        return preview_custom_areas(
+            _request(path), geocoder=None, deployment=deployment, owner_id=None
+        )
+
+    assert run().model_dump(mode="json") == run().model_dump(mode="json")
+    assert len(parsed) == 1
+
+
+def test_only_the_part_of_an_area_outside_the_region_is_drawn_outside(
+    tmp_path: Path,
+) -> None:
+    """A partly outside area draws what the clip cut off; one wholly inside, none."""
+    path = _write(
+        tmp_path / "a.geojson",
+        [box(0.1, 0.1, 0.9, 0.9), box(0.5, 0.5, 1.5, 1.5)],
+    )
+    result = _preview(path)
+
+    [part] = result.outside["features"]
+    assert part["properties"] == {"row": 1}
+    assert (
+        shape(part["geometry"])
+        .normalize()
+        .equals_exact(box(0.5, 0.5, 1.5, 1.5).difference(REGION).normalize(), 1e-9)
+    )
+
+
 def test_custom_areas_preview_checks_the_file_kind_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

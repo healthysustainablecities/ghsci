@@ -230,13 +230,16 @@ def map_svg(
     on_top: Sequence[Any] = (),
     outline: bool = False,
     overlapping: bool = False,
+    edges: Any = None,
 ) -> str:
     """A text-free SVG map: ``cells`` (projected shapely polygons, each with
     its fill colour or None for no fill) inside ``extent``, drawn ``width_pt``
     points wide, over an optional ``boundary`` outline in black at 50% opacity
     (legacy: line width 1, alpha 0.5), under the polygons ``on_top`` in legacy's
     green space green. With ``outline`` every polygon's edge is drawn in white
-    over the fills, so neighbours of one colour (areas, not cells) stay apart.
+    over the fills, so neighbours of one colour (areas, not cells) stay apart;
+    ``edges``, when given, is that outline already computed (``polygon_edges`` of
+    the polygons in ``cells``, in their order), shared by every map of one report.
 
     Cells of one colour are drawn as one path, and ``fill_opacity`` applies to
     the cells as a whole (no seams, no double opacity where colours meet).
@@ -261,7 +264,10 @@ def map_svg(
     cells = list(cells)
     coloured = [(geometry, colour) for geometry, colour in cells if colour is not None]
     fills = _largest_first(coloured) if overlapping else _merged_by_colour(coloured)
-    edges = _edges([geometry for geometry, _ in cells]) if outline else None
+    if not outline:
+        edges = None
+    elif edges is None:
+        edges = polygon_edges([geometry for geometry, _ in cells])
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(width_pt)} '
         f'{_n(height_pt)}" width="{_n(width_pt)}pt" height="{_n(height_pt)}pt">'
@@ -311,7 +317,7 @@ def _merged_by_colour(coloured: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
     return [(_merge(by_colour[colour]), colour) for colour in sorted(by_colour)]
 
 
-def _edges(geometries: list[Any]) -> Any | None:
+def polygon_edges(geometries: list[Any]) -> Any | None:
     """Every polygon's edge as one shape, an edge two polygons share once; None
     without polygons."""
     if not geometries:
@@ -939,13 +945,15 @@ def report_map(
     on_top: Sequence[Any] = (),
     by_areas: bool = False,
     overlapping: bool = False,
+    edges: Any = None,
 ) -> ReportMap:
     """A map for the report: ``cells`` (projected polygons with their value;
     NaN for none) coloured as legacy colours them, inside legacy's extent, with
     the polygons ``on_top`` over them. ``by_areas``: the polygons are custom
     areas, drawn on their area kind (``map_kind``), an area with no value in
     ``NO_DATA_FILL``, outlined, and framed on the areas and ``boundary`` together;
-    ``overlapping``: they overlap, and are painted largest first (``map_svg``)."""
+    ``overlapping``: they overlap, and are painted largest first (``map_svg``);
+    ``edges``: their outline, computed once per report (``map_svg``)."""
     kind = map_kind(name, by_areas)
     geometries, values = zip(*cells, strict=True)
     finite = [v for v in values if not math.isnan(v)]
@@ -986,6 +994,7 @@ def report_map(
         on_top=on_top,
         outline=by_areas,
         overlapping=overlapping,
+        edges=edges,
     )
     return ReportMap(
         svg=svg,
@@ -1111,6 +1120,7 @@ __all__ = [
     "map_layout",
     "map_overlay_svg",
     "map_svg",
+    "polygon_edges",
     "picture_file",
     "max_n_locator",
     "north_arrow_tip",

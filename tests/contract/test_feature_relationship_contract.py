@@ -6,8 +6,7 @@ Invariants under test (per ``06_CANONICAL_DATA_MODEL.md``
 ``curated.feature_relationship``):
 
 * ``spatial_containment`` (transitive): one parent per child; depth-N
-  descendants are recomputed on read (no materialized closure table — see
-  ``docs/ARCH_REMEDIATION_PLAN_2026-06-14.md`` P1-03').
+  descendants are recomputed on read (no materialized closure table).
 * ``network_proximity`` / ``euclidean_proximity`` (non-transitive):
   many-to-many; transitive reads return nothing.
 * ``bulk_upsert_current_relationships`` is the only legal write path;

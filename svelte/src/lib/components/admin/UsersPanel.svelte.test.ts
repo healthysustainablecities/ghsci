@@ -1,5 +1,6 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
 
 import { COLUMNS } from '#lib/admin/usersTable.js';
 import { resetRoute, routeState } from '#lib/admin/routeMock.svelte.js';
@@ -128,7 +129,10 @@ async function rowAction(screen: Awaited<ReturnType<typeof render>>, row: number
 		[row].querySelector<HTMLElement>('[data-slot="dropdown-menu-trigger"]');
 	expect(trigger, `no actions menu in row ${row}`).toBeTruthy();
 	// Already open from a previous call in the same test: opening it again closes it.
-	if (trigger!.getAttribute('aria-expanded') !== 'true') trigger!.click();
+	// A pointer click, as a user opens it: a bare DOM click() leaves the menu in a
+	// state where bits-ui 2.20.3+ drops the item's activation.
+	if (trigger!.getAttribute('aria-expanded') !== 'true')
+		await page.elementLocator(trigger!).click();
 	return screen.getByRole('menuitem', { name });
 }
 

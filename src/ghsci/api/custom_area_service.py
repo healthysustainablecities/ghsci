@@ -62,7 +62,7 @@ DISPLAY_TOLERANCE_SHARE = 1 / 2000
 """The display simplification's tolerance, as a share of the bbox diagonal: about
 under a pixel on a map that fits the bbox."""
 
-PREVIEW_SHAPE_VERSION = 2
+PREVIEW_SHAPE_VERSION = 3
 """Bump when the cached preview's shape changes through this service's own display
 shaping: ``DISPLAY_TOLERANCE_SHARE``, ``SKIPPED_ROWS_LISTED`` or
 ``_preview_from_checked``. It joins ``AREA_FILE_RULES_VERSION`` in the cache key."""
@@ -128,7 +128,10 @@ def _preview_from_checked(checked: CheckedAreas, region: Any) -> CustomAreasPrev
 
     outside = []
     for kept in checked.areas:
-        part = kept.whole.difference(region)
+        if kept.analysed_share >= 1:
+            continue  # wholly inside
+        # display only: what the clip cut off
+        part = shapely.difference(kept.whole, kept.clipped)
         if not part.is_empty and part.area > 0:
             outside.append(drawn(part, {"row": kept.row}))
     for s in drawn_outside:
@@ -167,6 +170,29 @@ def _preview_from_checked(checked: CheckedAreas, region: Any) -> CustomAreasPrev
     )
 
 
+def _compute_preview(
+    local_path: str,
+    region_geojson: dict[str, Any],
+    areas: CustomAreasConfig,
+    source_crs: str,
+    metric_crs: str | None,
+) -> CustomAreasPreview:
+    """The preview on a cache miss: the region is parsed only here."""
+    region = geometry_from_geojson(region_geojson)
+    return _preview_from_checked(
+        check_area_file(
+            local_path,
+            region=region,
+            name_column=areas.name_column,
+            layer=areas.layer,
+            where=areas.where,
+            source_crs=source_crs,
+            metric_crs=metric_crs,
+        ),
+        region,
+    )
+
+
 def preview_custom_areas(
     request: CustomAreasPreviewRequest,
     *,
@@ -195,7 +221,6 @@ def preview_custom_areas(
     source_crs = source_crs_for(areas.source_crs, request.default_source_crs)
     metric_crs = crs_id(request.metric_crs)
     try:
-        region = geometry_from_geojson(region_geojson)
         # as its run: the file kind is checked, staged or not, before any read
         with staged_vector_upload(
             areas.path,
@@ -219,17 +244,8 @@ def preview_custom_areas(
                 f"custom_area_preview:v{AREA_FILE_RULES_VERSION}.{PREVIEW_SHAPE_VERSION}:"
                 f"{canonical_digest(identity)}",
                 CustomAreasPreview,
-                lambda: _preview_from_checked(
-                    check_area_file(
-                        local_path,
-                        region=region,
-                        name_column=areas.name_column,
-                        layer=areas.layer,
-                        where=areas.where,
-                        source_crs=source_crs,
-                        metric_crs=metric_crs,
-                    ),
-                    region,
+                lambda: _compute_preview(
+                    local_path, region_geojson, areas, source_crs, metric_crs
                 ),
                 deployment=deployment,
             )
