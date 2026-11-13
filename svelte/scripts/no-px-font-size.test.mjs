@@ -11,11 +11,15 @@ tester.run('no-px-font-size', noPxFontSize, {
 		{ code: '<span class="text-2xs">x</span>' },
 		{ code: '<span class="text-[0.8125rem]">x</span>' },
 		{ code: '<span class="size-[18px]">x</span>' },
+		{ code: '<span class="text-[0.75rem]/[1.4] text-[length:var(--x)]">x</span>' },
 		{ code: '<style>p { font-size: 0.75rem }</style>' }
 	],
 	invalid: [
 		{ code: '<span class="text-[11px]">x</span>', errors: [{ messageId: 'px' }] },
 		{ code: '<span class="md:text-[10.5px]">x</span>', errors: [{ messageId: 'px' }] },
+		{ code: '<span class="!text-[11px]">x</span>', errors: [{ messageId: 'px' }] },
+		{ code: '<span class="text-[length:11px]">x</span>', errors: [{ messageId: 'px' }] },
+		{ code: '<span class="text-[11px]/[1.4]">x</span>', errors: [{ messageId: 'px' }] },
 		{
 			code: '<script>const c = cn("text-[9px]");</script>',
 			errors: [{ messageId: 'px' }]

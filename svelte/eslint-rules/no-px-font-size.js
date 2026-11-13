@@ -5,7 +5,9 @@
 
 import { classTokenVisitors } from './_classTokens.js';
 
-const PX_FONT_SIZE_UTILITY = /^text-\[\d+(\.\d+)?px\]$/;
+// Also the `length:` type hint and a `/line-height` modifier: `text-[length:11px]`,
+// `text-[11px]/[1.4]`.
+const PX_FONT_SIZE_UTILITY = /^text-\[(length:)?\d+(\.\d+)?px\](\/.*)?$/;
 const PX_FONT_SIZE_DECLARATION = /font-size:\s*\d+(\.\d+)?px/;
 
 /** @type {import('eslint').Rule.RuleModule} */
