@@ -185,9 +185,9 @@ revert alone.
 ### W3 — State that survives forced colours (F4, F5)
 
 - **Fix, in shared places only.**
-  - Status marks (`ok`/`busy`/`attention`/error dots, `ui/status-pill`): add a 1 px
-    `border-transparent` border. Forced colours paint transparent borders in the
-    system text colour, so the dot stays visible as an outlined mark. The mark already
+  - Status marks (`ok`/`busy`/`attention`/error dots, `ui/status-pill`): filled with a
+    system colour in forced colours (`CanvasText`, `GrayText` for none) from the shared
+    class table below, so the dot stays visible. The mark already
     sits next to text, so state is never colour-only. Where it does not (builder to
     audit), add the missing text.
   - Selected/active state on rows, menu items, segmented options and choice cards:
@@ -203,7 +203,7 @@ revert alone.
     and black modules (already set), per the colour guide's "colour is essential"
     exception.
 - **Guard.** Playwright under forced colours: QR `<svg>` has computed
-  `forced-color-adjust: none`; a status mark has a non-zero visible border; a selected
+  `forced-color-adjust: none`; a status mark's background differs from the canvas; a selected
   segmented option differs from an unselected one in computed `outline` or
   `background-color`.
 

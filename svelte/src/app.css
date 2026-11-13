@@ -297,8 +297,7 @@
 		[aria-checked='true'],
 		[aria-selected='true'],
 		[aria-pressed='true'],
-		[aria-current='page'],
-		[aria-current='true'],
+		[aria-current]:not([aria-current='false']),
 		[data-selected]
 	):not([role='checkbox'], [role='switch'], input) {
 		background-color: Highlight;
