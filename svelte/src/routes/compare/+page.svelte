@@ -10,6 +10,7 @@
 	import { cityCompareQuery } from '#lib/api/citySummary.js';
 	import { catalogMetricsQuery } from '#lib/api/metrics.js';
 	import { projectsQuery } from '#lib/api/queries.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { compareCsv, compareSections } from '#lib/components/compare/compare.js';
 	import { topicIcon } from '#lib/components/indicators/families.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -120,7 +121,11 @@
 		<LoadingState message="Loading cities…" />
 	{:else}
 		<div class="bg-card overflow-x-auto rounded-xl border shadow-sm">
-			<table class="w-full text-sm" data-testid="city-comparison">
+			<table
+				class="w-full text-sm"
+				data-testid="city-comparison"
+				aria-label={m.compare_table_label()}
+			>
 				<thead>
 					<tr>
 						<th scope="col" class="text-muted-foreground px-4 py-3 text-left text-xs font-medium">

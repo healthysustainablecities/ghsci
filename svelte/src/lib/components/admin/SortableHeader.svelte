@@ -10,6 +10,7 @@
 		order,
 		numeric = false,
 		class: className = '',
+		scope = 'col',
 		onsort
 	}: {
 		label: string;
@@ -18,6 +19,7 @@
 		order: string;
 		numeric?: boolean;
 		class?: string;
+		scope?: 'col' | 'row' | 'colgroup' | 'rowgroup';
 		onsort: (token: string) => void;
 	} = $props();
 
@@ -29,7 +31,7 @@
 </script>
 
 <th
-	scope="col"
+	{scope}
 	aria-sort={active ? direction : undefined}
 	class="px-2.5 py-2 text-2xs font-semibold tracking-wide whitespace-nowrap uppercase {numeric
 		? 'text-right'

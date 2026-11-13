@@ -33,6 +33,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import IssuedInviteLinks from './IssuedInviteLinks.svelte';
 
 	// Create, issue a new link, revoke.
@@ -231,15 +232,15 @@
 			</label>
 		{/if}
 		<div class="overflow-x-auto rounded-md border">
-			<table class="w-full text-sm">
+			<table class="w-full text-sm" aria-label={m.admin_invitations_table_label()}>
 				<thead class="bg-muted text-muted-foreground">
 					<tr>
-						<th class="px-3 py-2 text-left font-medium">Email</th>
-						<th class="px-3 py-2 text-left font-medium">Role</th>
-						<th class="px-3 py-2 text-left font-medium">State</th>
-						<th class="px-3 py-2 text-left font-medium">Delivery</th>
-						<th class="px-3 py-2 text-left font-medium">Expires</th>
-						<th class="px-3 py-2 text-right font-medium">Actions</th>
+						<th scope="col" class="px-3 py-2 text-left font-medium">Email</th>
+						<th scope="col" class="px-3 py-2 text-left font-medium">Role</th>
+						<th scope="col" class="px-3 py-2 text-left font-medium">State</th>
+						<th scope="col" class="px-3 py-2 text-left font-medium">Delivery</th>
+						<th scope="col" class="px-3 py-2 text-left font-medium">Expires</th>
+						<th scope="col" class="px-3 py-2 text-right font-medium">Actions</th>
 					</tr>
 				</thead>
 				<tbody>

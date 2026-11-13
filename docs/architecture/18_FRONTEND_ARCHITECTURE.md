@@ -435,6 +435,8 @@ seeded from the report's validated catalogue.
   information.
 - Font sizes are rem, never px (`ghsci/no-px-font-size`, `scripts/css-guards.test.mjs`);
   the smallest size is `text-2xs` (0.6875rem, 11 px at default).
+- Every `<th>` has `scope` and every `<table>` a name — `<caption>`, `aria-label`
+  or `aria-labelledby` (`ghsci/table-semantics`).
 
 ## Build and deployment
 
