@@ -4,6 +4,7 @@
 // Accessibility.
 
 const NAME_ATTRIBUTES = new Set(['aria-label', 'aria-labelledby']);
+const SCOPE_ATTRIBUTE = new Set(['scope']);
 
 const hasAttribute = (node, names) =>
 	node.startTag.attributes.some(
@@ -29,7 +30,7 @@ export default {
 	create(context) {
 		return {
 			SvelteElement(node) {
-				if (node.name.name === 'th' && !hasAttribute(node, new Set(['scope']))) {
+				if (node.name.name === 'th' && !hasAttribute(node, SCOPE_ATTRIBUTE)) {
 					context.report({ node, messageId: 'scope' });
 				}
 				if (
