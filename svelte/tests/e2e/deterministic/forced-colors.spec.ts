@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import {
 	ARTIFACT_SCENARIOS,
+	type ArtifactScenario,
 	FIXTURE_PROJECT_ID,
 	installArtifactFixture
 } from './artifact-fixtures';
@@ -46,6 +47,19 @@ export async function focusStops(page: Page, presses: number): Promise<FocusStop
 	return stops;
 }
 
+/** A second page in the same context, with forced colours on — not the
+ *  fixture's own `page`: axe-core (4.14) has no concept of forced colours, so
+ *  the shared fixture's end-of-test WCAG audit would read `getComputedStyle`
+ *  values forced-colours mode painted over and report false contrast
+ *  violations. The fixture's own `page` stays on `about:blank`, so its audit
+ *  short-circuits (`fixtures.ts` skips a page whose URL isn't http(s)). */
+async function openForcedColorsPage(page: Page, scenario: ArtifactScenario): Promise<Page> {
+	const forcedColorsPage = await page.context().newPage();
+	await installArtifactFixture(forcedColorsPage, scenario);
+	await forcedColorsPage.emulateMedia({ forcedColors: 'active' });
+	return forcedColorsPage;
+}
+
 // Each journey's own readiness signal: `focusStops` must Tab across the page's
 // real content, not chrome rendered before its data arrives.
 const JOURNEYS: { path: string; ready: (page: Page) => Promise<unknown> }[] = [
@@ -67,15 +81,7 @@ const JOURNEYS: { path: string; ready: (page: Page) => Promise<unknown> }[] = [
 ];
 
 test('every keyboard focus stop shows an outline in forced colours', async ({ page }) => {
-	// A second page in the same context, not the fixture's own `page`: axe-core
-	// (4.14) has no concept of forced colours, so the shared fixture's end-of-test
-	// WCAG audit would read `getComputedStyle` values forced-colours mode painted
-	// over and report false contrast violations unrelated to focus visibility.
-	// The fixture's own `page` is left on `about:blank`, so its own audit
-	// short-circuits (`fixtures.ts` skips it for a page whose URL isn't http(s)).
-	const forcedColorsPage = await page.context().newPage();
-	await installArtifactFixture(forcedColorsPage, ARTIFACT_SCENARIOS.current);
-	await forcedColorsPage.emulateMedia({ forcedColors: 'active' });
+	const forcedColorsPage = await openForcedColorsPage(page, ARTIFACT_SCENARIOS.current);
 	for (const { path, ready } of JOURNEYS) {
 		await forcedColorsPage.goto(path);
 		await ready(forcedColorsPage);
@@ -90,13 +96,10 @@ test('every keyboard focus stop shows an outline in forced colours', async ({ pa
 });
 
 test('status dots and the selected option stay visible in forced colours', async ({ page }) => {
-	// Same reasoning as above: a second page, left off axe's own audit.
-	const forcedColorsPage = await page.context().newPage();
 	// `ready_to_run`, not `current`: "up to date" renders link chips in place of
 	// the per-stage state block (`+page.svelte`'s `links` branch), which is where
 	// `data-slot="status-dot"` actually lives.
-	await installArtifactFixture(forcedColorsPage, ARTIFACT_SCENARIOS.ready_to_run);
-	await forcedColorsPage.emulateMedia({ forcedColors: 'active' });
+	const forcedColorsPage = await openForcedColorsPage(page, ARTIFACT_SCENARIOS.ready_to_run);
 	await forcedColorsPage.goto(`/projects/${FIXTURE_PROJECT_ID}`);
 	await expect(forcedColorsPage.getByRole('heading', { name: 'Deterministic City' })).toBeVisible();
 	const canvas = await forcedColorsPage.evaluate(
