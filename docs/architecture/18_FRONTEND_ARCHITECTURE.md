@@ -433,6 +433,8 @@ seeded from the report's validated catalogue.
   selected options get `Highlight` from one rule in `app.css`, and the MFA QR
   code opts out (`forced-color-adjust: none`) because its colours are the
   information.
+- Font sizes are rem, never px (`ghsci/no-px-font-size`, `scripts/css-guards.test.mjs`);
+  the smallest size is `text-2xs` (0.6875rem, 11 px at default).
 
 ## Build and deployment
 

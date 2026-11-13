@@ -35,9 +35,9 @@
 	<Popover.Content side="top" align="start" sideOffset={6} class="w-72 space-y-1.5 p-3">
 		<p class="text-sm font-medium">{label}</p>
 		<p class="text-muted-foreground text-xs">{about.summary}</p>
-		<p class="text-muted-foreground text-[11px]">{about.detail}</p>
+		<p class="text-muted-foreground text-2xs">{about.detail}</p>
 		{#if about.basis}
-			<p class="text-muted-foreground text-[11px]">{about.basis}</p>
+			<p class="text-muted-foreground text-2xs">{about.basis}</p>
 		{/if}
 	</Popover.Content>
 </Popover.Root>

@@ -31,7 +31,7 @@
 <th
 	scope="col"
 	aria-sort={active ? direction : undefined}
-	class="px-2.5 py-2 text-[11px] font-semibold tracking-wide whitespace-nowrap uppercase {numeric
+	class="px-2.5 py-2 text-2xs font-semibold tracking-wide whitespace-nowrap uppercase {numeric
 		? 'text-right'
 		: 'text-left'} {className}"
 >
@@ -47,7 +47,7 @@
 		<!-- The caret holds its space when inactive (`opacity-0`, not hidden) so
 		     nothing reflows on sort — and it sits on the INSIDE edge of a numeric
 		     column, between the label and the digits it orders. -->
-		<span aria-hidden="true" class="text-[10px] {active ? '' : 'opacity-0'}">
+		<span aria-hidden="true" class="text-2xs {active ? '' : 'opacity-0'}">
 			{order === 'asc' ? '▲' : '▼'}
 		</span>
 	</button>

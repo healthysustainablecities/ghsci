@@ -63,7 +63,7 @@
 <div class="min-w-0 space-y-2">
 	{#each groups as group (group.role)}
 		{#if group.label}
-			<h2 class="text-muted-foreground px-1 text-[11px] font-semibold tracking-wide uppercase">
+			<h2 class="text-muted-foreground px-1 text-2xs font-semibold tracking-wide uppercase">
 				{group.label}
 			</h2>
 		{/if}

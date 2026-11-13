@@ -48,7 +48,7 @@
 							<PaletteSwatches colors={swatches} keyPrefix={`${p.id}-`} />
 						</span>
 						<span
-							class="text-muted-foreground flex justify-between text-[9px] leading-none max-sm:hidden"
+							class="text-muted-foreground flex justify-between text-2xs leading-none max-sm:hidden"
 						>
 							<span>{m.legend_low()}</span>
 							<span>{m.legend_high()}</span>

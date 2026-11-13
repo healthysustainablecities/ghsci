@@ -145,6 +145,11 @@
 }
 
 @theme inline {
+	/* The smallest allowed text size (W4): rem, not px, so it scales with the
+	   user's browser/OS text-size setting; 0.6875rem is 11px at the default
+	   root size, the accessibility floor. */
+	--text-2xs: 0.6875rem;
+	--text-2xs--line-height: calc(1 / 0.6875);
 	/* Elevation. Tailwind's stock shadows are diffuse mid-grey blurs designed to
 	   carry a card on their own. Ours don't have to: a card here already has a
 	   border AND sits on a canvas that is darker than it, so a big soft blur on

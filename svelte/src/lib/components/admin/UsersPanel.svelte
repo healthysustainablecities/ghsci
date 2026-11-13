@@ -498,7 +498,7 @@
 							     accessible name leaves every cell under it unlabelled. -->
 							<th
 								scope="col"
-								class="px-2.5 py-2 text-right text-[11px] font-semibold tracking-wide uppercase"
+								class="px-2.5 py-2 text-right text-2xs font-semibold tracking-wide uppercase"
 							>
 								<span class={column.key === 'expand' ? 'sr-only' : ''}>{column.label}</span>
 							</th>
@@ -625,7 +625,7 @@
 								<span class="flex flex-col leading-tight">
 									<span>{formatDate(user.last_login_at)}</span>
 									{#if user.last_login_at}
-										<span class="text-[11px] opacity-80">{formatTime(user.last_login_at)}</span>
+										<span class="text-2xs opacity-80">{formatTime(user.last_login_at)}</span>
 									{/if}
 								</span>
 							</td>

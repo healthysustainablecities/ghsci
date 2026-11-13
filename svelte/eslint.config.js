@@ -92,9 +92,15 @@ export default defineConfig(
 		// <main> outside the shell layouts risks landmark-no-duplicate-main once
 		// mounted inside the layout's own <main> (see
 		// eslint-rules/main-landmark-in-shell-only.js).
+		// px font sizes don't follow the user's text-size setting; rem sizes do
+		// (see eslint-rules/no-px-font-size.js).
 		files: ['src/**/*.{svelte,ts}'],
 		ignores: ['src/**/*.test.*', 'src/lib/test/**'],
 		plugins: { ghsci },
-		rules: { 'ghsci/no-outline-none': 'error', 'ghsci/main-landmark-in-shell-only': 'error' }
+		rules: {
+			'ghsci/no-outline-none': 'error',
+			'ghsci/main-landmark-in-shell-only': 'error',
+			'ghsci/no-px-font-size': 'error'
+		}
 	}
 );

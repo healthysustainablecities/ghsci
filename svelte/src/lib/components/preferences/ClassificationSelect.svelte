@@ -39,7 +39,7 @@
 						)}
 					>
 						<span class="truncate text-xs font-medium">{option.label}</span>
-						<span class="text-muted-foreground truncate text-[11px]">{option.hint}</span>
+						<span class="text-muted-foreground truncate text-2xs">{option.hint}</span>
 					</button>
 				{/snippet}
 			</RadioGroup.Item>
