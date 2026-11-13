@@ -587,7 +587,7 @@ def test_unknown_totals_neither_add_up_nor_fall_short(tmp_path: Path) -> None:
     assert (context.areas.adds_up, context.areas.shortfall) == (False, None)
 
 
-def test_overlapping_areas_are_painted_largest_first(
+def test_overlapping_areas_are_drawn_as_outlines(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     drawn: dict[str, bool] = {}

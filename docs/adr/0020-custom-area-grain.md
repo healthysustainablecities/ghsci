@@ -108,9 +108,11 @@ and what the report draws.
   draws its nine maps by area (`AREA_MAPS` in `indicators/builtins/custom_areas.py`), each area edged in
   white so neighbours of one colour stay apart, and the About these figures page gains an Areas note saying
   whether the areas' residents add up to the city's, and if not why (`areas_shortfall`).
-  Overlapping areas are painted largest first, so an area inside another stays seen. An
-  area with no value is filled in a neutral no-data grey (`NO_DATA_FILL`), painted in the same
-  order as the others, and the Areas note explains the grey; a grid map still leaves a cell
+  Overlapping areas are drawn as black outlines only, without a colour bar, and a note takes
+  the bar's place, as the Analysis page draws them: stacked fills would hide the areas underneath
+  or blend into colours the scale does not have. An
+  area with no value is filled in a neutral no-data grey (`NO_DATA_FILL`), and the Areas note
+  explains the grey; a grid map still leaves a cell
   with no value unfilled. A
   density map by area is each area's gross density, so it carries no neighbourhood
   target and is titled per km² of each area. Heat vulnerability and the access maps by

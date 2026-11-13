@@ -20,7 +20,7 @@ from ghsci.catalog.attribution import Credit
 from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -150,6 +150,9 @@ class ReportMap(BaseModel):
     by_areas: bool = False
     """The polygons are the project's custom areas, not grid cells
     (``figures.map_kind``)."""
+    outlines_only: bool = False
+    """The areas overlap and are drawn as outlines, without a colour bar
+    (``figures.report_map``)."""
 
 
 class ReportAreas(BaseModel):

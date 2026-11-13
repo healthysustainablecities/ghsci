@@ -161,6 +161,7 @@
 	"guhvi_description": "Las desigualdades en la vulnerabilidad al calor se evaluaron en función de la exposición al calor, la sensibilidad y la capacidad de adaptación (Turner et al., 2025; https://dx.doi.org/10.2139/ssrn.5251739).",
 	"guhvi_caption": "Vulnerabilidad al calor",
 	"guhvi_area_caption": "Residentes en la clase más vulnerable",
+	"areas_overlap_map_note": "Estas áreas se solapan, así que el mapa muestra solo sus contornos.",
 	"area_population_density_heading": "Residentes por km² de cada área",
 	"area_intersection_density_heading": "Intersecciones de calles por km² de cada área",
 	"global_urban_heat_vulnerability_index_label": "{percent} de la población vive en las zonas más vulnerables al calor.",

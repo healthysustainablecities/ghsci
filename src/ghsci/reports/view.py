@@ -440,11 +440,17 @@ def _map(
     def along(value: float) -> float:
         return x + (value - vmin) / (vmax - vmin) * w
 
-    texts = [
-        _placed(label(t), (along(t), y + h + 7), 12, va="top")
-        for t in layout.ticks
-        if label(t)
-    ]
+    # A map of outlines only (the areas overlap) has no colour bar: its note
+    # takes the bar's place.
+    texts = (
+        [_placed(cat.t("areas_overlap_map_note"), (x + w / 2, y), 12, va="top")]
+        if drawn.outlines_only
+        else [
+            _placed(label(t), (along(t), y + h + 7), 12, va="top")
+            for t in layout.ticks
+            if label(t)
+        ]
+    )
     texts.append(
         _placed(
             cat.unit(bar.number, bar.unit),
@@ -456,7 +462,7 @@ def _map(
     texts.append(
         _placed(north, (layout.ax[0] + 1.03 * layout.ax[2], layout.ax[1]), 14, va="top")
     )
-    if kind.captioned:
+    if kind.captioned and not drawn.outlines_only:
         caption = (
             cat.t("guhvi_area_caption")
             if vulnerable_share
@@ -465,12 +471,18 @@ def _map(
             else cat.t("land_surface_temperature", units=_temperature_unit(cat))
         )
         texts.append(_placed(caption, (x + w / 2, y + h + 21), 12, va="top"))
-    if threshold is not None:  # at 1.5 of the bar's height, 1 mm up
+    if threshold is not None and not drawn.outlines_only:  # 1.5 bar heights, 1 mm up
         texts.append(
             _placed(target, (along(threshold[0]), y - 0.5 * h - F.PT_PER_MM), 11)
         )
     overlay = F.map_overlay_svg(
-        layout, kind, vmin, vmax, bar, threshold[0] if threshold else None
+        layout,
+        kind,
+        vmin,
+        vmax,
+        bar,
+        threshold[0] if threshold else None,
+        colour_bar=not drawn.outlines_only,
     )
     size = [F.MAP_WIDTH, F.MAP_HEIGHT]
     layers = [

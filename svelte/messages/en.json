@@ -96,7 +96,7 @@
 	"aggregation_cell_size_metres": "Cell size (metres)",
 	"aggregation_custom": "Custom",
 	"aggregation_custom_description": "100 m to 1 km cells on one worldwide grid (World Mollweide).",
-	"aggregation_description": "The grid of square cells your results are calculated and mapped on.",
+	"aggregation_description": "How your results are reported: by grid cells or by your own areas.",
 	"aggregation_estimate": "About {count} cells in your region.",
 	"aggregation_fishnet": "Earlier custom grid",
 	"aggregation_fishnet_description": "Cells of any size in your project's map projection.",
