@@ -26,7 +26,6 @@ import io
 import math
 import operator
 import tokenize
-from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
@@ -253,7 +252,8 @@ def parse_where(where: str, *, context: str = "ROI") -> ast.Expression:
     precedence, as pandas read them (``a >= 8 & b == 'ES'`` is ``(a >= 8) and
     (b == 'ES')``, not Python's ``a >= (8 & b) == 'ES'``). A filter over more than
     one line (by ``str.splitlines``, blank lines aside) is refused, as pandas
-    refused it."""
+    refused it; so is ``x in [col]``, ``in`` a list of one column, which pandas lost
+    (outside a chain of comparisons, where it is ``x == col``)."""
     validate_where_expression(where, context=context)
     lines = [line.strip() for line in where.splitlines() if line.strip()]
     if len(lines) != 1:
@@ -268,7 +268,25 @@ def parse_where(where: str, *, context: str = "ROI") -> ast.Expression:
         elif token.type == tokenize.OP and text in ("&", "|"):
             text = "and" if text == "&" else "or"
         pieces.append(text)
-    return _parse(" ".join(p for p in pieces if p.strip()), where, context)
+    tree = _parse(" ".join(p for p in pieces if p.strip()), where, context)
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Compare)
+            and len(node.ops) == 1
+            and isinstance(node.ops[0], ast.In | ast.NotIn)
+            and isinstance(node.comparators[0], ast.List | ast.Tuple)
+            and len(node.comparators[0].elts) == 1
+            and isinstance(node.comparators[0].elts[0], ast.Name)
+        ):
+            inside = isinstance(node.ops[0], ast.In)
+            raise WhereError(
+                "syntax",
+                where=where,
+                context=context,
+                reason=f"to compare with one column, write {'==' if inside else '!='} "
+                f"rather than {'in' if inside else 'not in'} [...]",
+            )
+    return tree
 
 
 def _parse(text: str, where: str, context: str) -> ast.Expression:
@@ -521,50 +539,34 @@ class _Evaluator:
         # ``&`` / ``|`` were read as and/or; the grammar allows no other operator.
         raise WhereError("construct", construct=type(node).__name__)
 
-    def fold(
-        self,
-        symbol: str,
-        values: list[ast.expr],
-        depth: int,
-        step: Callable[[ast.expr, int], _Part] | None = None,
-    ) -> _Part:
-        """``values`` (each evaluated by ``step``) combined left to right, as pandas
-        nests them: the first is ``len(values) - 1`` deep."""
-        step = step or self.evaluate
+    def fold(self, symbol: str, values: list[ast.expr], depth: int) -> _Part:
+        """``values`` combined left to right, as pandas nests them: the first is
+        ``len(values) - 1`` deep."""
         count = len(values)
-        result = step(values[0], depth + count - 1)
+        result = self.evaluate(values[0], depth + count - 1)
         for i, value in enumerate(values[1:], start=1):
-            result = self.binary(symbol, result, step(value, depth + count - i))
+            result = self.binary(
+                symbol, result, self.evaluate(value, depth + count - i)
+            )
         return result
 
-    def compare(self, node: ast.Compare, depth: int, *, chained: bool = False) -> _Part:
+    def compare(self, node: ast.Compare, depth: int) -> _Part:
         if len(node.ops) > 1:  # ``a < b < c`` is ``a < b and b < c``
             parts = [node.left, *node.comparators]
             pairs: list[ast.expr] = [
                 ast.Compare(left=parts[i], ops=[op], comparators=[parts[i + 1]])
                 for i, op in enumerate(node.ops)
             ]
-
-            def pair(part: ast.expr, at: int) -> _Part:
-                assert isinstance(part, ast.Compare)
-                return self.compare(part, at, chained=True)
-
-            return self.fold("&", pairs, depth, pair)
+            return self.fold("&", pairs, depth)
         op, right_node = node.ops[0], node.comparators[0]
         if (
             isinstance(op, ast.In | ast.NotIn)
             and isinstance(right_node, ast.List | ast.Tuple)
             and any(isinstance(e, ast.Name) for e in right_node.elts)
         ):
-            # A list naming a column: each element compared in turn (pandas GH#65357).
-            # pandas lost a list of one such element, except in a chain.
+            # A list naming a column: each element compared in turn (pandas GH#65357;
+            # a list of one such element outside a chain is refused by parse_where).
             inside = isinstance(op, ast.In)
-            if len(right_node.elts) == 1 and not chained:
-                raise WhereError(
-                    "syntax",
-                    reason=f"to compare with one column, write {'==' if inside else '!='} "
-                    f"rather than {'in' if inside else 'not in'} [...]",
-                )
             each: list[ast.expr] = [
                 ast.Compare(
                     left=node.left,

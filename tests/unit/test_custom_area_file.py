@@ -536,10 +536,9 @@ def test_a_where_over_two_lines_is_worded_as_unusable(tmp_path: Path) -> None:
 
 def test_in_a_list_of_one_column_says_to_write_equals(tmp_path: Path) -> None:
     """pandas lost ``x in [col]`` (an internal error: "The file could not be read");
-    it is refused with what to write instead."""
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"], name=["a"])
+    it is refused before the file is opened, with what to write instead."""
     with pytest.raises(ValueError, match="cannot be used") as refused:
-        _check(path, where="kind in [name]")
+        _check(str(tmp_path / "missing.gpkg"), where="kind in [name]")
     message = str(refused.value)
     assert "(to compare with one column, write == rather than in [...])" in message
     assert "ROI" not in message
