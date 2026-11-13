@@ -96,7 +96,7 @@
 	"aggregation_cell_size_metres": "Tamaño de celda (metros)",
 	"aggregation_custom": "Personalizada",
 	"aggregation_custom_description": "Celdas de 100 m a 1 km en una única cuadrícula mundial (World Mollweide).",
-	"aggregation_description": "Cómo se presentan tus resultados, por celdas de la cuadrícula o por tus propias áreas, y la cuadrícula en la que se calculan.",
+	"aggregation_description": "Cómo se presentan tus resultados: por celdas o por tus propias áreas.",
 	"aggregation_estimate": "Unas {count} celdas en tu región.",
 	"aggregation_fishnet": "Cuadrícula personalizada anterior",
 	"aggregation_fishnet_description": "Celdas de cualquier tamaño en la proyección cartográfica de tu proyecto.",
