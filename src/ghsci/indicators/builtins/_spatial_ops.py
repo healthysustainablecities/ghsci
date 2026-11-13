@@ -23,11 +23,9 @@ from ghsci.roi._geometry import geodesic_area_km2
 from ghsci.spatial.geo import reproject, reproject_many
 from ghsci.spatial.network_io import require_target_crs
 
-#: How a point is matched to an area (OGC DE-9IM). A point exactly on the area's
-#: edge: ``contains`` leaves it out, ``covers`` and ``intersects`` count it, so on
-#: a tessellation ``contains`` drops a point on a shared edge and ``intersects``
-#: counts it in both cells. Each count states its rule; the legacy tool's are kept.
-Predicate = Literal["contains", "covers", "intersects"]
+#: How :func:`count_in_polygon` matches a point to an area (OGC DE-9IM): both count
+#: a point exactly on the area's edge. Each count states its rule.
+Predicate = Literal["covers", "intersects"]
 
 #: Stamped on the analysis region by the region loader under ``planar_area``.
 PLANAR_AREA_ATTRIBUTE = "planar_area_km2"
@@ -90,6 +88,15 @@ def lattice_cell_bounds(ctx: Any) -> bool:
     return bool(methodology_field(ctx, "cell_bounds", "footprint") == "lattice")
 
 
+def legacy_point_predicates(ctx: Any) -> bool:
+    """Whether the methodology counts a grid point in every cell it touches
+    (``grid_point_ownership="legacy_predicates"``, legacy GHSCI) instead of in one."""
+    return bool(
+        methodology_field(ctx, "grid_point_ownership", "one_owner")
+        == "legacy_predicates"
+    )
+
+
 def cell_polygons(
     cells: list[Any], *, grid_cells_crs: str, network_crs: str, exact_bounds: bool
 ) -> Any:
@@ -118,17 +125,77 @@ def cell_polygons(
 
 
 def points_per_polygon(
-    points: Any, polygons: Any, *, predicate: Literal["contains", "intersects"]
+    points: Any,
+    polygons: Any,
+    *,
+    predicate: Literal["contains", "covers", "intersects"],
 ) -> Any:
     """How many of ``points`` (an ``(n, 2)`` array) each polygon holds, as an int
     array, by the spatial ``predicate`` (``"contains"``: boundary-exclusive, as
-    PostGIS ``ST_Contains``; ``"intersects"``: boundary-inclusive, ``ST_Intersects``)."""
+    PostGIS ``ST_Contains``; ``"intersects"``: boundary-inclusive, ``ST_Intersects``;
+    ``"covers"``: boundary-inclusive, as ``"intersects"`` for points)."""
     from shapely.strtree import STRtree
 
     tree = STRtree(np.asarray(shapely.points(np.asarray(points).reshape(-1, 2))))
     return np.bincount(
         tree.query(polygons, predicate=predicate)[0], minlength=len(polygons)
     )
+
+
+#: Keys the boundary draw (ADR 0021): fixed, so a re-run gives the same counts.
+_TIE_SEED = b"ghsci/adr-0021/point-tie"
+
+
+def one_owner(points_xy: Any, polygons: Any) -> Any:
+    """For each point of ``points_xy`` (``(n, 2)``), the index of the polygon that owns
+    it, or ``-1`` when none ``covers`` it. A point on a shared edge is owned once,
+    never by every polygon it touches (ADR 0021): the covering polygons are ordered
+    by their shape (a hash of the little-endian WKB of the normalised polygon, so ring
+    start, ring direction and byte order do not matter; never an id or the input order) and one is
+    drawn with a fixed-seed hash of the point's coordinates. The one tie-break. Identical
+    candidates would be interchangeable, so the draw could not be told from row order:
+    custom-area files with identical areas never reach it (they overlap, ``overlapping_areas``)."""
+    from hashlib import blake2b
+
+    from shapely.strtree import STRtree
+
+    xy = np.asarray(points_xy, dtype="<f8").reshape(-1, 2)
+    points = np.asarray(shapely.points(xy))
+    owner = np.full(len(points), -1, dtype=np.intp)
+    if not len(points) or not len(polygons):
+        return owner
+    polygon_at, point_at = STRtree(points).query(polygons, predicate="covers")
+    if not len(point_at):
+        return owner
+    by_point = np.argsort(point_at, kind="stable")
+    polygon_at, point_at = polygon_at[by_point], point_at[by_point]
+    starts = np.flatnonzero(np.r_[True, point_at[1:] != point_at[:-1]])
+    stops = np.r_[starts[1:], len(point_at)]
+    single = (stops - starts) == 1
+    owner[point_at[starts[single]]] = polygon_at[starts[single]]
+    keys: dict[int, tuple[bytes, bytes]] = {}
+    for start, stop in zip(starts[~single], stops[~single], strict=True):
+        point = int(point_at[start])
+        candidates = [int(i) for i in polygon_at[start:stop]]
+        for i in candidates:
+            if i not in keys:
+                wkb = shapely.to_wkb(shapely.normalize(polygons[i]), byte_order=1)
+                keys[i] = (blake2b(wkb, digest_size=8).digest(), wkb)
+        candidates.sort(key=keys.__getitem__)
+        draw = blake2b(
+            np.asarray([xy[point, 0] + 0.0, xy[point, 1] + 0.0], "<f8").tobytes(),
+            key=_TIE_SEED,
+            digest_size=8,
+        ).digest()
+        owner[point] = candidates[int.from_bytes(draw, "little") % len(candidates)]
+    return owner
+
+
+def owned_counts(points_xy: Any, polygons: Any) -> Any:
+    """How many of ``points_xy`` (``(n, 2)``) each polygon owns, as an int64 array:
+    each point once, in the polygon :func:`one_owner` gives it."""
+    owner = one_owner(points_xy, polygons)
+    return np.bincount(owner[owner >= 0], minlength=len(polygons)).astype(np.int64)
 
 
 def cell_intersection_counts(points: Any, polygons: Any) -> Any:
@@ -141,9 +208,7 @@ def cell_intersection_counts(points: Any, polygons: Any) -> Any:
 
 def count_in_polygon(polygon: Any, x: Any, y: Any, *, predicate: Predicate) -> int:
     """How many of the points ``(x, y)`` the (prepared) ``polygon`` holds."""
-    if predicate == "contains":
-        inside = shapely.contains_xy(polygon, x, y)
-    elif predicate == "intersects":
+    if predicate == "intersects":
         inside = shapely.intersects_xy(polygon, x, y)
     elif predicate == "covers":
         inside = shapely.covers(polygon, shapely.points(x, y))
@@ -206,6 +271,8 @@ __all__ = [
     "lattice_cell_bounds",
     "network_crs",
     "network_sentinel",
+    "one_owner",
+    "owned_counts",
     "points_per_polygon",
     "methodology_field",
     "region_area_km2",

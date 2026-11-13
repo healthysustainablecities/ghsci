@@ -44,7 +44,7 @@ from ghsci.loaders._ingestion import (
     ingestion_idempotency_key,
     loader_code_version,
 )
-from ghsci.loaders.dag import topological_order
+from ghsci.loaders.dag import topological_order, upstream_roles
 from ghsci.loaders.decorator import LoaderDefinitionError, LoaderSpec
 from ghsci.loaders.filters import (
     FeatureFilter,
@@ -447,6 +447,8 @@ class LoaderRunner:
                 output_identity=_output_identity(
                     digests, std_asset=std_asset, raw_asset=raw_asset
                 ),
+                params=params,
+                source_content_sha256=source_content_sha256,
             ),
         }
 
@@ -465,7 +467,9 @@ class LoaderRunner:
         )
         if callable(resolve_runtime):
             upstreams_for_hook = {
-                role: results[role] for role in spec.upstream_loaders if role in results
+                role: results[role]
+                for role in upstream_roles(spec, results)
+                if role in results
             }
             # ``force_refresh`` lets a fetch hook bypass its own cache (e.g.
             # population's ``force_refetch``) so a 'refresh sources' apply pulls
@@ -829,7 +833,7 @@ class LoaderRunner:
         """
         upstream_identities = sorted(
             _upstream_identity(role, results[role])
-            for role in spec.upstream_loaders
+            for role in upstream_roles(spec, results)
             if role in results
         )
 
@@ -923,7 +927,11 @@ class LoaderRunner:
 
         if reused and self._cache_enabled:
             rehydrated = self._rehydrate_reused_result(
-                cls, spec=spec, ingestion_run_id=ingestion_run.id
+                cls,
+                spec=spec,
+                ingestion_run_id=ingestion_run.id,
+                params=params,
+                source_content_sha256=identity.source_content_sha256,
             )
             if rehydrated is not None:
                 if recorder is not None:
@@ -964,11 +972,18 @@ class LoaderRunner:
             return False
 
     def _rehydrate_reused_result(
-        self, cls: type, *, spec: LoaderSpec, ingestion_run_id: Any
+        self,
+        cls: type,
+        *,
+        spec: LoaderSpec,
+        ingestion_run_id: Any,
+        params: dict[str, Any],
+        source_content_sha256: str | None,
     ) -> LoaderRunResult | None:
         """Rebuild a ``LoaderRunResult`` from the durable manifest + canonical
         state, or ``None`` when anything fails validation (caller falls back
-        to the full recompute path)."""
+        to the full recompute path). ``params`` and ``source_content_sha256``
+        are this apply's, as a fresh run's result carries them."""
         from ghsci.loaders.types import RawAsset, StandardizedAsset
         from ghsci.storage.interfaces.feature import FeatureWrite
 
@@ -1075,6 +1090,8 @@ class LoaderRunner:
                 output_identity=_output_identity(
                     manifest.feature_digests, std_asset=std_asset, raw_asset=raw_asset
                 ),
+                params=params,
+                source_content_sha256=source_content_sha256,
             )
         except Exception:  # noqa: BLE001
             _log.warning(
@@ -1364,10 +1381,11 @@ class LoaderRunner:
           single ingestion_run.
 
         Both paths receive ``upstreams`` (the dict of prior loaders'
-        results, keyed by ``integration_role``).
+        results, keyed by ``integration_role``): every required upstream and
+        each optional one that ran (``upstream_roles``).
         """
         instance = cls()
-        upstreams = {role: results[role] for role in spec.upstream_loaders}
+        upstreams = {role: results[role] for role in upstream_roles(spec, results)}
         std_asset: Any | None = None
         raw_asset: Any | None = None
         if spec.provider == "derived":

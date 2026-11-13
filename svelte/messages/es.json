@@ -101,6 +101,7 @@
 	"aggregation_fishnet": "Cuadrícula personalizada anterior",
 	"aggregation_fishnet_description": "Celdas de cualquier tamaño en la proyección cartográfica de tu proyecto.",
 	"aggregation_grid": "Cuadrícula",
+	"aggregation_grid_heading": "La cuadrícula en la que se miden las cifras",
 	"aggregation_grid_hint": "Al cambiar la cuadrícula, la próxima ejecución recalcula todos los resultados.",
 	"aggregation_method_legacy_v0": "Este proyecto usa el método GHSCI en esta cuadrícula.",
 	"aggregation_method_legacy_v4_16": "Este proyecto usa el método del GHSCI 4.16 original en esta cuadrícula.",
@@ -109,6 +110,9 @@
 	"aggregation_pixels": "Píxeles del ráster",
 	"aggregation_pixels_description": "Una celda por píxel de población, para reproducir los resultados del GHSCI v0.",
 	"aggregation_projection_note": "Las celdas siguen la proyección cartográfica definida en {region}.",
+	"aggregation_results_by": "Resultados por",
+	"aggregation_results_by_hint": "Cómo muestran los resultados la página de análisis y el informe. En ambos casos, las cifras se miden en la cuadrícula de abajo.",
+	"aggregation_results_grid_description": "Celdas cuadradas en toda la región de estudio.",
 	"aggregation_standard": "Estándar",
 	"aggregation_standard_description": "Celdas de 100 m en la proyección cartográfica de tu proyecto. Coincide con los resultados publicados del GHSCI.",
 	"aggregation_too_fine": "Esta cuadrícula es demasiado fina para tu región",
@@ -121,13 +125,71 @@
 	"appearance_description": "Cómo se ve la aplicación en este dispositivo. Se guarda solo en este navegador, así que se mantiene al cerrar sesión.",
 	"appearance_title": "Apariencia",
 	"areas_column_area": "Área",
+	"areas_dont_add_up_border_cells_whole": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: con el método del GHSCI 4.16 original, la ciudad cuenta enteras todas las celdas de la cuadrícula que la tocan, así que incluye personas que el área deja fuera.",
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: con el método del GHSCI 4.16 original, la ciudad cuenta enteras todas las celdas de la cuadrícula que la tocan, así que incluye personas que las áreas dejan fuera."
+			}
+		}
+	],
+	"areas_dont_add_up_edge_slivers": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las franjas finas a lo largo de los bordes compartidos cuentan a sus residentes en ambas áreas."
+			}
+		}
+	],
+	"areas_dont_add_up_overlap": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las áreas se superponen, por lo que las personas de las partes compartidas cuentan en cada una."
+			}
+		}
+	],
+	"areas_dont_add_up_partial": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Las cifras se presentan para {count} área. Sus residentes son {areas}, los de la ciudad {city}: el área deja parte de la ciudad fuera.",
+				"countPlural=other": "Las cifras se presentan para {count} áreas. Sus residentes son {areas}, los de la ciudad {city}: las áreas dejan parte de la ciudad fuera."
+			}
+		}
+	],
 	"areas_download_csv": "Descargar CSV",
 	"areas_list_label": "Áreas por {measure}",
 	"areas_measure": "Medida",
 	"areas_measure_none": "Mostrar la cuadrícula",
 	"areas_overlap_note": "Estas áreas se solapan, así que el mapa muestra solo sus contornos. La lista las ordena igualmente.",
 	"areas_partly_inside": "{share} dentro de la región de estudio",
-	"areas_reading": "Cada área muestra el resultado de quienes viven en ella. Compárelo con toda la ciudad.",
+	"areas_reading": "Cada área muestra el resultado de quienes viven en ella. Compáralo con toda la ciudad.",
 	"areas_whole_city": "Toda la ciudad",
 	"card_alt": "Ficha de la ciudad de {name}",
 	"card_close": "Cerrar",
@@ -192,12 +254,49 @@
 	"country_none": "Ningún país coincide.",
 	"country_search": "Busca un país o un código...",
 	"country_select": "Elige un país",
-	"custom_areas_description": "Sus propios polígonos, como distritos escolares o barrios, con resultados área por área.",
-	"custom_areas_file_hint": "Un archivo de polígonos con una sola capa y su sistema de coordenadas. Cada área se recorta a la región de estudio.",
+	"custom_areas_description": "Tus propios polígonos, como distritos escolares o barrios, con resultados área por área.",
+	"custom_areas_file_hint": "Un archivo de polígonos, como un GeoPackage o un GeoJSON. Cada área se recorta a la región de estudio.",
+	"custom_areas_layer": "Capa",
+	"custom_areas_layer_hint": "En un archivo con varias capas: la que contiene las áreas.",
 	"custom_areas_name_column": "Columna con el nombre de cada área",
-	"custom_areas_name_column_hint": "Déjela vacía para numerar las áreas.",
-	"custom_areas_page_title": "Áreas propias — GHSCI",
+	"custom_areas_number": "Numerar las áreas",
+	"custom_areas_overlap_note": "Algunas áreas se superponen. Un punto en un borde que comparten dos áreas cuenta en cada una, así que la suma de las áreas puede superar el total de la ciudad.",
+	"custom_areas_preview_failed": "No se pudieron leer las áreas.",
+	"custom_areas_region_first": "Primero define la región de estudio: las áreas se recortan a ella.",
 	"custom_areas_remove": "Quitar las áreas",
+	"custom_areas_skipped": [
+		{
+			"declarations": [
+				"input count",
+				"input reason",
+				"input rows",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Omitida, {reason}: fila {rows}",
+				"countPlural=other": "Omitidas, {reason}: filas {rows}"
+			}
+		}
+	],
+	"custom_areas_skipped_first": "Omitidas, {reason}: {count} filas ({rows}, …)",
+	"custom_areas_skipped_map_first": "El mapa muestra las primeras {count}.",
+	"custom_areas_skipped_no_polygon": "sin polígono",
+	"custom_areas_skipped_outside_region": "fuera de la región de estudio",
+	"custom_areas_source_crs": "Sistema de coordenadas de un archivo que no lo indica",
+	"custom_areas_source_crs_hint": "Un código EPSG, como EPSG:4326. Solo se usa si el archivo no indica el suyo.",
+	"custom_areas_summary": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} área",
+				"countPlural=other": "{count} áreas"
+			}
+		}
+	],
+	"custom_areas_where": "Solo las filas donde",
+	"custom_areas_where_hint": "Una condición sobre las columnas del archivo, como tipo == 'distrito'.",
 	"date_choose": "Elegir la fecha",
 	"date_field_day": "dd",
 	"date_field_month": "mm",
@@ -237,9 +336,9 @@
 	"general_country_required": "Obligatorio.",
 	"general_defaults_button": "Restablecer los ajustes predeterminados",
 	"general_defaults_confirm": "Restablecer",
-	"general_defaults_confirm_description": "Cada opción del análisis vuelve a su valor predeterminado. La próxima ejecución recalcula todos los resultados.",
+	"general_defaults_confirm_description": "Cada opción del análisis vuelve a su valor predeterminado, salvo que un proyecto cuyo ráster de población es una carga conserva su cuadrícula y su método. La próxima ejecución recalcula todos los resultados.",
 	"general_defaults_confirm_title": "¿Restablecer los ajustes predeterminados?",
-	"general_defaults_description": "Devuelve cada opción del análisis a su valor predeterminado, el método del GHSCI 4.16 original. Se conservan el nombre, el área de estudio, la proyección y las fuentes de datos.",
+	"general_defaults_description": "Devuelve cada opción del análisis a su valor predeterminado: el método GHSCI en la cuadrícula mundial (Personalizada). Se conservan el nombre, el área de estudio, la proyección y las fuentes de datos. Un proyecto cuyo ráster de población es una carga conserva su cuadrícula y su método.",
 	"general_defaults_restored": "Ajustes predeterminados restablecidos.",
 	"general_defaults_title": "Ajustes predeterminados",
 	"general_description": "El nombre, el país y el año de tu proyecto.",
@@ -652,7 +751,7 @@
 	"population_mode_upload": "Subir un GeoTIFF",
 	"population_mode_worldpop": "WorldPop: descarga, 100 m",
 	"population_raster": "Ráster de población (GeoTIFF)",
-	"population_raster_hint": "Recuento de población por píxel. Con la cuadrícula personalizada, el archivo debe ser GHS-POP R2023A a 100 m.",
+	"population_raster_hint": "Recuento de población por píxel. Con la cuadrícula personalizada, la predeterminada, el archivo debe ser como GHS-POP R2023A: celdas de 100 m en World Mollweide. La cuadrícula estándar acepta cualquier ráster de recuento de población, y también la cuadrícula personalizada anterior (una cuadrícula regular, que ven los proyectos que ya la usan).",
 	"population_round": "Redondear a personas enteras",
 	"population_round_hint": "Guarda personas enteras en lugar de fracciones.",
 	"population_threshold": "Ocultar las celdas poco pobladas",
@@ -892,7 +991,7 @@
 	"run_complete": "Análisis completado",
 	"run_done": "El análisis terminó en {time}.",
 	"run_elapsed": "{time} transcurridos",
-	"run_failure_custom_areas_message": "El archivo debe tener polígonos, una sola capa y un sistema de coordenadas, y debe cubrir la región de estudio. La columna del nombre, si se indica, debe ser una de sus columnas.",
+	"run_failure_custom_areas_message": "El archivo necesita polígonos que cubran la región de estudio. Si tiene varias capas, contiene otros tipos de filas o no indica su sistema de coordenadas, indica la capa, el filtro o el sistema de coordenadas en Ajustes avanzados. La columna del nombre, si la indicas, debe ser una de sus columnas.",
 	"run_failure_custom_areas_title": "No se pudieron leer las áreas propias",
 	"run_failure_edit_custom_areas": "Editar las áreas propias",
 	"run_failure_edit_osm": "Editar datos de OSM",

@@ -17,9 +17,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.catalog.attribution import Credit
+from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -146,6 +147,27 @@ class ReportMap(BaseModel):
     """A threshold map's target (25-city reference), marked on its colour bar."""
     basemap: ReportBasemap | None = None
     """Greyscale imagery under the cells; none draws them on white."""
+    by_areas: bool = False
+    """The polygons are the project's custom areas, not grid cells
+    (``figures.map_kind``)."""
+
+
+class ReportAreas(BaseModel):
+    """The custom areas a report by areas draws its maps on, and how their
+    residents compare with the city's."""
+
+    model_config = _CONFIG
+
+    count: int
+    adds_up: bool
+    """The areas' residents sum to the city's (``AreaTotals.adds_up``); false too while
+    either total is unknown."""
+    shortfall: AreasShortfall | None
+    """Why the areas' residents do not sum to the city's (``AreaTotals.shortfall``); None
+    when they do, and while either total is unknown."""
+    areas_population: float | None
+    """The sum of the areas' residents; None when an area has none."""
+    region_population: float | None
 
 
 class ReportStudyRegion(BaseModel):
@@ -272,6 +294,8 @@ class ReportContext(BaseModel):
     about: ReportAbout | None = None
     """The "About these figures" page, after legacy's twelve; None prints no
     such page (the parity harness's legacy results have nothing to state)."""
+    areas: ReportAreas | None = None
+    """The custom areas the maps are drawn on; None for a report by grid cells."""
 
 
 __all__ = [
@@ -280,6 +304,7 @@ __all__ = [
     "AccessDestination",
     "MapName",
     "ReportAbout",
+    "ReportAreas",
     "ReportBasemap",
     "ReportMap",
     "ReportMethod",

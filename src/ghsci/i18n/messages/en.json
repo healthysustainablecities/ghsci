@@ -160,6 +160,9 @@
 	"guhvi_header": "Urban heat vulnerability",
 	"guhvi_description": "Inequities in heat vulnerability were evaluated as a function of heat exposure, sensitivity, and adaptive capacity (Turner et al, 2025; https://dx.doi.org/10.2139/ssrn.5251739).",
 	"guhvi_caption": "Heat vulnerability",
+	"guhvi_area_caption": "Residents in the most vulnerable class",
+	"area_population_density_heading": "Residents per km² of each area",
+	"area_intersection_density_heading": "Street intersections per km² of each area",
 	"global_urban_heat_vulnerability_index_label": "{percent} of the population live in areas most vulnerable to heat",
 	"example_report_only": "Example report only.  Copy and edit the example .yml file in the configuration/regions folder to define your own study region for analysis and reporting.  Following configuration and analysis, policy and/or spatial indicator reports may be generated according to the directions at",
 	"citation_series": "Full details of the data and methods are available at",
@@ -203,6 +206,104 @@
 	"about_imagery_inputs": "Local climate zones: {zones}; WorldPop age structure: {ages}; GRDI: {deprivation}",
 	"about_coverage_gate_on": "On: a stop counts as frequent only with service on at least {share} of the analysed days",
 	"about_coverage_gate_off": "Off: a stop served on only some of the analysed days can count as frequent",
+	"about_areas": "Areas",
+	"about_areas_add_up": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "The figures are reported for {count} area. Its residents add up to the city's.",
+				"countPlural=other": "The figures are reported for {count} areas. Their residents add up to the city's."
+			}
+		}
+	],
+	"about_areas_count": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "The figures are reported for {count} area.",
+				"countPlural=other": "The figures are reported for {count} areas."
+			}
+		}
+	],
+	"about_areas_overlap": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: the areas overlap, so people in shared parts count in each."
+			}
+		}
+	],
+	"about_areas_edge_slivers": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: thin slivers along shared edges count their residents in both areas."
+			}
+		}
+	],
+	"about_areas_partial": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "The figures are reported for {count} area. Its residents number {areas}, the city's {city}: the area leaves part of the city out.",
+				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: the areas leave part of the city out."
+			}
+		}
+	],
+	"about_areas_border_cells_whole": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "The figures are reported for {count} area. Its residents number {areas}, the city's {city}: under legacy GHSCI 4.16 the city counts every grid cell that touches it whole, so it includes people the area leaves out.",
+				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: under legacy GHSCI 4.16 the city counts every grid cell that touches it whole, so it includes people the areas leave out."
+			}
+		}
+	],
+	"about_areas_no_value": "Areas in grey have no value on a map, for example because no one lives there.",
 	"about_credits": "Data credits and licences",
 	"about_licence": "Licence: {licence}",
 	"licence_not_stated": "Licence not stated"

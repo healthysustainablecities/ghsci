@@ -38,7 +38,7 @@ from ghsci.orchestration.resolver.source_canonicalization import (
     validate_static_apply_config,
 )
 from ghsci.roi._geometry import DEFAULT_BUFFER_QUAD_SEGS
-from ghsci.settings.project_config import ProjectConfig
+from ghsci.settings.project_config import ProjectConfig, crs_id
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.ids import DataSourceId, FeatureTypeId
@@ -767,19 +767,14 @@ def _shape_osm_chain(
             **areas_canonical,
             "feature_type_id": str(ft["custom_area"]),
             "region_record_ref": REGION_SOURCE_RECORD_REF,
+            # Shares are stored under the GHSCI method only, read from the raster
+            # the grid read in this apply (ADR 0021).
+            "population_border_cells": policy.population_border_cells,
+            # Overlap widths, and a planar area, in the project's metric CRS, as the
+            # preview measures them.
+            "metric_crs": crs_id(project_config.metric_crs),
             # Measured as the region is, so an area and its city share one rule.
-            **(
-                {
-                    "planar_area": True,
-                    "metric_crs": (
-                        project_config.metric_crs.id
-                        if project_config.metric_crs is not None
-                        else None
-                    ),
-                }
-                if policy.region_area == "planar"
-                else {}
-            ),
+            **({"planar_area": True} if policy.region_area == "planar" else {}),
         }
 
     # ---- Urban heat from imagery (only when enabled; ADR 0019) --------

@@ -47,7 +47,7 @@ from ghsci.settings import (
     RegionFromBounds,
     SourceSelection,
 )
-from ghsci.settings.aggregation import NativeGridAggregation
+from ghsci.settings.aggregation import LegacyGridAggregation, NativeGridAggregation
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.testing import (
     make_osm_source,
@@ -1353,14 +1353,21 @@ def test_no_buffer_keeps_acquisition_loaders_on_analysis_region(
     pbf = tmp_path / "fake.pbf"
     pbf.write_bytes(b"fake")
 
-    args = resolve_apply_args(_osm_buffer_config(raster, pbf, buffer_m=0.0), pb)
+    # Legacy GHSCI 4.16 stated explicitly: no longer the default (ADR 0021).
+    config = _osm_buffer_config(raster, pbf, buffer_m=0.0).model_copy(
+        update={
+            "methodology": "legacy_v4_16",
+            "aggregation": LegacyGridAggregation(method="legacy_grid"),
+        }
+    )
+    args = resolve_apply_args(config, pb)
 
     region_params = args.params_by_role["region"]
     assert (
         region_params["buffer_m"] == 0.0
     )  # passed explicitly (loader default is 1600)
-    # Nothing to buffer, so no corner shape; the default methodology (legacy_v4_16)
-    # measures the region's area in the metric CRS, buffer or not, so it is sent for that.
+    # Nothing to buffer, so no corner shape; legacy_v4_16 measures the region's
+    # area in the metric CRS, buffer or not, so it is sent for that.
     assert "buffer_quad_segs" not in region_params
     assert region_params["planar_area"] is True
     assert region_params["buffer_crs"] == "EPSG:32633"

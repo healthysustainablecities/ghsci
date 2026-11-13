@@ -62,6 +62,12 @@ def test_an_exported_attribute_is_one_whole_identifier(
             output_path=tmp_path / "b.parquet",
             include_indicators=(name,),
         )
+    with pytest.raises(ValueError, match="invalid feature attribute"):
+        _reader().export_layer_geoparquet(
+            type_slug="custom_area",
+            output_path=tmp_path / "c.parquet",
+            include_attributes=(name,),
+        )
 
 
 @pytest.mark.parametrize("name", _NOT_ONE_NAME)

@@ -118,7 +118,7 @@ pixels, a project-local metric fishnet, and the governed canonical lattice.
 | `analysis_planar_fraction` | bool | `False` | resolver-owned from the methodology (`grid_cell_min_inside`): stamp `analysis_region_planar_fraction` on each cell |
 | `planar_cell_area` | bool | `False` | resolver-owned from the methodology (`cell_area`): stamp `area_km2` with the planar area of the lattice cell in the grid's CRS |
 | `exact_cell_bounds` | bool | `False` | resolver-owned from the methodology (`cell_bounds`): stamp `cell_bounds_m` and `cell_bounds_crs`, the cell's exact box in the grid's CRS |
-| `grid_method` | Literal | threaded from `aggregation.method`; the default `legacy_grid` threads as `"raster_pixels"` with `resample_m: 100` and `round_value: true` | `"canonical"` for the canonical grid; `"metric_regular"` for a custom fishnet |
+| `grid_method` | Literal | threaded from `aggregation.method` (default `canonical`); `legacy_grid` threads as `"raster_pixels"` with `resample_m: 100` and `round_value: true` | `"canonical"` for the canonical grid, the default; `"metric_regular"` for a custom fishnet |
 | `active_grid_name` | str \| None | `None` | required for canonical, e.g. `"g1_mollweide_100m"` |
 | `dataset_id` | str \| None | `None` | certified preset identity; custom sources use `custom:<lowercase SHA-256>` |
 | `value_semantics` | Literal \| None | `None` | canonical Phase 2 requires explicit `"count"` |
@@ -157,7 +157,7 @@ re-applies and sibling projects. See `specs/loaders/raster_grid.md` §4.
 ### Output
 
 For each pixel that survives the filters, the loader emits:
-- One `grid_cell` feature: geometry = the pixel's densified EPSG:4326 footprint, `attributes_json` carrying `row`, `col`, `area_km2`, `acquisition_region_overlap_fraction` (planar, vs the buffered acquisition polygon — a diagnostic), `analysis_region_area_fraction` (geodesic, vs the unbuffered `project_region` — membership) and `analysis_region_overlap_fraction` (the share of the cell's population inside the unbuffered `project_region`, measured on the source pixels — the analytical quantity every regional population number is weighted by; for a one-pixel cell it equals the area fraction)
+- One `grid_cell` feature: geometry = the pixel's densified EPSG:4326 footprint, `attributes_json` carrying `row`, `col`, `area_km2`, `acquisition_region_overlap_fraction` (planar, vs the buffered acquisition polygon — a diagnostic), `analysis_region_area_fraction` (geodesic, vs the unbuffered `project_region` — membership) and `analysis_region_overlap_fraction` (the share of the cell's population inside the unbuffered `project_region`, measured on the source pixels — P(cell ∩ region) ÷ P(cell) — the analytical quantity every regional population number is weighted by; for a one-pixel cell it equals the area fraction), plus `population_share_basis` (`"area"` for a cell that is one native source pixel, `"pixels"` for a multi-pixel cell, resampled ones included, which `RasterGridLoader.derive_columnar` restamps after a `resample_m` run; `CustomAreasLoader` reads it)
 - One observation: `value_numeric` = pixel value (optionally rounded), `attribute_key`/`unit` from params, `lineage_json` recording source raster + band + (row, col)
 - One `spatial_containment` relationship: region → pixel cell
 

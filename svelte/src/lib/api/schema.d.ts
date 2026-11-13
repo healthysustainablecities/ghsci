@@ -1479,6 +1479,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/custom-areas/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Area File
+         * @description A file of custom areas over the draft region, as the run would read it.
+         */
+        post: operations["preview_area_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{run_id}/incidents": {
         parameters: {
             query?: never;
@@ -2753,6 +2773,8 @@ export interface components {
             name: string;
             /** Unit */
             unit?: string | null;
+            /** Copy Slug */
+            copy_slug?: string | null;
             /** Region Slug */
             region_slug?: string | null;
         };
@@ -2768,6 +2790,14 @@ export interface components {
             indicators: components["schemas"]["AreaIndicator"][];
             /** File Overlaps */
             file_overlaps: boolean;
+            /** Adds Up To Region */
+            adds_up_to_region: boolean;
+            /** Shortfall */
+            shortfall: ("overlap" | "edge_slivers" | "border_cells_whole" | "partial") | null;
+            /** Areas Population */
+            areas_population: number | null;
+            /** Region Population */
+            region_population: number | null;
             /** Features */
             features: {
                 [key: string]: unknown;
@@ -3280,6 +3310,91 @@ export interface components {
             attributes: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * CustomAreasConfig
+         * @description One uploaded file of polygons.
+         */
+        CustomAreasConfig: {
+            /**
+             * Path
+             * @description Server-side path of the uploaded file. Named ``path`` so ownership transfers
+             *     and the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``).
+             */
+            path: string;
+            /**
+             * Original Filename
+             * @description Provenance/UI only: the name of the file as uploaded (``path`` is opaque), so
+             *     the settings page can show it. Never a loader input.
+             */
+            original_filename?: string | null;
+            /**
+             * Name Column
+             * @description Column holding each area's name. Empty: areas are numbered in file order.
+             */
+            name_column?: string | null;
+            /**
+             * Report By Areas
+             * @description Report the project's results area by area as well as for the whole city.
+             * @default false
+             */
+            report_by_areas: boolean;
+            /**
+             * Layer
+             * @description Layer to read from a file with several. Empty: the file's only layer.
+             */
+            layer?: string | null;
+            /**
+             * Where
+             * @description Filter on the file's rows, e.g. ``kind == 'district'``. Empty: every row.
+             */
+            where?: string | null;
+            /**
+             * Source Crs
+             * @description Coordinate system of a file that does not state its own. Empty: the project's
+             *     default source CRS (EPSG:4326 when unset).
+             */
+            source_crs?: string | null;
+        };
+        /** CustomAreasPreview */
+        CustomAreasPreview: {
+            /** Areas */
+            areas: {
+                [key: string]: unknown;
+            };
+            /** Outside */
+            outside: {
+                [key: string]: unknown;
+            };
+            /** Columns */
+            columns: string[];
+            /** Skipped */
+            skipped: components["schemas"]["SkippedArea"][];
+            /** Skipped Counts */
+            skipped_counts: {
+                [key: string]: number;
+            };
+            /** File Overlaps */
+            file_overlaps: boolean;
+            /** Region */
+            region: {
+                [key: string]: unknown;
+            };
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+        };
+        /** CustomAreasPreviewRequest */
+        CustomAreasPreviewRequest: {
+            /** Region */
+            region: components["schemas"]["RegionFromFile"] | components["schemas"]["RegionFromPlace"] | components["schemas"]["RegionFromWKT"] | components["schemas"]["RegionFromGeoJSON"] | components["schemas"]["RegionFromBounds"];
+            default_source_crs?: components["schemas"]["CRSReference"] | null;
+            metric_crs?: components["schemas"]["CRSReference"] | null;
+            areas: components["schemas"]["CustomAreasConfig"];
         };
         /** DataExport */
         DataExport: {
@@ -5007,6 +5122,16 @@ export interface components {
             start: string;
             /** End */
             end: string;
+        };
+        /** SkippedArea */
+        SkippedArea: {
+            /** Row */
+            row: number;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_polygon" | "outside_region";
         };
         /**
          * SnapshotSummary
@@ -8007,6 +8132,35 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    preview_area_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomAreasPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomAreasPreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };

@@ -17,8 +17,8 @@ A loader specification has two parts:
 
 Front-matter rules (see specs/README.md for the rationale):
   - `transformation_steps` is ORDER-significant — list it in execution order.
-  - every other list (`upstream_loaders`, `produces_*`, `parameters_fields`,
-    `expectation_fields`) is compared as a SET — order is free, but list
+  - every other list (`upstream_loaders`, `optional_upstream_loaders`,
+    `produces_*`, `parameters_fields`, `expectation_fields`) is compared as a SET — order is free, but list
     every member exactly once.
   - `parameters_fields` = the field names of the `*LoaderParams` model.
   - `expectation_fields` = the field names of the `*Expectations` class,
@@ -52,6 +52,7 @@ provider: derived
 standardized_contract: vector_v1
 transformation_steps: [derive]
 upstream_loaders: [region]
+optional_upstream_loaders: []
 produces_feature_types: [example]
 produces_relationship_kinds: []
 produces_observation_keys: []

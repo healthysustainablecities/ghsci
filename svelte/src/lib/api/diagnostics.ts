@@ -122,7 +122,7 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 		get message() {
 			return m.run_failure_custom_areas_message();
 		},
-		section: 'custom-areas',
+		section: 'aggregation',
 		get label() {
 			return m.run_failure_edit_custom_areas();
 		}

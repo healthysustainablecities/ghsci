@@ -17,6 +17,9 @@ Decorator-time validation (per ``09_INDICATOR_LIFECYCLE.md``'s
   declare an empty list — that's the "root" derived loader pattern
   (e.g. ``RegionLoader``), which derives from project configuration
   with no upstream loader.
+* ``optional_upstream_loaders`` names roles the loader reads when the project
+  has them and goes without otherwise (``dag.upstream_roles``). Disjoint from
+  ``upstream_loaders``; neither may name the loader itself.
 * Produced-type/key/kind declarations are authoring/catalog metadata, not
   universal batch validators. Produced feature types also scope reuse proofs.
 * ``expectation_set`` must be a subclass of
@@ -72,6 +75,9 @@ class LoaderSpec(BaseModel):
     transformation_steps: list[str]
     standardized_contract: StandardizedContract
     upstream_loaders: list[str] = []
+    optional_upstream_loaders: list[str] = []
+    """Roles read when the project's plan has them, and gone without
+    otherwise; ``ghsci.loaders.dag.upstream_roles`` is the rule."""
     produces_feature_types: list[str] = []
     produces_relationship_kinds: list[str] = []
     produces_observation_keys: list[str] = []
@@ -132,6 +138,23 @@ class LoaderSpec(BaseModel):
             raise LoaderDefinitionError(
                 "external-fetch loaders (provider != 'derived') must include "
                 "'raw_fetch' in transformation_steps"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _upstreams_consistency(self) -> LoaderSpec:
+        both = set(self.upstream_loaders) & set(self.optional_upstream_loaders)
+        if both:
+            raise LoaderDefinitionError(
+                f"roles {sorted(both)} are in both upstream_loaders and "
+                "optional_upstream_loaders"
+            )
+        if self.integration_role in (
+            *self.upstream_loaders,
+            *self.optional_upstream_loaders,
+        ):
+            raise LoaderDefinitionError(
+                f"loader {self.integration_role!r} names itself as an upstream"
             )
         return self
 
@@ -206,6 +229,7 @@ def source_loader(
     transformation_steps: list[str],
     standardized_contract: StandardizedContract,
     upstream_loaders: list[str] | None = None,
+    optional_upstream_loaders: list[str] | None = None,
     produces_feature_types: list[str] | None = None,
     produces_relationship_kinds: list[str] | None = None,
     produces_observation_keys: list[str] | None = None,
@@ -234,6 +258,7 @@ def source_loader(
             transformation_steps=list(transformation_steps),
             standardized_contract=standardized_contract,
             upstream_loaders=list(upstream_loaders or []),
+            optional_upstream_loaders=list(optional_upstream_loaders or []),
             produces_feature_types=list(produces_feature_types or []),
             produces_relationship_kinds=list(produces_relationship_kinds or []),
             produces_observation_keys=list(produces_observation_keys or []),

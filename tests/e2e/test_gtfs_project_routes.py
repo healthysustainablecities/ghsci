@@ -205,20 +205,29 @@ def _entry(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _milan_with(client: TestClient, *entries: dict[str, Any]) -> str:
+def _milan_with(client: TestClient, *entries: dict[str, Any], **draft: Any) -> str:
     return _project(
         client,
         region={"kind": "bounds", "bbox": MILAN},
         country={"code": "IT"},
         target_year=2026,
         sources={"gtfs": [_entry(e) for e in entries]},
+        **draft,
     )
 
 
 def test_without_timetables_the_days_route_gives_the_default_hours(
     client: TestClient,
 ) -> None:
-    resp = client.get(f"/api/v1/projects/{_milan(client)}/gtfs/days")
+    # Legacy GHSCI 4.16's twelve hours, stated: no longer the default (ADR 0021).
+    pid = _project(
+        client,
+        region={"kind": "bounds", "bbox": MILAN},
+        country={"code": "IT"},
+        methodology="legacy_v4_16",
+        aggregation={"method": "legacy_grid"},
+    )
+    resp = client.get(f"/api/v1/projects/{pid}/gtfs/days")
     assert resp.status_code == 200, resp.text
     assert resp.json() == {
         "hours": {
@@ -606,7 +615,7 @@ def test_a_pinned_timetable_is_read_from_the_copy_that_was_added(
     monkeypatch.setattr(routes, "RangeFile", never)
     sha = "b" * 64
     get_cache("gtfs_check", client.app.state.deployment).set(
-        # Milan's anchor in 2026; legacy's ten modes, the default methodology's.
+        # Milan's anchor in 2026; legacy's ten modes, legacy_v4_16's.
         routes._days_key(
             sha,
             date(2026, 5, 5),
@@ -629,6 +638,9 @@ def test_a_pinned_timetable_is_read_from_the_copy_that_was_added(
                 "sha256": sha,
             }
         },
+        # Stated: no longer the default (ADR 0021).
+        methodology="legacy_v4_16",
+        aggregation={"method": "legacy_grid"},
     )
     body = client.get(f"/api/v1/projects/{pid}/gtfs/days").json()
     assert body["pick"]["shared"]["representative_date"] == "20260914"

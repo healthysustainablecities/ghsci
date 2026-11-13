@@ -237,7 +237,7 @@ ProjectConfig
 
   # ---- Processing config (typed top-level sections; IMPLEMENTED) ----
   custom_areas              CustomAreasConfig | None = None   # your own polygons, reported area by area
-  aggregation               AggregationConfig   = LegacyGridAggregation(method="legacy_grid")  # the analysis lattice (discriminated union: legacy_grid, legacy GHSCI's 100 m grid (the default since 2026-10-08) | canonical g1 ladder 100/200/500/1000 m (ADR 0009) | metric_regular custom fishnet | raster_pixels legacy-parity; a zones variant is the planned custom-aggregation surface)
+  aggregation               AggregationConfig   = CanonicalGridAggregation(method="canonical")  # the analysis lattice (discriminated union: canonical g1 ladder 100/200/500/1000 m (ADR 0009), the default again since 2026-11-08 (ADR 0021) | legacy_grid, legacy GHSCI's 100 m grid (the default 2026-10-08 to 2026-11-08; opt-in for parity) | metric_regular custom fishnet | raster_pixels legacy-parity; a zones variant is the planned custom-aggregation surface)
   population                PopulationConfig    = PopulationConfig()     # population value knobs (round_value + map display threshold)
   street_network            StreetNetworkConfig = StreetNetworkConfig()  # travel-mode profile, origin model, topology, construction backend
   sample_points             SamplePointsConfig  = SamplePointsConfig()   # origin sampling (interval_m, clip_to_grid_cells)

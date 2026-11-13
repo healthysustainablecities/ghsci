@@ -6,6 +6,7 @@ and boundary layers apply."""
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,14 +15,20 @@ import pytest
 import shapely
 
 from ghsci.analytics.snapshots import open_generation_snapshot
+from ghsci.indicators.methodology import methodology_identity, resolve_methodology
+from ghsci.reports import figures as F
 from ghsci.reports.build import (
+    AREA_MAPS,
+    MAPS,
     build_context,
     large_green_spaces,
     report_settings_identity,
     result_set_ids,
+    results_methodology,
     to_metric_layer,
 )
 from ghsci.reports.context import ReportBasemap
+from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.examples import las_palmas_template
 from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.duckdb.geoparquet import write_geoparquet
@@ -423,3 +430,316 @@ def test_only_a_project_with_urban_heat_moves_the_reports_identity() -> None:
     assert "urban_heat" not in identity
     heat = plain.model_copy(update={"urban_heat": UrbanHeatConfig(enabled=True)})
     assert report_settings_identity(heat) == identity | {"urban_heat": True}
+
+
+# two areas side by side over the cells, and their figures
+AREAS = {
+    "area-west": shapely.box(WEST, SOUTH, WEST + 2 * STEP, SOUTH + 4 * STEP),
+    "area-east": shapely.box(WEST + 2 * STEP, SOUTH, WEST + 4 * STEP, SOUTH + 4 * STEP),
+}
+AREA_SET = "0192f0a0-0000-7000-8000-00000000000b"
+AREA_VALUES = {
+    "area_pop_per_sqkm": (1000.0, 3000.0),
+    "area_population": (600.0, 400.0),
+}
+
+
+def _with_areas(
+    root: Path,
+    *,
+    overlaps: bool = False,
+    region_population: float = 1000.0,
+    unvalued: frozenset[tuple[str, str]] = frozenset(),
+) -> Path:
+    """The snapshot, with the custom areas' layer and their results; none for the
+    ``unvalued`` (area, slug) pairs."""
+    write_snapshot(root, REGION_VALUES | {"region_population": region_population})
+    directory = root / "snapshots" / GENERATION
+    figures = {slug: (10.0 + k, 20.0 + k) for k, slug in enumerate(AREA_MAPS.values())}
+    figures |= AREA_VALUES
+    rows = [
+        (area, slug, pair[n])
+        for slug, pair in figures.items()
+        for n, area in enumerate(AREAS)
+        if (area, slug) not in unvalued
+    ]
+    with spatial_session() as con:
+        values = ", ".join(
+            f"('{i}', ST_GeomFromText('{g.wkt}'), '{json.dumps(overlaps)}')"
+            for i, g in AREAS.items()
+        )
+        write_geoparquet(
+            con,
+            select_sql="SELECT col0 AS id, NULL::VARCHAR AS name, "  # noqa: S608
+            f"col2 AS file_overlaps, col1 AS geometry FROM (VALUES {values})",
+            output_path=directory / "custom_area.parquet",
+        )
+        extra = ", ".join(f"('{f}', '{s}', '{MODE}', {v}::DOUBLE)" for f, s, v in rows)
+        path = directory / "indicator_results.parquet"
+        con.execute(
+            f"COPY (SELECT * FROM read_parquet('{path}') UNION ALL "  # noqa: S608
+            f"SELECT col0, col1, col2, '{AREA_SET}', col3 FROM (VALUES {extra})) "
+            f"TO '{directory / 'all.parquet'}' (FORMAT PARQUET)"
+        )
+        (directory / "all.parquet").replace(path)
+        con.execute(  # the hot season the temperature map is of
+            "COPY (SELECT * FROM (VALUES "  # noqa: S608
+            f"('{REGION_ID}', 'hot_season_start', '2025-07-01'), "
+            f"('{REGION_ID}', 'hot_season_end', '2025-11-01')) "
+            "AS t(feature_id, attribute_key, value_text)) "
+            f"TO '{directory / 'observations.parquet'}' (FORMAT PARQUET)"
+        )
+    manifest = json.loads((directory / "manifest.json").read_text())
+    manifest["files"] |= {"custom_area.parquet": {}, "observations.parquet": {}}
+    (directory / "manifest.json").write_text(json.dumps(manifest))
+    return root
+
+
+def _by_areas(report_by_areas: bool = True) -> Any:
+    project = las_palmas_template()
+    areas = CustomAreasConfig(path="areas.gpkg", report_by_areas=report_by_areas)
+    return project.model_copy(update={"custom_areas": areas})
+
+
+def test_area_maps_cover_every_map() -> None:
+    assert AREA_MAPS.keys() == MAPS.keys()
+
+
+def test_build_context_draws_areas_when_reporting_by_areas(tmp_path: Path) -> None:
+    context = build_context(
+        open_generation_snapshot(_with_areas(tmp_path)), _by_areas()
+    )
+    assert set(context.maps) == set(MAPS)
+    assert all(drawn.by_areas for drawn in context.maps.values())
+    density = context.maps["population_density"]
+    assert (density.data_min, density.data_max) == (1000.0, 3000.0)
+    # an area's gross density is not a neighbourhood's: no 25-city target
+    assert all(drawn.criteria is None for drawn in context.maps.values())
+    assert context.areas is not None
+    assert (
+        context.areas.count,
+        context.areas.adds_up,
+        context.areas.shortfall,
+        context.areas.areas_population,
+        context.areas.region_population,
+    ) == (2, True, None, 1000.0, 1000.0)
+
+
+def _edges(svg: str) -> str:
+    """The areas' outlines: the one white path ``map_svg`` draws over the fills."""
+    start = svg.index('<path fill="none" stroke="#ffffff"')
+    return svg[start : svg.index("/>", start)]
+
+
+def test_an_area_without_a_value_is_outlined_and_filled_grey(tmp_path: Path) -> None:
+    """An area with no value is no hole in the city: outlined and filled in the
+    no-data grey, and outside the map's data range."""
+    full = build_context(
+        open_generation_snapshot(_with_areas(tmp_path / "full")), _by_areas()
+    ).maps["population_density"]
+    snapshot = open_generation_snapshot(
+        _with_areas(
+            tmp_path / "gap",
+            unvalued=frozenset({("area-east", AREA_MAPS["population_density"])}),
+        )
+    )
+    drawn = build_context(snapshot, _by_areas()).maps["population_density"]
+    assert _edges(drawn.svg) == _edges(full.svg)
+    assert drawn.svg.count('<path fill="#') == 2  # the valued area's, and the grey
+    assert f'<path fill="{F.NO_DATA_FILL}"' in drawn.svg
+    alone = F.report_map(
+        "population_density",
+        [(shapely.box(0, 0, 1, 1), 1000.0)],
+        None,
+        by_areas=True,
+    )
+    assert (drawn.data_min, drawn.data_max) == (alone.data_min, alone.data_max)
+
+
+def test_a_grid_map_draws_only_its_valued_cells(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report by grid cells is as it was: a cell without a value is not drawn."""
+    passed: dict[str, list[float]] = {}
+    report_map = F.report_map
+
+    def spy(name: str, cells: Any, *args: Any, **kwargs: Any) -> Any:
+        cells = list(cells)
+        passed[name] = [v for _, v in cells]
+        return report_map(name, cells, *args, **kwargs)
+
+    monkeypatch.setattr(F, "report_map", spy)
+    build_context(
+        open_generation_snapshot(_with_areas(tmp_path)),
+        _by_areas(report_by_areas=False),
+    )
+    assert passed
+    assert all(math.isfinite(v) for values in passed.values() for v in values)
+
+
+def test_unknown_totals_neither_add_up_nor_fall_short(tmp_path: Path) -> None:
+    """A city total not computed: the areas claim nothing either way."""
+    snapshot = open_generation_snapshot(
+        _with_areas(tmp_path, region_population=math.nan)
+    )
+    context = build_context(snapshot, _by_areas())
+    assert context.areas is not None
+    assert (context.areas.adds_up, context.areas.shortfall) == (False, None)
+
+
+def test_overlapping_areas_are_painted_largest_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drawn: dict[str, bool] = {}
+    report_map = F.report_map
+
+    def spy(name: str, *args: Any, **kwargs: Any) -> Any:
+        drawn[name] = kwargs["overlapping"]
+        return report_map(name, *args, **kwargs)
+
+    monkeypatch.setattr(F, "report_map", spy)
+    for overlaps in (True, False):
+        snapshot = open_generation_snapshot(
+            _with_areas(tmp_path / str(overlaps), overlaps=overlaps)
+        )
+        build_context(snapshot, _by_areas())
+        assert set(drawn.values()) == {overlaps}
+
+
+def test_the_areas_say_when_they_overlap(tmp_path: Path) -> None:
+    snapshot = open_generation_snapshot(
+        _with_areas(tmp_path, overlaps=True, region_population=800.0)
+    )
+    context = build_context(snapshot, _by_areas())
+    assert context.areas is not None and context.areas.shortfall == "overlap"
+
+
+def test_areas_not_flagged_as_overlapping_blame_edge_slivers(tmp_path: Path) -> None:
+    """More residents in the areas than in the city, yet the file is not flagged as
+    overlapping (under the 10 m width rule): thin slivers along shared edges."""
+    snapshot = open_generation_snapshot(
+        _with_areas(tmp_path, overlaps=False, region_population=800.0)
+    )
+    context = build_context(snapshot, _by_areas())
+    assert context.areas is not None and context.areas.shortfall == "edge_slivers"
+
+
+def test_the_areas_say_why_they_fall_short_of_the_city(tmp_path: Path) -> None:
+    """Short of the city's people: under legacy GHSCI 4.16 its whole border cells
+    hold people no area does; otherwise the areas leave part of it out. The
+    methodology is the one the results were computed with, not the project's now."""
+    snapshot = open_generation_snapshot(_with_areas(tmp_path, region_population=1200.0))
+
+    def shortfall(computed_with: str | None, project_now: str) -> str | None:
+        project = _by_areas().model_copy(update={"methodology": project_now})
+        context = build_context(snapshot, project, methodology=computed_with)
+        assert context.areas is not None
+        return context.areas.shortfall
+
+    assert shortfall("legacy_v4_16", "legacy_v0") == "border_cells_whole"
+    assert shortfall("legacy_v0", "legacy_v4_16") == "partial"
+    assert shortfall(None, "legacy_v4_16") == "partial"  # as the API: none, no claim
+
+
+def test_results_methodology_is_the_one_the_city_population_records(
+    tmp_path: Path,
+) -> None:
+    """Read from the result set of the city's population, as "About these figures"
+    reads each set (``recorded_methodology``); None without one."""
+    snapshot = open_generation_snapshot(_with_areas(tmp_path, region_population=1200.0))
+    asked: list[str] = []
+
+    def result_set(set_id: Any) -> Any:
+        asked.append(str(set_id))
+        return SimpleNamespace(
+            lineage_json={
+                "methodology": methodology_identity(resolve_methodology("legacy_v4_16"))
+            },
+            parameters_json={"methodology": "legacy_v4_16"},
+        )
+
+    assert results_methodology(snapshot, MODE, result_set) == "legacy_v4_16"
+    assert asked == [RESULT_SET]
+    assert results_methodology(snapshot, "cycling", result_set) is None
+
+
+def test_build_context_falls_back_to_grid_without_published_areas(
+    tmp_path: Path,
+) -> None:
+    snapshot = open_generation_snapshot(write_snapshot(tmp_path, REGION_VALUES))
+    context = build_context(snapshot, _by_areas())
+    assert context.areas is None
+    assert not any(drawn.by_areas for drawn in context.maps.values())
+    assert context == build_context(snapshot, las_palmas_template())
+
+
+def test_grid_report_unchanged(tmp_path: Path) -> None:
+    """A project that does not report by areas gets today's report, whether or
+    not its snapshot holds areas."""
+    today = build_context(
+        open_generation_snapshot(write_snapshot(tmp_path / "today", REGION_VALUES)),
+        las_palmas_template(),
+    )
+    with_areas = open_generation_snapshot(_with_areas(tmp_path / "areas"))
+    assert build_context(with_areas, _by_areas(False)) == today
+    assert report_settings_identity(_by_areas(False)) == report_settings_identity(
+        las_palmas_template()
+    )
+
+
+def test_only_a_project_reporting_by_areas_moves_the_reports_identity() -> None:
+    identity = report_settings_identity(las_palmas_template())
+    assert report_settings_identity(_by_areas()) == identity | {
+        "custom_areas_report": True
+    }
+
+
+def test_one_predicate_decides_a_report_by_areas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report's identity, the graph's links and the drawn maps all ask
+    ``reports_by_areas``: overriding it alone turns all three off."""
+    from ghsci.assets.graph import REPORT, indicator_node, project_graph
+    from ghsci.reports import build
+
+    project = _by_areas()
+    snapshot = open_generation_snapshot(_with_areas(tmp_path))
+    area = indicator_node("area_population")
+    assert report_settings_identity(project).get("custom_areas_report") is True
+    assert all(
+        drawn.by_areas for drawn in build_context(snapshot, project).maps.values()
+    )
+    assert area in project_graph(project).parents[REPORT]
+
+    monkeypatch.setattr(build, "reports_by_areas", lambda _project: False)
+    assert "custom_areas_report" not in report_settings_identity(project)
+    assert not any(
+        drawn.by_areas for drawn in build_context(snapshot, project).maps.values()
+    )
+    assert area not in project_graph(project).parents[REPORT]
+
+
+def test_a_grid_report_keeps_its_lineage(tmp_path: Path) -> None:
+    """The areas' result sets are a report's inputs only when it draws them."""
+    snapshot = open_generation_snapshot(_with_areas(tmp_path))
+    assert result_set_ids(snapshot, MODE) == [RESULT_SET]
+    assert result_set_ids(snapshot, MODE, by_areas=True) == [RESULT_SET, AREA_SET]
+
+
+def test_a_result_sets_methodology_is_the_one_it_records() -> None:
+    """The report and the area summary read it alike: the stamped identity, else the
+    parameters (an absent key means ``legacy_v0``); none without a set."""
+    from uuid import uuid4
+
+    from ghsci.indicators.methodology import result_set_methodology
+
+    stamped = SimpleNamespace(
+        lineage_json={
+            "methodology": methodology_identity(resolve_methodology("legacy_v4_16"))
+        },
+        parameters_json={},
+    )
+    old = SimpleNamespace(lineage_json=None, parameters_json={})
+    assert result_set_methodology(uuid4(), lambda _: stamped) == "legacy_v4_16"
+    assert result_set_methodology(str(uuid4()), lambda _: old) == "legacy_v0"
+    assert result_set_methodology(None, lambda _: stamped) is None

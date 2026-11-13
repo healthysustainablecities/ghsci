@@ -132,6 +132,22 @@
 		projectId();
 		areaSlug = null;
 	});
+	// A project that reports by its areas opens on them, once per project: on
+	// walkability when the areas have it, else on the first measure.
+	// Repeats the walkability entry of the backend's AREA_MAPS (src/ghsci/indicators/builtins/custom_areas.py).
+	const OPENING_MEASURE = 'area_pop_all_cities_walkability';
+	let openedOnAreas = $state<string | null>(null);
+	$effect(() => {
+		const id = projectId();
+		if (!id || openedOnAreas === id) return;
+		if (!projectStore.config?.custom_areas?.report_by_areas) return;
+		if (!areaSummary.data?.features.length || !measures.length) return;
+		openedOnAreas = id;
+		areaSlug = measures.some((item) => item.slug === OPENING_MEASURE)
+			? OPENING_MEASURE
+			: measures[0].slug;
+		analysisPanels.setActivePanel('areas');
+	});
 	const areaMeasure = $derived(measures.find((item) => item.slug === areaSlug) ?? null);
 	const rows = $derived(areaRows(areaSummary.data, areaMeasure?.slug ?? null));
 	const areaFrame = $derived.by<AreaFrame | null>(() => {
@@ -185,6 +201,15 @@
 		},
 		get areasOverlap() {
 			return areaSummary.data?.file_overlaps ?? false;
+		},
+		get areasAddUp() {
+			const summary = areaSummary.data;
+			if (!summary?.features.length) return null;
+			return {
+				shortfall: summary.shortfall,
+				areas: summary.areas_population,
+				city: summary.region_population
+			};
 		},
 		selectAreaMeasure(slug) {
 			areaSlug = slug;

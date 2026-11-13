@@ -224,16 +224,14 @@ def test_a_ratio_rounds_only_where_its_methodology_asks() -> None:
 
 
 def test_each_predicate_counts_a_point_on_the_edge_as_it_says() -> None:
-    """DE-9IM: ``contains`` leaves a point on the boundary out, ``covers`` and
-    ``intersects`` count it."""
+    """DE-9IM: ``covers`` and ``intersects`` count a point on the boundary."""
     square = box(0, 0, 1, 1)
     shapely.prepare(square)
     x = np.array([0.5, 1.0, 2.0])  # inside, on the edge, outside
     y = np.array([0.5, 0.5, 0.5])
     assert [
-        count_in_polygon(square, x, y, predicate=p)
-        for p in ("contains", "covers", "intersects")
-    ] == [1, 2, 2]
+        count_in_polygon(square, x, y, predicate=p) for p in ("covers", "intersects")
+    ] == [2, 2]
     with pytest.raises(ValueError, match="unknown predicate"):
         count_in_polygon(square, x, y, predicate="within")  # type: ignore[arg-type]
 

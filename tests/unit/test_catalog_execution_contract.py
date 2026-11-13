@@ -232,12 +232,19 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +93 (custom areas): every area figure reads the areas, the 20 grid ones the
         # cells, and all but ``area_sqkm`` the network sentinel, for its metric CRS.
         # +45 (urban heat): the areas, the cells and the sentinel of its 15 area twins.
-        "feature_spatial_pushdown": 188,
+        # +18 (ADR 0021): the areas and the sentinel of the nine area_dest_count_*.
+        # +1 (ADR 0021): the areas of ``area_green_cover_pct``.
+        # +9 (ADR 0021): the areas, cells and sentinel of each of the three
+        # ``area_pop_z_*`` walkability z-scores.
+        # +3 (results by area): the areas, cells and sentinel of
+        # ``area_pop_all_cities_walkability``.
+        "feature_spatial_pushdown": 219,
         # +18 (G2): the destination points each category's grid and regional count
         # read (coordinates + ``category_id``).
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
         # +15 (custom areas): the sample points of the 14 means and the point count.
-        "feature_points_pushdown": 54,
+        # +9 (ADR 0021): the destinations of the nine area_dest_count_* twins.
+        "feature_points_pushdown": 63,
         # +2 (S3.6): the network sentinel the two ``grid_intersection_*`` indicators
         # read, flat like the regional intersection indicators'.
         # +27 (G2): the network sentinel (18) and the region rows (9) the destination
@@ -261,7 +268,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # their numerator and denominator.
         # +20 (urban heat): the index reads its 3 sub-indices, the class the index, the
         # flag the class, and the 15 area twins their grid base.
-        "result_values_pushdown": 131,
+        # +3 (ADR 0021): the ``area_pop_z_*`` twins each read their cell z-score.
+        # +1 (results by area): ``area_pop_all_cities_walkability`` reads its cell index.
+        "result_values_pushdown": 135,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and
@@ -288,7 +297,11 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +19 (custom areas): the people of the 18 weighted means and the area's own.
         # +37 (urban heat): 10 inputs, 11 for the sub-indices with the 2 valid shares,
         # and the people of its 15 area twins.
-        "observation_values_pushdown": 64,
+        # +1 (ADR 0021): area_green_cover_pct reads the area's green_share.
+        # +3 (ADR 0021): the ``area_pop_z_*`` twins each read ``population_total``.
+        # +1 (results by area): ``area_pop_all_cities_walkability`` reads
+        # ``population_total``.
+        "observation_values_pushdown": 69,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

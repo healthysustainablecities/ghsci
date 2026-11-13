@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import json
 import math
+import random
+import re
+import time
 from pathlib import Path
 
 import pytest
@@ -271,3 +274,204 @@ def test_large_green_spaces_lie_over_the_access_map() -> None:
     drawn = F.report_map("green_space_access", [cell], None, on_top=[park])
     assert "#8ecc3c" in drawn.svg and "#8ecc3c" not in plain.svg
     assert drawn.svg.index("#facdfa") < drawn.svg.index("#8ecc3c")
+
+
+def test_area_heat_vulnerability_is_a_percentage() -> None:
+    """By area, heat vulnerability is the share of residents in the most
+    vulnerable class: a 0-100 % scale, not five classes. Every other map keeps
+    its grid kind."""
+    kind = F.map_kind("heat_vulnerability", True)
+    assert kind.value_range == (0.0, 100.0)
+    assert kind.classes == 0
+    assert F.map_kind("heat_vulnerability", False) == F.MAP_KINDS["heat_vulnerability"]
+    assert F.map_kind("walkability", True) == F.MAP_KINDS["walkability"]
+
+
+def test_area_green_space_access_draws_zero_as_the_ramps_white_end() -> None:
+    """By area, 0 % is a value (the white end of the ramp), not an absent one;
+    NaN has no colour on the scale (``report_map`` greys it), and the grid map keeps its cells of no access undrawn."""
+    kind = F.map_kind("green_space_access", True)
+    grid = F.map_kind("green_space_access", False)
+    assert grid == F.MAP_KINDS["green_space_access"]
+    assert grid.empty_at_zero
+    assert not kind.empty_at_zero
+    colours = F.palette(kind)
+    assert colours[0] == "#ffffff"
+    assert F.cell_colour(kind, 0.0, 0.0, 100.0, colours) == "#ffffff"
+    assert F.cell_colour(kind, float("nan"), 0.0, 100.0, colours) is None
+    assert F.cell_colour(grid, 0.0, 0.0, 100.0, F.palette(grid)) is None
+
+
+def test_map_svg_outlines_areas() -> None:
+    """Two neighbouring areas of one colour stay two: their outlines are drawn."""
+    colour = F.batlow_hex(0, 0, 1)
+    areas = [
+        (shapely.box(0, 0, 100, 100), colour),
+        (shapely.box(100, 0, 200, 100), colour),
+    ]
+    extent = (0.0, 0.0, 200.0, 100.0)
+    outlined = F.map_svg(areas, extent=extent, width_pt=200, outline=True)
+    plain = F.map_svg(areas, extent=extent, width_pt=200)
+    outline = '<path fill="none" stroke="#ffffff" stroke-width="0.5"'
+    assert outlined.count(outline) == 1
+    assert outline not in plain
+    assert outlined.index("</g>") < outlined.index(outline)  # over the fills
+    path = outlined[outlined.index(outline) :]
+    assert "M100 0L100 100" in path or "M100 100L100 0" in path  # the shared edge
+
+
+def test_an_area_map_says_so_and_outlines_its_areas() -> None:
+    areas = [(shapely.box(0, 0, 100, 100), 20.0), (shapely.box(100, 0, 200, 100), 80.0)]
+    drawn = F.report_map("heat_vulnerability", areas, None, by_areas=True)
+    assert drawn.by_areas
+    assert 'stroke="#ffffff"' in drawn.svg
+    grid = F.report_map("walkability", areas, None)
+    assert not grid.by_areas and 'stroke="#ffffff"' not in grid.svg
+
+
+def test_an_area_map_is_framed_on_the_areas_and_the_region() -> None:
+    """Areas covering part of the city do not crop its boundary: the extent covers
+    the region's bounds too. A grid map keeps the cells' extent."""
+    region = shapely.box(0, 0, 1000, 500)
+    areas = [
+        (shapely.box(100, 100, 200, 200), 20.0),
+        (shapely.box(200, 100, 300, 200), 80.0),
+    ]
+    drawn = F.report_map("heat_vulnerability", areas, region, by_areas=True)
+    xmin, ymin, xmax, ymax = drawn.extent
+    assert xmin <= 0 and ymin <= 0 and xmax >= 1000 and ymax >= 500
+    assert drawn.extent == F.distribution_extent(region.bounds)
+    grid = F.report_map("walkability", areas, region)
+    assert grid.extent == F.distribution_extent((100, 100, 300, 200))
+
+
+def test_overlapping_areas_are_painted_largest_first() -> None:
+    """A barrio inside its district stays visible: overlapping areas are filled one
+    by one, largest first, whatever their colours or their order in the file."""
+    district, barrio = shapely.box(0, 0, 200, 200), shapely.box(50, 50, 100, 100)
+    areas = [(barrio, "#111111"), (district, "#eeeeee")]
+    extent = (0.0, 0.0, 200.0, 200.0)
+    svg = F.map_svg(areas, extent=extent, width_pt=200, outline=True, overlapping=True)
+    assert svg.index('fill="#eeeeee"') < svg.index('fill="#111111"')
+    assert 'stroke="#ffffff"' in svg  # the outlines stay
+    drawn = F.report_map(
+        "public_transport",
+        [(barrio, 90.0), (district, 10.0)],
+        None,
+        by_areas=True,
+        overlapping=True,
+    )
+    district_fill = F.batlow_hex(10.0, 0.0, 100.0)
+    barrio_fill = F.batlow_hex(90.0, 0.0, 100.0)
+    assert drawn.svg.index(f'fill="{district_fill}"') < drawn.svg.index(
+        f'fill="{barrio_fill}"'
+    )
+
+
+def test_areas_that_do_not_overlap_are_painted_by_colour() -> None:
+    """Without overlap the map is drawn as before, one path per colour."""
+    areas = [
+        (shapely.box(0, 0, 100, 100), "#111111"),
+        (shapely.box(100, 0, 200, 100), "#111111"),
+    ]
+    extent = (0.0, 0.0, 200.0, 100.0)
+    svg = F.map_svg(areas, extent=extent, width_pt=200, outline=True)
+    assert svg.count('fill="#111111"') == 1
+
+
+def _fills(svg: str) -> list[str]:
+    """The fill colours of ``svg``'s filled paths, in drawing order."""
+    return re.findall(r'<path fill="(#[0-9a-f]{6})"', svg)
+
+
+@pytest.mark.parametrize("name", sorted(F.MAP_KINDS))
+def test_the_no_data_grey_is_no_colour_an_area_map_can_draw(name: str) -> None:
+    """An area with no value reads as neither end of the scale nor anything
+    between: its grey is not in the area kind's palette, nor on batlow."""
+    kind = F.map_kind(name, True)
+    colours = F.palette(kind)
+    assert F.NO_DATA_FILL == "#c8c8c8"
+    assert F.NO_DATA_FILL not in (colours[0], colours[-1])
+    assert F.NO_DATA_FILL not in colours
+    assert F.NO_DATA_FILL not in F.palette(F.MAP_KINDS["walkability"])  # batlow
+
+
+def test_a_green_access_area_at_zero_and_one_with_no_value_differ() -> None:
+    """0 % is the ramp's white end; no value is the no-data grey."""
+    areas = [
+        (shapely.box(0, 0, 100, 100), 0.0),
+        (shapely.box(100, 0, 200, 100), math.nan),
+    ]
+    drawn = F.report_map("green_space_access", areas, None, by_areas=True)
+    fills = _fills(drawn.svg)
+    assert sorted(fills) == sorted(["#ffffff", F.NO_DATA_FILL])
+    assert 'stroke="#ffffff" stroke-width="0.5"' in drawn.svg  # still outlined
+
+
+@pytest.mark.parametrize("overlapping", [False, True])
+def test_an_area_with_no_value_is_filled_grey(overlapping: bool) -> None:
+    areas = [
+        (shapely.box(0, 0, 100, 100), math.nan),
+        (shapely.box(100, 0, 200, 100), 50.0),
+    ]
+    drawn = F.report_map(
+        "walkability", areas, None, by_areas=True, overlapping=overlapping
+    )
+    assert F.NO_DATA_FILL in _fills(drawn.svg)
+    assert 'stroke="#ffffff" stroke-width="0.5"' in drawn.svg
+
+
+def test_an_unvalued_barrio_is_grey_over_its_valued_district() -> None:
+    """Overlapping: the barrio's grey is drawn after the district, so the
+    district's colour does not show through it."""
+    district, barrio = shapely.box(0, 0, 200, 200), shapely.box(50, 50, 100, 100)
+    drawn = F.report_map(
+        "public_transport",
+        [(barrio, math.nan), (district, 10.0)],
+        None,
+        by_areas=True,
+        overlapping=True,
+    )
+    assert _fills(drawn.svg) == [F.batlow_hex(10.0, 0.0, 100.0), F.NO_DATA_FILL]
+
+
+def test_a_valued_barrio_is_drawn_over_its_unvalued_districts_grey() -> None:
+    district, barrio = shapely.box(0, 0, 200, 200), shapely.box(50, 50, 100, 100)
+    drawn = F.report_map(
+        "public_transport",
+        [(barrio, 90.0), (district, math.nan)],
+        None,
+        by_areas=True,
+        overlapping=True,
+    )
+    assert _fills(drawn.svg) == [F.NO_DATA_FILL, F.batlow_hex(90.0, 0.0, 100.0)]
+
+
+def test_a_grid_map_leaves_cells_with_no_value_unfilled() -> None:
+    cells = [
+        (shapely.box(0, 0, 100, 100), math.nan),
+        (shapely.box(100, 0, 200, 100), 50.0),
+    ]
+    drawn = F.report_map("walkability", cells, None)
+    assert F.NO_DATA_FILL not in drawn.svg
+    assert len(_fills(drawn.svg)) == 1
+
+
+def test_a_map_of_1600_overlapping_areas_30_percent_unvalued_is_quick() -> None:
+    """1,616 nested areas, 30 % with no value, draw in well under 5 s."""
+    rng = random.Random(29)
+    areas: list[tuple[shapely.Geometry, float]] = []
+    for i in range(101):
+        x, y = (i % 11) * 100, (i // 11) * 100
+        areas.append((shapely.box(x - 2, y - 2, x + 102, y + 102), rng.random() * 100))
+        for k in range(15):
+            bx, by = x + 5 + (k % 4) * 23, y + 5 + (k // 4) * 23
+            areas.append((shapely.box(bx, by, bx + 20, by + 20), rng.random() * 100))
+    areas = [(g, math.nan if rng.random() < 0.3 else v) for g, v in areas]
+    assert len(areas) == 1616
+    start = time.perf_counter()
+    drawn = F.report_map(
+        "green_space_access", areas, None, by_areas=True, overlapping=True
+    )
+    assert time.perf_counter() - start < 5
+    assert F.NO_DATA_FILL in drawn.svg

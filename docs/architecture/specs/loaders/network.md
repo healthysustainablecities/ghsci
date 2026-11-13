@@ -6,6 +6,7 @@ provider: derived
 standardized_contract: network_v1
 transformation_steps: [derive]
 upstream_loaders: [osm, region]
+optional_upstream_loaders: []
 produces_feature_types: [network]
 produces_relationship_kinds: []
 produces_observation_keys: []

@@ -22,7 +22,7 @@ import hashlib
 import json
 import math
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from importlib import resources
 from itertools import chain, repeat
@@ -228,15 +228,25 @@ def map_svg(
     fill_opacity: float = 1.0,
     boundary: Any = None,
     on_top: Sequence[Any] = (),
+    outline: bool = False,
+    overlapping: bool = False,
+    edges: Any = None,
 ) -> str:
     """A text-free SVG map: ``cells`` (projected shapely polygons, each with
     its fill colour or None for no fill) inside ``extent``, drawn ``width_pt``
     points wide, over an optional ``boundary`` outline in black at 50% opacity
     (legacy: line width 1, alpha 0.5), under the polygons ``on_top`` in legacy's
-    green space green.
+    green space green. With ``outline`` every polygon's edge is drawn in white
+    over the fills, so neighbours of one colour (areas, not cells) stay apart;
+    ``edges``, when given, is that outline already computed (``polygon_edges`` of
+    the polygons in ``cells``, in their order), shared by every map of one report.
 
     Cells of one colour are drawn as one path, and ``fill_opacity`` applies to
     the cells as a whole (no seams, no double opacity where colours meet).
+    ``overlapping`` polygons (areas that overlap) are filled one by one instead,
+    largest first, so an area inside another is painted over it and stays seen.
+    A polygon with no fill is only outlined (``report_map`` gives an area with
+    no value ``NO_DATA_FILL``, so it is painted like any other).
     Coordinates are snapped to a 0.1 pt grid and normalised, so the same cells
     give the same bytes on any machine.
     """
@@ -251,31 +261,38 @@ def map_svg(
         )
         return shapely.normalize(shapely.set_precision(flipped, SVG_GRID))
 
-    by_colour: dict[str, list[Any]] = {}
-    for geometry, colour in cells:
-        if colour is not None:
-            by_colour.setdefault(colour, []).append(geometry)
+    cells = list(cells)
+    coloured = [(geometry, colour) for geometry, colour in cells if colour is not None]
+    fills = _largest_first(coloured) if overlapping else _merged_by_colour(coloured)
+    if not outline:
+        edges = None
+    elif edges is None:
+        edges = polygon_edges([geometry for geometry, _ in cells])
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(width_pt)} '
         f'{_n(height_pt)}" width="{_n(width_pt)}pt" height="{_n(height_pt)}pt">'
     ]
     if boundary is not None:  # under the cells, as legacy plots it first
-        outline = to_svg(shapely.boundary(boundary))
+        region_edge = to_svg(shapely.boundary(boundary))
         parts.append(
             f'<path fill="none" stroke="#000000" stroke-opacity="0.5" '
-            f'stroke-width="1" d="{_path(outline)}"/>'
+            f'stroke-width="1" d="{_path(region_edge)}"/>'
         )
     # One group at the cells' opacity, each colour outlined in itself: where two
     # colours meet they overlap by the outline instead of leaving a hairline
     # seam, and the overlap is composited before the group's opacity applies.
     parts.append("<g>" if fill_opacity == 1 else f'<g opacity="{fill_opacity:g}">')
-    for colour in sorted(by_colour):
-        shape = to_svg(_merge(by_colour[colour]))
+    for shape, colour in fills:
         parts.append(
             f'<path fill="{colour}" stroke="{colour}" stroke-width="{_SEAM:g}" '
-            f'fill-rule="evenodd" d="{_path(shape)}"/>'
+            f'fill-rule="evenodd" d="{_path(to_svg(shape))}"/>'
         )
     parts.append("</g>")
+    if edges is not None:
+        parts.append(
+            f'<path fill="none" stroke="#ffffff" stroke-width="{_AREA_EDGE:g}" '
+            f'd="{_path(to_svg(edges))}"/>'
+        )
     if len(on_top):
         parts.append(
             f'<path fill="{_GREEN_SPACE}" fill-opacity="{fill_opacity:g}" '
@@ -283,6 +300,37 @@ def map_svg(
         )
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
+
+
+def _largest_first(coloured: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
+    """Overlapping polygons, each filled on its own, largest first: one inside
+    another is painted over it and stays seen."""
+    return sorted(coloured, key=lambda cell: -shapely.area(cell[0]))
+
+
+def _merged_by_colour(coloured: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
+    """The polygons of each colour merged into one shape, by colour: no seams
+    between cells of one colour."""
+    by_colour: dict[str, list[Any]] = {}
+    for geometry, colour in coloured:
+        by_colour.setdefault(colour, []).append(geometry)
+    return [(_merge(by_colour[colour]), colour) for colour in sorted(by_colour)]
+
+
+def polygon_edges(geometries: list[Any]) -> Any | None:
+    """Every polygon's edge as one shape, an edge two polygons share once; None
+    without polygons."""
+    if not geometries:
+        return None
+    return shapely.union_all([shapely.boundary(g) for g in geometries])
+
+
+NO_DATA_FILL = "#c8c8c8"
+"""The fill of an area with no value on a map by areas: a neutral grey, no colour
+any area map's scale can draw. A grid map leaves its cells with none unfilled."""
+
+_AREA_EDGE = 0.5
+"""The width, in points, of the white edge ``map_svg`` draws around each area."""
 
 
 def _merge(geometries: list[Any]) -> Any:
@@ -461,6 +509,22 @@ MAP_KINDS: dict[str, MapKind] = {
         False, (1.0, 6.0), (1.5, 5.5), classes=5, captioned=True
     ),
 }
+
+
+#: An area map that is not its grid map's kind. By area, heat vulnerability is the
+#: share of residents in the most vulnerable class, 0 to 100 %, not five classes; and
+#: green space access draws 0 % rather than leaving it undrawn.
+AREA_MAP_KINDS: dict[str, MapKind] = {
+    "heat_vulnerability": MapKind(False, (0.0, 100.0), (0.0, 100.0), captioned=True),
+    # An area at 0 % is a value, the ramp's white end; one with none is grey.
+    "green_space_access": replace(MAP_KINDS["green_space_access"], empty_at_zero=False),
+}
+
+
+def map_kind(name: str, by_areas: bool) -> MapKind:
+    """How a map is drawn: its grid kind, or for areas its ``AREA_MAP_KINDS`` one
+    where it has one."""
+    return AREA_MAP_KINDS.get(name, MAP_KINDS[name]) if by_areas else MAP_KINDS[name]
 
 
 def palette(kind: MapKind) -> list[str]:
@@ -879,20 +943,32 @@ def report_map(
     boundary: Any,
     criteria: float | None = None,
     on_top: Sequence[Any] = (),
+    by_areas: bool = False,
+    overlapping: bool = False,
+    edges: Any = None,
 ) -> ReportMap:
     """A map for the report: ``cells`` (projected polygons with their value;
     NaN for none) coloured as legacy colours them, inside legacy's extent, with
-    the polygons ``on_top`` over them."""
-    kind = MAP_KINDS[name]
+    the polygons ``on_top`` over them. ``by_areas``: the polygons are custom
+    areas, drawn on their area kind (``map_kind``), an area with no value in
+    ``NO_DATA_FILL``, outlined, and framed on the areas and ``boundary`` together;
+    ``overlapping``: they overlap, and are painted largest first (``map_svg``);
+    ``edges``: their outline, computed once per report (``map_svg``)."""
+    kind = map_kind(name, by_areas)
     geometries, values = zip(*cells, strict=True)
     finite = [v for v in values if not math.isnan(v)]
     data_min, data_max = (min(finite), max(finite)) if finite else (0.0, 1.0)
-    if kind.data_ends and data_max == data_min:
-        data_max = data_min + 1  # a scale needs two ends
+    if (kind.data_ends or kind.value_range is None) and data_max == data_min:
+        data_max = data_min + 1  # a scale needs two ends (one area: one value)
     vmin, vmax = kind.value_range or (data_min, data_max)
     if name == "walkability":  # clipped before plotting (``_utils.py`` :547-549)
         values = tuple(v if math.isnan(v) else min(6.0, max(-6.0, v)) for v in values)
-    extent = distribution_extent(shapely.total_bounds(list(geometries)).tolist())
+    # An area map is framed on the city too: areas covering part of it must not
+    # crop its boundary. A grid map keeps legacy's extent, the cells'.
+    framed = (
+        [*geometries, boundary] if by_areas and boundary is not None else geometries
+    )
+    extent = distribution_extent(shapely.total_bounds(list(framed)).tolist())
     ax, _ = _divide(
         (0.125 * MAP_WIDTH, 0.11 * MAP_HEIGHT, 0.775 * MAP_WIDTH, 0.77 * MAP_HEIGHT),
         extent[2] - extent[0],
@@ -903,7 +979,12 @@ def report_map(
     svg = map_svg(
         zip(
             geometries,
-            (cell_colour(kind, v, vmin, vmax, colours) for v in values),
+            (
+                NO_DATA_FILL
+                if by_areas and math.isnan(v)
+                else cell_colour(kind, v, vmin, vmax, colours)
+                for v in values
+            ),
             strict=True,
         ),
         extent=extent,
@@ -911,9 +992,17 @@ def report_map(
         fill_opacity=kind.opacity,
         boundary=boundary,
         on_top=on_top,
+        outline=by_areas,
+        overlapping=overlapping,
+        edges=edges,
     )
     return ReportMap(
-        svg=svg, extent=extent, data_min=data_min, data_max=data_max, criteria=criteria
+        svg=svg,
+        extent=extent,
+        data_min=data_min,
+        data_max=data_max,
+        criteria=criteria,
+        by_areas=by_areas,
     )
 
 
@@ -999,6 +1088,7 @@ __all__ = [
     "CONTEXT_MAP_HEIGHT",
     "CONTEXT_MAP_WIDTH",
     "MAP_HEIGHT",
+    "AREA_MAP_KINDS",
     "MAP_KINDS",
     "MAP_WIDTH",
     "MapKind",
@@ -1026,9 +1116,11 @@ __all__ = [
     "distribution_extent",
     "eng_mantissa",
     "map_file",
+    "map_kind",
     "map_layout",
     "map_overlay_svg",
     "map_svg",
+    "polygon_edges",
     "picture_file",
     "max_n_locator",
     "north_arrow_tip",

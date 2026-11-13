@@ -116,7 +116,7 @@ def test_a_cell_counts_its_destinations_edge_inclusive_and_an_empty_cell_holds_z
     pois = _pois(
         (0.5, 0.5, "restaurant"),
         (0.2, 0.7, "restaurant"),
-        (1.0, 0.5, "restaurant"),  # on the edge A shares with B: in both
+        (1.0, 0.5, "restaurant"),  # on the edge A shares with B: in exactly one
         (1.5, 0.5, "cafe"),
         (9.0, 9.0, "restaurant"),  # in no cell
     )
@@ -126,7 +126,10 @@ def test_a_cell_counts_its_destinations_edge_inclusive_and_an_empty_cell_holds_z
         batch = _kernel(slug)(_CTX, inputs, None)
         return dict(zip(batch.feature_ids, batch.values, strict=True))
 
-    assert counts("grid_dest_count_restaurant") == {a.id: 3, b.id: 1, empty.id: 0}
+    restaurants = counts("grid_dest_count_restaurant")
+    assert restaurants[empty.id] == 0
+    # The edge point is drawn into A or B, never both: A holds 2 or 3, B the rest.
+    assert (restaurants[a.id], restaurants[b.id]) in {(2, 1), (3, 0)}
     assert counts("grid_dest_count_cafe") == {a.id: 0, b.id: 1, empty.id: 0}
     assert counts("grid_dest_count_bar") == {a.id: 0, b.id: 0, empty.id: 0}
 

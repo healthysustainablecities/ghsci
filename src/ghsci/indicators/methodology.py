@@ -18,12 +18,14 @@ ABSENCE of the key means ``legacy_v0`` by definition. A methodology change
 therefore mints new result sets and supersedes old ones through the existing
 status machinery; no schema change, no new lineage table.
 
-``legacy_v0`` is frozen: it reproduces the pre-review pipeline exactly and is
-pinned by parity fixtures. ``v1`` fields are switched on by their own PRs; a
-field listed here before its implementing PR lands simply has no reader yet.
+``legacy_v0`` is frozen: it reproduces the pre-review pipeline exactly, except
+for the ADR 0021 point and share rules, and is pinned by parity fixtures. ``v1`` fields are switched on by their own PRs; a field
+listed here before its implementing PR lands simply has no reader yet.
 
 ``legacy_v4_16`` reproduces legacy GHSCI (``global-indicators`` 4.16, main @
-08f9614e), rule by rule. It starts as ``legacy_v0`` and each step of the parity
+08f9614e), rule by rule, bit for bit except that a value outside a declared bound by
+at most 1e-9 × max(1, |bound|) is stored at the bound (``snap_to_bounds``, ADR 0021
+decision 6). It starts as ``legacy_v0`` and each step of the parity
 plan switches one rule here once it reproduces legacy's reference run; it is
 frozen when every legacy indicator does. Until then a field equal to
 ``legacy_v0``'s has not been aligned yet, which is not the same as checked.
@@ -38,10 +40,13 @@ without moving any hash or fingerprint.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from typing import Any, Literal
+from uuid import UUID
 
 from ghsci._hashing import canonical_digest
+from ghsci.storage.ids import IndicatorResultSetId
 
 MethodologyVersion = Literal["legacy_v0", "v1", "legacy_v4_16"]
 
@@ -116,22 +121,30 @@ class MethodologyPolicy:
     Raise it where boundaries are drawn loosely, lower it where the data are
     precise and a stricter entrance model is wanted."""
     population_border_cells: Literal["share", "whole"]
-    """How a grid cell cut by the region's boundary counts toward the region's
-    population and population density (``region_population``, ``pop_per_sqkm``).
+    """How a grid cell cut by an area's boundary counts toward that area's
+    population. It governs exactly:
 
-    ``"share"`` counts the share of its people that lives inside the region (its
-    ``analysis_region_overlap_fraction``): the population of the region.
-    ``"whole"`` counts all of its people, as legacy GHSCI's "Population estimate"
-    sums every cell that touches the region (``_04``). That also counts the border
-    cells' people who live outside the region (1.1 % more in Las Palmas) and grows
-    with the cell size, so it is the legacy-parity rule only
-    (``docs/architecture/METHODOLOGY_DECISIONS.md``, "A region's population
-    counts its border cells by share").
-
-    The same choice weights the regional population-weighted means (``pop_pct_*``,
-    ``pop_walkability``, ...): a cell that has a value weighs all its people under
-    ``"whole"`` (legacy's ``pop_est``) and only the share inside the region under
-    ``"share"``."""
+    - the region's population and density (``region_population``,
+      ``pop_per_sqkm``): ``"share"`` counts the share of the cell's people that
+      lives inside the region (its ``analysis_region_overlap_fraction``);
+      ``"whole"`` counts all of them, as legacy GHSCI's "Population estimate" sums
+      every cell that touches the region (``_04``). That also counts the border
+      cells' people who live outside the region (1.1 % more in Las Palmas) and
+      grows with the cell size, so it is the legacy-parity rule only
+      (``docs/architecture/METHODOLOGY_DECISIONS.md``, "A region's population
+      counts its border cells by share");
+    - the regional population-weighted means (``pop_pct_*``, ``pop_walkability``,
+      ...): a cell that has a value weighs all its people under ``"whole"``
+      (legacy's ``pop_est``) and only the share inside the region under
+      ``"share"``;
+    - the custom-area share source: stored shares under ``"share"``, the planar
+      overlap under ``"whole"``;
+    - whether the custom-areas loader stores shares at all (``"share"`` only)."""
+    grid_point_ownership: Literal["one_owner", "legacy_predicates"]
+    """How a destination or intersection on the edge two grid cells share is
+    counted: ``one_owner`` — in one cell, by the seeded draw (ADR 0021);
+    ``legacy_predicates`` — legacy GHSCI's ``ST_Intersects`` for destinations
+    (every touching cell) and ``ST_Contains`` for intersections (neither cell)."""
     population_density_integer: bool
     """Report the region's population density (``pop_per_sqkm``) as a whole number,
     rounded half to even, as legacy GHSCI stores "Population per sqkm" in an
@@ -513,6 +526,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         open_space_entry_interval_m=20.0,
         open_space_network_gate_m=30.0,
         population_border_cells="share",
+        grid_point_ownership="one_owner",
         population_density_integer=False,
         network_construction="bidirectional",
         network_dangle_prune_fraction=None,
@@ -569,6 +583,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         open_space_entry_interval_m=20.0,
         open_space_network_gate_m=30.0,
         population_border_cells="share",
+        grid_point_ownership="one_owner",
         population_density_integer=False,
         network_construction="bidirectional",
         network_dangle_prune_fraction=None,
@@ -598,7 +613,9 @@ _POLICIES: dict[str, MethodologyPolicy] = {
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
-    # cells whole, its density is a whole number, the study region's buffer is
+    # cells whole, a point on the edge two grid cells share follows legacy's
+    # predicates (every touching cell for a destination, neither for an
+    # intersection), its density is a whole number, the study region's buffer is
     # drawn with PostGIS's 8 segments per quarter circle, and the street network is
     # built the way legacy built it (a directed read folded into one edge per
     # street, dead ends under half the sample interval dropped), and an
@@ -620,6 +637,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         open_space_entry_interval_m=20.0,
         open_space_network_gate_m=30.0,
         population_border_cells="whole",
+        grid_point_ownership="legacy_predicates",
         population_density_integer=True,
         network_construction="legacy_directed_fold",
         network_dangle_prune_fraction=0.5,
@@ -720,6 +738,23 @@ def recorded_methodology(
     return {"version": version, "label": version, "policy_sha256": None}
 
 
+def result_set_methodology(
+    result_set_id: str | UUID | None,
+    result_set: Callable[[IndicatorResultSetId], Any],
+) -> str | None:
+    """The version of the methodology the result set ``result_set_id`` was computed
+    with, as the set records it (:func:`recorded_methodology`; ``result_set(id)``
+    reads it). None without a set: no run yet, so no claim."""
+    if result_set_id is None:
+        return None
+    published = result_set(IndicatorResultSetId(UUID(str(result_set_id))))
+    return str(
+        recorded_methodology(published.lineage_json, published.parameters_json)[
+            "version"
+        ]
+    )
+
+
 __all__ = [
     "DEFAULT_METHODOLOGY",
     "MethodologyPolicy",
@@ -729,4 +764,5 @@ __all__ = [
     "policy_sha256",
     "recorded_methodology",
     "resolve_methodology",
+    "result_set_methodology",
 ]

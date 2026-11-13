@@ -152,6 +152,20 @@ export const HOVER_ACCENT: Record<PaintTheme, string> = {
 	dark: '#f8fafc'
 };
 
+/** The user's custom areas outlined: on the results map and the settings preview.
+ *  Solid, not the grid's faint seam — a few polygons, and the outline may be all
+ *  there is. */
+export function areaOutlinePaint(theme: PaintTheme) {
+	return { 'line-color': HOVER_ACCENT[theme], 'line-width': 1.2 };
+}
+
+/** The parts of custom areas outside the study region on the settings preview:
+ *  greyed, as they are cut off before anything is counted. */
+export const AREA_OUTSIDE_FILL_PAINT = { 'fill-color': '#6b7280', 'fill-opacity': 0.35 };
+
+/** The custom areas that overlap another on the settings preview: tinted amber. */
+export const AREA_OVERLAP_FILL_PAINT = { 'fill-color': '#f59e0b', 'fill-opacity': 0.25 };
+
 /** Casing around a hovered point so it reads above its neighbours. */
 export const HOVER_HALO: Record<PaintTheme, string> = {
 	light: '#0f172a',

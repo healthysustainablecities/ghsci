@@ -6,6 +6,7 @@ provider: derived
 standardized_contract: vector_v1
 transformation_steps: [derive]
 upstream_loaders: [region]
+optional_upstream_loaders: []
 produces_feature_types: [grid_cell]
 produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
@@ -69,7 +70,7 @@ governed denominator surface.
 | `analysis_planar_fraction` | `bool` | `False` | — | Stamp each cell with `analysis_region_planar_fraction`: the share of its planar area, in the CRS the grid is built in (`resample_crs`, `grid_crs`, the canonical grid's CRS), that lies inside the analysis region. Resolver-owned from the methodology (`grid_cell_min_inside`); left out of the dump while `False`. |
 | `planar_cell_area` | `bool` | `False` | — | Stamp `area_km2` with the planar area of the lattice cell, in the CRS the grid is built in (`w * h / 10^6` for a `w` by `h` metre cell, legacy's `ST_Area(geom) / 10^6`), instead of the area of its footprint on the ellipsoid. A lattice with no metric cell (a geographic raster's pixels) keeps the geodesic area. Resolver-owned from the methodology (`cell_area`); left out of the dump while `False`. |
 | `exact_cell_bounds` | `bool` | `False` | raster pixels only | Stamp each cell with `cell_bounds_m` (`[minx, miny, maxx, maxy]`) and `cell_bounds_crs`: its exact box in the CRS the grid is built in, `c + col * a` and `f + row * e` from the raster's transform, which is what GDAL writes for a pixel. Resampled (the transform is in the resample audit) or native and projected; a fishnet, a canonical lattice, a geographic or a rotated raster get none. Resolver-owned from the methodology (`cell_bounds`); left out of the dump while `False`. |
-| `grid_method` | `Literal["raster_pixels","metric_regular","canonical"]` | threaded from `aggregation.method` (the default `legacy_grid` threads as `raster_pixels` with `resample_m: 100`) | — | Grid construction strategy. The default is legacy GHSCI's grid; `canonical` uses a registered lattice (the canonical grid); a `metric_regular` fishnet is independent of the population product. |
+| `grid_method` | `Literal["raster_pixels","metric_regular","canonical"]` | threaded from `aggregation.method` (`legacy_grid` threads as `raster_pixels` with `resample_m: 100`) | — | Grid construction strategy. The default is `canonical`, a registered lattice (the canonical grid); `legacy_grid` is legacy GHSCI's grid; a `metric_regular` fishnet is independent of the population product. |
 | `active_grid_name` | `str \| None` | `None` | canonical | Registry selector — the `g1` Mollweide ladder: `g1_mollweide_100m` / `200m` / `500m` / `1000m` (ADR 0009; `GET /api/v1/catalog/grids` lists them). The loader computes and persists the geometry-only `grid_id`; a registry name is not itself an id. |
 | `dataset_id` | `str \| None` | `None` | canonical | Certified product id from a built-in preset, or `custom:<content-sha256>` for an operator declaration. |
 | `value_semantics` | `Literal["count","density"] \| None` | `None` | allocated grids | Must be `count` for metric or canonical allocation. It is never inferred from unit, filename, or provider. |
@@ -165,8 +166,16 @@ pixels with the estimator that gave the cell its value (exactextract over
 pixel: the area fraction assumed it across the whole cell, and at a coarse grain or
 on a coastline put people where the pixels say there are none (11.9% of Las Palmas
 at 1000 m). Where a cell is one source pixel (GHS-POP on the canonical grid's 100 m
-level, `raster_pixels`) the two fractions are the same number and only the area
-fraction is computed; a cell holding no population keeps its area fraction. There
+level, `raster_pixels` without `resample_m`) the two fractions are the same number and
+only the area fraction is computed, and `population_share_basis` is `"area"`. Every
+multi-pixel cell gets `population_share_basis = "pixels"` and the share
+P(cell ∩ boundary) ÷ P(cell), both measured on the source pixels in one call
+(`population_shares`, `pieces_population`); a cell holding no population keeps its
+area fraction. A `raster_pixels` run with `resample_m` (the Standard grid,
+`legacy_grid`) builds its cells from resampled pixels, so `RasterGridLoader.derive_columnar`
+restamps the batch afterwards: it recomputes the share of every cell the boundary cuts
+(0 < area fraction < 1, holding people) with `population_shares` against the original
+raster, keeps the others' shares, and sets the basis to `"pixels"` on every cell. There
 is **no membership threshold**. The
 previous rule admitted a cell at ≥10 % overlap and dropped it below, so a cell 9.9 %
 inside contributed nothing while one 10.1 % inside contributed its entire population —
@@ -184,6 +193,7 @@ full-cell area. Apportioning is the *aggregation's* job, not the cell's.
 | `acquisition_region_overlap_fraction` | the **buffered acquisition** polygon (`region_record_ref`) | planar, in the mode's working CRS | a diagnostic: how much of the pixel the vectoriser reached for. With a buffer it is ~1.0 for essentially every cell and carries **no** boundary information. |
 | `analysis_region_area_fraction` | the **unbuffered `project_region`** (`analysis_region_record_ref`) | **geodesic** area | membership: the containment edge and all regional grouping. |
 | `analysis_region_overlap_fraction` | the **unbuffered `project_region`** | population share, on the source pixels | *the* analytical weight: every regional population total and population-weighted mean. |
+| `population_share_basis` | (not a fraction) | `"area"`: the cell is one native source pixel (the canonical grid at a pixel-congruent level, or `raster_pixels` without `resample_m`), so the area fraction is the share (`_raster_grid_core.py`). `"pixels"`: every multi-pixel cell (coarser and off-frame canonical levels, metric_regular, and the resampled restamp in `RasterGridLoader.derive_columnar`), whose share is P(cell ∩ boundary) ÷ P(cell) on the source pixels. | tells `CustomAreasLoader` which cells need the raster opened; `"area"` cells take the area share without it. |
 
 The old `area_intersection_pct` was the former under a name that sounded like the
 latter. It is removed outright, not aliased.

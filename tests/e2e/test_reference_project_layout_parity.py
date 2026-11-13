@@ -145,8 +145,8 @@ def _results(data: Path) -> tuple[dict[tuple[Any, ...], tuple[Any, ...]], Any]:
 @pytest.mark.parametrize(
     "methodology",
     [
-        pytest.param("legacy_v0", marks=pytest.mark.slow),
-        "legacy_v4_16",  # the default
+        "legacy_v0",  # the default
+        pytest.param("legacy_v4_16", marks=pytest.mark.slow),
         pytest.param("v1", marks=pytest.mark.slow),
     ],
 )

@@ -8,7 +8,7 @@ The data pipeline converts validated project intent and raw sources into canonic
 
 ## Quick reference
 
-**Four zones (Raw → Standardized → Curated → Serving)** with explicit contracts at each boundary. **Loaders** are the unit of code that produces canonical features or observations; they chain via `upstream_loaders` to form a DAG. There is no separate "feature deriver" abstraction — derivation is a loader whose first step reads upstream loaders' outputs.
+**Four zones (Raw → Standardized → Curated → Serving)** with explicit contracts at each boundary. **Loaders** are the unit of code that produces canonical features or observations; they chain via `upstream_loaders` (required) and `optional_upstream_loaders` (read when the project's plan has them) to form a DAG. There is no separate "feature deriver" abstraction — derivation is a loader whose first step reads upstream loaders' outputs.
 
 **Architectural rules at a glance:**
 
@@ -18,7 +18,7 @@ The data pipeline converts validated project intent and raw sources into canonic
 - **The validation gate sits between Standardized and Curated.** Each loader declares a Pydantic `ExpectationSet`; suite-level failures fail the run, while loaders that can isolate bad records route those records to `catalog.ingestion_quarantine`.
 - **Apply is snapshot-pinned.** Re-applying a 6-month-old config snapshot uses the source versions recorded in that snapshot, not whatever is currently upstream.
 - **Idempotency at the loader-run level.** Logically, loader work is identified by transformation steps and upstream/source fingerprints. In current v1, one `ingestion_run` is opened per loader invocation and carries the loader's declared `transformation_steps`; the deterministic `idempotency_key` prevents stale reuse when params, upstream loader outputs, source bytes, or code identity change.
-- **Loader chaining for derivation.** `upstream_loaders=["..."]` + `provider="derived"` is the pattern for grid generation, sample point generation, OSM-derived features, accessibility observations.
+- **Loader chaining for derivation.** `upstream_loaders=["..."]` + `provider="derived"` is the pattern for grid generation, sample point generation, OSM-derived features, accessibility observations. `optional_upstream_loaders=["..."]` names roles a loader reads only when the project's plan includes them: one that is absent, or fails on this attempt, is not passed to the loader, blocks nothing, and adds nothing to its reuse key. `ghsci.loaders.dag.upstream_roles` is that rule, and every reader that follows upstreams (the DAG order, the runner, the task plan, the asset graph) asks it.
 - **Vector loaders are predicate-pushed, vectorized, and bounded.** New or
   materially changed vector loaders follow
   [`23_VECTORIZED_LOADER_ARCHITECTURE.md`](23_VECTORIZED_LOADER_ARCHITECTURE.md):
@@ -450,7 +450,7 @@ class OsmLoader:
 
 ### Derivation loader (reads upstream loaders, no external fetch)
 
-A loader with `upstream_loaders` declared and `provider="derived"` skips the `raw_fetch` step entirely. Its inputs are the curated outputs of the named upstream loaders.
+A loader with `upstream_loaders` declared and `provider="derived"` skips the `raw_fetch` step entirely. Its inputs are the curated outputs of the named upstream loaders, plus those of each `optional_upstream_loaders` role that ran in this plan (`upstreams` has no key for an optional upstream that is absent or failed; the loader checks `"role" in upstreams`).
 
 ```text
 @source_loader(
@@ -726,6 +726,14 @@ LoaderSpec  (validated when `@source_loader(...)` is invoked)
                                                       # integration_role strings, e.g.
                                                       # ["region", "network",
                                                       #  "raster_grid"]
+  optional_upstream_loaders         list[str]         = []
+                                                      # roles read only when the plan
+                                                      # has them; see
+                                                      # dag.upstream_roles
+                                                      # (the two lists are disjoint
+                                                      # and neither names the loader
+                                                      # itself: _upstreams_consistency,
+                                                      # LoaderDefinitionError)
   standardized_contract             Literal["raster_v1", "vector_v1",
                                             "network_v1", "tabular_v1",
                                             "gtfs_v1"]

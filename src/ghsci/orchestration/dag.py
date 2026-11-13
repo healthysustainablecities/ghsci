@@ -94,7 +94,8 @@ def build_apply_dag(
 
     ``loader_classes`` may name only the leaf loaders (e.g.
     ``[RasterGridLoader]``); ``topological_order`` walks ``upstream_loaders``
-    against ``registry`` to expand the closure. Pass the global
+    against ``registry`` to expand the closure (optional upstreams are
+    followed only when selected). Pass the global
     ``loader_registry`` (default) to resolve those upstreams.
 
     Edges:
@@ -154,6 +155,8 @@ def build_apply_dag(
                     run_id=run_id,
                     kind=_LOADER,
                     node_ref=download_ref,
+                    # Required upstreams only: an optional one that fails
+                    # must not leave this required row "skipped".
                     depends_on_task_ids=[
                         tid_by_role[role]
                         for role in spec.upstream_loaders

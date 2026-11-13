@@ -72,6 +72,7 @@ from ghsci.api.routes.attribution import router as attribution_router
 from ghsci.api.routes.auth import router as auth_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
+from ghsci.api.routes.custom_areas import router as custom_areas_router
 from ghsci.api.routes.gtfs import project_router as project_gtfs_router
 from ghsci.api.routes.health import router as health_router
 from ghsci.api.routes.incidents import (
@@ -510,6 +511,7 @@ def create_app(
     app.include_router(project_deletions_router, dependencies=protected)
     app.include_router(regions_router, dependencies=protected)
     app.include_router(project_regions_router, dependencies=project_scoped)
+    app.include_router(custom_areas_router, dependencies=protected)
     app.include_router(run_incidents_router, dependencies=run_scoped)
     app.include_router(project_incidents_router, dependencies=project_scoped)
     app.include_router(incidents_router, dependencies=incident_scoped)

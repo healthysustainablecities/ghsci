@@ -47,7 +47,10 @@ from ghsci.loaders.builtins._raster_preflight import (
     read_decoded_band,
     validate_raster_source,
 )
-from ghsci.roi._geometry import coerce_to_polygonal, transform_densified
+from ghsci.roi._geometry import (
+    coerce_to_polygonal,
+    transform_densified,
+)
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -529,73 +532,156 @@ _PIECE_DENSIFY_DEG = 1e-4
 def population_shares(
     cells_4326: Sequence[Any],
     area_fractions: Sequence[float],
-    allocations: Sequence[CellAllocation],
+    cell_people: Sequence[float],
     *,
-    region_4326: Any,
+    boundary_4326: Any,
     src: Any,
     params: RasterGridLoaderParams,
     source_profile: RasterSourceProfile | None = None,
 ) -> list[float]:
-    """The share of each cell's modelled population that lies inside the region.
+    """The share of each cell's modelled population that lies inside the boundary.
 
     A boundary cell's people are not spread evenly over the cell: the raster says where
     they are, at its own pixel size. So the share is measured on the source pixels with
-    the estimator that gave the cell its value,
+    the estimator that gives a cell its value, numerator and denominator alike,
 
-        share = sum(v x |pixel ∩ cell ∩ region| / |pixel|) / sum(v x |pixel ∩ cell| / |pixel|)
+        share = P(cell ∩ boundary) / P(cell),  P(g) = sum(v x |pixel ∩ g| / |pixel|)
 
-    which assumes uniformity only inside a source pixel. Assuming it inside the analysis
-    cell instead (the area fraction) put a coastal city's people in the sea: 11.9% of
-    Las Palmas at the 1000 m level, 3.8% at 500 m, 0.2% on a 100 m fishnet or with
-    WorldPop at 100 m.
+    both from ONE ``pieces_population`` call over the cells' in-boundary pieces and the
+    same cells' whole footprints, clipped to [0, 1]. It assumes uniformity only inside
+    a source pixel. Assuming it inside the analysis cell instead (the area fraction)
+    put a coastal city's people in the sea: 11.9% of Las Palmas at the 1000 m level,
+    3.8% at 500 m, 0.2% on a 100 m fishnet or with WorldPop at 100 m.
 
-    Cells wholly inside or outside keep 1 or 0. A cell holding no population keeps its
-    area fraction: there are no people to locate, and a scenario that puts some there
-    has nothing better to apportion them by. Callers whose cells ARE source pixels skip
-    this, because there the two shares are one and the same number.
+    The denominator is the cell's pixel people, not its stored value: a stored value
+    can be rounded or come from another estimator (a resampled raster), and a share is a
+    fraction of the people the pixels place in the cell. ``cell_people`` (the stored
+    values) only selects the cells that hold people (> 0). Custom areas apportion a
+    cell by the same rule (``loaders.builtins.custom_areas._cell_shares``), so the areas tiling the
+    region add up to its share.
+
+    Cells wholly inside or outside keep 1 or 0. A cell holding no population (stored,
+    or on its pixels) keeps its area fraction: there are no people to locate, and a
+    scenario that puts some there has nothing better to apportion them by. So does
+    every cell when no piece reaches the raster (no coverage). Callers whose cells ARE
+    source pixels skip this, because there the two shares are one and the same number;
+    a resampled ``raster_pixels`` run (legacy GHSCI's Standard grid) is restamped
+    against the ORIGINAL raster in ``RasterGridLoader.derive_columnar``.
     """
-    import geopandas as gpd
-    from exactextract import exact_extract
-
     shares = [float(fraction) for fraction in area_fractions]
     boundary = [
         i
         for i, fraction in enumerate(shares)
-        if 0.0 < fraction < 1.0 and allocations[i].valid_value > 0.0
+        if is_split_with_people(fraction, cell_people[i])
     ]
     if not boundary:
         return shares
     pieces = [
         coerce_to_polygonal(
-            cells_4326[i].intersection(region_4326), context="cell inside the region"
+            cells_4326[i].intersection(boundary_4326),
+            context="cell inside the region",
         )
         for i in boundary
     ]
-    pieces_raster = transform_densified(
+    fractions = pixel_people_fractions(
         pieces,
+        boundary,
+        cells_4326,
+        src=src,
+        params=params,
+        source_profile=source_profile,
+    )
+    if fractions is None:
+        return shares
+    for i, fraction in zip(boundary, fractions, strict=True):
+        if fraction is not None:
+            shares[i] = fraction
+    return shares
+
+
+def is_split_with_people(area_fraction: float, people: float) -> bool:
+    """Whether a cell's people share must be measured on the pixels: the boundary
+    splits it (0 < area fraction < 1) and its stored value says it holds people."""
+    return 0.0 < area_fraction < 1.0 and people > 0.0
+
+
+def pixel_people_fractions(
+    pieces_4326: Sequence[Any],
+    owners: Sequence[int],
+    cells_4326: Sequence[Any],
+    *,
+    src: Any,
+    params: RasterGridLoaderParams,
+    source_profile: RasterSourceProfile | None = None,
+) -> list[float | None] | None:
+    """Each piece's share of its cell's pixel people, ``P(piece) / P(cells_4326[owners[k]])``
+    clipped to [0, 1], the one people-share rule (ADR 0021) for the region
+    (``population_shares``) and custom areas (``loaders.builtins.custom_areas._cell_shares``).
+
+    One ``pieces_population`` call over the pieces and each owning cell's footprint
+    once, so numerator and denominator are measured alike. ``None`` for a piece whose
+    cell holds no pixel people (nothing to locate); ``None`` overall when no piece
+    reaches the raster (no coverage). The caller keeps its area share either way."""
+    cells = sorted(set(owners))
+    measured = pieces_population(
+        [*pieces_4326, *(cells_4326[i] for i in cells)],
+        src=src,
+        params=params,
+        source_profile=source_profile,
+    )
+    if measured is None:
+        return None
+    whole = dict(zip(cells, measured[len(pieces_4326) :], strict=True))
+    return [
+        min(1.0, max(0.0, held / whole[i])) if whole[i] > 0.0 else None
+        for held, i in zip(measured[: len(pieces_4326)], owners, strict=True)
+    ]
+
+
+def pieces_population(
+    pieces_4326: Sequence[Any],
+    *,
+    src: Any,
+    params: RasterGridLoaderParams,
+    source_profile: RasterSourceProfile | None = None,
+) -> list[float] | None:
+    """The people on the source pixels inside each piece of a cell, in order:
+    ``sum(v x |pixel ∩ piece| / |pixel|)``, the estimator that gave the cell its value.
+
+    One ``exact_extract`` over every piece, so the region's pieces and every custom
+    area's pieces are measured by the same call (ADR 0021). Each piece is densified in
+    lon/lat before it is reprojected to the raster's CRS, where its straight edges
+    curve. ``None`` when no piece reaches the raster: no coverage, and the caller keeps
+    its area shares. The decision is per batch, over the window of every piece."""
+    import geopandas as gpd
+    from exactextract import exact_extract
+
+    if not pieces_4326:
+        return []
+    pieces_raster = transform_densified(
+        list(pieces_4326),
         transform=_transform_to("EPSG:4326", src.crs),
         max_segment_m=_PIECE_DENSIFY_DEG,
     )
     source = _decoded_source(src, pieces_raster, params=params, profile=source_profile)
-    if source is None:
-        return shares
+    if source is None:  # per batch: no piece reaches the raster
+        return None
     frame = exact_extract(
         source,
         gpd.GeoDataFrame(
-            {"i": range(len(boundary))}, geometry=pieces_raster, crs=src.crs
+            {"i": range(len(pieces_raster))}, geometry=pieces_raster, crs=src.crs
         ),
         ["sum"],
         include_cols=["i"],
         strategy="raster-sequential",
         output="pandas",
     )
-    if list(frame["i"]) != list(range(len(boundary))):
-        raise AssertionError("exactextract reordered the in-region cell pieces")
-    for position, i in enumerate(boundary):
-        inside = float(frame["sum"].iloc[position])
-        inside = 0.0 if math.isnan(inside) else inside
-        shares[i] = min(1.0, max(0.0, inside / allocations[i].valid_value))
-    return shares
+    if list(frame["i"]) != list(range(len(pieces_raster))):
+        raise AssertionError("exactextract reordered the cell pieces")
+    return [
+        0.0 if math.isnan(value) else value
+        for value in frame["sum"].to_numpy(dtype="float64").tolist()
+    ]
 
 
 def _resolve_off_frame_cell(
@@ -822,5 +908,8 @@ __all__ = [
     "allocate_off_frame",
     "coverage_reference_sums",
     "estimate_retained_cells",
+    "is_split_with_people",
+    "pieces_population",
+    "pixel_people_fractions",
     "population_shares",
 ]

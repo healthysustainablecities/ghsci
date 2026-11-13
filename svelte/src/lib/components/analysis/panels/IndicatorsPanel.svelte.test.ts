@@ -17,6 +17,7 @@ function workspace(overrides: Partial<AnalysisWorkspace>): AnalysisWorkspace {
 		areaMeasure: null,
 		areaRows: [],
 		areasOverlap: false,
+		areasAddUp: null,
 		selectAreaMeasure: () => {},
 		areaCsv: () => '',
 		layers: [],

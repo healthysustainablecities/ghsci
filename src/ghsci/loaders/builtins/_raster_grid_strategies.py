@@ -198,8 +198,8 @@ def emit_metric_regular_grid_columnar(
         shares = population_shares(
             cells_4326,
             analysis_fractions,
-            allocations,
-            region_4326=overlap.region,
+            [a.valid_value for a in allocations],
+            boundary_4326=overlap.region,
             src=src,
             params=params,
             source_profile=source_profile,

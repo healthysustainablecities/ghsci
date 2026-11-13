@@ -17,7 +17,12 @@ import shapely.geometry
 from fastapi import APIRouter, Query, Request, Response, status
 
 from ghsci.api.area_summary import AreaSummaryResponse, area_summary
-from ghsci.api.city_summary import CitySummaryResponse, city_figures
+from ghsci.api.city_summary import (
+    CitySummaryResponse,
+    city_figures,
+    region_result_set,
+    region_value,
+)
 from ghsci.api.dependencies import ProjectConfigRepoDep, get_control_plane, get_db_gate
 from ghsci.api.downloads import file_response
 from ghsci.api.indicator_service import IndicatorListResponse, build_indicator_list
@@ -27,6 +32,7 @@ from ghsci.api.project_db import (
     open_project_backend_or_404,
     project_db_locked,
 )
+from ghsci.indicators.methodology import result_set_methodology
 from ghsci.indicators.metrics import published_metrics
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.reports.card import card_view, outline_svg, render_card
@@ -111,13 +117,32 @@ async def get_area_summary(
 
     def _build() -> AreaSummaryResponse:
         backend = open_project_backend_or_404(request, project_id)
+        listing = _listing(request, repo, project_id, backend)
+
+        def values_for(rsid: UUID) -> dict[FeatureId, float | None]:
+            # ``backend`` is ``Any`` (open_project_backend_or_404), so name the
+            # port's return type here instead of returning Any.
+            values: dict[FeatureId, float | None] = (
+                backend.indicator_result.list_values_for_set(IndicatorResultSetId(rsid))
+            )
+            return values
+
+        region_population_set_id = region_result_set(listing.items, "region_population")
+        region_population = region_value(
+            listing.items,
+            values_for,
+            reporting_scope_feature_ids(backend, "region"),
+            "region_population",
+        )
         return area_summary(
-            _listing(request, repo, project_id, backend).items,
-            lambda rsid: backend.indicator_result.list_values_for_set(
-                IndicatorResultSetId(rsid)
-            ),
+            listing.items,
+            values_for,
             backend.feature.list_current_features_geojson(
                 feature_type_slug="custom_area"
+            ),
+            region_population=region_population,
+            methodology=result_set_methodology(
+                region_population_set_id, backend.indicator_result.get_result_set
             ),
         )
 

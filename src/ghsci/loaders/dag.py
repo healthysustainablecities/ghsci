@@ -3,7 +3,10 @@
 Per ``docs/architecture/05_DATA_PIPELINE.md`` "Loader contract": a
 loader's ``upstream_loaders`` list names other loaders by their
 ``integration_role``; the DAG runner topologically sorts the chain
-so each loader runs after its inputs are in Curated state.
+so each loader runs after its inputs are in Curated state. Its
+``optional_upstream_loaders`` are followed only when present:
+``upstream_roles`` is that rule, and every reader that follows upstreams
+asks it.
 
 Resolution policy when multiple providers fill the same role
 (e.g. ``GHS-POP`` and ``user`` both fill ``population_raster``):
@@ -15,11 +18,26 @@ already-selected loaders.
 from __future__ import annotations
 
 import graphlib
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 
 from ghsci.loaders.decorator import LoaderSpec
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
 from ghsci.storage.errors import CycleDetectedError
+
+
+def upstream_roles(spec: LoaderSpec, present: Container[str]) -> list[str]:
+    """The roles ``spec``'s loader reads: every required upstream, then each
+    optional upstream that is in ``present``, in declaration order.
+
+    ``present`` is whatever the caller has: the selected roles, the results so
+    far, the planned tasks. An optional upstream that is absent (not selected,
+    or failed on this attempt) is simply not read, and adds nothing to the
+    loader's reuse key. Required upstreams are returned whether present or
+    not; the caller decides what a missing one means."""
+    return [
+        *spec.upstream_loaders,
+        *(role for role in spec.optional_upstream_loaders if role in present),
+    ]
 
 
 def topological_order(
@@ -42,8 +60,10 @@ def topological_order(
     ``RegionLoader`` registered globally). Resolved upstreams are added
     to the output, so the returned list is the *closure* over the
     required upstream dependencies of the input set, in topological
-    order. (The resolver owns which optional sources a project includes;
-    a loader that doesn't need an upstream simply doesn't declare it.)
+    order. Optional upstreams are never resolved from the registry: an
+    optional role adds an edge only when the input set (or the required
+    closure) selects it. (The resolver owns which optional sources a project
+    includes.)
     """
     loaders = list(loaders)  # Iterable includes generators consumed only once.
     selected: dict[str, type] = {}  # integration_role → loader class
@@ -91,14 +111,16 @@ def topological_order(
             selected[up_role] = up_cls
             pending.append(up_cls)
 
-    # Topological sort over the required-upstream edges. ``graphlib`` owns the
+    # Topological sort over the upstream edges. ``graphlib`` owns the
     # predecessor-counting + cycle detection; we keep the deterministic
     # lexicographically-smallest tie-break among ready roles (``min`` each step,
     # input-order-independent — matches the resolver's expected chain order).
     # Every required upstream is in ``selected`` (the closure walk above
-    # resolved it or raised), so every predecessor is a node.
+    # resolved it or raised), and an optional one is an edge only when
+    # selected, so every predecessor is a node.
     incoming: dict[str, set[str]] = {
-        role: set(_spec_of(cls).upstream_loaders) for role, cls in selected.items()
+        role: set(upstream_roles(_spec_of(cls), selected))
+        for role, cls in selected.items()
     }
     sorter = graphlib.TopologicalSorter(incoming)
     try:
@@ -132,4 +154,4 @@ def _spec_of(cls: type) -> LoaderSpec:
     return spec
 
 
-__all__ = ["topological_order"]
+__all__ = ["topological_order", "upstream_roles"]

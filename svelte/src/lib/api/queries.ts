@@ -181,6 +181,43 @@ export function regionPreviewQuery(region: () => RegionInput | null) {
 	}));
 }
 
+/** What the custom-areas preview reads: the draft region the areas are clipped
+ *  to, the CRSs the run would read and measure them in, and the project's
+ *  `custom_areas` config (the server reads the file and its options from it). */
+export type CustomAreasPreviewInput = {
+	region: RegionInput;
+	defaultSourceCrs: string | null;
+	metricCrs: string | null;
+	areas: components['schemas']['CustomAreasConfig'];
+};
+
+async function fetchCustomAreasPreview(input: CustomAreasPreviewInput) {
+	const crs = (id: string | null) => (id ? { id } : null);
+	return unwrap(
+		await api.POST('/api/v1/custom-areas/preview', {
+			body: {
+				// The same documented boundary cast as fetchRegionPreview.
+				region: input.region as components['schemas']['CustomAreasPreviewRequest']['region'],
+				default_source_crs: crs(input.defaultSourceCrs),
+				metric_crs: crs(input.metricCrs),
+				areas: input.areas
+			}
+		})
+	);
+}
+
+/** The custom areas as the run would read them, clipped to the draft region:
+ *  for the Aggregation page's map and summary. Deterministic for its input, as
+ *  the region preview is. */
+export function customAreasPreviewQuery(input: () => CustomAreasPreviewInput | null) {
+	return createQuery(() => ({
+		queryKey: queryKeys.customAreasPreview(input()),
+		enabled: browser && input() != null,
+		staleTime: Infinity,
+		queryFn: () => fetchCustomAreasPreview(input() as CustomAreasPreviewInput)
+	}));
+}
+
 /** Imperative fetch of all projects — shared by projectsQuery and callers that need
  *  the list on demand (e.g. queryClient.ensureQueryData before opening the example). */
 async function fetchProjects(signal?: AbortSignal) {

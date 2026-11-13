@@ -150,6 +150,12 @@ _REVIEWED_EXEMPTIONS = frozenset(
         # stored draft changes meaning. Reviewed 2026-10-08 (Rossano). The
         # Postgres half is storage_postgres migration 0018.
         "global/0003_pin_implicit_draft_defaults.sql",
+        # UPDATEs drafts missing `methodology` or `aggregation` to the value each
+        # already resolved to (legacy_v4_16, legacy GHSCI's grid: ProjectConfig's
+        # defaults until the GHSCI method's came back, ADR 0021), key by key, so
+        # no stored draft changes meaning. Decided 2026-11-08 (Rossano). The
+        # Postgres half is storage_postgres migration 0025.
+        "global/0004_pin_legacy_defaults.sql",
         # Drops `workflow_events` and its allocator `workflow_runs.
         # next_event_sequence`: a log written for an SSE stream that was never
         # served, read by no code path, whose rows restate status changes the

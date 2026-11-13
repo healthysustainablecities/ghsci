@@ -68,7 +68,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "green_space": "Green space from Sentinel-2 imagery, measured for every project.",
     "custom_areas": "Your own polygons (school districts, suburbs), reported area by area; unset = none.",
     "urban_heat": "Urban heat from satellite imagery (off by default; no imagery is fetched unless enabled).",
-    "aggregation": "Analysis grid results report on; default = legacy GHSCI's 100 m grid.",
+    "aggregation": "Analysis grid results report on; default = the canonical 100 m grid.",
     "population": "Population value knobs (round_value + the map display threshold).",
     # --- Per-indicator method/parameter config (separate from loader sections) -
     "indicators": "Per-indicator method/parameter config (overrides + disabled).",
@@ -89,7 +89,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     ),
     # --- Methodology --------------------------------------------------------
     "methodology": (
-        "Science version: legacy_v4_16 (default, legacy GHSCI) / legacy_v0 / v1 (reviewed)."
+        "Science version: legacy_v0 (default, GHSCI) / legacy_v4_16 (legacy GHSCI) / v1 (reviewed)."
     ),
     # --- Documentation ------------------------------------------------------
     "documentation": "Authorship / contact metadata (optional).",

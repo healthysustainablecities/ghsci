@@ -11,18 +11,23 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import geopandas as gpd
+import numpy as np
 import pytest
+import rasterio
 import shapely
+from rasterio.transform import from_origin
 from shapely.geometry import box
 
 import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
 from ghsci.indicators import IndicatorWorker, indicator_registry
 from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators.idl import IndicatorResultInput
+from ghsci.indicators.methodology import DEFAULT_METHODOLOGY
 from ghsci.indicators.planner import catalog_execution_order
 from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
 from ghsci.loaders.decorator import LoaderSpec
@@ -92,6 +97,19 @@ def _provisioned(backend: Any) -> tuple[Any, Any]:
 def _seed_areas(backend: Any, shapes: list[Any]) -> list[Any]:
     ftype, source = _provisioned(backend)
     run = ingestion_run(backend)
+    cells = backend.feature.list_current_features(feature_type_slug="grid_cell")
+    footprints = {
+        str(cell.id): shapely.from_wkb(cell.geometry_wkb_hex) for cell in cells
+    }
+
+    def shares(shape: Any) -> dict[str, float]:
+        """What the loader stores: the part of each cell inside the area."""
+        found = {
+            key: shape.intersection(cell).area / cell.area
+            for key, cell in footprints.items()
+        }
+        return {key: min(1.0, share) for key, share in found.items() if share > 0}
+
     return backend.feature.bulk_insert_features(  # type: ignore[no-any-return]
         [
             FeatureWrite(
@@ -102,6 +120,10 @@ def _seed_areas(backend: Any, shapes: list[Any]) -> list[Any]:
                 geometry_wkb_hex=_hex(shape),
                 name=f"Area {index}",
                 source_record_ref=f"area:{index}",
+                attributes_json={
+                    "cell_people_shares": shares(shape),
+                    "cell_area_shares": shares(shape),
+                },
                 valid_from=_NOW,
             )
             for index, shape in enumerate(shapes)
@@ -143,10 +165,15 @@ def _closure(*slugs: str) -> list[str]:
 
 
 def _run(
-    worker: IndicatorWorker, *slugs: str, scenario_id: Any = None
+    worker: IndicatorWorker,
+    *slugs: str,
+    scenario_id: Any = None,
+    methodology: str = DEFAULT_METHODOLOGY,
 ) -> dict[str, Any]:
     return {
-        slug: worker.run_indicator(slug, scenario_id=scenario_id)
+        slug: worker.run_indicator(
+            slug, scenario_id=scenario_id, methodology=methodology
+        )
         for slug in _closure(*slugs)
     }
 
@@ -256,8 +283,13 @@ def test_a_scenario_cell_is_counted_without_any_stored_edge_to_maintain(
     backend, project_id = city
     [area] = _seed_areas(backend, [box(*_bounds(backend))])
     worker = _worker(backend, project_id, tmp_path)
+    # A scenario cell has no stored share, so the planar rule ("whole") counts it.
+    legacy = "legacy_v4_16"
     baseline = _values(
-        backend, _run(worker, "area_grid_cell_count")["area_grid_cell_count"]
+        backend,
+        _run(worker, "area_grid_cell_count", methodology=legacy)[
+            "area_grid_cell_count"
+        ],
     )
 
     x0, y0, _, _ = _bounds(backend)
@@ -283,7 +315,9 @@ def test_a_scenario_cell_is_counted_without_any_stored_edge_to_maintain(
             created_at=_NOW,
         ),
     )
-    overlaid = worker.run_indicator("area_grid_cell_count", scenario_id=scenario_id)
+    overlaid = worker.run_indicator(
+        "area_grid_cell_count", scenario_id=scenario_id, methodology=legacy
+    )
     assert _values(backend, overlaid)[area.id] == baseline[area.id] + 1
 
 
@@ -332,6 +366,7 @@ def _derive(
     tmp_path: Path,
     path: Path,
     region: LoaderRunResult,
+    population: dict[str, Any],
 ) -> CuratedWriteBatch:
     ftype, source = _provisioned(backend)
     ctx = LoaderContext(
@@ -348,10 +383,60 @@ def _derive(
             "source_path": str(path),
             "feature_type_id": str(ftype.id),
             "region_record_ref": _region(backend).source_record_ref,
+            "population_border_cells": "share",
         },
         started_at=datetime.now(UTC),
     )
-    return CustomAreasLoader().derive(ctx, {"region": region})
+    return CustomAreasLoader().derive(
+        ctx, {"region": region, "raster_grid": _grid_result(backend, population)}
+    )
+
+
+def _grid_result(backend: Any, population: dict[str, Any]) -> Any:
+    """The ``raster_grid`` upstream: the city's cells, one person in each, and the
+    grid's params as resolved in this apply (the raster it read)."""
+    cells = backend.feature.list_current_features(feature_type_slug="grid_cell")
+    return SimpleNamespace(
+        applied={
+            "features": cells,
+            "observations": [
+                SimpleNamespace(
+                    feature_id=cell.id,
+                    attribute_key="population_total",
+                    value_numeric=1.0,
+                )
+                for cell in cells
+            ],
+        },
+        params=population,
+        source_content_sha256="sha256-of-population",
+    )
+
+
+def _population_raster(backend: Any, tmp_path: Path) -> dict[str, Any]:
+    """The grid's params: a uniform raster over the city's bounds."""
+    x0, y0, x1, y1 = _bounds(backend)
+    size = max(x1 - x0, y1 - y0) / 50
+    path = tmp_path / "population.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=int((y1 - y0) / size) + 2,
+        width=int((x1 - x0) / size) + 2,
+        count=1,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=from_origin(x0 - size, y1 + size, size, size),
+        nodata=-200.0,
+    ) as dst:
+        dst.write(np.ones((dst.height, dst.width), dtype="float32"), 1)
+    return {
+        "source_path": str(path),
+        "feature_type_id": str(uuid4()),
+        "attribute_key": "population_total",
+        "unit": "people",
+    }
 
 
 def _region_result(backend: Any) -> LoaderRunResult:
@@ -381,7 +466,14 @@ def test_the_batch_lands_and_a_smaller_file_retires_what_it_dropped(
     def write(shapes: list[Any]) -> None:
         gpd.GeoDataFrame(geometry=shapes, crs="EPSG:4326").to_file(path)
         backend.apply_curated_write_batch(
-            _derive(backend, project_id, tmp_path, path, _region_result(backend))
+            _derive(
+                backend,
+                project_id,
+                tmp_path,
+                path,
+                _region_result(backend),
+                _population_raster(backend, tmp_path),
+            )
         )
 
     write([west, east])

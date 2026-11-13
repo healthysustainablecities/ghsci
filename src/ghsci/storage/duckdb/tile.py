@@ -795,6 +795,7 @@ class DuckdbTileReader:
         include_indicators: tuple[str, ...] = (),
         indicator_scope: Collection[FeatureId] | None = None,
         file_metadata: Mapping[str, str] | None = None,
+        include_attributes: tuple[str, ...] = (),
     ) -> None:
         """Write a layer as EPSG:4326 GeoParquet. See the port docstring.
 
@@ -811,6 +812,9 @@ class DuckdbTileReader:
                 "references rather than copies"
             )
 
+        for key in include_attributes:
+            if not _IDENT_RE.match(key):
+                raise ValueError(f"invalid feature attribute: {key!r}")
         p = self._layer_projection(
             type_slug, include_observation, include_indicators, indicator_scope
         )
@@ -821,6 +825,11 @@ class DuckdbTileReader:
                 + 'SELECT f.id::VARCHAR AS id, f.name AS "name"'
                 + p.obs_field
                 + p.ind_native
+                # validated names: each key's value as JSON text
+                + "".join(
+                    f", json_extract(f.attributes_json, '$.{key}')::VARCHAR AS {key}"
+                    for key in include_attributes
+                )
                 + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
                 "always_xy := true) AS geometry "
                 "FROM curated.feature f"

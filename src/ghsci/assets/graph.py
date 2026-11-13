@@ -9,7 +9,8 @@ preparation plan (``loader:<role>``), one per indicator the project computes
 (``indicator:<slug>``), and the report (``report``). Edges are read from the
 code itself:
 
-- a loader's ``upstream_loaders``;
+- a loader's ``upstream_loaders``, and each of its
+  ``optional_upstream_loaders`` the plan includes (``upstream_roles``);
 - an indicator's inputs, through the loader that produces each feature type it
   reads (the rows, observations and attributes of a type, and the containment
   edges of its rows, are written by that type's producer), including the parent
@@ -17,7 +18,8 @@ code itself:
   through the loader that declares an observation it reads, which may write on
   another loader's rows (greenness on the region's);
 - an indicator's ``IndicatorResultInput`` dependencies;
-- the indicators the report draws (``reports.build.REPORT_SLUGS``).
+- the indicators the report draws (``reports.build.report_slugs``), the areas'
+  only for a project that reports by them.
 """
 
 from __future__ import annotations
@@ -71,6 +73,7 @@ def build_graph(
     feature type no loader of this plan writes) has no edge: nothing in the run
     would change it."""
     from ghsci.indicators.idl import IndicatorResultInput
+    from ghsci.loaders.dag import upstream_roles
 
     producer = {
         type_slug: loader_node(role)
@@ -84,7 +87,9 @@ def build_graph(
     }
     parents: dict[str, frozenset[str]] = {
         loader_node(role): frozenset(
-            loader_node(up) for up in spec.upstream_loaders if up in loader_specs
+            loader_node(up)
+            for up in upstream_roles(spec, loader_specs)
+            if up in loader_specs
         )
         for role, spec in loader_specs.items()
     }
@@ -121,7 +126,7 @@ def project_graph(project_config: Any) -> AssetGraph:
         planned_indicator_slugs,
         planned_loader_classes,
     )
-    from ghsci.reports.build import REPORT_SLUGS
+    from ghsci.reports.build import report_slugs, reports_by_areas
 
     specs = [
         cls.__loader_spec__  # type: ignore[attr-defined]
@@ -132,7 +137,11 @@ def project_graph(project_config: Any) -> AssetGraph:
         slug: indicator_registry.get_spec(slug)
         for slug in planned_indicator_slugs(project_config)
     }
-    return build_graph(loaders, indicators, REPORT_SLUGS)
+    return build_graph(
+        loaders,
+        indicators,
+        report_slugs(by_areas=reports_by_areas(project_config)),
+    )
 
 
 __all__ = [

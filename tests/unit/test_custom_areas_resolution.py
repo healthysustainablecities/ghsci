@@ -84,7 +84,91 @@ def test_a_planar_methodology_asks_for_the_planar_area() -> None:
     assert "planar_area" not in loader_settings_identities(plain)["custom_areas"]
 
 
+def test_overlap_widths_are_measured_in_the_projects_metric_crs() -> None:
+    """Under every methodology, as the preview measures them."""
+    config = _with_areas().model_copy(  # type: ignore[attr-defined]
+        update={"methodology": "v1", "metric_crs": CRSReference(id="EPSG:5635")}
+    )
+    assert loader_settings_identities(config)["custom_areas"]["metric_crs"] == (
+        "EPSG:5635"
+    )
+    unset = config.model_copy(update={"metric_crs": None})
+    assert loader_settings_identities(unset)["custom_areas"]["metric_crs"] is None
+
+
+def test_source_crs_for_falls_back_to_the_project_then_wgs84() -> None:
+    from ghsci.settings.project_config import source_crs_for
+
+    project = CRSReference(id="EPSG:3857")
+    assert source_crs_for("EPSG:25830", project) == "EPSG:25830"
+    assert source_crs_for(None, project) == "EPSG:3857"
+    assert source_crs_for("", project) == "EPSG:3857"
+    assert source_crs_for(None, None) == "EPSG:4326"
+
+
 def test_a_shapefile_is_refused_at_the_section_that_supplied_it() -> None:
     with pytest.raises(UnresolvableConfigError) as refused:
         validate_static_apply_config(_with_areas("/uploads/areas.shp"))  # type: ignore[arg-type]
     assert refused.value.context["error_code"] == "custom_areas_source_invalid"
+
+
+def test_population_border_cells_follows_the_methodology() -> None:
+    """The loader stores people shares under the GHSCI method only; it reads the
+    raster from the grid's run, so no population params are passed."""
+    config = _with_areas()
+    shared = loader_settings_identities(config)["custom_areas"]  # type: ignore[arg-type]
+    assert shared["population_border_cells"] == "share"
+    assert "population" not in shared
+
+    legacy = config.model_copy(update={"methodology": "legacy_v4_16"})  # type: ignore[attr-defined]
+    params = loader_settings_identities(legacy)["custom_areas"]
+    assert params["population_border_cells"] == "whole"
+
+
+def test_canonical_params_carry_file_options_and_the_project_source_crs() -> None:
+    config = _with_areas(layer="barrios", where="a > 1")
+    params = loader_settings_identities(config)["custom_areas"]  # type: ignore[arg-type]
+    assert (params["layer"], params["where"]) == ("barrios", "a > 1")
+    assert params["source_crs"] == "EPSG:4326"
+    assert "report_by_areas" not in params
+
+    project = config.model_copy(  # type: ignore[attr-defined]
+        update={"default_source_crs": CRSReference(id="EPSG:3857")}
+    )
+    assert loader_settings_identities(project)["custom_areas"]["source_crs"] == (
+        "EPSG:3857"
+    )
+    explicit = _with_areas(source_crs="EPSG:25830").model_copy(  # type: ignore[attr-defined]
+        update={"default_source_crs": CRSReference(id="EPSG:3857")}
+    )
+    assert loader_settings_identities(explicit)["custom_areas"]["source_crs"] == (
+        "EPSG:25830"
+    )
+
+
+def test_an_empty_region_source_crs_reads_like_an_absent_one() -> None:
+    """The run and the preview read a region file through one rule: an empty
+    ``source_crs`` falls back to the project default, then EPSG:4326."""
+    from ghsci.orchestration.resolver.source_canonicalization import _region_file_spec
+    from ghsci.settings.region import RegionFromFile
+
+    config = make_project_config().model_copy(
+        update={"region": RegionFromFile(path="/uploads/region.gpkg", source_crs="")}
+    )
+    assert _region_file_spec(config)["source_crs"] == "EPSG:4326"
+    project = config.model_copy(
+        update={"default_source_crs": CRSReference(id="EPSG:3857")}
+    )
+    assert _region_file_spec(project)["source_crs"] == "EPSG:3857"
+
+
+def test_blank_file_options_reach_the_canonical_params_as_none() -> None:
+    config = _with_areas(layer="", where="  ", source_crs=" ")
+    params = loader_settings_identities(config)["custom_areas"]  # type: ignore[arg-type]
+    assert (params["layer"], params["where"]) == (None, None)
+    assert params["source_crs"] == "EPSG:4326"
+
+
+def test_blank_name_column_validates_to_none() -> None:
+    for blank in ("", "   "):
+        assert CustomAreasConfig(path="a.gpkg", name_column=blank).name_column is None

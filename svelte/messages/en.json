@@ -101,6 +101,7 @@
 	"aggregation_fishnet": "Earlier custom grid",
 	"aggregation_fishnet_description": "Cells of any size in your project's map projection.",
 	"aggregation_grid": "Grid",
+	"aggregation_grid_heading": "The grid the figures are measured on",
 	"aggregation_grid_hint": "Changing the grid recalculates every result on the next run.",
 	"aggregation_method_legacy_v0": "This project uses the GHSCI method on this grid.",
 	"aggregation_method_legacy_v4_16": "This project uses legacy GHSCI 4.16's method on this grid.",
@@ -109,6 +110,9 @@
 	"aggregation_pixels": "Raster pixels",
 	"aggregation_pixels_description": "One cell per population pixel, for reproducing GHSCI v0 results.",
 	"aggregation_projection_note": "Cells follow the map projection set in {region}.",
+	"aggregation_results_by": "Results by",
+	"aggregation_results_by_hint": "What the analysis page and the report show the results by. Either way, the figures are measured on the grid below.",
+	"aggregation_results_grid_description": "Square cells across the whole study region.",
 	"aggregation_standard": "Standard",
 	"aggregation_standard_description": "100 m cells in your project's map projection. Matches published GHSCI results.",
 	"aggregation_too_fine": "This grid is too fine for your region",
@@ -126,6 +130,64 @@
 	"appearance_description": "How the app looks on this device. Saved in this browser only, so it stays put when you sign out.",
 	"appearance_title": "Appearance",
 	"areas_column_area": "Area",
+	"areas_dont_add_up_border_cells_whole": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "The figures are reported for {count} area. Its residents number {areas}, the city's {city}: under legacy GHSCI 4.16 the city counts every grid cell that touches it whole, so it includes people the area leaves out.",
+				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: under legacy GHSCI 4.16 the city counts every grid cell that touches it whole, so it includes people the areas leave out."
+			}
+		}
+	],
+	"areas_dont_add_up_edge_slivers": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: thin slivers along shared edges count their residents in both areas."
+			}
+		}
+	],
+	"areas_dont_add_up_overlap": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: the areas overlap, so people in shared parts count in each."
+			}
+		}
+	],
+	"areas_dont_add_up_partial": [
+		{
+			"declarations": [
+				"input count",
+				"input areas",
+				"input city",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "The figures are reported for {count} area. Its residents number {areas}, the city's {city}: the area leaves part of the city out.",
+				"countPlural=other": "The figures are reported for {count} areas. Their residents number {areas}, the city's {city}: the areas leave part of the city out."
+			}
+		}
+	],
 	"areas_download_csv": "Download CSV",
 	"areas_list_label": "Areas by {measure}",
 	"areas_measure": "Measure",
@@ -228,11 +290,48 @@
 	"create_year_invalid": "Use a whole year from 1900 to 2100.",
 	"create_year_label": "Year",
 	"custom_areas_description": "Your own polygons, such as school districts or suburbs, reported area by area.",
-	"custom_areas_file_hint": "One file of polygons with a single layer and its coordinate system. Each area is cut to the study region.",
+	"custom_areas_file_hint": "One file of polygons, such as a GeoPackage or GeoJSON. Each area is cut to the study region.",
+	"custom_areas_layer": "Layer",
+	"custom_areas_layer_hint": "For a file with several layers: the one that holds the areas.",
 	"custom_areas_name_column": "Column with each area's name",
-	"custom_areas_name_column_hint": "Leave empty to number the areas.",
-	"custom_areas_page_title": "Custom areas — GHSCI",
+	"custom_areas_number": "Number the areas",
+	"custom_areas_overlap_note": "Some areas overlap. A point on an edge two areas share counts in each, so the areas' counts can add up to more than the city's.",
+	"custom_areas_preview_failed": "The areas could not be read.",
+	"custom_areas_region_first": "Set the study region first: the areas are cut to it.",
 	"custom_areas_remove": "Remove areas",
+	"custom_areas_skipped": [
+		{
+			"declarations": [
+				"input count",
+				"input reason",
+				"input rows",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Skipped, {reason}: row {rows}",
+				"countPlural=other": "Skipped, {reason}: rows {rows}"
+			}
+		}
+	],
+	"custom_areas_skipped_first": "Skipped, {reason}: {count} rows ({rows}, …)",
+	"custom_areas_skipped_map_first": "The map shows the first {count}.",
+	"custom_areas_skipped_no_polygon": "no polygon",
+	"custom_areas_skipped_outside_region": "outside the study region",
+	"custom_areas_source_crs": "Coordinate system of a file that names none",
+	"custom_areas_source_crs_hint": "An EPSG code, such as EPSG:4326. Used only when the file does not say which it is in.",
+	"custom_areas_summary": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} area",
+				"countPlural=other": "{count} areas"
+			}
+		}
+	],
+	"custom_areas_where": "Only the rows where",
+	"custom_areas_where_hint": "A condition on the file's columns, such as type == 'district'.",
 	"date_choose": "Choose date",
 	"date_field_day": "dd",
 	"date_field_month": "mm",
@@ -286,9 +385,9 @@
 	"general_country_required": "Required.",
 	"general_defaults_button": "Restore default settings",
 	"general_defaults_confirm": "Restore defaults",
-	"general_defaults_confirm_description": "Every analysis option returns to its default. Your next run recalculates every result.",
+	"general_defaults_confirm_description": "Every analysis option returns to its default, except that a project whose population raster is an upload keeps its grid and method. Your next run recalculates every result.",
 	"general_defaults_confirm_title": "Restore default settings?",
-	"general_defaults_description": "Resets every analysis option to its default, legacy GHSCI 4.16's method. Name, study area, projection and data sources are kept.",
+	"general_defaults_description": "Resets every analysis option to its default: the GHSCI method on the worldwide grid (Custom). Name, study area, projection and data sources are kept. A project whose population raster is an upload keeps its grid and method.",
 	"general_defaults_restored": "Default settings restored.",
 	"general_defaults_title": "Default settings",
 	"general_description": "Your project's name, country and year.",
@@ -712,7 +811,7 @@
 	"population_mode_upload": "Upload a GeoTIFF",
 	"population_mode_worldpop": "WorldPop — download, 100 m",
 	"population_raster": "Population raster (GeoTIFF)",
-	"population_raster_hint": "Population counts per pixel. With the Custom grid, uploads must be GHS-POP R2023A at 100 m.",
+	"population_raster_hint": "Population counts per pixel. On the Custom grid, the default, uploads must be like GHS-POP R2023A: 100 m cells in World Mollweide. The Standard grid takes any population count raster, and so does the Earlier custom grid (a regular grid, shown to projects that already use it).",
 	"population_round": "Round to whole people",
 	"population_round_hint": "Store whole people instead of fractions.",
 	"population_threshold": "Hide sparsely-populated cells",
@@ -997,7 +1096,7 @@
 	"run_complete": "Analysis complete",
 	"run_done": "The analysis finished in {time}.",
 	"run_elapsed": "{time} elapsed",
-	"run_failure_custom_areas_message": "The file needs polygons, one layer and a coordinate system, and it must cover the study region. The name column, if set, must be one of its columns.",
+	"run_failure_custom_areas_message": "The file needs polygons that cover the study region. If it has several layers, holds other kinds of rows or states no coordinate system, set the layer, the filter or the coordinate system under Advanced settings. The name column, if set, must be one of its columns.",
 	"run_failure_custom_areas_title": "The custom areas could not be read",
 	"run_failure_edit_custom_areas": "Edit custom areas",
 	"run_failure_edit_osm": "Edit OSM data",

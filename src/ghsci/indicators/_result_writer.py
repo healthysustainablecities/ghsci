@@ -138,12 +138,7 @@ def to_persisted_batch(
             f"indicator {spec.slug!r}: non-integral value in integer batch"
         )
 
-    out_of_bounds = np.zeros(len(values), dtype=bool)
-    if spec.valid_min is not None:
-        out_of_bounds |= values < spec.valid_min
-    if spec.valid_max is not None:
-        out_of_bounds |= values > spec.valid_max
-    out_of_bounds &= valued
+    values, out_of_bounds = bounds_gate(values, spec, valued)
     quality_flags: Any = batch.quality_flag
     violation_count = int(np.count_nonzero(out_of_bounds))
     if violation_count:
@@ -203,20 +198,77 @@ def batch_rows(batch: KernelResultBatch) -> list[IndicatorResultRow]:
     return rows
 
 
-def is_out_of_bounds(value: float | None, spec: IndicatorSpec) -> bool:
-    """Whether a numeric value falls outside the indicator's declared range.
+#: A value this close to a declared bound (absolute, scaled by ``max(1, |bound|)``)
+#: is floating-point noise from a mean or sum, not a violation (ADR 0021, decision 6).
+BOUND_SNAP_TOLERANCE = 1e-9
 
-    ``valid_min`` / ``valid_max`` are declared on every ``@indicator`` and
-    persisted to ``curated.indicator_definition``, but nothing compared them
-    against a computed value — a percentage indicator could emit 4,000 and the
-    row was stored as ``ok``. Each bound is independently optional; an
-    indicator declaring neither is never flagged.
+
+def snap_to_bounds(
+    values: Any,
+    valid_min: float | None,
+    valid_max: float | None,
+    tol: float = BOUND_SNAP_TOLERANCE,
+) -> Any:
+    """Move values that overshoot a declared bound by at most ``tol`` onto it.
+
+    A population-weighted mean of cells that are all 100 can come out
+    100.00000000000004 and would be flagged ``suspect`` for exceeding
+    ``valid_max=100``. The tolerance is absolute, scaled by ``max(1, |bound|)``.
+    Values further out are unchanged (and still flagged), values inside the
+    bounds are never altered, and an absent bound snaps nothing. Returns the
+    input array itself when nothing needs to move.
     """
+    if valid_min is None and valid_max is None:
+        return values
+
+    out = values
+    for bound, sign in ((valid_min, -1.0), (valid_max, 1.0)):
+        if bound is None:
+            continue
+        # Only the outside overshoot moves; a value inside the bounds is left alone.
+        excess = sign * (out - bound)
+        near = (excess > 0) & (excess <= tol * max(1.0, abs(bound)))
+        if near.any():
+            if out is values:
+                out = values.copy()
+            out[near] = bound
+    return out
+
+
+def bounds_gate(values: Any, spec: IndicatorSpec, valued: Any) -> tuple[Any, Any]:
+    """The single snap-then-flag rule for an array: ``values`` through
+    :func:`snap_to_bounds`, and the mask of the ones still outside the declared
+    ``valid_min`` / ``valid_max`` (each optional; none declared flags nothing),
+    already ANDed with ``valued`` so a null's entry is never flagged."""
+    import numpy as np
+
+    snapped = snap_to_bounds(values, spec.valid_min, spec.valid_max)
+    outside = np.zeros(len(snapped), dtype=bool)
+    if spec.valid_min is not None:
+        outside |= snapped < spec.valid_min
+    if spec.valid_max is not None:
+        outside |= snapped > spec.valid_max
+    return snapped, outside & valued
+
+
+def bounds_gate_value(
+    value: float | None, spec: IndicatorSpec
+) -> tuple[float | None, bool]:
+    """:func:`bounds_gate` for one value: ``(snapped value, out of bounds)``; a
+    ``None`` is ``(None, False)``. A value inside its bounds, the overwhelmingly
+    common case, returns without the array round trip."""
     if value is None:
-        return False
-    if spec.valid_min is not None and value < spec.valid_min:
-        return True
-    return spec.valid_max is not None and value > spec.valid_max
+        return None, False
+    if (spec.valid_min is None or value >= spec.valid_min) and (
+        spec.valid_max is None or value <= spec.valid_max
+    ):
+        return value, False
+    import numpy as np
+
+    snapped, outside = bounds_gate(
+        np.asarray([value], dtype=np.float64), spec, np.ones(1, dtype=bool)
+    )
+    return float(snapped[0]), bool(outside[0])
 
 
 def to_persisted_rows(
@@ -260,7 +312,9 @@ def iter_persisted_rows(
         # Only the numeric branch has bounds to check: text/categorical/json
         # values have no ordering, and a NULL row is already flagged 'null' by
         # the kernel-row validator.
-        flagged = is_out_of_bounds(mapped["value_numeric"], spec)
+        mapped["value_numeric"], flagged = bounds_gate_value(
+            mapped["value_numeric"], spec
+        )
         if flagged:
             out_of_bounds += 1
         yield PersistedIndicatorResultRow(
@@ -301,8 +355,10 @@ def intermediate_values(
                 f"indicator {spec.slug!r}: duplicate feature_id={row.feature_id}"
             )
         validate_kernel_row_value(spec, row)
-        value = map_value_to_columns(row.value, spec.value_type)["value_numeric"]
-        if is_out_of_bounds(value, spec):
+        value, flagged = bounds_gate_value(
+            map_value_to_columns(row.value, spec.value_type)["value_numeric"], spec
+        )
+        if flagged:
             out_of_bounds += 1
         values[FeatureId(row.feature_id)] = value
     if out_of_bounds:
@@ -446,11 +502,13 @@ def map_value_to_columns(value: Any, value_type: ValueType) -> dict[str, Any]:
 
 __all__ = [
     "auto_columnar_batch",
+    "bounds_gate",
+    "bounds_gate_value",
     "intermediate_values",
-    "is_out_of_bounds",
     "iter_persisted_rows",
     "map_value_to_columns",
-    "to_persisted_rows",
+    "snap_to_bounds",
     "to_persisted_batch",
+    "to_persisted_rows",
     "validate_kernel_row_value",
 ]

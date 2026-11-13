@@ -21,7 +21,7 @@ from ghsci.settings.accessibility import (
     PoiConfig,
     SamplePointsConfig,
 )
-from ghsci.settings.aggregation import AggregationConfig, LegacyGridAggregation
+from ghsci.settings.aggregation import AggregationConfig, CanonicalGridAggregation
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
@@ -48,6 +48,23 @@ class CRSReference(BaseModel):
         if ":" not in value or not value.split(":", 1)[1]:
             raise ValueError("CRS id must be 'AUTHORITY:CODE', e.g. 'EPSG:5635'")
         return value
+
+
+def source_crs_for(
+    explicit: str | None, default_source_crs: CRSReference | None
+) -> str:
+    """The CRS to read a CRS-less file in: ``explicit``, else the project-level
+    ``default_source_crs``, else EPSG:4326. An input interpretation hint only; it stays
+    separate from ``metric_crs``, the operation CRS for workflows that need projected
+    coordinates. The run and the previews read a file through this one rule."""
+    if explicit:
+        return explicit
+    return default_source_crs.id if default_source_crs is not None else "EPSG:4326"
+
+
+def crs_id(ref: CRSReference | None) -> str | None:
+    """The CRS id of ``ref``; None when no CRS is set."""
+    return ref.id if ref is not None else None
 
 
 class CountryReference(BaseModel):
@@ -117,12 +134,17 @@ class ProjectConfig(BaseModel):
     ``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults
     (the published GHSCI pedestrian network)."""
 
-    methodology: Literal["legacy_v0", "v1", "legacy_v4_16"] = "legacy_v4_16"
+    methodology: Literal["legacy_v0", "v1", "legacy_v4_16"] = "legacy_v0"
     """Science-methodology version for every derived layer and indicator.
-    ``legacy_v4_16`` (default) reproduces legacy GHSCI (global-indicators 4.16)
-    rule by rule, starting from ``legacy_v0``; so far the region's population
-    counts border cells whole, its density is a whole number, its acquisition
-    buffer has 8 segments per quarter circle, its street network is built
+    ``legacy_v0`` (default) is the GHSCI method, ghsci's pre-review pipeline:
+    every grid value counts toward a boundary by the share of the cell inside
+    it, so custom areas that tile the region add up to it (ADR 0021). It was the
+    default until 2026-10 and is again from 2026-11.
+    ``legacy_v4_16`` (opt-in, for parity) reproduces legacy GHSCI
+    (global-indicators 4.16) rule by rule, starting from ``legacy_v0``; so far
+    the region's population counts border cells whole, its density is a whole
+    number, its acquisition buffer has 8 segments per quarter circle, its
+    street network is built
     the way legacy built it (a directed OSMnx read folded into one edge per
     street, with short dead ends dropped), its intersections are the nodes
     with at least two streets left after that, and its walking sample points
@@ -135,9 +157,9 @@ class ProjectConfig(BaseModel):
     are made from OSM the way legacy's import presents it, a transit stop's
     headway is counted as legacy counts it, an access score is NaN for a
     category no sample point reaches, and a grid cell's access is the mean of
-    its sample points' scores, all as in legacy.
-    ``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default
-    until 2026-10) and is frozen by parity fixtures. ``v1`` switches on the
+    its sample points' scores, all as in legacy. Its custom areas do not add
+    up to the region.
+    ``v1`` switches on the
     reviewed corrections (symmetric charged connectors with a snap cap, offset
     unit scaling, small-component retention, edge-intersection AOI truncation,
     junction dedup, GTFS service-coverage gating, all-origins grid support; the
@@ -193,13 +215,14 @@ class ProjectConfig(BaseModel):
     """Urban heat from Landsat and Sentinel-2 imagery (the inputs of the heat
     vulnerability index). Off by default: no imagery is fetched unless enabled."""
 
-    aggregation: AggregationConfig = LegacyGridAggregation(method="legacy_grid")
+    aggregation: AggregationConfig = CanonicalGridAggregation(method="canonical")
     """The project's aggregation support — the analysis lattice every
     grid-grain result reports on (choropleth cells, the ``grid_cell`` grain of
     the indicator pyramid). A project-level choice independent of any data
     source; population and every other gridded source are allocated onto it.
-    Defaults to legacy GHSCI's 100 m population grid (``legacy_grid``), which
-    reproduces legacy's population figures. Threaded to
+    Defaults to the canonical 100 m grid (``canonical``, Settings › Aggregation
+    › Custom; ADR 0021). Legacy GHSCI's 100 m population grid (``legacy_grid``,
+    Standard) reproduces legacy's population figures. Threaded to
     ``RasterGridLoader`` by the same typed channel as ``sample_points`` /
     ``open_space``. See ``ghsci.settings.aggregation``."""
 

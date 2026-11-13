@@ -44,6 +44,7 @@ from ghsci.reports import figures as F
 from ghsci.reports.context import (
     MapName,
     ReportAbout,
+    ReportAreas,
     ReportContext,
     ReportImagery,
     ReportMap,
@@ -232,9 +233,10 @@ def build_view(
         )
     for element, (name, heading) in _MAPS.items():
         if name in context.maps:
-            figures[element] = _map(
-                cat, name, context.maps[name], measure, texts[heading]
-            )
+            drawn = context.maps[name]
+            if drawn.by_areas and name in _AREA_HEADINGS:
+                texts[heading] = cat.t(_AREA_HEADINGS[name])
+            figures[element] = _map(cat, name, drawn, measure, texts[heading])
 
     shifts: dict[str, dict[str, float]] = {}
     if len(title_line2) > 70:  # check_and_update_report_title_layout :2370-2384
@@ -265,7 +267,9 @@ def build_view(
         ],
         "shifts": shifts,
         "timestamp": int(context.created_at.timestamp()),
-        "about": _about(cat, context.about) if context.about is not None else None,
+        "about": _about(cat, context.about, context.areas)
+        if context.about is not None
+        else None,
     }
 
 
@@ -351,6 +355,13 @@ _MAPS = {
     "global_urban_heat_vulnerability_index": ("heat_vulnerability", "guhvi_header"),
 }
 
+#: A density map drawn by area is each area's gross density, not a neighbourhood's: its
+#: heading says so.
+_AREA_HEADINGS: dict[MapName, str] = {
+    "population_density": "area_population_density_heading",
+    "intersection_density": "area_intersection_density_heading",
+}
+
 #: A page printed only for a project with its map, as legacy's ``spatial_ee`` sheet
 #: prints these for a project with Earth Engine. A project with neither family has
 #: legacy's twelve pages.
@@ -372,15 +383,21 @@ def _map(
     matplotlib lays out legacy's (``figures.map_layout``), with legacy's text:
     the tick labels (the report's own numbers, R-11), the scale bar's length,
     the north arrow's letter and a threshold map's target."""
-    kind = F.MAP_KINDS[name]
+    kind = F.map_kind(name, drawn.by_areas)
     vmin, vmax = kind.value_range or (drawn.data_min, drawn.data_max)
+    # by area, the share of residents in the most vulnerable class
+    vulnerable_share = drawn.by_areas and name == "heat_vulnerability"
+    # by area, a 0-100 map is a share of residents, not a cell's no or yes
+    percent = name == "green_cover" or (
+        drawn.by_areas and kind.value_range == (0.0, 100.0)
+    )
 
     def label(tick: float) -> str:
         if name == "walkability":
             return {-6.0: cat.t("low"), 0.0: cat.t("average"), 6.0: cat.t("high")}.get(
                 tick, ""
             )
-        if name == "green_cover":
+        if percent:
             return cat.percent(tick, 0)
         if name == "land_surface_temperature":
             return _temperature(cat, tick)
@@ -441,7 +458,9 @@ def _map(
     )
     if kind.captioned:
         caption = (
-            cat.t("guhvi_caption")
+            cat.t("guhvi_area_caption")
+            if vulnerable_share
+            else cat.t("guhvi_caption")
             if kind.classes
             else cat.t("land_surface_temperature", units=_temperature_unit(cat))
         )
@@ -849,7 +868,9 @@ def _static_images(cat: Catalogue, context: ReportContext) -> dict[str, dict[str
 _GRAIN_CHANGE = (55, 100, 250)
 
 
-def _about(report: Catalogue, about: ReportAbout) -> dict[str, Any]:
+def _about(
+    report: Catalogue, about: ReportAbout, areas: ReportAreas | None = None
+) -> dict[str, Any]:
     """The "About these figures" page: a heading, one labelled line per fact,
     then the data credits, each as its source asks to be credited.
 
@@ -910,6 +931,8 @@ def _about(report: Catalogue, about: ReportAbout) -> dict[str, Any]:
         ("about_grain", f"{grain}. {sensitivity}"),
         ("about_coverage_gate", gate),
     ]
+    if areas is not None:
+        items.append(("about_areas", _areas_note(cat, areas, not_recorded)))
     if about.imagery is not None:
         items.append(("about_imagery", _imagery(cat, about.imagery, not_recorded)))
     return {
@@ -920,6 +943,29 @@ def _about(report: Catalogue, about: ReportAbout) -> dict[str, Any]:
         "credits_title": cat.t("about_credits"),
         "credits": [_credit(cat, credit) for credit in about.credits],
     }
+
+
+def _areas_note(cat: Catalogue, areas: ReportAreas, not_recorded: str) -> str:
+    """Whether the areas' residents add up to the city's, and if not, why; only
+    their count while either total is unknown. Then what an area in grey means:
+    the maps by areas fill an area with no value in the no-data grey."""
+
+    def people(residents: float | None) -> str:
+        return not_recorded if residents is None else cat.number(residents)
+
+    count = areas.count  # a number: the message picks its plural form
+    if areas.adds_up:
+        total = cat.t("about_areas_add_up", count=count)
+    elif areas.shortfall is None:
+        total = cat.t("about_areas_count", count=count)
+    else:
+        total = cat.t(
+            f"about_areas_{areas.shortfall}",
+            count=count,
+            areas=people(areas.areas_population),
+            city=people(areas.region_population),
+        )
+    return f"{total} {cat.t('about_areas_no_value')}"
 
 
 def _imagery(cat: Catalogue, imagery: ReportImagery, not_recorded: str) -> str:

@@ -64,6 +64,7 @@ _MIGRATIONS = (
     "0022_partition_access.sql",
     "0023_scoped_partition_creation.sql",
     "0024_runtime_maintenance.sql",
+    "0025_pin_legacy_defaults.sql",
 )
 
 
