@@ -95,7 +95,7 @@ dependencies = [
     # Clipping first is 75x faster and row-identical. See _osm_clip.py.
     "osmium>=4.3",
     "psutil>=7.2.0",                  # native OSM extraction memory admission
-    "gtfs-kit>=12.0.0",                # M9 GtfsLoader: per-stop headway over GTFS .zip
+    "gtfs-kit>=14.0.0",                # M9 GtfsLoader: per-stop headway over GTFS .zip
     "osmnx>=2.1.1",                    # canonical OSM graph semantics; follow latest stable on lock refresh
     # Exact pin: the columnar network core relies on the compiled simplifier's
     # OSMnx-compatible endpoint/chain semantics, certified on Rome at 0.13.0.

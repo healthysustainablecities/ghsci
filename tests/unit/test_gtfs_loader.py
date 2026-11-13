@@ -162,7 +162,7 @@ def _bare_zip(path: Path) -> None:
 
 def _stub_gtfs_kit(monkeypatch: pytest.MonkeyPatch, feed: Any) -> None:
     """Install a gtfs-kit test double that stubs ``read_feed`` but keeps the REAL
-    ``helpers.timestr_to_seconds``.
+    ``helpers.timestr_to_seconds_0``.
 
     ``_gtfs_calendar.engine_unparseable_times`` parses feed times with the engine's own
     function on purpose — validating with ``pd.to_timedelta`` instead is exactly what
@@ -258,9 +258,9 @@ def test_a_band_the_headway_engine_cannot_parse_is_rejected(bad: str) -> None:
 
     The validator therefore parses with the ENGINE'S OWN function, so the two cannot
     diverge. This test is the guard on that."""
-    from gtfs_kit.helpers import timestr_to_seconds
+    from gtfs_kit.helpers import timestr_to_seconds_0
 
-    assert pd.isna(timestr_to_seconds(bad)), f"{bad!r} would now be engine-parseable"
+    assert pd.isna(timestr_to_seconds_0(bad)), f"{bad!r} would now be engine-parseable"
     with pytest.raises(ValidationError):
         _params(time_window={"start": bad, "end": "23:59:59"})
     with pytest.raises(ValidationError):

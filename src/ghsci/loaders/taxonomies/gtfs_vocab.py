@@ -140,7 +140,7 @@ class TimeOfDayWindow(BaseModel):
         # Validate with THE ENGINE'S OWN PARSER, not pandas'.
         #
         # This is not pedantry. The headway engine is gtfs-kit's
-        # ``compute_stop_stats``, which reads times via ``timestr_to_seconds``
+        # ``compute_stop_stats``, which reads times via ``timestr_to_seconds_0``
         # (``"HH:MM:SS".split(":")`` → int, NaN otherwise). ``pd.to_timedelta``'s
         # grammar is strictly WIDER — it happily accepts ``"7h"``, ``"0"``,
         # ``"1 day"``, and ``"07:00:00.5"`` (which even LOOKS like a time). Validating
@@ -151,11 +151,11 @@ class TimeOfDayWindow(BaseModel):
         #
         # Parsing with the engine's function means validator and engine CANNOT diverge.
         # (Imported lazily: this is a leaf vocabulary module and gtfs-kit is heavy.)
-        from gtfs_kit.helpers import timestr_to_seconds
+        from gtfs_kit.helpers import timestr_to_seconds_0
 
         seconds = {}
         for name, raw in (("start", self.start), ("end", self.end)):
-            parsed = timestr_to_seconds(raw)
+            parsed = timestr_to_seconds_0(raw)
             if pd.isna(parsed):
                 raise ValueError(
                     f"TimeOfDayWindow.{name}={raw!r} is not a GTFS time. Expected "

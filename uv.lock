@@ -1091,7 +1091,7 @@ requires-dist = [
     { name = "exactextract", specifier = ">=0.3.0,<0.4" },
     { name = "fastapi", specifier = ">=0.141.1" },
     { name = "geopandas", specifier = ">=1.1.0" },
-    { name = "gtfs-kit", specifier = ">=12.0.0" },
+    { name = "gtfs-kit", specifier = ">=14.0.0" },
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "hypothesis", marker = "extra == 'test'", specifier = ">=6.100" },
     { name = "import-linter", marker = "extra == 'test'", specifier = ">=2.0,<3" },
