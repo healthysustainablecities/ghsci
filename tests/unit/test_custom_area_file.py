@@ -17,7 +17,7 @@ from ghsci.loaders.builtins._custom_area_file import (
     check_area_file,
     overlapping_areas,
 )
-from ghsci.roi._geometry import validate_where_expression
+from ghsci.roi._where import validate_where_expression
 
 pytestmark = pytest.mark.unit
 
@@ -520,3 +520,25 @@ def test_a_number_column_as_a_condition_says_what_to_write(tmp_path: Path) -> No
         _check(path, where="kind")
     assert "such as kind == 'district'" in str(text.value)
     assert "blanks" not in str(text.value)
+
+
+def test_a_where_over_two_lines_is_worded_as_unusable(tmp_path: Path) -> None:
+    """pandas refused a filter over two lines only after the file was opened; it is
+    refused before, with the upload's wording."""
+    from ghsci.roi._where import WhereError
+
+    with pytest.raises(ValueError, match="cannot be used") as refused:
+        _check(str(tmp_path / "missing.gpkg"), where="(kind == 'a'\nor kind == 'b')")
+    assert "(it spans more than one line)" in str(refused.value)
+    assert "ROI" not in str(refused.value)
+    assert isinstance(refused.value.__cause__, WhereError)
+
+
+def test_in_a_list_of_one_column_says_to_write_equals(tmp_path: Path) -> None:
+    """pandas lost ``x in [col]`` (an internal error: "The file could not be read");
+    it is refused before the file is opened, with what to write instead."""
+    with pytest.raises(ValueError, match="cannot be used") as refused:
+        _check(str(tmp_path / "missing.gpkg"), where="kind in [name]")
+    message = str(refused.value)
+    assert "(to compare with one column, write == rather than in [...])" in message
+    assert "ROI" not in message

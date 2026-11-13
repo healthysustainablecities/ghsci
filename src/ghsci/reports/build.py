@@ -49,11 +49,8 @@ from ghsci.reports.context import (
     ReportPicture,
     ReportStats,
 )
-from ghsci.roi._geometry import (
-    resolve_metric_crs,
-    respell_where,
-    validate_where_expression,
-)
+from ghsci.roi._geometry import resolve_metric_crs
+from ghsci.roi._where import respell_gdal_where, validate_where_expression
 from ghsci.settings import ProjectConfig
 from ghsci.settings.reporting import ReportImage
 from ghsci.storage.ids import IndicatorResultSetId
@@ -573,7 +570,7 @@ def _region_filter(where: str) -> str:
     try:
         validate_where_expression(where, context=context)
     except ValueError as refused:
-        respelled = respell_where(where, from_gdal=True)
+        respelled = respell_gdal_where(where)
         if respelled is None:
             raise
         try:

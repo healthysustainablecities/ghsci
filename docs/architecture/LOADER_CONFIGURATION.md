@@ -62,7 +62,7 @@ Each kind rejects the other source fields.
 FileSpec(
     path="/path/to/municipal_boundary.geojson",
     layer=None,                                # optional, multi-layer files
-    where='name == "Las Palmas"',              # optional pandas .query()
+    where='name == "Las Palmas"',              # optional row filter (ghsci.roi._where)
     source_crs="EPSG:4326",                    # used only for CRS-less files
 )
 ```
