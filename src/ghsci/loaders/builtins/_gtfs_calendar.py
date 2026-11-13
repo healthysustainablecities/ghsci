@@ -12,7 +12,7 @@ These primitives operate on plain DataFrames and are deliberately
   raw ``"1"`` and gtfs-kit ``1`` alike);
 - "blank" means NaN **or** empty/whitespace string (raw ``""`` vs gtfs-kit NaN);
 - dates are compared as zero-padded ``YYYYMMDD`` strings (``.astype(str)``);
-- **window bounds** are parsed with gtfs-kit's ``timestr_to_seconds`` — the HEADWAY
+- **window bounds** are parsed with gtfs-kit's ``timestr_to_seconds_0`` — the HEADWAY
   ENGINE's own parser (see the caveat below); **feed times** are parsed with
   ``pd.to_timedelta``, so GTFS >24h times (``"25:30:00"``, and the ``"30:00:00"``
   night-window bound) and non-zero-padded times (``"9:30:00"``) work and garbage
@@ -20,7 +20,7 @@ These primitives operate on plain DataFrames and are deliberately
 
 **A caveat that has already caused two bugs — read before touching the time parsing.**
 These primitives are the served-stops **gate**. They are NOT the headway **engine**;
-that is gtfs-kit's ``compute_stop_stats``, which parses times with ``timestr_to_seconds``
+that is gtfs-kit's ``compute_stop_stats``, which parses times with ``timestr_to_seconds_0``
 (``int(HH):int(MM):int(SS)``). ``pd.to_timedelta``'s grammar is strictly **wider** — it
 accepts ``"7h"``, ``"0"``, ``"0730"``, ``"07:30:00.5"``. Anything the gate admits and the
 engine drops becomes a stop emitted with a **null headway**, which silently reads as "no
@@ -190,7 +190,7 @@ def engine_unparseable_times(stop_times: pd.DataFrame) -> int:
     """How many ``stop_times`` rows carry a departure time the HEADWAY ENGINE cannot read.
 
     The served-stops gate parses feed times with ``pd.to_timedelta``; the headway engine
-    (gtfs-kit's ``compute_stop_stats``) parses them with ``timestr_to_seconds``
+    (gtfs-kit's ``compute_stop_stats``) parses them with ``timestr_to_seconds_0``
     (``int(HH):int(MM):int(SS)``). Pandas' grammar is **wider**, so a row like ``"0730"``
     or ``"07:30:00.5"`` is ADMITTED by the gate and DROPPED by the engine — a stop served
     only by such trips is emitted with a **null headway** and silently reads as "no
@@ -203,14 +203,14 @@ def engine_unparseable_times(stop_times: pd.DataFrame) -> int:
     What is NOT acceptable is the silence. Call this after the arrival/departure fill;
     the loader logs it, so an operator with a
     non-conformant feed learns why some stops have no frequency."""
-    from gtfs_kit.helpers import timestr_to_seconds
+    from gtfs_kit.helpers import timestr_to_seconds_0
 
     if stop_times.empty or "departure_time" not in stop_times.columns:
         return 0
     dep = stop_times["departure_time"]
     dep = dep[~_is_blank(dep)]
     # Each distinct time parsed once (a city feed has millions of rows, few times).
-    bad = [t for t in dep.unique() if pd.isna(timestr_to_seconds(t))]
+    bad = [t for t in dep.unique() if pd.isna(timestr_to_seconds_0(t))]
     return int(dep.isin(bad).sum())
 
 
@@ -269,7 +269,7 @@ def in_window_stop_times(
        (18%)** on the shipped Las Palmas example, whose window ends at ``19:00:00``. A stop
        whose ONLY in-window departure sits on the bound was dropped from ``served_stops``
        entirely.
-    2. **The bounds are parsed with the ENGINE's parser** (``timestr_to_seconds``), not
+    2. **The bounds are parsed with the ENGINE's parser** (``timestr_to_seconds_0``), not
        ``pd.to_timedelta``. Pandas differs in BOTH directions: it accepts ``"7h"`` /
        ``"0730"`` (which the engine drops → null headways) and it rejects values ``int()``
        takes (``"19:00:-30"`` → ``ValueError``, crashing the gate on a bound the validator
@@ -282,7 +282,7 @@ def in_window_stop_times(
     Feed times stay on pandas (``_effective_seconds``): they are DATA, not bounds, and a
     value only pandas can read is REPORTED by ``engine_unparseable_times`` rather than
     silently dropped (dropping it would lose a real stop from ``pt_gtfs_any``)."""
-    from gtfs_kit.helpers import timestr_to_seconds
+    from gtfs_kit.helpers import timestr_to_seconds_0
 
     if not active_trip_ids or stop_times.empty:
         return stop_times.iloc[0:0].copy()
@@ -296,11 +296,11 @@ def in_window_stop_times(
         if not effective_seconds.index.equals(stop_times.index):
             raise ValueError("prepared times must align with stop_times")
         secs = effective_seconds[active]
-    # float(): timestr_to_seconds is untyped (int | nan). An unparseable bound becomes
+    # float(): timestr_to_seconds_0 is untyped (int | nan). An unparseable bound becomes
     # NaN, every comparison is False, and the window matches nothing — the same answer
     # the engine gives, which is the point.
-    start_s = float(timestr_to_seconds(start_hhmmss))
-    end_s = float(timestr_to_seconds(end_hhmmss))
+    start_s = float(timestr_to_seconds_0(start_hhmmss))
+    end_s = float(timestr_to_seconds_0(end_hhmmss))
     in_win = (secs >= start_s) & (secs <= end_s)
     return st[in_win.fillna(False)]
 
