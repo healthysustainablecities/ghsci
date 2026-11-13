@@ -5,11 +5,20 @@
 
 import { classTokenVisitors } from './_classTokens.js';
 
+// A px size has an optional leading digit (`.5px` is as fixed as `0.5px`).
+const PX_SIZE = '\\d*\\.?\\d+px';
+
 // Also the `length:` type hint and a `/line-height` modifier: `text-[length:11px]`,
 // `text-[11px]/[1.4]`.
-const PX_FONT_SIZE_UTILITY = /^text-\[(length:)?\d+(\.\d+)?px\](\/.*)?$/;
-// Shared with scripts/css-guards.test.mjs, which applies it to app.css.
-export const PX_FONT_SIZE_DECLARATION = /font-size:\s*\d+(\.\d+)?px/;
+const PX_FONT_SIZE_UTILITY = new RegExp(`^text-\\[(length:)?${PX_SIZE}\\](/.*)?$`);
+// The arbitrary-property class token, e.g. `[font-size:12px]` (`md:[font-size:12px]`
+// once `utilityOf` has stripped the variant prefix — see _classTokens.js).
+const PX_FONT_SIZE_ARBITRARY_PROPERTY = new RegExp(`^\\[font-size:${PX_SIZE}\\]$`);
+// Shared with scripts/css-guards.test.mjs, which applies it to every src/**/*.css
+// file. Matches `font-size:` and the `font` shorthand (`font: 12px/1.2 sans-serif`,
+// where the size can sit after style/variant/weight keywords) but not
+// `font-family:`, whose `-family` doesn't match the optional `-size`.
+export const PX_FONT_SIZE_DECLARATION = new RegExp(`font(-size)?:\\s*[^;]*${PX_SIZE}`);
 
 /** @type {import('eslint').Rule.RuleModule} */
 export default {
@@ -24,7 +33,7 @@ export default {
 	create(context) {
 		return {
 			...classTokenVisitors((node, token, utility) => {
-				if (PX_FONT_SIZE_UTILITY.test(utility)) {
+				if (PX_FONT_SIZE_UTILITY.test(utility) || PX_FONT_SIZE_ARBITRARY_PROPERTY.test(utility)) {
 					context.report({ node, messageId: 'px' });
 				}
 			}),

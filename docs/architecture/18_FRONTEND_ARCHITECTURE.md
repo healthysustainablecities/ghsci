@@ -403,8 +403,11 @@ seeded from the report's validated catalogue.
 - Visible focus indicators on every focusable element.
 - Focus rings are `outline-hidden` plus a ring, never `outline-none`: in forced
   colours a ring (a box-shadow) disappears and only the outline remains.
-  `ghsci/no-outline-none` enforces it; `app.css` draws a `Highlight` outline on
-  `:focus-visible` in forced colours for third-party markup.
+  `ghsci/no-outline-none` keeps our own class tokens from using `outline-none`,
+  and `scripts/css-guards.test.mjs` does the same for every `src/**/*.css`
+  stylesheet; `app.css` draws an `!important` `Highlight` outline on
+  `:focus-visible` in forced colours, which wins regardless of specificity or
+  source order and covers third-party markup (MapLibre, svelte-sonner) too.
 - Color contrast ≥ 4.5:1 for body text (Tailwind palette tested).
 - ARIA roles on custom components; landmark regions on layouts.
 - The application shell owns one main landmark and a first-focus skip link;

@@ -21,6 +21,12 @@ tester.run('table-semantics', tableSemantics, {
 		{
 			code: '<table aria-label="x"><tr><th>a</th></tr></table>',
 			errors: [{ messageId: 'scope' }]
+		},
+		{
+			// The visitor is `SvelteElement`, not a fixed ancestor shape, so a <th> an
+			// {#each} block renders straight into (no wrapping <tr>) is still caught.
+			code: '<table aria-label="x">{#each r as c}<th>{c}</th>{/each}</table>',
+			errors: [{ messageId: 'scope' }]
 		}
 	]
 });

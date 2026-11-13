@@ -42,6 +42,11 @@ async function audit(page: Page) {
 	);
 	const wcag = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
 	const structure = await new AxeBuilder({ page }).withRules(STRUCTURE_RULES).analyze();
+	// `page-has-heading-one` (above) only proves there is AT LEAST one <h1>; nothing
+	// in axe's rule set proves there is AT MOST one, yet 18_FRONTEND_ARCHITECTURE.md
+	// promises "One <h1> per view". Both of this function's call sites share this
+	// check, so a second <h1> on any journey or mid-journey state fails here.
+	expect(await page.locator('h1').count(), 'at most one <h1> per view').toBeLessThanOrEqual(1);
 	return { ...wcag, violations: [...wcag.violations, ...structure.violations] };
 }
 

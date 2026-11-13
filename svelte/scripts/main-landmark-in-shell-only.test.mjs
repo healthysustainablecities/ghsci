@@ -14,11 +14,27 @@ tester.run('main-landmark-in-shell-only', mainLandmarkInShellOnly, {
 		{
 			code: '<div>x</div>',
 			filename: '/x/src/lib/components/project/ProjectSelector.svelte'
+		},
+		{
+			// A dynamic role is not statically known to be "main".
+			code: '<div role={value}>x</div>',
+			filename: '/x/src/lib/components/project/ProjectSelector.svelte'
+		},
+		{
+			code: '<div role="main">x</div>',
+			filename: '/x/src/routes/+layout.svelte'
 		}
 	],
 	invalid: [
 		{
 			code: '<main>x</main>',
+			filename: '/x/src/lib/components/project/ProjectSelector.svelte',
+			errors: [{ messageId: 'main' }]
+		},
+		{
+			// A static role="main" is just as much a duplicate landmark as a second
+			// <main>, once it is mounted inside the shell layout's own <main>.
+			code: '<div role="main">x</div>',
 			filename: '/x/src/lib/components/project/ProjectSelector.svelte',
 			errors: [{ messageId: 'main' }]
 		}

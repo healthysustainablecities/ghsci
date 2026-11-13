@@ -10,23 +10,14 @@
 // can show a map before it does.
 import css from 'maplibre-gl/dist/maplibre-gl.css?inline';
 
-// MapLibre's stylesheet sets `outline: none` on its zoom/compass controls at
-// `.maplibregl-ctrl-group button` (specificity 0,1,1), which beats app.css's
-// forced-colours `:focus-visible` safety net (0,1,0) regardless of cascade
-// order. The override travels with MapLibre's own CSS, not app.css, so a page
-// with no map ships no `.maplibregl-` rule at all (map-load.spec.ts).
-const FORCED_COLORS_FOCUS_OVERRIDE = `
-@media (forced-colors: active) {
-	.maplibregl-ctrl-group button:focus-visible {
-		outline: 2px solid Highlight;
-		outline-offset: 2px;
-	}
-}`;
-
 if (typeof document !== 'undefined' && !document.querySelector('style[data-maplibre-gl]')) {
 	const style = document.createElement('style');
 	style.dataset.maplibreGl = '';
-	style.textContent = css + FORCED_COLORS_FOCUS_OVERRIDE;
+	// MapLibre's stylesheet sets `outline: none` on its zoom/compass controls at
+	// `.maplibregl-ctrl-group button` (specificity 0,1,1). app.css's forced-colours
+	// `:focus-visible` safety net is `!important`, so it beats this regardless of
+	// specificity or cascade order — no per-widget override needed here.
+	style.textContent = css;
 	// Ahead of the app's own stylesheets, where `app.css` used to import it, so an
 	// app rule that overrides MapLibre still comes later in the cascade.
 	document.head.insertBefore(style, document.head.querySelector('link[rel="stylesheet"], style'));

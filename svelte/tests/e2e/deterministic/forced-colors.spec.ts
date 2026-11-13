@@ -3,7 +3,8 @@ import {
 	ARTIFACT_SCENARIOS,
 	type ArtifactScenario,
 	FIXTURE_PROJECT_ID,
-	installArtifactFixture
+	installArtifactFixture,
+	unhandledEndpointsOf
 } from './artifact-fixtures';
 import { expect, test } from './fixtures';
 
@@ -52,7 +53,14 @@ export async function focusStops(page: Page, presses: number): Promise<FocusStop
  *  the shared fixture's end-of-test WCAG audit would read `getComputedStyle`
  *  values forced-colours mode painted over and report false contrast
  *  violations. The fixture's own `page` stays on `about:blank`, so its audit
- *  short-circuits (`fixtures.ts` skips a page whose URL isn't http(s)). */
+ *  short-circuits (`fixtures.ts` skips a page whose URL isn't http(s)).
+ *
+ *  `unhandledEndpointsOf` (below) carries over, because `installArtifactFixture`
+ *  populates it per-page. The fixture's console-error, `pageerror` and CSP
+ *  listeners do not: they are wired up inline in `fixtures.ts`'s `releaseEvidence`
+ *  auto-fixture, against the fixture's own `page` only, with no exported function
+ *  to attach them to a second page — so a console error, uncaught exception or CSP
+ *  violation during this walk goes unseen. */
 async function openForcedColorsPage(page: Page, scenario: ArtifactScenario): Promise<Page> {
 	const forcedColorsPage = await page.context().newPage();
 	await installArtifactFixture(forcedColorsPage, scenario);
@@ -92,24 +100,37 @@ test('every keyboard focus stop shows an outline in forced colours', async ({ pa
 			path
 		).toEqual([]);
 	}
+	expect(unhandledEndpointsOf(forcedColorsPage), 'API calls the fixture does not answer').toEqual(
+		[]
+	);
 	await forcedColorsPage.close();
 });
 
 test('status dots and the selected option stay visible in forced colours', async ({ page }) => {
-	// `ready_to_run`, not `current`: "up to date" renders link chips in place of
+	// `prepared_only`, not `current`: "up to date" renders link chips in place of
 	// the per-stage state block (`+page.svelte`'s `links` branch), which is where
-	// `data-slot="status-dot"` actually lives.
-	const forcedColorsPage = await openForcedColorsPage(page, ARTIFACT_SCENARIOS.ready_to_run);
+	// `data-slot="status-dot"` actually lives. `prepared_only` also exercises both
+	// dot colours at once — "Prepared data" is current (`DOT.ok`) and "Indicators"
+	// is missing (`DOT.none`) — where `ready_to_run` left both dots on `DOT.none`
+	// and so couldn't catch a typo in the `ok`/`busy`/`attention`/`error` branch.
+	const forcedColorsPage = await openForcedColorsPage(page, ARTIFACT_SCENARIOS.prepared_only);
 	await forcedColorsPage.goto(`/projects/${FIXTURE_PROJECT_ID}`);
 	await expect(forcedColorsPage.getByRole('heading', { name: 'Deterministic City' })).toBeVisible();
 	const canvas = await forcedColorsPage.evaluate(
 		() => getComputedStyle(document.body).backgroundColor
 	);
-	const dot = forcedColorsPage.locator('[data-slot="status-dot"]').first();
-	expect(await dot.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(canvas);
+	const dots = forcedColorsPage.locator('[data-slot="status-dot"]');
+	expect(await dots.count()).toBeGreaterThanOrEqual(2);
+	const backgrounds = await dots.evaluateAll((elements) =>
+		elements.map((e) => getComputedStyle(e).backgroundColor)
+	);
+	for (const background of backgrounds) expect(background).not.toBe(canvas);
 
 	await forcedColorsPage.goto('/preferences/appearance');
 	const bg = (l: Locator) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
+	expect(unhandledEndpointsOf(forcedColorsPage), 'API calls the fixture does not answer').toEqual(
+		[]
+	);
 	expect(await bg(forcedColorsPage.getByRole('radio', { checked: true }).first())).not.toBe(
 		await bg(forcedColorsPage.getByRole('radio', { checked: false }).first())
 	);
