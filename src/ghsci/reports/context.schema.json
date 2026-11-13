@@ -702,6 +702,11 @@
           "title": "Extent",
           "type": "array"
         },
+        "outlines_only": {
+          "default": false,
+          "title": "Outlines Only",
+          "type": "boolean"
+        },
         "svg": {
           "title": "Svg",
           "type": "string"
@@ -1230,7 +1235,7 @@
       "$ref": "#/$defs/ReportingConfig"
     },
     "schema_version": {
-      "default": 8,
+      "default": 9,
       "title": "Schema Version",
       "type": "integer"
     },

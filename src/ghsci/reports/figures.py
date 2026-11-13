@@ -228,23 +228,20 @@ def map_svg(
     fill_opacity: float = 1.0,
     boundary: Any = None,
     on_top: Sequence[Any] = (),
-    outline: bool = False,
-    overlapping: bool = False,
+    outline: str | None = None,
     edges: Any = None,
 ) -> str:
     """A text-free SVG map: ``cells`` (projected shapely polygons, each with
     its fill colour or None for no fill) inside ``extent``, drawn ``width_pt``
     points wide, over an optional ``boundary`` outline in black at 50% opacity
     (legacy: line width 1, alpha 0.5), under the polygons ``on_top`` in legacy's
-    green space green. With ``outline`` every polygon's edge is drawn in white
-    over the fills, so neighbours of one colour (areas, not cells) stay apart;
-    ``edges``, when given, is that outline already computed (``polygon_edges`` of
+    green space green. With ``outline`` (a colour) every polygon's edge is drawn
+    in it over the fills: white keeps neighbours of one colour (areas, not cells)
+    apart, a dark one draws polygons left unfilled; ``edges``, when given, is that outline already computed (``polygon_edges`` of
     the polygons in ``cells``, in their order), shared by every map of one report.
 
     Cells of one colour are drawn as one path, and ``fill_opacity`` applies to
     the cells as a whole (no seams, no double opacity where colours meet).
-    ``overlapping`` polygons (areas that overlap) are filled one by one instead,
-    largest first, so an area inside another is painted over it and stays seen.
     A polygon with no fill is only outlined (``report_map`` gives an area with
     no value ``NO_DATA_FILL``, so it is painted like any other).
     Coordinates are snapped to a 0.1 pt grid and normalised, so the same cells
@@ -263,8 +260,8 @@ def map_svg(
 
     cells = list(cells)
     coloured = [(geometry, colour) for geometry, colour in cells if colour is not None]
-    fills = _largest_first(coloured) if overlapping else _merged_by_colour(coloured)
-    if not outline:
+    fills = _merged_by_colour(coloured)
+    if outline is None:
         edges = None
     elif edges is None:
         edges = polygon_edges([geometry for geometry, _ in cells])
@@ -290,7 +287,7 @@ def map_svg(
     parts.append("</g>")
     if edges is not None:
         parts.append(
-            f'<path fill="none" stroke="#ffffff" stroke-width="{_AREA_EDGE:g}" '
+            f'<path fill="none" stroke="{outline}" stroke-width="{_AREA_EDGE:g}" '
             f'd="{_path(to_svg(edges))}"/>'
         )
     if len(on_top):
@@ -300,12 +297,6 @@ def map_svg(
         )
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
-
-
-def _largest_first(coloured: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
-    """Overlapping polygons, each filled on its own, largest first: one inside
-    another is painted over it and stays seen."""
-    return sorted(coloured, key=lambda cell: -shapely.area(cell[0]))
 
 
 def _merged_by_colour(coloured: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
@@ -330,7 +321,10 @@ NO_DATA_FILL = "#c8c8c8"
 any area map's scale can draw. A grid map leaves its cells with none unfilled."""
 
 _AREA_EDGE = 0.5
-"""The width, in points, of the white edge ``map_svg`` draws around each area."""
+"""The width, in points, of the edge ``map_svg`` draws around each area."""
+
+_AREA_LINE = "#000000"
+"""The edge of areas drawn as outlines only (they overlap, ``report_map``)."""
 
 
 def _merge(geometries: list[Any]) -> Any:
@@ -723,15 +717,48 @@ def map_overlay_svg(
     vmax: float,
     bar: ScaleBar,
     criteria: float | None = None,
+    colour_bar: bool = True,
 ) -> str:
     """A map's marks around the cells, text-free: the colour bar (256 batlow
     bands in a black frame) and its ticks, the scale bar, the north arrowhead
-    and, on a threshold map, the target's marker."""
-    x, y, w, h = layout.colour_bar
+    and, on a threshold map, the target's marker. Without ``colour_bar`` (a map
+    of outlines only) neither the bar, its ticks nor the marker."""
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(MAP_WIDTH)} '
         f'{_n(MAP_HEIGHT)}" width="{_n(MAP_WIDTH)}pt" height="{_n(MAP_HEIGHT)}pt">'
     ]
+    x, y, w, h = layout.colour_bar
+    if colour_bar:
+        parts.extend(_colour_bar_svg(layout, kind, vmin, vmax))
+    parts.append(_scale_bar_svg(bar, 2 * layout.scale))
+    tip_x, tip_y = north_arrow_tip(layout)
+    parts.append(
+        f'<path fill="#000000" d="M{_n(tip_x)} {_n(tip_y)}L{_n(tip_x + 4)} '
+        f'{_n(tip_y + 12)}L{_n(tip_x - 4)} {_n(tip_y + 12)}Z"/>'
+    )
+    if (
+        colour_bar and criteria is not None
+    ):  # marker "v", size 9, at 0.7 of the bar's height
+        cx = x + (criteria - vmin) / (vmax - vmin) * w
+        cy = y + 0.3 * h
+        parts.append(
+            f'<path fill="#000000" stroke="#000000" stroke-width="1" '
+            f'd="M{_n(cx - 4.5)} {_n(cy - 4.5)}L{_n(cx + 4.5)} {_n(cy - 4.5)}'
+            f'L{_n(cx)} {_n(cy + 4.5)}Z"/>'
+        )
+    parts.append("</svg>")
+    return "\n".join(parts) + "\n"
+
+
+def _colour_bar_svg(
+    layout: MapLayout,
+    kind: MapKind,
+    vmin: float,
+    vmax: float,
+) -> list[str]:
+    """The colour bar's SVG elements: its bands, frame and ticks."""
+    x, y, w, h = layout.colour_bar
+    parts: list[str] = []
     colours = palette(kind)
     band = w / len(colours)
     for i, hexa in enumerate(colours):
@@ -751,22 +778,7 @@ def map_overlay_svg(
             f'<path fill="none" stroke="#000000" stroke-width="0.8" '
             f'd="M{_n(tx)} {_n(y + h)}L{_n(tx)} {_n(y + h + 3.5)}"/>'
         )
-    parts.append(_scale_bar_svg(bar, 2 * layout.scale))
-    tip_x, tip_y = north_arrow_tip(layout)
-    parts.append(
-        f'<path fill="#000000" d="M{_n(tip_x)} {_n(tip_y)}L{_n(tip_x + 4)} '
-        f'{_n(tip_y + 12)}L{_n(tip_x - 4)} {_n(tip_y + 12)}Z"/>'
-    )
-    if criteria is not None:  # marker "v", size 9, at 0.7 of the bar's height
-        cx = x + (criteria - vmin) / (vmax - vmin) * w
-        cy = y + 0.3 * h
-        parts.append(
-            f'<path fill="#000000" stroke="#000000" stroke-width="1" '
-            f'd="M{_n(cx - 4.5)} {_n(cy - 4.5)}L{_n(cx + 4.5)} {_n(cy - 4.5)}'
-            f'L{_n(cx)} {_n(cy + 4.5)}Z"/>'
-        )
-    parts.append("</svg>")
-    return "\n".join(parts) + "\n"
+    return parts
 
 
 #: The study-region map (legacy ``study_region_map``, ``_utils.py``
@@ -952,7 +964,9 @@ def report_map(
     the polygons ``on_top`` over them. ``by_areas``: the polygons are custom
     areas, drawn on their area kind (``map_kind``), an area with no value in
     ``NO_DATA_FILL``, outlined, and framed on the areas and ``boundary`` together;
-    ``overlapping``: they overlap, and are painted largest first (``map_svg``);
+    ``overlapping``: they overlap, and are drawn as outlines only, without a
+    colour bar, as the Analysis page draws them: stacked fills would hide the
+    areas underneath, or blend into colours the scale does not have;
     ``edges``: their outline, computed once per report (``map_svg``)."""
     kind = map_kind(name, by_areas)
     geometries, values = zip(*cells, strict=True)
@@ -980,7 +994,9 @@ def report_map(
         zip(
             geometries,
             (
-                NO_DATA_FILL
+                None
+                if overlapping
+                else NO_DATA_FILL
                 if by_areas and math.isnan(v)
                 else cell_colour(kind, v, vmin, vmax, colours)
                 for v in values
@@ -992,8 +1008,7 @@ def report_map(
         fill_opacity=kind.opacity,
         boundary=boundary,
         on_top=on_top,
-        outline=by_areas,
-        overlapping=overlapping,
+        outline=(_AREA_LINE if overlapping else "#ffffff") if by_areas else None,
         edges=edges,
     )
     return ReportMap(
@@ -1003,6 +1018,7 @@ def report_map(
         data_max=data_max,
         criteria=criteria,
         by_areas=by_areas,
+        outlines_only=overlapping,
     )
 
 

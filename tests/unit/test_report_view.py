@@ -610,7 +610,9 @@ def test_the_area_heat_map_reads_in_percent_of_residents() -> None:
     assert not {"Low", "High", "Heat vulnerability"} & set(words)
 
 
-def _area_view(name: str, tag: str = "en") -> dict[str, Any]:
+def _area_view(
+    name: str, tag: str = "en", *, overlapping: bool = False
+) -> dict[str, Any]:
     """The view of a report whose ``name`` map is drawn by area."""
     import shapely
 
@@ -619,7 +621,7 @@ def _area_view(name: str, tag: str = "en") -> dict[str, Any]:
         (shapely.box(1_810_000, 977_000, 1_811_000, 978_000), 12.0),
         (shapely.box(1_811_000, 977_000, 1_812_000, 978_000), 48.0),
     ]
-    drawn = F.report_map(name, areas, None, by_areas=True)
+    drawn = F.report_map(name, areas, None, by_areas=True, overlapping=overlapping)
     context = base.model_copy(update={"maps": {**base.maps, name: drawn}})
     return build_view(context, tag)
 
@@ -816,3 +818,18 @@ def test_a_report_by_grid_cells_has_no_areas_note() -> None:
     context = las_palmas_context(about=las_palmas_about())
     items = build_view(context, "en")["about"]["items"]  # type: ignore[index]
     assert "Areas" not in {item["label"] for item in items}
+
+
+@pytest.mark.parametrize("name", ["walkability", "heat_vulnerability"])
+def test_a_map_of_overlapping_areas_has_a_note_and_no_colour_bar(name: str) -> None:
+    """Outlines only: the note takes the colour bar's place; no ticks, caption or
+    target are printed, and the overlay draws no bar."""
+    view = _area_view(name, overlapping=True)
+    element = next(e for e, (n, _) in _MAPS.items() if n == name)
+    figure = view["figures"][element]
+    words = {t["body"] for t in figure["texts"]}
+    assert "These areas overlap, so the map shows outlines only." in words
+    assert not {"Low", "Average", "High", "0%", "100%"} & words
+    assert "<rect" not in figure["layers"][-1]["svg"]
+    filled = _area_view(name)["figures"][element]
+    assert "<rect" in filled["layers"][-1]["svg"]

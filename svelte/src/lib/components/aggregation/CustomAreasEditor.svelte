@@ -151,7 +151,7 @@
 							outside: preview.data.outside as unknown as GeoJSON.FeatureCollection
 						}
 					: null}
-				class="h-[320px] min-h-0"
+				class="h-[420px] min-h-0"
 			/>
 			{#if preview.isError}
 				<InlineMessage

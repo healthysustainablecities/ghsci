@@ -161,6 +161,7 @@
 	"guhvi_description": "Inequities in heat vulnerability were evaluated as a function of heat exposure, sensitivity, and adaptive capacity (Turner et al, 2025; https://dx.doi.org/10.2139/ssrn.5251739).",
 	"guhvi_caption": "Heat vulnerability",
 	"guhvi_area_caption": "Residents in the most vulnerable class",
+	"areas_overlap_map_note": "These areas overlap, so the map shows outlines only.",
 	"area_population_density_heading": "Residents per km² of each area",
 	"area_intersection_density_heading": "Street intersections per km² of each area",
 	"global_urban_heat_vulnerability_index_label": "{percent} of the population live in areas most vulnerable to heat",
