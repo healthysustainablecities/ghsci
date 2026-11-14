@@ -28,6 +28,7 @@ from ghsci.reports.build import (
     to_metric_layer,
 )
 from ghsci.reports.context import ReportBasemap
+from ghsci.roi._where import WhereError
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.examples import las_palmas_template
 from ghsci.settings.urban_heat import UrbanHeatConfig
@@ -255,12 +256,18 @@ def test_the_values_are_those_of_the_projects_network(tmp_path: Path) -> None:
 
 def _boundaries(tmp_path: Path) -> str:
     """Three named squares side by side, 0.01° wide, in a GeoPackage: the
-    format GDAL answers in SQLite."""
+    format GDAL answers in SQLite. ``pop`` is missing for the third, ``code`` is
+    a number column and ``other`` a text one."""
     import geopandas as gpd
 
     path = tmp_path / "boundaries.gpkg"
     gpd.GeoDataFrame(
-        {"name": ["inner", "outer", "it's"]},
+        {
+            "name": ["inner", "outer", "it's"],
+            "pop": [10.0, 20.0, None],
+            "code": [0, 2, 2],
+            "other": ["inner", "x", "y"],
+        },
         geometry=[shapely.box(x, 0, x + 0.01, 0.01) for x in (0, 0.01, 0.02)],
         crs="EPSG:4326",
     ).to_file(path, layer="boundaries", driver="GPKG")
@@ -316,6 +323,73 @@ def test_a_boundary_filter_is_not_sql(tmp_path: Path, where: str) -> None:
     can edit a project writes it. It is the region file's filter, not SQL."""
     with pytest.raises(ValueError, match="where filter"):
         to_metric_layer(_boundaries(tmp_path), where, "EPSG:3857")
+
+
+@pytest.mark.parametrize(
+    ("where", "kind"),
+    [
+        # ``frame.query`` took a bare number column as row labels: rows 0, 2, 2.
+        ("code", "not_a_condition"),
+        ("pop", "not_a_condition"),
+        # a number or a text as an operand of and/or: pandas took it bitwise or
+        # by truthiness
+        ("code and pop > 5", "not_a_condition"),
+        ("pop > 5 and name", "not_a_condition"),
+        ("name in [other]", "syntax"),
+        ("missing == 1", "unknown_column"),
+        ("name == 'nowhere'", "matched_nothing"),
+        ("name = 'nowhere'", "matched_nothing"),  # GDAL's grammar, respelled
+    ],
+)
+def test_a_boundary_filter_is_refused_as_a_region_files_is(
+    tmp_path: Path, where: str, kind: str
+) -> None:
+    """The boundary layer's filter is evaluated as a region file's is, and
+    refused alike, naming the setting, the filter as written and the file."""
+    path = _boundaries(tmp_path)
+    with pytest.raises(WhereError) as refused:
+        to_metric_layer(path, where, "EPSG:3857")
+    assert refused.value.kind == kind
+    message = str(refused.value)
+    assert message.startswith("report boundary layer: where filter")
+    assert repr(where) in message
+    if kind != "syntax":
+        assert repr(path) in message
+
+
+def test_a_boundary_filter_is_refused_before_the_file_is_read(tmp_path: Path) -> None:
+    with pytest.raises(WhereError) as refused:
+        to_metric_layer(str(tmp_path / "absent.gpkg"), "name in [other]", "EPSG:3857")
+    assert refused.value.kind == "syntax"
+
+
+@pytest.mark.parametrize(
+    ("where", "squares"),
+    [("pop > 15", (1, 1)), ("pop < 15", (0, 0))],
+)
+def test_a_missing_value_is_not_a_match(
+    tmp_path: Path, where: str, squares: tuple[int, int]
+) -> None:
+    """The third square has no ``pop`` (NaN, as pyogrio reads a gap in a number
+    column): an ordering comparison does not select it, and does not fail."""
+    assert (
+        _squares(to_metric_layer(_boundaries(tmp_path), where, "EPSG:3857")) == squares
+    )
+
+
+def test_a_boundary_filter_is_not_evaluated_by_pandas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pandas as pd
+
+    def refused(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("pandas evaluated the filter")
+
+    for name in ("query", "eval"):
+        monkeypatch.setattr(pd.DataFrame, name, refused)
+    monkeypatch.setattr(pd, "eval", refused)
+    layer = to_metric_layer(_boundaries(tmp_path), "name = 'outer'", "EPSG:3857")
+    assert _squares(layer) == (1, 1)
 
 
 HEAT_SLUGS = (

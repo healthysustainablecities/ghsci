@@ -13,6 +13,7 @@ phase gives (frozen from the deployment's source, ``reports.basemap``).
 
 from __future__ import annotations
 
+import ast
 import json
 import math
 from collections.abc import Callable, Iterable, Sequence
@@ -50,7 +51,12 @@ from ghsci.reports.context import (
     ReportStats,
 )
 from ghsci.roi._geometry import resolve_metric_crs
-from ghsci.roi._where import respell_gdal_where, validate_where_expression
+from ghsci.roi._where import (
+    WhereError,
+    compile_where,
+    parse_where,
+    respell_gdal_where,
+)
 from ghsci.settings import ProjectConfig
 from ghsci.settings.reporting import ReportImage
 from ghsci.storage.ids import IndicatorResultSetId
@@ -561,24 +567,25 @@ def _bundled_only(path: str, field: str) -> str:
     return str(resolve_source_locator(path))
 
 
-def _region_filter(where: str) -> str:
-    """``where`` in the region grammar: as written when it is (the documented
-    form), else respelled from GDAL's comparisons, which legacy's boundary
-    filters were written in (``ogr2ogr -where``) and this setting took until
-    SEC-3b. ``ValueError`` for anything else."""
-    context = "report boundary layer"
+_BOUNDARY_CONTEXT = "report boundary layer"
+
+
+def _region_filter(where: str) -> ast.Expression:
+    """``where`` parsed in the region grammar (``parse_where``): as written when
+    it is (the documented form), else respelled from GDAL's comparisons, which
+    legacy's boundary filters were written in (``ogr2ogr -where``) and this
+    setting took until SEC-3b. ``WhereError`` for anything else, naming the
+    filter as written."""
     try:
-        validate_where_expression(where, context=context)
-    except ValueError as refused:
+        return parse_where(where, context=_BOUNDARY_CONTEXT)
+    except WhereError as refused:
         respelled = respell_gdal_where(where)
         if respelled is None:
             raise
         try:
-            validate_where_expression(respelled, context=context)
-        except ValueError:
+            return parse_where(respelled, context=_BOUNDARY_CONTEXT)
+        except WhereError:
             raise refused from None
-        return respelled
-    return where
 
 
 def to_metric_layer(path: str, where: str | None, crs: str) -> Any:
@@ -587,13 +594,24 @@ def to_metric_layer(path: str, where: str | None, crs: str) -> Any:
 
     The filter is applied here, never handed to GDAL: pyogrio's ``where`` is
     pasted into the driver's own SQL (SQLite, for a GeoPackage), and this is
-    project config that anyone who can edit the project writes."""
+    project config that anyone who can edit the project writes. It is evaluated
+    by ``compile_where``, not pandas, and refused as a region file's is
+    (``WhereError``): outside the grammar before the file is read; then a part
+    that is not a true/false condition, a column the file does not have, or a
+    filter that matches no feature."""
     import pyogrio
 
-    query = None if where is None else _region_filter(where)
+    tree = None if where is None else _region_filter(where)
     frame = pyogrio.read_dataframe(path)
-    if query is not None:
-        frame = frame.query(query)
+    if tree is not None:
+        try:
+            mask = compile_where(tree, frame)
+            if not mask.any():
+                raise WhereError("matched_nothing")
+        except WhereError as exc:
+            exc.where, exc.path, exc.context = str(where), path, _BOUNDARY_CONTEXT
+            raise
+        frame = frame[mask]
     return shapely.union_all(frame.to_crs(crs).geometry.to_numpy())
 
 
