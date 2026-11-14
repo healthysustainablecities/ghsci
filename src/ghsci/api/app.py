@@ -104,6 +104,7 @@ from ghsci.api.workflow_wiring import install_workflow
 from ghsci.auth.activation import check_store_marker
 from ghsci.auth.key_ring import KeyRing
 from ghsci.editions import load_edition_overlay
+from ghsci.installed_requirements import check_installed_requirements
 from ghsci.launch.run_launcher import (
     LocalRunLauncher,
     build_run_launcher,
@@ -614,6 +615,9 @@ def _build_app(
     # Configure structured logging at the composition root, before anything else,
     # so even the startup validation below emits correlated records.
     configure_logging(deployment)
+    # A checkout pulled after a dependency bump and not yet synced would fail
+    # inside requests; it refuses here instead, naming the packages and the fix.
+    check_installed_requirements()
     validate_deployment(deployment)
     if (
         deployment.storage.backend == "postgres"
