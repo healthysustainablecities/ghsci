@@ -357,6 +357,41 @@ def test_a_boundary_filter_is_refused_as_a_region_files_is(
         assert repr(path) in message
 
 
+def test_a_report_names_the_configured_boundary_layer_it_refuses(
+    tmp_path: Path,
+) -> None:
+    """In the report phase the file read is a staged copy, gone once the report
+    is: a refusal names the setting and the file as configured instead."""
+    snapshot = open_generation_snapshot(write_snapshot(tmp_path, REGION_VALUES))
+    project = las_palmas_template()
+    layers = dict(project.reporting.boundary_layers)
+    urban = layers["urban"].model_copy(update={"where": "no_such_column == 1"})
+    layers["urban"] = urban
+    project = project.model_copy(
+        update={
+            "reporting": project.reporting.model_copy(
+                update={"boundary_layers": layers}
+            )
+        }
+    )
+    staged = tmp_path / "staged"
+    staged.mkdir()
+
+    def local_path(path: str, field: str) -> str:  # the phase's sandbox, in short
+        from ghsci.bundled_data import resolve_source_locator
+
+        copy = staged / Path(path).name
+        copy.write_bytes(Path(resolve_source_locator(path)).read_bytes())
+        return str(copy)
+
+    with pytest.raises(WhereError) as refused:
+        build_context(snapshot, project, local_path=local_path)
+    message = str(refused.value)
+    assert message.startswith("reporting.boundary_layers.urban.where: where filter")
+    assert repr(urban.path) in message
+    assert str(staged) not in message
+
+
 def test_a_boundary_filter_is_refused_before_the_file_is_read(tmp_path: Path) -> None:
     with pytest.raises(WhereError) as refused:
         to_metric_layer(str(tmp_path / "absent.gpkg"), "name in [other]", "EPSG:3857")

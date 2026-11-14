@@ -242,6 +242,8 @@ def build_context(
             resolve(layer.path, f"reporting.boundary_layers.{kind}.path"),
             layer.where,
             crs,
+            shown_as=layer.path,
+            context=f"reporting.boundary_layers.{kind}.where",
         )
         for kind, layer in reporting.boundary_layers.items()
     }
@@ -570,25 +572,32 @@ def _bundled_only(path: str, field: str) -> str:
 _BOUNDARY_CONTEXT = "report boundary layer"
 
 
-def _region_filter(where: str) -> ast.Expression:
+def _region_filter(where: str, context: str) -> ast.Expression:
     """``where`` parsed in the region grammar (``parse_where``): as written when
     it is (the documented form), else respelled from GDAL's comparisons, which
     legacy's boundary filters were written in (``ogr2ogr -where``) and this
     setting took until SEC-3b. ``WhereError`` for anything else, naming the
-    filter as written."""
+    filter as written and ``context``."""
     try:
-        return parse_where(where, context=_BOUNDARY_CONTEXT)
+        return parse_where(where, context=context)
     except WhereError as refused:
         respelled = respell_gdal_where(where)
         if respelled is None:
             raise
         try:
-            return parse_where(respelled, context=_BOUNDARY_CONTEXT)
+            return parse_where(respelled, context=context)
         except WhereError:
             raise refused from None
 
 
-def to_metric_layer(path: str, where: str | None, crs: str) -> Any:
+def to_metric_layer(
+    path: str,
+    where: str | None,
+    crs: str,
+    *,
+    shown_as: str | None = None,
+    context: str = _BOUNDARY_CONTEXT,
+) -> Any:
     """A boundary layer's features (``where`` filters them, as for a region
     file), dissolved, in ``crs``.
 
@@ -598,10 +607,12 @@ def to_metric_layer(path: str, where: str | None, crs: str) -> Any:
     by ``compile_where``, not pandas, and refused as a region file's is
     (``WhereError``): outside the grammar before the file is read; then a part
     that is not a true/false condition, a column the file does not have, or a
-    filter that matches no feature."""
+    filter that matches no feature. A refusal starts with ``context`` (the
+    setting) and names the file as ``shown_as`` (as configured: ``path`` may be
+    a staged copy, gone once the report is), else ``path``."""
     import pyogrio
 
-    tree = None if where is None else _region_filter(where)
+    tree = None if where is None else _region_filter(where, context)
     frame = pyogrio.read_dataframe(path)
     if tree is not None:
         try:
@@ -609,7 +620,8 @@ def to_metric_layer(path: str, where: str | None, crs: str) -> Any:
             if not mask.any():
                 raise WhereError("matched_nothing")
         except WhereError as exc:
-            exc.where, exc.path, exc.context = str(where), path, _BOUNDARY_CONTEXT
+            exc.where, exc.context = str(where), context
+            exc.path = path if shown_as is None else shown_as
             raise
         frame = frame[mask]
     return shapely.union_all(frame.to_crs(crs).geometry.to_numpy())
