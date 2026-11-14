@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 # Safe grammar, by AST-node allowlist rather than a leaky string blacklist: no
 # calls, attribute access or ``@``-locals (the route to code execution through
-# ``DataFrame.query``, which the report's boundary layers still use). ``is`` /
+# ``DataFrame.query`` / ``eval``, which nothing here calls any more). ``is`` /
 # ``is not`` are left out: pandas never evaluated them.
 _ALLOWED_WHERE_NODES: tuple[type[ast.AST], ...] = (
     ast.Expression,
