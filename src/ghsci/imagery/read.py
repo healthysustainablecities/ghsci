@@ -26,8 +26,9 @@ if TYPE_CHECKING:
 #: and a composite missing a scene is a different composite.
 READ_RETRY = RetryPolicy(max_attempts=5, initial_delay_seconds=5.0)
 
-#: Image blocks kept on disk, least recently used out first: about 1.2 GB a city-year
-#: at 10 m on one tile, so a few cities.
+#: Image blocks kept on disk, least recently used out first. They are kept as pixels:
+#: a city-year of green space at 40 m takes 0.15 GB (Las Palmas), 1.2 GB (Turin) or
+#: 5.8 GB (Rome), and urban heat's 10 m grid about 1.2 GB on one tile. So a few cities.
 _BLOCK_STORE_BYTES = 16 * 1024**3
 
 

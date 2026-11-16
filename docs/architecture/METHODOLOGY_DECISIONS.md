@@ -2247,9 +2247,15 @@ again, though the digest would still guard a later edit.
 open spaces, grid cells and region (ADR 0019, `docs/architecture/specs/loaders/greenness.md`):
 - every Sentinel-2 L2A scene of the year (Earth Search `sentinel-2-c1-l2a`) under 90 % tile cloud, over the buffered
   acquisition region;
-- a pixel is an observation where its scene classification is not no data, saturated, cloud shadow, medium or high
-  cloud, or thin cirrus (SCL 0, 1, 3, 8, 9, 10), and NDVI comes from reflectance by each band's own scale and offset;
-- the composite is the mean of every observation per 10 m pixel, the published LPUGS composite; one satellite pass is one
+- a pixel is 40 m: near infrared and red are read as the average of the 16 pixels of 10 m under it, which Earth Search
+  keeps in each band's file. Each tile is read on its own pixels and nothing is resampled on the server;
+- a pixel is an observation where every scene-classification pixel under it (four of 20 m) is not no data, saturated,
+  cloud shadow, medium or high cloud, or thin cirrus (SCL 0, 1, 3, 8, 9, 10), and NDVI comes from reflectance by each
+  band's own scale and offset;
+- the grid sits on the 40 m corner most scenes share (a tile's corner is a multiple of 20 m, not of 40 m). A tile 20 m
+  off gives each grid pixel the pixel holding its north-west quarter, and a tile of another UTM zone the pixel holding
+  its centre, the mask and the values by the same pixel;
+- the composite is the mean of every observation per 40 m pixel, the published LPUGS composite; one satellite pass is one
   observation, so where tiles overlap (`s2:datatake_id`) a pixel comes from one of them, not from each;
 - per open space and grid cell, the coverage-weighted mean NDVI of its valid pixels (exactextract), the valid share of
   each open space, and the share of valid pixels at NDVI ≥ 0.2 per cell and for the unbuffered region;
@@ -2263,11 +2269,39 @@ composite.
   2022-2024 (the published papers used 2023) are effectively unmasked; since 2024 QA60 is rebuilt from `MSK_CLASSI`
   and still lets cloud through;
 - legacy reads the region only, not the buffer, so parks at the edge are never seen;
-- legacy averages pixel centres on a 50 m download grid; coverage weights at 10 m use every pixel.
+- legacy takes one value of the 40 m level every 50 m, at pixel centres; coverage weights over every 40 m pixel use
+  them all.
+
+**Why 40 m.** It is the level legacy read: Earth Engine answers a 50 m request from the 40 m level of its pyramid, the
+average of 16 pixels of 10 m. So the default now differs from legacy by its cloud mask, its buffered extent and its
+weights, and no longer by its pixel. It was 10 m until 2026-11-16 (the owner's decision of that day,
+`docs/superpowers/specs/2026-11-16-green-index-40m-design.md`), which is sixteen times the pixels to download. On the
+seven cities with a legacy run of 2025, parks of at least 1 ha, the same recipe at 20 m and at 40 m against legacy's
+own value per park (`tests/integration/test_green_space_40m_live.py`):
+
+| City | Parks | Median gap to legacy, 20 m | 40 m | Green flags differing from legacy, 20 m | 40 m |
+| ---- | ----: | ----: | ----: | ----: | ----: |
+| Las Palmas | 31 | 0.063 | 0.049 | 6 | 4 |
+| Olomouc | 69 | 0.048 | 0.040 | 0 | 1 |
+| Wellington | 156 | 0.083 | 0.077 | 1 | 1 |
+| Tallinn | 186 | 0.091 | 0.081 | 0 | 0 |
+| Santo Domingo | 37 | 0.058 | 0.038 | 0 | 0 |
+| Copenhagen | 131 | 0.075 | 0.059 | 4 | 4 |
+| Djibouti | 7 | 0.037 | 0.017 | 1 | 0 |
+| All seven | 617 | | | 12 | 10 |
+
+The gap is smaller at 40 m in every city. The flags are counted over the seven cities together, because a park whose
+mean sits on the 0.2 line changes its flag with the pixel size, either way. Olomouc's one is such a park (`aos_id` 821,
+120 ha, half lake and half woods): 0.179 in legacy, 0.199 at 20 m and 0.216 at 40 m. A shore pixel of 40 m mixes water
+and trees, and its averaged reflectance is led by the brighter trees; legacy read the same level and sits lower only
+because its mask lets cloud in. Against 10 m, Las Palmas's 34 parks read 0.025 lower on average at 40 m, since a pixel
+at a park's edge takes in what surrounds it, and two change their green flag.
 
 **The alternative.** Reproduce legacy's mask, extent and 50 m grid exactly. That is the `legacy_ee` profile, an opt-in
 setting (below), for anyone who needs legacy's own figures. A median or a growing-season composite is also defensible;
-the published method is the annual mean.
+the published method is the annual mean. A finer pixel resolves a small park better and is still built when
+`resolution_m` asks for 10 or 20, but 20 m is further from legacy's figures in every city above, and a first run at
+10 m downloads nine times as much (Turin 2025: 4,561 MB against 518 MB).
 
 **Evidence.** Las Palmas 2025 and six more cities (parity study, 2026-10-17 to 2026-11-02):
 - with no cloud mask, as legacy runs in 2022-2024, Las Palmas's green share falls from 19.8 % to 4.6 % and its LPUGS
