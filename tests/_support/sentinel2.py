@@ -22,6 +22,7 @@ import httpx
 import numpy as np
 import rasterio
 import shapely.wkb
+from rasterio.enums import Resampling
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
@@ -63,6 +64,60 @@ def _tif(path: Path, pixels: np.ndarray, res: float = 10) -> str:
     ) as dst:
         dst.write(pixels, 1)
     return str(path)
+
+
+class Blocks:
+    """A ``ghsci.caching.Cache`` of blocks."""
+
+    def __init__(self) -> None:
+        self.kept: dict[str, bytes] = {}
+
+    def get(self, key: str) -> bytes | None:
+        return self.kept.get(key)
+
+    def set(self, key: str, value: bytes, timeout: int | None = None) -> bool:
+        self.kept[key] = value
+        return True
+
+
+def averaged_band(path: Path, size: int = 512, *, declared: bool = True) -> str:
+    """A 10 m band of ``size`` square pixels in 256 px blocks, with 20 m and 40 m
+    average copies in 64 px blocks, said to be averages when ``declared``. Pixel
+    ``(row, col)`` holds ``16 * (1 + (7 * row + 3 * col) % 4000)``: both copies are
+    whole numbers, and no pixel is 0."""
+    row, col = np.indices((size, size))
+    pixels = (16 * (1 + (7 * row + 3 * col) % 4000)).astype(np.uint16)
+    with (
+        rasterio.Env(GDAL_TIFF_OVR_BLOCKSIZE=64),
+        rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=size,
+            height=size,
+            count=1,
+            dtype="uint16",
+            crs=CRS,
+            transform=from_origin(WEST, NORTH, 10, 10),
+            nodata=0,
+            tiled=True,
+            blockxsize=256,
+            blockysize=256,
+        ) as dst,
+    ):
+        dst.write(pixels, 1)
+        dst.build_overviews([2, 4], Resampling.average)
+        if declared:
+            dst.update_tags(OVR_RESAMPLING_ALG="AVERAGE")
+    return str(path)
+
+
+def blank(href: str) -> None:
+    """Zeros in band 1 of ``href`` and in whatever smaller copies it has."""
+    with rasterio.open(href, "r+") as dst:
+        dst.write(np.zeros(dst.shape, dst.dtypes[0]), 1)
+        if dst.overviews(1):
+            dst.build_overviews(dst.overviews(1), Resampling.average)
 
 
 def _dn(reflectance: np.ndarray) -> np.ndarray:

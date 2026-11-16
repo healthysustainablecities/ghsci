@@ -57,20 +57,6 @@ def test_mean_composite_averages_only_usable_observations() -> None:
     assert comp.mean().dtype == np.float32
 
 
-class _Blocks:
-    """A ``ghsci.caching.Cache`` of blocks."""
-
-    def __init__(self) -> None:
-        self.kept: dict[str, bytes] = {}
-
-    def get(self, key: str) -> bytes | None:
-        return self.kept.get(key)
-
-    def set(self, key: str, value: bytes, timeout: int | None = None) -> bool:
-        self.kept[key] = value
-        return True
-
-
 def _tiled(path: Path, size: int = 32) -> str:
     """A band of ``size`` square 10 m pixels in 16 px blocks, no pixel 0 or alike."""
     pixels = np.arange(1, size * size + 1, dtype=np.uint16).reshape(size, size)
@@ -126,7 +112,7 @@ def test_a_grid_off_the_files_pixels_is_warped_whatever_is_wanted(
 def test_a_kept_block_is_not_read_again_and_serves_another_grid(tmp_path: Path) -> None:
     href = _tiled(tmp_path / "band.tif")
     every = np.ones((8, 8), bool)
-    blocks = _Blocks()
+    blocks = s2.Blocks()
     one = read_band(
         href, Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, 8, 8), every, blocks=blocks
     )
