@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -189,7 +188,6 @@ def _corner_in(src: Any, grid: Grid) -> tuple[int, int] | None:
     return int(col), int(row)
 
 
-@lru_cache(maxsize=16)  # a tile's answer serves every pass
 def pixels_from(
     grid: Grid, crs: str, west: float, north: float
 ) -> tuple[npt.NDArray[np.int32], npt.NDArray[np.int32]]:
@@ -200,7 +198,8 @@ def pixels_from(
     In the grid's CRS a pixel takes the one holding the centre of its north-west
     quarter: itself on the grid's own pixels, and the one that shares most of it on
     pixels half a pixel off. Rows and columns are then a column and a row, to index
-    with together. In another CRS it takes the pixel holding its centre.
+    with together. In another CRS it takes the pixel holding its centre, and both
+    arrays have the grid's shape: the caller keeps them, this module does not.
     """
     res = grid.res
     if crs == grid.crs:

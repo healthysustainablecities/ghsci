@@ -130,24 +130,11 @@ def test_a_kept_block_is_not_read_again_and_serves_another_grid(tmp_path: Path) 
     assert read_band(href, shifted, every)[0, 0] == 7  # no store: what the file holds
 
 
-def _tile(
-    tmp: Path, name: str, west: int, east: int, ndvi_nir: float
-) -> dict[str, Any]:
-    """A tile clear from column ``west`` to ``east`` of the fixture's square, cloud
-    elsewhere, in one datatake. NDVI is ``(nir - 0.1) / (nir + 0.1)``."""
-    scl = np.full((s2.SIZE, s2.SIZE), 9)
-    scl[:, west:east] = 4
-    full = np.ones((s2.SIZE, s2.SIZE))
-    item = s2._item(tmp, name, scl, ndvi_nir * full, 0.1 * full, full)
-    item["properties"]["s2:datatake_id"] = "take"
-    return item
-
-
 def test_a_pass_observes_a_pixel_once_however_many_tiles_hold_it(
     tmp_path: Path,
 ) -> None:
-    big = _tile(tmp_path, "S2A_big", 0, 30, 0.5)  # 2/3
-    small = _tile(tmp_path, "S2A_small", 20, 40, 0.3)  # 1/2
+    big = s2.clear_strip(tmp_path, "S2A_big", 0, 30, 0.5)  # 2/3
+    small = s2.clear_strip(tmp_path, "S2A_small", 20, 40, 0.3)  # 1/2
     grid = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, s2.SIZE, s2.SIZE)
     out = tmp_path / "c.tif"
     used = build_composite(

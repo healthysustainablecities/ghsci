@@ -12,8 +12,9 @@ from pyproj import Transformer
 from rasterio.transform import from_origin
 from rasterio.windows import Window
 
+from ghsci.imagery.composite import build_composite
 from ghsci.imagery.read import Grid, pixels_from, read_band, read_window
-from ghsci.imagery.sentinel2 import covering_grid
+from ghsci.imagery.sentinel2 import covering_grid, index_pass_on_tiles, passes
 from tests._support import sentinel2 as s2
 
 pytestmark = pytest.mark.unit
@@ -215,3 +216,154 @@ def test_a_raster_of_another_zone_gives_the_pixel_holding_the_centre() -> None:
             int((north - y) // 40),
             int((x - west) // 40),
         )
+
+
+NDVI = [("nir", "red")]
+FULL = np.ones((s2.SIZE, s2.SIZE))
+
+
+@pytest.mark.parametrize(("res", "lost"), [(40.0, 2), (20.0, 2), (10.0, 8)])
+def test_a_pixel_is_clear_only_when_every_class_under_it_is(
+    tmp_path: Path, res: float, lost: int
+) -> None:
+    scl = np.full((s2.SIZE, s2.SIZE), 4)
+    scl[0:2, 0:2] = 9  # one cloudy class under the 40 m pixel (0, 0)
+    scl[0:2, 4:6] = 0  # one class with no data under the 40 m pixel (0, 1)
+    item = s2._item(tmp_path, "S2A_m", scl, 0.5 * FULL, 0.1 * FULL, FULL)
+    side = round(400 / res)
+    grid = Grid(s2.CRS, s2.WEST, s2.NORTH, res, side, side)
+    layers = index_pass_on_tiles(grid, NDVI)([item])
+    assert layers is not None
+    ((ndvi, usable),) = layers
+    assert not usable[0, 0] and usable.sum() == side * side - lost
+    np.testing.assert_allclose(ndvi[usable], 2 / 3, rtol=1e-3)
+
+
+def test_a_pass_observes_a_pixel_once_at_40_m(tmp_path: Path) -> None:
+    big = s2.clear_strip(tmp_path, "S2A_big", 0, 32, 0.5)  # 2/3
+    small = s2.clear_strip(tmp_path, "S2A_small", 16, 40, 0.3)  # 1/2
+    out = tmp_path / "c.tif"
+    used = build_composite(
+        passes([small, big]), GRID_40, index_pass_on_tiles(GRID_40, NDVI), out
+    )
+    assert used == 1
+    with rasterio.open(out) as src:
+        mean, count = src.read(1), src.read(2)
+    np.testing.assert_array_equal(count, 1)
+    np.testing.assert_allclose(mean[:, :8], 2 / 3, rtol=1e-3)
+    np.testing.assert_allclose(mean[:, 8:], 1 / 2, rtol=1e-3)
+
+
+def test_a_tile_20_m_off_lands_by_its_north_west_quarter_mask_and_values_together(
+    tmp_path: Path,
+) -> None:
+    number = np.arange(100).reshape(10, 10)  # the tile's 40 m pixels
+    k = number.repeat(4, 0).repeat(4, 1)  # on its 10 m pixels
+    nir = 0.2 + 0.005 * k
+    item = s2._item(
+        tmp_path,
+        "S2A_off",
+        np.where(k == 34, 9, 4),
+        nir,
+        0.1 * FULL,
+        nir,
+        west=s2.WEST - 20,
+        north=s2.NORTH + 20,
+    )
+    layers = index_pass_on_tiles(GRID_40, NDVI)([item])
+    assert layers is not None
+    ((ndvi, usable),) = layers
+    # grid pixel (i, j) takes tile pixel (i, j), the one holding its north-west quarter
+    np.testing.assert_array_equal(usable, number != 34)
+    want = (0.1 + 0.005 * number) / (0.3 + 0.005 * number)
+    np.testing.assert_allclose(ndvi[usable], want[usable], atol=1e-4)
+
+
+def test_a_tile_of_another_zone_lands_by_nearest_pixel_mask_and_values_together(
+    tmp_path: Path,
+) -> None:
+    west, north = s2.zone33_corner()
+    k = np.arange(225).reshape(15, 15).repeat(4, 0).repeat(4, 1)
+    rows, cols = pixels_from(GRID_40, "EPSG:32633", west, north)
+    source = rows * 15 + cols  # the tile's 40 m pixel each grid pixel takes
+    cloudy = int(source[5, 5])
+    nir = 0.2 + 0.002 * k
+    item = s2._item(
+        tmp_path,
+        "S2A_east",
+        np.where(k == cloudy, 9, 4),
+        nir,
+        np.full(k.shape, 0.1),
+        nir,
+        west=west,
+        north=north,
+        crs="EPSG:32633",
+    )
+    layers = index_pass_on_tiles(GRID_40, NDVI)([item])
+    assert layers is not None
+    ((ndvi, usable),) = layers
+    np.testing.assert_array_equal(usable, source != cloudy)
+    want = (0.1 + 0.002 * source) / (0.3 + 0.002 * source)
+    np.testing.assert_allclose(ndvi[usable], want[usable], atol=1e-4)
+
+
+def test_a_tile_with_no_pixel_on_the_grid_is_never_opened(tmp_path: Path) -> None:
+    near = s2.clear_strip(tmp_path, "S2A_near", 0, 40, 0.5)
+    far = s2._item(
+        tmp_path,
+        "S2A_far",
+        np.full((s2.SIZE, s2.SIZE), 4),
+        0.3 * FULL,
+        0.1 * FULL,
+        FULL,
+        west=s2.WEST + 100_000,  # 100 km east
+    )
+    for asset in far["assets"].values():
+        asset["href"] = str(tmp_path / "missing.tif")
+    read = index_pass_on_tiles(GRID_40, NDVI)
+    np.testing.assert_equal(read([near, far]), read([near]))
+
+
+def test_past_a_tiles_edge_nothing_is_seen_and_another_tile_fills_it(
+    tmp_path: Path,
+) -> None:
+    wide = Grid(s2.CRS, s2.WEST - 80, s2.NORTH, 40.0, 12, 10)  # 2 columns west of it
+    here = s2.clear_strip(tmp_path, "S2A_here", 0, 40, 0.5)  # 2/3
+    layers = index_pass_on_tiles(wide, NDVI)([here])
+    assert layers is not None
+    assert not layers[0][1][:, :2].any() and layers[0][1][:, 2:].all()
+    left = s2._item(
+        tmp_path,
+        "S2A_left",
+        np.full((s2.SIZE, s2.SIZE), 4),
+        0.3 * FULL,
+        0.1 * FULL,
+        FULL,
+        west=s2.WEST - 400,
+    )
+    left["properties"]["s2:datatake_id"] = "take"
+    layers = index_pass_on_tiles(wide, NDVI)([here, left])
+    assert layers is not None
+    ((ndvi, usable),) = layers
+    assert usable.all()
+    np.testing.assert_allclose(ndvi[:, :2], 1 / 2, rtol=1e-3)
+    np.testing.assert_allclose(ndvi[:, 2:], 2 / 3, rtol=1e-3)
+
+
+def test_a_second_read_of_a_pass_downloads_no_block(tmp_path: Path) -> None:
+    items, blocks = s2.scenes(tmp_path), s2.Blocks()
+    read = index_pass_on_tiles(GRID_40, NDVI, blocks=blocks)
+    first = [read([item]) for item in items]
+    kept = dict(blocks.kept)
+    for item in items:
+        for asset in ("scl", "nir", "red"):
+            s2.blank(item["assets"][asset]["href"])
+    np.testing.assert_equal([read([item]) for item in items], first)
+    assert blocks.kept == kept
+
+
+def test_a_band_that_holds_no_such_level_is_named(tmp_path: Path) -> None:
+    item = s2.clear_strip(tmp_path, "S2A_x", 0, 40, 0.5)
+    grid = Grid(s2.CRS, s2.WEST, s2.NORTH, 80.0, 5, 5)
+    with pytest.raises(ValueError, match=r"S2A_x.*nir.*80"):
+        index_pass_on_tiles(grid, NDVI)([item])
