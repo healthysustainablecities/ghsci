@@ -223,9 +223,10 @@ def pixels_from(
 @contextmanager
 def block_store(ctx: Any) -> Iterator[Cache | None]:
     """The image blocks already downloaded, kept under a ``LoaderContext``'s shared
-    cache for every project and run, for ``read_band``; ``None`` with no such cache,
-    and when the operator asked for fresh bytes. Not on ``ctx.force_refresh``: a repair
-    sets that too, and rebuilding an output is no reason to fetch a scene again.
+    cache for every project and run, for ``read_band`` and ``read_window``; ``None``
+    with no such cache, and when the operator asked for fresh bytes. Not on
+    ``ctx.force_refresh``: a repair sets that too, and rebuilding an output is no reason
+    to fetch a scene again.
 
     Scenes are immutable, so a block never expires. Clear downloads deletes the file,
     and the store copes; like any cache, a failing one only costs the download.

@@ -128,7 +128,7 @@ of 2025, a link of 7 MB/s, `tests/perf/composite_probe.py`):
 
 The 10 m figures leave out the scene classification, which that code warped and never kept. The
 store keeps pixels, not the compressed bytes, so it holds two to three times what was downloaded.
-Rome at 10 m was not run: by Turin's rate it is about 40 GB.
+Rome at 10 m was not run: at Turin's ratio of 10 m to 40 m bytes (8.8) it is about 16 GB.
 
 At 10 m, before this: Chivasso 2025 (311 scenes, 2.4 GB of
 blocks): 103 s to fill the store, then 16 s to rebuild, 19 s with the study area moved 300 m.

@@ -15,7 +15,7 @@ observation where their tiles overlap, so a pixel counts once per pass
 (``ghsci.imagery.sentinel2.index_pass_on_tiles``).
 
 A 40 m pixel is the average of the 16 pixels of 10 m under it, which Earth Search
-keeps in each band's file: the level legacy read, at a sixteenth of the bytes. Each
+keeps in each band's file: the level legacy read, a sixteenth of the pixels. Each
 tile is read on its own pixels at that level and nothing is warped remotely. A pixel
 is clear only when every scene-classification pixel under it is.
 

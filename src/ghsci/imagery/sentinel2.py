@@ -228,8 +228,9 @@ def index_pass_on_tiles(
     def window_of(tile: dict[str, Any]) -> tuple[Any, float]:
         """What ``taken`` says of the tile, and the classification pixels along the
         side of one grid pixel."""
+        lattice = _lattice(tile, grid.res)  # first: it names a tile with no corner
         scl_m = float(tile["assets"]["scl"]["proj:transform"][0])
-        return taken(_lattice(tile, grid.res), scl_m), grid.res / scl_m
+        return taken(lattice, scl_m), grid.res / scl_m
 
     def see(tile: dict[str, Any]) -> npt.NDArray[np.bool_]:
         seen = np.zeros(shape, bool)

@@ -184,10 +184,11 @@ def test_a_tie_goes_to_the_smaller_offsets_east_first() -> None:
     assert (grid.west % 40, grid.north % 40) == (0.0, 20.0)
 
 
-def test_a_scene_without_its_corner_is_named() -> None:
+@pytest.mark.parametrize("field", ["proj:transform", "proj:shape"])
+def test_a_scene_without_its_corner_or_its_size_is_named(field: str) -> None:
     scene = _scene("S2A_bare", 399_960.0, 5_100_000.0)
-    del scene["assets"]["scl"]["proj:transform"]
-    with pytest.raises(ValueError, match=r"S2A_bare.*proj:transform"):
+    del scene["assets"]["scl"][field]
+    with pytest.raises(ValueError, match=rf"S2A_bare.*{field}"):
         covering_grid([scene], BOUNDS, 40.0)
 
 
@@ -227,15 +228,19 @@ def test_a_pixel_is_clear_only_when_every_class_under_it_is(
     tmp_path: Path, res: float, lost: int
 ) -> None:
     scl = np.full((s2.SIZE, s2.SIZE), 4)
-    scl[0:2, 0:2] = 9  # one cloudy class under the 40 m pixel (0, 0)
-    scl[0:2, 4:6] = 0  # one class with no data under the 40 m pixel (0, 1)
+    # neither is the first class under its 40 m pixel: taking one class of the four
+    # would call both pixels clear
+    scl[2:4, 2:4] = 9  # one cloudy class, the last under the 40 m pixel (0, 0)
+    scl[2:4, 4:6] = 0  # one class with no data, the third under the 40 m pixel (0, 1)
     item = s2._item(tmp_path, "S2A_m", scl, 0.5 * FULL, 0.1 * FULL, FULL)
     side = round(400 / res)
     grid = Grid(s2.CRS, s2.WEST, s2.NORTH, res, side, side)
     layers = index_pass_on_tiles(grid, NDVI)([item])
     assert layers is not None
     ((ndvi, usable),) = layers
-    assert not usable[0, 0] and usable.sum() == side * side - lost
+    over_the_cloud = int(20 // res)  # the grid pixel holding the tile's point (20, 20)
+    assert not usable[over_the_cloud, over_the_cloud]
+    assert usable.sum() == side * side - lost
     np.testing.assert_allclose(ndvi[usable], 2 / 3, rtol=1e-3)
 
 
@@ -367,3 +372,59 @@ def test_a_band_that_holds_no_such_level_is_named(tmp_path: Path) -> None:
     grid = Grid(s2.CRS, s2.WEST, s2.NORTH, 80.0, 5, 5)
     with pytest.raises(ValueError, match=r"S2A_x.*nir.*80"):
         index_pass_on_tiles(grid, NDVI)([item])
+
+
+def test_a_pass_reads_only_the_band_blocks_holding_a_pixel_to_use(
+    tmp_path: Path,
+) -> None:
+    size = 512  # 5.12 km: four 64 px blocks at the 40 m level
+    scl = np.full((size, size), 4)
+    scl[:, size // 2 :] = 9  # cloud over the east half: the two east blocks
+    full = np.ones((size, size))
+    with rasterio.Env(GDAL_TIFF_OVR_BLOCKSIZE=64):
+        item = s2._item(tmp_path, "S2A_wide", scl, 0.5 * full, 0.1 * full, full)
+    grid, blocks = Grid(s2.CRS, s2.WEST, s2.NORTH, 40.0, 128, 128), s2.Blocks()
+    layers = index_pass_on_tiles(grid, NDVI, blocks=blocks)([item])
+    assert layers is not None
+    assert layers[0][1][:, :64].all() and not layers[0][1][:, 64:].any()
+    for band in ("nir", "red"):
+        href = item["assets"][band]["href"]
+        assert {key for key in blocks.kept if key.startswith(href)} == {
+            f"{href}|1|0|0",
+            f"{href}|1|64|0",
+        }
+
+
+def test_a_10_m_grid_off_the_classifications_pixels_takes_the_class_over_it(
+    tmp_path: Path,
+) -> None:
+    k = np.arange(s2.SIZE * s2.SIZE).reshape(s2.SIZE, s2.SIZE)
+    scl = np.full((s2.SIZE, s2.SIZE), 4)
+    scl[4:6, 6:8] = 9  # the 20 m class (2, 3)
+    nir = 0.2 + 0.0005 * k
+    item = s2._item(tmp_path, "S2A_odd", scl, nir, 0.1 * FULL, FULL)
+    # one 10 m pixel inside the tile each way: half a classification pixel
+    grid = Grid(s2.CRS, s2.WEST + 10, s2.NORTH - 10, 10.0, 20, 20)
+    layers = index_pass_on_tiles(grid, NDVI)([item])
+    assert layers is not None
+    ((ndvi, usable),) = layers
+    clear = np.ones((20, 20), bool)
+    clear[3:5, 5:7] = False  # the tile's pixels (4-5, 6-7), one row and one column on
+    np.testing.assert_array_equal(usable, clear)
+    source = k[1:21, 1:21]
+    want = (0.1 + 0.0005 * source) / (0.3 + 0.0005 * source)
+    np.testing.assert_allclose(ndvi[usable], want[usable], atol=1e-9)
+
+
+def test_a_pass_names_a_tile_without_its_corner(tmp_path: Path) -> None:
+    item = s2.clear_strip(tmp_path, "S2A_bare", 0, 40, 0.5)
+    del item["assets"]["scl"]["proj:transform"]
+    with pytest.raises(ValueError, match=r"S2A_bare.*proj:transform"):
+        index_pass_on_tiles(GRID_40, NDVI)([item])
+
+
+def test_a_band_without_its_pixel_size_is_named(tmp_path: Path) -> None:
+    item = s2.clear_strip(tmp_path, "S2A_x", 0, 40, 0.5)
+    del item["assets"]["nir"]["proj:transform"]
+    with pytest.raises(ValueError, match=r"S2A_x.*nir.*proj:transform"):
+        index_pass_on_tiles(GRID_40, NDVI)([item])

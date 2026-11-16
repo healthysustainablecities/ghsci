@@ -2248,7 +2248,7 @@ open spaces, grid cells and region (ADR 0019, `docs/architecture/specs/loaders/g
 - every Sentinel-2 L2A scene of the year (Earth Search `sentinel-2-c1-l2a`) under 90 % tile cloud, over the buffered
   acquisition region;
 - a pixel is 40 m: near infrared and red are read as the average of the 16 pixels of 10 m under it, which Earth Search
-  keeps in each band's file. Each tile is read on its own pixels and nothing is resampled on the server;
+  keeps in each band's file. Each tile is read on its own pixels and moved onto the grid in memory;
 - a pixel is an observation where every scene-classification pixel under it (four of 20 m) is not no data, saturated,
   cloud shadow, medium or high cloud, or thin cirrus (SCL 0, 1, 3, 8, 9, 10), and NDVI comes from reflectance by each
   band's own scale and offset;
@@ -2273,8 +2273,8 @@ composite.
   them all.
 
 **Why 40 m.** It is the level legacy read: Earth Engine answers a 50 m request from the 40 m level of its pyramid, the
-average of 16 pixels of 10 m. So the default now differs from legacy by its cloud mask, its buffered extent and its
-weights, and no longer by its pixel. It was 10 m until 2026-11-16 (the owner's decision of that day,
+average of 16 pixels of 10 m. So the default now differs from legacy by its cloud mask, its buffered extent, its
+weights and a satellite pass counted once, and no longer by its pixel. It was 10 m until 2026-11-16 (the owner's decision of that day,
 `docs/superpowers/specs/2026-11-16-green-index-40m-design.md`), which is sixteen times the pixels to download. On the
 seven cities with a legacy run of 2025, parks of at least 1 ha, the same recipe at 20 m and at 40 m against legacy's
 own value per park (`tests/integration/test_green_space_40m_live.py`):
@@ -2292,10 +2292,11 @@ own value per park (`tests/integration/test_green_space_40m_live.py`):
 
 The gap is smaller at 40 m in every city. The flags are counted over the seven cities together, because a park whose
 mean sits on the 0.2 line changes its flag with the pixel size, either way. Olomouc's one is such a park (`aos_id` 821,
-120 ha, half lake and half woods): 0.179 in legacy, 0.199 at 20 m and 0.216 at 40 m. A shore pixel of 40 m mixes water
-and trees, and its averaged reflectance is led by the brighter trees; legacy read the same level and sits lower only
-because its mask lets cloud in. Against 10 m, Las Palmas's 34 parks read 0.025 lower on average at 40 m, since a pixel
-at a park's edge takes in what surrounds it, and two change their green flag.
+120 ha, 45 % of its pixels water): 0.179 in legacy, 0.199 at 20 m and 0.216 at 40 m. Two thirds of the rise from 20 m
+to 40 m is in the 12 % of its 40 m pixels that hold both water and land: NDVI on averaged reflectance weighs each part
+by its brightness, and water is dark, so such a pixel reads 0.10 above the mean of its four 20 m pixels. The rest is
+in its land pixels, which read 0.016 higher. Why legacy sits below both was not measured. Against 10 m, Las Palmas's
+34 parks read 0.025 lower on average at 40 m, and two change their green flag.
 
 **The alternative.** Reproduce legacy's mask, extent and 50 m grid exactly. That is the `legacy_ee` profile, an opt-in
 setting (below), for anyone who needs legacy's own figures. A median or a growing-season composite is also defensible;
