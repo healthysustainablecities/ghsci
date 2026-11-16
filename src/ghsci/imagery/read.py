@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
 import rasterio
+from pyproj import Transformer
 from rasterio.enums import Resampling
 from rasterio.transform import from_origin
 from rasterio.vrt import WarpedVRT
@@ -43,12 +45,19 @@ class Grid:
 
     @classmethod
     def covering(
-        cls, crs: str, bounds: tuple[float, float, float, float], res: float
+        cls,
+        crs: str,
+        bounds: tuple[float, float, float, float],
+        res: float,
+        corner: tuple[float, float] = (0.0, 0.0),
     ) -> Grid:
-        """The grid aligned on multiples of ``res`` that covers ``bounds``
-        (west, south, east, north in ``crs``)."""
-        west, south = np.floor(bounds[0] / res) * res, np.floor(bounds[1] / res) * res
-        east, north = np.ceil(bounds[2] / res) * res, np.ceil(bounds[3] / res) * res
+        """The grid aligned on ``corner`` plus multiples of ``res`` that covers
+        ``bounds`` (west, south, east, north in ``crs``)."""
+        x, y = corner
+        west = np.floor((bounds[0] - x) / res) * res + x
+        south = np.floor((bounds[1] - y) / res) * res + y
+        east = np.ceil((bounds[2] - x) / res) * res + x
+        north = np.ceil((bounds[3] - y) / res) * res + y
         return cls(
             crs=crs,
             west=float(west),
@@ -178,6 +187,37 @@ def _corner_in(src: Any, grid: Grid) -> tuple[int, int] | None:
     ):
         return None
     return int(col), int(row)
+
+
+@lru_cache(maxsize=16)  # a tile's answer serves every pass
+def pixels_from(
+    grid: Grid, crs: str, west: float, north: float
+) -> tuple[npt.NDArray[np.int32], npt.NDArray[np.int32]]:
+    """For each pixel of ``grid``, the row and column of the pixel it takes from a
+    raster of ``grid.res`` in ``crs`` whose top-left corner is ``(west, north)``. Not
+    clipped: negative, or past the raster's end, is outside it.
+
+    In the grid's CRS a pixel takes the one holding the centre of its north-west
+    quarter: itself on the grid's own pixels, and the one that shares most of it on
+    pixels half a pixel off. Rows and columns are then a column and a row, to index
+    with together. In another CRS it takes the pixel holding its centre.
+    """
+    res = grid.res
+    if crs == grid.crs:
+        x = grid.west + (np.arange(grid.width)[None, :] + 0.25) * res
+        y = grid.north - (np.arange(grid.height)[:, None] + 0.25) * res
+    else:
+        # pyproj pairs its inputs, it does not broadcast them: every centre is given
+        x, y = Transformer.from_crs(grid.crs, crs, always_xy=True).transform(
+            *np.meshgrid(
+                grid.west + (np.arange(grid.width) + 0.5) * res,
+                grid.north - (np.arange(grid.height) + 0.5) * res,
+            )
+        )
+    rows = np.floor((north - y) / res).astype(np.int32)
+    cols = np.floor((x - west) / res).astype(np.int32)
+    rows.flags.writeable = cols.flags.writeable = False
+    return rows, cols
 
 
 @contextmanager

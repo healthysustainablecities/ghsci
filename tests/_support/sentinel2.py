@@ -50,6 +50,17 @@ def utm_box(x0: float, x1: float) -> Any:
     return gpd.GeoSeries([utm], crs=CRS).to_crs(4326).iloc[0]
 
 
+def zone33_corner() -> tuple[float, float]:
+    """The top-left corner, in EPSG:32633, of a 600 m tile that holds the square with
+    100 m to spare: a tile of the next UTM zone, as a pass near a zone's edge has."""
+    square = gpd.GeoSeries([box(WEST, NORTH - 400, WEST + 400, NORTH)], crs=CRS)
+    west, _, _, north = square.to_crs(32633).total_bounds
+    return (
+        float(np.floor(west / 20) * 20 - 100),
+        float(np.ceil(north / 20) * 20 + 100),
+    )
+
+
 def _tif(path: Path, pixels: np.ndarray, res: float = 10) -> str:
     with rasterio.open(
         path,

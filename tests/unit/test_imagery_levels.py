@@ -8,10 +8,12 @@ from typing import Any
 import numpy as np
 import pytest
 import rasterio
+from pyproj import Transformer
 from rasterio.transform import from_origin
 from rasterio.windows import Window
 
-from ghsci.imagery.read import Grid, read_band, read_window
+from ghsci.imagery.read import Grid, pixels_from, read_band, read_window
+from ghsci.imagery.sentinel2 import covering_grid
 from tests._support import sentinel2 as s2
 
 pytestmark = pytest.mark.unit
@@ -133,3 +135,83 @@ def test_a_kept_block_of_the_wrong_length_is_read_again(tmp_path: Path) -> None:
     got = read_window(href, Window(0, 0, 64, 64), level=1, blocks=blocks)
     np.testing.assert_array_equal(got, _level1(href)[:64, :64])
     assert len(blocks.kept[f"{href}|1|0|0"]) == 64 * 64 * 2
+
+
+GRID_40 = Grid(s2.CRS, s2.WEST, s2.NORTH, 40.0, 10, 10)
+BOUNDS = s2.utm_box(0, 400).bounds
+
+
+def _scene(name: str, west: float, north: float, crs: str = s2.CRS) -> dict[str, Any]:
+    """A scene as far as a grid needs it: its CRS and its tile's corner."""
+    scl = {"proj:transform": [20, 0, west, 0, -20, north], "proj:shape": [5490, 5490]}
+    return {"id": name, "properties": {"proj:code": crs}, "assets": {"scl": scl}}
+
+
+def test_a_grid_sits_on_the_corner_it_is_given() -> None:
+    bounds = (500_005.0, 4_999_990.0, 500_390.0, 5_000_395.0)
+    assert Grid.covering(s2.CRS, bounds, 40.0) == Grid(
+        s2.CRS, 500_000.0, 5_000_400.0, 40.0, 10, 11
+    )
+    assert Grid.covering(s2.CRS, bounds, 40.0, corner=(20.0, 20.0)) == Grid(
+        s2.CRS, 499_980.0, 5_000_420.0, 40.0, 11, 11
+    )
+
+
+def test_the_grid_takes_the_corner_most_scenes_of_its_crs_share() -> None:
+    scenes = [
+        _scene("a", 499_980.0, 5_100_000.0),
+        _scene("b", 499_980.0, 5_100_000.0),
+        _scene("c", 399_960.0, 5_100_000.0),
+        _scene("x", 199_960.0, 5_100_000.0, "EPSG:32633"),
+        _scene("y", 199_960.0, 5_100_000.0, "EPSG:32633"),
+    ]
+    grid = covering_grid(scenes, BOUNDS, 40.0)
+    # (0, 0) is the commonest corner overall, (20, 0) the commonest in the grid's CRS
+    assert (grid.crs, grid.west % 40, grid.north % 40) == (s2.CRS, 20.0, 0.0)
+    assert grid.west <= s2.WEST and grid.north >= s2.NORTH
+    at_20 = covering_grid(scenes, BOUNDS, 20.0)
+    assert (at_20.west % 20, at_20.north % 20) == (0.0, 0.0)
+
+
+def test_a_tie_goes_to_the_smaller_offsets_east_first() -> None:
+    scenes = [
+        _scene("a", 499_980.0, 5_100_000.0),  # (20, 0)
+        _scene("b", 399_960.0, 5_100_020.0),  # (0, 20)
+        _scene("c", 499_980.0, 5_100_020.0),  # (20, 20)
+    ]
+    grid = covering_grid(scenes, BOUNDS, 40.0)
+    assert (grid.west % 40, grid.north % 40) == (0.0, 20.0)
+
+
+def test_a_scene_without_its_corner_is_named() -> None:
+    scene = _scene("S2A_bare", 399_960.0, 5_100_000.0)
+    del scene["assets"]["scl"]["proj:transform"]
+    with pytest.raises(ValueError, match=r"S2A_bare.*proj:transform"):
+        covering_grid([scene], BOUNDS, 40.0)
+
+
+def test_a_raster_on_the_grids_pixels_is_taken_by_a_slice() -> None:
+    rows, cols = pixels_from(GRID_40, s2.CRS, s2.WEST - 80, s2.NORTH + 120)
+    assert rows.shape == (10, 1) and cols.shape == (1, 10)
+    assert rows.ravel().tolist() == list(range(3, 13))
+    assert cols.ravel().tolist() == list(range(2, 12))
+
+
+def test_a_raster_20_m_off_gives_the_pixel_holding_the_north_west_quarter() -> None:
+    rows, cols = pixels_from(GRID_40, s2.CRS, s2.WEST - 20, s2.NORTH + 20)
+    assert rows.ravel().tolist() == cols.ravel().tolist() == list(range(10))
+    rows, cols = pixels_from(GRID_40, s2.CRS, s2.WEST + 20, s2.NORTH - 20)
+    assert rows.ravel().tolist() == cols.ravel().tolist() == list(range(-1, 9))
+
+
+def test_a_raster_of_another_zone_gives_the_pixel_holding_the_centre() -> None:
+    west, north = s2.zone33_corner()
+    rows, cols = pixels_from(GRID_40, "EPSG:32633", west, north)
+    assert rows.shape == cols.shape == GRID_40.shape
+    to33 = Transformer.from_crs(s2.CRS, "EPSG:32633", always_xy=True)
+    for i, j in ((0, 0), (7, 3), (9, 9)):
+        x, y = to33.transform(s2.WEST + 40 * (j + 0.5), s2.NORTH - 40 * (i + 0.5))
+        assert (rows[i, j], cols[i, j]) == (
+            int((north - y) // 40),
+            int((x - west) // 40),
+        )

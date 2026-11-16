@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import math
+from collections import Counter
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from rasterio.warp import transform_bounds
 
 from ghsci.imagery import stac
 from ghsci.imagery.composite import (
@@ -55,6 +58,37 @@ def passes(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         take = item["properties"].get("s2:datatake_id", item["id"])
         tiles.setdefault(str(take), []).append(item)
     return list(tiles.values())
+
+
+def _lattice(item: dict[str, Any], res: float) -> tuple[str, float, float, int, int]:
+    """A tile's pixels of ``res``: its CRS, its top-left corner (west, north), and its
+    height and width. From the scene classification: every asset of a tile shares the
+    corner."""
+    scl = item["assets"]["scl"]
+    for field in ("proj:transform", "proj:shape"):
+        if field not in scl:
+            raise ValueError(f"{item['id']}: the scene classification has no {field}")
+    size, _, west, _, _, north = scl["proj:transform"][:6]
+    height, width = (math.ceil(n * size / res) for n in scl["proj:shape"])
+    return stac.item_crs(item), float(west), float(north), height, width
+
+
+def covering_grid(
+    items: list[dict[str, Any]], bounds: tuple[float, float, float, float], res: float
+) -> Grid:
+    """The grid of ``res`` over ``bounds`` (EPSG:4326) on the pixels most of ``items``
+    have: in the CRS most carry, on the corner most of those share. A tile's corner is
+    a multiple of 20 m, not of 40 m, so tiles of one zone can sit half a pixel apart; a
+    tie goes to the smaller offsets, east first."""
+    crs = Counter(stac.item_crs(item) for item in items).most_common(1)[0][0]
+    corners = Counter(
+        (west % res, north % res)
+        for tile_crs, west, north, _, _ in (_lattice(item, res) for item in items)
+        if tile_crs == crs
+    )
+    most = max(corners.values())
+    corner = min(c for c, n in corners.items() if n == most)
+    return Grid.covering(crs, transform_bounds("EPSG:4326", crs, *bounds), res, corner)
 
 
 def index_pass(
