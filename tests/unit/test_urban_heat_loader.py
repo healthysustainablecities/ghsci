@@ -7,11 +7,13 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import geopandas as gpd
 import httpx
 import numpy as np
 import pytest
 import rasterio
 from rasterio.warp import transform_bounds
+from shapely.geometry import box
 
 from ghsci._hashing import canonical_digest
 from ghsci.imagery import chelsa, lcz, planetary, sentinel2
@@ -22,6 +24,7 @@ from ghsci.loaders.builtins.urban_heat import (
     RECIPE_VERSION,
     UrbanHeatLoader,
     _block_mean,
+    _density,
     _land,
     _land_means,
 )
@@ -318,6 +321,47 @@ def test_a_gap_in_landsat_is_still_land(tmp_path: Path, setup: dict[str, Any]) -
     assert v[setup["west"], "heat_land_share"] > 0.9
 
 
+def test_a_cell_on_a_square_with_no_value_has_none(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    thermal = np.full((s2.LANDSAT_SIZE, s2.LANDSAT_SIZE), s2.LANDSAT_LST_DN, np.uint16)
+    thermal[:, : s2.LANDSAT_SIZE // 2] = 0  # no temperature west of 210 m
+    setup["scenes"]["landsat-c2-l2"][:] = [s2.landsat_scene(tmp_path, thermal=thermal)]
+
+    def cell(west: float, east: float) -> Any:
+        utm = box(s2.WEST + west, s2.NORTH - 200, s2.WEST + east, s2.NORTH - 100)
+        wgs84 = gpd.GeoSeries([utm], crs=s2.CRS).to_crs(4326).iloc[0]
+        return s2.feature("grid_cell", str(west), wgs84)
+
+    # 1 mm over the edge of the square to its east, as a cell stored in EPSG:4326 can be
+    without, valued = cell(100, 200.001), cell(300, 400)
+    setup["upstreams"]["raster_grid"] = s2.upstream("raster_grid", [without, valued])
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED | {"scale_m": 100.0})
+    v = _values(UrbanHeatLoader().derive(context, setup["upstreams"]))
+    assert v[without.id, "lst_c"] is None
+    lst = s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
+    assert v[valued.id, "lst_c"] == pytest.approx(lst, abs=1e-3)
+
+
+def test_a_square_takes_its_pixels_by_the_share_of_each_in_it(tmp_path: Path) -> None:
+    """A square in another CRS than the pixels, turned 45° to them: a diamond with
+    half its area on the 2 x 2 pixels in the middle (mean 2.5) and half on the 100s
+    around them."""
+    from pyproj import Transformer
+
+    crs = "EPSG:32638"  # north is up at 45°E, where EPSG:3995 turns it by 45°
+    west, north = 500_000.0, 7_750_000.0
+    pixels = np.full((6, 6), 100.0, np.float32)
+    pixels[2:4, 2:4] = [[1.0, 2.0], [3.0, 4.0]]
+    profile = Grid(crs, west, north, 100.0, 6, 6).profile(1, "float32", np.nan)
+    side = 400 / 2**0.5  # its corners reach 200 m from the middle, along the pixels
+    x, y = Transformer.from_crs(crs, "EPSG:3995", always_xy=True).transform(
+        west + 300, north - 300
+    )
+    lattice = Grid("EPSG:3995", x - side / 2, y + side / 2, side, 1, 1)
+    assert _block_mean(pixels, profile, lattice)[0, 0] == pytest.approx(51.25, abs=1)
+
+
 def _composite(path: Path, layer: np.ndarray, readings: np.ndarray) -> Path:
     bands = np.stack([layer, layer, readings, readings]).astype(np.float32)
     grid = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, layer.shape[1], layer.shape[0])
@@ -329,7 +373,7 @@ def _composite(path: Path, layer: np.ndarray, readings: np.ndarray) -> Path:
 def test_land_is_what_sentinel_2_sees_regularly(tmp_path: Path) -> None:
     readings = np.array([[50.0, 50.0], [5.0, 4.0]])
     tif = _composite(tmp_path / "s.tif", np.ones((2, 2)), readings)
-    land, _, _ = _land(tif)
+    land, _ = _land(tif)
     # 10 % of the most-seen pixels' 50 readings
     assert land.tolist() == [[1, 1], [1, 0]]
 
@@ -349,6 +393,36 @@ def test_a_cold_reading_at_sea_stays_out_of_the_layer(tmp_path: Path) -> None:
     lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 20.0, 1, 1)
     assert _land_means(tif, land, lattice)[0][0, 0] == pytest.approx(30.0)
     assert _block_mean(*land, lattice)[0, 0] == pytest.approx(0.5)
+
+
+def test_population_splits_across_squares_and_conserves() -> None:
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 1000.0, 2, 2)
+    # a 1 km cell with 750 m of its width in the west and of its height in the north
+    utm = box(s2.WEST + 250, s2.NORTH - 1250, s2.WEST + 1250, s2.NORTH - 250)
+    geometry = gpd.GeoSeries([utm], crs=s2.CRS).to_crs(4326).iloc[0]
+    cell = s2.feature("grid_cell", "c", geometry)
+    grid = s2.upstream("raster_grid", [cell])
+    grid.applied["observations"] = [_Observation(cell.id, 1600.0)]  # type: ignore[index]
+    density = _density(grid, [cell], [geometry], lattice)
+    np.testing.assert_allclose(density, [[900, 300], [300, 100]], rtol=1e-5)
+    assert density.sum() == pytest.approx(1600.0)  # squares of 1 km²
+
+
+def test_a_cell_with_no_population_observation_counts_zero() -> None:
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 400.0, 1, 1)
+    counted = s2.feature("grid_cell", "a", s2.utm_box(0, 200))
+    silent = s2.feature("grid_cell", "b", s2.utm_box(200, 400))
+    grid = s2.upstream("raster_grid", [counted, silent])
+    grid.applied["observations"] = [_Observation(counted.id, 16.0)]  # type: ignore[index]
+    geometries = [s2.utm_box(0, 200), s2.utm_box(200, 400)]
+    density = _density(grid, [counted, silent], geometries, lattice)
+    assert density[0, 0] == pytest.approx(16.0 / 0.16)
+
+
+def test_no_cells_is_no_people() -> None:
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 400.0, 1, 1)
+    grid = s2.upstream("raster_grid", [])
+    assert _density(grid, [], [], lattice).tolist() == [[0.0]]
 
 
 def test_the_zones_are_not_taken_for_the_old_metric_copy(

@@ -113,7 +113,9 @@ The single `derive` step, reading the items those searches found:
    from the pruning at the end of the run. A repair (`force_refresh`) builds it again from the
    block store, with no download.
 6. Average each layer over the squares of a `scale_m` lattice on multiples of `scale_m` in
-   `metric_crs` (the region's own UTM zone), from its valid pixels.
+   `metric_crs` (the region's own UTM zone), from its valid pixels, each pixel counting by the
+   share of it in the square (`ghsci.imagery.zonal`): 40 m and 30 m pixels do not nest in the
+   squares, and a composite can be in the next UTM zone.
 7. `heat_land_share`: the share of each square's pixels that are land, a cell taking it as it takes
    the layers (step 9). A pixel is land if Sentinel-2 read it clear and not water at least a tenth as
    often as the region's most-seen pixels (the top 5 %, a pass counting once), and only land pixels
@@ -123,19 +125,22 @@ The single `derive` step, reading the items those searches found:
    count cannot say which pixels are land, because its temperature has fixed gaps over dry land
    (Olomouc: 84 % of pixels, as in legacy). Without a Sentinel-2 scene there is no share, and the
    Landsat layers keep every pixel.
-8. `pop_density`: the project's `population_total`, each cell counted in the square under its
-   centre, over the square's area. Its own observations are read, so it follows the project's
-   population source, not a fixed asset.
+8. `pop_density`: the project's `population_total`, each cell split over the squares by the share
+   of its area in each, over the square's area. A cell with no such observation counts 0. Its own
+   observations are read, so it follows the project's population source, not a fixed asset.
 9. Per project grid cell, the coverage-weighted mean of the squares it touches (exactextract), so a
-   cell of any size or lattice takes the 1 km scale.
+   cell of any size or lattice takes the 1 km scale. An overlap thinner than 1 cm does not count:
+   it is rounding from the cell's trip through EPSG:4326, up to 1.3 mm in EPSG:5635. So a cell wholly
+   on a square with no value has none, where a mean over valid pixels would otherwise take the
+   neighbour's whole value from that sliver. A cell with a value keeps it. This is a share of the
+   square, so a real cell under about 3 m across on a 1 km square would read as having no value.
 10. `lcz_rank`: Demuzere et al.'s global map v3.0.0, the window of its own pixels under the lattice
    read from Zenodo in its own CRS, nothing resampled, and cached (Tier 2) by the lattice. Each
    square takes the zone covering most of it by exact coverage, the higher zone in a tie, and the
    zone its rank by the heat it keeps, in legacy's order: 17, 11, 12, 13, 14, 9, 6, 16, 7, 4, 5, 10,
    8, 1, 3, 2, 15, from rank 1 to rank 17 (`ghsci.imagery.lcz`). A rank has no mean, so a cell takes
-   the rank covering most of it, the higher rank in a tie, from the squares that have one. An
-   overlap thinner than 1 cm does not count (rounding from the cell's trip through EPSG:4326), so a
-   cell wholly on a square with no rank has none.
+   the rank covering most of it, the higher rank in a tie, from the squares that have one, by the
+   rule of step 9, so a cell wholly on a square with no rank has none.
 11. `popv_pct` and `cdr`: WorldPop R2025A age structure, 1 km, constrained, both sexes, for `year`
     or 2030 if later. It has no HTTP Range, so each country the acquisition region reaches
     (`countries_reaching`) is downloaded whole, once per deployment (Tier 1): twenty files, one per

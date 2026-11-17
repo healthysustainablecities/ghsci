@@ -33,9 +33,11 @@ over dry land.
 
 Each layer is then averaged over the squares of a ``scale_m`` lattice on multiples of
 ``scale_m`` in the region's own UTM zone (``metric_crs`` overrides it), which is the
-published 1 km scale. Population density is the project's own ``population_total``
-over the same squares. A project grid cell takes the coverage-weighted mean of the squares
-it touches (exactextract), so the published scale holds on any project grid.
+published 1 km scale, each pixel counting by the share of it in the square
+(``ghsci.imagery.zonal``). Population density is the project's own ``population_total``
+over the same squares, each cell split over them by the share of it in each. A project
+grid cell takes the coverage-weighted mean of the squares it touches, so the published
+scale holds on any project grid.
 
 Three inputs do not depend on the season:
 
@@ -176,71 +178,53 @@ class UrbanHeatExpectations(ExpectationSet):
     """``0``: a season with no clear scene and no population writes none."""
 
 
-def _under_centres(
-    geometries: list[Any], lattice: Any
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The row and column of the square of ``lattice`` under each geometry's centre,
-    and whether there is one."""
-    import shapely
-
-    from ghsci.spatial.geo import reproject_coordinates
-
-    centres = shapely.centroid(geometries)
-    x, y = reproject_coordinates(
-        shapely.get_x(centres),
-        shapely.get_y(centres),
-        src_crs="EPSG:4326",
-        dst_crs=lattice.crs,
-    )
-    col = ((x - lattice.west) // lattice.res).astype(np.int64)
-    row = ((lattice.north - y) // lattice.res).astype(np.int64)
-    inside = (0 <= row) & (row < lattice.height) & (0 <= col) & (col < lattice.width)
-    return row, col, inside
-
-
 def _density(
     grid_result: LoaderRunResult, cells: list[Any], geometries: list[Any], lattice: Any
 ) -> np.ndarray:
     """People per km² in each square of ``lattice``: the project's ``population_total``,
-    each cell counted in the square under its centre."""
-    population = {
-        o.feature_id: float(o.value_numeric)
-        for o in grid_result.applied.get("observations", [])
-        if o.attribute_key == "population_total" and o.value_numeric is not None
-    }
-    density = np.zeros(lattice.shape)
-    if not cells:
-        return density
-    row, col, inside = _under_centres(geometries, lattice)
-    people = np.array([population.get(cell.id, 0.0) for cell in cells])
-    np.add.at(density, (row[inside], col[inside]), people[inside])
-    return np.asarray(density / (lattice.res / 1000) ** 2)
+    each cell split over the squares by the share of its area in each. A cell with no
+    such observation counts 0."""
+    import shapely
+
+    from ghsci.spatial.geo import reproject_many
+
+    density = np.zeros(lattice.width * lattice.height)
+    if cells:
+        population = {
+            o.feature_id: float(o.value_numeric)
+            for o in grid_result.applied.get("observations", [])
+            if o.attribute_key == "population_total" and o.value_numeric is not None
+        }
+        metric = reproject_many(geometries, src_crs="EPSG:4326", dst_crs=lattice.crs)
+        squares = np.array(lattice.squares(), dtype=object)
+        square_at, cell_at = shapely.STRtree(metric).query(
+            squares, predicate="intersects"
+        )
+        share = np.minimum(
+            shapely.area(shapely.intersection(squares[square_at], metric[cell_at]))
+            / shapely.area(metric[cell_at]),
+            1.0,
+        )
+        people = np.array([population.get(cell.id, 0.0) for cell in cells])
+        np.add.at(density, square_at, people[cell_at] * share)
+    return np.asarray(density.reshape(lattice.shape) / (lattice.res / 1000) ** 2)
 
 
 def _block_mean(
-    pixels: np.ndarray, transform: Any, crs: Any, lattice: Any
+    pixels: np.ndarray, profile: dict[str, Any], lattice: Any
 ) -> np.ndarray:
-    """``pixels``, NaN where empty, averaged over the squares of ``lattice``."""
-    from rasterio.enums import Resampling
-    from rasterio.warp import reproject
+    """``pixels``, NaN where empty, averaged over the squares of ``lattice``, each pixel
+    counting by the share of it in the square."""
+    from ghsci.imagery.zonal import band_means
 
-    block = np.full(lattice.shape, np.nan, np.float32)
-    reproject(
-        pixels,
-        block,
-        src_transform=transform,
-        src_crs=crs,
-        src_nodata=np.nan,
-        dst_transform=lattice.transform,
-        dst_crs=lattice.crs,
-        dst_nodata=np.nan,
-        resampling=Resampling.average,
+    means = band_means(
+        pixels[np.newaxis], profile, lattice.squares(), geometry_crs=lattice.crs
     )
-    return block
+    return means[:, 0].reshape(lattice.shape)
 
 
-def _land(sentinel2: Path) -> tuple[np.ndarray, Any, Any]:
-    """The pixels of a Sentinel-2 composite that are land, 1 or 0, and their grid."""
+def _land(sentinel2: Path) -> tuple[np.ndarray, dict[str, Any]]:
+    """The pixels of a Sentinel-2 composite that are land, 1 or 0, and their profile."""
     import rasterio
 
     with rasterio.open(sentinel2) as src:
@@ -248,25 +232,25 @@ def _land(sentinel2: Path) -> tuple[np.ndarray, Any, Any]:
         seen = readings[readings > 0]
         usual = np.percentile(seen, _MOST_SEEN_PERCENTILE) if seen.size else np.inf
         land = (readings >= _LAND_SEEN_SHARE * usual).astype(np.float32)
-        return land, src.transform, src.crs
+        return land, dict(src.profile)
 
 
 def _land_means(
-    composite: Path, land: tuple[np.ndarray, Any, Any], lattice: Any
+    composite: Path, land: tuple[np.ndarray, dict[str, Any]], lattice: Any
 ) -> list[np.ndarray]:
     """The two layers of a composite on the lattice, from its land pixels alone."""
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.warp import reproject
 
-    mask, land_transform, land_crs = land
+    mask, profile = land
     with rasterio.open(composite) as src:
         on_pixels = np.zeros(src.shape, np.float32)
         reproject(
             mask,
             on_pixels,
-            src_transform=land_transform,
-            src_crs=land_crs,
+            src_transform=profile["transform"],
+            src_crs=profile["crs"],
             dst_transform=src.transform,
             dst_crs=src.crs,
             resampling=Resampling.average,
@@ -274,8 +258,7 @@ def _land_means(
         return [
             _block_mean(
                 np.where(on_pixels >= 0.5, src.read(band), np.nan),
-                src.transform,
-                src.crs,
+                dict(src.profile),
                 lattice,
             )
             for band in (1, 2)
@@ -452,7 +435,7 @@ class UrbanHeatLoader:
         from ghsci.imagery import landsat, lcz, sentinel2
         from ghsci.imagery.composite import DEFAULT_READS, SCL_EXCLUDED, build_composite
         from ghsci.imagery.read import Grid, block_store
-        from ghsci.imagery.zonal import band_means, block_means
+        from ghsci.imagery.zonal import block_means, squares_to_cells
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.roi._geometry import resolve_metric_crs
 
@@ -597,14 +580,14 @@ class UrbanHeatLoader:
         ]
         geometries = [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in cells]
         density = _density(upstreams["raster_grid"], cells, geometries, lattice)
-        empty: np.ndarray = np.full(lattice.shape, np.nan, np.float32)
+        empty = np.full(lattice.shape, np.nan)
         thermal, indices, land_share = [empty, empty], [empty, empty], empty
         if sentinel2_tif is None:
             if landsat_tif is not None:
                 thermal = block_means(landsat_tif, 2, lattice)
         else:
             land = _land(sentinel2_tif)
-            land_share = _block_mean(land[0], land[1], land[2], lattice)
+            land_share = _block_mean(*land, lattice)
             indices = _land_means(sentinel2_tif, land, lattice)
             if landsat_tif is not None:
                 thermal = _land_means(landsat_tif, land, lattice)
@@ -614,10 +597,8 @@ class UrbanHeatLoader:
             _DENSITY_KEY: "people/km2",
             _LAND_SHARE_KEY: "fraction",
         }
-        stats = band_means(
-            np.stack([*thermal, *indices, density.astype(np.float32), land_share]),
-            lattice.profile(len(keys), "float32", np.nan),
-            geometries,
+        stats = squares_to_cells(
+            np.stack([*thermal, *indices, density, land_share]), lattice, geometries
         )
         columns = {
             key: (unit, stats[:, column])
