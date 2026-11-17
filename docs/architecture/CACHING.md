@@ -173,9 +173,11 @@ one after the other, nothing else running:
 | Green space, Turin, 40 m | 69.8, 74.0 s | 30.0, 37.3 s |
 | Green space, Tallinn, 40 m | 63.5, 64.8 s | 37.1, 51.4 s |
 | Green space, Rome, 40 m | 116.5, 123.4 s | 89.7, 103.6 s |
-| Urban heat's indices, Tallinn, June, 10 m | 50.9 to 64.5 s (4 runs) | 45.0 to 76.5 s (4) |
+| Urban heat's indices, Tallinn, June, 10 m | 39.3 to 64.5 s (10 runs) | 42.9 to 79.5 s (10) |
 
-Urban heat's build does not change: at 10 m it waits for the link. Measured between those runs,
+Urban heat's build shows no change: over ten runs of each the medians are 51 and 55 s, and either
+spread is wider than that gap; the three slowest of the twenty were on the new code. At 10 m it
+waits for the link. Measured between those runs,
 the link carried about 15 MB/s, over 8 connections as over 64; at that speed Rome's 1,852 MB take
 two minutes whatever the code does. The link moves: an hour later the same code built Rome in 61 s
 and Turin in 26 s (one run each, with no run of the earlier code beside them). Against its 10 m build of before the 40 m read, in three pairs, the 40 m build of Las
@@ -192,6 +194,11 @@ build was stopped after ten minutes. The threads are now as many as the limit al
 first asks for more, which a macOS shell grants. Turin then builds in 46 s with 489 files open;
 where no more is to be had, in 69 s with 106 open, on 21 threads. A run is its own process, so the
 limit raised is that run's.
+
+The most memory a build's process holds did not change with any of this (two runs each way): 2.5
+to 2.6 GB for Las Palmas at 10 m, 5.2 to 6.5 GB for urban heat's Tallinn at 10 m, 1.2 to 1.4 GB
+for Turin at 40 m. The rule that sets how many passes are read at once spends up to 8 GiB
+whatever the machine has: a 10 m build on a machine with less is not provided for.
 
 At 10 m, before this: Chivasso 2025 (311 scenes, 2.4 GB of
 blocks): 103 s to fill the store, then 16 s to rebuild, 19 s with the study area moved 300 m.
