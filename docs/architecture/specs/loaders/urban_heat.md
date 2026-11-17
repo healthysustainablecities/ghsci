@@ -144,7 +144,8 @@ The single `derive` step, reading the items those searches found:
 11. `popv_pct` and `cdr`: WorldPop R2025A age structure, 1 km, constrained, both sexes, for `year`
     or 2030 if later. It has no HTTP Range, so each country the acquisition region reaches
     (`countries_reaching`) is downloaded whole, once per deployment (Tier 1): twenty files, one per
-    age band. A country WorldPop has no file for (404) is left out and named in `details_json`. The
+    age band. A repair (`force_refresh` alone) does not download them again; `force_redownload`
+    does, as for an image block. A country WorldPop has no file for (404) is left out and named in `details_json`. The
     windows are mosaicked on WorldPop's pixels without resampling, no value meaning no people,
     and summed into four groups: under 5, 5 to 14, 15 to 64, 65 and over. A cell takes the
     coverage-weighted mean of each group from WorldPop's pixels directly, not from the squares, and

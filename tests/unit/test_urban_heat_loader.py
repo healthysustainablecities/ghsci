@@ -472,6 +472,31 @@ def test_each_age_band_of_the_country_is_read(
     assert setup["urls"][-1].endswith("ita_t_90_2025_CN_1km_R2025A_UA_v1.tif")
 
 
+def test_a_repair_downloads_no_country_again(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """A repair rebuilds outputs; WorldPop's files are a source, as image blocks are."""
+    loader, context = UrbanHeatLoader(), s2.context(tmp_path, **FIXED)
+    loader.derive(context, setup["upstreams"])
+    asked = len(setup["urls"])
+    repair = context.model_copy(update={"force_refresh": True})
+    loader.derive(repair, setup["upstreams"])
+    assert len(setup["urls"]) == asked
+
+
+def test_fresh_sources_download_the_country_again(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    loader, context = UrbanHeatLoader(), s2.context(tmp_path, **FIXED)
+    loader.derive(context, setup["upstreams"])
+    asked = len(setup["urls"])
+    fresh = context.model_copy(
+        update={"force_refresh": True, "source_update_mode": "force_redownload"}
+    )
+    loader.derive(fresh, setup["upstreams"])
+    assert len(setup["urls"]) == 2 * asked
+
+
 def test_a_year_past_the_product_reads_its_last_year(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
