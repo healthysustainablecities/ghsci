@@ -22,6 +22,7 @@ import httpx
 import numpy as np
 import rasterio
 import shapely.wkb
+from rasterio.enums import Resampling
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
@@ -49,7 +50,29 @@ def utm_box(x0: float, x1: float) -> Any:
     return gpd.GeoSeries([utm], crs=CRS).to_crs(4326).iloc[0]
 
 
-def _tif(path: Path, pixels: np.ndarray, res: float = 10) -> str:
+def zone33_corner() -> tuple[float, float]:
+    """The top-left corner, in EPSG:32633, of a 600 m tile that holds the square with
+    100 m to spare: a tile of the next UTM zone, as a pass near a zone's edge has."""
+    square = gpd.GeoSeries([box(WEST, NORTH - 400, WEST + 400, NORTH)], crs=CRS)
+    west, _, _, north = square.to_crs(32633).total_bounds
+    return (
+        float(np.floor(west / 20) * 20 - 100),
+        float(np.ceil(north / 20) * 20 + 100),
+    )
+
+
+def _tif(
+    path: Path,
+    pixels: np.ndarray,
+    res: float = 10,
+    *,
+    west: float = WEST,
+    north: float = NORTH,
+    crs: str = CRS,
+    copies: bool = False,
+) -> str:
+    """``pixels`` as a GeoTIFF; with ``copies``, its 20 m and 40 m averages too, said
+    to be averages, as Earth Search writes a band."""
     with rasterio.open(
         path,
         "w",
@@ -58,11 +81,68 @@ def _tif(path: Path, pixels: np.ndarray, res: float = 10) -> str:
         height=pixels.shape[0],
         count=1,
         dtype=pixels.dtype,
-        crs=CRS,
-        transform=from_origin(WEST, NORTH, res, res),
+        crs=crs,
+        transform=from_origin(west, north, res, res),
     ) as dst:
         dst.write(pixels, 1)
+        if copies:
+            dst.build_overviews([2, 4], Resampling.average)
+            dst.update_tags(OVR_RESAMPLING_ALG="AVERAGE")
     return str(path)
+
+
+class Blocks:
+    """A ``ghsci.caching.Cache`` of blocks."""
+
+    def __init__(self) -> None:
+        self.kept: dict[str, bytes] = {}
+
+    def get(self, key: str) -> bytes | None:
+        return self.kept.get(key)
+
+    def set(self, key: str, value: bytes, timeout: int | None = None) -> bool:
+        self.kept[key] = value
+        return True
+
+
+def averaged_band(path: Path, size: int = 512, *, declared: bool = True) -> str:
+    """A 10 m band of ``size`` square pixels in 256 px blocks, with 20 m and 40 m
+    average copies in 64 px blocks, said to be averages when ``declared``. Pixel
+    ``(row, col)`` holds ``16 * (1 + (7 * row + 3 * col) % 4000)``: both copies are
+    whole numbers, and no pixel is 0."""
+    row, col = np.indices((size, size))
+    pixels = (16 * (1 + (7 * row + 3 * col) % 4000)).astype(np.uint16)
+    with (
+        rasterio.Env(GDAL_TIFF_OVR_BLOCKSIZE=64),
+        rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=size,
+            height=size,
+            count=1,
+            dtype="uint16",
+            crs=CRS,
+            transform=from_origin(WEST, NORTH, 10, 10),
+            nodata=0,
+            tiled=True,
+            blockxsize=256,
+            blockysize=256,
+        ) as dst,
+    ):
+        dst.write(pixels, 1)
+        dst.build_overviews([2, 4], Resampling.average)
+        if declared:
+            dst.update_tags(OVR_RESAMPLING_ALG="AVERAGE")
+    return str(path)
+
+
+def blank(href: str) -> None:
+    """Zeros in band 1 of ``href`` and in whatever smaller copies it has."""
+    with rasterio.open(href, "r+") as dst:
+        dst.write(np.zeros(dst.shape, dst.dtypes[0]), 1)
+        if dst.overviews(1):
+            dst.build_overviews(dst.overviews(1), Resampling.average)
 
 
 def _dn(reflectance: np.ndarray) -> np.ndarray:
@@ -76,26 +156,60 @@ def _item(
     nir: np.ndarray,
     red: np.ndarray,
     swir16: np.ndarray,
+    *,
+    west: float = WEST,
+    north: float = NORTH,
+    crs: str = CRS,
 ) -> dict[str, Any]:
-    band = {
-        "raster:bands": [{"scale": SCALE, "offset": OFFSET}],
-        "proj:transform": [10, 0, WEST, 0, -10, NORTH],
-    }
+    """A scene as Earth Search holds it. All four arrays are per 10 m pixel; the
+    classification is kept at 20 m (``scl[::2, ::2]``: give classes constant over each
+    20 m pixel), and the bands at 10 m with their average copies."""
+
+    def asset(key: str, pixels: np.ndarray, res: int) -> dict[str, Any]:
+        href = _tif(
+            tmp / f"{name}_{key}.tif",
+            pixels,
+            res,
+            west=west,
+            north=north,
+            crs=crs,
+            copies=res == 10,
+        )
+        return {
+            "href": href,
+            "proj:transform": [res, 0, west, 0, -res, north],
+            "proj:shape": list(pixels.shape),
+        }
+
+    band = {"raster:bands": [{"scale": SCALE, "offset": OFFSET}]}
     return {
         "id": name,
         "properties": {
-            "proj:code": CRS,
+            "proj:code": crs,
             "eo:cloud_cover": 10.0,
             "datetime": "2025-06-01T10:00:00Z",
             "s2:product_uri": product_uri(name),
         },
         "assets": {
-            "scl": {"href": _tif(tmp / f"{name}_scl.tif", scl.astype(np.uint8))},
-            "nir": {"href": _tif(tmp / f"{name}_nir.tif", _dn(nir))} | band,
-            "red": {"href": _tif(tmp / f"{name}_red.tif", _dn(red))} | band,
-            "swir16": {"href": _tif(tmp / f"{name}_swir16.tif", _dn(swir16))} | band,
+            "scl": asset("scl", scl[::2, ::2].astype(np.uint8), 20),
+            "nir": asset("nir", _dn(nir), 10) | band,
+            "red": asset("red", _dn(red), 10) | band,
+            "swir16": asset("swir16", _dn(swir16), 10) | band,
         },
     }
+
+
+def clear_strip(
+    tmp: Path, name: str, west: int, east: int, nir: float
+) -> dict[str, Any]:
+    """A tile clear from 10 m column ``west`` to ``east`` of the square, cloud
+    elsewhere, in one datatake. NDVI is ``(nir - 0.1) / (nir + 0.1)``."""
+    scl = np.full((SIZE, SIZE), 9)
+    scl[:, west:east] = 4
+    full = np.ones((SIZE, SIZE))
+    item = _item(tmp, name, scl, nir * full, 0.1 * full, full)
+    item["properties"]["s2:datatake_id"] = "take"
+    return item
 
 
 def product_uri(name: str) -> str:

@@ -9,13 +9,18 @@ For the project's year the loader takes every Sentinel-2 L2A scene (Earth Search
 ``sentinel-2-c1-l2a``) over the acquisition region with less than
 ``max_scene_cloud_pct`` scene cloud, masks each scene's non-clear pixels by its scene
 classification (``ghsci.imagery.composite.SCL_EXCLUDED``), and averages every clear
-NDVI observation per 10 m pixel: the published LPUGS composite, on the buffered extent
+NDVI observation per 40 m pixel: the published LPUGS composite, on the buffered extent
 so open spaces at the region's edge are seen. Scenes of one satellite pass are the same
 observation where their tiles overlap, so a pixel counts once per pass
-(``ghsci.imagery.sentinel2.index_pass``).
+(``ghsci.imagery.sentinel2.index_pass_on_tiles``).
 
-The composite is built in the scenes' own UTM grid (the CRS most of them carry),
-so most reads are plain windows, and it is cached by its inputs: the grid, the
+A 40 m pixel is the average of the 16 pixels of 10 m under it, which Earth Search
+keeps in each band's file: the level legacy read, a sixteenth of the pixels. Each
+tile is read on its own pixels at that level and nothing is warped remotely. A pixel
+is clear only when every scene-classification pixel under it is.
+
+The composite is built in the scenes' own UTM grid (the CRS most of them carry, on
+the 40 m corner most of those share), and it is cached by its inputs: the grid, the
 recipe and the exact list of scene ids. A new or reprocessed scene therefore
 builds a new composite, and the run records which scenes it used.
 
@@ -49,14 +54,13 @@ with a warning, what an earlier run wrote stays current, and the next run tries 
 
 from __future__ import annotations
 
-import collections
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
@@ -73,8 +77,11 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 
 _LOG = logging.getLogger(__name__)
 
-#: Moves every cached composite when the way one is built changes.
+#: Moves every cached ``legacy_ee`` composite when the way one is built changes.
 RECIPE_VERSION = "2"
+#: The same for ``reviewed``: its own, so a change to one profile leaves the other's
+#: composites where they are.
+REVIEWED_RECIPE_VERSION = "3"
 #: Every ``(feature type, attribute key)`` the loader writes.
 OBSERVATION_SCOPES = (
     ("open_space", "ndvi_mean"),
@@ -123,8 +130,16 @@ class GreennessLoaderParams(BaseModel):
     ndvi_threshold: float = Field(default=0.2, ge=-1, le=1)
     """NDVI at or above which a pixel counts as green (published 0.2)."""
 
-    resolution_m: float = Field(default=10.0, gt=0)
-    """``reviewed``: composite pixel size, in metres of the scenes' UTM grid."""
+    resolution_m: float = 40.0
+    """``reviewed``: composite pixel size in metres, 10, 20 or 40. The scenes hold exact
+    averages at 20 and 40 m only (40 is legacy's level)."""
+
+    @field_validator("resolution_m")
+    @classmethod
+    def _a_size_the_scenes_hold(cls, value: float) -> float:
+        if value not in (10.0, 20.0, 40.0):
+            raise ValueError("must be 10, 20 or 40: the pixel sizes the scenes hold")
+        return value
 
 
 class GreennessExpectations(ExpectationSet):
@@ -228,12 +243,9 @@ class GreennessLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        from rasterio.warp import transform_bounds
-
         from ghsci.imagery import legacy_ee, sentinel2
         from ghsci.imagery.composite import DEFAULT_READS, build_composite
-        from ghsci.imagery.read import Grid, block_store
-        from ghsci.imagery.stac import item_crs
+        from ghsci.imagery.read import block_store
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.roi._geometry import resolve_metric_crs
         from ghsci.spatial.geo import reproject
@@ -251,22 +263,23 @@ class GreennessLoader:
         # The runner always supplies it; a direct caller resolves it here.
         source = ctx.resolved_source or _scene_source(p, acquisition.bounds)
         items: list[dict[str, Any]] = source.metadata["items"]
+        legacy = p.method == "legacy_ee"
+        version = RECIPE_VERSION if legacy else REVIEWED_RECIPE_VERSION
         details: dict[str, Any] = {
             "method": p.method,
             "stac_url": p.stac_url,
             "collection": p.collection,
             "year": p.year,
-            "recipe_version": RECIPE_VERSION,
+            "recipe_version": version,
             "scenes_found": len(items),
         }
         if not items:
             _LOG.warning("greenness: no Sentinel-2 scene for %s", p.year)
             return _nothing_found(details, "no_scenes")
 
-        legacy = p.method == "legacy_ee"
         extent = None
         without_mask: list[str] = []
-        recipe: dict[str, Any] = {"recipe": RECIPE_VERSION}
+        recipe: dict[str, Any] = {"recipe": version}
         observed: list[Any]
         if legacy:
             crs = resolve_metric_crs(acquisition, p.metric_crs)
@@ -276,9 +289,8 @@ class GreennessLoader:
             observed = items
             recipe |= {"method": p.method, "region": acquisition.wkb_hex}
         else:
-            crs = collections.Counter(item_crs(i) for i in items).most_common(1)[0][0]
-            bounds = transform_bounds("EPSG:4326", crs, *acquisition.bounds)
-            grid = Grid.covering(crs, bounds, p.resolution_m)
+            grid = sentinel2.covering_grid(items, acquisition.bounds, p.resolution_m)
+            crs = grid.crs
             observed = sentinel2.passes(items)
         scene_ids = [str(i["id"]) for i in items]
         key = canonical_digest(recipe | {"grid": grid.__dict__, "scenes": scene_ids})
@@ -289,7 +301,9 @@ class GreennessLoader:
                 scene: Any = (
                     legacy_ee.scene_reader(grid, without_mask)
                     if legacy
-                    else sentinel2.index_pass(grid, [("nir", "red")], blocks=blocks)
+                    else sentinel2.index_pass_on_tiles(
+                        grid, [("nir", "red")], blocks=blocks
+                    )
                 )
                 used.append(
                     build_composite(
@@ -310,7 +324,7 @@ class GreennessLoader:
             artifact_key=key,
             artifact_kind="sentinel2_annual_ndvi",
             producer="ghsci.loaders.greenness",
-            producer_version=RECIPE_VERSION,
+            producer_version=version,
             input_manifest={"scene_ids": scene_ids, "grid": grid.__dict__},
             force=ctx.force_refresh,
         )

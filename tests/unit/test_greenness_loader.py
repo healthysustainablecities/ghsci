@@ -11,11 +11,13 @@ import numpy as np
 import pytest
 import rasterio
 import shapely.wkb
+from pydantic import ValidationError
 from rasterio.features import geometry_mask
 
 from ghsci.cache.maintenance import prune_stale_project_artifacts
 from ghsci.imagery import legacy_ee
 from ghsci.loaders._artifact_cache import required_artifacts_available
+from ghsci.loaders.builtins import greenness
 from ghsci.loaders.builtins.greenness import GreennessLoader, _zonal_means
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -74,6 +76,7 @@ def test_composite_and_observations(tmp_path: Path, setup: dict[str, Any]) -> No
     assert d["scene_ids"] == ["S2A_a", "S2B_b"]
     assert d["scenes_with_clear_pixels"] == 2
     assert d["clear_observations_median"] == 1.5  # west 1, east 2
+    assert d["resolution_m"] == 40.0 and d["recipe_version"] == "3"
     body = setup["bodies"][0]
     assert body["collections"] == ["sentinel-2-c1-l2a"]
     assert body["datetime"] == "2025-01-01T00:00:00Z/2026-01-01T00:00:00Z"
@@ -111,11 +114,10 @@ def test_another_project_reads_the_images_the_first_downloaded(
 
 
 def _blank_the_bands(items: list[dict[str, Any]]) -> None:
-    """Were the bands downloaded again, they would hold nothing."""
+    """Were the files downloaded again, they would hold nothing."""
     for item in items:
-        for band in ("nir", "red"):
-            with rasterio.open(item["assets"][band]["href"], "r+") as dst:
-                dst.write(np.zeros((s2.SIZE, s2.SIZE), np.uint16), 1)
+        for asset in ("scl", "nir", "red"):
+            s2.blank(item["assets"][asset]["href"])
 
 
 def test_a_repaired_composite_reads_the_images_already_kept(
@@ -275,14 +277,21 @@ def _valid_pixels(composite: Path, geometry: Any) -> int:
     return int((inside & np.isfinite(ndvi)).sum())
 
 
+TILING = {
+    "reviewed": [(0, 160), (160, 240), (240, 400)],  # 40 m pixels
+    "legacy_ee": [(0, 150), (150, 250), (250, 400)],  # legacy's 50 m pixels
+}
+
+
 @pytest.mark.parametrize("method", list(METHODS))
 def test_tiling_areas_green_adds_up(
     tmp_path: Path, setup: dict[str, Any], bucket: None, method: str
 ) -> None:
-    """Edges on pixel edges of both grids (10 m and 50 m), so every pixel is wholly
-    in one area: the areas' green pixels add up to the region's."""
+    """Edges on the pixel edges of the method's grid (40 m, or legacy's 50 m), so
+    every pixel is wholly in one area: the areas' green pixels add up to the
+    region's."""
     _, params = METHODS[method]
-    upstreams, areas = _with_areas(setup, [(0, 150), (150, 250), (250, 400)])
+    upstreams, areas = _with_areas(setup, TILING[method])
     batch = GreennessLoader().derive(s2.context(tmp_path, **params), upstreams)
     v, composite = _values(batch), _composite(tmp_path)
     region = setup["upstreams"]["region"].applied["features"][0]
@@ -368,3 +377,46 @@ def test_a_clear_open_space_keeps_a_cloudy_region_ok(
     v = _values(batch)
     assert v[park.id, "ndvi_mean"] == pytest.approx(1 / 3, abs=1e-3)
     assert v[region.id, "green_share"] is None
+
+
+@pytest.mark.parametrize("res", [10.0, 20.0])
+def test_a_finer_pixel_still_builds(
+    tmp_path: Path, setup: dict[str, Any], res: float
+) -> None:
+    batch = GreennessLoader().derive(
+        s2.context(tmp_path, resolution_m=res), setup["upstreams"]
+    )
+    v, ids = _values(batch), setup["ids"]
+    assert batch.details_json["resolution_m"] == res
+    assert v[ids["west"], "ndvi_mean"] == pytest.approx(2 / 3, abs=1e-3)
+    assert v[ids["east"], "ndvi_mean"] == pytest.approx(1 / 6, abs=1e-3)
+
+
+@pytest.mark.parametrize("res", [30.0, 80.0])
+def test_a_pixel_size_the_scenes_do_not_hold_exactly_is_refused(
+    tmp_path: Path, setup: dict[str, Any], res: float
+) -> None:
+    with pytest.raises(ValidationError, match="resolution_m"):
+        GreennessLoader().derive(
+            s2.context(tmp_path, resolution_m=res), setup["upstreams"]
+        )
+
+
+def test_legacy_ee_composites_keep_their_key(
+    tmp_path: Path,
+    setup: dict[str, Any],
+    bucket: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def key(method: str, where: str) -> tuple[str, str]:
+        batch = GreennessLoader().derive(
+            s2.context(tmp_path / where, **METHODS[method][1]), setup["upstreams"]
+        )
+        composite = batch.observations[0].lineage_json["composite"]
+        return composite, batch.details_json["recipe_version"]
+
+    legacy, reviewed = key("legacy_ee", "a"), key("reviewed", "b")
+    assert legacy[1] == "2" and reviewed[1] == "3"
+    monkeypatch.setattr(greenness, "REVIEWED_RECIPE_VERSION", "4")
+    assert key("legacy_ee", "c") == legacy
+    assert key("reviewed", "d")[0] != reviewed[0]

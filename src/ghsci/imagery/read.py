@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 import rasterio
+from pyproj import Transformer
 from rasterio.enums import Resampling
 from rasterio.transform import from_origin
 from rasterio.vrt import WarpedVRT
@@ -25,8 +26,9 @@ if TYPE_CHECKING:
 #: and a composite missing a scene is a different composite.
 READ_RETRY = RetryPolicy(max_attempts=5, initial_delay_seconds=5.0)
 
-#: Image blocks kept on disk, least recently used out first: about 1.2 GB a city-year
-#: at 10 m on one tile, so a few cities.
+#: Image blocks kept on disk, least recently used out first. They are kept as pixels:
+#: a city-year of green space at 40 m takes 0.15 GB (Las Palmas), 1.2 GB (Turin) or
+#: 5.8 GB (Rome), and urban heat's 10 m grid about 1.2 GB on one tile. So a few cities.
 _BLOCK_STORE_BYTES = 16 * 1024**3
 
 
@@ -43,12 +45,19 @@ class Grid:
 
     @classmethod
     def covering(
-        cls, crs: str, bounds: tuple[float, float, float, float], res: float
+        cls,
+        crs: str,
+        bounds: tuple[float, float, float, float],
+        res: float,
+        corner: tuple[float, float] = (0.0, 0.0),
     ) -> Grid:
-        """The grid aligned on multiples of ``res`` that covers ``bounds``
-        (west, south, east, north in ``crs``)."""
-        west, south = np.floor(bounds[0] / res) * res, np.floor(bounds[1] / res) * res
-        east, north = np.ceil(bounds[2] / res) * res, np.ceil(bounds[3] / res) * res
+        """The grid aligned on ``corner`` plus multiples of ``res`` that covers
+        ``bounds`` (west, south, east, north in ``crs``)."""
+        x, y = corner
+        west = np.floor((bounds[0] - x) / res) * res + x
+        south = np.floor((bounds[1] - y) / res) * res + y
+        east = np.ceil((bounds[2] - x) / res) * res + x
+        north = np.ceil((bounds[3] - y) / res) * res + y
         return cls(
             crs=crs,
             west=float(west),
@@ -82,10 +91,40 @@ class Grid:
         }
 
 
+def _open_at(href: str, level: int | None) -> Any:
+    """``href`` as its smaller copy ``level``; with no level, as itself. A copy is read
+    only from a file that says its copies are averages: any other is another raster."""
+    if level is None:
+        return rasterio.open(href)
+    try:
+        src = rasterio.open(href, overview_level=level)
+    except rasterio.errors.RasterioIOError:
+        # a lost connection fails here again, and is retried; a file with no such
+        # copy opens, and is not
+        with rasterio.open(href) as whole:
+            if level >= len(whole.overviews(1)):
+                raise ValueError(f"{href}: no smaller copy at level {level}") from None
+        raise
+    declared = src.tags().get("OVR_RESAMPLING_ALG", "")
+    if not declared:
+        # GDAL's own writer says it on the main image only
+        with rasterio.open(href) as whole:
+            declared = whole.tags(ns="IMAGE_STRUCTURE").get("OVERVIEW_RESAMPLING", "")
+    if declared.upper() != "AVERAGE":
+        src.close()
+        raise ValueError(f"{href}: its smaller copies are not declared average")
+    return src
+
+
 def read_with_retry[T](
-    href: str, read: Callable[[Any], T], *, timeout_s: int = 120
+    href: str,
+    read: Callable[[Any], T],
+    *,
+    level: int | None = None,
+    timeout_s: int = 120,
 ) -> T:
-    """``read(src)`` on the open file ``href``, the whole read retried."""
+    """``read(src)`` on the open file ``href``, or on its smaller copy ``level``, the
+    whole read retried."""
 
     def attempt(cache: bool) -> T:
         env = gdal_env(timeout_s)
@@ -96,7 +135,7 @@ def read_with_retry[T](
                 "CPL_VSIL_CURL_NON_CACHED": f"/vsicurl/{href}",
                 "VSI_CACHE": "FALSE",
             }
-        with rasterio.Env(**env), rasterio.open(href) as src:
+        with rasterio.Env(**env), _open_at(href, level) as src:
             return read(src)
 
     attempts = iter(range(READ_RETRY.max_attempts))
@@ -150,12 +189,44 @@ def _corner_in(src: Any, grid: Grid) -> tuple[int, int] | None:
     return int(col), int(row)
 
 
+def pixels_from(
+    grid: Grid, crs: str, west: float, north: float
+) -> tuple[npt.NDArray[np.int32], npt.NDArray[np.int32]]:
+    """For each pixel of ``grid``, the row and column of the pixel it takes from a
+    raster of ``grid.res`` in ``crs`` whose top-left corner is ``(west, north)``. Not
+    clipped: negative, or past the raster's end, is outside it.
+
+    In the grid's CRS a pixel takes the one holding the centre of its north-west
+    quarter: itself on the grid's own pixels, and the one that shares most of it on
+    pixels half a pixel off. Rows and columns are then a column and a row, to index
+    with together. In another CRS it takes the pixel holding its centre, and both
+    arrays have the grid's shape: the caller keeps them, this module does not.
+    """
+    res = grid.res
+    if crs == grid.crs:
+        x = grid.west + (np.arange(grid.width)[None, :] + 0.25) * res
+        y = grid.north - (np.arange(grid.height)[:, None] + 0.25) * res
+    else:
+        # pyproj pairs its inputs, it does not broadcast them: every centre is given
+        x, y = Transformer.from_crs(grid.crs, crs, always_xy=True).transform(
+            *np.meshgrid(
+                grid.west + (np.arange(grid.width) + 0.5) * res,
+                grid.north - (np.arange(grid.height) + 0.5) * res,
+            )
+        )
+    rows = np.floor((north - y) / res).astype(np.int32)
+    cols = np.floor((x - west) / res).astype(np.int32)
+    rows.flags.writeable = cols.flags.writeable = False
+    return rows, cols
+
+
 @contextmanager
 def block_store(ctx: Any) -> Iterator[Cache | None]:
     """The image blocks already downloaded, kept under a ``LoaderContext``'s shared
-    cache for every project and run, for ``read_band``; ``None`` with no such cache,
-    and when the operator asked for fresh bytes. Not on ``ctx.force_refresh``: a repair
-    sets that too, and rebuilding an output is no reason to fetch a scene again.
+    cache for every project and run, for ``read_band`` and ``read_window``; ``None``
+    with no such cache, and when the operator asked for fresh bytes. Not on
+    ``ctx.force_refresh``: a repair sets that too, and rebuilding an output is no reason
+    to fetch a scene again.
 
     Scenes are immutable, so a block never expires. Clear downloads deletes the file,
     and the store copes; like any cache, a failing one only costs the download.
@@ -182,6 +253,76 @@ def block_store(ctx: Any) -> Iterator[Cache | None]:
         store.close()
 
 
+def _window_pixels(
+    src: Any,
+    href: str,
+    window: Window,
+    where: npt.NDArray[np.bool_] | None,
+    level: int | None,
+    blocks: Cache | None,
+) -> npt.NDArray[Any]:
+    """The pixels of ``window``, in the rows and columns of the open ``src``, read a
+    block at a time. A block with no pixel ``where`` is not read; one in ``blocks`` is
+    not downloaded again, and whole blocks are kept, so another window finds them."""
+    dtype = np.dtype(src.dtypes[0])
+    out = np.full((window.height, window.width), src.nodata or 0, dtype)
+    # no signature in the key: it changes, the file does not
+    name = href.split("?")[0] if level is None else f"{href.split('?')[0]}|{level}"
+    for _, block in src.block_windows(1):
+        if not intersect(block, window):
+            continue
+        part = block.intersection(window)
+        in_window = Window(
+            part.col_off - window.col_off,
+            part.row_off - window.row_off,
+            part.width,
+            part.height,
+        ).toslices()
+        if where is not None and not where[in_window].any():
+            continue
+        key = f"{name}|{block.row_off}|{block.col_off}"
+        kept = None if blocks is None else blocks.get(key)
+        # a block of another length was kept by other code, or is damaged: read it again
+        if kept is None or len(kept) != block.height * block.width * dtype.itemsize:
+            data: npt.NDArray[Any] = src.read(1, window=block)
+            if blocks is not None:
+                blocks.set(key, data.tobytes())
+        else:
+            data = np.frombuffer(kept, dtype).reshape(block.height, block.width)
+        in_block = Window(
+            part.col_off - block.col_off,
+            part.row_off - block.row_off,
+            part.width,
+            part.height,
+        ).toslices()
+        out[in_window] = data[in_block]
+    return out
+
+
+def read_window(
+    href: str,
+    window: Window,
+    where: npt.NDArray[np.bool_] | None = None,
+    *,
+    level: int | None = None,
+    blocks: Cache | None = None,
+    timeout_s: int = 120,
+) -> npt.NDArray[Any]:
+    """Band 1 of ``href`` as its smaller copy ``level`` (``None``: its own pixels), the
+    pixels of ``window`` in that image's rows and columns.
+
+    Read a block at a time through ``blocks``, as ``read_band`` does, each level keeping
+    its own blocks. A block with no pixel ``where`` (``None`` wants all) is not read:
+    those pixels, and pixels outside the file, are the file's nodata, or 0.
+    """
+    return read_with_retry(
+        href,
+        lambda src: _window_pixels(src, href, window, where, level, blocks),
+        level=level,
+        timeout_s=timeout_s,
+    )
+
+
 def read_band(
     href: str,
     grid: Grid,
@@ -198,40 +339,12 @@ def read_band(
     them. Any other file is warped whole.
     """
 
-    def block_pixels(src: Any, block: Window) -> npt.NDArray[Any]:
-        # no signature in the key: it changes, the file does not
-        key = f"{href.split('?')[0]}|{block.row_off}|{block.col_off}"
-        kept = None if blocks is None else blocks.get(key)
-        if kept is not None:
-            shape = (block.height, block.width)
-            return np.frombuffer(kept, src.dtypes[0]).reshape(shape)
-        data: npt.NDArray[Any] = src.read(1, window=block)
-        if blocks is not None:
-            blocks.set(key, data.tobytes())
-        return data
-
     def read(src: Any) -> npt.NDArray[Any]:
         corner = _corner_in(src, grid)
         if corner is None:
             return _warped(src, grid)
         col, row = corner
-        out = np.full(grid.shape, src.nodata or 0, src.dtypes[0])
-        wanted = Window(col, row, grid.width, grid.height)
-        for _, block in src.block_windows(1):
-            if not intersect(block, wanted):
-                continue
-            part = block.intersection(wanted)
-            on_grid = Window(
-                part.col_off - col, part.row_off - row, part.width, part.height
-            ).toslices()
-            if where[on_grid].any():
-                in_block = Window(
-                    part.col_off - block.col_off,
-                    part.row_off - block.row_off,
-                    part.width,
-                    part.height,
-                ).toslices()
-                out[on_grid] = block_pixels(src, block)[in_block]
-        return out
+        window = Window(col, row, grid.width, grid.height)
+        return _window_pixels(src, href, window, where, None, blocks)
 
     return read_with_retry(href, read, timeout_s=timeout_s)

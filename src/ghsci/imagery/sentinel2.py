@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import math
+from collections import Counter
 from collections.abc import Callable, Sequence
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import numpy.typing as npt
+from rasterio.warp import transform_bounds
+from rasterio.windows import Window
 
 from ghsci.imagery import stac
 from ghsci.imagery.composite import (
@@ -15,7 +21,13 @@ from ghsci.imagery.composite import (
     normalised_difference,
     reflectance,
 )
-from ghsci.imagery.read import Grid, read_band, read_onto
+from ghsci.imagery.read import (
+    Grid,
+    pixels_from,
+    read_band,
+    read_onto,
+    read_window,
+)
 
 if TYPE_CHECKING:
     from ghsci.caching import Cache
@@ -57,30 +69,71 @@ def passes(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     return list(tiles.values())
 
 
-def index_pass(
+def _lattice(item: dict[str, Any], res: float) -> tuple[str, float, float, int, int]:
+    """A tile's pixels of ``res``: its CRS, its top-left corner (west, north), and its
+    height and width. From the scene classification: every asset of a tile shares the
+    corner."""
+    scl = item["assets"]["scl"]
+    for field in ("proj:transform", "proj:shape"):
+        if field not in scl:
+            raise ValueError(f"{item['id']}: the scene classification has no {field}")
+    size, _, west, _, _, north = scl["proj:transform"][:6]
+    height, width = (math.ceil(n * size / res) for n in scl["proj:shape"])
+    return stac.item_crs(item), float(west), float(north), height, width
+
+
+def covering_grid(
+    items: list[dict[str, Any]], bounds: tuple[float, float, float, float], res: float
+) -> Grid:
+    """The grid of ``res`` over ``bounds`` (EPSG:4326) on the pixels most of ``items``
+    have: in the CRS most carry, on the corner most of those share. A tile's corner is
+    a multiple of 20 m, not of 40 m, so tiles of one zone can sit half a pixel apart; a
+    tie goes to the smaller offsets, east first."""
+    crs = Counter(stac.item_crs(item) for item in items).most_common(1)[0][0]
+    corners = Counter(
+        (west % res, north % res)
+        for tile_crs, west, north, _, _ in (_lattice(item, res) for item in items)
+        if tile_crs == crs
+    )
+    most = max(corners.values())
+    corner = min(c for c, n in corners.items() if n == most)
+    return Grid.covering(crs, transform_bounds("EPSG:4326", crs, *bounds), res, corner)
+
+
+def _level(item: dict[str, Any], asset: str, res: float) -> int | None:
+    """The smaller copy of ``asset`` whose pixels are ``res``: none for the band's own
+    pixels, the first for twice them, the second for four times."""
+    transform = item["assets"][asset].get("proj:transform")
+    if transform is None:
+        raise ValueError(f"{item['id']}: {asset} has no proj:transform")
+    own = float(transform[0])
+    levels: dict[float, int | None] = {1.0: None, 2.0: 0, 4.0: 1}
+    if res / own not in levels:
+        raise ValueError(
+            f"{item['id']}: {asset} is kept at {own:g} m, and a grid of {res:g} m "
+            "reads pixels of 1, 2 or 4 times that"
+        )
+    return levels[res / own]
+
+
+def _pass(
     grid: Grid,
     indices: Sequence[tuple[str, str]],
-    excluded: frozenset[int] = SCL_EXCLUDED,
-    *,
-    blocks: Cache | None = None,
+    see: Callable[[dict[str, Any]], npt.NDArray[np.bool_]],
+    read: Callable[[dict[str, Any], str, npt.NDArray[np.bool_]], npt.NDArray[Any]],
 ) -> Callable[[list[dict[str, Any]]], Layers | None]:
-    """A function from a pass to one layer per ``(a, b)`` of ``indices``, the assets
-    of ``(a - b) / (a + b)``, on ``grid``; ``None`` for a pass with no clear pixel.
+    """A function from a pass to one layer per ``(a, b)`` of ``indices``: ``see`` gives
+    the grid's pixels a tile sees clear, ``read`` an asset's digital numbers on the
+    grid, right where its last argument is true.
 
     A pass observes a pixel once, however many of its tiles hold it: the pixel comes
-    from the tile that sees most of the grid clear. The classification is read first
-    (kilobytes, against megabytes for a band) and says which blocks of the bands hold a
-    pixel to use: a cloudy block, or one the pass already has, is not downloaded, and
-    nor is one in ``blocks`` (``ghsci.imagery.read.block_store``).
+    from the tile that sees most of the grid clear.
     """
-    assets = {asset for pair in indices for asset in pair}
+    # in one order every time, so a pass that cannot be read fails the same way
+    assets = sorted({asset for pair in indices for asset in pair})
 
     def scene(tiles: list[dict[str, Any]]) -> Layers | None:
-        # nearest (read_onto's default): scene classes must not blend
-        clear = [
-            clear_pixels(read_onto(tile["assets"]["scl"]["href"], grid), excluded)
-            for tile in tiles
-        ]
+        clear = [see(tile) for tile in tiles]
         by_clear_pixels = sorted(
             zip(clear, tiles, strict=True),
             key=lambda pair: (-np.count_nonzero(pair[0]), str(pair[1]["id"])),
@@ -93,12 +146,7 @@ def index_pass(
             if not new.any():
                 continue
             unseen &= ~seen
-            dn = {
-                asset: read_band(
-                    tile["assets"][asset]["href"], grid, new, blocks=blocks
-                ).astype(np.float64)
-                for asset in assets
-            }
+            dn = {asset: read(tile, asset, new).astype(np.float64) for asset in assets}
             for k, (a, b) in enumerate(indices):
                 observed = new & (dn[a] > 0) & (dn[b] > 0)
                 index = normalised_difference(
@@ -109,3 +157,123 @@ def index_pass(
         return None if unseen.all() else list(zip(values, usable, strict=True))
 
     return scene
+
+
+def index_pass(
+    grid: Grid,
+    indices: Sequence[tuple[str, str]],
+    excluded: frozenset[int] = SCL_EXCLUDED,
+    *,
+    blocks: Cache | None = None,
+) -> Callable[[list[dict[str, Any]]], Layers | None]:
+    """A function from a pass to one layer per ``(a, b)`` of ``indices``, the assets
+    of ``(a - b) / (a + b)``, on ``grid``; ``None`` for a pass with no clear pixel.
+
+    The classification is warped onto the grid and read first (kilobytes, against
+    megabytes for a band); it says which blocks of the bands hold a pixel to use: a
+    cloudy block, or one the pass already has, is not downloaded, and nor is one in
+    ``blocks`` (``ghsci.imagery.read.block_store``). A band off the grid's pixels is
+    warped whole.
+    """
+    return _pass(
+        grid,
+        indices,
+        # nearest (read_onto's default): scene classes must not blend
+        lambda tile: clear_pixels(
+            read_onto(tile["assets"]["scl"]["href"], grid), excluded
+        ),
+        lambda tile, asset, new: read_band(
+            tile["assets"][asset]["href"], grid, new, blocks=blocks
+        ),
+    )
+
+
+def index_pass_on_tiles(
+    grid: Grid,
+    indices: Sequence[tuple[str, str]],
+    excluded: frozenset[int] = SCL_EXCLUDED,
+    *,
+    blocks: Cache | None = None,
+) -> Callable[[list[dict[str, Any]]], Layers | None]:
+    """``index_pass``, each tile read on its own pixels and nothing warped remotely.
+
+    A band is read as the copy the file keeps at the grid's pixel size (its own pixels,
+    or its average over 2 or 4 of them each way), block by block through ``blocks``,
+    and so is the classification, on its own pixels. Both move onto the grid in memory
+    by ``pixels_from``, the same pixel for the mask and for the values. A grid pixel is
+    clear only when every classification pixel under it is.
+    """
+    shape = grid.shape
+
+    @lru_cache(maxsize=16)  # a tile's answer serves every pass
+    def taken(
+        lattice: tuple[str, float, float, int, int], scl_m: float
+    ) -> tuple[npt.NDArray[np.int32], npt.NDArray[np.int32], Any, Window] | None:
+        """Per grid pixel, its row and column in the tile's window; which grid pixels
+        the tile holds; the window (tile pixels of ``grid.res``). None: it holds none."""
+        crs, west, north, height, width = lattice
+        rows, cols = pixels_from(grid, crs, west, north)
+        inside = (rows >= 0) & (rows < height) & (cols >= 0) & (cols < width)
+        if not inside.any():
+            return None
+        r = np.broadcast_to(rows, shape)[inside]
+        c = np.broadcast_to(cols, shape)[inside]
+        # whole classification pixels: it matters only when they are coarser (10 m)
+        step = max(1, round(scl_m / grid.res))
+        r0, c0 = int(r.min()) // step * step, int(c.min()) // step * step
+        r1 = -(-(int(r.max()) + 1) // step) * step
+        c1 = -(-(int(c.max()) + 1) // step) * step
+        return rows - r0, cols - c0, inside, Window(c0, r0, c1 - c0, r1 - r0)
+
+    def window_of(tile: dict[str, Any]) -> tuple[Any, float]:
+        """What ``taken`` says of the tile, and the classification pixels along the
+        side of one grid pixel."""
+        lattice = _lattice(tile, grid.res)  # first: it names a tile with no corner
+        scl_m = float(tile["assets"]["scl"]["proj:transform"][0])
+        return taken(lattice, scl_m), grid.res / scl_m
+
+    def see(tile: dict[str, Any]) -> npt.NDArray[np.bool_]:
+        seen = np.zeros(shape, bool)
+        found, per = window_of(tile)
+        if found is None:
+            return seen
+        rows, cols, inside, win = found
+        on_scl = (win.col_off, win.row_off, win.width, win.height)
+        scl = read_window(
+            tile["assets"]["scl"]["href"],
+            Window(*(round(v * per) for v in on_scl)),
+            blocks=blocks,
+        )
+        clear = clear_pixels(scl, excluded)
+        if per >= 1:  # every class under the pixel
+            n = round(per)
+            clear = clear.reshape(win.height, n, win.width, n).all(axis=(1, 3))
+        else:  # the one class over it
+            n = round(1 / per)
+            clear = clear.repeat(n, 0).repeat(n, 1)
+        seen[inside] = clear[
+            np.broadcast_to(rows, shape)[inside], np.broadcast_to(cols, shape)[inside]
+        ]
+        return seen
+
+    def read(
+        tile: dict[str, Any], asset: str, new: npt.NDArray[np.bool_]
+    ) -> npt.NDArray[Any]:
+        rows, cols, _, win = window_of(tile)[0]  # ``new`` is within what ``see`` gave
+        r, c = np.broadcast_to(rows, shape)[new], np.broadcast_to(cols, shape)[new]
+        wanted = np.zeros((win.height, win.width), bool)
+        wanted[r, c] = True
+        dn = read_window(
+            tile["assets"][asset]["href"],
+            win,
+            wanted,
+            level=_level(tile, asset, grid.res),
+            blocks=blocks,
+        )
+        # ponytail: index arrays for every tile; slices for tiles on the grid's own
+        # pixels if 10 m builds ever need the speed
+        out = np.zeros(shape, dn.dtype)
+        out[new] = dn[r, c]
+        return out
+
+    return _pass(grid, indices, see, read)

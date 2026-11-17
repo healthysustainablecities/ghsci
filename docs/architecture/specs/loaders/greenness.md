@@ -69,7 +69,7 @@ them from the `green_space` section.
 | `collection` | `str` | `sentinel-2-c1-l2a` | — | The Sentinel-2 L2A collection (Collection 1: reflectance offset in the asset metadata). |
 | `max_scene_cloud_pct` | `float` (0-100) | `90` | — | Scenes at or above this `eo:cloud_cover` are skipped (legacy's 90). |
 | `ndvi_threshold` | `float` (-1-1) | `0.2` | — | NDVI at or above which a pixel is green (published 0.2). |
-| `resolution_m` | `float` > 0 | `10` | — | `reviewed`: composite pixel size in the scenes' UTM grid. Not a setting. |
+| `resolution_m` | `10` \| `20` \| `40` | `40` | — | `reviewed`: composite pixel size. 40 m is the stored average legacy read. Not a setting. |
 
 ## 4. Behavior
 
@@ -88,22 +88,38 @@ The single `derive` step, reading the items that search found:
    the upstream region loader.
 2. No scene: write no observation, retire what an earlier run wrote (section 5),
    `details_json.outcome = "no_scenes"`.
-3. Build the composite in the CRS most scenes carry, on a 10 m grid aligned on
-   multiples of 10 m covering the acquisition polygon. Each scene's scene
-   classification, near infrared and red are read onto it (nearest); a pixel is an
-   observation where the class is not in `SCL_EXCLUDED` (0, 1, 3, 8, 9, 10) and both
-   bands are non-zero; NDVI is computed from reflectance by each asset's scale and
-   offset and kept within [-1, 1]. Scenes of one satellite pass (`s2:datatake_id`) are
-   one observation: where their tiles overlap, a pixel comes from the tile that sees
-   most of the grid clear (`ghsci.imagery.sentinel2.index_pass`). The composite is the
-   mean of every observation (`ghsci.imagery.composite.MeanComposite`), with the count
-   per pixel. The classification is read first, and a band's block is downloaded only
-   if it holds a pixel to use; a band in another grid (another UTM zone) is warped whole.
-4. Cache the composite (Tier 2) under a key of the recipe version, the grid and the
-   scene-id list: a re-run reads no scene, and a new or withdrawn scene builds a new
-   composite. It is a required artifact of the output manifest, so a reused run keeps it
-   from the pruning at the end of the run. Building one reads the bands' blocks through
-   the shared image block store (`CACHING.md`), so another grid, another project or a
+3. Build the composite on a grid of `resolution_m` (40 m) covering the acquisition
+   polygon, read from the files as Earth Search stores them, with no remote warp
+   (`ghsci.imagery.sentinel2.covering_grid`, `index_pass_on_tiles`):
+   - **Grid.** In the CRS most scenes carry. A tile's corner is a multiple of 20 m, not
+     of 40 m, so the grid sits on the 40 m corner most scenes of that CRS share; a tie
+     goes to the smaller offsets, east first.
+   - **Read.** Each tile on its own pixels. Near infrared and red are read as the copy
+     the file keeps at the grid's pixel size: at 40 m the average of each 4 x 4 block
+     of 10 m pixels (the level legacy read), at 20 m of each 2 x 2 block, at 10 m the
+     band itself. The scene classification is read on its own 20 m pixels. The file
+     must declare its smaller copies averages (`OVR_RESAMPLING_ALG`, or GDAL's
+     `OVERVIEW_RESAMPLING`, equal to `AVERAGE`), or the step fails: any other copy is
+     another raster.
+   - **Onto the grid.** In memory, the mask and the bands by the same pixel
+     (`ghsci.imagery.read.pixels_from`): a tile 20 m off the grid gives each grid pixel
+     the pixel holding its north-west quarter, and a tile of another UTM zone the pixel
+     holding its centre.
+   - **Observation.** A pixel is one where every classification pixel under it is
+     outside `SCL_EXCLUDED` (0, 1, 3, 8, 9, 10) and both bands are non-zero; NDVI is
+     computed from reflectance by each asset's scale and offset and kept within
+     [-1, 1]. Scenes of one satellite pass (`s2:datatake_id`) are one observation: where
+     their tiles overlap, a pixel comes from the tile that sees most of the grid clear.
+   - **Composite.** The mean of every observation
+     (`ghsci.imagery.composite.MeanComposite`), with the count per pixel. The
+     classification is read first, and a band's block is downloaded only if it holds a
+     pixel to use.
+4. Cache the composite (Tier 2) under a key of the profile's recipe version, the grid
+   and the scene-id list: a re-run reads no scene, and a new or withdrawn scene builds a
+   new composite. It is a required artifact of the output manifest, so a reused run
+   keeps it from the pruning at the end of the run. Building one reads the blocks of the
+   classification and of the bands through the shared image block store (`CACHING.md`),
+   each stored level under its own key, so another grid, another project or a
    changed scene list does not download them again. Only a `force_redownload` skips the
    store: a composite the runner repairs reads it, since `force_refresh` alone asks for
    no fresher bytes.
@@ -175,6 +191,10 @@ re-apply writes nothing, and a return to that year after a good one retires them
   and on an otherwise identical re-apply too, or a scene read fails after its retries
   (`rasterio.errors.RasterioIOError`, `ghsci.imagery.read.READ_RETRY`). Under `legacy_ee`, so
   does a request to the public bucket that fails after its retries (`httpx.HTTPError`).
+- A band's file does not declare average copies or holds none at the grid's pixel size,
+  or a scene carries no `proj:transform` or `proj:shape` (`ValueError` naming the file or
+  the scene; not retried).
+- `resolution_m` is not 10, 20 or 40 (`ValidationError`).
 - `metric_crs` is not metric or does not cover the region (`resolve_metric_crs`).
 - An abort request stops the composite between scenes (`raise_if_aborted`).
 
@@ -182,11 +202,13 @@ re-apply writes nothing, and a return to that year after a good one retires them
 
 | Capability | Status |
 | ---------- | ------ |
-| Reviewed profile: Earth Search C1, SCL mask, 10 m, buffered extent, annual mean | Shipped |
-| Planetary Computer for 2022 (Earth Search C1 lacks most of it) | Planned |
+| Reviewed profile: Earth Search C1, SCL mask, 40 m, buffered extent, annual mean | Shipped |
 | `legacy_ee` profile (legacy's QA60 mask, 40 m pyramid at 50 m) | Shipped |
 | LPUGS access indicators (destination `large_public_green_space`, reading `ndvi_green`) | Shipped |
-| Block-wise composite for metropolitan regions | Planned, if memory requires |
+
+Planetary Computer's smaller copies are not averages, so it cannot serve this read. At
+40 m a metropolitan grid is a few million pixels, so no block-wise composite is needed
+(design of 2026-11-16, `docs/superpowers/specs/2026-11-16-green-index-40m-design.md`).
 
 ## 8. References
 

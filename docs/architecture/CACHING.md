@@ -102,15 +102,35 @@ project and run, so another study area, another project or a changed scene list 
 of downloading them (`ghsci.imagery.read.block_store`, `read_band`). It is this same
 `SqliteTileStore`, opened by the loaders that read imagery with a budget of 16 GiB and no expiry,
 since a scene's file does not change. The budget is a constant, on top of `cache.loader_max_bytes`,
-so loader payloads and blocks can together take about 36 GiB of `cache.dir`. The key is the file (without its signature) and the block's
-position; the value is the block's pixels, a whole block, so a grid that overlaps it finds it. Clear downloads deletes it. A `force_redownload` neither reads nor writes it,
+so loader payloads and blocks can together take about 36 GiB of `cache.dir`. The key is the file (without its signature), the stored
+level when the read asks for one, and the block's position (`href|level|row|col`; with no level `href|row|col`, as
+before); the value is the block's pixels, a whole block, so a grid that overlaps it finds it. Clear downloads deletes it. A `force_redownload` neither reads nor writes it,
 which is how to replace a block. `force_refresh` alone does read it: the runner also sets that to
 repair a lost composite, and rebuilding an output asks for no fresher bytes.
 
-It keeps what costs the download: the blocks of the near infrared and red bands, about 99 % of the
-bytes. A rebuild still asks for each file's header and its scene classification (about 100 KB a
-scene), and any band not on the grid's own pixels is warped whole, every time: a scene from another
-UTM zone, and urban heat's 20 m `swir16` on its 10 m grid. Landsat and `legacy_ee` do not use it. Chivasso 2025 (311 scenes, 2.4 GB of
+It keeps what costs the download. Green space reads 40 m pixels (`read_window`,
+`sentinel2.index_pass_on_tiles`): each tile on its own pixels, the bands at their stored 40 m level
+and the scene classification at its own 20 m, all through the store and nothing warped remotely.
+So a rebuild asks only for each file's header, whatever the tile's UTM zone. Urban heat still reads
+its 10 m grid the earlier way, until its own design moves it: its near infrared and red blocks are
+kept, its scene classification is asked for again (about 100 KB a scene), and any band not on the
+grid's own pixels is warped whole, every time: a scene from another UTM zone, and its 20 m `swir16`.
+Landsat and `legacy_ee` do not use it.
+
+First runs of green space at 40 m, beside today's 10 m code in the same hour (2026-11-16, the scenes
+of 2025, a link of 7 MB/s, `tests/perf/composite_probe.py`):
+
+| Region | Scenes | On the wire, 10 m | 40 m | Composite build, 10 m | 40 m | Kept in the store, 40 m |
+| ------ | -----: | -----: | -----: | -----: | -----: | -----: |
+| Las Palmas (fixture region) | 98 | 483 MB | 78 MB | 26 s | 13 s | 149 MB |
+| Turin (municipality and 1,600 m) | 620 | 4,561 MB | 518 MB | 280 s | 99 s | 1.2 GB |
+| Rome (municipality and 1,600 m) | 407 | not run | 1,852 MB | not run | 483 s | 5.8 GB |
+
+The 10 m figures leave out the scene classification, which that code warped and never kept. The
+store keeps pixels, not the compressed bytes, so it holds two to three times what was downloaded.
+Rome at 10 m was not run: at Turin's ratio of 10 m to 40 m bytes (8.8) it is about 16 GB.
+
+At 10 m, before this: Chivasso 2025 (311 scenes, 2.4 GB of
 blocks): 103 s to fill the store, then 16 s to rebuild, 19 s with the study area moved 300 m.
 Florence 2025: 50 s, 7 s and 3 s. The composite comes out bit-identical to one built without the
 store, except that a pixel where tiles overlap can come from the other tile when the area moves

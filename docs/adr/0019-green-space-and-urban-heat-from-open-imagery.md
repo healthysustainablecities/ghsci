@@ -87,7 +87,9 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
    chooses between them.
    - **`reviewed` (default):** legacy's method where legacy is right, with each defect fixed and listed in the
      deviation register:
-     - SCL cloud mask; the buffered extent; 10 m pixels with coverage-weighted means; the published annual-mean NDVI ≥ 0.2;
+     - SCL cloud mask; the buffered extent; 40 m pixels with coverage-weighted means; the published annual-mean NDVI ≥ 0.2;
+       - *2026-11-16:* 40 m, not 10 m. It is the stored average legacy read, a sixteenth of the pixels, and each tile
+         is read on its own pixels (`docs/superpowers/specs/2026-11-16-green-index-40m-design.md`);
      - for heat:
        - the CHELSA air-temperature hot season (MODIS and fixed months as settings), on the last complete season;
        - Landsat 8 and 9; surface-reflectance albedo with the published constant;
