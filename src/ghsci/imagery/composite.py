@@ -69,7 +69,9 @@ def clear_pixels(
     takes eleven, and a pass masks its tiles together."""
     clear = np.ones(256, bool)
     clear[list(excluded)] = False
-    return clear[scl]
+    # indexed, not np.take: that one widens the classes to 8 bytes each on the way
+    mask: npt.NDArray[np.bool_] = clear[scl]
+    return mask
 
 
 def normalised_difference(
