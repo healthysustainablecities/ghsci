@@ -254,6 +254,7 @@ HEAT_SUB_INDICES = (
 GUHVI_SLUG = "urban_heat_guhvi"
 CLASS_SLUG = "urban_heat_guhvi_class"
 MOST_VULNERABLE_SLUG = "pct_urban_heat_guhvi_class_5_most_vulnerable"
+MEASURED_SLUG = "pct_urban_heat_guhvi_measured"
 
 
 def _is_inside(share: float | None, ctx: IndicatorContext) -> bool:
@@ -567,11 +568,57 @@ def pct_urban_heat_guhvi_class_5_most_vulnerable(
     )
 
 
+@indicator(
+    slug=MEASURED_SLUG,
+    publication=MetricLabel(
+        label="People with a heat index",
+        summary="People living where the heat index could be measured.",
+        unit_label="% of people",
+        grid_unit_label="measured (0 or 100)",
+    ),
+    name="Grid cell with a heat index",
+    description=(
+        "100 if the cell has the index, else 0. A cell without all three sub-indices "
+        "has none, and none is filled in: this says how much of the city the index "
+        "speaks for."
+    ),
+    category=Topic.URBAN_HEAT,
+    version="1",
+    computation_kind="composite",
+    result_grain="grid_cell",
+    value_type="numeric",
+    unit="score_0_100",
+    valid_min=0.0,
+    valid_max=100.0,
+    aggregation_method="weighted_mean",
+    inputs={
+        "index": IndicatorResultInput(
+            dependency_indicator_slug=GUHVI_SLUG, projection="values"
+        ),
+        # every grid cell, with or without an index
+        "inside": FeatureAttributeInput(
+            feature_type_slug="grid_cell", attribute_key=PLANAR_FRACTION_ATTRIBUTE
+        ),
+    },
+)
+def pct_urban_heat_guhvi_measured(
+    ctx: IndicatorContext, inputs: dict[str, Any], params: Any
+) -> IndicatorResultBatch:
+    index = inputs["index"]
+    cells = sorted(set(inputs["inside"]) | set(index), key=str)
+    return IndicatorResultBatch(
+        feature_ids=cells,
+        values=[100.0 if cell in index else 0.0 for cell in cells],
+        lineage_json={"index": GUHVI_SLUG},
+    )
+
+
 __all__ = [
     "CLASS_SLUG",
     "GUHVI_SLUG",
     "HEAT_INPUTS",
     "HEAT_SUB_INDICES",
+    "MEASURED_SLUG",
     "MOST_VULNERABLE_SLUG",
     "HeatIndex",
     "HeatInput",
