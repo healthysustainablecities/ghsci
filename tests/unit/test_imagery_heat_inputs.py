@@ -24,6 +24,7 @@ pytestmark = pytest.mark.unit
 
 GRID_30 = Grid(s2.CRS, s2.WEST, s2.NORTH, 30.0, s2.LANDSAT_SIZE, s2.LANDSAT_SIZE)
 GRID_10 = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, s2.SIZE, s2.SIZE)
+BOUNDS = s2.utm_box(0, 400).bounds
 
 
 @pytest.fixture(autouse=True)
@@ -142,6 +143,86 @@ def test_a_landsat_scene_with_no_clear_pixel_reads_no_band(tmp_path: Path) -> No
     )
     del item["assets"]["lwir11"]
     assert landsat.scene_reader(GRID_30)(item) is None
+
+
+def test_the_landsat_grid_is_on_the_scenes_own_pixels(tmp_path: Path) -> None:
+    grid = landsat.covering_grid([s2.landsat_scene(tmp_path)], BOUNDS)
+    assert (grid.crs, grid.res) == (s2.CRS, landsat.RES_M)
+    assert (grid.west % 30, grid.north % 30) == (s2.WEST % 30, s2.NORTH % 30)
+    assert s2.inside_square(grid).sum() >= 13 * 13
+
+
+def test_a_second_landsat_read_downloads_nothing(tmp_path: Path) -> None:
+    scene, blocks = s2.landsat_scene(tmp_path), s2.Blocks()
+    grid = landsat.covering_grid([scene], BOUNDS)
+    first = landsat.scene_reader(grid, blocks=blocks)(scene)
+    for asset in scene["assets"].values():
+        s2.blank(asset["href"])
+    again = landsat.scene_reader(grid, blocks=blocks)(scene)
+    assert first is not None and again is not None
+    assert first[0][1].any()
+    np.testing.assert_array_equal(first[0][0], again[0][0])
+    np.testing.assert_array_equal(first[1][0], again[1][0])
+
+
+def test_a_cloudy_landsat_block_is_not_downloaded(tmp_path: Path) -> None:
+    scene, blocks = s2.landsat_scene(tmp_path, qa=_cloud_but_one()), s2.Blocks()
+    landsat.scene_reader(GRID_30, blocks=blocks)(scene)
+    # one block a file here: the files are 14 pixels square
+    assert len(blocks.kept) == len(scene["assets"])
+    cloudy = s2.landsat_scene(
+        tmp_path, qa=np.full(_cloud_but_one().shape, 1 << 3, np.uint16)
+    )
+    seen = s2.Blocks()
+    assert landsat.scene_reader(GRID_30, blocks=seen)(cloudy) is None
+    assert [key.split("|")[0].endswith("qa_pixel.tif") for key in seen.kept] == [True]
+
+
+def _cloud_but_one() -> np.ndarray:
+    qa = np.full((s2.LANDSAT_SIZE, s2.LANDSAT_SIZE), 1 << 3, np.uint16)
+    qa[0, 0] = 0
+    return qa
+
+
+def test_a_landsat_scene_of_the_next_zone_lands_on_the_grid(tmp_path: Path) -> None:
+    home = s2.landsat_scene(tmp_path)
+    west, north = s2.zone33_corner()
+    (tmp_path / "z33").mkdir()
+    other = s2.landsat_scene(  # 600 m: zone33_corner leaves 100 m to spare each side
+        tmp_path / "z33", west=west, north=north, crs="EPSG:32633", size=20
+    )
+    grid = landsat.covering_grid([home, home, other], BOUNDS)
+    layers = landsat.scene_reader(grid)(other)
+    assert layers is not None
+    lst, clear = layers[0]
+    square = s2.inside_square(grid)  # pixels whose centre is in the 400 m square
+    assert grid.crs == s2.CRS and clear[square].all()
+    assert lst[square] == pytest.approx(s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15)
+
+
+def test_past_a_landsat_scenes_edge_nothing_is_clear(tmp_path: Path) -> None:
+    scene = s2.landsat_scene(tmp_path, size=7)  # the north-west 210 m
+    layers = landsat.scene_reader(GRID_30)(scene)
+    assert layers is not None
+    held = np.zeros(GRID_30.shape, bool)
+    held[:7, :7] = True
+    np.testing.assert_array_equal(layers[0][1], held)
+    np.testing.assert_array_equal(layers[1][1], held)
+
+
+def test_a_landsat_scene_off_the_grid_is_never_opened(tmp_path: Path) -> None:
+    scene = s2.landsat_scene(tmp_path, west=s2.WEST + 30_000)
+    for asset in scene["assets"].values():
+        Path(asset["href"]).unlink()
+    assert landsat.scene_reader(GRID_30)(scene) is None
+
+
+@pytest.mark.parametrize("field", ["proj:transform", "proj:shape"])
+def test_a_landsat_scene_without_its_grid_is_named(tmp_path: Path, field: str) -> None:
+    scene = s2.landsat_scene(tmp_path)
+    del scene["properties"][field]
+    with pytest.raises(ValueError, match="LC09_T1"):
+        landsat.lattice(scene)
 
 
 def test_only_tier_1_surface_temperature_scenes_are_kept(
