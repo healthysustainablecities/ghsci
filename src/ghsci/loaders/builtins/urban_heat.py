@@ -5,10 +5,17 @@ ADR 0019, reviewed profile. The loader finds the region's hot season
 has ended in the project's year. Over the acquisition region it composites:
 
 - every Tier 1 Landsat 8 and 9 surface-temperature scene of the season, as land surface
-  temperature and surface-reflectance albedo (``ghsci.imagery.landsat``);
-- every Sentinel-2 L2A scene of the season under ``max_scene_cloud_pct``, as NDVI and NDBI,
-  with water masked as well as cloud, so that water does not score as sensitive. A pixel
-  counts once per satellite pass (``ghsci.imagery.sentinel2.index_pass``).
+  temperature and surface-reflectance albedo, on the scenes' own 30 m pixels
+  (``ghsci.imagery.landsat``);
+- every Sentinel-2 L2A scene of the season under ``max_scene_cloud_pct``, as NDVI and NDBI
+  from the 40 m averages each file keeps, on the tiles' own pixels, with water masked as
+  well as cloud, so that water does not score as sensitive. A pixel counts once per
+  satellite pass, and only when every classification pixel under it is clear
+  (``ghsci.imagery.sentinel2.index_pass_on_tiles``, the green index's read).
+
+Nothing is warped remotely, and every block read goes through the shared image block store
+(``ghsci.imagery.read.block_store``): the red, near-infrared and classification blocks are
+the green index's, and a second project, a repair or a rebuilt composite downloads none.
 
 Each composite is cached by its grid and exact list of scene ids, so a new or reprocessed
 scene builds a new composite, and the run records which scenes it used.
@@ -25,8 +32,8 @@ pixels enter a layer. Landsat's own count cannot say this: its temperature has f
 over dry land.
 
 Each layer is then averaged over the squares of a ``scale_m`` lattice on multiples of
-``scale_m`` in the project's metric CRS, which is the published 1 km scale and shares the
-corners of a legacy grid. Population density is the project's own ``population_total``
+``scale_m`` in the region's own UTM zone (``metric_crs`` overrides it), which is the
+published 1 km scale. Population density is the project's own ``population_total``
 over the same squares. A project grid cell takes the coverage-weighted mean of the squares
 it touches (exactextract), so the published scale holds on any project grid.
 
@@ -83,7 +90,7 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 _LOG = logging.getLogger(__name__)
 
 #: Moves every cached composite when the way one is built changes.
-RECIPE_VERSION = "2"
+RECIPE_VERSION = "3"
 
 #: The layers of each composite, and their units.
 _LANDSAT_LAYERS = {"lst_c": "degC", "albedo": "fraction"}
@@ -106,8 +113,9 @@ _CELL_KEYS = (
 )
 OBSERVATION_KEYS = (*_CELL_KEYS, *_SEASON_KEYS)
 
-_SENTINEL2_RES_M = 10.0
-_LANDSAT_RES_M = 30.0
+#: The pixels Sentinel-2 is read at: the average each file keeps, the green index's
+#: (ADR 0019). Not a setting.
+_SENTINEL2_RES_M = 40.0
 #: Scene classification 6: water is masked here, not only cloud.
 _SCL_WATER = 6
 #: Land is seen at least this share of how often the region's most-seen pixels are, the
@@ -472,12 +480,15 @@ class UrbanHeatLoader:
             "hot_season": [start, end],
             "monthly_tasmax": source.metadata["monthly_tasmax"],
         }
-        # the composites share the lattice's CRS: an average across CRSs takes each
-        # square's bounding box in the source, a wider area wherever the two are rotated
+        # the squares: fixed by the region, so a change in the scene mix cannot move them
         metric_crs = resolve_metric_crs(acquisition, p.metric_crs)
         bounds = transform_bounds("EPSG:4326", metric_crs, *acquisition.bounds)
         lattice = Grid.covering(metric_crs, bounds, p.scale_m)
-        details |= {"metric_crs": metric_crs, "scale_m": p.scale_m}
+        details |= {
+            "metric_crs": metric_crs,
+            "scale_m": p.scale_m,
+            "sentinel2_resolution_m": _SENTINEL2_RES_M,
+        }
 
         kept: list[RequiredArtifact] = []
 
@@ -516,18 +527,19 @@ class UrbanHeatLoader:
         def composite(
             name: str,
             items: list[dict[str, Any]],
-            res: float,
-            reader: Any,
+            covering: Callable[[list[dict[str, Any]]], Grid],
+            reader: Callable[[Grid], Any],
             observations: list[Any] | None = None,
             reads: int = DEFAULT_READS,
         ) -> Path | None:
-            """A sensor's composite, ``None`` with no scene. ``observations`` are what
-            ``reader`` takes, when that is not ``items``."""
+            """A sensor's composite on the grid ``covering`` gives its scenes, ``None``
+            with no scene. ``observations`` are what ``reader`` takes, when that is not
+            ``items``."""
             details[f"{name}_scene_ids"] = [str(i["id"]) for i in items]
             if not items:
                 _LOG.warning("urban_heat: no %s scene for %s to %s", name, start, end)
                 return None
-            grid = Grid.covering(metric_crs, bounds, res)
+            grid = covering(items)
             used: list[int] = []
 
             def build(staging: Path) -> None:
@@ -554,18 +566,21 @@ class UrbanHeatLoader:
                 details[f"{name}_scenes_with_clear_pixels"] = used[0]
             return Path(artifact.root_path) / f"{name}.tif"
 
-        landsat_tif = composite(
-            "landsat",
-            source.metadata["landsat"],
-            _LANDSAT_RES_M,
-            landsat.scene_reader,
-        )
+        # each sensor on its scenes' own pixels, every block through the one store
         with block_store(ctx) as blocks:
+            landsat_tif = composite(
+                "landsat",
+                source.metadata["landsat"],
+                lambda items: landsat.covering_grid(items, acquisition.bounds),
+                lambda grid: landsat.scene_reader(grid, blocks=blocks),
+            )
             sentinel2_tif = composite(
                 "sentinel2",
                 source.metadata["sentinel2"],
-                _SENTINEL2_RES_M,
-                lambda grid: sentinel2.index_pass(
+                lambda items: sentinel2.covering_grid(
+                    items, acquisition.bounds, _SENTINEL2_RES_M
+                ),
+                lambda grid: sentinel2.index_pass_on_tiles(
                     grid,
                     [("nir", "red"), ("swir16", "nir")],
                     SCL_EXCLUDED | {_SCL_WATER},

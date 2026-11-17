@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ import rasterio
 from rasterio.warp import transform_bounds
 
 from ghsci._hashing import canonical_digest
-from ghsci.imagery import chelsa, lcz, planetary
+from ghsci.imagery import chelsa, lcz, planetary, sentinel2
 from ghsci.imagery.read import Grid
 from ghsci.loaders._download import DownloadHTTPError
 from ghsci.loaders.builtins import _age_structure, _grdi, _population_countries
@@ -147,14 +148,113 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
     )
 
 
-def test_the_composites_are_in_the_lattices_crs(
+def test_each_composite_sits_on_its_scenes_own_pixels(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
     context = s2.context(tmp_path, metric_crs="EPSG:3035", **FIXED)
-    UrbanHeatLoader().derive(context, setup["upstreams"])
-    for name in ("landsat.tif", "sentinel2.tif"):
-        with rasterio.open(next(tmp_path.rglob(name))) as src:
-            assert src.crs.to_string() == "EPSG:3035"
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    found = {
+        member.member_name: Path(artifact.root_path) / member.member_name
+        for artifact in batch.required_artifacts
+        for member in artifact.members
+    }
+    with rasterio.open(found["sentinel2.tif"]) as src:
+        assert (src.crs.to_string(), src.res) == (s2.CRS, (40.0, 40.0))
+        assert (src.transform.c % 40, src.transform.f % 40) == (0, 0)
+    with rasterio.open(found["landsat.tif"]) as src:
+        assert (src.crs.to_string(), src.res) == (s2.CRS, (30.0, 30.0))
+        assert (src.transform.c % 30, src.transform.f % 30) == (s2.WEST % 30, 0)
+    assert batch.details_json["sentinel2_resolution_m"] == 40.0
+    # the squares keep the CRS asked for
+    assert batch.details_json["metric_crs"] == "EPSG:3035"
+
+
+def _one_store(monkeypatch: pytest.MonkeyPatch) -> s2.Blocks:
+    """One block store for every run of a test, to look into."""
+    kept = s2.Blocks()
+    monkeypatch.setattr("ghsci.imagery.read.block_store", lambda ctx: nullcontext(kept))
+    return kept
+
+
+def _blank_every_file(scenes: dict[str, list[dict[str, Any]]]) -> None:
+    """Were a file downloaded again, it would hold nothing."""
+    for items in scenes.values():
+        for item in items:
+            for asset in item["assets"].values():
+                s2.blank(asset["href"])
+
+
+def test_heat_finds_the_blocks_green_kept(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _one_store(monkeypatch)
+    items = setup["scenes"]["sentinel-2-c1-l2a"]
+    grid = sentinel2.covering_grid(items, s2.utm_box(0, 400).bounds, 40.0)
+    green = sentinel2.index_pass_on_tiles(grid, [("nir", "red")], blocks=kept)
+    for one in sentinel2.passes(items):
+        green(one)
+    before = set(kept.kept)
+    UrbanHeatLoader().derive(s2.context(tmp_path, **FIXED), setup["upstreams"])
+    files = {Path(key.split("|")[0]).name for key in set(kept.kept) - before}
+    new = {name.split("_")[-1] for name in files if name.startswith("S2")}
+    assert new == {"swir16.tif"}  # no red, near-infrared or classification block
+
+
+def test_a_second_project_and_a_repair_download_no_image_block(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _one_store(monkeypatch)
+    loader, upstreams = UrbanHeatLoader(), setup["upstreams"]
+    first = loader.derive(s2.context(tmp_path / "a", **FIXED), upstreams)
+    count = len(kept.kept)
+    _blank_every_file(setup["scenes"])
+    other = loader.derive(s2.context(tmp_path / "b", **FIXED), upstreams)
+    repair = loader.derive(
+        s2.context(tmp_path / "a", **FIXED).model_copy(update={"force_refresh": True}),
+        upstreams,
+    )
+    assert len(kept.kept) == count  # Landsat's blocks included
+    assert any("T1_lwir11.tif" in key for key in kept.kept)
+    assert other.details_json["sentinel2_composite_cache"] == "built"
+    assert repair.details_json["landsat_composite_cache"] == "forced"
+    assert _values(other) == _values(repair) == _values(first)
+
+
+def test_with_no_store_the_values_are_the_same(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _one_store(monkeypatch)
+    loader, upstreams = UrbanHeatLoader(), setup["upstreams"]
+    stored = loader.derive(s2.context(tmp_path / "a", **FIXED), upstreams)
+    monkeypatch.setattr("ghsci.imagery.read.block_store", lambda ctx: nullcontext(None))
+    plain = loader.derive(s2.context(tmp_path / "b", **FIXED), upstreams)
+    assert kept.kept and _values(plain) == _values(stored)
+
+
+def test_a_season_across_new_year_builds_from_an_empty_store(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    for item in setup["scenes"]["sentinel-2-c1-l2a"]:
+        item["properties"]["datetime"] = "2025-01-05T10:00:00Z"
+    context = s2.context(
+        tmp_path,
+        cache_dir=tmp_path / "cache",  # a real store, with nothing of green's year
+        **FIXED | {"season_start_month": 11, "year": 2024},
+    )
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    assert batch.details_json["hot_season"] == ["2024-11-01", "2025-03-01"]
+    assert _values(batch)[setup["west"], "ndvi_hot"] == pytest.approx(2 / 3, abs=1e-3)
+    assert (tmp_path / "cache" / "imagery" / "blocks.sqlite").exists()
+
+
+def test_a_band_with_no_average_copy_fails_naming_the_file(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    red = setup["scenes"]["sentinel-2-c1-l2a"][0]["assets"]["red"]["href"]
+    with rasterio.open(red, "r+") as dst:
+        dst.update_tags(OVR_RESAMPLING_ALG="NEAREST")
+    with pytest.raises(ValueError, match=r"red\.tif.*not declared average"):
+        UrbanHeatLoader().derive(s2.context(tmp_path, **FIXED), setup["upstreams"])
 
 
 def test_the_composites_are_reused_until_a_scene_list_changes(
@@ -512,7 +612,8 @@ def test_enabled_plans_the_loader_after_the_grid() -> None:
     params = loader_settings_identities(config)["urban_heat"]
     assert params["year"] == config.target_year
     assert params["scale_m"] == 500
-    assert params["metric_crs"] == "EPSG:32633"
+    # the squares sit in the region's own UTM zone, whatever the project's metric CRS
+    assert "metric_crs" not in params
     assert params["region_record_ref"] == "project_region"
     assert params["acquisition_region_record_ref"] != "project_region"
 

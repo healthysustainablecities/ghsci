@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -83,10 +84,10 @@ def _tif(
     west: float = WEST,
     north: float = NORTH,
     crs: str = CRS,
-    copies: bool = False,
+    copies: Sequence[int] = (),
 ) -> str:
-    """``pixels`` as a GeoTIFF; with ``copies``, its 20 m and 40 m averages too, said
-    to be averages, as Earth Search writes a band."""
+    """``pixels`` as a GeoTIFF; with ``copies``, its averages over that many pixels each
+    way too, said to be averages, as Earth Search writes a band."""
     with rasterio.open(
         path,
         "w",
@@ -100,7 +101,7 @@ def _tif(
     ) as dst:
         dst.write(pixels, 1)
         if copies:
-            dst.build_overviews([2, 4], Resampling.average)
+            dst.build_overviews(list(copies), Resampling.average)
             dst.update_tags(OVR_RESAMPLING_ALG="AVERAGE")
     return str(path)
 
@@ -176,10 +177,13 @@ def _item(
     crs: str = CRS,
 ) -> dict[str, Any]:
     """A scene as Earth Search holds it. All four arrays are per 10 m pixel; the
-    classification is kept at 20 m (``scl[::2, ::2]``: give classes constant over each
-    20 m pixel), and the bands at 10 m with their average copies."""
+    classification and short-wave infrared are kept at 20 m (``[::2, ::2]``: give values
+    constant over each 20 m pixel), and every band with its average copies down to
+    40 m."""
 
-    def asset(key: str, pixels: np.ndarray, res: int) -> dict[str, Any]:
+    def asset(
+        key: str, pixels: np.ndarray, res: int, copies: Sequence[int] = ()
+    ) -> dict[str, Any]:
         href = _tif(
             tmp / f"{name}_{key}.tif",
             pixels,
@@ -187,7 +191,7 @@ def _item(
             west=west,
             north=north,
             crs=crs,
-            copies=res == 10,
+            copies=copies,
         )
         return {
             "href": href,
@@ -206,9 +210,9 @@ def _item(
         },
         "assets": {
             "scl": asset("scl", scl[::2, ::2].astype(np.uint8), 20),
-            "nir": asset("nir", _dn(nir), 10) | band,
-            "red": asset("red", _dn(red), 10) | band,
-            "swir16": asset("swir16", _dn(swir16), 10) | band,
+            "nir": asset("nir", _dn(nir), 10, (2, 4)) | band,
+            "red": asset("red", _dn(red), 10, (2, 4)) | band,
+            "swir16": asset("swir16", _dn(swir16)[::2, ::2], 20, (2,)) | band,
         },
     }
 

@@ -788,11 +788,8 @@ def _shape_osm_chain(
             "season": heat.season,
             "season_start_month": heat.season_start_month,
             "scale_m": heat.scale_m,
-            "metric_crs": (
-                project_config.metric_crs.id
-                if project_config.metric_crs is not None
-                else None
-            ),
+            # no metric_crs: the squares sit in the region's own UTM zone, the
+            # scenes' CRS, so they do not move with the project's
             "region_record_ref": REGION_SOURCE_RECORD_REF,
             "acquisition_region_record_ref": acquisition_region_record_ref,
         }
