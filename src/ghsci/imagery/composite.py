@@ -31,21 +31,26 @@ if TYPE_CHECKING:
 #: SCL classes that are not a clear observation of the ground.
 SCL_EXCLUDED: frozenset[int] = frozenset({0, 1, 3, 8, 9, 10})
 
-#: Scenes read at once unless a caller has measured more.
+#: Passes read at once unless a caller has measured more.
 DEFAULT_READS = 6
-#: The peak of one scene: about 62 B per pixel while its index is computed, and 9 B once
-#: it waits to be added. Reads are mostly downloading, so they rarely peak together.
+#: The peak of one pass while its index is computed, per pixel. Reads are mostly
+#: downloading, so they rarely peak together.
 _BYTES_PER_PIXEL = 62
+#: What a pass read and waiting to be added holds, per pixel and layer: its values
+#: (float64) and which are usable.
+_WAITING_BYTES_PER_PIXEL = 9
 _READ_MEMORY_BYTES = 8 * 1024**3
 
 #: One scene as a composite takes it: per layer, the values and which are usable.
 Layers = Sequence[tuple[npt.NDArray[np.floating], npt.NDArray[np.bool_]]]
 
 
-def _concurrent_reads(pixels: int, reads: int) -> int:
-    """``reads`` scenes at once on a grid of ``pixels``, fewer when they would not fit:
-    32 up to about 460 km² at 10 m, and 4 at 3,000 km²."""
-    return max(1, min(reads, _READ_MEMORY_BYTES // (_BYTES_PER_PIXEL * pixels)))
+def _concurrent_reads(pixels: int, reads: int, layers: int = 1) -> int:
+    """``reads`` passes at once on a grid of ``pixels``, fewer when they would not fit
+    with as many more read and waiting to be added: with one layer, 32 up to about
+    380 km² at 10 m and 6,000 km² at 40 m."""
+    each = (_BYTES_PER_PIXEL + _WAITING_BYTES_PER_PIXEL * layers) * pixels
+    return max(1, min(reads, _READ_MEMORY_BYTES // each))
 
 
 def reflectance(
@@ -136,17 +141,23 @@ def build_composite[T](
             for composite, (values, usable) in zip(composites, result, strict=True):
                 composite.add(values, usable)
 
-    window = _concurrent_reads(grid.width * grid.height, reads)
+    window = _concurrent_reads(grid.width * grid.height, reads, layers)
     with cf.ThreadPoolExecutor(window) as pool:
-        # added in order, so the float sums are the same every run; submitted as they
-        # are added, so finished scenes cannot pile up in memory behind a slow one
+        # added in order, so the float sums are the same every run. As many passes may
+        # be read and waiting as are being read: a slow pass does not stop the ones
+        # behind it, and no more than that pile up in memory
         reading: deque[cf.Future[Layers | None]] = deque()
-        for item in items:
-            reading.append(pool.submit(checked, item))
-            if len(reading) == window:
+        try:
+            for item in items:
+                reading.append(pool.submit(checked, item))
+                if len(reading) == 2 * window:
+                    add(reading.popleft())
+            while reading:
                 add(reading.popleft())
-        while reading:
-            add(reading.popleft())
+        except BaseException:
+            # no pass is started for a composite that will not be written
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
     means = [composite.mean() for composite in composites]
     counts = [composite.count.astype(np.float32) for composite in composites]
     if extent is not None:

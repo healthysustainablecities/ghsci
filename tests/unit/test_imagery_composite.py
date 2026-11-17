@@ -162,28 +162,70 @@ def test_scenes_are_one_pass_only_by_their_datatake(tmp_path: Path) -> None:
     assert passes([c, d]) == [[c, d]]
 
 
-def test_a_slow_scene_holds_back_what_is_read_next(tmp_path: Path) -> None:
-    grid = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, 1, 1)
+ONE_PIXEL = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, 1, 1)
+
+
+def _one(value: float) -> list[Any]:
+    return [(np.array([[value]]), np.array([[True]]))]
+
+
+def test_a_slow_pass_does_not_stop_the_others_and_only_so_many_wait(
+    tmp_path: Path,
+) -> None:
     started: list[int] = []
-    second_done = threading.Event()
-    seen_by_second: list[int] = []
+    third_done = threading.Event()
+    seen_by_third: list[int] = []
 
     def scene(i: int) -> list[Any]:
         started.append(i)
         if i == 0:
-            assert second_done.wait(5)
-        if i == 1:
+            assert third_done.wait(5)  # slow until pass 3 has been read
+        if i == 3:
             time.sleep(0.05)
-            seen_by_second.extend(started)
-            second_done.set()
-        return [(np.array([[float(i)]]), np.array([[True]]))]
+            seen_by_third.extend(started)
+            third_done.set()
+        return _one(float(i))
 
-    build_composite([0, 1, 2, 3], grid, scene, tmp_path / "c.tif", reads=2)
-    assert 2 not in seen_by_second  # at most 2 unadded scenes, however fast the others
+    build_composite(list(range(6)), ONE_PIXEL, scene, tmp_path / "c.tif", reads=2)
+    assert 4 not in seen_by_third  # 2 being read and 2 waiting: no fifth
 
 
-def test_a_larger_grid_reads_fewer_scenes_at_once() -> None:
+def test_passes_finished_out_of_order_give_the_same_bytes(tmp_path: Path) -> None:
+    values = [0.1, 0.7, 1e-9, 0.3, 0.2, 0.9, 1e-7, 0.5]
+
+    def late_first(i: int) -> list[Any]:
+        time.sleep(0.02 * (len(values) - i))
+        return _one(values[i])
+
+    build_composite(range(8), ONE_PIXEL, late_first, tmp_path / "busy.tif", reads=4)
+    build_composite(
+        range(8), ONE_PIXEL, lambda i: _one(values[i]), tmp_path / "one.tif", reads=1
+    )
+    with (
+        rasterio.open(tmp_path / "busy.tif") as a,
+        rasterio.open(tmp_path / "one.tif") as b,
+    ):
+        assert a.read().tobytes() == b.read().tobytes()
+
+
+def test_a_failed_pass_stops_the_passes_not_yet_started(tmp_path: Path) -> None:
+    started: list[int] = []
+
+    def scene(i: int) -> list[Any]:
+        started.append(i)
+        time.sleep(0.05 if i == 0 else 0.3)
+        if i == 0:
+            raise OSError("no connection")
+        return _one(1.0)
+
+    with pytest.raises(OSError, match="no connection"):
+        build_composite(list(range(8)), ONE_PIXEL, scene, tmp_path / "c.tif", reads=2)
+    assert 3 not in started
+
+
+def test_a_larger_grid_reads_fewer_passes_at_once() -> None:
     assert composite._concurrent_reads(2_000_000, 32) == 32
     assert composite._concurrent_reads(30_000_000, 32) == 4  # 3,000 km² at 10 m
+    assert composite._concurrent_reads(30_000_000, 32, layers=2) == 3
     assert composite._concurrent_reads(10_000_000_000, 32) == 1
     assert composite._concurrent_reads(2_000_000, composite.DEFAULT_READS) == 6
