@@ -253,6 +253,22 @@ def block_store(ctx: Any) -> Iterator[Cache | None]:
         store.close()
 
 
+def _side_by_side(blocks: list[Window]) -> list[list[Window]]:
+    """``blocks`` of one image, in the image's order, as runs of blocks side by side
+    along a row."""
+    runs: list[list[Window]] = []
+    for block in blocks:
+        last = runs[-1][-1] if runs else None
+        if last and (last.row_off, last.col_off + last.width) == (
+            block.row_off,
+            block.col_off,
+        ):
+            runs[-1].append(block)
+        else:
+            runs.append([block])
+    return runs
+
+
 def _window_pixels(
     src: Any,
     href: str,
@@ -261,41 +277,63 @@ def _window_pixels(
     level: int | None,
     blocks: Cache | None,
 ) -> npt.NDArray[Any]:
-    """The pixels of ``window``, in the rows and columns of the open ``src``, read a
-    block at a time. A block with no pixel ``where`` is not read; one in ``blocks`` is
-    not downloaded again, and whole blocks are kept, so another window finds them."""
+    """The pixels of ``window``, in the rows and columns of the open ``src``, from its
+    blocks. A block with no pixel ``where`` is not read; one in ``blocks`` is not
+    downloaded again, and whole blocks are kept, so another window finds them."""
     dtype = np.dtype(src.dtypes[0])
     out = np.full((window.height, window.width), src.nodata or 0, dtype)
     # no signature in the key: it changes, the file does not
     name = href.split("?")[0] if level is None else f"{href.split('?')[0]}|{level}"
+
+    def shared(block: Window) -> tuple[Any, Any]:
+        """The pixels ``block`` and the window share, as slices of each."""
+        part = block.intersection(window)
+        in_window, in_block = (
+            Window(
+                part.col_off - whole.col_off,
+                part.row_off - whole.row_off,
+                part.width,
+                part.height,
+            ).toslices()
+            for whole in (window, block)
+        )
+        return in_window, in_block
+
+    def place(block: Window, data: npt.NDArray[Any]) -> None:
+        in_window, in_block = shared(block)
+        out[in_window] = data[in_block]
+
+    absent: list[Window] = []
     for _, block in src.block_windows(1):
         if not intersect(block, window):
             continue
-        part = block.intersection(window)
-        in_window = Window(
-            part.col_off - window.col_off,
-            part.row_off - window.row_off,
-            part.width,
-            part.height,
-        ).toslices()
-        if where is not None and not where[in_window].any():
+        if where is not None and not where[shared(block)[0]].any():
             continue
-        key = f"{name}|{block.row_off}|{block.col_off}"
-        kept = None if blocks is None else blocks.get(key)
+        kept = (
+            None
+            if blocks is None
+            else blocks.get(f"{name}|{block.row_off}|{block.col_off}")
+        )
         # a block of another length was kept by other code, or is damaged: read it again
         if kept is None or len(kept) != block.height * block.width * dtype.itemsize:
-            data: npt.NDArray[Any] = src.read(1, window=block)
-            if blocks is not None:
-                blocks.set(key, data.tobytes())
+            absent.append(block)
         else:
-            data = np.frombuffer(kept, dtype).reshape(block.height, block.width)
-        in_block = Window(
-            part.col_off - block.col_off,
-            part.row_off - block.row_off,
-            part.width,
-            part.height,
-        ).toslices()
-        out[in_window] = data[in_block]
+            place(block, np.frombuffer(kept, dtype).reshape(block.height, block.width))
+    # Blocks side by side are one stretch of the file: read together they are one
+    # request, not one each. A row at a time: asked for several rows, GDAL opens a
+    # connection for each at once, and a large window then takes hundreds (Rome at 40 m:
+    # 772 sockets, and 189 to 201 s against 108 to 126 s).
+    for run in _side_by_side(absent):
+        top, left = run[0].row_off, run[0].col_off
+        width = run[-1].col_off + run[-1].width - left
+        read = src.read(1, window=Window(left, top, width, run[0].height))
+        for block in run:
+            data: npt.NDArray[Any] = read[
+                :, block.col_off - left : block.col_off - left + block.width
+            ]
+            if blocks is not None:
+                blocks.set(f"{name}|{block.row_off}|{block.col_off}", data.tobytes())
+            place(block, data)
     return out
 
 
@@ -311,7 +349,7 @@ def read_window(
     """Band 1 of ``href`` as its smaller copy ``level`` (``None``: its own pixels), the
     pixels of ``window`` in that image's rows and columns.
 
-    Read a block at a time through ``blocks``, as ``read_band`` does, each level keeping
+    Read by its blocks through ``blocks``, as ``read_band`` does, each level keeping
     its own blocks. A block with no pixel ``where`` (``None`` wants all) is not read:
     those pixels, and pixels outside the file, are the file's nodata, or 0.
     """
@@ -333,7 +371,7 @@ def read_band(
 ) -> npt.NDArray[Any]:
     """Band 1 of ``href`` on ``grid``, downloading what the pixels ``where`` needs.
 
-    A file on the grid's own pixels is read a block at a time, and a block with no
+    A file on the grid's own pixels is read by its blocks, and a block with no
     pixel ``where`` is not read: those pixels are the file's nodata, or 0. A block in
     ``blocks`` is not downloaded again, and whole blocks are kept, so another grid finds
     them. Any other file is warped whole.

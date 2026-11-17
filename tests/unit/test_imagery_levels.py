@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -16,6 +17,7 @@ from pyproj import Transformer
 from rasterio.transform import from_origin
 from rasterio.windows import Window
 
+from ghsci.imagery import read as reading
 from ghsci.imagery import sentinel2
 from ghsci.imagery.composite import build_composite
 from ghsci.imagery.read import Grid, pixels_from, read_band, read_window
@@ -141,6 +143,70 @@ def test_a_kept_block_of_the_wrong_length_is_read_again(tmp_path: Path) -> None:
     got = read_window(href, Window(0, 0, 64, 64), level=1, blocks=blocks)
     np.testing.assert_array_equal(got, _level1(href)[:64, :64])
     assert len(blocks.kept[f"{href}|1|0|0"]) == 64 * 64 * 2
+
+
+def _reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int, int, int]]:
+    """Every read of an open file, as it happens: top row, left column, height, width."""
+    asked: list[tuple[int, int, int, int]] = []
+    real = reading._open_at
+
+    class Watched:
+        def __init__(self, src: Any) -> None:
+            self.src = src
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.src, name)
+
+        def __enter__(self) -> Watched:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            self.src.close()
+
+        def read(self, band: int, window: Window) -> Any:
+            asked.append((window.row_off, window.col_off, window.height, window.width))
+            return self.src.read(band, window=window)
+
+    monkeypatch.setattr(
+        reading, "_open_at", lambda href, level: Watched(real(href, level))
+    )
+    return asked
+
+
+def test_the_missing_blocks_along_a_row_are_asked_for_in_one_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Blocks side by side are one stretch of the file: one request, not one each. Rows
+    are not asked for together: GDAL opens a connection for each at once, and a large
+    window then takes hundreds."""
+    href, blocks = s2.averaged_band(tmp_path / "band.tif"), s2.Blocks()
+    want = _level1(href)
+    asked = _reads(monkeypatch)
+    got = read_window(href, Window(8, 8, 100, 100), level=1, blocks=blocks)
+    rows = [(0, 0, 64, 128), (64, 0, 64, 128)]  # two 64 px blocks each
+    assert asked == rows
+    np.testing.assert_array_equal(got, want[8:108, 8:108])
+    s2.blank(href)  # each block was kept as itself: read again, it would hold nothing
+    whole = read_window(href, Window(0, 0, 128, 128), level=1, blocks=blocks)
+    np.testing.assert_array_equal(whole, want)
+    assert asked == rows
+
+
+def test_a_block_not_wanted_or_already_kept_ends_the_read_of_its_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    href, blocks = s2.averaged_band(tmp_path / "band.tif"), s2.Blocks()
+    with rasterio.open(href) as src:  # the 20 m copy: four 64 px blocks a row
+        want = src.read(1).reshape(256, 2, 256, 2).mean(axis=(1, 3))[:64]
+    blocks.kept[f"{href}|0|0|192"] = want[:, 192:].astype(np.uint16).tobytes()
+    where = np.ones((64, 256), bool)
+    where[:, 64:128] = False  # no pixel of the second block
+    asked = _reads(monkeypatch)
+    got = read_window(href, Window(0, 0, 256, 64), where, level=0, blocks=blocks)
+    assert asked == [(0, 0, 64, 64), (0, 128, 64, 64)]  # the first, then the third
+    want[:, 64:128] = 0
+    np.testing.assert_array_equal(got, want)
+    assert set(blocks.kept) == {f"{href}|0|0|{col}" for col in (0, 128, 192)}
 
 
 GRID_40 = Grid(s2.CRS, s2.WEST, s2.NORTH, 40.0, 10, 10)
@@ -464,6 +530,99 @@ def test_the_classifications_of_a_pass_are_read_together(
     small = s2.clear_strip(tmp_path, "S2A_small", 16, 40, 0.3)
     _together(monkeypatch, lambda href, kwargs: href.endswith("_scl.tif"))
     assert index_pass_on_tiles(GRID_40, NDVI)([small, big]) is not None
+
+
+def _readers(monkeypatch: pytest.MonkeyPatch) -> list[threading.Thread]:
+    """The thread of every read, as it happens."""
+    by: list[threading.Thread] = []
+    real = sentinel2.read_window
+
+    def read(*args: Any, **kwargs: Any) -> Any:
+        by.append(threading.current_thread())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sentinel2, "read_window", read)
+    return by
+
+
+def test_a_thread_reads_for_one_pass_after_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A thread keeps its connection: a pass on new threads opens new ones."""
+    first = s2.clear_strip(tmp_path, "S2A_a", 0, 40, 0.5)
+    second = s2.clear_strip(tmp_path, "S2A_b", 0, 40, 0.5)
+    by = _readers(monkeypatch)
+    a_pass = index_pass_on_tiles(GRID_40, NDVI)
+    assert a_pass([first]) is not None
+    before = set(by)
+    by.clear()
+    assert a_pass([second]) is not None
+    assert before & set(by)
+
+
+def test_the_reading_threads_end_with_the_function(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tile = s2.clear_strip(tmp_path, "S2A_t", 0, 40, 0.5)
+    by = _readers(monkeypatch)
+    a_pass = index_pass_on_tiles(GRID_40, NDVI)
+    assert a_pass([tile]) is not None
+    del a_pass
+    for thread in set(by):
+        thread.join(5)
+        assert not thread.is_alive()
+
+
+class _Limits:
+    """How many files a process may hold open, as ``resource`` says and sets it. No
+    limit is -1, as on Linux; ``most`` is what the system gives any process."""
+
+    RLIMIT_NOFILE = 8
+    RLIM_INFINITY = -1
+
+    def __init__(self, soft: int, hard: int, most: int | None) -> None:
+        self.soft, self.hard, self.most = soft, hard, most
+
+    def getrlimit(self, which: int) -> tuple[int, int]:
+        return self.soft, self.hard
+
+    def setrlimit(self, which: int, limits: tuple[int, int]) -> None:
+        if self.most is not None and limits[0] > self.most:
+            raise ValueError("not allowed to raise maximum limit")
+        self.soft = limits[0]
+
+
+@pytest.mark.parametrize(
+    ("soft", "hard", "most", "readers", "then"),
+    [
+        (256, -1, None, 128, 896),  # a macOS shell: more is asked for, and given
+        (256, 4096, None, 128, 896),
+        (256, 256, None, 21, 256),  # no more to be had: the threads that fit
+        (512, 512, None, 64, 512),
+        (256, -1, 800, 21, 256),  # asked and refused: the same
+        (1024, 1024, None, 128, 1024),  # a Linux service: enough, nothing asked
+        (-1, -1, None, 128, -1),  # no limit
+    ],
+)
+def test_as_many_threads_read_as_the_process_may_hold_files_open(
+    monkeypatch: pytest.MonkeyPatch,
+    soft: int,
+    hard: int,
+    most: int | None,
+    readers: int,
+    then: int,
+) -> None:
+    limits = _Limits(soft, hard, most)
+    monkeypatch.setitem(sys.modules, "resource", limits)
+    assert sentinel2._readers() == readers
+    assert limits.soft == then
+
+
+def test_where_no_limit_can_be_asked_every_thread_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "resource", None)  # Windows: the import fails
+    assert sentinel2._readers() == 4 * sentinel2.MAX_READS
 
 
 def test_passes_asking_for_a_tile_together_work_out_its_pixels_once(
