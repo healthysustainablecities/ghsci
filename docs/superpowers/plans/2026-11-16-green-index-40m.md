@@ -1105,3 +1105,13 @@ Where the build left this plan, and why. The code and the PR are the record; thi
 - The base commit for proofs 7 and 9 was an export of `96524718` (`git archive`), not a second worktree.
 - `composite_probe.py` also prints `store_mb`, the size of the block store.
 - Rome at 10 m was not run (about 40 GB by Turin's rate). Rome at 40 m is recorded.
+
+## Changed while building PR 2 (2026-11-17)
+
+- Task 6, Step 2: the test of a failed pass passes on the untouched code (a queue of one window never submits the fourth pass). It was seen to fail once the queue held two windows, and to pass once the failure cancelled what had not started.
+- Task 7 also takes PR 1's deferred item: passes that first ask for a tile together work out its pixel mapping once (a lock, and a test).
+- Not planned: `clear_pixels` looks classes up in a table. Reading a pass's classifications together raised one pass's peak memory at 40 m from 71 to 106 bytes a grid pixel, because `np.isin` takes eleven bytes per classification pixel; the table takes one, and the peak is 71 again.
+- The base commit for the proofs was an export (`git archive`), as in PR 1.
+- Proof 9, Las Palmas: the 40 m build takes 10.5 to 11.6 s, and the 10 m build 22.5 to 37.1 s over three runs in the hour, so 31 % to 47 %. The 40 % bar is met in two pairs of three. Nothing was thinned or added to reach it; the numbers went to the owner. Turin is at 19 %.
+- Rome at 40 m took 149 and 189 s on PR 1's code, not the 483 s measured on 2026-11-16. Rome at 10 m is still not run.
+- Measured and left for heat's own design: a two-layer pass (urban heat) peaks at 87 bytes a pixel and holds 18 once read, so a pass being read and one waiting take 105 bytes where the rule counts 80.

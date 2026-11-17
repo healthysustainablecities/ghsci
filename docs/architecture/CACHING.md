@@ -130,6 +130,27 @@ The 10 m figures leave out the scene classification, which that code warped and 
 store keeps pixels, not the compressed bytes, so it holds two to three times what was downloaded.
 Rome at 10 m was not run: at Turin's ratio of 10 m to 40 m bytes (8.8) it is about 16 GB.
 
+Since 2026-11-17 the reads no longer wait on each other. A pass reads the classifications of its
+tiles together, then the bands of each tile together (`sentinel2._pass`), and as many passes may be
+read and waiting to be added as are being read, so one slow pass no longer idles the rest
+(`composite.build_composite`). Passes are still added in their order, so the composite is the same
+file, bit for bit, and the same blocks are kept. Cold builds before and after, in one hour (the
+scenes of 2025, one stream of the link measured at 2 to 8 MB/s, `tests/perf/composite_probe.py`):
+
+| Composite | Scenes | Before | After |
+| --------- | -----: | -----: | -----: |
+| Green space, Las Palmas, 40 m | 98 | 14 to 18 s | 11 to 12 s |
+| Green space, Tallinn, 40 m (two UTM zones) | 486 | 120 s | 63 s |
+| Green space, Turin, 40 m | 620 | 97 s | 42 to 51 s |
+| Green space, Rome, 40 m | 407 | 149 and 189 s | 87 and 93 s |
+| Urban heat's indices, Tallinn, June, 10 m | 47 | 69 s | 52 s |
+
+A range is every run taken. The times of one build vary from run to run on one link: Rome took
+483 s on 2026-11-16 (the table above) and 149 s a day later on the same code, and the 10 m build of
+Las Palmas took 26 s that day and 23, 29 and 37 s on this one. Against those 10 m runs the 40 m
+build of Las Palmas is 31 % to 47 % of the time, and Turin's (241 s at 10 m) 19 %. 32 passes at
+once stays (`sentinel2.MAX_READS`): Turin took 69 s at 16 and 74 s at 64.
+
 At 10 m, before this: Chivasso 2025 (311 scenes, 2.4 GB of
 blocks): 103 s to fill the store, then 16 s to rebuild, 19 s with the study area moved 300 m.
 Florence 2025: 50 s, 7 s and 3 s. The composite comes out bit-identical to one built without the
