@@ -139,17 +139,23 @@ scenes of 2025, one stream of the link measured at 2 to 8 MB/s, `tests/perf/comp
 
 | Composite | Scenes | Before | After |
 | --------- | -----: | -----: | -----: |
-| Green space, Las Palmas, 40 m | 98 | 14 to 18 s | 11 to 12 s |
-| Green space, Tallinn, 40 m (two UTM zones) | 486 | 120 s | 63 s |
-| Green space, Turin, 40 m | 620 | 97 s | 42 to 51 s |
+| Green space, Las Palmas, 40 m | 98 | 13.9 to 17.8 s (3 runs) | 10.5 to 11.6 s (5) |
+| Green space, Tallinn, 40 m (two UTM zones) | 486 | 120 s | 57 and 63 s |
+| Green space, Turin, 40 m | 620 | 97 s | 42 to 53 s (4) |
 | Green space, Rome, 40 m | 407 | 149 and 189 s | 87 and 93 s |
-| Urban heat's indices, Tallinn, June, 10 m | 47 | 69 s | 52 s |
+| Urban heat's indices, Tallinn, June, 10 m | 47 | 57 to 69 s (3) | 48 to 55 s (3) |
 
-A range is every run taken. The times of one build vary from run to run on one link: Rome took
-483 s on 2026-11-16 (the table above) and 149 s a day later on the same code, and the 10 m build of
-Las Palmas took 26 s that day and 23, 29 and 37 s on this one. Against those 10 m runs the 40 m
-build of Las Palmas is 31 % to 47 % of the time, and Turin's (241 s at 10 m) 19 %. 32 passes at
-once stays (`sentinel2.MAX_READS`): Turin took 69 s at 16 and 74 s at 64.
+These are the runs taken with nothing else running on the machine; two taken while tests ran beside
+them are left out (Las Palmas 21 s and Tallinn 70 s, both after). The times of one build vary from
+run to run on one link: Rome took 483 s on 2026-11-16 (the table above) and 149 s a day later on the
+same code, and the 10 m build of Las Palmas took 26 s that day and 23, 29 and 37 s on this one.
+Against those three 10 m runs, each followed by a 40 m run, the 40 m build of Las Palmas took 47 %,
+36 % and 31 % of the time; Turin's took 17 % to 22 % of its 10 m build (241 s). 32 passes at once
+stays (`sentinel2.MAX_READS`): Turin took 69 s at 16 and 74 s at 64.
+
+A cancelled run stops reading at the next pass to be added: the passes being read finish, the ones
+not started are dropped. Before 2026-11-17 it read every pass of the composite first, because the
+cancel was asked for in the pool's threads, which do not see the run's probe.
 
 At 10 m, before this: Chivasso 2025 (311 scenes, 2.4 GB of
 blocks): 103 s to fill the store, then 16 s to rebuild, 19 s with the study area moved 300 m.

@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 #: Passes read at once. Measured on Earth Search: on a 10 MB/s link the download stops
 #: gaining about here, and a composite's other sources keep ``DEFAULT_READS``. Measured
 #: again with a pass reading its files together (Turin at 40 m, 2026-11-17): 69 s at
-#: 16, 42 to 51 s at 32, 74 s at 64.
+#: 16, 42 to 53 s at 32, 74 s at 64.
 MAX_READS = 32
 
 

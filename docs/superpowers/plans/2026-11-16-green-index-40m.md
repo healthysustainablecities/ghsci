@@ -1114,4 +1114,5 @@ Where the build left this plan, and why. The code and the PR are the record; thi
 - The base commit for the proofs was an export (`git archive`), as in PR 1.
 - Proof 9, Las Palmas: the 40 m build takes 10.5 to 11.6 s, and the 10 m build 22.5 to 37.1 s over three runs in the hour, so 31 % to 47 %. The 40 % bar is met in two pairs of three. Nothing was thinned or added to reach it; the numbers went to the owner. Turin is at 19 %.
 - Rome at 40 m took 149 and 189 s on PR 1's code, not the 483 s measured on 2026-11-16. Rome at 10 m is still not run.
+- From the review of the branch: the tests of the waiting cap and of the adding order could not fail and were rewritten; and a cancelled run read every pass of its composite, because `raise_if_aborted` was asked in the pool's threads, which do not see the run's probe. It is asked by the building thread now. Older than this branch, fixed here.
 - Measured and left for heat's own design: a two-layer pass (urban heat) peaks at 87 bytes a pixel and holds 18 once read, so a pass being read and one waiting take 105 bytes where the rule counts 80.
