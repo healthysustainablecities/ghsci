@@ -88,6 +88,15 @@ match built from the stored 40 m level passes the protocol. "Proof" covers each.
 
 ## The owner's decisions
 
+2026-11-17, after the measurements (steps 1 and 2 built; `METHODOLOGY_DECISIONS.md` has the tables):
+
+- **40 m stays**, though proof 2's margins did not all hold: three coastal cities are over 0.01, in squares that are
+  mostly water, and Las Palmas has 6 of 57 cells changing class.
+- **Landsat stays on its own pixels**, though proof 9's margin did not hold: the gap to the earlier warp (0.08 to
+  0.24 °C) is that warp's half pixel, the read agrees with a warp onto the scenes' own grid within 0.01 °C, and the
+  replica needs the scenes' own pixels. The owner restated the goal that day: the fastest replica of legacy's pipeline.
+- The live tests assert guards set after measuring, not the margins set before.
+
 2026-11-17:
 
 - **Nothing is downloaded or computed twice, and heat is built from green's parts.** Section 4

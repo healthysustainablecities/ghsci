@@ -129,11 +129,12 @@ The single `derive` step, reading the items those searches found:
    of its area in each, over the square's area. A cell with no such observation counts 0. Its own
    observations are read, so it follows the project's population source, not a fixed asset.
 9. Per project grid cell, the coverage-weighted mean of the squares it touches (exactextract), so a
-   cell of any size or lattice takes the 1 km scale. An overlap thinner than 1 cm does not count:
-   it is rounding from the cell's trip through EPSG:4326, up to 1.3 mm in EPSG:5635. So a cell wholly
-   on a square with no value has none, where a mean over valid pixels would otherwise take the
-   neighbour's whole value from that sliver. A cell with a value keeps it. This is a share of the
-   square, so a real cell under about 3 m across on a 1 km square would read as having no value.
+   cell of any size or lattice takes the 1 km scale. An overlap of under a hundred-thousandth of a
+   square does not count (10 m² at 1 km: a strip 1 cm wide along a whole side, or 10 cm wide along a
+   100 m cell): it is rounding from the cell's trip through EPSG:4326, up to 1.3 mm in EPSG:5635. So
+   a cell wholly on a square with no value has none, where a mean over valid pixels would otherwise
+   take the neighbour's whole value from that sliver. A cell with a value keeps it. A real cell under
+   about 3 m across on a 1 km square would read as having no value.
 10. `lcz_rank`: Demuzere et al.'s global map v3.0.0, the window of its own pixels under the lattice
    read from Zenodo in its own CRS, nothing resampled, and cached (Tier 2) by the lattice. A repair
    (`force_refresh` alone) does not read the map again; `force_redownload` does. Each
