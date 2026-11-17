@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +16,7 @@ from pyproj import Transformer
 from rasterio.transform import from_origin
 from rasterio.windows import Window
 
+from ghsci.imagery import sentinel2
 from ghsci.imagery.composite import build_composite
 from ghsci.imagery.read import Grid, pixels_from, read_band, read_window
 from ghsci.imagery.sentinel2 import covering_grid, index_pass_on_tiles, passes
@@ -428,3 +433,53 @@ def test_a_band_without_its_pixel_size_is_named(tmp_path: Path) -> None:
     del item["assets"]["nir"]["proj:transform"]
     with pytest.raises(ValueError, match=r"S2A_x.*nir.*proj:transform"):
         index_pass_on_tiles(GRID_40, NDVI)([item])
+
+
+def _together(monkeypatch: pytest.MonkeyPatch, wanted: Callable[..., bool]) -> None:
+    """Every read ``wanted`` waits for one other: read one after the other, they time
+    out."""
+    gate = threading.Barrier(2, timeout=5)
+    real = sentinel2.read_window
+
+    def read(href: str, *args: Any, **kwargs: Any) -> Any:
+        if wanted(href, kwargs):
+            gate.wait()
+        return real(href, *args, **kwargs)
+
+    monkeypatch.setattr(sentinel2, "read_window", read)
+
+
+def test_the_bands_of_a_tile_are_read_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tile = s2.clear_strip(tmp_path, "S2A_t", 0, 40, 0.5)
+    _together(monkeypatch, lambda href, kwargs: kwargs.get("level") is not None)
+    assert index_pass_on_tiles(GRID_40, NDVI)([tile]) is not None
+
+
+def test_the_classifications_of_a_pass_are_read_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big = s2.clear_strip(tmp_path, "S2A_big", 0, 32, 0.5)
+    small = s2.clear_strip(tmp_path, "S2A_small", 16, 40, 0.3)
+    _together(monkeypatch, lambda href, kwargs: href.endswith("_scl.tif"))
+    assert index_pass_on_tiles(GRID_40, NDVI)([small, big]) is not None
+
+
+def test_passes_asking_for_a_tile_together_work_out_its_pixels_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tile = s2.clear_strip(tmp_path, "S2A_t", 0, 40, 0.5)
+    real = sentinel2.pixels_from
+    worked_out: list[int] = []
+
+    def slow(*args: Any) -> Any:
+        worked_out.append(1)
+        time.sleep(0.05)
+        return real(*args)
+
+    monkeypatch.setattr(sentinel2, "pixels_from", slow)
+    a_pass = index_pass_on_tiles(GRID_40, NDVI)
+    with ThreadPoolExecutor(4) as pool:
+        assert None not in list(pool.map(a_pass, [[tile]] * 4))
+    assert len(worked_out) == 1

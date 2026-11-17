@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 
+from ghsci._abort import IndicatorAbortedError, bind_abort_check
 from ghsci.imagery import composite
 from ghsci.imagery.composite import (
     SCL_EXCLUDED,
@@ -33,6 +35,16 @@ def test_clear_pixels_masks_cloud_shadow_and_no_data_only() -> None:
     assert {int(c) for c in scl[~clear]} == set(SCL_EXCLUDED)
     # vegetation (4), bare soil (5), water (6), unclassified (7) and snow (11) stay
     assert {int(c) for c in scl[clear]} == {2, 4, 5, 6, 7, 11}
+
+
+def test_the_mask_of_a_classification_takes_about_a_byte_a_pixel() -> None:
+    # a pass masks its tiles together, and at 40 m a grid pixel has four of these
+    scl = np.arange(1024 * 1024, dtype=np.uint8).reshape(1024, 1024) % 12
+    tracemalloc.start()
+    clear_pixels(scl)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert peak < 2 * scl.size
 
 
 def test_normalised_difference_is_nan_where_undefined() -> None:
@@ -162,28 +174,96 @@ def test_scenes_are_one_pass_only_by_their_datatake(tmp_path: Path) -> None:
     assert passes([c, d]) == [[c, d]]
 
 
-def test_a_slow_scene_holds_back_what_is_read_next(tmp_path: Path) -> None:
-    grid = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, 1, 1)
+ONE_PIXEL = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, 1, 1)
+
+
+def _one(value: float) -> list[Any]:
+    return [(np.array([[value]]), np.array([[True]]))]
+
+
+def test_a_slow_pass_does_not_stop_the_others_and_only_so_many_wait(
+    tmp_path: Path,
+) -> None:
     started: list[int] = []
-    second_done = threading.Event()
-    seen_by_second: list[int] = []
+    looked = threading.Event()
+    while_stuck: list[int] = []
 
     def scene(i: int) -> list[Any]:
         started.append(i)
         if i == 0:
-            assert second_done.wait(5)
+            assert looked.wait(5)  # stuck until the passes behind it were counted
+        return _one(float(i))
+
+    def look() -> None:
+        deadline = time.monotonic() + 5
+        while len(started) < 4 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.1)  # a fifth would start now, were it allowed to
+        while_stuck.extend(started)
+        looked.set()
+
+    looking = threading.Thread(target=look)
+    looking.start()
+    build_composite(list(range(8)), ONE_PIXEL, scene, tmp_path / "c.tif", reads=2)
+    looking.join()
+    # 2 being read and 2 read and waiting, behind the stuck one: no fewer, no fifth
+    assert sorted(while_stuck) == [0, 1, 2, 3]
+
+
+def test_passes_finished_out_of_order_give_the_same_bytes(tmp_path: Path) -> None:
+    # sums that depend on the order: in this one the mean is 0.84375, reversed 1.0
+    values = [1e16, 1.0, -1e16, 1.0, 0.5, 0.25, 3.0, 2.0]
+
+    def late_first(i: int) -> list[Any]:
+        time.sleep(0.02 * (len(values) - i))
+        return _one(values[i])
+
+    build_composite(range(8), ONE_PIXEL, late_first, tmp_path / "busy.tif", reads=4)
+    build_composite(
+        range(8), ONE_PIXEL, lambda i: _one(values[i]), tmp_path / "one.tif", reads=1
+    )
+    with (
+        rasterio.open(tmp_path / "busy.tif") as a,
+        rasterio.open(tmp_path / "one.tif") as b,
+    ):
+        assert a.read(1)[0, 0] == np.float32(0.84375)
+        assert a.read().tobytes() == b.read().tobytes()
+
+
+def test_a_cancelled_run_reads_no_further_pass(tmp_path: Path) -> None:
+    started: list[int] = []
+    cancelled = threading.Event()
+
+    def scene(i: int) -> list[Any]:
+        started.append(i)
         if i == 1:
-            time.sleep(0.05)
-            seen_by_second.extend(started)
-            second_done.set()
-        return [(np.array([[float(i)]]), np.array([[True]]))]
+            cancelled.set()
+        return _one(1.0)
 
-    build_composite([0, 1, 2, 3], grid, scene, tmp_path / "c.tif", reads=2)
-    assert 2 not in seen_by_second  # at most 2 unadded scenes, however fast the others
+    # the run's probe is bound to the thread that builds, as the orchestrator binds it
+    with bind_abort_check(cancelled.is_set), pytest.raises(IndicatorAbortedError):
+        build_composite(list(range(40)), ONE_PIXEL, scene, tmp_path / "c.tif", reads=2)
+    assert len(started) < 10
 
 
-def test_a_larger_grid_reads_fewer_scenes_at_once() -> None:
+def test_a_failed_pass_stops_the_passes_not_yet_started(tmp_path: Path) -> None:
+    started: list[int] = []
+
+    def scene(i: int) -> list[Any]:
+        started.append(i)
+        time.sleep(0.05 if i == 0 else 0.3)
+        if i == 0:
+            raise OSError("no connection")
+        return _one(1.0)
+
+    with pytest.raises(OSError, match="no connection"):
+        build_composite(list(range(8)), ONE_PIXEL, scene, tmp_path / "c.tif", reads=2)
+    assert 3 not in started
+
+
+def test_a_larger_grid_reads_fewer_passes_at_once() -> None:
     assert composite._concurrent_reads(2_000_000, 32) == 32
     assert composite._concurrent_reads(30_000_000, 32) == 4  # 3,000 km² at 10 m
+    assert composite._concurrent_reads(30_000_000, 32, layers=2) == 3
     assert composite._concurrent_reads(10_000_000_000, 32) == 1
     assert composite._concurrent_reads(2_000_000, composite.DEFAULT_READS) == 6
