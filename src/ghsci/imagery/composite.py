@@ -64,8 +64,12 @@ def reflectance(
 def clear_pixels(
     scl: npt.NDArray[np.integer], excluded: frozenset[int] = SCL_EXCLUDED
 ) -> npt.NDArray[np.bool_]:
-    """True where the scene classification is not in ``excluded``."""
-    return ~np.isin(scl, list(excluded))
+    """True where the scene classification (a class is 0 to 255) is not in
+    ``excluded``. Looked up in a table: a byte a pixel and no more, where ``np.isin``
+    takes eleven, and a pass masks its tiles together."""
+    clear = np.ones(256, bool)
+    clear[list(excluded)] = False
+    return clear[scl]
 
 
 def normalised_difference(

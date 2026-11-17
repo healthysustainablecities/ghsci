@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,16 @@ def test_clear_pixels_masks_cloud_shadow_and_no_data_only() -> None:
     assert {int(c) for c in scl[~clear]} == set(SCL_EXCLUDED)
     # vegetation (4), bare soil (5), water (6), unclassified (7) and snow (11) stay
     assert {int(c) for c in scl[clear]} == {2, 4, 5, 6, 7, 11}
+
+
+def test_the_mask_of_a_classification_takes_about_a_byte_a_pixel() -> None:
+    # a pass masks its tiles together, and at 40 m a grid pixel has four of these
+    scl = np.arange(1024 * 1024, dtype=np.uint8).reshape(1024, 1024) % 12
+    tracemalloc.start()
+    clear_pixels(scl)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert peak < 2 * scl.size
 
 
 def test_normalised_difference_is_nan_where_undefined() -> None:
