@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 import rasterio
+import shapely
 from pyproj import Transformer
 from rasterio.enums import Resampling
 from rasterio.transform import from_origin
@@ -74,6 +75,13 @@ class Grid:
     @property
     def shape(self) -> tuple[int, int]:
         return (self.height, self.width)
+
+    def squares(self) -> list[Any]:
+        """Each pixel as a polygon in ``crs``, row by row from the top left, so what is
+        read over them reshapes with ``shape``."""
+        rows, columns = np.indices(self.shape)
+        west, north = self.west + columns * self.res, self.north - rows * self.res
+        return list(shapely.box(west, north - self.res, west + self.res, north).flat)
 
     def profile(self, count: int, dtype: str, nodata: float | None) -> dict[str, Any]:
         """A tiled, compressed GeoTIFF profile for this grid."""

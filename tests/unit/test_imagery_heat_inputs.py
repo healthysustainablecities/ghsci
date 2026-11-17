@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
@@ -14,7 +15,7 @@ from ghsci.imagery import chelsa, landsat, lcz, planetary
 from ghsci.imagery.composite import SCL_EXCLUDED, build_composite
 from ghsci.imagery.read import Grid
 from ghsci.imagery.sentinel2 import index_pass
-from ghsci.imagery.zonal import band_means, block_means
+from ghsci.imagery.zonal import block_means, squares_to_cells
 from tests._support import sentinel2 as s2
 
 pytestmark = pytest.mark.unit
@@ -209,6 +210,17 @@ def test_a_block_averages_its_valid_pixels(tmp_path: Path) -> None:
     np.testing.assert_allclose(block, [[3, 40 / 3]], rtol=1e-6)
 
 
+def test_a_one_band_file_averages_over_the_lattice_too(tmp_path: Path) -> None:
+    fine = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, 2, 1)
+    with rasterio.open(
+        tmp_path / "c.tif", "w", **fine.profile(1, "float32", np.nan)
+    ) as dst:
+        dst.write(np.array([[1, 3]], np.float32), 1)
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 20.0, 1, 1)
+    [block] = block_means(tmp_path / "c.tif", 1, lattice)
+    assert block[0, 0] == pytest.approx(2.0)
+
+
 def test_a_square_takes_its_commonest_zone_and_the_rank_of_that_zone(
     tmp_path: Path,
 ) -> None:
@@ -227,11 +239,36 @@ def test_a_square_takes_its_commonest_zone_and_the_rank_of_that_zone(
     assert np.isnan(ranks[1, 1])
 
 
+def test_squares_run_row_by_row_from_the_top_left() -> None:
+    grid = Grid(s2.CRS, 0.0, 300.0, 100.0, 2, 3)
+    squares = grid.squares()
+    assert [square.bounds for square in squares[:3]] == [
+        (0, 200, 100, 300),
+        (100, 200, 200, 300),
+        (0, 100, 100, 200),
+    ]
+    assert len(squares) == grid.width * grid.height
+
+
 def test_a_cell_takes_the_coverage_weighted_mean_of_the_squares_it_touches() -> None:
     lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 200.0, 2, 2)
     # the south is sea in the first band
     bands = np.array([[[1, 3], [np.nan, np.nan]], [[0, 0], [0, 0]]], np.float32)
     across = s2.utm_box(100, 300)  # half a square each way
-    means = band_means(bands, lattice.profile(2, "float32", np.nan), [across])
+    means = squares_to_cells(bands, lattice, [across])
     assert means.shape == (1, 2)
     assert means[0, 0] == pytest.approx(2.0, abs=1e-3)
+
+
+@pytest.mark.parametrize("res", [1000.0, 100.0])
+def test_a_cell_on_a_square_with_no_value_keeps_none(res: float) -> None:
+    """A mean divides by the coverage with a value, so a sliver of a neighbour would be
+    the whole of it; and a sliver dropped must not move a cell that has one."""
+    lattice = Grid("EPSG:5635", 1_816_000.0, 982_000.0, res, 5, 5)  # Las Palmas
+    values = np.arange(25.0, dtype=np.float32).reshape(lattice.shape)
+    values[1:4, 1:4] = np.nan
+    cells = list(gpd.GeoSeries(lattice.squares(), crs=lattice.crs).to_crs(4326))
+    found = squares_to_cells(values[np.newaxis], lattice, cells)
+    np.testing.assert_allclose(
+        found[:, 0].reshape(lattice.shape), values, rtol=0, atol=1e-6
+    )

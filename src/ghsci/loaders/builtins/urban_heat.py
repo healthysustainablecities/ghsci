@@ -584,7 +584,7 @@ class UrbanHeatLoader:
         ]
         geometries = [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in cells]
         density = _density(upstreams["raster_grid"], cells, geometries, lattice)
-        empty = np.full(lattice.shape, np.nan, np.float32)
+        empty: np.ndarray = np.full(lattice.shape, np.nan, np.float32)
         thermal, indices, land_share = [empty, empty], [empty, empty], empty
         if sentinel2_tif is None:
             if landsat_tif is not None:
