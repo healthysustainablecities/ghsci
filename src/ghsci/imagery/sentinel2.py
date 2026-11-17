@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import threading
 from collections import Counter
 from collections.abc import Callable, Sequence
-from functools import lru_cache
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache, partial
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -127,33 +129,43 @@ def _pass(
     grid, right where its last argument is true.
 
     A pass observes a pixel once, however many of its tiles hold it: the pixel comes
-    from the tile that sees most of the grid clear.
+    from the tile that sees most of the grid clear. Its tiles are seen together, and
+    so are the assets of a tile read: each waits on the network, not on the others.
     """
     # in one order every time, so a pass that cannot be read fails the same way
     assets = sorted({asset for pair in indices for asset in pair})
 
+    def band(
+        tile: dict[str, Any], new: npt.NDArray[np.bool_], asset: str
+    ) -> npt.NDArray[np.float64]:
+        return read(tile, asset, new).astype(np.float64)
+
     def scene(tiles: list[dict[str, Any]]) -> Layers | None:
-        clear = [see(tile) for tile in tiles]
-        by_clear_pixels = sorted(
-            zip(clear, tiles, strict=True),
-            key=lambda pair: (-np.count_nonzero(pair[0]), str(pair[1]["id"])),
-        )
-        values = [np.full(grid.shape, np.nan) for _ in indices]
-        usable = [np.zeros(grid.shape, bool) for _ in indices]
-        unseen = np.ones(grid.shape, bool)
-        for seen, tile in by_clear_pixels:
-            new = seen & unseen
-            if not new.any():
-                continue
-            unseen &= ~seen
-            dn = {asset: read(tile, asset, new).astype(np.float64) for asset in assets}
-            for k, (a, b) in enumerate(indices):
-                observed = new & (dn[a] > 0) & (dn[b] > 0)
-                index = normalised_difference(
-                    reflectance(tile, a, dn[a]), reflectance(tile, b, dn[b])
+        # map gives results in the order asked, so no value depends on which came first
+        with ThreadPoolExecutor(max(len(tiles), len(assets))) as pool:
+            clear = list(pool.map(see, tiles))
+            by_clear_pixels = sorted(
+                zip(clear, tiles, strict=True),
+                key=lambda pair: (-np.count_nonzero(pair[0]), str(pair[1]["id"])),
+            )
+            values = [np.full(grid.shape, np.nan) for _ in indices]
+            usable = [np.zeros(grid.shape, bool) for _ in indices]
+            unseen = np.ones(grid.shape, bool)
+            for seen, tile in by_clear_pixels:
+                new = seen & unseen
+                if not new.any():
+                    continue
+                unseen &= ~seen
+                dn = dict(
+                    zip(assets, pool.map(partial(band, tile, new), assets), strict=True)
                 )
-                values[k][observed] = index[observed]
-                usable[k] |= observed
+                for k, (a, b) in enumerate(indices):
+                    observed = new & (dn[a] > 0) & (dn[b] > 0)
+                    index = normalised_difference(
+                        reflectance(tile, a, dn[a]), reflectance(tile, b, dn[b])
+                    )
+                    values[k][observed] = index[observed]
+                    usable[k] |= observed
         return None if unseen.all() else list(zip(values, usable, strict=True))
 
     return scene
@@ -204,8 +216,11 @@ def index_pass_on_tiles(
     clear only when every classification pixel under it is.
     """
     shape = grid.shape
+    working_out = threading.Lock()
 
-    @lru_cache(maxsize=16)  # a tile's answer serves every pass
+    # A tile's answer serves every pass. Kept for the build, beside what the passes
+    # hold: a byte a grid pixel for each tile, and nine for a tile of another zone.
+    @lru_cache(maxsize=16)
     def taken(
         lattice: tuple[str, float, float, int, int], scl_m: float
     ) -> tuple[npt.NDArray[np.int32], npt.NDArray[np.int32], Any, Window] | None:
@@ -230,7 +245,11 @@ def index_pass_on_tiles(
         side of one grid pixel."""
         lattice = _lattice(tile, grid.res)  # first: it names a tile with no corner
         scl_m = float(tile["assets"]["scl"]["proj:transform"][0])
-        return taken(lattice, scl_m), grid.res / scl_m
+        # passes that ask together: one works the answer out, the others find it.
+        # ponytail: one lock for every tile; a lock per tile if first passes wait on it
+        with working_out:
+            found = taken(lattice, scl_m)
+        return found, grid.res / scl_m
 
     def see(tile: dict[str, Any]) -> npt.NDArray[np.bool_]:
         seen = np.zeros(shape, bool)
