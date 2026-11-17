@@ -209,6 +209,26 @@ def test_a_block_not_wanted_or_already_kept_ends_the_read_of_its_row(
     assert set(blocks.kept) == {f"{href}|0|0|{col}" for col in (0, 128, 192)}
 
 
+def test_blocks_of_two_rows_are_never_one_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read as one run, the second would be kept as the pixels beside the first, and a
+    kept block never expires."""
+    href, blocks = s2.averaged_band(tmp_path / "band.tif"), s2.Blocks()
+    whole = _level1(href)
+    where = np.zeros((128, 128), bool)
+    where[:64, :64] = where[64:, 64:] = True  # the top left and bottom right blocks
+    asked = _reads(monkeypatch)
+    got = read_window(href, Window(0, 0, 128, 128), where, level=1, blocks=blocks)
+    assert asked == [(0, 0, 64, 64), (64, 64, 64, 64)]
+    want = np.where(where, whole, 0)
+    np.testing.assert_array_equal(got, want)
+    assert blocks.kept == {
+        f"{href}|1|{at}|{at}": whole[at:, at:][:64, :64].astype(np.uint16).tobytes()
+        for at in (0, 64)
+    }
+
+
 GRID_40 = Grid(s2.CRS, s2.WEST, s2.NORTH, 40.0, 10, 10)
 BOUNDS = s2.utm_box(0, 400).bounds
 
@@ -532,7 +552,7 @@ def test_the_classifications_of_a_pass_are_read_together(
     assert index_pass_on_tiles(GRID_40, NDVI)([small, big]) is not None
 
 
-def _readers(monkeypatch: pytest.MonkeyPatch) -> list[threading.Thread]:
+def _reading_threads(monkeypatch: pytest.MonkeyPatch) -> list[threading.Thread]:
     """The thread of every read, as it happens."""
     by: list[threading.Thread] = []
     real = sentinel2.read_window
@@ -551,7 +571,7 @@ def test_a_thread_reads_for_one_pass_after_another(
     """A thread keeps its connection: a pass on new threads opens new ones."""
     first = s2.clear_strip(tmp_path, "S2A_a", 0, 40, 0.5)
     second = s2.clear_strip(tmp_path, "S2A_b", 0, 40, 0.5)
-    by = _readers(monkeypatch)
+    by = _reading_threads(monkeypatch)
     a_pass = index_pass_on_tiles(GRID_40, NDVI)
     assert a_pass([first]) is not None
     before = set(by)
@@ -564,10 +584,43 @@ def test_the_reading_threads_end_with_the_function(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tile = s2.clear_strip(tmp_path, "S2A_t", 0, 40, 0.5)
-    by = _readers(monkeypatch)
+    by = _reading_threads(monkeypatch)
     a_pass = index_pass_on_tiles(GRID_40, NDVI)
     assert a_pass([tile]) is not None
     del a_pass
+    for thread in set(by):
+        thread.join(5)
+        assert not thread.is_alive()
+
+
+def test_a_pass_reads_on_no_more_threads_than_the_limit_allows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big = s2.clear_strip(tmp_path, "S2A_big", 0, 32, 0.5)
+    small = s2.clear_strip(tmp_path, "S2A_small", 16, 40, 0.3)
+    monkeypatch.setattr(sentinel2, "_readers", lambda: 1)
+    by = _reading_threads(monkeypatch)
+    assert index_pass_on_tiles(GRID_40, NDVI)([small, big]) is not None
+    assert len(by) > 2  # two classifications at least, then the bands
+    assert len(set(by)) == 1
+
+
+def test_a_failed_build_leaves_no_reading_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    good = s2.clear_strip(tmp_path, "S2A_good", 0, 40, 0.5)
+    bare = s2.clear_strip(tmp_path, "S2A_bare", 0, 40, 0.5)
+    del bare["assets"]["scl"]["proj:transform"]
+    by = _reading_threads(monkeypatch)
+    with pytest.raises(ValueError, match="S2A_bare"):
+        build_composite(
+            [[good], [bare]],
+            GRID_40,
+            index_pass_on_tiles(GRID_40, NDVI),
+            tmp_path / "c.tif",
+            reads=1,
+        )
+    assert by  # the first pass was read
     for thread in set(by):
         thread.join(5)
         assert not thread.is_alive()

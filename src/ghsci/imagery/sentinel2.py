@@ -44,7 +44,9 @@ MAX_READS = 32
 
 #: The files a reading thread may hold open, and those left to the rest of the process.
 #: A thread was measured at four: its connection, the two ends of the pipe curl wakes it
-#: by, and its hold on the block store (Turin at 40 m: 489 open with 119 threads).
+#: by, and a connection to the block store while it asks it (Turin at 40 m: 489 open
+#: with 119 threads). Every thread and the rest come to 896: under the 1,024 past which
+#: ``select`` cannot watch a file, so more passes at once need another look here.
 _FILES_A_READER = 6
 _FILES_FOR_THE_REST = 128
 
@@ -165,12 +167,13 @@ def _pass(
 
     A pass observes a pixel once, however many of its tiles hold it: the pixel comes
     from the tile that sees most of the grid clear. Its tiles are seen together, and
-    so are the assets of a tile read: each waits on the network, not on the others.
+    so are the assets of a tile read: with a thread for each (``_readers``), each waits
+    on the network, not on the others.
     """
     # in one order every time, so a pass that cannot be read fails the same way
     assets = sorted({asset for pair in indices for asset in pair})
-    # Kept from pass to pass, and ended with this function: a thread keeps its
-    # connections, so a pass opens none and its first bytes come at full speed.
+    # Kept from pass to pass, and ended when the function returned is let go: a thread
+    # keeps its connection, so a pass opens none and its first bytes come at full speed.
     pool = ThreadPoolExecutor(_readers())
 
     def band(
