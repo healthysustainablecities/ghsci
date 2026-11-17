@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,7 @@ from pyproj import Transformer
 from rasterio.enums import Resampling
 from rasterio.transform import from_origin
 from rasterio.vrt import WarpedVRT
+from rasterio.warp import transform_bounds
 from rasterio.windows import Window, intersect
 
 from ghsci.imagery.stac import gdal_env
@@ -226,6 +228,51 @@ def pixels_from(
     cols = np.floor((x - west) / res).astype(np.int32)
     rows.flags.writeable = cols.flags.writeable = False
     return rows, cols
+
+
+#: A raster's pixels of one size: its CRS, its top-left corner (west, north), and its
+#: height and width.
+Lattice = tuple[str, float, float, int, int]
+
+
+def common_grid(
+    lattices: Iterable[Lattice], bounds: tuple[float, float, float, float], res: float
+) -> Grid:
+    """The grid of ``res`` over ``bounds`` (EPSG:4326) on the pixels most of
+    ``lattices`` have: in the CRS most carry, on the corner most of those share. A tie
+    goes to the smaller offsets, east first."""
+    lattices = list(lattices)
+    crs = Counter(lattice[0] for lattice in lattices).most_common(1)[0][0]
+    corners = Counter(
+        (west % res, north % res)
+        for tile_crs, west, north, _, _ in lattices
+        if tile_crs == crs
+    )
+    most = max(corners.values())
+    corner = min(c for c, n in corners.items() if n == most)
+    return Grid.covering(crs, transform_bounds("EPSG:4326", crs, *bounds), res, corner)
+
+
+def tile_window(
+    grid: Grid, lattice: Lattice, step: int = 1
+) -> (
+    tuple[npt.NDArray[np.int32], npt.NDArray[np.int32], npt.NDArray[np.bool_], Window]
+    | None
+):
+    """Per pixel of ``grid``, its row and column in a window of the raster ``lattice``
+    (pixels of ``grid.res``); which grid pixels that raster holds; and the window, its
+    edges on multiples of ``step`` pixels. None: it holds none."""
+    crs, west, north, height, width = lattice
+    rows, cols = pixels_from(grid, crs, west, north)
+    inside = (rows >= 0) & (rows < height) & (cols >= 0) & (cols < width)
+    if not inside.any():
+        return None
+    r = np.broadcast_to(rows, grid.shape)[inside]
+    c = np.broadcast_to(cols, grid.shape)[inside]
+    r0, c0 = int(r.min()) // step * step, int(c.min()) // step * step
+    r1 = -(-(int(r.max()) + 1) // step) * step
+    c1 = -(-(int(c.max()) + 1) // step) * step
+    return rows - r0, cols - c0, inside, Window(c0, r0, c1 - c0, r1 - r0)
 
 
 @contextmanager

@@ -13,7 +13,14 @@ from rasterio.transform import from_origin
 from rasterio.windows import Window
 
 from ghsci.imagery.composite import build_composite
-from ghsci.imagery.read import Grid, pixels_from, read_band, read_window
+from ghsci.imagery.read import (
+    Grid,
+    common_grid,
+    pixels_from,
+    read_band,
+    read_window,
+    tile_window,
+)
 from ghsci.imagery.sentinel2 import covering_grid, index_pass_on_tiles, passes
 from tests._support import sentinel2 as s2
 
@@ -428,3 +435,26 @@ def test_a_band_without_its_pixel_size_is_named(tmp_path: Path) -> None:
     del item["assets"]["nir"]["proj:transform"]
     with pytest.raises(ValueError, match=r"S2A_x.*nir.*proj:transform"):
         index_pass_on_tiles(GRID_40, NDVI)([item])
+
+
+def test_a_common_grid_takes_the_corner_most_lattices_share() -> None:
+    on_15 = ("EPSG:32630", 406485.0, 3309915.0, 100, 100)
+    on_0 = ("EPSG:32630", 406500.0, 3309900.0, 100, 100)
+    grid = common_grid([on_15, on_15, on_0], (-4.0, 29.80, -3.99, 29.81), 30.0)
+    assert (grid.crs, grid.west % 30, grid.north % 30) == ("EPSG:32630", 15.0, 15.0)
+
+
+def test_a_tile_that_holds_no_pixel_of_the_grid_has_no_window() -> None:
+    grid = Grid("EPSG:32632", 500_000.0, 5_000_400.0, 40.0, 10, 10)
+    far = ("EPSG:32632", 600_000.0, 5_000_400.0, 10, 10)
+    assert tile_window(grid, far) is None
+
+
+def test_a_tile_on_the_grids_pixels_is_a_slice_of_it() -> None:
+    grid = Grid("EPSG:32632", 500_000.0, 5_000_400.0, 40.0, 10, 10)
+    found = tile_window(grid, (grid.crs, grid.west - 80, grid.north + 40, 20, 20))
+    assert found is not None
+    rows, cols, inside, window = found
+    assert inside.all() and (window.col_off, window.row_off) == (2, 1)
+    assert rows.ravel().tolist() == list(range(10))
+    assert cols.ravel().tolist() == list(range(10))
