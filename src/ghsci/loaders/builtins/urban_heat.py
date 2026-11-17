@@ -33,8 +33,8 @@ it touches (exactextract), so the published scale holds on any project grid.
 Three inputs do not depend on the season:
 
 - ``lcz_rank``: the local climate zone covering most of each square, ranked by the heat
-  it keeps (``ghsci.imagery.lcz``). A rank has no mean, so a cell takes the square under
-  its centre;
+  it keeps (``ghsci.imagery.lcz``). A rank has no mean, so a cell takes the rank covering
+  most of it;
 - ``popv_pct`` and ``cdr``: WorldPop's age structure of the year, on WorldPop's own 1 km
   pixels, as a ratio of coverage-weighted people, so that a pixel counts by how many
   people live in it;
@@ -439,13 +439,11 @@ class UrbanHeatLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        import rasterio
-        from rasterio.transform import array_bounds
         from rasterio.warp import transform_bounds
 
         from ghsci.imagery import landsat, lcz, sentinel2
         from ghsci.imagery.composite import DEFAULT_READS, SCL_EXCLUDED, build_composite
-        from ghsci.imagery.read import Grid, block_store, read_onto
+        from ghsci.imagery.read import Grid, block_store
         from ghsci.imagery.zonal import band_means, block_means
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.roi._geometry import resolve_metric_crs
@@ -611,23 +609,16 @@ class UrbanHeatLoader:
             for column, (key, unit) in enumerate(keys.items())
         }
 
-        zones_grid = Grid.covering(
-            metric_crs,
-            array_bounds(lattice.height, lattice.width, lattice.transform),
-            lcz.RES_M,
+        zones = cached(
+            "lcz",
+            "lcz_zones",
+            lattice,
+            {"source": lcz.URL, "pixels": "native"},
+            lambda staging: lcz.clip(lattice, staging / "lcz.tif"),
         )
-
-        def read_zones(staging: Path) -> None:
-            profile = zones_grid.profile(1, "uint8", 0)
-            with rasterio.open(staging / "lcz.tif", "w", **profile) as zones:
-                zones.write(read_onto(lcz.URL, zones_grid), 1)
-
-        zones = cached("lcz", "lcz_zones", zones_grid, {"source": lcz.URL}, read_zones)
         details |= {"lcz_version": lcz.VERSION, "lcz_cache": zones.outcome}
         ranks = lcz.heat_rank(zones.root_path / "lcz.tif", lattice)
-        row, col, inside = _under_centres(geometries, lattice)
-        columns[_LCZ_KEY] = ("rank", np.full(len(cells), np.nan))
-        columns[_LCZ_KEY][1][inside] = ranks[row[inside], col[inside]]
+        columns[_LCZ_KEY] = ("rank", lcz.cell_rank(ranks, lattice, geometries))
 
         columns |= _demography(ctx, p.year, acquisition, geometries, details)
         columns |= _deprivation(

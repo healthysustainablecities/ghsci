@@ -10,12 +10,15 @@ import httpx
 import numpy as np
 import pytest
 import rasterio
+from rasterio.warp import transform_bounds
 
-from ghsci.imagery import chelsa, planetary
+from ghsci._hashing import canonical_digest
+from ghsci.imagery import chelsa, lcz, planetary
 from ghsci.imagery.read import Grid
 from ghsci.loaders._download import DownloadHTTPError
 from ghsci.loaders.builtins import _age_structure, _grdi, _population_countries
 from ghsci.loaders.builtins.urban_heat import (
+    RECIPE_VERSION,
     UrbanHeatLoader,
     _block_mean,
     _land,
@@ -246,6 +249,30 @@ def test_a_cold_reading_at_sea_stays_out_of_the_layer(tmp_path: Path) -> None:
     lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 20.0, 1, 1)
     assert _land_means(tif, land, lattice)[0][0, 0] == pytest.approx(30.0)
     assert _block_mean(*land, lattice)[0, 0] == pytest.approx(0.5)
+
+
+def test_the_zones_are_not_taken_for_the_old_metric_copy(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """At 100 m the lattice is the very grid that copy was cached by, nearest-resampled."""
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED | {"scale_m": 100.0})
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    zones = next(
+        artifact.root_path
+        for artifact in batch.required_artifacts
+        if artifact.members[0].member_name == "lcz.tif"
+    )
+    west, south, east, north = s2.utm_box(0, 400).bounds
+    bounds = transform_bounds("EPSG:4326", s2.CRS, west, south, east, north)
+    old_key = canonical_digest(
+        {
+            "recipe": RECIPE_VERSION,
+            "sensor": "lcz",
+            "grid": Grid.covering(s2.CRS, bounds, 100.0).__dict__,
+            "source": lcz.URL,
+        }
+    )
+    assert old_key[:16] not in str(zones)
 
 
 def test_a_land_share_reaches_the_cells_and_a_scene_free_season_has_none(

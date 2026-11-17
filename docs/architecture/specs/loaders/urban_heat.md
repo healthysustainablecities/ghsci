@@ -74,9 +74,10 @@ writes nothing and reads no pixel, and a new or withdrawn scene, a season that h
 or a GRDI copy put there later runs `derive` again.
 
 1. Find the hot season. `chelsa_tasmax` reads CHELSA V2.1's twelve 1981-2010 monthly `tasmax`
-   files over the region, takes each month's mean over the pixels the region touches, and starts
-   the season at the first of the four consecutive months with the highest mean, running into
-   January where it must (`ghsci.imagery.chelsa`). `fixed` starts at `season_start_month`.
+   files over the region, takes each month's coverage-weighted mean, a border pixel counting by
+   the share of it inside (`ghsci.imagery.zonal`), and starts the season at the first of the four
+   consecutive months with the highest mean, running into January where it must
+   (`ghsci.imagery.chelsa`). `fixed` starts at `season_start_month`.
 2. Take the season of `year`, or the last one that has ended by that apply: a season under way
    would be a different composite.
 
@@ -121,11 +122,14 @@ The single `derive` step, reading the items those searches found:
    population source, not a fixed asset.
 9. Per project grid cell, the coverage-weighted mean of the squares it touches (exactextract), so a
    cell of any size or lattice takes the 1 km scale.
-10. `lcz_rank`: Demuzere et al.'s global map v3.0.0 read from Zenodo onto a 100 m grid in `metric_crs`
-   (nearest), cached (Tier 2) by its grid. Each square takes the zone covering most of it, and the
+10. `lcz_rank`: Demuzere et al.'s global map v3.0.0, the window of its own pixels under the lattice
+   read from Zenodo in its own CRS, nothing resampled, and cached (Tier 2) by the lattice. Each
+   square takes the zone covering most of it by exact coverage, the higher zone in a tie, and the
    zone its rank by the heat it keeps, in legacy's order: 17, 11, 12, 13, 14, 9, 6, 16, 7, 4, 5, 10,
    8, 1, 3, 2, 15, from rank 1 to rank 17 (`ghsci.imagery.lcz`). A rank has no mean, so a cell takes
-   the square under its centre. The 100 m grid is in the squares' CRS for the reason of step 6.
+   the rank covering most of it, the higher rank in a tie, from the squares that have one. An
+   overlap thinner than 1 cm does not count (rounding from the cell's trip through EPSG:4326), so a
+   cell wholly on a square with no rank has none.
 11. `popv_pct` and `cdr`: WorldPop R2025A age structure, 1 km, constrained, both sexes, for `year`
     or 2030 if later. It has no HTTP Range, so each country the acquisition region reaches
     (`countries_reaching`) is downloaded whole, once per deployment (Tier 1): twenty files, one per

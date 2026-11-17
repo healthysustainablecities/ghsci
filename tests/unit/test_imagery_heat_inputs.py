@@ -10,6 +10,8 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+from rasterio.transform import from_origin
+from shapely.geometry import box
 
 from ghsci.imagery import chelsa, landsat, lcz, planetary
 from ghsci.imagery.composite import SCL_EXCLUDED, build_composite
@@ -40,12 +42,34 @@ def test_the_hottest_four_months_are_those_of_the_climate() -> None:
 def test_the_climate_is_read_over_the_region_land_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from shapely.geometry import box
-
     monkeypatch.setattr(chelsa, "URL", s2.chelsa_months(tmp_path, hottest_first=7))
     monthly = chelsa.monthly_tasmax(box(-2, 10, 3, 14))  # half of it over nodata
     assert chelsa.hottest_start_month(monthly) == 7
     assert monthly[6] == 3100.0 and monthly[0] == 2900.0
+
+
+def test_chelsa_mean_is_coverage_weighted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with rasterio.open(
+        tmp_path / "tasmax.tif",
+        "w",
+        driver="GTiff",
+        width=2,
+        height=1,
+        count=1,
+        dtype="int16",
+        crs="EPSG:4326",
+        transform=from_origin(0, 1, 1, 1),
+        nodata=-32768,
+    ) as month:
+        month.write(np.array([[3000, 3100]], np.int16), 1)
+        month.scales, month.offsets = (0.1,), (-273.15,)
+    monkeypatch.setattr(chelsa, "URL", str(tmp_path / "tasmax.tif"))
+    # all of the first pixel and a tenth of the second, in the file's units, once
+    assert chelsa.monthly_tasmax(box(0, 0, 1.1, 1))[0] == pytest.approx(
+        (26.85 + 0.1 * 36.85) / 1.1, abs=1e-3
+    )
 
 
 @pytest.mark.parametrize(
@@ -237,6 +261,103 @@ def test_a_square_takes_its_commonest_zone_and_the_rank_of_that_zone(
     assert ranks[1, 0] == 17
     assert ranks[0, 1] == 1
     assert np.isnan(ranks[1, 1])
+
+
+def test_a_square_takes_the_class_with_most_coverage(tmp_path: Path) -> None:
+    """A lattice at 45° to the map, so a square is a diamond across the map's 5 x 5
+    pixels: 60 % of it on the inner ring (zone 2), 40 % on the centre pixel and the
+    outer ring (zone 17), which also make up most of its bounding box."""
+    from pyproj import Transformer
+
+    crs = "EPSG:32638"  # north is up at 45°E, where EPSG:3995 turns it by 45°
+    west, north = 500_000.0, 7_750_000.0
+    zones = np.full((5, 5), 17, np.uint8)
+    zones[1:4, 1:4] = 2
+    zones[2, 2] = 17
+    fine = Grid(crs, west, north, 100.0, 5, 5)
+    with rasterio.open(tmp_path / "z.tif", "w", **fine.profile(1, "uint8", 0)) as out:
+        out.write(zones, 1)
+    side = 500 / 2**0.5
+    x, y = Transformer.from_crs(crs, "EPSG:3995", always_xy=True).transform(
+        west + 250, north - 250
+    )
+    lattice = Grid("EPSG:3995", x - side / 2, y + side / 2, side, 1, 1)
+    assert lcz.heat_rank(tmp_path / "z.tif", lattice)[0, 0] == 16
+
+
+def test_a_no_zone_square_stays_nan(tmp_path: Path) -> None:
+    fine = Grid(s2.CRS, s2.WEST, s2.NORTH, 100.0, 2, 2)
+    with rasterio.open(tmp_path / "z.tif", "w", **fine.profile(1, "uint8", 0)) as out:
+        out.write(np.zeros((2, 2), np.uint8), 1)
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 100.0, 2, 1)
+    assert np.isnan(lcz.heat_rank(tmp_path / "z.tif", lattice)).all()
+
+
+def test_the_zones_are_clipped_on_the_maps_own_pixels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pixels = Grid("EPSG:4326", 9.0, 45.2, 0.001, 200, 200)
+    with rasterio.open(
+        tmp_path / "map.tif", "w", **pixels.profile(1, "uint8", None)
+    ) as out:
+        out.write(np.full(pixels.shape, 2, np.uint8), 1)
+    monkeypatch.setattr(lcz, "URL", str(tmp_path / "map.tif"))
+    lattice = Grid("EPSG:3035", 4_249_000.0, 2_445_000.0, 1000.0, 3, 3)
+    lcz.clip(lattice, tmp_path / "clip.tif")
+    with rasterio.open(tmp_path / "clip.tif") as clip:
+        assert (clip.crs.to_string(), clip.res) == ("EPSG:4326", (0.001, 0.001))
+        assert clip.nodata == 0
+        assert ((clip.bounds.left - 9.0) / 0.001) % 1 == pytest.approx(0, abs=1e-6)
+    assert lcz.heat_rank(tmp_path / "clip.tif", lattice).tolist() == [[16.0] * 3] * 3
+
+
+def test_a_cell_spanning_squares_takes_the_rank_covering_most_of_it() -> None:
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 100.0, 4, 4)
+    ranks = np.tile([16.0, 1.0, 16.0, 1.0], (4, 1))
+    # 80, 100 and 80 m of it, so its centre is on rank 1
+    assert lcz.cell_rank(ranks, lattice, [s2.utm_box(20, 280)]) == [16]
+
+
+@pytest.mark.parametrize("column", [1, 2])
+def test_a_cell_on_a_square_with_no_rank_has_none(column: int) -> None:
+    """Stored in EPSG:4326, the cell comes back overlapping its neighbours by rounding
+    error, which must not hand it their rank; a real overlap does."""
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 100.0, 4, 4)
+    ranks = np.tile([16.0, 1.0, 16.0, 1.0], (4, 1))
+    ranks[:, column] = np.nan
+    west = 100.0 * column
+    assert np.isnan(lcz.cell_rank(ranks, lattice, [s2.utm_box(west, west + 100)])).all()
+    assert np.isfinite(
+        lcz.cell_rank(ranks, lattice, [s2.utm_box(west - 30, west + 100)])
+    ).all()
+
+
+@pytest.mark.parametrize("res", [1000.0, 100.0])
+def test_a_round_trip_through_epsg_4326_hands_no_cell_a_rank(res: float) -> None:
+    """EPSG:5635 moves a vertex 1.3 mm there and back, the most of the CRSs measured:
+    over 1e-6 of a 1 km square, and ten times that of a 100 m one."""
+    lattice = Grid("EPSG:5635", 1_816_000.0, 982_000.0, res, 5, 5)  # Las Palmas
+    ranks = np.full(lattice.shape, 16.0)
+    ranks[1:4, 1:4] = np.nan
+    cells = list(gpd.GeoSeries(lattice.squares(), crs=lattice.crs).to_crs(4326))
+    found = lcz.cell_rank(ranks, lattice, cells).reshape(lattice.shape)
+    np.testing.assert_array_equal(found, ranks)
+
+
+@pytest.mark.parametrize("pair", [(3, 8), (8, 3)])
+def test_a_tie_goes_to_the_higher_zone(tmp_path: Path, pair: tuple[int, int]) -> None:
+    fine = Grid(s2.CRS, s2.WEST, s2.NORTH, 100.0, 2, 1)
+    with rasterio.open(tmp_path / "z.tif", "w", **fine.profile(1, "uint8", 0)) as out:
+        out.write(np.array([pair], np.uint8), 1)
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 200.0, 1, 1)
+    assert lcz.heat_rank(tmp_path / "z.tif", lattice)[0, 0] == 13  # zone 8
+
+
+@pytest.mark.parametrize("ranks", [[1.0, 16.0], [16.0, 1.0]])
+def test_a_cell_on_a_tie_takes_the_higher_rank(ranks: list[float]) -> None:
+    lattice = Grid("EPSG:4326", 9.0, 46.0, 0.1, 2, 1)
+    cell = box(9.0, 45.9, 9.2, 46.0)
+    assert lcz.cell_rank(np.array([ranks]), lattice, [cell]) == [16]
 
 
 def test_squares_run_row_by_row_from_the_top_left() -> None:
