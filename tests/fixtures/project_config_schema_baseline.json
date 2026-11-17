@@ -1913,7 +1913,7 @@
         "season_start_month": 6,
         "year": null
       },
-      "description": "Urban heat from Landsat and Sentinel-2 imagery (the inputs of the heat\nvulnerability index). Off by default: no imagery is fetched unless enabled."
+      "description": "Urban heat from Landsat and Sentinel-2 imagery (the inputs of the heat\nvulnerability index), measured for every project."
     }
   },
   "required": [
