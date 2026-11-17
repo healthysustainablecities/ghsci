@@ -481,8 +481,11 @@ class UrbanHeatLoader:
             grid: Grid,
             inputs: dict[str, Any],
             build: Callable[[Path], None],
+            *,
+            force: bool,
         ) -> ac.CacheBuildResult:
-            """``<name>.tif`` on ``grid``, built once for ``inputs``."""
+            """``<name>.tif`` on ``grid``, built once for ``inputs``; again with
+            ``force``."""
             key = canonical_digest(
                 {
                     "recipe": RECIPE_VERSION,
@@ -501,7 +504,7 @@ class UrbanHeatLoader:
                 producer="ghsci.loaders.urban_heat",
                 producer_version=RECIPE_VERSION,
                 input_manifest=inputs | {"grid": grid.__dict__},
-                force=ctx.force_refresh,
+                force=force,
             )
             # a reused run never opens it: declared, it survives the run's pruning
             kept.append(ac.required_artifact(artifact, [f"{name}.tif"]))
@@ -543,6 +546,8 @@ class UrbanHeatLoader:
                 grid,
                 {"scenes": details[f"{name}_scene_ids"]},
                 build,
+                # an output: a repair builds it again, from the block store
+                force=ctx.force_refresh,
             )
             details[f"{name}_composite_cache"] = artifact.outcome
             if used:
@@ -611,6 +616,8 @@ class UrbanHeatLoader:
             lattice,
             {"source": lcz.URL, "pixels": "native"},
             lambda staging: lcz.clip(lattice, staging / "lcz.tif"),
+            # a source, as an image block is: only fresh sources read the map again
+            force=ctx.source_update_mode == "force_redownload",
         )
         details |= {"lcz_version": lcz.VERSION, "lcz_cache": zones.outcome}
         ranks = lcz.heat_rank(zones.root_path / "lcz.tif", lattice)

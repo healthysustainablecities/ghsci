@@ -135,7 +135,8 @@ The single `derive` step, reading the items those searches found:
    neighbour's whole value from that sliver. A cell with a value keeps it. This is a share of the
    square, so a real cell under about 3 m across on a 1 km square would read as having no value.
 10. `lcz_rank`: Demuzere et al.'s global map v3.0.0, the window of its own pixels under the lattice
-   read from Zenodo in its own CRS, nothing resampled, and cached (Tier 2) by the lattice. Each
+   read from Zenodo in its own CRS, nothing resampled, and cached (Tier 2) by the lattice. A repair
+   (`force_refresh` alone) does not read the map again; `force_redownload` does. Each
    square takes the zone covering most of it by exact coverage, the higher zone in a tie, and the
    zone its rank by the heat it keeps, in legacy's order: 17, 11, 12, 13, 14, 9, 6, 16, 7, 4, 5, 10,
    8, 1, 3, 2, 15, from rank 1 to rank 17 (`ghsci.imagery.lcz`). A rank has no mean, so a cell takes

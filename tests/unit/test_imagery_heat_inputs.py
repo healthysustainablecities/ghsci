@@ -217,7 +217,7 @@ def test_a_landsat_scene_off_the_grid_is_never_opened(tmp_path: Path) -> None:
     assert landsat.scene_reader(GRID_30)(scene) is None
 
 
-@pytest.mark.parametrize("field", ["proj:transform", "proj:shape"])
+@pytest.mark.parametrize("field", ["proj:transform", "proj:shape", "proj:code"])
 def test_a_landsat_scene_without_its_grid_is_named(tmp_path: Path, field: str) -> None:
     scene = s2.landsat_scene(tmp_path)
     del scene["properties"][field]

@@ -76,9 +76,13 @@ def lattice(item: dict[str, Any]) -> Lattice:
     for field in ("proj:transform", "proj:shape"):
         if field not in props:
             raise ValueError(f"{item['id']}: the scene has no {field}")
+    try:
+        crs = stac.item_crs(item)
+    except KeyError:
+        raise ValueError(f"{item['id']}: the scene has no CRS") from None
     west, north = props["proj:transform"][2], props["proj:transform"][5]
     height, width = props["proj:shape"]
-    return stac.item_crs(item), float(west), float(north), int(height), int(width)
+    return crs, float(west), float(north), int(height), int(width)
 
 
 def covering_grid(
