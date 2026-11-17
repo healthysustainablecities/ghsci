@@ -25,8 +25,8 @@ Destinations come from a test loader rather than the PBF: OSM stores coordinates
 placed on edges sit on vertices that 1e-7° holds exactly (``EDGE_INTERSECTIONS``), and
 are counted unconsolidated (``intersection_count_tolerance_m=None``): a 12 m cluster's
 centroid is a buffered polygon's, a rounding error off the node, so off the edge. The street network,
-sample points and the rest come from the real chain; ``GreennessLoader`` (Sentinel-2,
-online) is left out.
+sample points and the rest come from the real chain; ``GreennessLoader`` and
+``UrbanHeatLoader`` (satellite imagery, online) are left out.
 """
 
 from __future__ import annotations
@@ -389,15 +389,16 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         provision_apply(config, project)
     resolved = resolve_apply_args(config, project)
     shops_loader = _shops_loader()
+    online = {"greenness", "urban_heat"}
     loaders = [
         shops_loader if cls.__name__ == "PoiLoader" else cls
         for cls in resolved.loader_classes
-        if cls.__name__ != "GreennessLoader"
+        if cls.__loader_spec__.integration_role not in online  # type: ignore[attr-defined]
     ]
     params = {
         role: role_params
         for role, role_params in resolved.params_by_role.items()
-        if role != "greenness"
+        if role not in online
     }
     params["poi"] = {"feature_type_id": params["poi"]["feature_type_id"]}
     slugs = _closure(*SLUGS)
@@ -416,7 +417,7 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         sources={
             role: source
             for role, source in resolved.sources.items()
-            if role != "greenness"
+            if role not in online
         },
         params_by_role=params,
         network_mode=resolved.network_mode,

@@ -80,8 +80,11 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
    - The package lives outside `ghsci/loaders/*.py`, so an imagery edit re-keys only these two loaders
      (`loader_code_files`).
    - No new dependency.
-   - Green space reads imagery for every project, as an optional step: an outage is a warning on the run. Urban heat
-     reads imagery only when enabled.
+   - Green space and urban heat read imagery for every project, each as an optional step: an outage is a warning
+     on the run.
+     - *2026-11-17:* urban heat had a switch, off by default, while a season cost minutes of downloads. Reading the
+       40 m averages through green's block store removed that cost, and the switch with it
+       (`docs/superpowers/specs/2026-11-13-urban-heat-pipeline-design.md`, section 6).
 
 3. **Two method profiles per family.** A setting in the family's section (`green_space.method`, `urban_heat.method`)
    chooses between them.

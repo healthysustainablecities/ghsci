@@ -45,6 +45,9 @@ _OBSOLETE_STREET_NETWORK_KEYS: frozenset[str] = frozenset(
 # stored ``false`` is the intent of the change.
 _OBSOLETE_GREEN_SPACE_KEYS: frozenset[str] = frozenset({"enabled"})
 
+# Urban heat's switch went the same way: every project measures it.
+_OBSOLETE_URBAN_HEAT_KEYS: frozenset[str] = frozenset({"enabled"})
+
 # The analysis-grid knobs moved from ``population`` to the top-level
 # ``aggregation`` discriminated union (the lattice is a project-level choice,
 # not a population-processing detail). Discriminator values kept the legacy
@@ -106,10 +109,14 @@ def normalize_draft(draft: dict[str, object]) -> dict[str, object]:
         for key in _OBSOLETE_STREET_NETWORK_KEYS:
             street_network.pop(key, None)
 
-    green_space = draft.get("green_space")
-    if isinstance(green_space, dict):
-        for key in _OBSOLETE_GREEN_SPACE_KEYS:
-            green_space.pop(key, None)
+    for section, obsolete in (
+        ("green_space", _OBSOLETE_GREEN_SPACE_KEYS),
+        ("urban_heat", _OBSOLETE_URBAN_HEAT_KEYS),
+    ):
+        stored = draft.get(section)
+        if isinstance(stored, dict):
+            for key in obsolete:
+                stored.pop(key, None)
 
     _migrate_population_grid(draft)
 

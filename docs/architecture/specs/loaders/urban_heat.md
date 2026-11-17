@@ -41,8 +41,11 @@ The index comes next.
   `cdr` (children per 100 people aged 15 to 64), `shdi` and `imr` (0 to 100, higher meaning
   more deprived) and `heat_land_share` (0 to 1) on grid cells, and `hot_season_start`,
   `hot_season_end` (text, ISO dates; the end is the day after the season) on the region
-- **Runs when** — the project's `urban_heat.enabled` is true (off by default); the data source
-  is registered with the `custom` role, as the other derived chain links
+- **Runs when** — always; the data source is registered with the `custom` role, as the
+  other derived chain links
+- **Fails how** — optional (`required=False`): a catalogue, climate or image outage fails this
+  step only. The phase succeeds with a warning, earlier observations stay current, and the next
+  run tries again
 
 ## 3. Configuration parameters
 
@@ -161,7 +164,7 @@ The single `derive` step, reading the items those searches found:
 13. Write the observations (a cell with no valid square gets `quality_flag="null"`). A key with no
     value in any cell is not written, and what an earlier run wrote for it is retired
     (`retired_observation_scopes`): these rows sit on features other loaders keep, so nothing else
-    would. Switched off, the loader leaves the plan and provisioning retires all its keys.
+    would.
     `details_json`: the season and how it was found, each sensor's
     scene ids and cache outcome, the metric CRS, the scale, the size of the Sentinel-2 pixels read
     (`sentinel2_resolution_m`), the zone map's version and cache outcome,
@@ -177,9 +180,10 @@ indicators that need them are not scheduled.
 
 - The region refs are absent from the upstream region loader's results (`ValueError` from
   `_upstreams.region_feature`).
-- A CHELSA read or a STAC search fails, which fails the apply before any run opens and on an
-  otherwise identical re-apply too; or a token request (`httpx.HTTPError`) or a scene read fails
-  after its retries (`rasterio.errors.RasterioIOError`, `ghsci.imagery.read.READ_RETRY`).
+- A CHELSA read or a STAC search fails, on an otherwise identical re-apply too; or a token
+  request (`httpx.HTTPError`) or a scene read fails after its retries
+  (`rasterio.errors.RasterioIOError`, `ghsci.imagery.read.READ_RETRY`). Each fails this step
+  only (see "Fails how").
 - A read of the zone map fails after its retries (`rasterio.errors.RasterioIOError`), or a WorldPop
   download fails with anything but a 404 (`DownloadHTTPError`), or returns something that is not a
   WGS84 GeoTIFF (`ValueError`).

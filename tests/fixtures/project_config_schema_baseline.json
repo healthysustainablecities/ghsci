@@ -1536,12 +1536,6 @@
       "additionalProperties": false,
       "description": "Urban heat vulnerability from satellite imagery.",
       "properties": {
-        "enabled": {
-          "default": false,
-          "description": "Downloads a season of satellite images, so a run takes longer.",
-          "title": "Measure urban heat",
-          "type": "boolean"
-        },
         "min_land_share": {
           "default": 0.5,
           "description": "Squares with less land than this share, from 0 to 1, do not set the range.",
@@ -1912,7 +1906,6 @@
     "urban_heat": {
       "$ref": "#/$defs/UrbanHeatConfig",
       "default": {
-        "enabled": false,
         "min_land_share": 0.5,
         "normalisation": "min_max",
         "scale_m": 1000.0,

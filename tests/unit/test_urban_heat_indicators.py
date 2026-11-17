@@ -222,12 +222,9 @@ def empty_backend(tmp_path: Path) -> Iterator[Any]:
         yield db.open_project_backend(ProjectId(uuid4()))
 
 
-def _family(enabled: bool, backend: Any) -> set[str]:
-    config = make_project_config().model_copy(
-        update={"urban_heat": UrbanHeatConfig(enabled=enabled)}
-    )
+def _family(backend: Any) -> set[str]:
     slugs = _resolve_schedulable_indicator_slugs(
-        loader_classes=planned_loader_classes(config),
+        loader_classes=planned_loader_classes(make_project_config()),
         project_backend=backend,
         params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
@@ -238,9 +235,8 @@ def _family(enabled: bool, backend: Any) -> set[str]:
     }
 
 
-def test_the_family_is_scheduled_only_with_urban_heat(empty_backend: Any) -> None:
-    assert _family(False, empty_backend) == set()
-    assert len(_family(True, empty_backend)) == 33
+def test_the_family_is_scheduled_for_every_project(empty_backend: Any) -> None:
+    assert len(_family(empty_backend)) == 33
 
 
 def test_each_family_reaches_the_map_and_the_city_but_the_class() -> None:
