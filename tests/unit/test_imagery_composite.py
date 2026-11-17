@@ -13,6 +13,7 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 
+from ghsci._abort import IndicatorAbortedError, bind_abort_check
 from ghsci.imagery import composite
 from ghsci.imagery.composite import (
     SCL_EXCLUDED,
@@ -184,25 +185,34 @@ def test_a_slow_pass_does_not_stop_the_others_and_only_so_many_wait(
     tmp_path: Path,
 ) -> None:
     started: list[int] = []
-    third_done = threading.Event()
-    seen_by_third: list[int] = []
+    looked = threading.Event()
+    while_stuck: list[int] = []
 
     def scene(i: int) -> list[Any]:
         started.append(i)
         if i == 0:
-            assert third_done.wait(5)  # slow until pass 3 has been read
-        if i == 3:
-            time.sleep(0.05)
-            seen_by_third.extend(started)
-            third_done.set()
+            assert looked.wait(5)  # stuck until the passes behind it were counted
         return _one(float(i))
 
-    build_composite(list(range(6)), ONE_PIXEL, scene, tmp_path / "c.tif", reads=2)
-    assert 4 not in seen_by_third  # 2 being read and 2 waiting: no fifth
+    def look() -> None:
+        deadline = time.monotonic() + 5
+        while len(started) < 4 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.1)  # a fifth would start now, were it allowed to
+        while_stuck.extend(started)
+        looked.set()
+
+    looking = threading.Thread(target=look)
+    looking.start()
+    build_composite(list(range(8)), ONE_PIXEL, scene, tmp_path / "c.tif", reads=2)
+    looking.join()
+    # 2 being read and 2 read and waiting, behind the stuck one: no fewer, no fifth
+    assert sorted(while_stuck) == [0, 1, 2, 3]
 
 
 def test_passes_finished_out_of_order_give_the_same_bytes(tmp_path: Path) -> None:
-    values = [0.1, 0.7, 1e-9, 0.3, 0.2, 0.9, 1e-7, 0.5]
+    # sums that depend on the order: in this one the mean is 0.84375, reversed 1.0
+    values = [1e16, 1.0, -1e16, 1.0, 0.5, 0.25, 3.0, 2.0]
 
     def late_first(i: int) -> list[Any]:
         time.sleep(0.02 * (len(values) - i))
@@ -216,7 +226,24 @@ def test_passes_finished_out_of_order_give_the_same_bytes(tmp_path: Path) -> Non
         rasterio.open(tmp_path / "busy.tif") as a,
         rasterio.open(tmp_path / "one.tif") as b,
     ):
+        assert a.read(1)[0, 0] == np.float32(0.84375)
         assert a.read().tobytes() == b.read().tobytes()
+
+
+def test_a_cancelled_run_reads_no_further_pass(tmp_path: Path) -> None:
+    started: list[int] = []
+    cancelled = threading.Event()
+
+    def scene(i: int) -> list[Any]:
+        started.append(i)
+        if i == 1:
+            cancelled.set()
+        return _one(1.0)
+
+    # the run's probe is bound to the thread that builds, as the orchestrator binds it
+    with bind_abort_check(cancelled.is_set), pytest.raises(IndicatorAbortedError):
+        build_composite(list(range(40)), ONE_PIXEL, scene, tmp_path / "c.tif", reads=2)
+    assert len(started) < 10
 
 
 def test_a_failed_pass_stops_the_passes_not_yet_started(tmp_path: Path) -> None:

@@ -135,13 +135,12 @@ def build_composite[T](
     count. Up to ``reads`` items are read at once. Returns how many added a usable
     pixel."""
 
-    def checked(item: T) -> Layers | None:
-        raise_if_aborted()
-        return scene(item)
-
     composites = [MeanComposite(grid.shape) for _ in range(layers)]
 
     def add(reading: cf.Future[Layers | None]) -> None:
+        # asked here, by the thread the run's probe is bound to: the pool's threads
+        # do not see it
+        raise_if_aborted()
         result = reading.result()
         if result is not None:
             for composite, (values, usable) in zip(composites, result, strict=True):
@@ -155,7 +154,7 @@ def build_composite[T](
         reading: deque[cf.Future[Layers | None]] = deque()
         try:
             for item in items:
-                reading.append(pool.submit(checked, item))
+                reading.append(pool.submit(scene, item))
                 if len(reading) == 2 * window:
                     add(reading.popleft())
             while reading:
