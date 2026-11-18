@@ -145,6 +145,76 @@ The 10 m figures leave out the scene classification, which that code warped and 
 store keeps pixels, not the compressed bytes, so it holds two to three times what was downloaded.
 Rome at 10 m was not run: at Turin's ratio of 10 m to 40 m bytes (8.8) it is about 16 GB.
 
+Since 2026-11-17 the reads no longer wait on each other. A pass reads the classifications of its
+tiles together, then the bands of each tile together (`sentinel2._pass`), and as many passes may be
+read and waiting to be added as are being read, so one slow pass no longer idles the rest
+(`composite.build_composite`). Passes are still added in their order, so the composite is the same
+file, bit for bit, and the same blocks are kept. Cold builds before and after, in one hour (the
+scenes of 2025, one stream of the link measured at 2 to 8 MB/s, `tests/perf/composite_probe.py`):
+
+| Composite | Scenes | Before | After |
+| --------- | -----: | -----: | -----: |
+| Green space, Las Palmas, 40 m | 98 | 13.9 to 17.8 s (3 runs) | 10.5 to 11.6 s (5) |
+| Green space, Tallinn, 40 m (two UTM zones) | 486 | 120 s | 57 and 63 s |
+| Green space, Turin, 40 m | 620 | 97 s | 42 to 53 s (4) |
+| Green space, Rome, 40 m | 407 | 149 and 189 s | 87 and 93 s |
+| Urban heat's indices, Tallinn, June, 10 m | 47 | 57 to 69 s (3) | 48 to 55 s (3) |
+
+These are the runs taken with nothing else running on the machine; two taken while tests ran beside
+them are left out (Las Palmas 21 s and Tallinn 70 s, both after). The times of one build vary from
+run to run on one link: Rome took 483 s on 2026-11-16 (the table above) and 149 s a day later on the
+same code, and the 10 m build of Las Palmas took 26 s that day and 23, 29 and 37 s on this one.
+Against those three 10 m runs, each followed by a 40 m run, the 40 m build of Las Palmas took 47 %,
+36 % and 31 % of the time; Turin's took 17 % to 22 % of its 10 m build (241 s). 32 passes at once
+stays (`sentinel2.MAX_READS`): Turin took 69 s at 16 and 74 s at 64.
+
+A cancelled run stops reading at the next pass to be added: the passes being read finish, the ones
+not started are dropped. Before 2026-11-17 it read every pass of the composite first, because the
+cancel was asked for in the pool's threads, which do not see the run's probe.
+
+Later that day, where the time of a build went was measured (Las Palmas, 98 scenes): 284 files
+opened at 0.83 s each and 382 blocks read at 0.56 s each. A build waits far more than it downloads.
+Two waits were cut. A pass's reads run on threads kept for the whole build (`sentinel2._pass`), so
+a thread keeps its connection from pass to pass: opening a file took 0.9 s on a new thread and
+0.55 s on one that had a connection, and a 360 KB block 0.8 s against 0.26 s. And the missing
+blocks side by side along a row of a file are one read, so one request (`read._window_pixels`).
+Not several rows at once: GDAL then opens a connection for each row, Rome's build held 772 sockets
+and took 189 to 201 s against 108 to 126 s. The composites are the same files. Before and after,
+one after the other, nothing else running:
+
+| Composite | Before | After |
+| --------- | -----: | -----: |
+| Green space, Las Palmas, 40 m | 10.6, 10.9, 11.4 s | 8.7, 8.7, 8.8 s |
+| Green space, Turin, 40 m | 69.8, 74.0 s | 30.0, 37.3 s |
+| Green space, Tallinn, 40 m | 63.5, 64.8 s | 37.1, 51.4 s |
+| Green space, Rome, 40 m | 116.5, 123.4 s | 89.7, 103.6 s |
+| Urban heat's indices, Tallinn, June, 10 m | 39.3 to 64.5 s (10 runs) | 42.9 to 79.5 s (10) |
+
+Urban heat's build shows no change: over ten runs of each the medians are 51 and 55 s, and either
+spread is wider than that gap; the three slowest of the twenty were on the new code. At 10 m it
+waits for the link. Measured between those runs,
+the link carried about 15 MB/s, over 8 connections as over 64; at that speed Rome's 1,852 MB take
+two minutes whatever the code does. The link moves: an hour later the same code built Rome in 61 s
+and Turin in 26 s (one run each, with no run of the earlier code beside them). Against its 10 m build of before the 40 m read, in three pairs, the 40 m build of Las
+Palmas took 20 %, 29 % and 33 % of the time (51.5, 34.7 and 36.5 s, then 10.5, 9.9 and 11.9 s).
+Three more things were measured on Las Palmas and left out, for no gain: the bands of every tile of
+a pass at once, the band files opened while the classification is read, and 64 passes at once.
+
+The same work found a fault in the morning's change, which was merged by then. A reading thread holds four files open (its
+connection, the two ends of a pipe, its hold on the block store), and with threads of its own for
+each pass a build held 220 to 245 files open on Las Palmas and 455 to 577 on Turin. A macOS shell
+gives a process 256. There Turin's build did not finish: reads failed, were tried again, and the
+build was stopped after ten minutes. The threads are now as many as the limit allows
+(`sentinel2._readers`: six files a thread, 128 left to the rest of the process), and the process
+first asks for more, which a macOS shell grants. Turin then builds in 46 s with 489 files open;
+where no more is to be had, in 69 s with 106 open, on 21 threads. A run is its own process, so the
+limit raised is that run's.
+
+The most memory a build's process holds did not change with any of this (two runs each way): 2.5
+to 2.6 GB for Las Palmas at 10 m, 5.2 to 6.5 GB for urban heat's Tallinn at 10 m, 1.2 to 1.4 GB
+for Turin at 40 m. The rule that sets how many passes are read at once spends up to 8 GiB
+whatever the machine has: a 10 m build on a machine with less is not provided for.
+
 At 10 m, before this: Chivasso 2025 (311 scenes, 2.4 GB of
 blocks): 103 s to fill the store, then 16 s to rebuild, 19 s with the study area moved 300 m.
 Florence 2025: 50 s, 7 s and 3 s. The composite comes out bit-identical to one built without the
