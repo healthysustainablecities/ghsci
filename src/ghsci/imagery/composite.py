@@ -141,7 +141,12 @@ def build_composite[T](
         # asked here, by the thread the run's probe is bound to: the pool's threads
         # do not see it
         raise_if_aborted()
-        result = reading.result()
+        try:
+            result = reading.result()
+        finally:
+            # a failed pass holds this frame through its traceback: let go of it, or
+            # each keeps the other, and all the build holds, until a collection
+            del reading
         if result is not None:
             for composite, (values, usable) in zip(composites, result, strict=True):
                 composite.add(values, usable)

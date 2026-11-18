@@ -274,6 +274,9 @@ Each is a measurement to run before the work is called done.
    most 40 % of its time. Rome's municipality is measured the same way and recorded,
    with no bar: its full run has not been measured at any level below 10 m. All of it goes into
    `CACHING.md` with the link speed of the day.
+   Measured 2026-11-17: Turin took 17 % to 22 % of its 10 m time. Las Palmas took 47 %,
+   36 % and 31 % in three pairs on the second PR, and 20 %, 29 % and 33 % in three
+   more once its reads kept their connections (a third PR). Rome at 10 m is not run.
 10. **`legacy_ee` is untouched.** Its unit tests pass unchanged.
 
 ## Tests and documents

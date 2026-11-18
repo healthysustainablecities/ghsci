@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import threading
 from collections import Counter
@@ -40,6 +41,40 @@ if TYPE_CHECKING:
 #: again with a pass reading its files together (Turin at 40 m, 2026-11-17): 69 s at
 #: 16, 42 to 53 s at 32, 74 s at 64.
 MAX_READS = 32
+
+#: The files a reading thread may hold open, and those left to the rest of the process.
+#: A thread was measured at four: its connection, the two ends of the pipe curl wakes it
+#: by, and a connection to the block store while it asks it (Turin at 40 m: 489 open
+#: with 119 threads). Every thread and the rest come to 896: under the 1,024 past which
+#: ``select`` cannot watch a file, so more passes at once need another look here.
+_FILES_A_READER = 6
+_FILES_FOR_THE_REST = 128
+
+
+def _readers() -> int:
+    """How many threads read for a build: four for each pass read at once, fewer where
+    the process may not hold their files open. More is asked for first: a macOS shell
+    starts a process with 256 and lets it take more. Out of files a read fails and is
+    tried again, and the build crawls."""
+    most = 4 * MAX_READS
+    try:
+        import resource
+    except ImportError:  # Windows: it has no such limit
+        return most
+    unlimited = resource.RLIM_INFINITY
+    need = most * _FILES_A_READER + _FILES_FOR_THE_REST
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft != unlimited and soft < need:
+        # refused above what the system gives any process: then what there is, is it
+        with contextlib.suppress(ValueError, OSError):
+            resource.setrlimit(
+                resource.RLIMIT_NOFILE,
+                (need if hard == unlimited else min(need, hard), hard),
+            )
+        soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    if soft == unlimited:
+        return most
+    return max(1, min(most, (soft - _FILES_FOR_THE_REST) // _FILES_A_READER))
 
 
 def search(
@@ -132,10 +167,14 @@ def _pass(
 
     A pass observes a pixel once, however many of its tiles hold it: the pixel comes
     from the tile that sees most of the grid clear. Its tiles are seen together, and
-    so are the assets of a tile read: each waits on the network, not on the others.
+    so are the assets of a tile read: with a thread for each (``_readers``), each waits
+    on the network, not on the others.
     """
     # in one order every time, so a pass that cannot be read fails the same way
     assets = sorted({asset for pair in indices for asset in pair})
+    # Kept from pass to pass, and ended when the function returned is let go: a thread
+    # keeps its connection, so a pass opens none and its first bytes come at full speed.
+    pool = ThreadPoolExecutor(_readers())
 
     def band(
         tile: dict[str, Any], new: npt.NDArray[np.bool_], asset: str
@@ -144,30 +183,29 @@ def _pass(
 
     def scene(tiles: list[dict[str, Any]]) -> Layers | None:
         # map gives results in the order asked, so no value depends on which came first
-        with ThreadPoolExecutor(max(len(tiles), len(assets))) as pool:
-            clear = list(pool.map(see, tiles))
-            by_clear_pixels = sorted(
-                zip(clear, tiles, strict=True),
-                key=lambda pair: (-np.count_nonzero(pair[0]), str(pair[1]["id"])),
+        clear = list(pool.map(see, tiles))
+        by_clear_pixels = sorted(
+            zip(clear, tiles, strict=True),
+            key=lambda pair: (-np.count_nonzero(pair[0]), str(pair[1]["id"])),
+        )
+        values = [np.full(grid.shape, np.nan) for _ in indices]
+        usable = [np.zeros(grid.shape, bool) for _ in indices]
+        unseen = np.ones(grid.shape, bool)
+        for seen, tile in by_clear_pixels:
+            new = seen & unseen
+            if not new.any():
+                continue
+            unseen &= ~seen
+            dn = dict(
+                zip(assets, pool.map(partial(band, tile, new), assets), strict=True)
             )
-            values = [np.full(grid.shape, np.nan) for _ in indices]
-            usable = [np.zeros(grid.shape, bool) for _ in indices]
-            unseen = np.ones(grid.shape, bool)
-            for seen, tile in by_clear_pixels:
-                new = seen & unseen
-                if not new.any():
-                    continue
-                unseen &= ~seen
-                dn = dict(
-                    zip(assets, pool.map(partial(band, tile, new), assets), strict=True)
+            for k, (a, b) in enumerate(indices):
+                observed = new & (dn[a] > 0) & (dn[b] > 0)
+                index = normalised_difference(
+                    reflectance(tile, a, dn[a]), reflectance(tile, b, dn[b])
                 )
-                for k, (a, b) in enumerate(indices):
-                    observed = new & (dn[a] > 0) & (dn[b] > 0)
-                    index = normalised_difference(
-                        reflectance(tile, a, dn[a]), reflectance(tile, b, dn[b])
-                    )
-                    values[k][observed] = index[observed]
-                    usable[k] |= observed
+                values[k][observed] = index[observed]
+                usable[k] |= observed
         return None if unseen.all() else list(zip(values, usable, strict=True))
 
     return scene
