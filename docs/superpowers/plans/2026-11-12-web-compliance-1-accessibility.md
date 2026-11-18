@@ -48,7 +48,7 @@
   - `eslint-rules/index.js` default export `{ rules: { 'no-raw-text': …, 'no-outline-none': … } }`; later tasks add rules here.
   - Rule `ghsci/no-outline-none`, messageId `outline`, message: `"outline-none removes the focus outline in forced colours: use outline-hidden."`
 
-- [ ] **Step 1: Write the failing rule test** in `scripts/no-outline-none.test.mjs`, modelled on `scripts/no-raw-text.test.mjs` (RuleTester + `svelte-eslint-parser`).
+- [x] **Step 1: Write the failing rule test** in `scripts/no-outline-none.test.mjs`, modelled on `scripts/no-raw-text.test.mjs` (RuleTester + `svelte-eslint-parser`).
 
 ```js
 valid: [
@@ -66,19 +66,19 @@ invalid: [
 ]
 ```
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
 Run: `node --test scripts/no-outline-none.test.mjs`
 Expected: FAIL, cannot find module `../eslint-rules/no-outline-none.js`.
 
-- [ ] **Step 3: Implement `_classTokens.js`, `no-outline-none.js`, `index.js`**; switch `eslint.config.js` to `import ghsci from './eslint-rules/index.js'` and use `plugins: { ghsci }` in the existing `no-raw-text` block. Do not enable the new rule yet.
+- [x] **Step 3: Implement `_classTokens.js`, `no-outline-none.js`, `index.js`**; switch `eslint.config.js` to `import ghsci from './eslint-rules/index.js'` and use `plugins: { ghsci }` in the existing `no-raw-text` block. Do not enable the new rule yet.
 
-- [ ] **Step 4: Run tests and lint**
+- [x] **Step 4: Run tests and lint**
 
 Run: `node --test 'scripts/*.test.mjs' && npm run lint`
 Expected: all PASS; lint output unchanged.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add eslint-rules scripts/no-outline-none.test.mjs eslint.config.js
@@ -98,7 +98,7 @@ git commit -m "lint: shared ghsci plugin and no-outline-none rule"
 - Consumes: rule `ghsci/no-outline-none` (Task 1).
 - Produces: `forced-colors.spec.ts` with helper `focusStops(page: Page, presses: number): Promise<{ element: string; outlineStyle: string; outlineWidth: string }[]>` — Task 4 adds tests to the same file.
 
-- [ ] **Step 1: Write the failing e2e test** `forced-colors.spec.ts`, importing `test`/`expect` from `./fixtures` and `installArtifactFixture`, `ARTIFACT_SCENARIOS`, `FIXTURE_PROJECT_ID` from `./artifact-fixtures`.
+- [x] **Step 1: Write the failing e2e test** `forced-colors.spec.ts`, importing `test`/`expect` from `./fixtures` and `installArtifactFixture`, `ARTIFACT_SCENARIOS`, `FIXTURE_PROJECT_ID` from `./artifact-fixtures`.
 
 ```ts
 test('every keyboard focus stop shows an outline in forced colours', async ({ page }) => {
@@ -120,14 +120,14 @@ test('every keyboard focus stop shows an outline in forced colours', async ({ pa
 
 `focusStops` presses Tab `presses` times; after each press, if `document.activeElement` is not `body`, records a short description (`tagName#id.class[0]` + accessible name if any) and its computed `outline-style` / `outline-width`; de-duplicates by element.
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
 Run: `npx playwright test tests/e2e/deterministic/forced-colors.spec.ts`
 Expected: FAIL, the filtered list contains the skip link, buttons and inputs with `outlineStyle: "none"`.
 
-- [ ] **Step 3: Replace `outline-none` with `outline-hidden` everywhere** (keep any variant prefix: `focus:outline-none` → `focus:outline-hidden`, `focus-visible:outline-none` → `focus-visible:outline-hidden`). Mechanical; no other class changes.
+- [x] **Step 3: Replace `outline-none` with `outline-hidden` everywhere** (keep any variant prefix: `focus:outline-none` → `focus:outline-hidden`, `focus-visible:outline-none` → `focus-visible:outline-hidden`). Mechanical; no other class changes.
 
-- [ ] **Step 4: Add the safety net** at the end of `app.css`, outside any `@layer` (unlayered, so it beats utilities):
+- [x] **Step 4: Add the safety net** at the end of `app.css`, outside any `@layer` (unlayered, so it beats utilities):
 
 ```css
 @media (forced-colors: active) {
@@ -138,17 +138,17 @@ Expected: FAIL, the filtered list contains the skip link, buttons and inputs wit
 }
 ```
 
-- [ ] **Step 5: Enable the rule** in a new `eslint.config.js` block: `files: ['src/**/*.{svelte,ts}']`, `ignores: ['src/**/*.test.*', 'src/lib/test/**']`, `plugins: { ghsci }`, `rules: { 'ghsci/no-outline-none': 'error' }`.
+- [x] **Step 5: Enable the rule** in a new `eslint.config.js` block: `files: ['src/**/*.{svelte,ts}']`, `ignores: ['src/**/*.test.*', 'src/lib/test/**']`, `plugins: { ghsci }`, `rules: { 'ghsci/no-outline-none': 'error' }`.
 
-- [ ] **Step 6: Run the gates**
+- [x] **Step 6: Run the gates**
 
 Run: `npm run lint && npm run check && npx playwright test tests/e2e/deterministic/forced-colors.spec.ts`
 Expected: PASS; lint reports no `ghsci/no-outline-none` error.
 
-- [ ] **Step 7: Document** in `18_FRONTEND_ARCHITECTURE.md` § Accessibility, after "Visible focus indicators on every focusable element.":
+- [x] **Step 7: Document** in `18_FRONTEND_ARCHITECTURE.md` § Accessibility, after "Visible focus indicators on every focusable element.":
   "Focus rings are `outline-hidden` plus a ring, never `outline-none`: in forced colours a ring (a box-shadow) disappears and only the outline remains. `ghsci/no-outline-none` enforces it; `app.css` draws a `Highlight` outline on `:focus-visible` in forced colours for third-party markup."
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add -A src eslint.config.js tests/e2e/deterministic/forced-colors.spec.ts ../docs/architecture/18_FRONTEND_ARCHITECTURE.md
@@ -173,37 +173,37 @@ git commit -m "a11y: focus stays visible in forced colours (W1)"
 - Produces: rule `ghsci/main-landmark-in-shell-only`, messageId `main`, message `"Only the shell layouts render <main>; use a <div> or <section>."`. Allowed files: paths ending `src/routes/+layout.svelte` and `src/routes/(auth)/+layout.svelte` (compare with `context.filename`, normalised to `/`).
 - Produces: `STRUCTURE_RULES = ['landmark-no-duplicate-main', 'landmark-one-main', 'page-has-heading-one', 'heading-order', 'landmark-unique']` in `fixtures.ts`; `audit()` returns WCAG and structure violations together.
 
-- [ ] **Step 1: Write the failing rule test**: valid — `<main>` with `filename: '/x/src/routes/+layout.svelte'` and `'/x/src/routes/(auth)/+layout.svelte'`; `<div>` anywhere. Invalid — `<main>` with `filename: '/x/src/lib/components/project/ProjectSelector.svelte'`, error `main`.
+- [x] **Step 1: Write the failing rule test**: valid — `<main>` with `filename: '/x/src/routes/+layout.svelte'` and `'/x/src/routes/(auth)/+layout.svelte'`; `<div>` anywhere. Invalid — `<main>` with `filename: '/x/src/lib/components/project/ProjectSelector.svelte'`, error `main`.
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
 Run: `node --test scripts/main-landmark-in-shell-only.test.mjs`
 Expected: FAIL, module not found.
 
-- [ ] **Step 3: Implement the rule** (visitor on `SvelteElement` whose `name.name === 'main'`), register it in `index.js`, enable it as `'error'`.
+- [x] **Step 3: Implement the rule** (visitor on `SvelteElement` whose `name.name === 'main'`), register it in `index.js`, enable it as `'error'`.
 
-- [ ] **Step 4: Add the structure pass to `audit()`** in `fixtures.ts`: run `new AxeBuilder({ page }).withRules(STRUCTURE_RULES).analyze()` after the WCAG pass and concatenate its `violations`. Rename the assertion labels from `'WCAG 2.2 A/AA violations'` to `'WCAG 2.2 A/AA and page-structure violations'` (both call sites).
+- [x] **Step 4: Add the structure pass to `audit()`** in `fixtures.ts`: run `new AxeBuilder({ page }).withRules(STRUCTURE_RULES).analyze()` after the WCAG pass and concatenate its `violations`. Rename the assertion labels from `'WCAG 2.2 A/AA violations'` to `'WCAG 2.2 A/AA and page-structure violations'` (both call sites).
 
-- [ ] **Step 5: Run the full deterministic suite to see what fails**
+- [x] **Step 5: Run the full deterministic suite to see what fails**
 
 Run: `npx playwright test tests/e2e/deterministic`
 Expected: FAIL on at least `page-has-heading-one` (Analysis, Preferences), `landmark-no-duplicate-main` (projects list), `heading-order`.
 
-- [ ] **Step 6: Fix the markup**
+- [x] **Step 6: Fix the markup**
   - `ProjectSelector.svelte`: `<main …>` → `<div …>`, same classes.
   - Analysis page: first child of the page's root `div`: `<h1 class="sr-only">{m.analysis_page_heading()}</h1>`; add `"analysis_page_heading": "Analysis"` to `en.json`.
   - `LayerPanel` and `DownloadPanel` group headings: `<h3>` → `<h2>`.
   - Preferences section page: `<h1 class="sr-only">{group.label}</h1>` before the `{#await}`.
   - Any further `heading-order` / landmark report from Step 5: fix by changing heading level or landmark element only (no visual change); list each file in the commit message body.
 
-- [ ] **Step 7: Run the gates**
+- [x] **Step 7: Run the gates**
 
 Run: `npm run i18n -- --sort && npm run i18n && npm run lint && npm run check && npx playwright test tests/e2e/deterministic`
 Expected: PASS.
 
-- [ ] **Step 8: Document** in § Accessibility, extending the existing landmark bullet: "One `<h1>` per view (visually hidden where the design has no title) and no skipped heading levels. `ghsci/main-landmark-in-shell-only` keeps `<main>` in the shell layouts; every e2e journey also runs axe's page-structure rules (`STRUCTURE_RULES` in `tests/e2e/deterministic/fixtures.ts`)."
+- [x] **Step 8: Document** in § Accessibility, extending the existing landmark bullet: "One `<h1>` per view (visually hidden where the design has no title) and no skipped heading levels. `ghsci/main-landmark-in-shell-only` keeps `<main>` in the shell layouts; every e2e journey also runs axe's page-structure rules (`STRUCTURE_RULES` in `tests/e2e/deterministic/fixtures.ts`)."
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add -A eslint-rules scripts src messages tests ../docs/architecture/18_FRONTEND_ARCHITECTURE.md eslint.config.js
@@ -225,7 +225,7 @@ git commit -m "a11y: one main landmark, one h1 per view, axe structure rules (W2
 **Interfaces:**
 - Consumes: `forced-colors.spec.ts` and its imports (Task 2).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - In `login-enrollment.svelte.test.ts`:
 
     ```ts
@@ -256,12 +256,12 @@ git commit -m "a11y: one main landmark, one h1 per view, axe structure rules (W2
     });
     ```
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
 Run: `npx vitest run "src/routes/(auth)/login/login-enrollment.svelte.test.ts" && npx playwright test tests/e2e/deterministic/forced-colors.spec.ts`
 Expected: FAIL — `forcedColorAdjust` is `auto`; dot and radios equal the canvas colour.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - QR `<svg>`: add class `forced-color-adjust-none`.
   - `DOT`: append `forced-colors:bg-[CanvasText]` to `ok`, `busy`, `attention`, `error`; `forced-colors:bg-[GrayText]` to `none`.
   - `segmented-progress`: every `TONE` value gains `forced-colors:bg-[Highlight]` (`muted`: `forced-colors:bg-[GrayText]`); the track `div` gains `forced-colors:border forced-colors:border-[CanvasText]`.
@@ -277,14 +277,14 @@ Expected: FAIL — `forcedColorAdjust` is `auto`; dot and radios equal the canva
     }
     ```
 
-- [ ] **Step 4: Run the tests and gates**
+- [x] **Step 4: Run the tests and gates**
 
 Run: `npx vitest run "src/routes/(auth)/login/login-enrollment.svelte.test.ts" src/lib/components/ui && npx playwright test tests/e2e/deterministic/forced-colors.spec.ts && npm run lint && npm run check`
 Expected: PASS. If the selected-option assertion still fails, Chromium is forcing the author's system colour: change the rule to `outline: 2px solid Highlight; outline-offset: -2px;` and assert on `outlineStyle` instead (record which in the commit body).
 
-- [ ] **Step 5: Document** in § Accessibility: "In forced colours, state never rests on a background alone: status dots and progress segments map to system colours in their shared class tables, selected options get `Highlight` from one rule in `app.css`, and the MFA QR code opts out (`forced-color-adjust: none`) because its colours are the information."
+- [x] **Step 5: Document** in § Accessibility: "In forced colours, state never rests on a background alone: status dots and progress segments map to system colours in their shared class tables, selected options get `Highlight` from one rule in `app.css`, and the MFA QR code opts out (`forced-color-adjust: none`) because its colours are the information."
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add -A src tests ../docs/architecture/18_FRONTEND_ARCHITECTURE.md
@@ -306,29 +306,29 @@ git commit -m "a11y: status, selection and QR survive forced colours (W3)"
 - Produces: rule `ghsci/no-px-font-size`, messageId `px`, message `"Font sizes are rem so they follow the user's setting: use text-2xs/text-xs/… or text-[<n>rem]."`. Flags utilities matching `/^text-\[\d+(\.\d+)?px\]$/` and, in a Svelte `<style>` element's text, `/font-size:\s*\d+(\.\d+)?px/`.
 - Produces: Tailwind token `text-2xs` = `0.6875rem`, line height `calc(1 / 0.6875)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - Rule test: valid `class="text-2xs"`, `class="text-[0.8125rem]"`, `class="size-[18px]"`, `<style>p { font-size: 0.75rem }</style>`; invalid `class="text-[11px]"`, `class="md:text-[10.5px]"`, `cn("text-[9px]")`, `<style>p { font-size: 12px }</style>`, all messageId `px`.
   - `css-guards.test.mjs`: reads `src/app.css`, asserts no match for `/font-size:\s*\d+(\.\d+)?px/`, and asserts `--text-2xs: 0.6875rem` is present.
   - `text-scale.svelte.test.ts` (imports `../../app.css`): append `<span class="text-2xs">a</span>` to `document.body`, set `document.documentElement.style.fontSize = '20px'`, expect computed `fontSize` `'13.75px'`; reset the root font size afterwards.
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
 Run: `node --test scripts/no-px-font-size.test.mjs scripts/css-guards.test.mjs && npx vitest run src/lib/a11y/text-scale.svelte.test.ts`
 Expected: FAIL (rule missing, token missing, `text-2xs` unstyled).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - `app.css`: add `@theme { --text-2xs: 0.6875rem; --text-2xs--line-height: calc(1 / 0.6875); }`.
   - Rule file + registration + enable as `'error'`.
   - Codemod: `text-[9px]`, `text-[10px]`, `text-[11px]` → `text-2xs`; `text-[13px]` → `text-[0.8125rem]`; `text-[15px]` → `text-[0.9375rem]`.
 
-- [ ] **Step 4: Run tests and gates**
+- [x] **Step 4: Run tests and gates**
 
 Run: `node --test 'scripts/*.test.mjs' && npx vitest run src/lib/a11y/text-scale.svelte.test.ts && npm run lint && npm run check && npx playwright test tests/e2e/deterministic`
 Expected: PASS (e2e confirms no contrast or layout regressions in the journeys).
 
-- [ ] **Step 5: Document** in § Accessibility: "Font sizes are rem, never px (`ghsci/no-px-font-size`, `scripts/css-guards.test.mjs`); the smallest size is `text-2xs` (0.6875rem, 11 px at default)."
+- [x] **Step 5: Document** in § Accessibility: "Font sizes are rem, never px (`ghsci/no-px-font-size`, `scripts/css-guards.test.mjs`); the smallest size is `text-2xs` (0.6875rem, 11 px at default)."
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add -A eslint-rules scripts src eslint.config.js ../docs/architecture/18_FRONTEND_ARCHITECTURE.md
@@ -352,23 +352,23 @@ git commit -m "a11y: rem font sizes with an 11px floor (W4)"
 - Consumes: `ghsci` plugin (Task 1).
 - Produces: rule `ghsci/table-semantics`, messageIds `scope` ("Every <th> needs scope=\"col\", \"row\", \"colgroup\" or \"rowgroup\".") and `name` ("Name every <table> with a <caption>, aria-label or aria-labelledby."). A `scope` attribute counts whether static or an expression; a `<table>` passes if it has `aria-label`/`aria-labelledby` (static or expression) or a direct child element `caption`.
 
-- [ ] **Step 1: Write the failing rule test**: valid `<table aria-label="x"><tr><th scope="col">a</th></tr></table>`, `<table><caption>c</caption><tr><th scope={s}>a</th></tr></table>`, `<table aria-labelledby="h"></table>`; invalid `<table><tr><th>a</th></tr></table>` (errors: `name`, `scope`), `<table aria-label="x"><tr><th>a</th></tr></table>` (`scope`). (Test fixtures may use raw text: `no-raw-text` is not under test.)
+- [x] **Step 1: Write the failing rule test**: valid `<table aria-label="x"><tr><th scope="col">a</th></tr></table>`, `<table><caption>c</caption><tr><th scope={s}>a</th></tr></table>`, `<table aria-labelledby="h"></table>`; invalid `<table><tr><th>a</th></tr></table>` (errors: `name`, `scope`), `<table aria-label="x"><tr><th>a</th></tr></table>` (`scope`). (Test fixtures may use raw text: `no-raw-text` is not under test.)
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
 Run: `node --test scripts/table-semantics.test.mjs`
 Expected: FAIL, module not found.
 
-- [ ] **Step 3: Implement the rule, register and enable it; fix the four files; add the messages.** Update `a11y_method` in `en.json` to: "The method used is a self-assessment. Every journey in the application's browser test suite is checked automatically against WCAG 2.2 levels A and AA and for page structure, one uses the results map with the keyboard alone, and keyboard focus and state are checked with Windows high-contrast colours emulated. A review with the NVDA and VoiceOver screen readers has not yet been done." Set `PREPARED` to the merge date (`YYYY-MM-DD`).
+- [x] **Step 3: Implement the rule, register and enable it; fix the four files; add the messages.** Update `a11y_method` in `en.json` to: "The method used is a self-assessment. Every journey in the application's browser test suite is checked automatically against WCAG 2.2 levels A and AA and for page structure, one uses the results map with the keyboard alone, and keyboard focus and state are checked with Windows high-contrast colours emulated. A review with the NVDA and VoiceOver screen readers has not yet been done." Set `PREPARED` to the merge date (`YYYY-MM-DD`).
 
-- [ ] **Step 4: Run the gates**
+- [x] **Step 4: Run the gates**
 
 Run: `npm run i18n -- --sort && npm run i18n && node --test 'scripts/*.test.mjs' && npm run lint && npm run check && npx vitest run src/lib/components/admin && npx playwright test tests/e2e/deterministic`
 Expected: PASS. (`a11y_method`'s Spanish draft is now stale; plan 2 re-translates every changed key.)
 
-- [ ] **Step 5: Document** in § Accessibility: "Every `<th>` has `scope` and every `<table>` a name — `<caption>`, `aria-label` or `aria-labelledby` (`ghsci/table-semantics`)."
+- [x] **Step 5: Document** in § Accessibility: "Every `<th>` has `scope` and every `<table>` a name — `<caption>`, `aria-label` or `aria-labelledby` (`ghsci/table-semantics`)."
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add -A eslint-rules scripts src messages eslint.config.js ../docs/architecture/18_FRONTEND_ARCHITECTURE.md
@@ -379,12 +379,12 @@ git commit -m "a11y: table header scope and names; statement method and date (W5
 
 **Files:** none changed unless a check fails.
 
-- [ ] **Step 1: Run every gate from a clean build**
+- [x] **Step 1: Run every gate from a clean build**
 
 Run: `npm ci && npm run lint && npm run check && npm run test && node --test 'scripts/*.test.mjs' && npm run build && npx playwright test tests/e2e/deterministic && npx -y modern-web-guidance@latest legacy-scan src --json`
 Expected: all PASS; `legacy-scan` reports `"totalFindings": 0`; the bundle budget report shows no route grew by more than 15 KiB.
 
-- [ ] **Step 2: Confirm the findings are closed**
+- [x] **Step 2: Confirm the findings are closed**
 
 Run: `grep -rnE "(^|[\s\"'\`:])outline-none" src --include=*.svelte --include=*.ts; grep -rnE "text-\[[0-9.]+px\]" src; grep -rn "<main" src --include=*.svelte`
 Expected: no `outline-none`, no `text-[Npx]`; `<main` only in `src/routes/+layout.svelte` and `src/routes/(auth)/+layout.svelte`.
