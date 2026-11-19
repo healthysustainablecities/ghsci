@@ -173,7 +173,7 @@ async function mount() {
 }
 
 function cardNames(): string[] {
-	return [...document.querySelectorAll('main ul > li a')].map((a) => a.textContent?.trim() ?? '');
+	return [...document.querySelectorAll('ul > li a')].map((a) => a.textContent?.trim() ?? '');
 }
 
 test('cards keep the server order and say each project state in the Overview’s words', async () => {

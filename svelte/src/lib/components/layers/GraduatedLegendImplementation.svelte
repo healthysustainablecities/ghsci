@@ -53,7 +53,7 @@
 	let expanded = $state(window.matchMedia('(min-width: 40rem)').matches);
 
 	const iconButton =
-		'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2';
+		'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2';
 
 	const percent = (share: number) =>
 		formatNumber(share, { style: 'percent', maximumFractionDigits: 0 });
@@ -69,7 +69,7 @@
 
 <div class="space-y-1">
 	<div class="flex items-start gap-0.5">
-		<div class="text-muted-foreground min-w-0 flex-1 pt-1 text-[11px] font-medium">{label}</div>
+		<div class="text-muted-foreground min-w-0 flex-1 pt-1 text-2xs font-medium">{label}</div>
 		{#if about}
 			<IndicatorAbout {label} {about} />
 		{/if}
@@ -104,7 +104,7 @@
 			<div class="flex h-2 overflow-hidden rounded-sm border">
 				<PaletteSwatches colors={scale.colors} layout="flex" />
 			</div>
-			<div class="text-muted-foreground flex justify-between text-[10px] tabular-nums">
+			<div class="text-muted-foreground flex justify-between text-2xs tabular-nums">
 				<span>{compact(scale.min)}</span>
 				<span>{compact(scale.max)}</span>
 			</div>
@@ -112,14 +112,14 @@
 	{/if}
 	<table
 		class={[
-			'w-full text-[11px] tabular-nums transition-opacity',
+			'w-full text-2xs tabular-nums transition-opacity',
 			!visible && 'opacity-40',
 			!expanded && 'sr-only'
 		]}
 		aria-label={m.legend_table_label({ label })}
 		aria-busy={counting}
 	>
-		<thead class="text-muted-foreground text-[10px]">
+		<thead class="text-muted-foreground text-2xs">
 			<tr>
 				<th scope="col" class="pb-0.5 text-left font-medium">{m.legend_column_value()}</th>
 				<th scope="col" class="pb-0.5 text-right font-medium">
@@ -155,6 +155,6 @@
 		</tbody>
 	</table>
 	{#if reference}
-		<p class="text-muted-foreground text-[11px] tabular-nums">{reference}</p>
+		<p class="text-muted-foreground text-2xs tabular-nums">{reference}</p>
 	{/if}
 </div>

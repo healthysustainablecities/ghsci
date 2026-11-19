@@ -146,7 +146,7 @@
 			{id}
 			bind:value
 			placeholder={m.region_search_placeholder()}
-			class="h-full w-full bg-transparent text-sm outline-none"
+			class="h-full w-full bg-transparent text-sm outline-hidden"
 		/>
 		{#if searching}
 			<span class="text-muted-foreground shrink-0 text-xs">{m.region_search_loading()}</span>

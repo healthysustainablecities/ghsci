@@ -198,9 +198,10 @@ def test_final_unified_catalog_count() -> None:
     share (G1, 5), and four destination summaries for each of the nine POI categories
     (G2, 36) = 111. Green space adds the four members of its access family
     (``large_public_green_space``) and green cover at grid and region = 117. Urban heat
-    adds its 16 grid indicators and 15 of them at the region = 148."""
+    adds its 16 grid indicators and 15 of them at the region = 148. The share of
+    people with a heat index adds its grid flag and its regional share = 150."""
     specs = _all_specs()
-    assert len(specs) == 148
+    assert len(specs) == 150
     assert not [s for s in specs if "__legacy" in s.slug]
 
 

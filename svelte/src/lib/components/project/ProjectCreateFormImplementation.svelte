@@ -114,7 +114,7 @@
 >
 	{#if chrome === 'card'}
 		<div class="space-y-1 px-5 pt-5">
-			<h3 id="{uid}-title" class="text-[15px] font-semibold">{m.create_own_title()}</h3>
+			<h3 id="{uid}-title" class="text-[0.9375rem] font-semibold">{m.create_own_title()}</h3>
 			<p class="text-muted-foreground text-sm">
 				{drawBoundary ? m.create_intro_manual() : m.create_intro_search()}
 			</p>
@@ -137,7 +137,7 @@
 				<Button
 					type="button"
 					variant="link"
-					class="h-auto px-0 text-[13px]"
+					class="h-auto px-0 text-[0.8125rem]"
 					onclick={() => {
 						drawBoundary = true;
 						submitted = false;
@@ -202,7 +202,7 @@
 			<Button
 				type="button"
 				variant="link"
-				class="h-auto px-0 text-[13px]"
+				class="h-auto px-0 text-[0.8125rem]"
 				onclick={() => {
 					drawBoundary = false;
 					submitted = false;

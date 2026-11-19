@@ -1000,6 +1000,26 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "area_pop_pct_urban_heat_guhvi_measured": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "urban_heat",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_urban_heat_guhvi_measured': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_urban_heat_guhvi_measured'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Share of people with a heat index, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "area_pop_per_sqkm": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -3088,6 +3108,26 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "pct_urban_heat_guhvi_measured": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "urban_heat",
+      "computation_kind": "composite",
+      "description": "100 if the cell has the index, else 0. A cell without all three sub-indices has none, and none is filled in: this says how much of the city the index speaks for.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid cell with a heat index",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "score_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "pop_daily_living": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -3439,6 +3479,26 @@
       },
       "metadata_json": {},
       "name": "Share of people in the most vulnerable class of urban heat",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_urban_heat_guhvi_measured": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "urban_heat",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_urban_heat_guhvi_measured', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Share of people with a heat index",
       "parameters_json": {},
       "result_grain": "region",
       "status": "active",
@@ -5578,6 +5638,14 @@
         "weight": null
       }
     ],
+    "area_pop_pct_urban_heat_guhvi_measured": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_urban_heat_guhvi_measured",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "area_pop_per_sqkm": [
       {
         "dependency_role": "area",
@@ -6124,6 +6192,14 @@
         "weight": null
       }
     ],
+    "pct_urban_heat_guhvi_measured": [
+      {
+        "dependency_role": "index",
+        "depends_on_slug": "urban_heat_guhvi",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "pop_daily_living": [
       {
         "dependency_role": "cell_value",
@@ -6264,6 +6340,14 @@
       {
         "dependency_role": "cell_value",
         "depends_on_slug": "pct_urban_heat_guhvi_class_5_most_vulnerable",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_urban_heat_guhvi_measured": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_urban_heat_guhvi_measured",
         "metadata_json": {},
         "weight": null
       }
@@ -9015,6 +9099,68 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": "pct_urban_heat_guhvi_class_5_most_vulnerable",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_urban_heat_guhvi_measured": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_urban_heat_guhvi_measured",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "value",
@@ -12414,6 +12560,32 @@
         "required": true
       }
     ],
+    "pct_urban_heat_guhvi_measured": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "urban_heat_guhvi",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "index",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "inside",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "pop_daily_living": [
       {
         "asset_role": null,
@@ -13176,6 +13348,49 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": "pct_urban_heat_guhvi_class_5_most_vulnerable",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_urban_heat_guhvi_measured": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_urban_heat_guhvi_measured",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "cell_value",

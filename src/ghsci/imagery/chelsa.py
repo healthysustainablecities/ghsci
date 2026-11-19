@@ -12,9 +12,9 @@ from datetime import date
 from typing import Any
 
 import numpy as np
-from rasterio.features import geometry_mask, geometry_window
 
 from ghsci.imagery.read import read_with_retry
+from ghsci.imagery.zonal import zonal
 
 URL = (
     "https://os.zhdk.cloud.switch.ch/chelsav2/GLOBAL/climatologies/1981-2010/tasmax/"
@@ -24,19 +24,11 @@ SEASON_MONTHS = 4
 
 
 def monthly_tasmax(region: Any) -> list[float]:
-    """January to December, the mean over ``region`` (EPSG:4326), in the file's units."""
+    """January to December, the coverage-weighted mean over ``region`` (EPSG:4326). It
+    comes in the file's units: exactextract applies the file's scale and offset."""
 
     def month_mean(src: Any) -> float:
-        window = geometry_window(src, [region])
-        values = src.read(1, window=window, masked=True).astype(np.float64)
-        inside = geometry_mask(
-            [region],
-            values.shape,
-            src.window_transform(window),
-            all_touched=True,
-            invert=True,
-        )
-        return float(values[inside].mean() * src.scales[0] + src.offsets[0])
+        return float(zonal(src, [region], ["mean"])["mean"].iloc[0])
 
     return [
         read_with_retry(URL.format(month=month), month_mean) for month in range(1, 13)

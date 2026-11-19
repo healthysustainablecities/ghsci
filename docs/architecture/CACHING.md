@@ -97,7 +97,7 @@ test, and checks that no cache call runs on the loop thread.
 
 ### Image blocks — a second store of the same kind
 
-`cache.dir/imagery/blocks.sqlite` keeps the Sentinel-2 blocks a run has downloaded, for every
+`cache.dir/imagery/blocks.sqlite` keeps the Sentinel-2 and Landsat blocks a run has downloaded, for every
 project and run, so another study area, another project or a changed scene list reads them instead
 of downloading them (`ghsci.imagery.read.block_store`, `read_band`). It is this same
 `SqliteTileStore`, opened by the loaders that read imagery with a budget of 16 GiB and no expiry,
@@ -111,11 +111,26 @@ repair a lost composite, and rebuilding an output asks for no fresher bytes.
 It keeps what costs the download. Green space reads 40 m pixels (`read_window`,
 `sentinel2.index_pass_on_tiles`): each tile on its own pixels, the bands at their stored 40 m level
 and the scene classification at its own 20 m, all through the store and nothing warped remotely.
-So a rebuild asks only for each file's header, whatever the tile's UTM zone. Urban heat still reads
-its 10 m grid the earlier way, until its own design moves it: its near infrared and red blocks are
-kept, its scene classification is asked for again (about 100 KB a scene), and any band not on the
-grid's own pixels is warped whole, every time: a scene from another UTM zone, and its 20 m `swir16`.
-Landsat and `legacy_ee` do not use it.
+So a rebuild asks only for each file's header, whatever the tile's UTM zone. Urban heat reads the
+same way (2026-11-17): the same 40 m level of `nir` and `red` and the same classification blocks, so
+whichever of the two loaders runs second downloads none of them, plus the 40 m level of `swir16`.
+Its Landsat scenes are read on their own 30 m pixels through the store too (`landsat.scene_reader`):
+the quality band whole, the other seven files where it shows a clear pixel. A second project on a
+city, a rebuilt composite or a repair (`force_refresh`) downloads no image block; a repair also
+leaves WorldPop's age files and the climate zone clip where they are, which only `force_redownload`
+fetches again. Green's `legacy_ee` does not use the store.
+
+Urban heat's first runs through it (2026-11-17, the hot season of 2025, `tests/perf/heat_probe.py`,
+imagery only):
+
+| Region | Sentinel-2 / Landsat scenes | Build | On the wire | Kept in the store |
+| ------ | -----: | -----: | -----: | -----: |
+| Las Palmas (fixture region) | 36 / 30 | 22 s | 69 MB | 136 MB |
+| Greater London (its boundary, 1,595 km²) | 324 / 24 | 265 s | 1,794 MB | 3.4 GB |
+
+After the green index's year, Las Palmas's season downloads 65 blocks of `swir16` and its Landsat
+blocks, and nothing else. London at 20 m, for comparison: 570 s, 4,450 MB, 6.9 GB kept, with no
+`nir` or `red` block shared with the green index.
 
 First runs of green space at 40 m, beside today's 10 m code in the same hour (2026-11-16, the scenes
 of 2025, a link of 7 MB/s, `tests/perf/composite_probe.py`):
@@ -201,9 +216,9 @@ season held 10.1 GB), 1.2 to 1.4 GB for Turin at 40 m. The rule that sets how ma
 whatever the machine has: a 10 m build on a machine with less is not provided for.
 Since 2026-11-18 the rule counts 58 bytes a pixel for a pass and 26 more for each layer (84 with
 one layer, 110 with two), where it counted 71 and 80; measured per pass at 40 m, 73 to 75 with one
-layer and 87 to 92 with two, plus 9 a layer while a pass waits. Urban heat reads at 10 m today;
-measured for its move to 40 m, a season at 40 m held 0.65 GB (Las Palmas), 2.2 GB (Tallinn) and 6.1 GB (London's bounding box, 2,900 km²), so a
-machine with 8 GB does not hold a metro.
+layer and 87 to 92 with two, plus 9 a layer while a pass waits. At 40 m a season of urban heat
+held 0.65 GB (Las Palmas), 2.2 GB (Tallinn) and 6.1 GB (London's bounding box, 2,900 km²), so
+a machine with 8 GB does not hold a metro.
 
 At 10 m, before this: Chivasso 2025 (311 scenes, 2.4 GB of
 blocks): 103 s to fill the store, then 16 s to rebuild, 19 s with the study area moved 300 m.

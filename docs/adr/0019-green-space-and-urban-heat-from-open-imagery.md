@@ -91,6 +91,10 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
        - *2026-11-16:* 40 m, not 10 m. It is the stored average legacy read, a sixteenth of the pixels, and each tile
          is read on its own pixels (`docs/superpowers/specs/2026-11-16-green-index-40m-design.md`);
      - for heat:
+       - *2026-11-17:* Sentinel-2 at the same 40 m, through the same read and block store, and Landsat on each
+         scene's own 30 m pixels through that store; values reach 1 km squares and cells by exact coverage
+         (`docs/superpowers/specs/2026-11-13-urban-heat-pipeline-design.md`; the measurements are in
+         `METHODOLOGY_DECISIONS.md`);
        - the CHELSA air-temperature hot season (MODIS and fixed months as settings), on the last complete season;
        - Landsat 8 and 9; surface-reflectance albedo with the published constant;
        - water masked, no land-share damping;

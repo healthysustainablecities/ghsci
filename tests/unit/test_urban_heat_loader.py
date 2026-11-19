@@ -2,22 +2,29 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import date
 from pathlib import Path
 from typing import Any
 
+import geopandas as gpd
 import httpx
 import numpy as np
 import pytest
 import rasterio
+from rasterio.warp import transform_bounds
+from shapely.geometry import box
 
-from ghsci.imagery import chelsa, planetary
+from ghsci._hashing import canonical_digest
+from ghsci.imagery import chelsa, lcz, planetary, sentinel2
 from ghsci.imagery.read import Grid
 from ghsci.loaders._download import DownloadHTTPError
 from ghsci.loaders.builtins import _age_structure, _grdi, _population_countries
 from ghsci.loaders.builtins.urban_heat import (
+    RECIPE_VERSION,
     UrbanHeatLoader,
     _block_mean,
+    _density,
     _land,
     _land_means,
 )
@@ -144,14 +151,167 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
     )
 
 
-def test_the_composites_are_in_the_lattices_crs(
+def test_each_composite_sits_on_its_scenes_own_pixels(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
     context = s2.context(tmp_path, metric_crs="EPSG:3035", **FIXED)
-    UrbanHeatLoader().derive(context, setup["upstreams"])
-    for name in ("landsat.tif", "sentinel2.tif"):
-        with rasterio.open(next(tmp_path.rglob(name))) as src:
-            assert src.crs.to_string() == "EPSG:3035"
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    found = {
+        member.member_name: Path(artifact.root_path) / member.member_name
+        for artifact in batch.required_artifacts
+        for member in artifact.members
+    }
+    with rasterio.open(found["sentinel2.tif"]) as src:
+        assert (src.crs.to_string(), src.res) == (s2.CRS, (40.0, 40.0))
+        assert (src.transform.c % 40, src.transform.f % 40) == (0, 0)
+    with rasterio.open(found["landsat.tif"]) as src:
+        assert (src.crs.to_string(), src.res) == (s2.CRS, (30.0, 30.0))
+        assert (src.transform.c % 30, src.transform.f % 30) == (s2.WEST % 30, 0)
+    assert batch.details_json["sentinel2_resolution_m"] == 40.0
+    # the squares keep the CRS asked for
+    assert batch.details_json["metric_crs"] == "EPSG:3035"
+
+
+def test_a_landsat_scene_of_the_next_zone_reaches_the_cells(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """The season's only Landsat scene is in the next UTM zone: its composite is there,
+    Sentinel-2's is not, and the land mask and the squares cross between them."""
+    west, north = s2.zone33_corner()
+    (tmp_path / "z33").mkdir()
+    setup["scenes"]["landsat-c2-l2"][:] = [
+        s2.landsat_scene(
+            tmp_path / "z33", west=west, north=north, crs="EPSG:32633", size=20
+        )
+    ]
+    batch = UrbanHeatLoader().derive(s2.context(tmp_path, **FIXED), setup["upstreams"])
+    found = {
+        member.member_name: Path(artifact.root_path) / member.member_name
+        for artifact in batch.required_artifacts
+        for member in artifact.members
+    }
+    with rasterio.open(found["landsat.tif"]) as src:
+        assert src.crs.to_string() == "EPSG:32633"
+    with rasterio.open(found["sentinel2.tif"]) as src:
+        assert src.crs.to_string() == s2.CRS
+    v = _values(batch)
+    lst = s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
+    for cell in (setup["west"], setup["east"]):
+        assert v[cell, "lst_c"] == pytest.approx(lst, abs=1e-3)
+        assert v[cell, "albedo"] == pytest.approx(0.198, abs=0.001)
+
+
+def test_water_is_masked_in_the_season_as_cloud_is(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """Scene B sees the east as water: the east keeps scene A's reading alone, 0, where
+    the two scenes' mean would be 1/6."""
+    west = np.zeros((s2.SIZE, s2.SIZE), bool)
+    west[:, : s2.SIZE // 2] = True
+    full = np.full((s2.SIZE, s2.SIZE), 1.0)
+    (tmp_path / "wet").mkdir()
+    wet = s2._item(
+        tmp_path / "wet",
+        "S2B_b",
+        np.where(west, 9, 6),
+        0.4 * full,
+        0.2 * full,
+        0.4 * full,
+    )
+    scenes = setup["scenes"]["sentinel-2-c1-l2a"]
+    scenes[:] = [wet, *(scene for scene in scenes if scene["id"] == "S2A_a")]
+    batch = UrbanHeatLoader().derive(s2.context(tmp_path, **FIXED), setup["upstreams"])
+    v = _values(batch)
+    assert v[setup["east"], "ndvi_hot"] == pytest.approx(0.0, abs=1e-3)
+    assert v[setup["west"], "ndvi_hot"] == pytest.approx(2 / 3, abs=1e-3)
+
+
+def _one_store(monkeypatch: pytest.MonkeyPatch) -> s2.Blocks:
+    """One block store for every run of a test, to look into."""
+    kept = s2.Blocks()
+    monkeypatch.setattr("ghsci.imagery.read.block_store", lambda ctx: nullcontext(kept))
+    return kept
+
+
+def _blank_every_file(scenes: dict[str, list[dict[str, Any]]]) -> None:
+    """Were a file downloaded again, it would hold nothing."""
+    for items in scenes.values():
+        for item in items:
+            for asset in item["assets"].values():
+                s2.blank(asset["href"])
+
+
+def test_heat_finds_the_blocks_green_kept(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _one_store(monkeypatch)
+    items = setup["scenes"]["sentinel-2-c1-l2a"]
+    grid = sentinel2.covering_grid(items, s2.utm_box(0, 400).bounds, 40.0)
+    green = sentinel2.index_pass_on_tiles(grid, [("nir", "red")], blocks=kept)
+    for one in sentinel2.passes(items):
+        green(one)
+    before = set(kept.kept)
+    UrbanHeatLoader().derive(s2.context(tmp_path, **FIXED), setup["upstreams"])
+    files = {Path(key.split("|")[0]).name for key in set(kept.kept) - before}
+    new = {name.split("_")[-1] for name in files if name.startswith("S2")}
+    assert new == {"swir16.tif"}  # no red, near-infrared or classification block
+
+
+def test_a_second_project_and_a_repair_download_no_image_block(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _one_store(monkeypatch)
+    loader, upstreams = UrbanHeatLoader(), setup["upstreams"]
+    first = loader.derive(s2.context(tmp_path / "a", **FIXED), upstreams)
+    count = len(kept.kept)
+    _blank_every_file(setup["scenes"])
+    other = loader.derive(s2.context(tmp_path / "b", **FIXED), upstreams)
+    repair = loader.derive(
+        s2.context(tmp_path / "a", **FIXED).model_copy(update={"force_refresh": True}),
+        upstreams,
+    )
+    assert len(kept.kept) == count  # Landsat's blocks included
+    assert any("T1_lwir11.tif" in key for key in kept.kept)
+    assert other.details_json["sentinel2_composite_cache"] == "built"
+    assert repair.details_json["landsat_composite_cache"] == "forced"
+    assert _values(other) == _values(repair) == _values(first)
+
+
+def test_with_no_store_the_values_are_the_same(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _one_store(monkeypatch)
+    loader, upstreams = UrbanHeatLoader(), setup["upstreams"]
+    stored = loader.derive(s2.context(tmp_path / "a", **FIXED), upstreams)
+    monkeypatch.setattr("ghsci.imagery.read.block_store", lambda ctx: nullcontext(None))
+    plain = loader.derive(s2.context(tmp_path / "b", **FIXED), upstreams)
+    assert kept.kept and _values(plain) == _values(stored)
+
+
+def test_a_season_across_new_year_builds_from_an_empty_store(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    for item in setup["scenes"]["sentinel-2-c1-l2a"]:
+        item["properties"]["datetime"] = "2025-01-05T10:00:00Z"
+    context = s2.context(
+        tmp_path,
+        cache_dir=tmp_path / "cache",  # a real store, with nothing of green's year
+        **FIXED | {"season_start_month": 11, "year": 2024},
+    )
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    assert batch.details_json["hot_season"] == ["2024-11-01", "2025-03-01"]
+    assert _values(batch)[setup["west"], "ndvi_hot"] == pytest.approx(2 / 3, abs=1e-3)
+    assert (tmp_path / "cache" / "imagery" / "blocks.sqlite").exists()
+
+
+def test_a_band_with_no_average_copy_fails_naming_the_file(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    red = setup["scenes"]["sentinel-2-c1-l2a"][0]["assets"]["red"]["href"]
+    with rasterio.open(red, "r+") as dst:
+        dst.update_tags(OVR_RESAMPLING_ALG="NEAREST")
+    with pytest.raises(ValueError, match=r"red\.tif.*not declared average"):
+        UrbanHeatLoader().derive(s2.context(tmp_path, **FIXED), setup["upstreams"])
 
 
 def test_the_composites_are_reused_until_a_scene_list_changes(
@@ -215,6 +375,55 @@ def test_a_gap_in_landsat_is_still_land(tmp_path: Path, setup: dict[str, Any]) -
     assert v[setup["west"], "heat_land_share"] > 0.9
 
 
+def test_a_cell_on_a_square_with_no_value_has_none(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    thermal = np.full((s2.LANDSAT_SIZE, s2.LANDSAT_SIZE), s2.LANDSAT_LST_DN, np.uint16)
+    thermal[:, : s2.LANDSAT_SIZE // 2] = 0  # no temperature west of 210 m
+    setup["scenes"]["landsat-c2-l2"][:] = [s2.landsat_scene(tmp_path, thermal=thermal)]
+
+    def cell(west: float, east: float) -> Any:
+        utm = box(s2.WEST + west, s2.NORTH - 200, s2.WEST + east, s2.NORTH - 100)
+        wgs84 = gpd.GeoSeries([utm], crs=s2.CRS).to_crs(4326).iloc[0]
+        return s2.feature("grid_cell", str(west), wgs84)
+
+    # 1 mm over the edge of the square to its east, as a cell stored in EPSG:4326 can be
+    without, valued = cell(100, 200.001), cell(300, 400)
+    setup["upstreams"]["raster_grid"] = s2.upstream("raster_grid", [without, valued])
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED | {"scale_m": 100.0})
+    v = _values(UrbanHeatLoader().derive(context, setup["upstreams"]))
+    assert v[without.id, "lst_c"] is None
+    lst = s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
+    assert v[valued.id, "lst_c"] == pytest.approx(lst, abs=1e-3)
+
+
+def test_a_square_takes_its_pixels_by_the_share_of_each_in_it(tmp_path: Path) -> None:
+    """A square in another CRS than the pixels, turned 45° to them: a diamond with
+    about half its area on the 2 x 2 pixels in the middle and half on the 100s around
+    them. Its value is the pixels' mean by the area of each inside it, to within a
+    thousandth: a warp's average of the same pixels is 0.2 off."""
+    from pyproj import Transformer
+
+    crs = "EPSG:32638"  # north is up at 45°E, where EPSG:3995 turns it by 45°
+    west, north = 500_000.0, 7_750_000.0
+    pixels = np.full((6, 6), 100.0, np.float32)
+    pixels[2:4, 2:4] = [[1.0, 2.0], [3.0, 4.0]]
+    fine = Grid(crs, west, north, 100.0, 6, 6)
+    profile = fine.profile(1, "float32", np.nan)
+    side = 400 / 2**0.5  # its corners reach 200 m from the middle, along the pixels
+    x, y = Transformer.from_crs(crs, "EPSG:3995", always_xy=True).transform(
+        west + 300, north - 300
+    )
+    lattice = Grid("EPSG:3995", x - side / 2, y + side / 2, side, 1, 1)
+    [diamond] = gpd.GeoSeries(lattice.squares(), crs=lattice.crs).to_crs(crs)
+    inside = np.array([diamond.intersection(pixel).area for pixel in fine.squares()])
+    by_area = float((inside * pixels.ravel()).sum() / inside.sum())
+    assert 45 < by_area < 55
+    assert _block_mean(pixels, profile, lattice)[0, 0] == pytest.approx(
+        by_area, abs=1e-3
+    )
+
+
 def _composite(path: Path, layer: np.ndarray, readings: np.ndarray) -> Path:
     bands = np.stack([layer, layer, readings, readings]).astype(np.float32)
     grid = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, layer.shape[1], layer.shape[0])
@@ -226,7 +435,7 @@ def _composite(path: Path, layer: np.ndarray, readings: np.ndarray) -> Path:
 def test_land_is_what_sentinel_2_sees_regularly(tmp_path: Path) -> None:
     readings = np.array([[50.0, 50.0], [5.0, 4.0]])
     tif = _composite(tmp_path / "s.tif", np.ones((2, 2)), readings)
-    land, _, _ = _land(tif)
+    land, _ = _land(tif)
     # 10 % of the most-seen pixels' 50 readings
     assert land.tolist() == [[1, 1], [1, 0]]
 
@@ -246,6 +455,60 @@ def test_a_cold_reading_at_sea_stays_out_of_the_layer(tmp_path: Path) -> None:
     lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 20.0, 1, 1)
     assert _land_means(tif, land, lattice)[0][0, 0] == pytest.approx(30.0)
     assert _block_mean(*land, lattice)[0, 0] == pytest.approx(0.5)
+
+
+def test_population_splits_across_squares_and_conserves() -> None:
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 1000.0, 2, 2)
+    # a 1 km cell with 750 m of its width in the west and of its height in the north
+    utm = box(s2.WEST + 250, s2.NORTH - 1250, s2.WEST + 1250, s2.NORTH - 250)
+    geometry = gpd.GeoSeries([utm], crs=s2.CRS).to_crs(4326).iloc[0]
+    cell = s2.feature("grid_cell", "c", geometry)
+    grid = s2.upstream("raster_grid", [cell])
+    grid.applied["observations"] = [_Observation(cell.id, 1600.0)]  # type: ignore[index]
+    density = _density(grid, [cell], [geometry], lattice)
+    np.testing.assert_allclose(density, [[900, 300], [300, 100]], rtol=1e-5)
+    assert density.sum() == pytest.approx(1600.0)  # squares of 1 km²
+
+
+def test_a_cell_with_no_population_observation_counts_zero() -> None:
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 400.0, 1, 1)
+    counted = s2.feature("grid_cell", "a", s2.utm_box(0, 200))
+    silent = s2.feature("grid_cell", "b", s2.utm_box(200, 400))
+    grid = s2.upstream("raster_grid", [counted, silent])
+    grid.applied["observations"] = [_Observation(counted.id, 16.0)]  # type: ignore[index]
+    geometries = [s2.utm_box(0, 200), s2.utm_box(200, 400)]
+    density = _density(grid, [counted, silent], geometries, lattice)
+    assert density[0, 0] == pytest.approx(16.0 / 0.16)
+
+
+def test_no_cells_is_no_people() -> None:
+    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 400.0, 1, 1)
+    grid = s2.upstream("raster_grid", [])
+    assert _density(grid, [], [], lattice).tolist() == [[0.0]]
+
+
+def test_the_zones_are_not_taken_for_the_old_metric_copy(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """At 100 m the lattice is the very grid that copy was cached by, nearest-resampled."""
+    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED | {"scale_m": 100.0})
+    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    zones = next(
+        artifact.root_path
+        for artifact in batch.required_artifacts
+        if artifact.members[0].member_name == "lcz.tif"
+    )
+    west, south, east, north = s2.utm_box(0, 400).bounds
+    bounds = transform_bounds("EPSG:4326", s2.CRS, west, south, east, north)
+    old_key = canonical_digest(
+        {
+            "recipe": RECIPE_VERSION,
+            "sensor": "lcz",
+            "grid": Grid.covering(s2.CRS, bounds, 100.0).__dict__,
+            "source": lcz.URL,
+        }
+    )
+    assert old_key[:16] not in str(zones)
 
 
 def test_a_land_share_reaches_the_cells_and_a_scene_free_season_has_none(
@@ -269,6 +532,55 @@ def test_each_age_band_of_the_country_is_read(
         "ITA/v1/1km_ua/constrained/ita_t_05_2025_CN_1km_R2025A_UA_v1.tif"
     )
     assert setup["urls"][-1].endswith("ita_t_90_2025_CN_1km_R2025A_UA_v1.tif")
+
+
+def test_a_repair_downloads_no_country_again(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """A repair rebuilds outputs; WorldPop's files are a source, as image blocks are."""
+    loader, context = UrbanHeatLoader(), s2.context(tmp_path, **FIXED)
+    loader.derive(context, setup["upstreams"])
+    asked = len(setup["urls"])
+    repair = context.model_copy(update={"force_refresh": True})
+    loader.derive(repair, setup["upstreams"])
+    assert len(setup["urls"]) == asked
+
+
+def test_a_repair_reads_the_zone_map_once_and_fresh_sources_read_it_again(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The zone map is a source too: a repair rebuilds the composites, not its clip."""
+    clips: list[Path] = []
+    clip = lcz.clip
+
+    def counted(lattice: Grid, out: Path) -> None:
+        clips.append(out)
+        clip(lattice, out)
+
+    monkeypatch.setattr(lcz, "clip", counted)
+    loader, context = UrbanHeatLoader(), s2.context(tmp_path, **FIXED)
+    loader.derive(context, setup["upstreams"])
+    repair = context.model_copy(update={"force_refresh": True})
+    repaired = loader.derive(repair, setup["upstreams"])
+    assert len(clips) == 1
+    assert repaired.details_json["lcz_cache"] == "hit"
+    assert repaired.details_json["landsat_composite_cache"] == "forced"
+    fresh = repair.model_copy(update={"source_update_mode": "force_redownload"})
+    loader.derive(fresh, setup["upstreams"])
+    assert len(clips) == 2
+
+
+def test_fresh_sources_download_the_country_again(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    loader, context = UrbanHeatLoader(), s2.context(tmp_path, **FIXED)
+    loader.derive(context, setup["upstreams"])
+    asked = len(setup["urls"])
+    fresh = context.model_copy(
+        update={"force_refresh": True, "source_update_mode": "force_redownload"}
+    )
+    loader.derive(fresh, setup["upstreams"])
+    assert len(setup["urls"]) == 2 * asked
 
 
 def test_a_year_past_the_product_reads_its_last_year(
@@ -485,7 +797,8 @@ def test_enabled_plans_the_loader_after_the_grid() -> None:
     params = loader_settings_identities(config)["urban_heat"]
     assert params["year"] == config.target_year
     assert params["scale_m"] == 500
-    assert params["metric_crs"] == "EPSG:32633"
+    # the squares sit in the region's own UTM zone, whatever the project's metric CRS
+    assert "metric_crs" not in params
     assert params["region_record_ref"] == "project_region"
     assert params["acquisition_region_record_ref"] != "project_region"
 

@@ -5,10 +5,17 @@ ADR 0019, reviewed profile. The loader finds the region's hot season
 has ended in the project's year. Over the acquisition region it composites:
 
 - every Tier 1 Landsat 8 and 9 surface-temperature scene of the season, as land surface
-  temperature and surface-reflectance albedo (``ghsci.imagery.landsat``);
-- every Sentinel-2 L2A scene of the season under ``max_scene_cloud_pct``, as NDVI and NDBI,
-  with water masked as well as cloud, so that water does not score as sensitive. A pixel
-  counts once per satellite pass (``ghsci.imagery.sentinel2.index_pass``).
+  temperature and surface-reflectance albedo, on the scenes' own 30 m pixels
+  (``ghsci.imagery.landsat``);
+- every Sentinel-2 L2A scene of the season under ``max_scene_cloud_pct``, as NDVI and NDBI
+  from the 40 m averages each file keeps, on the tiles' own pixels, with water masked as
+  well as cloud, so that water does not score as sensitive. A pixel counts once per
+  satellite pass, and only when every classification pixel under it is clear
+  (``ghsci.imagery.sentinel2.index_pass_on_tiles``, the green index's read).
+
+Nothing is warped remotely, and every block read goes through the shared image block store
+(``ghsci.imagery.read.block_store``): the red, near-infrared and classification blocks are
+the green index's, and a second project, a repair or a rebuilt composite downloads none.
 
 Each composite is cached by its grid and exact list of scene ids, so a new or reprocessed
 scene builds a new composite, and the run records which scenes it used.
@@ -25,16 +32,18 @@ pixels enter a layer. Landsat's own count cannot say this: its temperature has f
 over dry land.
 
 Each layer is then averaged over the squares of a ``scale_m`` lattice on multiples of
-``scale_m`` in the project's metric CRS, which is the published 1 km scale and shares the
-corners of a legacy grid. Population density is the project's own ``population_total``
-over the same squares. A project grid cell takes the coverage-weighted mean of the squares
-it touches (exactextract), so the published scale holds on any project grid.
+``scale_m`` in the region's own UTM zone (``metric_crs`` overrides it), which is the
+published 1 km scale, each pixel counting by the share of it in the square
+(``ghsci.imagery.zonal``). Population density is the project's own ``population_total``
+over the same squares, each cell split over them by the share of it in each. A project
+grid cell takes the coverage-weighted mean of the squares it touches, so the published
+scale holds on any project grid.
 
 Three inputs do not depend on the season:
 
 - ``lcz_rank``: the local climate zone covering most of each square, ranked by the heat
-  it keeps (``ghsci.imagery.lcz``). A rank has no mean, so a cell takes the square under
-  its centre;
+  it keeps (``ghsci.imagery.lcz``). A rank has no mean, so a cell takes the rank covering
+  most of it;
 - ``popv_pct`` and ``cdr``: WorldPop's age structure of the year, on WorldPop's own 1 km
   pixels, as a ratio of coverage-weighted people, so that a pixel counts by how many
   people live in it;
@@ -83,7 +92,7 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 _LOG = logging.getLogger(__name__)
 
 #: Moves every cached composite when the way one is built changes.
-RECIPE_VERSION = "2"
+RECIPE_VERSION = "3"
 
 #: The layers of each composite, and their units.
 _LANDSAT_LAYERS = {"lst_c": "degC", "albedo": "fraction"}
@@ -106,8 +115,9 @@ _CELL_KEYS = (
 )
 OBSERVATION_KEYS = (*_CELL_KEYS, *_SEASON_KEYS)
 
-_SENTINEL2_RES_M = 10.0
-_LANDSAT_RES_M = 30.0
+#: The pixels Sentinel-2 is read at: the average each file keeps, the green index's
+#: (ADR 0019). Not a setting.
+_SENTINEL2_RES_M = 40.0
 #: Scene classification 6: water is masked here, not only cloud.
 _SCL_WATER = 6
 #: Land is seen at least this share of how often the region's most-seen pixels are, the
@@ -168,71 +178,53 @@ class UrbanHeatExpectations(ExpectationSet):
     """``0``: a season with no clear scene and no population writes none."""
 
 
-def _under_centres(
-    geometries: list[Any], lattice: Any
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The row and column of the square of ``lattice`` under each geometry's centre,
-    and whether there is one."""
-    import shapely
-
-    from ghsci.spatial.geo import reproject_coordinates
-
-    centres = shapely.centroid(geometries)
-    x, y = reproject_coordinates(
-        shapely.get_x(centres),
-        shapely.get_y(centres),
-        src_crs="EPSG:4326",
-        dst_crs=lattice.crs,
-    )
-    col = ((x - lattice.west) // lattice.res).astype(np.int64)
-    row = ((lattice.north - y) // lattice.res).astype(np.int64)
-    inside = (0 <= row) & (row < lattice.height) & (0 <= col) & (col < lattice.width)
-    return row, col, inside
-
-
 def _density(
     grid_result: LoaderRunResult, cells: list[Any], geometries: list[Any], lattice: Any
 ) -> np.ndarray:
     """People per km² in each square of ``lattice``: the project's ``population_total``,
-    each cell counted in the square under its centre."""
-    population = {
-        o.feature_id: float(o.value_numeric)
-        for o in grid_result.applied.get("observations", [])
-        if o.attribute_key == "population_total" and o.value_numeric is not None
-    }
-    density = np.zeros(lattice.shape)
-    if not cells:
-        return density
-    row, col, inside = _under_centres(geometries, lattice)
-    people = np.array([population.get(cell.id, 0.0) for cell in cells])
-    np.add.at(density, (row[inside], col[inside]), people[inside])
-    return np.asarray(density / (lattice.res / 1000) ** 2)
+    each cell split over the squares by the share of its area in each. A cell with no
+    such observation counts 0."""
+    import shapely
+
+    from ghsci.spatial.geo import reproject_many
+
+    density = np.zeros(lattice.width * lattice.height)
+    if cells:
+        population = {
+            o.feature_id: float(o.value_numeric)
+            for o in grid_result.applied.get("observations", [])
+            if o.attribute_key == "population_total" and o.value_numeric is not None
+        }
+        metric = reproject_many(geometries, src_crs="EPSG:4326", dst_crs=lattice.crs)
+        squares = np.array(lattice.squares(), dtype=object)
+        square_at, cell_at = shapely.STRtree(metric).query(
+            squares, predicate="intersects"
+        )
+        share = np.minimum(
+            shapely.area(shapely.intersection(squares[square_at], metric[cell_at]))
+            / shapely.area(metric[cell_at]),
+            1.0,
+        )
+        people = np.array([population.get(cell.id, 0.0) for cell in cells])
+        np.add.at(density, square_at, people[cell_at] * share)
+    return np.asarray(density.reshape(lattice.shape) / (lattice.res / 1000) ** 2)
 
 
 def _block_mean(
-    pixels: np.ndarray, transform: Any, crs: Any, lattice: Any
+    pixels: np.ndarray, profile: dict[str, Any], lattice: Any
 ) -> np.ndarray:
-    """``pixels``, NaN where empty, averaged over the squares of ``lattice``."""
-    from rasterio.enums import Resampling
-    from rasterio.warp import reproject
+    """``pixels``, NaN where empty, averaged over the squares of ``lattice``, each pixel
+    counting by the share of it in the square."""
+    from ghsci.imagery.zonal import band_means
 
-    block = np.full(lattice.shape, np.nan, np.float32)
-    reproject(
-        pixels,
-        block,
-        src_transform=transform,
-        src_crs=crs,
-        src_nodata=np.nan,
-        dst_transform=lattice.transform,
-        dst_crs=lattice.crs,
-        dst_nodata=np.nan,
-        resampling=Resampling.average,
+    means = band_means(
+        pixels[np.newaxis], profile, lattice.squares(), geometry_crs=lattice.crs
     )
-    return block
+    return means[:, 0].reshape(lattice.shape)
 
 
-def _land(sentinel2: Path) -> tuple[np.ndarray, Any, Any]:
-    """The pixels of a Sentinel-2 composite that are land, 1 or 0, and their grid."""
+def _land(sentinel2: Path) -> tuple[np.ndarray, dict[str, Any]]:
+    """The pixels of a Sentinel-2 composite that are land, 1 or 0, and their profile."""
     import rasterio
 
     with rasterio.open(sentinel2) as src:
@@ -240,25 +232,25 @@ def _land(sentinel2: Path) -> tuple[np.ndarray, Any, Any]:
         seen = readings[readings > 0]
         usual = np.percentile(seen, _MOST_SEEN_PERCENTILE) if seen.size else np.inf
         land = (readings >= _LAND_SEEN_SHARE * usual).astype(np.float32)
-        return land, src.transform, src.crs
+        return land, dict(src.profile)
 
 
 def _land_means(
-    composite: Path, land: tuple[np.ndarray, Any, Any], lattice: Any
+    composite: Path, land: tuple[np.ndarray, dict[str, Any]], lattice: Any
 ) -> list[np.ndarray]:
     """The two layers of a composite on the lattice, from its land pixels alone."""
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.warp import reproject
 
-    mask, land_transform, land_crs = land
+    mask, profile = land
     with rasterio.open(composite) as src:
         on_pixels = np.zeros(src.shape, np.float32)
         reproject(
             mask,
             on_pixels,
-            src_transform=land_transform,
-            src_crs=land_crs,
+            src_transform=profile["transform"],
+            src_crs=profile["crs"],
             dst_transform=src.transform,
             dst_crs=src.crs,
             resampling=Resampling.average,
@@ -266,8 +258,7 @@ def _land_means(
         return [
             _block_mean(
                 np.where(on_pixels >= 0.5, src.read(band), np.nan),
-                src.transform,
-                src.crs,
+                dict(src.profile),
                 lattice,
             )
             for band in (1, 2)
@@ -439,14 +430,12 @@ class UrbanHeatLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        import rasterio
-        from rasterio.transform import array_bounds
         from rasterio.warp import transform_bounds
 
         from ghsci.imagery import landsat, lcz, sentinel2
         from ghsci.imagery.composite import DEFAULT_READS, SCL_EXCLUDED, build_composite
-        from ghsci.imagery.read import Grid, block_store, read_onto
-        from ghsci.imagery.zonal import band_means, block_means
+        from ghsci.imagery.read import Grid, block_store
+        from ghsci.imagery.zonal import block_means, squares_to_cells
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.roi._geometry import resolve_metric_crs
 
@@ -474,12 +463,15 @@ class UrbanHeatLoader:
             "hot_season": [start, end],
             "monthly_tasmax": source.metadata["monthly_tasmax"],
         }
-        # the composites share the lattice's CRS: an average across CRSs takes each
-        # square's bounding box in the source, a wider area wherever the two are rotated
+        # the squares: fixed by the region, so a change in the scene mix cannot move them
         metric_crs = resolve_metric_crs(acquisition, p.metric_crs)
         bounds = transform_bounds("EPSG:4326", metric_crs, *acquisition.bounds)
         lattice = Grid.covering(metric_crs, bounds, p.scale_m)
-        details |= {"metric_crs": metric_crs, "scale_m": p.scale_m}
+        details |= {
+            "metric_crs": metric_crs,
+            "scale_m": p.scale_m,
+            "sentinel2_resolution_m": _SENTINEL2_RES_M,
+        }
 
         kept: list[RequiredArtifact] = []
 
@@ -489,8 +481,11 @@ class UrbanHeatLoader:
             grid: Grid,
             inputs: dict[str, Any],
             build: Callable[[Path], None],
+            *,
+            force: bool,
         ) -> ac.CacheBuildResult:
-            """``<name>.tif`` on ``grid``, built once for ``inputs``."""
+            """``<name>.tif`` on ``grid``, built once for ``inputs``; again with
+            ``force``."""
             key = canonical_digest(
                 {
                     "recipe": RECIPE_VERSION,
@@ -509,7 +504,7 @@ class UrbanHeatLoader:
                 producer="ghsci.loaders.urban_heat",
                 producer_version=RECIPE_VERSION,
                 input_manifest=inputs | {"grid": grid.__dict__},
-                force=ctx.force_refresh,
+                force=force,
             )
             # a reused run never opens it: declared, it survives the run's pruning
             kept.append(ac.required_artifact(artifact, [f"{name}.tif"]))
@@ -518,18 +513,19 @@ class UrbanHeatLoader:
         def composite(
             name: str,
             items: list[dict[str, Any]],
-            res: float,
-            reader: Any,
+            covering: Callable[[list[dict[str, Any]]], Grid],
+            reader: Callable[[Grid], Any],
             observations: list[Any] | None = None,
             reads: int = DEFAULT_READS,
         ) -> Path | None:
-            """A sensor's composite, ``None`` with no scene. ``observations`` are what
-            ``reader`` takes, when that is not ``items``."""
+            """A sensor's composite on the grid ``covering`` gives its scenes, ``None``
+            with no scene. ``observations`` are what ``reader`` takes, when that is not
+            ``items``."""
             details[f"{name}_scene_ids"] = [str(i["id"]) for i in items]
             if not items:
                 _LOG.warning("urban_heat: no %s scene for %s to %s", name, start, end)
                 return None
-            grid = Grid.covering(metric_crs, bounds, res)
+            grid = covering(items)
             used: list[int] = []
 
             def build(staging: Path) -> None:
@@ -550,24 +546,29 @@ class UrbanHeatLoader:
                 grid,
                 {"scenes": details[f"{name}_scene_ids"]},
                 build,
+                # an output: a repair builds it again, from the block store
+                force=ctx.force_refresh,
             )
             details[f"{name}_composite_cache"] = artifact.outcome
             if used:
                 details[f"{name}_scenes_with_clear_pixels"] = used[0]
             return Path(artifact.root_path) / f"{name}.tif"
 
-        landsat_tif = composite(
-            "landsat",
-            source.metadata["landsat"],
-            _LANDSAT_RES_M,
-            landsat.scene_reader,
-        )
+        # each sensor on its scenes' own pixels, every block through the one store
         with block_store(ctx) as blocks:
+            landsat_tif = composite(
+                "landsat",
+                source.metadata["landsat"],
+                lambda items: landsat.covering_grid(items, acquisition.bounds),
+                lambda grid: landsat.scene_reader(grid, blocks=blocks),
+            )
             sentinel2_tif = composite(
                 "sentinel2",
                 source.metadata["sentinel2"],
-                _SENTINEL2_RES_M,
-                lambda grid: sentinel2.index_pass(
+                lambda items: sentinel2.covering_grid(
+                    items, acquisition.bounds, _SENTINEL2_RES_M
+                ),
+                lambda grid: sentinel2.index_pass_on_tiles(
                     grid,
                     [("nir", "red"), ("swir16", "nir")],
                     SCL_EXCLUDED | {_SCL_WATER},
@@ -584,14 +585,14 @@ class UrbanHeatLoader:
         ]
         geometries = [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in cells]
         density = _density(upstreams["raster_grid"], cells, geometries, lattice)
-        empty = np.full(lattice.shape, np.nan, np.float32)
+        empty = np.full(lattice.shape, np.nan)
         thermal, indices, land_share = [empty, empty], [empty, empty], empty
         if sentinel2_tif is None:
             if landsat_tif is not None:
                 thermal = block_means(landsat_tif, 2, lattice)
         else:
             land = _land(sentinel2_tif)
-            land_share = _block_mean(land[0], land[1], land[2], lattice)
+            land_share = _block_mean(*land, lattice)
             indices = _land_means(sentinel2_tif, land, lattice)
             if landsat_tif is not None:
                 thermal = _land_means(landsat_tif, land, lattice)
@@ -601,33 +602,26 @@ class UrbanHeatLoader:
             _DENSITY_KEY: "people/km2",
             _LAND_SHARE_KEY: "fraction",
         }
-        stats = band_means(
-            np.stack([*thermal, *indices, density.astype(np.float32), land_share]),
-            lattice.profile(len(keys), "float32", np.nan),
-            geometries,
+        stats = squares_to_cells(
+            np.stack([*thermal, *indices, density, land_share]), lattice, geometries
         )
         columns = {
             key: (unit, stats[:, column])
             for column, (key, unit) in enumerate(keys.items())
         }
 
-        zones_grid = Grid.covering(
-            metric_crs,
-            array_bounds(lattice.height, lattice.width, lattice.transform),
-            lcz.RES_M,
+        zones = cached(
+            "lcz",
+            "lcz_zones",
+            lattice,
+            {"source": lcz.URL, "pixels": "native"},
+            lambda staging: lcz.clip(lattice, staging / "lcz.tif"),
+            # a source, as an image block is: only fresh sources read the map again
+            force=ctx.source_update_mode == "force_redownload",
         )
-
-        def read_zones(staging: Path) -> None:
-            profile = zones_grid.profile(1, "uint8", 0)
-            with rasterio.open(staging / "lcz.tif", "w", **profile) as zones:
-                zones.write(read_onto(lcz.URL, zones_grid), 1)
-
-        zones = cached("lcz", "lcz_zones", zones_grid, {"source": lcz.URL}, read_zones)
         details |= {"lcz_version": lcz.VERSION, "lcz_cache": zones.outcome}
         ranks = lcz.heat_rank(zones.root_path / "lcz.tif", lattice)
-        row, col, inside = _under_centres(geometries, lattice)
-        columns[_LCZ_KEY] = ("rank", np.full(len(cells), np.nan))
-        columns[_LCZ_KEY][1][inside] = ranks[row[inside], col[inside]]
+        columns[_LCZ_KEY] = ("rank", lcz.cell_rank(ranks, lattice, geometries))
 
         columns |= _demography(ctx, p.year, acquisition, geometries, details)
         columns |= _deprivation(

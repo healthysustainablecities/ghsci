@@ -170,7 +170,7 @@
 		<div class="bg-background fixed inset-0 flex flex-col overflow-hidden">
 			<a
 				href="#main-content"
-				class="bg-background text-foreground focus:ring-ring fixed top-2 left-2 z-[100] -translate-y-16 rounded-md px-3 py-2 text-sm font-medium shadow-lg focus:translate-y-0 focus:ring-2 focus:outline-none"
+				class="bg-background text-foreground focus:ring-ring fixed top-2 left-2 z-[100] -translate-y-16 rounded-md px-3 py-2 text-sm font-medium shadow-lg focus:translate-y-0 focus:ring-2 focus:outline-hidden"
 			>
 				{m.skip_to_main()}
 			</a>
@@ -178,7 +178,7 @@
 			<main
 				id="main-content"
 				tabindex="-1"
-				class="min-h-0 flex-1 overflow-auto overscroll-contain focus:outline-none"
+				class="min-h-0 flex-1 overflow-auto overscroll-contain focus:outline-hidden"
 			>
 				{@render children()}
 			</main>

@@ -27,7 +27,7 @@
 	>
 		{@render children()}
 		<DialogPrimitive.Close
-			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring absolute top-4 right-4 inline-flex size-7 items-center justify-center rounded-md outline-none focus-visible:ring-2"
+			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring absolute top-4 right-4 inline-flex size-7 items-center justify-center rounded-md outline-hidden focus-visible:ring-2"
 			aria-label={m.dialog_close()}
 		>
 			<X class="size-4" aria-hidden="true" />

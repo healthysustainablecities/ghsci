@@ -240,7 +240,7 @@
 										<div>
 											{#if block.title}
 												<h3
-													class="text-muted-foreground mb-1.5 text-[11px] font-semibold tracking-wide uppercase"
+													class="text-muted-foreground mb-1.5 text-2xs font-semibold tracking-wide uppercase"
 												>
 													{block.title}
 												</h3>
