@@ -143,7 +143,9 @@ jobs:
     name: Python — lint, type-check, Tier 1-2, report PDFs
     needs: changes
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    timeout-minutes: 15
+    # Tier 1-2 alone takes about twelve minutes when the box runs other jobs
+    # beside it; at 15 the job was cancelled with every test already green.
+    timeout-minutes: 25
     env:
       # The Makefile leaves out the `pipeline` tests when this is set.
       SKIP_PIPELINE: ${{ needs.changes.outputs.pipeline != 'true' && '1' || '' }}
