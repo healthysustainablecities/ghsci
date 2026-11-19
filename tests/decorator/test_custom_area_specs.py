@@ -22,8 +22,8 @@ SPECS = {spec.slug: spec for spec in indicator_registry.all_specs()}
 AREA_SPECS = [spec for spec in SPECS.values() if spec.result_grain == "custom_area"]
 
 
-def test_the_grain_has_its_68_indicators_under_one_prefix() -> None:
-    assert len(AREA_SPECS) == 68
+def test_the_grain_has_its_69_indicators_under_one_prefix() -> None:
+    assert len(AREA_SPECS) == 69
     assert all(spec.slug.startswith("area_") for spec in AREA_SPECS)
 
 
@@ -33,7 +33,7 @@ def test_every_weighted_region_rollup_has_a_twin_with_its_unit_and_topic() -> No
         for rollup in ROLLUPS
         if rollup.to_grain == "region" and rollup.weighting == "population"
     ]
-    assert len(weighted) == 33
+    assert len(weighted) == 34
     for rollup in weighted:
         twin = SPECS[area_slug(rollup.slug)]
         assert twin.unit == rollup.unit
@@ -55,7 +55,7 @@ def test_twins_are_exactly_the_per_person_and_per_km2_figures() -> None:
     assert len(z_scores) == 3
     no_twin = z_scores | {"area_pop_all_cities_walkability"}
     assert set(AREA_TWINS) == weighted - no_twin
-    assert len(AREA_TWINS) == 36
+    assert len(AREA_TWINS) == 37
     for region_slug in AREA_TWINS.values():
         assert SPECS[region_slug].result_grain == "region"
 

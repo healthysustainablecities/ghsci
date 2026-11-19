@@ -5,8 +5,8 @@
 
 ``REGION`` is a city of ``tests/fixtures/legacy_ee`` (``lp``, ``tll``, ...) or a file
 GeoPandas reads. Prints one JSON line. ``green`` is a cold run of the loader's own
-composite (``reviewed``); ``heat`` is urban heat's NDVI and NDBI as that loader builds
-them, with no block store.
+composite (``reviewed``); ``heat`` is urban heat's NDVI and NDBI as that loader built
+them at 10 m, with no block store. ``heat_probe.py`` builds them as it does now.
 
 A script, not a test: it reads a year of scenes. It imports only names older than the
 40 m read, so the same file runs against an earlier checkout
@@ -84,26 +84,29 @@ def _wire_bytes(keys: set[str]) -> int:
         return sum(pool.map(size, by_file.items()))
 
 
+class Recorded:
+    """A block store that adds to ``keys`` every block it is given: one downloaded."""
+
+    def __init__(self, kept: Any, keys: set[str]) -> None:
+        self.kept, self.keys = kept, keys
+
+    def get(self, key: str) -> bytes | None:
+        return self.kept.get(key)
+
+    def set(self, key: str, value: bytes, timeout: int | None = None) -> bool:
+        self.keys.add(key)
+        return bool(self.kept.set(key, value, timeout))
+
+
 def green(region: Any, res: float, year: int) -> dict[str, Any]:
     keys: set[str] = set()
     seconds: list[float] = []
     store, build = read.block_store, composite.build_composite
 
-    class Recorded:
-        def __init__(self, kept: Any) -> None:
-            self.kept = kept
-
-        def get(self, key: str) -> bytes | None:
-            return self.kept.get(key)
-
-        def set(self, key: str, value: bytes, timeout: int | None = None) -> bool:
-            keys.add(key)
-            return self.kept.set(key, value, timeout)
-
     @contextmanager
     def recording(ctx: Any) -> Any:
         with store(ctx) as kept:
-            yield Recorded(kept)
+            yield Recorded(kept, keys)
 
     def timed(*args: Any, **kwargs: Any) -> int:
         start = time.perf_counter()

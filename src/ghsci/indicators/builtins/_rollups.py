@@ -42,6 +42,7 @@ from ghsci.indicators.builtins.urban_heat import (
     GUHVI_SLUG,
     HEAT_INPUTS,
     HEAT_SUB_INDICES,
+    MEASURED_SLUG,
     MOST_VULNERABLE_SLUG,
 )
 from ghsci.indicators.idl import (
@@ -404,8 +405,9 @@ def _reference_shares() -> list[Rollup]:
 
 
 def _heat_rollups() -> list[Rollup]:
-    """The people's view of the heat index: each input, sub-index and the index, and
-    the share of people in its most vulnerable class, as population-weighted means."""
+    """The people's view of the heat index: each input, sub-index and the index, the
+    share of people in its most vulnerable class and the share who have an index at
+    all, as population-weighted means."""
     inputs = [
         Rollup(
             base_slug=spec.slug,
@@ -448,6 +450,7 @@ def _heat_rollups() -> list[Rollup]:
                 "Share of people in the most vulnerable class of urban heat",
                 "percent_0_100",
             ),
+            (MEASURED_SLUG, "Share of people with a heat index", "percent_0_100"),
         )
     ]
     return [*inputs, *scores]

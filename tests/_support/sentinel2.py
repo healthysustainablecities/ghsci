@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,20 @@ def utm_box(x0: float, x1: float) -> Any:
     return gpd.GeoSeries([utm], crs=CRS).to_crs(4326).iloc[0]
 
 
+def inside_square(grid: Any) -> np.ndarray:
+    """The pixels of ``grid`` (a ``ghsci.imagery.read.Grid``) whose centre is in the
+    square."""
+    from pyproj import Transformer
+
+    x, y = Transformer.from_crs(grid.crs, CRS, always_xy=True).transform(
+        *np.meshgrid(
+            grid.west + (np.arange(grid.width) + 0.5) * grid.res,
+            grid.north - (np.arange(grid.height) + 0.5) * grid.res,
+        )
+    )
+    return (x > WEST) & (x < WEST + 400) & (y > NORTH - 400) & (y < NORTH)
+
+
 def zone33_corner() -> tuple[float, float]:
     """The top-left corner, in EPSG:32633, of a 600 m tile that holds the square with
     100 m to spare: a tile of the next UTM zone, as a pass near a zone's edge has."""
@@ -69,10 +84,10 @@ def _tif(
     west: float = WEST,
     north: float = NORTH,
     crs: str = CRS,
-    copies: bool = False,
+    copies: Sequence[int] = (),
 ) -> str:
-    """``pixels`` as a GeoTIFF; with ``copies``, its 20 m and 40 m averages too, said
-    to be averages, as Earth Search writes a band."""
+    """``pixels`` as a GeoTIFF; with ``copies``, its averages over that many pixels each
+    way too, said to be averages, as Earth Search writes a band."""
     with rasterio.open(
         path,
         "w",
@@ -86,7 +101,7 @@ def _tif(
     ) as dst:
         dst.write(pixels, 1)
         if copies:
-            dst.build_overviews([2, 4], Resampling.average)
+            dst.build_overviews(list(copies), Resampling.average)
             dst.update_tags(OVR_RESAMPLING_ALG="AVERAGE")
     return str(path)
 
@@ -162,10 +177,13 @@ def _item(
     crs: str = CRS,
 ) -> dict[str, Any]:
     """A scene as Earth Search holds it. All four arrays are per 10 m pixel; the
-    classification is kept at 20 m (``scl[::2, ::2]``: give classes constant over each
-    20 m pixel), and the bands at 10 m with their average copies."""
+    classification and short-wave infrared are kept at 20 m (``[::2, ::2]``: give values
+    constant over each 20 m pixel), and every band with its average copies down to
+    40 m."""
 
-    def asset(key: str, pixels: np.ndarray, res: int) -> dict[str, Any]:
+    def asset(
+        key: str, pixels: np.ndarray, res: int, copies: Sequence[int] = ()
+    ) -> dict[str, Any]:
         href = _tif(
             tmp / f"{name}_{key}.tif",
             pixels,
@@ -173,7 +191,7 @@ def _item(
             west=west,
             north=north,
             crs=crs,
-            copies=res == 10,
+            copies=copies,
         )
         return {
             "href": href,
@@ -192,9 +210,9 @@ def _item(
         },
         "assets": {
             "scl": asset("scl", scl[::2, ::2].astype(np.uint8), 20),
-            "nir": asset("nir", _dn(nir), 10) | band,
-            "red": asset("red", _dn(red), 10) | band,
-            "swir16": asset("swir16", _dn(swir16), 10) | band,
+            "nir": asset("nir", _dn(nir), 10, (2, 4)) | band,
+            "red": asset("red", _dn(red), 10, (2, 4)) | band,
+            "swir16": asset("swir16", _dn(swir16)[::2, ::2], 20, (2,)) | band,
         },
     }
 
@@ -463,10 +481,14 @@ def landsat_scene(
     radsat: np.ndarray | None = None,
     thermal: np.ndarray | None = None,
     category: str = "T1",
+    west: float = WEST,
+    north: float = NORTH,
+    crs: str = CRS,
+    size: int = LANDSAT_SIZE,
 ) -> dict[str, Any]:
     """A Landsat scene of the square, by default clear, one temperature and one
-    reflectance everywhere."""
-    shape = (LANDSAT_SIZE, LANDSAT_SIZE)
+    reflectance everywhere; its grid on the item, as Planetary Computer gives it."""
+    shape = (size, size)
     bands = {
         "qa_pixel": np.zeros(shape, np.uint16) if qa is None else qa,
         "qa_radsat": np.zeros(shape, np.uint16) if radsat is None else radsat,
@@ -481,14 +503,21 @@ def landsat_scene(
     return {
         "id": f"LC09_{category}",
         "properties": {
-            "proj:code": CRS,
+            "proj:code": crs,
+            "proj:transform": [30, 0, west, 0, -30, north],
+            "proj:shape": [size, size],
             "landsat:collection_category": category,
             "landsat:correction": "L2SP",
         },
         "assets": {
             band: {
                 "href": _tif(
-                    tmp / f"{category}_{band}.tif", pixels.astype(np.uint16), 30
+                    tmp / f"{category}_{band}.tif",
+                    pixels.astype(np.uint16),
+                    30,
+                    west=west,
+                    north=north,
+                    crs=crs,
                 )
             }
             for band, pixels in bands.items()
