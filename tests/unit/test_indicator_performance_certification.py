@@ -64,7 +64,8 @@ def test_rollup_catalog_is_classified_by_shared_execution_pattern() -> None:
     # share (S5.2) + the below-the-median share (G1).
     # ... + the green space destination's regional share (LPUGS).
     # ... + the population-weighted heat figures (15).
-    assert len(inventory["relational_rollup.weighted_mean"]) == 33
+    # ... + the share of people with a heat index.
+    assert len(inventory["relational_rollup.weighted_mean"]) == 34
     # ... plus the four columns of legacy's population grid (S3.6): area, population,
     # intersection count and intersection density. ... plus each destination
     # category's per-cell count (G2, 9). -2 (ratios): ``population_per_sqkm`` and

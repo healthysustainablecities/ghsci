@@ -2373,7 +2373,7 @@ not a change to this one.
 
 ## The heat season is the climate's hottest four months, and the heat inputs fix legacy's defects
 
-**What we do.** With `urban_heat.enabled` (off by default, so no imagery is fetched), `UrbanHeatLoader` writes the
+**What we do.** For every project, `UrbanHeatLoader` writes the
 satellite and population inputs of the heat vulnerability index onto the project's grid cells (ADR 0019,
 `docs/architecture/specs/loaders/urban_heat.md`):
 - the hot season is the four consecutive months with the highest CHELSA V2.1 1981-2010 maximum air temperature over the
@@ -2384,10 +2384,10 @@ satellite and population inputs of the heat vulnerability index onto the project
 - NDVI and NDBI come from every Sentinel-2 L2A scene of the season, masked by scene classification, water included, one
   satellite pass being one observation where tiles overlap;
 - population density is the project's own population grid;
-- every layer is averaged over 1 km squares in the project's metric CRS, and a grid cell takes the coverage-weighted
-  mean of the squares it touches;
+- every layer is averaged over 1 km squares in the region's own UTM zone, and a grid cell takes the coverage-weighted
+  mean of the squares it touches (the two sections below say how the pixels are read and moved);
 - the local climate zone is the one covering most of each square on Demuzere et al.'s v3 map, ranked by the heat it
-  keeps in legacy's order, and a cell takes the rank of the square under its centre, because a rank has no mean;
+  keeps in legacy's order, and a cell takes the rank covering most of it, because a rank has no mean;
 - the share aged under 5 or 65 and over and the child dependency ratio come from WorldPop R2025A 1 km for the project's
   year, as ratios of the people in WorldPop's own pixels;
 - SHDI and IMR are GRDI v1's own components, as a coverage-weighted mean of GRDI's pixels, from a copy each deployment
@@ -2424,6 +2424,124 @@ same files.
 
 **What would change our mind.** Evidence that the surface-temperature season predicts heat health outcomes better than
 the air-temperature one.
+
+## Heat reads the 40 m averages each file keeps, and each sensor on its own pixels
+
+**What we do.** The default heat method reads Sentinel-2 as the green index does (`sentinel2.index_pass_on_tiles`): red,
+near infrared and short-wave infrared from the 40 m average each band's file keeps on Earth Search, the scene
+classification at its own 20 m, every tile on its own pixels. A 40 m pixel counts in a pass only when all four
+classification pixels under it are clear and not water. Landsat is read on each scene's own 30 m pixels. Both go block by
+block through the shared image block store (`CACHING.md`): the red, near-infrared and classification blocks are the green
+index's, and a second project on a city, a repair or a rebuilt composite downloads no image block. 40 m is a constant,
+not a setting.
+
+Five rules then move the values (ADR 0021 had left heat's lattice "to revisit"):
+- the 1 km squares sit in the region's own UTM zone, whatever the project's metric CRS, so they move neither with that
+  CRS nor with the mix of scenes;
+- a square takes each layer from its pixels by the share of each pixel inside it, and a cell from the squares it touches
+  the same way, through one function (`ghsci.imagery.zonal`). 40 m and 30 m pixels do not nest in the squares, and a
+  composite can be in the next UTM zone;
+- a cell's people are split over the squares by the share of the cell in each, not given to the square under its centre;
+- the climate zone is read on the map's own pixels. A square takes the zone covering most of it and a cell the rank
+  covering most of it, the higher one in a tie, and a square with no zone has none;
+- CHELSA's regional mean counts a border pixel by the share of it inside the region.
+
+**Why.** Speed, with nothing fetched twice. Every project measures heat, so its first run has to be short: at 10 m a
+London-size area took 69 minutes, 68 of them Sentinel-2. The 40 m copy holds a sixteenth of the pixels and is their true
+average. Legacy read far coarser data: Earth Engine served its 1 km request from the 640 m level of its Sentinel-2
+pyramid and the 960 m level of Landsat's (parity study, rule 1). And 640 m is a whole multiple of 40 m counted from a
+tile's corner, so the replica of legacy (`legacy_ee`, still to come) builds Earth Engine's blocks from these same stored
+pixels, and from Landsat's own pixels.
+
+**The alternative.** 20 m, the classification's own pixel, which loses no shoreline pixel (below). It costs two and a
+half times the download (London: 4.5 GB against 1.8 GB), and its red and near-infrared blocks are not the green index's,
+so one band would be downloaded at two levels. 10 m is the earlier read. For Landsat, the earlier read warped every file
+remotely onto a grid on multiples of 30 m and kept nothing; Landsat's pixel corners sit on odd multiples of 15 m, so
+that grid resampled every scene by half a pixel.
+
+**Evidence.** Measured on 2026-11-17 on the seven reference cities, for the hot season of 2025, on each city's 1 km
+squares that touch the region, both sides built from the same scenes (`tests/integration/test_urban_heat_40m_live.py`,
+`tests/perf/heat_probe.py`). The design had set margins before measuring: for 40 m against 10 m an RMSE of at most 0.01
+for each index and at most 5 % of cells changing class; for Landsat against the earlier warp 0.05 °C and 0.002 of albedo.
+They did not all hold.
+
+Sentinel-2, RMSE at 1 km, NDVI / NDBI:
+
+| City | 40 m against 10 m, every square | Squares all land | Squares under half land | Cells changing class | 20 m against 10 m, every square |
+| ---- | ---- | ---- | ---- | ---- | ---- |
+| Las Palmas | 0.0038 / 0.0055 | 0.0016 / 0.0031 | 0.0070 / 0.0084 | 6 of 57 | 0.0008 / 0.0033 |
+| Olomouc | 0.0054 / 0.0059 | 0.0042 / 0.0054 | one square | 2 of 46 | 0.0014 / 0.0030 |
+| Wellington | 0.0162 / 0.0102 | 0.0041 / 0.0053 | 0.0399 / 0.0220 | 4 of 227 | 0.0026 / 0.0049 |
+| Tallinn | 0.0430 / 0.0255 | 0.0079 / 0.0103 | 0.1001 / 0.0563 | 3 of 202 | 0.0104 / 0.0132 |
+| Santo Domingo | 0.0073 / 0.0067 | 0.0060 / 0.0056 | 0.0177 / 0.0150 | 2 of 65 | 0.0025 / 0.0036 |
+| Copenhagen | 0.0149 / 0.0181 | 0.0069 / 0.0134 | 0.0337 / 0.0282 | 2 of 121 | 0.0029 / 0.0088 |
+| Djibouti | 0.0042 / 0.0034 | 0.0014 / 0.0013 | 0.0090 / 0.0071 | 2 of 139 | 0.0006 / 0.0013 |
+
+Three coastal cities are over 0.01, and the gap is at the water's edge: a 40 m pixel that holds any water is left out
+whole, where the 10 m read kept its land, so a square that is mostly water takes its value from fewer and greener pixels
+(NDVI higher by 0.02 to 0.06 there). Inland a smaller shift of the same sign remains (Tallinn: +0.007 NDVI, -0.009
+NDBI), and a city's own 0 to 100 scoring takes most of a uniform shift out: classes change in 1.4 % to 4.3 % of cells in
+six cities. Las Palmas's 6 of 57 is over 5 %, and it is inside the measure's own noise: moving Landsat by 15 m (below)
+changes 6 of its 57 cells too. The classes were computed on legacy's 1 km cells, with the imagery inputs from each side
+and every other input legacy's own.
+
+Landsat, RMSE at 1 km, land surface temperature / albedo:
+
+| City | Own pixels against the earlier warp | Own pixels against a warp onto the scenes' own grid | Cells changing class, own pixels against the earlier warp |
+| ---- | ---- | ---- | ---- |
+| Las Palmas | 0.135 °C / 0.0035 | 0.000 °C / 0.0000 | 6 of 57 |
+| Olomouc | 0.162 °C / 0.0010 | 0.010 °C / 0.0001 | 6 of 45 |
+| Wellington | 0.092 °C / 0.0014 | 0.004 °C / 0.0001 | 0 of 227 |
+| Tallinn | 0.140 °C / 0.0022 | 0.003 °C / 0.0000 | 7 of 202 |
+| Santo Domingo | 0.089 °C / 0.0007 | 0.000 °C / 0.0000 | 0 of 65 |
+| Copenhagen | 0.079 °C / 0.0014 | 0.003 °C / 0.0001 | 2 of 121 |
+| Djibouti | 0.243 °C / 0.0028 | 0.000 °C / 0.0000 | 6 of 139 |
+
+The read is the pixels: against a warp onto the scenes' own grid it is the same where a season's scenes are in one UTM
+zone, and within 0.01 °C where a scene of the next zone is moved (by exact coordinates here, by GDAL's approximation in
+the warp). The 0.08 to 0.24 °C against the earlier warp is that warp's half pixel. Olomouc keeps its coverage: 15.5 % of
+pixels and 58 of 150 squares have a temperature, against 15.7 % and 57 with the earlier warp.
+
+The project owner kept 40 m and Landsat's own pixels on 2026-11-17, on this table. The live test now asserts guards set
+after measuring, at about one and a half times the largest value seen (0.02 on all-land squares, 15 % of cells, 0.02 °C
+on the scenes' own grid), so a read that gets worse is seen. They are not the margins set before.
+
+Speed and reuse, same day, empty block store, imagery only: Greater London's real boundary
+(1,595 km², 324 Sentinel-2 and 24 Landsat scenes) in 265 s (Sentinel-2 192 s, Landsat 71 s), 1.8 GB downloaded, where a
+London-size area took 69 minutes; Las Palmas in 22 s. After the green index, heat's only Sentinel-2 download is
+short-wave infrared (65 blocks for Las Palmas); after heat, the green index downloads 242 of its 382 blocks, the ones
+heat had not fetched.
+
+**What would change our mind.** A use of the index at the shoreline, where the pixels 40 m leaves out matter: then 20 m
+for heat alone, at the cost above.
+
+## A cell with no temperature has no heat index, and the app says how many people have one
+
+**What we do.** Landsat's surface temperature has fixed gaps over dry land, where no emissivity was ever measured. A
+square with no temperature has none, a cell on such squares has no `lst_c`, so no exposure score, and so no index and no
+class: the index needs all three sub-indices. Nothing is filled in and nothing is scored from two. An overlap thinner
+than a hundred-thousandth of a square does not hand a cell its neighbour's value. `pct_urban_heat_guhvi_measured` is 100
+for a cell with an index and 0 for one without, and its regional figure, "People with a heat index", is the share of the
+city's people the index speaks for.
+
+**Why.** It is what the public indices of this kind do with a missing input (CDC's Heat and Health Index and Social
+Vulnerability Index leave the unit unscored), and a number built from two thirds of an index does not mean what the
+other cells' numbers mean. Saying how many people are covered keeps the gap in view.
+
+**The alternative.** Legacy's behaviour, which its documentation does not state. Both are in its module
+(`_earth_engine_indicators.py`, branch `earth-engine` @ `9bdbad12`):
+- each input's score is `normalised_band.unmask(0)`, so a missing input scores 0, the least vulnerable;
+- each sub-index and the index are `reduce(ee.Reducer.mean())`, which skips a missing band, so a cell with no
+  temperature gets an index from the other two sub-indices.
+
+Rebuilding the temperature inside the gaps from the same overpass was measured (15 scenes in five cities, 0.17 to 1.37 °C
+RMSE against USGS where it exists) and set aside: inside a gap there is nothing to check it against.
+
+**Evidence.** In Olomouc legacy has a temperature in 97 of its 141 cells and an index in all 141: 44 cells carry an index
+of two sub-indices. On the same cells the app's run of 2026-11-17 has a temperature in 53 and leaves 88 blank
+(`tests/integration/test_urban_heat_live.py`).
+
+**What would change our mind.** A second open source of surface temperature that fills the gaps and can be checked.
 
 ## Only land sets a city's heat scale
 

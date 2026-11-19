@@ -219,7 +219,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +1 (G1): the regional below-the-25-city-median share.
         # +1 (LPUGS): the regional share of the green space destination.
         # +15 (urban heat): its population-weighted regional figures.
-        "rollup_pushdown": 42,
+        # +1 (urban heat): the regional share of people with an index.
+        "rollup_pushdown": 43,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.
         # +2 (S4.4): the cells the two regional intersection indicators count in.
@@ -238,7 +239,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # ``area_pop_z_*`` walkability z-scores.
         # +3 (results by area): the areas, cells and sentinel of
         # ``area_pop_all_cities_walkability``.
-        "feature_spatial_pushdown": 219,
+        # +3 (urban heat): the areas, cells and sentinel of the area twin of the share
+        # of people with an index.
+        "feature_spatial_pushdown": 222,
         # +18 (G2): the destination points each category's grid and regional count
         # read (coordinates + ``category_id``).
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
@@ -270,15 +273,16 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # flag the class, and the 15 area twins their grid base.
         # +3 (ADR 0021): the ``area_pop_z_*`` twins each read their cell z-score.
         # +1 (results by area): ``area_pop_all_cities_walkability`` reads its cell index.
-        "result_values_pushdown": 135,
+        # +2 (urban heat): the with-an-index flag reads the index, its area twin the flag.
+        "result_values_pushdown": 137,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and
         # ``intersection_count`` keep theirs.
         "feature_attribute_grouped": 2,
         # Urban heat: which cells count as the city, for the sub-indices that score on
-        # its range and for the classes.
-        "feature_attribute_values": 3,
+        # its range and for the classes; and every cell, for the with-an-index flag.
+        "feature_attribute_values": 4,
         # The flat observations are the 25-city benchmark reference read by
         # ``sp_walkability_index``, ``all_cities_walkability`` and its three ``z_*``
         # terms (+3, G1) — one row on a singleton feature, where the projection
@@ -301,7 +305,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +3 (ADR 0021): the ``area_pop_z_*`` twins each read ``population_total``.
         # +1 (results by area): ``area_pop_all_cities_walkability`` reads
         # ``population_total``.
-        "observation_values_pushdown": 69,
+        # +1 (urban heat): the people of the area twin of the with-an-index share.
+        "observation_values_pushdown": 70,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

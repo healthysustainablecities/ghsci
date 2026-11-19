@@ -55,7 +55,7 @@
 			<SliderPrimitive.Thumb
 				index={thumb.index}
 				aria-label={ariaLabel}
-				class="border-primary bg-background ring-ring block size-4 shrink-0 rounded-full border shadow transition-[color,box-shadow] focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+				class="border-primary bg-background ring-ring block size-4 shrink-0 rounded-full border shadow transition-[color,box-shadow] focus-visible:ring-2 focus-visible:outline-hidden disabled:pointer-events-none disabled:opacity-50"
 			/>
 		{/each}
 	{/snippet}

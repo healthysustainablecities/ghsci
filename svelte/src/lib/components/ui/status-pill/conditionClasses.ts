@@ -6,11 +6,11 @@
 import type { Condition } from '#lib/workflow/vocabulary.js';
 
 const DOT: Record<Condition, string> = {
-	none: 'bg-muted-foreground/35',
-	ok: 'bg-ok',
-	busy: 'bg-busy',
-	attention: 'bg-attention',
-	error: 'bg-destructive'
+	none: 'bg-muted-foreground/35 forced-colors:bg-[GrayText]',
+	ok: 'bg-ok forced-colors:bg-[CanvasText]',
+	busy: 'bg-busy forced-colors:bg-[CanvasText]',
+	attention: 'bg-attention forced-colors:bg-[CanvasText]',
+	error: 'bg-destructive forced-colors:bg-[CanvasText]'
 };
 
 // Text needs more contrast than a dot, so it uses the lighter -foreground pair.

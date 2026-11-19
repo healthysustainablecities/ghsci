@@ -7,7 +7,7 @@ import { defineConfig } from 'eslint/config';
 import globals from 'globals';
 import ts from 'typescript-eslint';
 import { loadConfig } from '@sveltejs/load-config';
-import noRawText from './eslint-rules/no-raw-text.js';
+import ghsci from './eslint-rules/index.js';
 
 const svelteConfig = (await loadConfig('./', { traverse: false }))?.config;
 
@@ -82,7 +82,27 @@ export default defineConfig(
 			'src/**/*Harness*.svelte',
 			'src/lib/test/**'
 		],
-		plugins: { ghsci: { rules: { 'no-raw-text': noRawText } } },
+		plugins: { ghsci },
 		rules: { 'ghsci/no-raw-text': 'error' }
+	},
+	{
+		// outline-none removes the focus ring entirely, including in forced
+		// colours where it cannot be redrawn with a custom style; outline-hidden
+		// is the accessible replacement (see eslint-rules/no-outline-none.js).
+		// <main> outside the shell layouts risks landmark-no-duplicate-main once
+		// mounted inside the layout's own <main> (see
+		// eslint-rules/main-landmark-in-shell-only.js).
+		// px font sizes don't follow the user's text-size setting; rem sizes do
+		// (see eslint-rules/no-px-font-size.js). Every <th> needs scope and every
+		// <table> a name (see eslint-rules/table-semantics.js).
+		files: ['src/**/*.{svelte,ts}'],
+		ignores: ['src/**/*.test.*', 'src/lib/test/**'],
+		plugins: { ghsci },
+		rules: {
+			'ghsci/no-outline-none': 'error',
+			'ghsci/main-landmark-in-shell-only': 'error',
+			'ghsci/no-px-font-size': 'error',
+			'ghsci/table-semantics': 'error'
+		}
 	}
 );

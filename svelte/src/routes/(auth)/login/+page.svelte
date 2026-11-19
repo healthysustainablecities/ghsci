@@ -197,9 +197,11 @@
 						<!-- Drawn from uqr's module matrix rather than its SVG string, so
 							 there is no `{@html}` to justify. Always black on white, never
 							 themed: a QR needs real contrast in the light the camera sees,
-							 and a dark-mode inversion is a scan that silently fails. -->
+							 and a dark-mode inversion is a scan that silently fails —
+							 `forced-color-adjust-none` keeps forced-colours mode from
+							 repainting it to the system palette for the same reason. -->
 						<svg
-							class="mx-auto block h-40 w-40 rounded bg-white p-2"
+							class="forced-color-adjust-none mx-auto block h-40 w-40 rounded bg-white p-2"
 							viewBox="0 0 {enrollQr.size} {enrollQr.size}"
 							role="img"
 							aria-label="Authenticator setup QR code"

@@ -13,6 +13,10 @@ import css from 'maplibre-gl/dist/maplibre-gl.css?inline';
 if (typeof document !== 'undefined' && !document.querySelector('style[data-maplibre-gl]')) {
 	const style = document.createElement('style');
 	style.dataset.maplibreGl = '';
+	// MapLibre's stylesheet sets `outline: none` on its zoom/compass controls at
+	// `.maplibregl-ctrl-group button` (specificity 0,1,1). app.css's forced-colours
+	// `:focus-visible` safety net is `!important`, so it beats this regardless of
+	// specificity or cascade order — no per-widget override needed here.
 	style.textContent = css;
 	// Ahead of the app's own stylesheets, where `app.css` used to import it, so an
 	// app rule that overrides MapLibre still comes later in the cascade.

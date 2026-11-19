@@ -24,7 +24,7 @@
 		{sideOffset}
 		data-slot="popover-content"
 		class={cn(
-			'bg-popover text-popover-foreground z-50 rounded-md border shadow-md outline-none',
+			'bg-popover text-popover-foreground z-50 rounded-md border shadow-md outline-hidden',
 			className
 		)}
 		{...restProps}

@@ -213,7 +213,7 @@ class ProjectConfig(BaseModel):
 
     urban_heat: UrbanHeatConfig = UrbanHeatConfig()
     """Urban heat from Landsat and Sentinel-2 imagery (the inputs of the heat
-    vulnerability index). Off by default: no imagery is fetched unless enabled."""
+    vulnerability index), measured for every project."""
 
     aggregation: AggregationConfig = CanonicalGridAggregation(method="canonical")
     """The project's aggregation support — the analysis lattice every

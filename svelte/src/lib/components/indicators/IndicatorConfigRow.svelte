@@ -39,12 +39,12 @@
 	</div>
 
 	{#if disabled}
-		<span class="text-muted-foreground rounded-full border px-2 py-0.5 text-[11px]">
+		<span class="text-muted-foreground rounded-full border px-2 py-0.5 text-2xs">
 			{m.indicator_wont_compute()}
 		</span>
 	{:else if overrideCount > 0}
 		<span
-			class="border-primary/30 bg-primary/5 text-primary rounded-full border px-2 py-0.5 text-[11px] font-medium"
+			class="border-primary/30 bg-primary/5 text-primary rounded-full border px-2 py-0.5 text-2xs font-medium"
 		>
 			{m.indicator_overrides({ count: overrideCount })}
 		</span>

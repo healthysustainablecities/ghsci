@@ -59,7 +59,7 @@
 		title={`Style ${label}`}
 		data-testid={`layer-style-${slug}`}
 		class={[
-			'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2',
+			'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2',
 			className
 		]}
 	>
@@ -69,14 +69,14 @@
 	<Popover.Content
 		align="end"
 		sideOffset={6}
-		class="bg-popover text-popover-foreground z-50 w-64 rounded-lg border p-3 shadow-md outline-none"
+		class="bg-popover text-popover-foreground z-50 w-64 rounded-lg border p-3 shadow-md outline-hidden"
 	>
 		<div class="flex items-center justify-between gap-2">
 			<p class="truncate text-xs font-semibold">{label}</p>
 			{#if overridden}
 				<button
 					type="button"
-					class="text-muted-foreground hover:text-accent-foreground inline-flex shrink-0 items-center gap-1 text-[11px]"
+					class="text-muted-foreground hover:text-accent-foreground inline-flex shrink-0 items-center gap-1 text-2xs"
 					aria-label={`Reset ${label} to defaults`}
 					data-testid={`layer-style-reset-${slug}`}
 					onclick={() => prefsStore.resetLayer(slug)}
@@ -88,7 +88,7 @@
 		</div>
 
 		{#if choropleth}
-			<p class="text-muted-foreground mt-2 mb-2 text-[11px]">
+			<p class="text-muted-foreground mt-2 mb-2 text-2xs">
 				Graduated colours come from the app-wide palette.
 			</p>
 			<PaletteSelect class="grid max-h-56 grid-cols-1 gap-1.5 overflow-y-auto" />
@@ -97,7 +97,7 @@
 				<div class="flex items-center justify-between gap-2">
 					<span class="text-muted-foreground text-xs">{spec.target} color</span>
 					<div class="flex items-center gap-2">
-						<span class="text-muted-foreground font-mono text-[11px] uppercase">
+						<span class="text-muted-foreground font-mono text-2xs uppercase">
 							{style.color}
 						</span>
 						<ColorInput
@@ -129,7 +129,7 @@
 				<div class="space-y-1.5">
 					<div class="flex items-center justify-between gap-2">
 						<span class="text-muted-foreground text-xs">Opacity</span>
-						<span class="text-muted-foreground font-mono text-[11px]">{pct(style.opacity)}</span>
+						<span class="text-muted-foreground font-mono text-2xs">{pct(style.opacity)}</span>
 					</div>
 					<Slider
 						value={style.opacity}

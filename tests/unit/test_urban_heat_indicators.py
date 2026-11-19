@@ -184,6 +184,18 @@ def test_the_most_vulnerable_class_is_100() -> None:
     assert _result(batch) == {"a": 100.0, "b": 0.0}
 
 
+def test_a_cell_with_an_index_counts_100_and_one_without_counts_0() -> None:
+    inputs = {"index": {"a": 41.0}, "inside": {"a": 1.0, "b": 1.0, "c": None}}
+    batch = heat.pct_urban_heat_guhvi_measured(CTX, inputs, None)
+    assert _result(batch) == {"a": 100.0, "b": 0.0, "c": 0.0}
+
+
+def test_the_share_of_people_with_an_index_reaches_the_city() -> None:
+    spec = indicator_registry.get_spec("pop_pct_urban_heat_guhvi_measured")
+    assert (spec.result_grain, spec.unit) == ("region", "percent_0_100")
+    assert spec.name == "Share of people with a heat index"
+
+
 def test_a_raw_input_passes_its_observation_through() -> None:
     batch = heat.urban_heat_land_surface_temp_c(CTX, {"value": {"a": 39.5}}, None)
     assert _result(batch) == {"a": 39.5}
@@ -210,12 +222,9 @@ def empty_backend(tmp_path: Path) -> Iterator[Any]:
         yield db.open_project_backend(ProjectId(uuid4()))
 
 
-def _family(enabled: bool, backend: Any) -> set[str]:
-    config = make_project_config().model_copy(
-        update={"urban_heat": UrbanHeatConfig(enabled=enabled)}
-    )
+def _family(backend: Any) -> set[str]:
     slugs = _resolve_schedulable_indicator_slugs(
-        loader_classes=planned_loader_classes(config),
+        loader_classes=planned_loader_classes(make_project_config()),
         project_backend=backend,
         params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
@@ -226,14 +235,13 @@ def _family(enabled: bool, backend: Any) -> set[str]:
     }
 
 
-def test_the_family_is_scheduled_only_with_urban_heat(empty_backend: Any) -> None:
-    assert _family(False, empty_backend) == set()
-    assert len(_family(True, empty_backend)) == 31
+def test_the_family_is_scheduled_for_every_project(empty_backend: Any) -> None:
+    assert len(_family(empty_backend)) == 33
 
 
 def test_each_family_reaches_the_map_and_the_city_but_the_class() -> None:
     families = {m.key: m for m in published_metrics() if m.topic == "urban_heat"}
-    assert len(families) == 16
+    assert len(families) == 17
     for key, family in families.items():
         grains = {g.grain for g in family.grains}
         assert grains == (

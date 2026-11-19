@@ -52,7 +52,7 @@
 					aria-labelledby="{uid}-{choice.value}-name"
 					aria-describedby="{uid}-{choice.value}-desc"
 					class={cn(
-						'focus-visible:ring-ring flex w-full items-start gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none',
+						'focus-visible:ring-ring flex w-full items-start gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-hidden',
 						checked ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
 					)}
 				>

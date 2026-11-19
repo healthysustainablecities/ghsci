@@ -106,7 +106,7 @@
 				<button
 					type="button"
 					title={tile.hint}
-					class="group bg-card hover:border-ring focus-visible:ring-ring rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2"
+					class="group bg-card hover:border-ring focus-visible:ring-ring rounded-lg border px-3 py-2.5 text-left transition-colors outline-hidden focus-visible:ring-2"
 					onclick={() => onfilter(tile.patch)}
 				>
 					<div class="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">

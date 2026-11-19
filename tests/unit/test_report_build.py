@@ -31,7 +31,6 @@ from ghsci.reports.context import ReportBasemap
 from ghsci.roi._where import WhereError
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.examples import las_palmas_template
-from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.duckdb.geoparquet import write_geoparquet
 from ghsci.storage.duckdb.spatial_session import spatial_session
 
@@ -531,14 +530,6 @@ def test_only_large_green_open_spaces_are_drawn() -> None:
         ),
     )
     assert len(large_green_spaces(backend)) == 1
-
-
-def test_only_a_project_with_urban_heat_moves_the_reports_identity() -> None:
-    plain = las_palmas_template()
-    identity = report_settings_identity(plain)
-    assert "urban_heat" not in identity
-    heat = plain.model_copy(update={"urban_heat": UrbanHeatConfig(enabled=True)})
-    assert report_settings_identity(heat) == identity | {"urban_heat": True}
 
 
 # two areas side by side over the cells, and their figures
