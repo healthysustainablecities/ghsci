@@ -948,7 +948,7 @@ def compute_area_intersection_count(
         "(ADR 0021), so it is the custom-area twin of ``green_cover_pct``. An area no "
         "clear pixel saw has no value. Only in a project with green space enabled."
     ),
-    category=Topic.CITY_PROFILE,
+    category=Topic.GREEN_SPACE,
     output_of="green_cover_pct",
     version="1",
     computation_kind="direct",
