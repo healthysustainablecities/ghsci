@@ -2373,7 +2373,7 @@ not a change to this one.
 
 ## The heat season is the climate's hottest four months, and the heat inputs fix legacy's defects
 
-**What we do.** With `urban_heat.enabled` (off by default, so no imagery is fetched), `UrbanHeatLoader` writes the
+**What we do.** For every project, `UrbanHeatLoader` writes the
 satellite and population inputs of the heat vulnerability index onto the project's grid cells (ADR 0019,
 `docs/architecture/specs/loaders/urban_heat.md`):
 - the hot season is the four consecutive months with the highest CHELSA V2.1 1981-2010 maximum air temperature over the

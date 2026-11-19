@@ -62,6 +62,11 @@ A sensor with no scene or no clear pixel, a region WorldPop does not cover, or a
 deployment without its GRDI copy writes none of those keys, retires what an earlier run
 wrote for them, and records why in the run's details, and the indicators that need them
 are not scheduled.
+
+The loader is optional, because a run of every project reads public services. If a
+catalogue, the climate or the images cannot be reached, the step fails, the phase
+succeeds with a warning, what an earlier run wrote stays current, and the next run tries
+again.
 """
 
 from __future__ import annotations
@@ -380,6 +385,7 @@ def _scene_source(p: UrbanHeatLoaderParams, today: date) -> ResolvedSource:
     produces_observation_keys=list(OBSERVATION_KEYS),
     parameters=UrbanHeatLoaderParams,
     expectation_set=UrbanHeatExpectations,
+    required=False,
 )
 class UrbanHeatLoader:
     """The heat index's satellite and population inputs as observations on grid cells

@@ -67,7 +67,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "open_space": "Open-space area filter (the definition is fixed-legacy; only the threshold is configurable).",
     "green_space": "Green space from Sentinel-2 imagery, measured for every project.",
     "custom_areas": "Your own polygons (school districts, suburbs), reported area by area; unset = none.",
-    "urban_heat": "Urban heat from satellite imagery (off by default; no imagery is fetched unless enabled).",
+    "urban_heat": "Urban heat from satellite imagery, measured for every project.",
     "aggregation": "Analysis grid results report on; default = the canonical 100 m grid.",
     "population": "Population value knobs (round_value + the map display threshold).",
     # --- Per-indicator method/parameter config (separate from loader sections) -

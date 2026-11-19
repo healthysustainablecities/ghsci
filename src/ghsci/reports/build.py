@@ -508,7 +508,6 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
         "aggregation": dump(project.aggregation),
         "version": 1,
         # only when on: every other project's report stays as it is
-        **({"urban_heat": True} if project.urban_heat.enabled else {}),
         **({"custom_areas_report": True} if reports_by_areas(project) else {}),
     }
 

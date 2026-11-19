@@ -217,8 +217,6 @@
 	"schema.GreenSpaceConfig.method.description": "La réplica heredada repite las cifras de GHSCI en Earth Engine, con sus defectos conocidos.",
 	"schema.GreenSpaceConfig.method.option.reviewed": "Revisado",
 	"schema.GreenSpaceConfig.method.option.legacy_ee": "Réplica heredada",
-	"schema.UrbanHeatConfig.enabled.title": "Medir el calor urbano",
-	"schema.UrbanHeatConfig.enabled.description": "Descarga una estación de imágenes de satélite, así que la ejecución tarda más.",
 	"schema.UrbanHeatConfig.year.title": "Año de la estación",
 	"schema.UrbanHeatConfig.year.description": "Vacío: el año de referencia, o el anterior si esa estación cálida no ha terminado.",
 	"schema.UrbanHeatConfig.season.title": "Estación cálida",
