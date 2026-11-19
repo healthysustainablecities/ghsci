@@ -148,6 +148,7 @@
 						>
 						<span class="flex min-w-0 items-center gap-1.5">
 							<span
+								data-slot="status-dot"
 								class={cn('size-2 shrink-0 rounded-full', conditionDotClass(stage.condition))}
 								aria-hidden="true"
 							></span>

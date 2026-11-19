@@ -212,7 +212,7 @@
 <article
 	{id}
 	tabindex="-1"
-	class="focus-visible:ring-ring flex flex-wrap items-start gap-3 rounded-lg border p-4 outline-none focus-visible:ring-2"
+	class="focus-visible:ring-ring flex flex-wrap items-start gap-3 rounded-lg border p-4 outline-hidden focus-visible:ring-2"
 	aria-label={name}
 >
 	<div class="flex min-w-0 flex-[1_1_20rem] flex-col gap-1">

@@ -87,7 +87,12 @@
 
 .ghsci-tour .driver-popover-footer-btn:focus-visible,
 .ghsci-tour .driver-popover-close-btn:focus-visible {
-	outline: none;
+	/* Not an outline set to none: forced colours strips the box-shadow below,
+	   and app.css's forced-colours safety net is `!important`, so it always wins
+	   over this transparent outline there. At default settings the transparent
+	   outline is invisible and the box-shadow ring is what shows. */
+	outline: 2px solid transparent;
+	outline-offset: 2px;
 	box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 50%, transparent);
 }
 

@@ -32,11 +32,11 @@
 	} = $props();
 
 	const TONE = {
-		busy: 'bg-busy',
-		ok: 'bg-ok',
-		attention: 'bg-attention',
-		muted: 'bg-muted-foreground/50',
-		destructive: 'bg-destructive'
+		busy: 'bg-busy forced-colors:bg-[Highlight]',
+		ok: 'bg-ok forced-colors:bg-[Highlight]',
+		attention: 'bg-attention forced-colors:bg-[Highlight]',
+		muted: 'bg-muted-foreground/50 forced-colors:bg-[GrayText]',
+		destructive: 'bg-destructive forced-colors:bg-[Highlight]'
 	} as const;
 </script>
 
@@ -50,7 +50,9 @@
 >
 	{#each segments as segment, index (index)}
 		{@const tone = TONE[segment.tone ?? 'busy']}
-		<div class="bg-foreground/10 relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full">
+		<div
+			class="bg-foreground/10 forced-colors:border forced-colors:border-[CanvasText] relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full"
+		>
 			{#if segment.motion === 'sweep'}
 				<div
 					class={cn('animate-progress-indeterminate absolute inset-y-0 w-2/5 rounded-full', tone)}

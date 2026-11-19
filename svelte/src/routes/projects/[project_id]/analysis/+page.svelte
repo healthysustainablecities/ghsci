@@ -257,6 +257,7 @@
 <svelte:head><title>GHSCI — Analysis</title></svelte:head>
 
 <div class="flex h-full min-h-0 flex-col">
+	<h1 class="sr-only">{msg.analysis_page_heading()}</h1>
 	<WorkflowStatusBar
 		title="Project workflow"
 		projectName={projectStore.config?.name ?? ''}

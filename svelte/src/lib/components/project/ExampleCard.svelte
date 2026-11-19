@@ -106,7 +106,7 @@
 		</div>
 		<div class="flex flex-1 flex-col gap-1.5 p-5 pt-4">
 			<Badge variant="secondary" class="self-start">{m.example_badge()}</Badge>
-			<h3 id="example-card-name" class="text-[15px] font-semibold">{template.name}</h3>
+			<h3 id="example-card-name" class="text-[0.9375rem] font-semibold">{template.name}</h3>
 			<p class="text-muted-foreground text-xs tabular-nums">{meta}</p>
 			<p class="text-muted-foreground text-sm">{template.description}</p>
 			<div class="mt-auto pt-2.5">{@render action(false)}</div>

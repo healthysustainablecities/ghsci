@@ -401,10 +401,21 @@ seeded from the report's validated catalogue.
 
 - All interactive elements keyboard-accessible.
 - Visible focus indicators on every focusable element.
+- Focus rings are `outline-hidden` plus a ring, never `outline-none`: in forced
+  colours a ring (a box-shadow) disappears and only the outline remains.
+  `ghsci/no-outline-none` keeps our own class tokens from using `outline-none`,
+  and `scripts/css-guards.test.mjs` does the same for every `src/**/*.css`
+  stylesheet; `app.css` draws an `!important` `Highlight` outline on
+  `:focus-visible` in forced colours, which wins regardless of specificity or
+  source order and covers third-party markup (MapLibre, svelte-sonner) too.
 - Color contrast ≥ 4.5:1 for body text (Tailwind palette tested).
 - ARIA roles on custom components; landmark regions on layouts.
 - The application shell owns one main landmark and a first-focus skip link;
-  nested pages do not create competing main landmarks.
+  nested pages do not create competing main landmarks. One `<h1>` per view
+  (visually hidden where the design has no title) and no skipped heading
+  levels. `ghsci/main-landmark-in-shell-only` keeps `<main>` in the shell
+  layouts; every e2e journey also runs axe's page-structure rules
+  (`STRUCTURE_RULES` in `tests/e2e/deterministic/fixtures.ts`).
 - Forms have associated `<label>` elements and inline error messages announced via `aria-live`.
 - Run progress updates announced via `aria-live="polite"` for screen readers.
 - The results map reads without a pointer or sight: Enter on the focused map
@@ -420,6 +431,15 @@ seeded from the report's validated catalogue.
   automated WCAG 2 A/AA finding fails CI. Keyboard flow, focus order and visual
   contrast still require targeted assertions or manual review because an
   automated scanner cannot prove them.
+- In forced colours, state never rests on a background alone: status dots and
+  progress segments map to system colours in their shared class tables,
+  selected options get `Highlight` from one rule in `app.css`, and the MFA QR
+  code opts out (`forced-color-adjust: none`) because its colours are the
+  information.
+- Font sizes are rem, never px (`ghsci/no-px-font-size`, `scripts/css-guards.test.mjs`);
+  the smallest size is `text-2xs` (0.6875rem, 11 px at default).
+- Every `<th>` has `scope` and every `<table>` a name — `<caption>`, `aria-label`
+  or `aria-labelledby` (`ghsci/table-semantics`).
 
 ## Build and deployment
 

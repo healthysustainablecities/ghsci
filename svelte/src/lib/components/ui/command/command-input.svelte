@@ -13,7 +13,7 @@
 	bind:value
 	data-slot="command-input"
 	class={cn(
-		'placeholder:text-muted-foreground w-full bg-transparent outline-none disabled:opacity-50',
+		'placeholder:text-muted-foreground w-full bg-transparent outline-hidden disabled:opacity-50',
 		className
 	)}
 	{...restProps}

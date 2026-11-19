@@ -53,14 +53,14 @@
 	<DropdownMenu.Trigger
 		aria-label={m.help_menu()}
 		title={m.help_menu()}
-		class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring inline-flex size-7 items-center justify-center rounded-md outline-none focus-visible:ring-2"
+		class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring inline-flex size-7 items-center justify-center rounded-md outline-hidden focus-visible:ring-2"
 	>
 		<CircleHelp class="size-4" />
 	</DropdownMenu.Trigger>
 	<DropdownMenu.Content
 		align="end"
 		sideOffset={6}
-		class="bg-popover text-popover-foreground z-50 min-w-[14rem] rounded-lg border p-1 shadow-md outline-none"
+		class="bg-popover text-popover-foreground z-50 min-w-[14rem] rounded-lg border p-1 shadow-md outline-hidden"
 	>
 		{#if tourRoute}
 			<DropdownMenu.Item

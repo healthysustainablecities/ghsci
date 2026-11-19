@@ -79,7 +79,7 @@
 		class="w-full text-xs tabular-nums"
 		aria-label={msg.areas_list_label({ measure: measure?.label ?? msg.areas_column_area() })}
 	>
-		<thead class="text-muted-foreground text-[11px]">
+		<thead class="text-muted-foreground text-2xs">
 			<tr>
 				<th scope="col" class="pb-1 text-left font-medium">{msg.areas_column_area()}</th>
 				{#if measure}
@@ -101,7 +101,7 @@
 					<th scope="row" class="py-1 text-left font-normal">
 						{row.name}
 						{#if row.analysedShare < 0.995}
-							<span class="text-muted-foreground block text-[11px]">
+							<span class="text-muted-foreground block text-2xs">
 								{msg.areas_partly_inside({ share: percent(row.analysedShare) })}
 							</span>
 						{/if}

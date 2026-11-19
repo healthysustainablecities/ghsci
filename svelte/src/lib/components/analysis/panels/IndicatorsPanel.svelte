@@ -40,7 +40,7 @@
 				<Spinner class={`size-3.5 ${conditionTextClass('busy')}`} aria-hidden="true" />
 				<span class="font-medium">Computing</span>
 			</div>
-			<p class="text-muted-foreground text-[11px]">These open on the map when all are computed.</p>
+			<p class="text-muted-foreground text-2xs">These open on the map when all are computed.</p>
 		</div>
 		<ul class="space-y-2" aria-label="Indicators being computed">
 			{#each workspace.upcomingTopics as topic (topic.topic)}
@@ -61,7 +61,7 @@
 				<Spinner class={`size-3.5 ${conditionTextClass('busy')}`} aria-hidden="true" />
 				<span class="font-medium">{msg.analysis_preparing_data()}</span>
 			</div>
-			<p class="text-muted-foreground text-[11px]">{msg.analysis_preparing_data_hint()}</p>
+			<p class="text-muted-foreground text-2xs">{msg.analysis_preparing_data_hint()}</p>
 		</div>
 	{:else}
 		<label
@@ -73,7 +73,7 @@
 				type="search"
 				placeholder="Search indicators…"
 				aria-label="Search indicators"
-				class="placeholder:text-muted-foreground h-full w-full min-w-0 bg-transparent text-sm outline-none"
+				class="placeholder:text-muted-foreground h-full w-full min-w-0 bg-transparent text-sm outline-hidden"
 			/>
 		</label>
 		{#each groups as group (group.topic)}
