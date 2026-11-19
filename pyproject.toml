@@ -45,7 +45,7 @@ dependencies = [
     # binding, producing tagged PDF/UA-1 + PDF/A-2a. EXACT pin: a new Typst can
     # move a line break or change the PDF bytes, and its version is part of a
     # report's cache key.
-    "typst==0.15.0",
+    "typst==0.15.2",
     # UUIDv7 for client-generated row ids (see ghsci.storage.ids.new_row_id).
     # `uuid.uuid7()` lands in CPython 3.14; requires-python is >=3.12, so a
     # library is needed until the floor moves. Pure Python and its UUID subclasses
