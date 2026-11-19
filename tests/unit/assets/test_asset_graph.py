@@ -34,7 +34,6 @@ from ghsci.reports.build import REPORT_SLUGS
 from ghsci.settings import DatasetMetadata, ProjectConfig, SourceSelection
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.indicators import IndicatorSettings
-from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -56,13 +55,11 @@ _FEED = SourceSelection(
 def _project(
     *,
     gtfs: bool = False,
-    heat: bool = False,
     areas: bool = False,
     report_by_areas: bool = True,
 ) -> ProjectConfig:
     return make_project_config(gtfs=[_FEED] if gtfs else []).model_copy(
         update={
-            "urban_heat": UrbanHeatConfig(enabled=heat),
             "custom_areas": (
                 CustomAreasConfig(
                     path="/uploads/areas.gpkg", report_by_areas=report_by_areas
@@ -75,7 +72,7 @@ def _project(
 
 
 def _full_graph():  # type: ignore[no-untyped-def]
-    return project_graph(_project(gtfs=True, heat=True, areas=True))
+    return project_graph(_project(gtfs=True, areas=True))
 
 
 def test_every_node_of_a_full_project_is_in_the_graph() -> None:
@@ -233,9 +230,10 @@ def test_the_preview_counts_the_indicators_a_run_schedules(
 @pytest.mark.parametrize(
     ("config", "indicators"),
     [
-        pytest.param(_project(), 35, id="no-gtfs"),
-        pytest.param(_project(gtfs=True), 38, id="gtfs"),
-        pytest.param(_project(gtfs=True, areas=True), 38, id="areas"),
+        # every project measures urban heat: its 17 indicators are in each count
+        pytest.param(_project(), 52, id="no-gtfs"),
+        pytest.param(_project(gtfs=True), 55, id="gtfs"),
+        pytest.param(_project(gtfs=True, areas=True), 55, id="areas"),
     ],
 )
 def test_a_run_counts_the_indicators_results_will_list(

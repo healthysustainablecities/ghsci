@@ -346,7 +346,7 @@
 
 		<div class="grid gap-4 lg:grid-cols-2">
 			<div class="rounded-lg border p-4">
-				<h3 class="text-muted-foreground mb-3 text-[11px] font-semibold tracking-wide uppercase">
+				<h3 class="text-muted-foreground mb-3 text-2xs font-semibold tracking-wide uppercase">
 					Identity
 				</h3>
 				<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
@@ -376,7 +376,7 @@
 			</div>
 
 			<div class="rounded-lg border p-4">
-				<h3 class="text-muted-foreground mb-3 text-[11px] font-semibold tracking-wide uppercase">
+				<h3 class="text-muted-foreground mb-3 text-2xs font-semibold tracking-wide uppercase">
 					Storage
 				</h3>
 				{#if detail?.storage}
@@ -418,7 +418,7 @@
 		</div>
 
 		<div class="rounded-lg border p-4">
-			<h3 class="text-muted-foreground mb-3 text-[11px] font-semibold tracking-wide uppercase">
+			<h3 class="text-muted-foreground mb-3 text-2xs font-semibold tracking-wide uppercase">
 				Projects{user.usage.projects_owned === null ? '' : ` (${user.usage.projects_owned})`}
 			</h3>
 			<UserProjects userId={user.id} />

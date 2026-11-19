@@ -21,7 +21,7 @@
 	<DialogPrimitive.Content
 		data-slot="sheet-content"
 		class={cn(
-			'bg-card text-card-foreground data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t px-4 pt-2 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-xl outline-none',
+			'bg-card text-card-foreground data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t px-4 pt-2 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-xl outline-hidden',
 			className
 		)}
 		{...restProps}

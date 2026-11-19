@@ -62,7 +62,7 @@
 		<div class="flex items-center gap-2">
 			<a
 				{href}
-				class="focus-visible:ring-ring min-w-0 flex-1 truncate rounded text-sm font-semibold outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:ring-2"
+				class="focus-visible:ring-ring min-w-0 flex-1 truncate rounded text-sm font-semibold outline-hidden after:absolute after:inset-0 after:rounded-2xl focus-visible:ring-2"
 			>
 				{card.name}
 			</a>

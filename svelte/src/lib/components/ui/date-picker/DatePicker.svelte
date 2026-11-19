@@ -154,7 +154,7 @@
 		<Popover.Content
 			align="end"
 			sideOffset={6}
-			class="bg-popover text-popover-foreground z-50 rounded-lg border p-3 shadow-md outline-none"
+			class="bg-popover text-popover-foreground z-50 rounded-lg border p-3 shadow-md outline-hidden"
 		>
 			<Calendar.Root
 				type="single"
@@ -209,7 +209,7 @@
 												{#snippet children({ selected: isSelected, disabled: isDisabled })}
 													<Calendar.Day
 														class={cn(
-															'hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring flex size-8 cursor-pointer items-center justify-center rounded-md text-sm outline-none focus-visible:ring-2',
+															'hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring flex size-8 cursor-pointer items-center justify-center rounded-md text-sm outline-hidden focus-visible:ring-2',
 															date.month !== month.value.month && 'text-muted-foreground/40',
 															isSameDay(date, today(getLocalTimeZone())) &&
 																!isSelected &&

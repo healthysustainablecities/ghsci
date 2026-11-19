@@ -145,6 +145,13 @@
 }
 
 @theme inline {
+	/* The smallest allowed text size (W4): rem, not px, so it scales with the
+	   user's browser/OS text-size setting; 0.6875rem is 11px at the default
+	   root size, the accessibility floor. No `--text-2xs--line-height`: the old
+	   `text-[11px]` it replaces set font-size only, and giving `text-2xs` a line
+	   height of its own would grow the line box at every one of its call sites
+	   (line height stays the inherited value, as it always was). */
+	--text-2xs: 0.6875rem;
 	/* Elevation. Tailwind's stock shadows are diffuse mid-grey blurs designed to
 	   carry a card on their own. Ours don't have to: a card here already has a
 	   border AND sits on a canvas that is darker than it, so a big soft blur on
@@ -272,5 +279,40 @@
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;
 		scroll-behavior: auto !important;
+	}
+}
+
+/* Forced colours (Windows High Contrast): a focus ring drawn as a box-shadow
+   (`focus-visible:ring-*`) is invisible here — forced-colors mode strips
+   backgrounds and shadows, keeping only borders, outlines and text. This is
+   the safety net for every focusable element, ours and third-party (MapLibre,
+   @sjsf/shadcn4-theme, svelte-sonner), which is why it is UNLAYERED and `!important`:
+   unlayered alone only wins specificity ties, but third-party CSS (e.g.
+   svelte-sonner's `[data-button]` rule, which sets its outline to none, injected
+   after app.css) can out-specify it or tie and win on source order. `!important` beats any
+   first-party or third-party declaration regardless of specificity or order, and
+   it only takes effect in forced-colours mode, so it cannot cause a visible change
+   anywhere else. `ghsci/no-outline-none` keeps our own markup from suppressing the
+   outline this net relies on. */
+@media (forced-colors: active) {
+	:focus-visible {
+		outline: 2px solid Highlight !important;
+		outline-offset: 2px !important;
+	}
+
+	/* Selected state, same reasoning: a selected segment/radio/row drawn only as a
+	   background tint (`bg-accent`, `bg-primary/5`) disappears here too, so it gets
+	   the system's own selection colour. `[role='checkbox']`, `[role='switch']` and
+	   `input` are excluded — their own checked/thumb painting already survives
+	   (ui/checkbox, ui/switch), and this rule would otherwise double up on them. */
+	:where(
+		[aria-checked='true'],
+		[aria-selected='true'],
+		[aria-pressed='true'],
+		[aria-current]:not([aria-current='false']),
+		[data-selected]
+	):not([role='checkbox'], [role='switch'], input) {
+		background-color: Highlight;
+		color: HighlightText;
 	}
 }

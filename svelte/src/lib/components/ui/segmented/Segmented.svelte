@@ -46,7 +46,7 @@
 				<button
 					{...props}
 					class={cn(
-						'focus-visible:ring-ring inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none',
+						'focus-visible:ring-ring inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:ring-2 focus-visible:outline-hidden',
 						checked
 							? 'bg-accent text-accent-foreground'
 							: 'text-muted-foreground hover:text-foreground'

@@ -1539,6 +1539,30 @@
     ]
   },
   {
+    "key": "pct_urban_heat_guhvi_measured",
+    "label": "People with a heat index",
+    "summary": "People living where the heat index could be measured.",
+    "unit_label": "% of people",
+    "topic": "urban_heat",
+    "topic_label": "Urban heat",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_urban_heat_guhvi_measured",
+        "label": "Map grid",
+        "unit_label": "measured (0 or 100)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_urban_heat_guhvi_measured",
+        "label": "Whole city",
+        "unit_label": "% of people",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ]
+  },
+  {
     "key": "urban_heat_population_density_per_sqkm",
     "label": "Population density around each square",
     "summary": "How many people live in and around an area.",

@@ -236,7 +236,7 @@
 			<span class="sr-only">{m.gtfs_search_label()}</span>
 			<input
 				type="search"
-				class="min-w-0 flex-1 bg-transparent text-sm outline-none"
+				class="min-w-0 flex-1 bg-transparent text-sm outline-hidden"
 				placeholder={m.gtfs_search_placeholder()}
 				bind:value={search}
 			/>

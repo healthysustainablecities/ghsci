@@ -30,7 +30,7 @@
 					{...props}
 					data-testid={`palette-${p.id}`}
 					class={cn(
-						'focus-visible:ring-ring grid w-full grid-cols-[minmax(5.5rem,1fr)_minmax(5rem,8rem)_1.25rem] items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none',
+						'focus-visible:ring-ring grid w-full grid-cols-[minmax(5.5rem,1fr)_minmax(5rem,8rem)_1.25rem] items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors focus-visible:ring-2 focus-visible:outline-hidden',
 						checked
 							? 'border-ring bg-accent text-accent-foreground'
 							: 'border-input bg-background hover:bg-accent'
@@ -48,7 +48,7 @@
 							<PaletteSwatches colors={swatches} keyPrefix={`${p.id}-`} />
 						</span>
 						<span
-							class="text-muted-foreground flex justify-between text-[9px] leading-none max-sm:hidden"
+							class="text-muted-foreground flex justify-between text-2xs leading-none max-sm:hidden"
 						>
 							<span>{m.legend_low()}</span>
 							<span>{m.legend_high()}</span>

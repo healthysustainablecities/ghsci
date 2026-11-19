@@ -97,7 +97,7 @@ test, and checks that no cache call runs on the loop thread.
 
 ### Image blocks — a second store of the same kind
 
-`cache.dir/imagery/blocks.sqlite` keeps the Sentinel-2 blocks a run has downloaded, for every
+`cache.dir/imagery/blocks.sqlite` keeps the Sentinel-2 and Landsat blocks a run has downloaded, for every
 project and run, so another study area, another project or a changed scene list reads them instead
 of downloading them (`ghsci.imagery.read.block_store`, `read_band`). It is this same
 `SqliteTileStore`, opened by the loaders that read imagery with a budget of 16 GiB and no expiry,
@@ -111,11 +111,26 @@ repair a lost composite, and rebuilding an output asks for no fresher bytes.
 It keeps what costs the download. Green space reads 40 m pixels (`read_window`,
 `sentinel2.index_pass_on_tiles`): each tile on its own pixels, the bands at their stored 40 m level
 and the scene classification at its own 20 m, all through the store and nothing warped remotely.
-So a rebuild asks only for each file's header, whatever the tile's UTM zone. Urban heat still reads
-its 10 m grid the earlier way, until its own design moves it: its near infrared and red blocks are
-kept, its scene classification is asked for again (about 100 KB a scene), and any band not on the
-grid's own pixels is warped whole, every time: a scene from another UTM zone, and its 20 m `swir16`.
-Landsat and `legacy_ee` do not use it.
+So a rebuild asks only for each file's header, whatever the tile's UTM zone. Urban heat reads the
+same way (2026-11-17): the same 40 m level of `nir` and `red` and the same classification blocks, so
+whichever of the two loaders runs second downloads none of them, plus the 40 m level of `swir16`.
+Its Landsat scenes are read on their own 30 m pixels through the store too (`landsat.scene_reader`):
+the quality band whole, the other seven files where it shows a clear pixel. A second project on a
+city, a rebuilt composite or a repair (`force_refresh`) downloads no image block; a repair also
+leaves WorldPop's age files and the climate zone clip where they are, which only `force_redownload`
+fetches again. Green's `legacy_ee` does not use the store.
+
+Urban heat's first runs through it (2026-11-17, the hot season of 2025, `tests/perf/heat_probe.py`,
+imagery only):
+
+| Region | Sentinel-2 / Landsat scenes | Build | On the wire | Kept in the store |
+| ------ | -----: | -----: | -----: | -----: |
+| Las Palmas (fixture region) | 36 / 30 | 22 s | 69 MB | 136 MB |
+| Greater London (its boundary, 1,595 km²) | 324 / 24 | 265 s | 1,794 MB | 3.4 GB |
+
+After the green index's year, Las Palmas's season downloads 65 blocks of `swir16` and its Landsat
+blocks, and nothing else. London at 20 m, for comparison: 570 s, 4,450 MB, 6.9 GB kept, with no
+`nir` or `red` block shared with the green index.
 
 First runs of green space at 40 m, beside today's 10 m code in the same hour (2026-11-16, the scenes
 of 2025, a link of 7 MB/s, `tests/perf/composite_probe.py`):
@@ -156,6 +171,49 @@ stays (`sentinel2.MAX_READS`): Turin took 69 s at 16 and 74 s at 64.
 A cancelled run stops reading at the next pass to be added: the passes being read finish, the ones
 not started are dropped. Before 2026-11-17 it read every pass of the composite first, because the
 cancel was asked for in the pool's threads, which do not see the run's probe.
+
+Later that day, where the time of a build went was measured (Las Palmas, 98 scenes): 284 files
+opened at 0.83 s each and 382 blocks read at 0.56 s each. A build waits far more than it downloads.
+Two waits were cut. A pass's reads run on threads kept for the whole build (`sentinel2._pass`), so
+a thread keeps its connection from pass to pass: opening a file took 0.9 s on a new thread and
+0.55 s on one that had a connection, and a 360 KB block 0.8 s against 0.26 s. And the missing
+blocks side by side along a row of a file are one read, so one request (`read._window_pixels`).
+Not several rows at once: GDAL then opens a connection for each row, Rome's build held 772 sockets
+and took 189 to 201 s against 108 to 126 s. The composites are the same files. Before and after,
+one after the other, nothing else running:
+
+| Composite | Before | After |
+| --------- | -----: | -----: |
+| Green space, Las Palmas, 40 m | 10.6, 10.9, 11.4 s | 8.7, 8.7, 8.8 s |
+| Green space, Turin, 40 m | 69.8, 74.0 s | 30.0, 37.3 s |
+| Green space, Tallinn, 40 m | 63.5, 64.8 s | 37.1, 51.4 s |
+| Green space, Rome, 40 m | 116.5, 123.4 s | 89.7, 103.6 s |
+| Urban heat's indices, Tallinn, June, 10 m | 39.3 to 64.5 s (10 runs) | 42.9 to 79.5 s (10) |
+
+Urban heat's build shows no change: over ten runs of each the medians are 51 and 55 s, and either
+spread is wider than that gap; the three slowest of the twenty were on the new code. At 10 m it
+waits for the link. Measured between those runs,
+the link carried about 15 MB/s, over 8 connections as over 64; at that speed Rome's 1,852 MB take
+two minutes whatever the code does. The link moves: an hour later the same code built Rome in 61 s
+and Turin in 26 s (one run each, with no run of the earlier code beside them). Against its 10 m build of before the 40 m read, in three pairs, the 40 m build of Las
+Palmas took 20 %, 29 % and 33 % of the time (51.5, 34.7 and 36.5 s, then 10.5, 9.9 and 11.9 s).
+Three more things were measured on Las Palmas and left out, for no gain: the bands of every tile of
+a pass at once, the band files opened while the classification is read, and 64 passes at once.
+
+The same work found a fault in the morning's change, which was merged by then. A reading thread holds four files open (its
+connection, the two ends of a pipe, its hold on the block store), and with threads of its own for
+each pass a build held 220 to 245 files open on Las Palmas and 455 to 577 on Turin. A macOS shell
+gives a process 256. There Turin's build did not finish: reads failed, were tried again, and the
+build was stopped after ten minutes. The threads are now as many as the limit allows
+(`sentinel2._readers`: six files a thread, 128 left to the rest of the process), and the process
+first asks for more, which a macOS shell grants. Turin then builds in 46 s with 489 files open;
+where no more is to be had, in 69 s with 106 open, on 21 threads. A run is its own process, so the
+limit raised is that run's.
+
+The most memory a build's process holds did not change with any of this (two runs each way): 2.5
+to 2.6 GB for Las Palmas at 10 m, 5.2 to 6.5 GB for urban heat's Tallinn at 10 m, 1.2 to 1.4 GB
+for Turin at 40 m. The rule that sets how many passes are read at once spends up to 8 GiB
+whatever the machine has: a 10 m build on a machine with less is not provided for.
 
 At 10 m, before this: Chivasso 2025 (311 scenes, 2.4 GB of
 blocks): 103 s to fill the store, then 16 s to rebuild, 19 s with the study area moved 300 m.

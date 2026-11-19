@@ -218,7 +218,7 @@
 							<h2 class="min-w-0 truncate font-semibold leading-tight">{group.title}</h2>
 							{#if group.slot}
 								<span
-									class="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px]"
+									class="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 font-mono text-2xs"
 								>
 									{group.slot}
 								</span>
@@ -246,13 +246,13 @@
 					<div class="flex flex-col gap-5 p-4">
 						<dl class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
 							<div class="min-w-0">
-								<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 									Provider
 								</dt>
 								<dd class="mt-0.5 truncate text-sm">{group.provider ?? '—'}</dd>
 							</div>
 							<div class="min-w-0">
-								<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 									License
 								</dt>
 								<dd class="mt-0.5 truncate text-sm" title={group.files[0]?.attribution ?? ''}>
@@ -279,7 +279,7 @@
 								</dd>
 							</div>
 							<div class="min-w-0">
-								<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 									Retrieved
 								</dt>
 								<dd class="mt-0.5 text-sm tabular-nums">
@@ -287,7 +287,7 @@
 								</dd>
 							</div>
 							<div class="min-w-0">
-								<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 									Coverage
 								</dt>
 								<dd class="mt-0.5 truncate text-sm">
@@ -295,7 +295,7 @@
 								</dd>
 							</div>
 							<div class="min-w-0">
-								<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 									Years
 								</dt>
 								<dd class="mt-0.5 truncate text-sm tabular-nums">
@@ -305,7 +305,7 @@
 							{#if group.files[0]?.vintage}
 								{@const vintage = group.files[0].vintage}
 								<div class="min-w-0">
-									<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+									<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 										Vintage used
 									</dt>
 									<dd
@@ -317,7 +317,7 @@
 								</div>
 							{/if}
 							<div class="min-w-0">
-								<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 									Update cadence
 								</dt>
 								<dd class="mt-0.5 truncate text-sm">
@@ -325,7 +325,7 @@
 								</dd>
 							</div>
 							<div class="min-w-0">
-								<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 									CRS
 								</dt>
 								<dd class="mt-0.5 truncate font-mono text-xs" title={spatial?.crs ?? ''}>
@@ -333,7 +333,7 @@
 								</dd>
 							</div>
 							<div class="min-w-0">
-								<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 									Resolution
 								</dt>
 								<dd class="mt-0.5 truncate text-sm tabular-nums">
@@ -343,7 +343,7 @@
 								</dd>
 							</div>
 							<div class="min-w-0">
-								<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 									Version
 								</dt>
 								<dd class="mt-0.5 truncate font-mono text-xs">
@@ -353,7 +353,7 @@
 							<!-- The extent in numbers, not only on the map: WCAG 2.1 AA wants a
 									 non-map reading of map data, and a bbox is copy-pasteable. -->
 							<div class="col-span-2 min-w-0 sm:col-span-3">
-								<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 									Extent (WGS 84)
 								</dt>
 								<dd class="mt-0.5 font-mono text-xs tabular-nums">
@@ -376,7 +376,7 @@
 
 						{#if group.source?.citations.length || group.source?.source_url || group.source?.methodology_url}
 							<div class="flex flex-col gap-2">
-								<h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+								<h3 class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 									Cite this source
 								</h3>
 								{#each group.source.citations as citation, i (citation)}
@@ -437,7 +437,7 @@
 						{/if}
 
 						<div class="flex flex-col gap-1">
-							<h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+							<h3 class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
 								Files
 							</h3>
 							<ul class="space-y-1">

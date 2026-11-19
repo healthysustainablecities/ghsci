@@ -137,7 +137,7 @@
 									<span
 										aria-hidden="true"
 										class={cn(
-											'shrink-0 rounded-full px-1.5 text-[11px] font-medium',
+											'shrink-0 rounded-full px-1.5 text-2xs font-medium',
 											active
 												? 'text-primary-foreground/80'
 												: readinessSection?.status === 'optional'

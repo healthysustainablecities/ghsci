@@ -10,6 +10,16 @@ import { fixtureIdOf, unhandledEndpointsOf } from './artifact-fixtures';
 // end-of-test audit and the mid-journey one cannot drift apart.
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
+// Landmark and heading rules outside the WCAG tag sets above: one <main>, one
+// <h1>, and no skipped heading levels, on every page a journey visits.
+const STRUCTURE_RULES = [
+	'landmark-no-duplicate-main',
+	'landmark-one-main',
+	'page-has-heading-one',
+	'heading-order',
+	'landmark-unique'
+];
+
 /** An axe audit of the page as it rests. axe reads colours as rendered, so text
  *  mid-fade reports the contrast of one frame: a toast fading in measured 2.79:1 on
  *  a slow runner, and passed on the retry. Every running, finite animation and
@@ -30,7 +40,14 @@ async function audit(page: Page) {
 			new Promise((settled) => setTimeout(settled, 5_000))
 		])
 	);
-	return new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+	const wcag = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+	const structure = await new AxeBuilder({ page }).withRules(STRUCTURE_RULES).analyze();
+	// `page-has-heading-one` (above) only proves there is AT LEAST one <h1>; nothing
+	// in axe's rule set proves there is AT MOST one, yet 18_FRONTEND_ARCHITECTURE.md
+	// promises "One <h1> per view". Both of this function's call sites share this
+	// check, so a second <h1> on any journey or mid-journey state fails here.
+	expect(await page.locator('h1').count(), 'at most one <h1> per view').toBeLessThanOrEqual(1);
+	return { ...wcag, violations: [...wcag.violations, ...structure.violations] };
 }
 
 // The browser budget (docs/architecture/26_FRONTEND_PERFORMANCE.md). LCP and INP
@@ -235,7 +252,7 @@ export const test = base.extend<{ releaseEvidence: void }>({
 				contentType: 'application/json'
 			});
 
-			expect(accessibility.violations, 'WCAG 2.2 A/AA violations').toEqual([]);
+			expect(accessibility.violations, 'WCAG 2.2 A/AA and page-structure violations').toEqual([]);
 			expect(cspViolations, 'Content-Security-Policy violations').toEqual([]);
 			expect(errors, 'page errors and unexpected console errors').toEqual([]);
 			expect(unhandledEndpointsOf(page), 'API calls the fixture does not answer').toEqual([]);
@@ -260,5 +277,5 @@ export { expect };
  *  Same rule set, so a violation found here fails for the same reason. */
 export async function expectNoViolations(page: Page, state: string): Promise<void> {
 	const result = await audit(page);
-	expect(result.violations, `WCAG 2.2 A/AA violations (${state})`).toEqual([]);
+	expect(result.violations, `WCAG 2.2 A/AA and page-structure violations (${state})`).toEqual([]);
 }

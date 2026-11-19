@@ -1,7 +1,7 @@
 """The urban-heat section: the heat vulnerability index and its inputs (ADR 0019).
 
-Off by default, so a project fetches no satellite imagery unless it asks. The resolver
-wires the region refs and the project's metric CRS into ``UrbanHeatLoader``.
+Every project measures it, as every project measures green space: there is no switch.
+The resolver wires the region refs into ``UrbanHeatLoader``.
 """
 
 from __future__ import annotations
@@ -17,9 +17,6 @@ class UrbanHeatConfig(BaseModel):
     """Urban heat vulnerability from satellite imagery."""
 
     model_config = _CONFIG
-
-    enabled: bool = Field(default=False, title="Measure urban heat")
-    """Downloads a season of satellite images, so a run takes longer."""
 
     year: int | None = Field(
         default=None,

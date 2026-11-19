@@ -265,8 +265,9 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
         assert len(backend.project_config.list_projects()) == 1
 
 
+@pytest.mark.parametrize("section", ["green_space", "urban_heat"])
 def test_reconcile_keeps_a_build_whose_snapshot_holds_a_removed_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str
 ) -> None:
     with duckdb_backend(tmp_path) as backend:
         pid = _seed_applied_project(backend, las_palmas_template())
@@ -275,7 +276,7 @@ def test_reconcile_keeps_a_build_whose_snapshot_holds_a_removed_key(
         def as_written_before_the_removal(snapshot_id: Any) -> Any:
             snapshot = get_snapshot(snapshot_id)
             raw = json.loads(snapshot.config_json)
-            raw["green_space"]["enabled"] = False
+            raw[section]["enabled"] = False
             return snapshot.model_copy(update={"config_json": json.dumps(raw)})
 
         monkeypatch.setattr(
