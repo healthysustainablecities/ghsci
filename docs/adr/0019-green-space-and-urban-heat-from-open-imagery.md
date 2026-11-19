@@ -80,8 +80,11 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
    - The package lives outside `ghsci/loaders/*.py`, so an imagery edit re-keys only these two loaders
      (`loader_code_files`).
    - No new dependency.
-   - Green space reads imagery for every project, as an optional step: an outage is a warning on the run. Urban heat
-     reads imagery only when enabled.
+   - Green space and urban heat read imagery for every project, each as an optional step: an outage is a warning
+     on the run.
+     - *2026-11-17:* urban heat had a switch, off by default, while a season cost minutes of downloads. Reading the
+       40 m averages through green's block store removed that cost, and the switch with it
+       (`docs/superpowers/specs/2026-11-13-urban-heat-pipeline-design.md`, section 6).
 
 3. **Two method profiles per family.** A setting in the family's section (`green_space.method`, `urban_heat.method`)
    chooses between them.
@@ -91,6 +94,10 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
        - *2026-11-16:* 40 m, not 10 m. It is the stored average legacy read, a sixteenth of the pixels, and each tile
          is read on its own pixels (`docs/superpowers/specs/2026-11-16-green-index-40m-design.md`);
      - for heat:
+       - *2026-11-17:* Sentinel-2 at the same 40 m, through the same read and block store, and Landsat on each
+         scene's own 30 m pixels through that store; values reach 1 km squares and cells by exact coverage
+         (`docs/superpowers/specs/2026-11-13-urban-heat-pipeline-design.md`; the measurements are in
+         `METHODOLOGY_DECISIONS.md`);
        - the CHELSA air-temperature hot season (MODIS and fixed months as settings), on the last complete season;
        - Landsat 8 and 9; surface-reflectance albedo with the published constant;
        - water masked, no land-share damping;

@@ -163,7 +163,7 @@
 										<button
 											type="button"
 											aria-label={median}
-											class="group/tick focus-visible:ring-ring absolute -top-1 h-6 w-5 -translate-x-1/2 cursor-default rounded-sm outline-none focus-visible:ring-2"
+											class="group/tick focus-visible:ring-ring absolute -top-1 h-6 w-5 -translate-x-1/2 cursor-default rounded-sm outline-hidden focus-visible:ring-2"
 											style:left={percent(reference.p50)}
 										>
 											<span

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -10,10 +11,12 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 import rasterio
+import shapely
 from pyproj import Transformer
 from rasterio.enums import Resampling
 from rasterio.transform import from_origin
 from rasterio.vrt import WarpedVRT
+from rasterio.warp import transform_bounds
 from rasterio.windows import Window, intersect
 
 from ghsci.imagery.stac import gdal_env
@@ -28,7 +31,8 @@ READ_RETRY = RetryPolicy(max_attempts=5, initial_delay_seconds=5.0)
 
 #: Image blocks kept on disk, least recently used out first. They are kept as pixels:
 #: a city-year of green space at 40 m takes 0.15 GB (Las Palmas), 1.2 GB (Turin) or
-#: 5.8 GB (Rome), and urban heat's 10 m grid about 1.2 GB on one tile. So a few cities.
+#: 5.8 GB (Rome), and urban heat's hot season, with Landsat, 0.14 GB (Las Palmas) or
+#: 3.4 GB (Greater London). So a few cities.
 _BLOCK_STORE_BYTES = 16 * 1024**3
 
 
@@ -74,6 +78,13 @@ class Grid:
     @property
     def shape(self) -> tuple[int, int]:
         return (self.height, self.width)
+
+    def squares(self) -> list[Any]:
+        """Each pixel as a polygon in ``crs``, row by row from the top left, so what is
+        read over them reshapes with ``shape``."""
+        rows, columns = np.indices(self.shape)
+        west, north = self.west + columns * self.res, self.north - rows * self.res
+        return list(shapely.box(west, north - self.res, west + self.res, north).flat)
 
     def profile(self, count: int, dtype: str, nodata: float | None) -> dict[str, Any]:
         """A tiled, compressed GeoTIFF profile for this grid."""
@@ -220,6 +231,51 @@ def pixels_from(
     return rows, cols
 
 
+#: A raster's pixels of one size: its CRS, its top-left corner (west, north), and its
+#: height and width.
+Lattice = tuple[str, float, float, int, int]
+
+
+def common_grid(
+    lattices: Iterable[Lattice], bounds: tuple[float, float, float, float], res: float
+) -> Grid:
+    """The grid of ``res`` over ``bounds`` (EPSG:4326) on the pixels most of
+    ``lattices`` have: in the CRS most carry, on the corner most of those share. A tie
+    goes to the smaller offsets, east first."""
+    lattices = list(lattices)
+    crs = Counter(lattice[0] for lattice in lattices).most_common(1)[0][0]
+    corners = Counter(
+        (west % res, north % res)
+        for tile_crs, west, north, _, _ in lattices
+        if tile_crs == crs
+    )
+    most = max(corners.values())
+    corner = min(c for c, n in corners.items() if n == most)
+    return Grid.covering(crs, transform_bounds("EPSG:4326", crs, *bounds), res, corner)
+
+
+def tile_window(
+    grid: Grid, lattice: Lattice, step: int = 1
+) -> (
+    tuple[npt.NDArray[np.int32], npt.NDArray[np.int32], npt.NDArray[np.bool_], Window]
+    | None
+):
+    """Per pixel of ``grid``, its row and column in a window of the raster ``lattice``
+    (pixels of ``grid.res``); which grid pixels that raster holds; and the window, its
+    edges on multiples of ``step`` pixels. None: it holds none."""
+    crs, west, north, height, width = lattice
+    rows, cols = pixels_from(grid, crs, west, north)
+    inside = (rows >= 0) & (rows < height) & (cols >= 0) & (cols < width)
+    if not inside.any():
+        return None
+    r = np.broadcast_to(rows, grid.shape)[inside]
+    c = np.broadcast_to(cols, grid.shape)[inside]
+    r0, c0 = int(r.min()) // step * step, int(c.min()) // step * step
+    r1 = -(-(int(r.max()) + 1) // step) * step
+    c1 = -(-(int(c.max()) + 1) // step) * step
+    return rows - r0, cols - c0, inside, Window(c0, r0, c1 - c0, r1 - r0)
+
+
 @contextmanager
 def block_store(ctx: Any) -> Iterator[Cache | None]:
     """The image blocks already downloaded, kept under a ``LoaderContext``'s shared
@@ -253,6 +309,22 @@ def block_store(ctx: Any) -> Iterator[Cache | None]:
         store.close()
 
 
+def _side_by_side(blocks: list[Window]) -> list[list[Window]]:
+    """``blocks`` of one image, in the image's order, as runs of blocks side by side
+    along a row."""
+    runs: list[list[Window]] = []
+    for block in blocks:
+        last = runs[-1][-1] if runs else None
+        if last and (last.row_off, last.col_off + last.width) == (
+            block.row_off,
+            block.col_off,
+        ):
+            runs[-1].append(block)
+        else:
+            runs.append([block])
+    return runs
+
+
 def _window_pixels(
     src: Any,
     href: str,
@@ -261,41 +333,63 @@ def _window_pixels(
     level: int | None,
     blocks: Cache | None,
 ) -> npt.NDArray[Any]:
-    """The pixels of ``window``, in the rows and columns of the open ``src``, read a
-    block at a time. A block with no pixel ``where`` is not read; one in ``blocks`` is
-    not downloaded again, and whole blocks are kept, so another window finds them."""
+    """The pixels of ``window``, in the rows and columns of the open ``src``, from its
+    blocks. A block with no pixel ``where`` is not read; one in ``blocks`` is not
+    downloaded again, and whole blocks are kept, so another window finds them."""
     dtype = np.dtype(src.dtypes[0])
     out = np.full((window.height, window.width), src.nodata or 0, dtype)
     # no signature in the key: it changes, the file does not
     name = href.split("?")[0] if level is None else f"{href.split('?')[0]}|{level}"
+
+    def shared(block: Window) -> tuple[Any, Any]:
+        """The pixels ``block`` and the window share, as slices of each."""
+        part = block.intersection(window)
+        in_window, in_block = (
+            Window(
+                part.col_off - whole.col_off,
+                part.row_off - whole.row_off,
+                part.width,
+                part.height,
+            ).toslices()
+            for whole in (window, block)
+        )
+        return in_window, in_block
+
+    def place(block: Window, data: npt.NDArray[Any]) -> None:
+        in_window, in_block = shared(block)
+        out[in_window] = data[in_block]
+
+    absent: list[Window] = []
     for _, block in src.block_windows(1):
         if not intersect(block, window):
             continue
-        part = block.intersection(window)
-        in_window = Window(
-            part.col_off - window.col_off,
-            part.row_off - window.row_off,
-            part.width,
-            part.height,
-        ).toslices()
-        if where is not None and not where[in_window].any():
+        if where is not None and not where[shared(block)[0]].any():
             continue
-        key = f"{name}|{block.row_off}|{block.col_off}"
-        kept = None if blocks is None else blocks.get(key)
+        kept = (
+            None
+            if blocks is None
+            else blocks.get(f"{name}|{block.row_off}|{block.col_off}")
+        )
         # a block of another length was kept by other code, or is damaged: read it again
         if kept is None or len(kept) != block.height * block.width * dtype.itemsize:
-            data: npt.NDArray[Any] = src.read(1, window=block)
-            if blocks is not None:
-                blocks.set(key, data.tobytes())
+            absent.append(block)
         else:
-            data = np.frombuffer(kept, dtype).reshape(block.height, block.width)
-        in_block = Window(
-            part.col_off - block.col_off,
-            part.row_off - block.row_off,
-            part.width,
-            part.height,
-        ).toslices()
-        out[in_window] = data[in_block]
+            place(block, np.frombuffer(kept, dtype).reshape(block.height, block.width))
+    # Blocks side by side are one stretch of the file: read together they are one
+    # request, not one each. A row at a time: asked for several rows, GDAL opens a
+    # connection for each at once, and a large window then takes hundreds (Rome at 40 m:
+    # 772 sockets, and 189 to 201 s against 108 to 126 s).
+    for run in _side_by_side(absent):
+        top, left = run[0].row_off, run[0].col_off
+        width = run[-1].col_off + run[-1].width - left
+        read = src.read(1, window=Window(left, top, width, run[0].height))
+        for block in run:
+            data: npt.NDArray[Any] = read[
+                :, block.col_off - left : block.col_off - left + block.width
+            ]
+            if blocks is not None:
+                blocks.set(f"{name}|{block.row_off}|{block.col_off}", data.tobytes())
+            place(block, data)
     return out
 
 
@@ -311,7 +405,7 @@ def read_window(
     """Band 1 of ``href`` as its smaller copy ``level`` (``None``: its own pixels), the
     pixels of ``window`` in that image's rows and columns.
 
-    Read a block at a time through ``blocks``, as ``read_band`` does, each level keeping
+    Read by its blocks through ``blocks``, as ``read_band`` does, each level keeping
     its own blocks. A block with no pixel ``where`` (``None`` wants all) is not read:
     those pixels, and pixels outside the file, are the file's nodata, or 0.
     """
@@ -333,7 +427,7 @@ def read_band(
 ) -> npt.NDArray[Any]:
     """Band 1 of ``href`` on ``grid``, downloading what the pixels ``where`` needs.
 
-    A file on the grid's own pixels is read a block at a time, and a block with no
+    A file on the grid's own pixels is read by its blocks, and a block with no
     pixel ``where`` is not read: those pixels are the file's nodata, or 0. A block in
     ``blocks`` is not downloaded again, and whole blocks are kept, so another grid finds
     them. Any other file is warped whole.

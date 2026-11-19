@@ -100,7 +100,7 @@
 		<AdvancedSection>
 			<div class="space-y-4">
 				<div>
-					<h3 class="text-sm font-semibold tracking-wide">{m.network_sample_points()}</h3>
+					<h2 class="text-sm font-semibold tracking-wide">{m.network_sample_points()}</h2>
 					<p class="text-xs text-muted-foreground">{m.network_sample_points_hint()}</p>
 				</div>
 
@@ -156,7 +156,7 @@
 
 	<!-- Topology tuning -->
 	<div class="bg-card text-card-foreground rounded-xl border shadow-sm p-6 space-y-6">
-		<h3 class="text-md font-bold tracking-tight border-b pb-2">{m.network_topology()}</h3>
+		<h2 class="text-md font-bold tracking-tight border-b pb-2">{m.network_topology()}</h2>
 
 		<label class="flex items-center gap-3 text-sm">
 			<Checkbox bind:checked={sn.simplify} />
@@ -203,7 +203,7 @@
 		<div class="space-y-6">
 			<div class="space-y-4">
 				<div>
-					<h3 class="text-sm font-semibold tracking-wide">{m.network_intersections()}</h3>
+					<h2 class="text-sm font-semibold tracking-wide">{m.network_intersections()}</h2>
 					<p class="text-xs text-muted-foreground">{m.network_intersections_hint()}</p>
 				</div>
 

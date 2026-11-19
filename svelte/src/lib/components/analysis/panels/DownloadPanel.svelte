@@ -79,9 +79,9 @@
 </script>
 
 {#snippet heading(text: string)}
-	<h3 class="text-muted-foreground px-1 text-[11px] font-semibold tracking-wide uppercase">
+	<h2 class="text-muted-foreground px-1 text-2xs font-semibold tracking-wide uppercase">
 		{text}
-	</h3>
+	</h2>
 {/snippet}
 
 <div class="min-w-0 space-y-3" data-testid="download-panel">
@@ -114,7 +114,7 @@
 			</ul>
 			{#if reportNote}
 				<div class="flex items-center gap-2 px-1">
-					<p class="text-muted-foreground flex-1 text-[11px]">{reportNote.text}</p>
+					<p class="text-muted-foreground flex-1 text-2xs">{reportNote.text}</p>
 					{#if reportNote.action}
 						<Button variant="outline" size="sm" onclick={() => workspace.updateReport()}>
 							{reportNote.action}
@@ -204,7 +204,7 @@
 			<Download class="size-4" />
 			{msg.download_button({ count: hrefs.length })}
 		</Button>
-		<p class="text-muted-foreground px-1 text-[11px]">
+		<p class="text-muted-foreground px-1 text-2xs">
 			{msg.download_note()}
 		</p>
 	</section>

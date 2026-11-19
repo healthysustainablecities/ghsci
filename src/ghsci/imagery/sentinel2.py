@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import threading
-from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache, partial
@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
-from rasterio.warp import transform_bounds
 from rasterio.windows import Window
 
 from ghsci.imagery import stac
@@ -25,10 +24,12 @@ from ghsci.imagery.composite import (
 )
 from ghsci.imagery.read import (
     Grid,
-    pixels_from,
+    Lattice,
+    common_grid,
     read_band,
     read_onto,
     read_window,
+    tile_window,
 )
 
 if TYPE_CHECKING:
@@ -40,6 +41,40 @@ if TYPE_CHECKING:
 #: again with a pass reading its files together (Turin at 40 m, 2026-11-17): 69 s at
 #: 16, 42 to 53 s at 32, 74 s at 64.
 MAX_READS = 32
+
+#: The files a reading thread may hold open, and those left to the rest of the process.
+#: A thread was measured at four: its connection, the two ends of the pipe curl wakes it
+#: by, and a connection to the block store while it asks it (Turin at 40 m: 489 open
+#: with 119 threads). Every thread and the rest come to 896: under the 1,024 past which
+#: ``select`` cannot watch a file, so more passes at once need another look here.
+_FILES_A_READER = 6
+_FILES_FOR_THE_REST = 128
+
+
+def _readers() -> int:
+    """How many threads read for a build: four for each pass read at once, fewer where
+    the process may not hold their files open. More is asked for first: a macOS shell
+    starts a process with 256 and lets it take more. Out of files a read fails and is
+    tried again, and the build crawls."""
+    most = 4 * MAX_READS
+    try:
+        import resource
+    except ImportError:  # Windows: it has no such limit
+        return most
+    unlimited = resource.RLIM_INFINITY
+    need = most * _FILES_A_READER + _FILES_FOR_THE_REST
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft != unlimited and soft < need:
+        # refused above what the system gives any process: then what there is, is it
+        with contextlib.suppress(ValueError, OSError):
+            resource.setrlimit(
+                resource.RLIMIT_NOFILE,
+                (need if hard == unlimited else min(need, hard), hard),
+            )
+        soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    if soft == unlimited:
+        return most
+    return max(1, min(most, (soft - _FILES_FOR_THE_REST) // _FILES_A_READER))
 
 
 def search(
@@ -73,7 +108,7 @@ def passes(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     return list(tiles.values())
 
 
-def _lattice(item: dict[str, Any], res: float) -> tuple[str, float, float, int, int]:
+def _lattice(item: dict[str, Any], res: float) -> Lattice:
     """A tile's pixels of ``res``: its CRS, its top-left corner (west, north), and its
     height and width. From the scene classification: every asset of a tile shares the
     corner."""
@@ -93,15 +128,7 @@ def covering_grid(
     have: in the CRS most carry, on the corner most of those share. A tile's corner is
     a multiple of 20 m, not of 40 m, so tiles of one zone can sit half a pixel apart; a
     tie goes to the smaller offsets, east first."""
-    crs = Counter(stac.item_crs(item) for item in items).most_common(1)[0][0]
-    corners = Counter(
-        (west % res, north % res)
-        for tile_crs, west, north, _, _ in (_lattice(item, res) for item in items)
-        if tile_crs == crs
-    )
-    most = max(corners.values())
-    corner = min(c for c, n in corners.items() if n == most)
-    return Grid.covering(crs, transform_bounds("EPSG:4326", crs, *bounds), res, corner)
+    return common_grid([_lattice(item, res) for item in items], bounds, res)
 
 
 def _level(item: dict[str, Any], asset: str, res: float) -> int | None:
@@ -132,10 +159,14 @@ def _pass(
 
     A pass observes a pixel once, however many of its tiles hold it: the pixel comes
     from the tile that sees most of the grid clear. Its tiles are seen together, and
-    so are the assets of a tile read: each waits on the network, not on the others.
+    so are the assets of a tile read: with a thread for each (``_readers``), each waits
+    on the network, not on the others.
     """
     # in one order every time, so a pass that cannot be read fails the same way
     assets = sorted({asset for pair in indices for asset in pair})
+    # Kept from pass to pass, and ended when the function returned is let go: a thread
+    # keeps its connection, so a pass opens none and its first bytes come at full speed.
+    pool = ThreadPoolExecutor(_readers())
 
     def band(
         tile: dict[str, Any], new: npt.NDArray[np.bool_], asset: str
@@ -144,30 +175,29 @@ def _pass(
 
     def scene(tiles: list[dict[str, Any]]) -> Layers | None:
         # map gives results in the order asked, so no value depends on which came first
-        with ThreadPoolExecutor(max(len(tiles), len(assets))) as pool:
-            clear = list(pool.map(see, tiles))
-            by_clear_pixels = sorted(
-                zip(clear, tiles, strict=True),
-                key=lambda pair: (-np.count_nonzero(pair[0]), str(pair[1]["id"])),
+        clear = list(pool.map(see, tiles))
+        by_clear_pixels = sorted(
+            zip(clear, tiles, strict=True),
+            key=lambda pair: (-np.count_nonzero(pair[0]), str(pair[1]["id"])),
+        )
+        values = [np.full(grid.shape, np.nan) for _ in indices]
+        usable = [np.zeros(grid.shape, bool) for _ in indices]
+        unseen = np.ones(grid.shape, bool)
+        for seen, tile in by_clear_pixels:
+            new = seen & unseen
+            if not new.any():
+                continue
+            unseen &= ~seen
+            dn = dict(
+                zip(assets, pool.map(partial(band, tile, new), assets), strict=True)
             )
-            values = [np.full(grid.shape, np.nan) for _ in indices]
-            usable = [np.zeros(grid.shape, bool) for _ in indices]
-            unseen = np.ones(grid.shape, bool)
-            for seen, tile in by_clear_pixels:
-                new = seen & unseen
-                if not new.any():
-                    continue
-                unseen &= ~seen
-                dn = dict(
-                    zip(assets, pool.map(partial(band, tile, new), assets), strict=True)
+            for k, (a, b) in enumerate(indices):
+                observed = new & (dn[a] > 0) & (dn[b] > 0)
+                index = normalised_difference(
+                    reflectance(tile, a, dn[a]), reflectance(tile, b, dn[b])
                 )
-                for k, (a, b) in enumerate(indices):
-                    observed = new & (dn[a] > 0) & (dn[b] > 0)
-                    index = normalised_difference(
-                        reflectance(tile, a, dn[a]), reflectance(tile, b, dn[b])
-                    )
-                    values[k][observed] = index[observed]
-                    usable[k] |= observed
+                values[k][observed] = index[observed]
+                usable[k] |= observed
         return None if unseen.all() else list(zip(values, usable, strict=True))
 
     return scene
@@ -223,24 +253,10 @@ def index_pass_on_tiles(
     # A tile's answer serves every pass. Kept for the build, beside what the passes
     # hold: a byte a grid pixel for each tile, and nine for a tile of another zone.
     @lru_cache(maxsize=16)
-    def taken(
-        lattice: tuple[str, float, float, int, int], scl_m: float
-    ) -> tuple[npt.NDArray[np.int32], npt.NDArray[np.int32], Any, Window] | None:
-        """Per grid pixel, its row and column in the tile's window; which grid pixels
-        the tile holds; the window (tile pixels of ``grid.res``). None: it holds none."""
-        crs, west, north, height, width = lattice
-        rows, cols = pixels_from(grid, crs, west, north)
-        inside = (rows >= 0) & (rows < height) & (cols >= 0) & (cols < width)
-        if not inside.any():
-            return None
-        r = np.broadcast_to(rows, shape)[inside]
-        c = np.broadcast_to(cols, shape)[inside]
-        # whole classification pixels: it matters only when they are coarser (10 m)
-        step = max(1, round(scl_m / grid.res))
-        r0, c0 = int(r.min()) // step * step, int(c.min()) // step * step
-        r1 = -(-(int(r.max()) + 1) // step) * step
-        c1 = -(-(int(c.max()) + 1) // step) * step
-        return rows - r0, cols - c0, inside, Window(c0, r0, c1 - c0, r1 - r0)
+    def taken(lattice: Lattice, scl_m: float) -> Any:
+        """``tile_window`` of the tile, on whole classification pixels: it matters only
+        when they are coarser than the grid's (10 m)."""
+        return tile_window(grid, lattice, max(1, round(scl_m / grid.res)))
 
     def window_of(tile: dict[str, Any]) -> tuple[Any, float]:
         """What ``taken`` says of the tile, and the classification pixels along the

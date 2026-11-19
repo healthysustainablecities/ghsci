@@ -62,7 +62,7 @@ RUN npm run build
 # --- stage 2: install Python dependencies ------------------------------------
 # Separate stage so pip's build artifacts and caches never reach the final
 # image — only the finished venv is copied.
-FROM python:3.12-slim@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704 AS pydeps
+FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS pydeps
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 PATH="/opt/venv/bin:$PATH"
 
@@ -112,7 +112,7 @@ RUN find /opt/venv -type d -name tests -prune -exec rm -rf {} + \
 
 
 # --- stage 3: runtime --------------------------------------------------------
-FROM python:3.12-slim@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704 AS runtime
+FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS runtime
 
 LABEL org.opencontainers.image.title="GHSCI" \
       org.opencontainers.image.description="Global Healthy and Sustainable City Indicators" \

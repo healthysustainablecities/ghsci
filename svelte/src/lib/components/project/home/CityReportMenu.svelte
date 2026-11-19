@@ -44,7 +44,7 @@
 	<DropdownMenu.Content
 		align="end"
 		sideOffset={6}
-		class="bg-popover text-popover-foreground z-50 min-w-[14rem] rounded-lg border p-1 shadow-md outline-none"
+		class="bg-popover text-popover-foreground z-50 min-w-[14rem] rounded-lg border p-1 shadow-md outline-hidden"
 	>
 		{#if reports.status !== 'available'}
 			<p class="text-muted-foreground max-w-[16rem] px-2 py-1.5 text-xs">

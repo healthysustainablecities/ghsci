@@ -77,7 +77,9 @@ def national_files(ctx: LoaderContext, iso3: str, year: int) -> dict[int, Path] 
             producer="ghsci.loaders.urban_heat",
             producer_version="1",
             input_manifest={"release": RELEASE, "iso3": iso3, "year": year},
-            force=ctx.force_refresh,
+            # the image block store's rule: a repair (``force_refresh`` alone) rebuilds
+            # outputs, and only fresh sources download a country again
+            force=ctx.source_update_mode == "force_redownload",
         )
     except DownloadHTTPError as exc:
         if exc.status_code != 404:

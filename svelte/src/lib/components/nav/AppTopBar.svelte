@@ -123,14 +123,14 @@
 				<a
 					href={projectPath(projectStore.id)}
 					aria-current={activeSection === 'overview' ? 'page' : undefined}
-					class="text-foreground hover:bg-accent focus-visible:ring-ring max-w-[14rem] truncate rounded-md px-2 py-1 text-sm font-medium outline-none focus-visible:ring-2"
+					class="text-foreground hover:bg-accent focus-visible:ring-ring max-w-[14rem] truncate rounded-md px-2 py-1 text-sm font-medium outline-hidden focus-visible:ring-2"
 				>
 					{projectStore.config.name || m.project_unnamed()}
 				</a>
 				<DropdownMenu.Trigger
 					aria-label={m.topbar_switch_project()}
 					title={m.topbar_switch_project()}
-					class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2"
+					class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2"
 				>
 					<ChevronDown class="size-3.5" />
 				</DropdownMenu.Trigger>
@@ -138,7 +138,7 @@
 			<DropdownMenu.Content
 				align="end"
 				sideOffset={6}
-				class="bg-popover text-popover-foreground z-50 min-w-[16rem] rounded-lg border p-1 shadow-md outline-none"
+				class="bg-popover text-popover-foreground z-50 min-w-[16rem] rounded-lg border p-1 shadow-md outline-hidden"
 			>
 				{#each rows as p (p.project_id)}
 					<DropdownMenu.Item

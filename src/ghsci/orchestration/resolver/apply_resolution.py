@@ -777,25 +777,21 @@ def _shape_osm_chain(
             **({"planar_area": True} if policy.region_area == "planar" else {}),
         }
 
-    # ---- Urban heat from imagery (only when enabled; ADR 0019) --------
-    if project_config.urban_heat.enabled:
-        from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
+    # ---- Urban heat from imagery (every project; ADR 0019) ------------
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
 
-        heat = project_config.urban_heat
-        loader_classes.append(UrbanHeatLoader)
-        params_by_role["urban_heat"] = {
-            "year": heat.year or project_config.target_year,
-            "season": heat.season,
-            "season_start_month": heat.season_start_month,
-            "scale_m": heat.scale_m,
-            "metric_crs": (
-                project_config.metric_crs.id
-                if project_config.metric_crs is not None
-                else None
-            ),
-            "region_record_ref": REGION_SOURCE_RECORD_REF,
-            "acquisition_region_record_ref": acquisition_region_record_ref,
-        }
+    heat = project_config.urban_heat
+    loader_classes.append(UrbanHeatLoader)
+    params_by_role["urban_heat"] = {
+        "year": heat.year or project_config.target_year,
+        "season": heat.season,
+        "season_start_month": heat.season_start_month,
+        "scale_m": heat.scale_m,
+        # no metric_crs: the squares sit in the region's own UTM zone, the
+        # scenes' CRS, so they do not move with the project's
+        "region_record_ref": REGION_SOURCE_RECORD_REF,
+        "acquisition_region_record_ref": acquisition_region_record_ref,
+    }
 
     # ---- GTFS (only when configured) ------------------------------
     gtfs_canonical = static_config.canonical_gtfs_params

@@ -161,7 +161,7 @@
 	{#if view}
 		<Spinner class="text-busy-foreground size-4 shrink-0" aria-hidden="true" />
 		{#if wide.current}
-			<span class="text-[15px] font-semibold whitespace-nowrap">{view.headline}</span>
+			<span class="text-[0.9375rem] font-semibold whitespace-nowrap">{view.headline}</span>
 			{#if view.step}
 				<span class="text-muted-foreground min-w-0 truncate text-sm">{view.step}</span>
 			{/if}
@@ -179,7 +179,7 @@
 		>
 			<Check class="size-3" strokeWidth={3} aria-hidden="true" />
 		</span>
-		<span class="text-[15px] font-semibold whitespace-nowrap">{m.run_complete()}</span>
+		<span class="text-[0.9375rem] font-semibold whitespace-nowrap">{m.run_complete()}</span>
 		{#if finished.took}
 			<span class="text-muted-foreground truncate text-sm tabular-nums">
 				{m.run_took({ time: finished.took })}
@@ -187,7 +187,7 @@
 		{/if}
 	{:else}
 		<span class="size-2 shrink-0 rounded-full {conditionDotClass(restCondition)}"></span>
-		<span class="truncate text-[15px] font-semibold" class:shrink-0={showAffected}>
+		<span class="truncate text-[0.9375rem] font-semibold" class:shrink-0={showAffected}>
 			{restHeadline}
 		</span>
 		{#if showAffected}
@@ -210,7 +210,7 @@
 				aria-haspopup="dialog"
 				aria-expanded={sheetOpen}
 				onclick={() => (sheetOpen = true)}
-				class="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2"
+				class="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md text-left outline-hidden focus-visible:ring-2"
 				aria-label={`${view.headline}. ${m.run_show()}`}
 			>
 				{@render headline()}
@@ -251,7 +251,7 @@
 					<DropdownMenu.Content
 						align="end"
 						sideOffset={6}
-						class="bg-popover text-popover-foreground z-50 w-72 rounded-lg border p-1 shadow-md outline-none"
+						class="bg-popover text-popover-foreground z-50 w-72 rounded-lg border p-1 shadow-md outline-hidden"
 					>
 						<DropdownMenu.Item
 							onSelect={() => void onAction?.()}
