@@ -33,11 +33,12 @@ SCL_EXCLUDED: frozenset[int] = frozenset({0, 1, 3, 8, 9, 10})
 
 #: Passes read at once unless a caller has measured more.
 DEFAULT_READS = 6
-#: What a pass holds, per pixel, in bytes. Measured on 2026-11-18 at 40 m, one pass at
-#: a time: 73 to 75 with one layer, 87 to 92 with two (Las Palmas, Tallinn, London's
-#: bounding box). Left out, together under one pass's worth: what the reader keeps for
-#: the build (up to 21) and the composite's own sums (12 for each layer).
-#: While it is read, whatever its layers.
+#: The three figures below split what a pass holds, per pixel, in bytes. Measured on
+#: 2026-11-18 at 40 m, one pass at a time, a pass being read held 73 to 75 with one
+#: layer and 87 to 92 with two (Las Palmas, Tallinn, London's bounding box). Left out,
+#: together under one pass's worth: what the reader keeps for the build (up to 21) and
+#: the composite's own sums (12 for each layer).
+#: What a pass holds while it is read, whatever its layers.
 _BYTES_PER_PIXEL = 58
 #: What each layer adds while the pass is read.
 _LAYER_BYTES_PER_PIXEL = 17

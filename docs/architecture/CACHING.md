@@ -201,8 +201,8 @@ season held 10.1 GB), 1.2 to 1.4 GB for Turin at 40 m. The rule that sets how ma
 whatever the machine has: a 10 m build on a machine with less is not provided for.
 Since 2026-11-18 the rule counts 58 bytes a pixel for a pass and 26 more for each layer (84 with
 one layer, 110 with two), where it counted 71 and 80; measured per pass at 40 m, 73 to 75 with one
-layer and 87 to 92 with two, plus 9 a layer while a pass waits. At 40 m a season of urban heat
-held 0.65 GB (Las Palmas), 2.2 GB (Tallinn) and 6.1 GB (London's bounding box, 2,900 km²), so a
+layer and 87 to 92 with two, plus 9 a layer while a pass waits. Urban heat reads at 10 m today;
+measured for its move to 40 m, a season at 40 m held 0.65 GB (Las Palmas), 2.2 GB (Tallinn) and 6.1 GB (London's bounding box, 2,900 km²), so a
 machine with 8 GB does not hold a metro.
 
 At 10 m, before this: Chivasso 2025 (311 scenes, 2.4 GB of
