@@ -3,8 +3,8 @@
 The searches run on a renumbered routing graph (``_reach_layout``, reverse
 Cuthill-McKee) and map back to the graph's own numbering at their boundary. No
 value may move for it, under any methodology. Here the bundled reference project
-(every input pinned; the image catalogue, its one download, finds nothing here) is
-prepared and computed with the searches in the graph's own numbering, which is how they ran before the layout,
+(every input pinned; green space and urban heat, which read public services, find
+nothing here and download nothing) is prepared and computed with the searches in the graph's own numbering, which is how they ran before the layout,
 then its indicators are computed again on the layout, in the same project so the
 features are the same rows. Every value of every indicator, sample points
 included, must have the same bits, the same flag and the same lineage.
@@ -31,10 +31,12 @@ from uuid import uuid4
 import geopandas as gpd
 import numpy as np
 import pytest
+import rasterio
 from fastapi.testclient import TestClient
 
 import ghsci.indicators._input_fingerprint as input_fingerprint
 import ghsci.indicators.builtins._accessibility_core as core
+from ghsci.loaders._download import DownloadHTTPError
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.settings.examples import las_palmas_2025_reference_template
 from tests._support.workflow_http import (
@@ -57,8 +59,29 @@ pytestmark = [
 
 
 @pytest.fixture(autouse=True)
-def _no_image_catalogue(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_remote_imagery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Green space and urban heat run for every project and read public services. Here
+    both catalogues find no scene, the climate is a fixed one, the zone map has no zone
+    and WorldPop has no file for the country: neither loader downloads anything."""
     monkeypatch.setattr("ghsci.imagery.sentinel2.search", lambda *_: [])
+    monkeypatch.setattr("ghsci.imagery.landsat.search", lambda *_: [])
+    monkeypatch.setattr(
+        "ghsci.imagery.chelsa.monthly_tasmax",
+        lambda region: [20.0] * 5 + [30.0] * 4 + [20.0] * 3,
+    )
+
+    def no_zone(lattice: Any, out: Path) -> None:
+        with rasterio.open(out, "w", **lattice.profile(1, "uint8", 0)) as zones:
+            zones.write(np.zeros(lattice.shape, np.uint8), 1)
+
+    def not_published(url: str, dest: Path, *, timeout_s: float) -> None:
+        raise DownloadHTTPError("no such file", status_code=404)
+
+    monkeypatch.setattr("ghsci.imagery.lcz.clip", no_zone)
+    monkeypatch.setattr(
+        "ghsci.loaders.builtins._age_structure._download_worldpop_member",
+        not_published,
+    )
 
 
 @contextmanager

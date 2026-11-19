@@ -393,8 +393,9 @@ provisioner's "switched off" branches go too.
 3. **Tests.** The chain tests pass their loaders by hand or stub the resolver, and
    `tests/_support/sentinel2.py` already serves heat fake searches and local files, so no
    test needs the network. The tests that pin the planned chain, or set the switch, change.
-4. **The built-in example** gains the heat index. Its settings change, so deployments that
-   seed it rebuild it once.
+4. **The built-in example** gains the heat index on its next run. Its stored settings read the
+   same once the switch is dropped, so a deployment that seeds it keeps its build (corrected
+   2026-11-17: this said it is rebuilt once).
 
 **What every project then pays** on its first run: the imagery (goal 3), and until shared
 reference data is installed, LCZ (34 s) and WorldPop's age files for a new country (98 s for

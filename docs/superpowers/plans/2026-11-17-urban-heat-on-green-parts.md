@@ -600,4 +600,4 @@ git commit -m "feat(urban-heat)!: every project measures urban heat"
 
 Before `git add tests svelte/src docs/architecture`, run `git status` and stage only the files this task changed.
 
-**Release note for the PR body:** deployments that seed the built-in example rebuild it once; every project's first run after the release computes heat (Las Palmas: the imagery in seconds after green, LCZ 34 s, WorldPop's age files 98 s for Spain, once per country).
+**Release note for the PR body:** a deployment that seeds the built-in example keeps its build, and the example gains heat on its next run (corrected: this said it is rebuilt once); every project's first run after the release computes heat (Las Palmas: the imagery in seconds after green, LCZ 34 s, WorldPop's age files 98 s for Spain, once per country).

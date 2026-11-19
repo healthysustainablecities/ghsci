@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import nullcontext
 from datetime import date
 from pathlib import Path
@@ -12,6 +13,7 @@ import httpx
 import numpy as np
 import pytest
 import rasterio
+from pydantic import ValidationError
 from rasterio.warp import transform_bounds
 from shapely.geometry import box
 
@@ -33,7 +35,8 @@ from ghsci.orchestration.resolver.apply_resolution import (
     loader_settings_identities,
     planned_loader_classes,
 )
-from ghsci.settings.project_config import CRSReference
+from ghsci.settings.draft import project_config_from_stored_json
+from ghsci.settings.project_config import CRSReference, ProjectConfig
 from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.testing import make_project_config
 from tests._support import sentinel2 as s2
@@ -777,16 +780,30 @@ def test_a_later_year_takes_the_last_season_that_has_ended(
     assert date.fromisoformat(batch.details_json["hot_season"][1]) <= today
 
 
-def test_off_by_default_so_no_imagery_is_fetched() -> None:
-    config = make_project_config()
-    assert config.urban_heat == UrbanHeatConfig()
-    assert UrbanHeatLoader not in planned_loader_classes(config)
+def test_every_project_plans_the_loader() -> None:
+    assert UrbanHeatLoader in planned_loader_classes(make_project_config())
 
 
-def test_enabled_plans_the_loader_after_the_grid() -> None:
+def test_a_failed_heat_step_does_not_stop_the_run() -> None:
+    assert UrbanHeatLoader.__loader_spec__.required is False  # type: ignore[attr-defined]
+
+
+def test_a_stored_switch_is_dropped_on_read_and_refused_in_an_import() -> None:
+    stored = make_project_config().model_dump(mode="json", by_alias=True)
+    stored["urban_heat"] = {"enabled": False, "scale_m": 500}
+
+    config = project_config_from_stored_json(json.dumps(stored))
+
+    assert config.urban_heat == UrbanHeatConfig(scale_m=500)
+    assert UrbanHeatLoader in planned_loader_classes(config)
+    with pytest.raises(ValidationError, match="enabled"):
+        ProjectConfig.model_validate(stored)
+
+
+def test_the_loader_is_planned_after_the_grid() -> None:
     config = make_project_config().model_copy(
         update={
-            "urban_heat": UrbanHeatConfig(enabled=True, scale_m=500),
+            "urban_heat": UrbanHeatConfig(scale_m=500),
             "metric_crs": CRSReference(id="EPSG:32633"),
         }
     )
@@ -805,6 +822,6 @@ def test_enabled_plans_the_loader_after_the_grid() -> None:
 
 def test_an_explicit_year_is_used_as_given() -> None:
     config = make_project_config().model_copy(
-        update={"urban_heat": UrbanHeatConfig(enabled=True, year=2019)}
+        update={"urban_heat": UrbanHeatConfig(year=2019)}
     )
     assert loader_settings_identities(config)["urban_heat"]["year"] == 2019

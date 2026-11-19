@@ -8,11 +8,10 @@ The param-shaping half (``apply_resolution``) then consumes those ids without
 touching the backend, so resolution is a pure function and unit-testable.
 
 OSM is a mandatory source (``ProjectSources.osm`` is required), so the OSM
-feature types + sources are always provisioned, as is the greenness source;
-only the GTFS, urban heat and custom-area sources are conditional (on
-``sources.gtfs``, ``urban_heat.enabled``, ``custom_areas``). Without GTFS, urban
-heat or custom areas, provisioning retires what an earlier run wrote for it, since
-no loader in the plan will.
+feature types + sources are always provisioned, as are the greenness and urban
+heat sources; only the GTFS and custom-area sources are conditional (on
+``sources.gtfs``, ``custom_areas``). Without GTFS or custom areas, provisioning
+retires what an earlier run wrote for it, since no loader in the plan will.
 """
 
 from __future__ import annotations
@@ -359,41 +358,30 @@ def provision_apply(
         # would below.
         backend.feature.retire_current_features_of_type("custom_area")
 
-    # ---- Urban heat imagery (only when enabled; ADR 0019) -------------
-    if project_config.urban_heat.enabled:
-        src["urban_heat"] = backend.source_catalog.register_or_get_source(
-            slot_name="urban_heat",
-            provider="derived",
-            storage_type="raster",
-            integration_role="custom",
-            loader="urban_heat",
-            upstream_version="v1",
-            preset_id=None,
-            citation={
-                "title": "Landsat and Sentinel-2 hot-season composites",
-                "attribution": "Landsat 8-9 courtesy of the U.S. Geological Survey, "
-                "through Microsoft Planetary Computer. Contains modified Copernicus "
-                "Sentinel data, through Earth Search (Element 84). CHELSA V2.1 "
-                "(Karger et al.). Global LCZ map v3 (Demuzere et al.). WorldPop "
-                "R2025A age structure (WorldPop, University of Southampton). GRDI v1 "
-                "(CIESIN, Columbia University; NASA SEDAC, "
-                "https://doi.org/10.7927/3xxe-ap97), whose SHDI layer derives from "
-                "Global Data Lab's SHDI v4.0 (https://globaldatalab.org)",
-                "license": "USGS public domain; Copernicus Sentinel data terms; CC0; "
-                "CC BY 4.0; Global Data Lab terms (non-commercial use)",
-                "citations": [],
-            },
-        ).id
-    else:
-        # Switched off: ``UrbanHeatLoader`` leaves the plan, and its observations
-        # sit on features other loaders keep (and reuse), so nothing else retires
-        # them. Left current, they keep the heat indicators schedulable. Idempotent,
-        # as for the stops below. Switched back on, the loader's manifest no longer
-        # matches the store, so it writes them again.
-        from ghsci.loaders.builtins.urban_heat import OBSERVATION_KEYS
-
-        for attribute_key in OBSERVATION_KEYS:
-            backend.observation.retire_current_observations_of_key(attribute_key)
+    # ---- Urban heat imagery (every project; ADR 0019) -----------------
+    src["urban_heat"] = backend.source_catalog.register_or_get_source(
+        slot_name="urban_heat",
+        provider="derived",
+        storage_type="raster",
+        integration_role="custom",
+        loader="urban_heat",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "Landsat and Sentinel-2 hot-season composites",
+            "attribution": "Landsat 8-9 courtesy of the U.S. Geological Survey, "
+            "through Microsoft Planetary Computer. Contains modified Copernicus "
+            "Sentinel data, through Earth Search (Element 84). CHELSA V2.1 "
+            "(Karger et al.). Global LCZ map v3 (Demuzere et al.). WorldPop "
+            "R2025A age structure (WorldPop, University of Southampton). GRDI v1 "
+            "(CIESIN, Columbia University; NASA SEDAC, "
+            "https://doi.org/10.7927/3xxe-ap97), whose SHDI layer derives from "
+            "Global Data Lab's SHDI v4.0 (https://globaldatalab.org)",
+            "license": "USGS public domain; Copernicus Sentinel data terms; CC0; "
+            "CC BY 4.0; Global Data Lab terms (non-commercial use)",
+            "citations": [],
+        },
+    ).id
 
     # ---- GTFS source (only when configured) -----------------------
     if project_config.sources.gtfs:
