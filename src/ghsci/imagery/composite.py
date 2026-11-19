@@ -33,9 +33,15 @@ SCL_EXCLUDED: frozenset[int] = frozenset({0, 1, 3, 8, 9, 10})
 
 #: Passes read at once unless a caller has measured more.
 DEFAULT_READS = 6
-#: The peak of one pass while its index is computed, per pixel. Reads are mostly
-#: downloading, so they rarely peak together.
-_BYTES_PER_PIXEL = 62
+#: The three figures below split what a pass holds, per pixel, in bytes. Measured on
+#: 2026-11-18 at 40 m, one pass at a time, a pass being read held 73 to 75 with one
+#: layer and 87 to 92 with two (Las Palmas, Tallinn, London's bounding box). Left out,
+#: together under one pass's worth: what the reader keeps for the build (up to 21) and
+#: the composite's own sums (12 for each layer).
+#: What a pass holds while it is read, whatever its layers.
+_BYTES_PER_PIXEL = 58
+#: What each layer adds while the pass is read.
+_LAYER_BYTES_PER_PIXEL = 17
 #: What a pass read and waiting to be added holds, per pixel and layer: its values
 #: (float64) and which are usable.
 _WAITING_BYTES_PER_PIXEL = 9
@@ -48,8 +54,10 @@ Layers = Sequence[tuple[npt.NDArray[np.floating], npt.NDArray[np.bool_]]]
 def _concurrent_reads(pixels: int, reads: int, layers: int = 1) -> int:
     """``reads`` passes at once on a grid of ``pixels``, fewer when they would not fit
     with as many more read and waiting to be added: with one layer, 32 up to about
-    380 km² at 10 m and 6,000 km² at 40 m."""
-    each = (_BYTES_PER_PIXEL + _WAITING_BYTES_PER_PIXEL * layers) * pixels
+    320 km² at 10 m and 5,100 km² at 40 m; with two, 3,900 km² at 40 m."""
+    each = (
+        _BYTES_PER_PIXEL + (_LAYER_BYTES_PER_PIXEL + _WAITING_BYTES_PER_PIXEL) * layers
+    ) * pixels
     return max(1, min(reads, _READ_MEMORY_BYTES // each))
 
 

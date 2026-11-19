@@ -263,7 +263,15 @@ def test_a_failed_pass_stops_the_passes_not_yet_started(tmp_path: Path) -> None:
 
 def test_a_larger_grid_reads_fewer_passes_at_once() -> None:
     assert composite._concurrent_reads(2_000_000, 32) == 32
-    assert composite._concurrent_reads(30_000_000, 32) == 4  # 3,000 km² at 10 m
-    assert composite._concurrent_reads(30_000_000, 32, layers=2) == 3
+    assert composite._concurrent_reads(30_000_000, 32) == 3  # 3,000 km² at 10 m
+    assert composite._concurrent_reads(30_000_000, 32, layers=2) == 2
     assert composite._concurrent_reads(10_000_000_000, 32) == 1
     assert composite._concurrent_reads(2_000_000, composite.DEFAULT_READS) == 6
+    # 32 passes up to 3.2 million pixels with one layer, 2.4 million with two
+    assert composite._concurrent_reads(3_190_000, 32) == 32
+    assert composite._concurrent_reads(3_200_000, 32) == 31
+    assert composite._concurrent_reads(2_440_000, 32, layers=2) == 32
+    assert composite._concurrent_reads(2_450_000, 32, layers=2) == 31
+    # urban heat as measured: London's box at 40 m, Tallinn's season at 10 m
+    assert composite._concurrent_reads(1_803_296, 32, layers=2) == 32
+    assert composite._concurrent_reads(6_356_640, 32, layers=2) == 12
