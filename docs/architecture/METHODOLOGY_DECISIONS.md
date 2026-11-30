@@ -2298,8 +2298,8 @@ by its brightness, and water is dark, so such a pixel reads 0.10 above the mean 
 in its land pixels, which read 0.016 higher. Why legacy sits below both was not measured. Against 10 m, Las Palmas's
 34 parks read 0.025 lower on average at 40 m, and two change their green flag.
 
-**The alternative.** Reproduce legacy's mask, extent and 50 m grid exactly. That is the `legacy_ee` profile, an opt-in
-setting (below), for anyone who needs legacy's own figures. A median or a growing-season composite is also defensible;
+**The alternative.** Reproduce legacy's mask, extent and 50 m grid exactly. That is the `legacy_ee` profile, on Earth Engine and
+an opt-in setting (below), for anyone who needs legacy's own figures. A median or a growing-season composite is also defensible;
 the published method is the annual mean. A finer pixel resolves a small park better and is still built when
 `resolution_m` asks for 10 or 20, but 20 m is further from legacy's figures in every city above, and a first run at
 10 m downloads nine times as much (Turin 2025: 4,561 MB against 518 MB).
@@ -2322,26 +2322,36 @@ another mask (s2cloudless, Cloud Score+) classifies public green space better ag
 
 ## Green space can reproduce legacy's Earth Engine figures exactly, defects included
 
-**What we do.** `green_space.method` is `reviewed` by default. `legacy_ee` builds legacy's own 50 m raster without Earth
-Engine (`ghsci.imagery.legacy_ee`, `docs/architecture/specs/loaders/greenness.md`): legacy's `QA60` mask rebuilt from
-`MSK_CLASSI` in the public Sentinel-2 bucket, and not applied from 2022-01-25 to 2024-02-27, where `QA60` is empty; the
-40 m pyramid level sampled at 50 m in the project's metric CRS; reflectance clamped at 0; the unbuffered region; the
-unweighted mean of the pixels whose centre is inside each open space.
+**What we do.** `green_space.method` has three values (ADR 0022). `reviewed`, the default today, is the open-data pipeline
+of the entry above. `legacy_ee` asks Google Earth Engine to evaluate legacy's own expression for the project's year
+(`COPERNICUS/S2_SR_HARMONIZED`, scene cloud under `max_scene_cloud_pct`, `QA60` bits 10 and 11 masked, NDVI per scene,
+mean) on legacy's 50 m grid in the project's metric CRS (`ghsci.imagery.green_ee`,
+`docs/architecture/specs/loaders/greenness.md`). Legacy's scene search uses the bounds of the region's 1,600 m buffer;
+the pixels are the unbuffered region's, and the mean of each open space uses the pixels whose centre is inside it.
+`legacy_ee_scl` is the same with the scene classification as the cloud mask, the set the open-data route uses. Both need
+the server's Earth Engine credential. A run without it, or with Earth Engine refusing, fails naming the cause and does
+not fall back to `reviewed`.
 
-**Why.** It is the only way to continue a legacy series or to compare with its published figures, and an Earth Engine
-path was rejected (ADR 0019). It is opt-in because it copies the defects listed in the entry above.
+**Why.** Earth Engine is the only route that gives legacy's numbers exactly, and it is the least code. It supersedes
+ADR 0019's decision that there is no Earth Engine path, for green only. It is a choice, not the default, until the
+server has the credential; the default then becomes `legacy_ee` (ADR 0022 step 2, not built). `legacy_ee` copies
+legacy's defects: its `QA60` mask does nothing for imagery from 2022-01-25 to 2024-02-27 (the entry above has the
+effect), which is why `legacy_ee_scl` exists.
 
-**The alternative.** Port only the reviewed method. Then ghsci could never give legacy's figures.
+**The alternative.** An Earth Engine planet-wide file queried locally is not exact (UTM 40 m: RMSE 0.0009 Las Palmas,
+0.029 Olomouc; latitude/longitude: 2 parks swapped in Las Palmas) and would take weeks to months of Earth Engine time and
+200-400 GB a year. ESA's own archive reproduces the 2025 scene list exactly but gives 20 green parks in Las Palmas
+against legacy's 18 (cause not found), and a first run takes about 27 minutes.
 
 **Evidence.** The parity study (2026-10-17 to 2026-11-02) ran legacy's module verbatim on Earth Engine in seven cities
-from 41° S to 59° N, and this composite gave the same LPUGS sets and access in all seven, with the green share within
-0.04 percentage points. `tests/fixtures/legacy_ee` keeps those runs: `tests/unit/test_legacy_ee_fixtures.py` holds the
-grid, the extent, each park's mean and the green share to them, and `tests/integration/test_green_space_replica_live.py`
-rebuilds Olomouc and Djibouti from the scenes.
+from 41° S to 59° N. Earth Engine asked for legacy's composite on the city's own 50 m grid equals legacy's stored raster
+pixel for pixel in all seven, and again for Las Palmas 2025 on 2026-11-30; a city's request takes 8-49 s.
+`tests/fixtures/legacy_ee` keeps legacy's runs, and `tests/unit/test_legacy_ee_fixtures.py` holds the grid, the extent,
+each park's mean and the green share to them. `tests/integration/test_green_space_earth_engine_live.py` asks Earth
+Engine for the seven cities and requires the raster and the green parks to match them; it has not been run yet.
 
 **What would change our mind.** Earth Engine changing `QA60` or its pyramids for past scenes, which would move legacy's
-own results; the fixtures would then be re-run. For years before 2022 the replica writes nothing: their `QA60` came from
-GML masks, which it does not read. A legacy series that needs those years would need them ported.
+own results and the fixtures would be re-run.
 
 ## Large public green space is a public open space of at least 1 ha whose annual mean NDVI is green
 
