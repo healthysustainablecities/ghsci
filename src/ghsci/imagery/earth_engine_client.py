@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import ee
+import httplib2
 
 from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.settings.deployment import DeploymentConfig
@@ -93,6 +94,10 @@ def _request[T](call: Callable[[], T]) -> T:
             if _TRANSIENT.search(str(exc)):
                 raise _Transient(str(exc)) from exc
             raise EarthEngineUnavailable(str(exc)) from exc
+        except (OSError, httplib2.HttpLib2Error) as exc:
+            # ee.data translates only HTTP errors; a dropped connection or a timeout
+            # reaches here as the transport raised it.
+            raise _Transient(f"{type(exc).__name__}: {exc}") from exc
 
     try:
         return retry_transient(attempt, policy=EE_RETRY, retry_on=_Transient)

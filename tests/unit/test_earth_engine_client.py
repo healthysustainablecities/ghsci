@@ -136,3 +136,20 @@ def test_a_busy_service_is_retried_then_named(
     with pytest.raises(EarthEngineUnavailable, match="429"):
         earth_engine_client.geotiff(object(), *_GRID, tmp_path / "x.tif")
     assert attempts() == EE_RETRY.max_attempts
+
+
+def test_a_dropped_connection_is_retried_then_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_ee(monkeypatch)
+    _settings(monkeypatch, project="p", key=_key_file(tmp_path))
+    count = {"n": 0}
+
+    def compute_pixels(_request: dict[str, Any]) -> bytes:
+        count["n"] += 1
+        raise ConnectionResetError("peer reset")
+
+    monkeypatch.setattr(ee.data, "computePixels", compute_pixels)
+    with pytest.raises(EarthEngineUnavailable, match="ConnectionResetError"):
+        earth_engine_client.geotiff(object(), *_GRID, tmp_path / "x.tif")
+    assert count["n"] == EE_RETRY.max_attempts

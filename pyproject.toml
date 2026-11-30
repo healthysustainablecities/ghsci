@@ -656,5 +656,7 @@ module = [
     # authlib ships no py.typed. Used only for the OAuth protocol pieces
     # (auth/oauth.py); joserfc, which it pulls in for JWT work, IS typed.
     "authlib.*",
+    # httplib2 (earthengine-api's transport) ships no py.typed; only its error base is used.
+    "httplib2.*",
 ]
 ignore_missing_imports = true
