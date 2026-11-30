@@ -133,12 +133,10 @@ def build_composite[T](
     out: Path,
     *,
     layers: int = 1,
-    extent: npt.NDArray[np.bool_] | None = None,
     reads: int = DEFAULT_READS,
 ) -> int:
-    """The mean of each of ``scene``'s layers over ``items``, within ``extent`` when
-    given, as a GeoTIFF at ``out``: a band per layer, then each layer's observation
-    count. Up to ``reads`` items are read at once. Returns how many added a usable
+    """The mean of each of ``scene``'s layers over ``items``, as a GeoTIFF at ``out``:
+    a band per layer, then each layer's observation count. Up to ``reads`` items are read at once. Returns how many added a usable
     pixel."""
 
     composites = [MeanComposite(grid.shape) for _ in range(layers)]
@@ -176,9 +174,6 @@ def build_composite[T](
             raise
     means = [composite.mean() for composite in composites]
     counts = [composite.count.astype(np.float32) for composite in composites]
-    if extent is not None:
-        means = [np.where(extent, mean, np.nan) for mean in means]
-        counts = [np.where(extent, count, 0) for count in counts]
     with rasterio.open(out, "w", **grid.profile(2 * layers, "float32", np.nan)) as dst:
         dst.write(np.stack(means + counts))
     return max(composite.scenes_used for composite in composites)
