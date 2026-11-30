@@ -127,6 +127,7 @@ dependencies = [
     # package), nothing imported it, and it cost ~90 MB of every container image
     # with its own dependency tree. Re-add it in the PR that renders the first
     # figure — see docs/architecture/13_REPORTS.md.
+    "earthengine-api>=1.7.53",         # green index: yearly NDVI average from Earth Engine
 ]
 
 [project.optional-dependencies]

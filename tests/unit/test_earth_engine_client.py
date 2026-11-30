@@ -1,0 +1,138 @@
+"""The Earth Engine client: server settings, one session, no key in any message."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import ee
+import pytest
+
+from ghsci.imagery import earth_engine_client
+from ghsci.imagery.earth_engine_client import EE_RETRY, EarthEngineUnavailable
+from ghsci.settings.deployment import DeploymentConfig
+
+_PROJECT = "GHSCI_EARTH_ENGINE__PROJECT"
+_KEY = "GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE"
+_GRID: Any = ("EPSG:32628", (50, 0, 0, 0, -50, 0), 10, 10)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(earth_engine_client, "_connected", False)
+    monkeypatch.setattr(
+        earth_engine_client, "EE_RETRY", replace(EE_RETRY, initial_delay_seconds=0.0)
+    )
+
+
+def _settings(
+    monkeypatch: pytest.MonkeyPatch, project: str | None, key: Path | None
+) -> None:
+    for name, value in ((_PROJECT, project), (_KEY, key)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, str(value))
+
+
+def _key_file(tmp_path: Path, private_key: str = "k") -> Path:
+    path = tmp_path / "key.json"
+    path.write_text(json.dumps({"private_key": private_key}))
+    return path
+
+
+def _fake_ee(
+    monkeypatch: pytest.MonkeyPatch, initialise_raises: Exception | None = None
+) -> list[tuple[str]]:
+    calls: list[tuple[str]] = []
+
+    def initialize(credentials: Any = None, project: str = "") -> None:
+        if initialise_raises:
+            raise initialise_raises
+        calls.append((project,))
+
+    monkeypatch.setattr(ee, "Initialize", initialize)
+    monkeypatch.setattr(ee, "ServiceAccountCredentials", lambda *a, **k: object())
+    return calls
+
+
+def _fake_pixels(monkeypatch: pytest.MonkeyPatch, text: str) -> Any:
+    count = {"n": 0}
+
+    def compute_pixels(_request: dict[str, Any]) -> bytes:
+        count["n"] += 1
+        raise ee.EEException(text)
+
+    monkeypatch.setattr(ee.data, "computePixels", compute_pixels)
+    return lambda: count["n"]
+
+
+def test_settings_read_the_earth_engine_section(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(_PROJECT, "p")
+    monkeypatch.setenv(_KEY, "/k.json")
+    cfg = DeploymentConfig()
+    assert cfg.earth_engine.project == "p"
+    assert cfg.earth_engine.service_account_key_file == Path("/k.json")
+
+
+def test_no_credential_names_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings(monkeypatch, project=None, key=None)
+    with pytest.raises(EarthEngineUnavailable, match=_PROJECT):
+        earth_engine_client.connect()
+
+
+def test_a_missing_key_file_is_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _settings(monkeypatch, project="p", key=tmp_path / "nope.json")
+    with pytest.raises(EarthEngineUnavailable, match="nope.json"):
+        earth_engine_client.connect()
+
+
+def test_connect_initialises_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls = _fake_ee(monkeypatch)
+    _settings(monkeypatch, project="p", key=_key_file(tmp_path))
+    earth_engine_client.connect()
+    earth_engine_client.connect()
+    assert calls == [("p",)]
+
+
+def test_the_key_never_shows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    key = _key_file(tmp_path, private_key="SECRET-123")
+    _fake_ee(monkeypatch, initialise_raises=RuntimeError("bad key SECRET-123"))
+    _settings(monkeypatch, project="p", key=key)
+    with pytest.raises(EarthEngineUnavailable) as err:
+        earth_engine_client.connect()
+    assert "SECRET-123" not in str(err.value)
+    assert err.value.__cause__ is None
+    assert "SECRET-123" not in repr(DeploymentConfig())
+
+
+def test_a_refused_request_is_named_not_retried(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_ee(monkeypatch)
+    _settings(monkeypatch, project="p", key=_key_file(tmp_path))
+    attempts = _fake_pixels(
+        monkeypatch, "Total request size must be less than or equal to 50331648 bytes"
+    )
+    with pytest.raises(EarthEngineUnavailable, match="request size"):
+        earth_engine_client.geotiff(object(), *_GRID, tmp_path / "x.tif")
+    assert attempts() <= EE_RETRY.max_attempts
+
+
+def test_a_busy_service_is_retried_then_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_ee(monkeypatch)
+    _settings(monkeypatch, project="p", key=_key_file(tmp_path))
+    attempts = _fake_pixels(monkeypatch, "429 Too many requests")
+    with pytest.raises(EarthEngineUnavailable, match="429"):
+        earth_engine_client.geotiff(object(), *_GRID, tmp_path / "x.tif")
+    assert attempts() == EE_RETRY.max_attempts

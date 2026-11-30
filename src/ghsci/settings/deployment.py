@@ -801,6 +801,23 @@ class CacheSettings(BaseModel):
         return self.dir / namespace
 
 
+class EarthEngineSettings(BaseModel):
+    """Google Earth Engine access for the green index (the yearly NDVI average).
+
+    Both are needed to use Earth Engine; with either missing, a green run says so
+    instead of starting. Only the key file's path is held here, never its contents."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project: str | None = None
+    """The Google Cloud project Earth Engine bills and authorises the requests to
+    (``GHSCI_EARTH_ENGINE__PROJECT``)."""
+    service_account_key_file: Path | None = None
+    """Path to the service account's JSON key
+    (``GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE``), registered for Earth Engine
+    in that project."""
+
+
 class GtfsSettings(BaseModel):
     """Public-transport (GTFS) service-fetch settings.
 
@@ -1447,6 +1464,7 @@ class DeploymentConfig(BaseSettings):
     geocoding: GeocodingSettings = Field(default_factory=GeocodingSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)
     gtfs: GtfsSettings = Field(default_factory=GtfsSettings)
+    earth_engine: EarthEngineSettings = Field(default_factory=EarthEngineSettings)
     auth: AuthSettings = Field(default_factory=AuthSettings)
     mail: MailSettings = Field(default_factory=MailSettings)
     spatial_serving: SpatialServingSettings = Field(
