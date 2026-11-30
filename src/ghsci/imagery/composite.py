@@ -8,7 +8,7 @@ memory at 12 bytes per output pixel whatever the number of scenes.
 Sentinel-2 L2A scene classification (SCL) decides which pixels are usable. The
 reviewed default masks the classes ``SCL_EXCLUDED`` (ADR 0019): no data (0),
 saturated or defective (1), cloud shadow (3), cloud of medium (8) or high (9)
-probability, and thin cirrus (10). Legacy's QA60 mask is ``ghsci.imagery.legacy_ee``'s.
+probability, and thin cirrus (10).
 """
 
 from __future__ import annotations
@@ -24,12 +24,10 @@ import numpy.typing as npt
 import rasterio
 
 from ghsci._abort import raise_if_aborted
+from ghsci.imagery.scl import SCL_EXCLUDED as SCL_EXCLUDED  # re-export; see scl.py
 
 if TYPE_CHECKING:
     from ghsci.imagery.read import Grid
-
-#: SCL classes that are not a clear observation of the ground.
-SCL_EXCLUDED: frozenset[int] = frozenset({0, 1, 3, 8, 9, 10})
 
 #: Passes read at once unless a caller has measured more.
 DEFAULT_READS = 6

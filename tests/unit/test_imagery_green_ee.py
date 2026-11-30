@@ -1,0 +1,100 @@
+"""Green's yearly NDVI as legacy's Earth Engine expression (fake transport)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+import rasterio
+import shapely
+
+from ghsci.imagery import earth_engine_client, green_ee
+from ghsci.roi._geometry import resolve_metric_crs
+from ghsci.spatial.geo import reproject
+
+pytestmark = pytest.mark.unit
+
+REGION_4326 = shapely.box(-15.45, 28.10, -15.40, 28.15)
+CRS = resolve_metric_crs(REGION_4326, None)
+REGION_METRIC = reproject(REGION_4326, src_crs="EPSG:4326", dst_crs=CRS)
+BOUNDS = (-15.47, 28.08, -15.38, 28.17)
+
+
+@pytest.fixture(autouse=True)
+def _no_expressions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Building an expression needs a started session; these tests run on a stand-in.
+    (The two masks' expressions differ in the live tests.)"""
+    monkeypatch.setattr(green_ee, "ee", MagicMock())
+
+
+def _fake_geotiff(ndvi: float, count: int, hole: bool = False) -> Any:
+    def fake(
+        image: Any,
+        crs: str,
+        transform: tuple[float, ...],
+        width: int,
+        height: int,
+        dest: Path,
+    ) -> None:
+        band = np.full((height, width), ndvi, "float32")
+        if hole:
+            band[0, 0] = -9999
+        with rasterio.open(
+            dest,
+            "w",
+            driver="GTiff",
+            width=width,
+            height=height,
+            count=2,
+            dtype="float32",
+            crs=crs,
+            transform=rasterio.Affine(*transform),
+        ) as dst:
+            dst.write(band, 1)
+            dst.write(np.full((height, width), count, "float32"), 2)
+
+    return fake
+
+
+def test_search_bounds_buffer_the_region_by_1600_m() -> None:
+    w, s, e, n = green_ee.search_bounds(REGION_4326, CRS)
+    assert w < -15.45 - 0.014 and e > -15.40 + 0.014  # 1,600 m ~ 0.0163 deg at 28 N
+    assert s < 28.10 - 0.014 and n > 28.15 + 0.014
+
+
+def test_build_keeps_the_region_and_both_bands(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(earth_engine_client, "geotiff", _fake_geotiff(0.5, 7))
+    g = green_ee.grid(REGION_METRIC, CRS)
+    green_ee.build(2025, REGION_METRIC, g, "qa60", BOUNDS, 90.0, tmp_path / "n.tif")
+    with rasterio.open(tmp_path / "n.tif") as src:
+        ndvi, count = src.read(1), src.read(2)
+    inside = green_ee.inside(REGION_METRIC, g)
+    assert np.all(ndvi[inside] == 0.5) and np.isnan(ndvi[~inside]).all()
+    assert np.all(count[inside] == 7)
+
+
+def test_no_data_value_becomes_nan_and_count_is_kept(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(earth_engine_client, "geotiff", _fake_geotiff(0.5, 0, True))
+    g = green_ee.grid(REGION_METRIC, CRS)
+    green_ee.build(2025, REGION_METRIC, g, "scl", BOUNDS, 90.0, tmp_path / "n.tif")
+    with rasterio.open(tmp_path / "n.tif") as src:
+        ndvi, count = src.read(1), src.read(2)
+    assert np.isnan(ndvi[0, 0]) and not (ndvi == -9999).any()
+    assert count.max() == 0
+
+
+def test_scene_ids_are_sorted_product_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(earth_engine_client, "info", lambda obj: ["b", "a"])
+    assert green_ee.scene_ids(2025, BOUNDS, 90.0) == ["a", "b"]
+
+
+def test_no_metric_crs_uses_the_local_utm_zone() -> None:
+    assert green_ee.grid(REGION_METRIC, CRS).res == 50.0
+    assert CRS == "EPSG:32628"
