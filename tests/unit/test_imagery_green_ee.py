@@ -28,6 +28,7 @@ def _no_expressions(monkeypatch: pytest.MonkeyPatch) -> None:
     """Building an expression needs a started session; these tests run on a stand-in.
     (The two masks' expressions differ in the live tests.)"""
     monkeypatch.setattr(green_ee, "ee", MagicMock())
+    monkeypatch.setattr(earth_engine_client, "connect", lambda: None)
 
 
 def _fake_geotiff(

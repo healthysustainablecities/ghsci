@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from ghsci.loaders.builtins.greenness import GreennessLoader
+from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.orchestration.resolver.apply_resolution import (
     imagery_year,
     loader_settings_identities,
@@ -61,17 +62,24 @@ def test_the_reviewed_composite_reads_the_buffered_region_on_no_project_grid() -
     assert "metric_crs" not in params
 
 
-def test_the_replica_reads_the_region_only_on_the_project_grid() -> None:
+def test_the_default_is_still_open_data() -> None:
+    assert GreenSpaceConfig().method == "reviewed"
+
+
+@pytest.mark.parametrize("method", ["legacy_ee", "legacy_ee_scl"])
+def test_earth_engine_methods_read_the_region_only_on_the_project_grid(
+    method: str,
+) -> None:
     config = make_project_config().model_copy(
         update={
-            "green_space": GreenSpaceConfig(method="legacy_ee"),
+            "green_space": GreenSpaceConfig(method=method),  # type: ignore[arg-type]
             "metric_crs": CRSReference(id="EPSG:32633"),
         }
     )
     config.region.buffer_m = 1600
     params = loader_settings_identities(config)["greenness"]
-    assert params["method"] == "legacy_ee"
-    assert params["acquisition_region_record_ref"] == "project_region"
+    assert params["method"] == method
+    assert params["acquisition_region_record_ref"] == REGION_SOURCE_RECORD_REF
     assert params["metric_crs"] == "EPSG:32633"
 
 

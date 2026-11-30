@@ -21,7 +21,7 @@ import rasterio
 from rasterio.features import geometry_mask
 from rasterio.windows import Window
 
-from ghsci.imagery import legacy_ee, sentinel2
+from ghsci.imagery import green_ee, sentinel2
 from ghsci.imagery.read import read_window
 from ghsci.imagery.stac import item_crs
 from ghsci.loaders.builtins.greenness import GreennessLoader
@@ -111,7 +111,7 @@ def _legacy(city: str, tmp: Path) -> tuple[np.ndarray, np.ndarray]:
     lpugs = gpd.read_file(
         FIXTURES / f"{city}_R-A.gpkg", layer="large_public_urban_green_space"
     )
-    means = legacy_ee.centre_means(copy, list(parks.geometry), 0.2)["ndvi"]
+    means = green_ee.centre_means(copy, list(parks.geometry), 0.2)["ndvi"]
     return means, parks.aos_id.isin(set(lpugs.aos_id)).to_numpy()
 
 

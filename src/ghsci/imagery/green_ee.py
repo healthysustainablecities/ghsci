@@ -81,6 +81,7 @@ def _scenes(year: int, bounds: tuple[float, ...], max_cloud_pct: float) -> Any:
 
 def scene_ids(year: int, bounds: tuple[float, ...], max_cloud_pct: float) -> list[str]:
     """The ``PRODUCT_ID`` of every scene the expression averages, sorted."""
+    earth_engine_client.connect()  # an expression cannot be built before it
     ids = earth_engine_client.info(
         _scenes(year, bounds, max_cloud_pct).aggregate_array("PRODUCT_ID")
     )
@@ -114,6 +115,7 @@ def build(
         masked = image.updateMask(_clear(image, mask))
         return masked.divide(10000).normalizedDifference(["B8", "B4"])
 
+    earth_engine_client.connect()  # an expression cannot be built before it
     scenes = _scenes(year, bounds, max_cloud_pct).map(ndvi)
     image = (
         ee.Image.cat([scenes.mean().unmask(_NO_DATA), scenes.count().unmask(0)])

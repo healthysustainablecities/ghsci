@@ -1,9 +1,17 @@
 """GreennessLoader: the annual Sentinel-2 NDVI behind the green-space family.
 
-ADR 0019. Two profiles build the composite, chosen by ``method``. ``legacy_ee`` is
-legacy's own raster, defects included: see ``ghsci.imagery.legacy_ee``, which also
-gives its grid, extent and zonal means. The rest of this docstring is ``reviewed``,
-the default.
+ADR 0019. Two routes build the composite, chosen by ``method`` in ``derive`` alone, and
+the rest (observations, outcomes) is shared.
+
+**Earth Engine** (``legacy_ee``, ``legacy_ee_scl``): Earth Engine evaluates legacy's own
+expression, with the ``QA60`` or the ``SCL`` cloud mask, on legacy's 50 m grid: see
+``ghsci.imagery.green_ee``, which also gives the grid, extent and zonal means. The
+source is the list of scene ids Earth Engine averages, asked on every apply; the
+composite is cached by method, region, grid and that list. It needs the server's Earth
+Engine credential (``ghsci.imagery.earth_engine_client``): without it, or with Earth
+Engine unreachable or refusing, the step fails naming the cause.
+
+**Open data** (``reviewed``, the default): the rest of this docstring.
 
 For the project's year the loader takes every Sentinel-2 L2A scene (Earth Search
 ``sentinel-2-c1-l2a``) over the acquisition region with less than
@@ -55,9 +63,11 @@ with a warning, what an earlier run wrote stays current, and the next run tries 
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -75,12 +85,13 @@ from ghsci.loaders.types import (
 )
 from ghsci.storage.interfaces.observation import ObservationWrite
 
+if TYPE_CHECKING:
+    from ghsci.loaders._artifact_cache import CacheBuildResult
+
 _LOG = logging.getLogger(__name__)
 
-#: Moves every cached ``legacy_ee`` composite when the way one is built changes.
-RECIPE_VERSION = "2"
-#: The same for ``reviewed``: its own, so a change to one profile leaves the other's
-#: composites where they are.
+#: Moves every cached ``reviewed`` composite when the way one is built changes (the
+#: Earth Engine route has its own, ``green_ee.RECIPE_VERSION``).
 REVIEWED_RECIPE_VERSION = "3"
 #: Every ``(feature type, attribute key)`` the loader writes.
 OBSERVATION_SCOPES = (
@@ -98,11 +109,11 @@ OBSERVATION_KEYS = tuple(dict.fromkeys(key for _, key in OBSERVATION_SCOPES))
 class GreennessLoaderParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    method: Literal["reviewed", "legacy_ee"] = "reviewed"
-    """The profile that builds the composite (ADR 0019)."""
+    method: Literal["reviewed", "legacy_ee", "legacy_ee_scl"] = "reviewed"
+    """The route that builds the composite (ADR 0019)."""
 
     metric_crs: str | None = None
-    """``legacy_ee``: the CRS of the 50 m grid (empty: the local UTM zone)."""
+    """Earth Engine: the CRS of the 50 m grid (empty: the local UTM zone)."""
 
     year: int = Field(ge=2017, le=2100)
     """Calendar year of the scenes averaged (Sentinel-2 L2A is global from 2017)."""
@@ -114,8 +125,9 @@ class GreennessLoaderParams(BaseModel):
     """The region the composite covers (the buffered one when a buffer is set)."""
 
     acquisition_bounds: tuple[float, float, float, float] | None = None
-    """Injected by ``resolve_runtime_params``: that region's bounds (EPSG:4326), which
-    the scene search needs before the reuse key, and which no setting knows."""
+    """Injected by ``resolve_runtime_params``: that region's bounds (EPSG:4326; Earth
+    Engine: of its ``green_ee.SEARCH_BUFFER_M`` buffer), which the scene search needs
+    before the reuse key, and which no setting knows."""
 
     stac_url: str = "https://earth-search.aws.element84.com/v1"
     """STAC API serving the scenes."""
@@ -170,6 +182,31 @@ def _scene_source(p: GreennessLoaderParams, bbox: tuple[float, ...]) -> Resolved
     )
 
 
+def _ee_source(p: GreennessLoaderParams, bounds: tuple[float, ...]) -> ResolvedSource:
+    """The ids of the scenes Earth Engine averages over ``bounds``: the reuse key."""
+    from ghsci.imagery import green_ee
+
+    ids = green_ee.scene_ids(p.year, bounds, p.max_scene_cloud_pct)
+    return ResolvedSource(
+        source_key=f"{green_ee.COLLECTION}/{p.year}",
+        provider="earth_engine",
+        source_uri="earthengine.googleapis.com",
+        identity_sha256=tagged_digest("ee_scenes", ids),
+        resolved_at=datetime.now(UTC),
+        metadata={"scene_ids": ids},
+    )
+
+
+class _Composite(NamedTuple):
+    """What a route hands the shared tail of ``derive``."""
+
+    path: Path
+    cached: CacheBuildResult
+    key: str
+    details: dict[str, Any]
+    zonal: Callable[[Path, list[Any], float], dict[str, Any]]
+
+
 def _zonal_means(
     composite: Path, geometries: list[Any], threshold: float
 ) -> dict[str, np.ndarray]:
@@ -221,7 +258,13 @@ class GreennessLoader:
             p.acquisition_region_record_ref,
             loader_name="GreennessLoader",
         )
-        return params | {"acquisition_bounds": acquisition.bounds}
+        if p.method == "reviewed":
+            return params | {"acquisition_bounds": acquisition.bounds}
+        from ghsci.imagery import green_ee
+        from ghsci.roi._geometry import resolve_metric_crs
+
+        crs = resolve_metric_crs(acquisition, p.metric_crs)
+        return params | {"acquisition_bounds": green_ee.search_bounds(acquisition, crs)}
 
     @classmethod
     def resolve_source_with_context(
@@ -238,17 +281,14 @@ class GreennessLoader:
         p = GreennessLoaderParams.model_validate(params)
         if p.acquisition_bounds is None:
             raise ValueError("GreennessLoader: resolve_runtime_params must run first")
-        return _scene_source(p, p.acquisition_bounds)
+        if p.method == "reviewed":
+            return _scene_source(p, p.acquisition_bounds)
+        return _ee_source(p, p.acquisition_bounds)
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        from ghsci.imagery import legacy_ee, sentinel2
-        from ghsci.imagery.composite import DEFAULT_READS, build_composite
-        from ghsci.imagery.read import block_store
         from ghsci.loaders import _artifact_cache as ac
-        from ghsci.roi._geometry import resolve_metric_crs
-        from ghsci.spatial.geo import reproject
 
         p = GreennessLoaderParams.model_validate(ctx.params)
         region_result: LoaderRunResult = upstreams["region"]
@@ -260,87 +300,11 @@ class GreennessLoader:
             p.acquisition_region_record_ref,
             loader_name="GreennessLoader",
         )
-        # The runner always supplies it; a direct caller resolves it here.
-        source = ctx.resolved_source or _scene_source(p, acquisition.bounds)
-        items: list[dict[str, Any]] = source.metadata["items"]
-        legacy = p.method == "legacy_ee"
-        version = RECIPE_VERSION if legacy else REVIEWED_RECIPE_VERSION
-        details: dict[str, Any] = {
-            "method": p.method,
-            "stac_url": p.stac_url,
-            "collection": p.collection,
-            "year": p.year,
-            "recipe_version": version,
-            "scenes_found": len(items),
-        }
-        if not items:
-            _LOG.warning("greenness: no Sentinel-2 scene for %s", p.year)
-            return _nothing_found(details, "no_scenes")
-
-        extent = None
-        without_mask: list[str] = []
-        recipe: dict[str, Any] = {"recipe": version}
-        observed: list[Any]
-        if legacy:
-            crs = resolve_metric_crs(acquisition, p.metric_crs)
-            projected = reproject(acquisition, src_crs="EPSG:4326", dst_crs=crs)
-            grid = legacy_ee.grid(projected, crs)
-            extent = legacy_ee.inside(projected, grid)
-            observed = items
-            recipe |= {"method": p.method, "region": acquisition.wkb_hex}
-        else:
-            grid = sentinel2.covering_grid(items, acquisition.bounds, p.resolution_m)
-            crs = grid.crs
-            observed = sentinel2.passes(items)
-        scene_ids = [str(i["id"]) for i in items]
-        key = canonical_digest(recipe | {"grid": grid.__dict__, "scenes": scene_ids})
-        used: list[int] = []
-
-        def build(staging: Path) -> None:
-            with block_store(ctx) as blocks:
-                scene: Any = (
-                    legacy_ee.scene_reader(grid, without_mask)
-                    if legacy
-                    else sentinel2.index_pass_on_tiles(
-                        grid, [("nir", "red")], blocks=blocks
-                    )
-                )
-                used.append(
-                    build_composite(
-                        observed,
-                        grid,
-                        scene,
-                        staging / "ndvi.tif",
-                        extent=extent,
-                        reads=DEFAULT_READS if legacy else sentinel2.MAX_READS,
-                    )
-                )
-
-        cached = ac.get_or_build_cached(
-            ctx,
-            ac.durable_base(ctx, "greenness", tier=2) / key[:16],
-            ["ndvi.tif"],
-            build,
-            artifact_key=key,
-            artifact_kind="sentinel2_annual_ndvi",
-            producer="ghsci.loaders.greenness",
-            producer_version=version,
-            input_manifest={"scene_ids": scene_ids, "grid": grid.__dict__},
-            force=ctx.force_refresh,
-        )
-        composite = cached.root_path / "ndvi.tif"
-        details |= {
-            "crs": crs,
-            "resolution_m": grid.res,
-            "scene_ids": scene_ids,
-            "composite_cache": cached.outcome,
-            **({"scenes_with_clear_pixels": used[0]} if used else {}),
-            **(
-                {"scenes_without_cloud_mask": sorted(without_mask)}
-                if used and legacy
-                else {}
-            ),
-        }
+        route = _open_data if p.method == "reviewed" else _earth_engine
+        built = route(ctx, p, acquisition)
+        if isinstance(built, CuratedWriteBatch):
+            return built
+        composite, cached, key, details, zonal = built
 
         spaces = [
             f
@@ -362,7 +326,6 @@ class GreennessLoader:
             else []
         )
         targets = [*spaces, *cells, region, *areas]
-        zonal = legacy_ee.centre_means if legacy else _zonal_means
         stats = zonal(
             composite,
             [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in targets],
@@ -416,6 +379,160 @@ class GreennessLoader:
             # a reused run never opens it: declared, it survives the run's pruning
             required_artifacts=[ac.required_artifact(cached, ["ndvi.tif"])],
         )
+
+
+def _cache_composite(
+    ctx: LoaderContext,
+    key: str,
+    version: str,
+    build: Callable[[Path], None],
+    input_manifest: dict[str, Any],
+) -> CacheBuildResult:
+    """The composite ``ndvi.tif``, built once per ``key`` in the tier-2 cache."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    return ac.get_or_build_cached(
+        ctx,
+        ac.durable_base(ctx, "greenness", tier=2) / key[:16],
+        ["ndvi.tif"],
+        build,
+        artifact_key=key,
+        artifact_kind="sentinel2_annual_ndvi",
+        producer="ghsci.loaders.greenness",
+        producer_version=version,
+        input_manifest=input_manifest,
+        force=ctx.force_refresh,
+    )
+
+
+def _open_data(
+    ctx: LoaderContext, p: GreennessLoaderParams, acquisition: Any
+) -> _Composite | CuratedWriteBatch:
+    """The ``reviewed`` composite, from Earth Search's scenes (module docstring)."""
+    from ghsci.imagery import sentinel2
+    from ghsci.imagery.composite import build_composite
+    from ghsci.imagery.read import block_store
+
+    # The runner always supplies it; a direct caller resolves it here.
+    source = ctx.resolved_source or _scene_source(p, acquisition.bounds)
+    items: list[dict[str, Any]] = source.metadata["items"]
+    details: dict[str, Any] = {
+        "method": p.method,
+        "stac_url": p.stac_url,
+        "collection": p.collection,
+        "year": p.year,
+        "recipe_version": REVIEWED_RECIPE_VERSION,
+        "scenes_found": len(items),
+    }
+    if not items:
+        _LOG.warning("greenness: no Sentinel-2 scene for %s", p.year)
+        return _nothing_found(details, "no_scenes")
+
+    grid = sentinel2.covering_grid(items, acquisition.bounds, p.resolution_m)
+    scene_ids = [str(i["id"]) for i in items]
+    key = canonical_digest(
+        {"recipe": REVIEWED_RECIPE_VERSION, "grid": grid.__dict__, "scenes": scene_ids}
+    )
+    used: list[int] = []
+
+    def build(staging: Path) -> None:
+        with block_store(ctx) as blocks:
+            scene = sentinel2.index_pass_on_tiles(grid, [("nir", "red")], blocks=blocks)
+            used.append(
+                build_composite(
+                    sentinel2.passes(items),
+                    grid,
+                    scene,
+                    staging / "ndvi.tif",
+                    reads=sentinel2.MAX_READS,
+                )
+            )
+
+    cached = _cache_composite(
+        ctx,
+        key,
+        REVIEWED_RECIPE_VERSION,
+        build,
+        {"scene_ids": scene_ids, "grid": grid.__dict__},
+    )
+    details |= {
+        "crs": grid.crs,
+        "resolution_m": grid.res,
+        "scene_ids": scene_ids,
+        "composite_cache": cached.outcome,
+        **({"scenes_with_clear_pixels": used[0]} if used else {}),
+    }
+    return _Composite(cached.root_path / "ndvi.tif", cached, key, details, _zonal_means)
+
+
+def _earth_engine(
+    ctx: LoaderContext, p: GreennessLoaderParams, acquisition: Any
+) -> _Composite | CuratedWriteBatch:
+    """The ``legacy_ee`` / ``legacy_ee_scl`` composite, evaluated by Earth Engine on
+    legacy's grid over the region (``ghsci.imagery.green_ee``)."""
+    from ghsci.imagery import green_ee
+    from ghsci.roi._geometry import resolve_metric_crs
+    from ghsci.spatial.geo import reproject
+
+    crs = resolve_metric_crs(acquisition, p.metric_crs)
+    # the scene list and the pixels are asked over the same extent
+    bounds = green_ee.search_bounds(acquisition, crs)
+    source = ctx.resolved_source or _ee_source(p, bounds)
+    scene_ids: list[str] = source.metadata["scene_ids"]
+    details: dict[str, Any] = {
+        "method": p.method,
+        "collection": green_ee.COLLECTION,
+        "year": p.year,
+        "recipe_version": green_ee.RECIPE_VERSION,
+        "scenes_found": len(scene_ids),
+    }
+    if not scene_ids:
+        _LOG.warning("greenness: no Sentinel-2 scene on Earth Engine for %s", p.year)
+        return _nothing_found(details, "no_scenes")
+
+    projected = reproject(acquisition, src_crs="EPSG:4326", dst_crs=crs)
+    grid = green_ee.grid(projected, crs)
+    key = canonical_digest(
+        {
+            "recipe": green_ee.RECIPE_VERSION,
+            "method": p.method,
+            "region": acquisition.wkb_hex,
+            "grid": grid.__dict__,
+            "scenes": scene_ids,
+        }
+    )
+    took: list[float] = []
+
+    def build(staging: Path) -> None:
+        start = time.monotonic()
+        green_ee.build(
+            p.year,
+            projected,
+            grid,
+            green_ee.MASK_OF_METHOD[p.method],
+            bounds,
+            p.max_scene_cloud_pct,
+            staging / "ndvi.tif",
+        )
+        took.append(time.monotonic() - start)
+
+    cached = _cache_composite(
+        ctx,
+        key,
+        green_ee.RECIPE_VERSION,
+        build,
+        {"scene_ids": scene_ids, "grid": grid.__dict__},
+    )
+    details |= {
+        "crs": crs,
+        "resolution_m": grid.res,
+        "scene_ids": scene_ids,
+        "composite_cache": cached.outcome,
+        **({"request_s": round(took[0], 1)} if took else {}),
+    }
+    return _Composite(
+        cached.root_path / "ndvi.tif", cached, key, details, green_ee.centre_means
+    )
 
 
 def _nothing_found(details: dict[str, Any], outcome: str) -> CuratedWriteBatch:

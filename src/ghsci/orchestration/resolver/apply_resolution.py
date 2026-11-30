@@ -738,7 +738,7 @@ def _shape_osm_chain(
     from ghsci.loaders.builtins.greenness import GreennessLoader
 
     green = project_config.green_space
-    legacy_ee = green.method == "legacy_ee"
+    earth_engine = green.method in ("legacy_ee", "legacy_ee_scl")
     loader_classes.append(GreennessLoader)
     params_by_role["greenness"] = {
         "method": green.method,
@@ -746,13 +746,13 @@ def _shape_osm_chain(
         "ndvi_threshold": green.ndvi_threshold,
         "max_scene_cloud_pct": green.max_scene_cloud_pct,
         "region_record_ref": REGION_SOURCE_RECORD_REF,
-        # legacy reads the region only, on the project's metric grid
+        # Earth Engine reads the region only, on the project's metric grid
         "acquisition_region_record_ref": (
-            REGION_SOURCE_RECORD_REF if legacy_ee else acquisition_region_record_ref
+            REGION_SOURCE_RECORD_REF if earth_engine else acquisition_region_record_ref
         ),
         **(
             {"metric_crs": project_config.metric_crs.id}
-            if legacy_ee and project_config.metric_crs is not None
+            if earth_engine and project_config.metric_crs is not None
             else {}
         ),
     }

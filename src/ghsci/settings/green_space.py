@@ -19,15 +19,25 @@ class GreenSpaceConfig(BaseModel):
 
     model_config = _CONFIG
 
-    # ``legacy_ee`` is the exact replica of legacy's Earth Engine raster (ADR 0019).
-    method: Literal["reviewed", "legacy_ee"] = Field(
+    # ``reviewed`` is the open-data pipeline; the other two run legacy's expression on
+    # Earth Engine (``ghsci.imagery.green_ee``), with QA60 or SCL as the cloud mask.
+    method: Literal["reviewed", "legacy_ee", "legacy_ee_scl"] = Field(
         default="reviewed",
         title="Method",
         json_schema_extra={
-            "x-ui": {"advanced": True, "enumNames": ["Reviewed", "Legacy replica"]}
+            "x-ui": {
+                "advanced": True,
+                "enumNames": [
+                    "Open data (no Google)",
+                    "Legacy (Earth Engine)",
+                    "Legacy, better cloud mask (Earth Engine)",
+                ],
+            }
         },
     )
-    """Legacy replica repeats GHSCI's Earth Engine figures, known defects included."""
+    """The two Earth Engine choices need the server's Earth Engine credential. Legacy
+    (Earth Engine) reproduces legacy's known defects, including no cloud masking for
+    imagery from 2022-01-25 to 2024-02-27."""
 
     year: int | None = Field(
         default=None,

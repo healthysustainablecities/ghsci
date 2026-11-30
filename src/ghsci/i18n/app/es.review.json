@@ -217,6 +217,7 @@
 	"schema.GreenSpaceConfig.method.description": "draft",
 	"schema.GreenSpaceConfig.method.option.reviewed": "draft",
 	"schema.GreenSpaceConfig.method.option.legacy_ee": "draft",
+	"schema.GreenSpaceConfig.method.option.legacy_ee_scl": "draft",
 	"schema.UrbanHeatConfig.year.title": "draft",
 	"schema.UrbanHeatConfig.year.description": "draft",
 	"schema.UrbanHeatConfig.season.title": "draft",

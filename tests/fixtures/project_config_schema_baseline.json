@@ -434,18 +434,20 @@
         },
         "method": {
           "default": "reviewed",
-          "description": "Legacy replica repeats GHSCI's Earth Engine figures, known defects included.",
+          "description": "The two Earth Engine choices need the server's Earth Engine credential. Legacy\n(Earth Engine) reproduces legacy's known defects, including no cloud masking for\nimagery from 2022-01-25 to 2024-02-27.",
           "enum": [
             "reviewed",
-            "legacy_ee"
+            "legacy_ee",
+            "legacy_ee_scl"
           ],
           "title": "Method",
           "type": "string",
           "x-ui": {
             "advanced": true,
             "enumNames": [
-              "Reviewed",
-              "Legacy replica"
+              "Open data (no Google)",
+              "Legacy (Earth Engine)",
+              "Legacy, better cloud mask (Earth Engine)"
             ]
           }
         },

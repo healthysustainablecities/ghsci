@@ -1,11 +1,10 @@
-"""Two synthetic Sentinel-2 L2A scenes over a 400 m square, a fake STAC search and a
-fake copy of the public bucket, for the GreennessLoader tests.
+"""Two synthetic Sentinel-2 L2A scenes over a 400 m square and a fake STAC search, for
+the GreennessLoader tests.
 
 Scene A is clear: the west half has NDVI 2/3, the east half 0. Scene B has cloud
 over the west half and NDVI 1/3 in the east half. So the composite is 2/3 in the
 west (one observation per pixel) and 1/6 in the east (two). Their NDBI comes to -1/4 in
-the west and 1/10 in the east. Scene B's ``MSK_CLASSI`` flags the same half; scene A has
-none flagged.
+the west and 1/10 in the east.
 """
 
 from __future__ import annotations
@@ -206,7 +205,6 @@ def _item(
             "proj:code": crs,
             "eo:cloud_cover": 10.0,
             "datetime": "2025-06-01T10:00:00Z",
-            "s2:product_uri": product_uri(name),
         },
         "assets": {
             "scl": asset("scl", scl[::2, ::2].astype(np.uint8), 20),
@@ -228,10 +226,6 @@ def clear_strip(
     item = _item(tmp, name, scl, nir * full, 0.1 * full, full)
     item["properties"]["s2:datatake_id"] = "take"
     return item
-
-
-def product_uri(name: str) -> str:
-    return f"S2A_MSIL2A_20250601T100000_N0511_R022_T32TQM_{name}.SAFE"
 
 
 def scenes(tmp: Path) -> list[dict[str, Any]]:
@@ -277,51 +271,6 @@ def fake_search(
         )
 
     return search
-
-
-def classi(west_flagged: bool) -> bytes:
-    """A 60 m ``MSK_CLASSI_B00.jp2`` of the square: opaque, cirrus and snow bands; cloud
-    over its west half when ``west_flagged``. 60 m pixels straddle the 200 m line, so
-    the last flagged column ends at 180 m."""
-    size = 7  # 420 m
-    opaque, cirrus = np.zeros((2, size, size), np.uint8)
-    if west_flagged:
-        opaque[:, :2] = 1  # 0-120 m
-        cirrus[:, 2] = 1  # 120-180 m
-    with rasterio.MemoryFile() as memory:
-        with memory.open(
-            driver="JP2OpenJPEG",
-            width=size,
-            height=size,
-            count=3,
-            dtype="uint8",
-            crs=CRS,
-            transform=from_origin(WEST, NORTH, 60, 60),
-            QUALITY=100,
-            REVERSIBLE=True,
-        ) as dst:
-            dst.write(np.stack([opaque, cirrus, np.zeros_like(opaque)]))
-        return bytes(memory.read())
-
-
-def classi_key(name: str) -> str:
-    """Where the public bucket holds a scene's ``MSK_CLASSI``."""
-    granule = "GRANULE/L2A_T32TQM/QI_DATA/MSK_CLASSI_B00.jp2"
-    return f"L2/tiles/32/T/QM/{product_uri(name)}/{granule}"
-
-
-def fake_bucket(objects: dict[str, bytes]) -> Any:
-    """``httpx.get`` against the public bucket holding ``objects`` by key."""
-
-    def get(url: str, *, timeout: float, params: Any = None) -> httpx.Response:
-        request = httpx.Request("GET", url)
-        if params is None:
-            key = url.split("gcp-public-data-sentinel-2/")[1]
-            return httpx.Response(200, content=objects[key], request=request)
-        names = [{"name": k} for k in objects if k.startswith(params["prefix"])]
-        return httpx.Response(200, json={"items": names}, request=request)
-
-    return get
 
 
 def feature(slug: str, ref: str, geometry: Any) -> FeatureRow:

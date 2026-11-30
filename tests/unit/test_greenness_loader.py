@@ -1,7 +1,10 @@
-"""GreennessLoader on two synthetic Sentinel-2 scenes served by a fake STAC API."""
+"""GreennessLoader on two synthetic Sentinel-2 scenes served by a fake STAC API, and on
+its Earth Engine route with the Earth Engine side faked (``green_ee.scene_ids`` and
+``green_ee.build``: an expression cannot be built without a session)."""
 
 from __future__ import annotations
 
+import ast
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,7 +18,8 @@ from pydantic import ValidationError
 from rasterio.features import geometry_mask
 
 from ghsci.cache.maintenance import prune_stale_project_artifacts
-from ghsci.imagery import legacy_ee
+from ghsci.imagery import earth_engine_client, green_ee
+from ghsci.imagery.earth_engine_client import EarthEngineUnavailable
 from ghsci.loaders._artifact_cache import required_artifacts_available
 from ghsci.loaders.builtins import greenness
 from ghsci.loaders.builtins.greenness import GreennessLoader, _zonal_means
@@ -202,28 +206,59 @@ def test_no_scene_writes_no_observation(tmp_path: Path, setup: dict[str, Any]) -
 
 # Custom areas (ADR 0021): measured on the pixels, as the region is.
 
-METHODS = {
-    "reviewed": (_zonal_means, {}),
-    "legacy_ee": (
-        legacy_ee.centre_means,
-        {"method": "legacy_ee", "metric_crs": s2.CRS},
-    ),
-}
+
+class FakeEarthEngine:
+    """Earth Engine as the loader sees it: a scene list, and a composite of the square
+    on the grid asked for, 2/3 in the west half (one observation), 1/6 in the east
+    (two), no data outside the region."""
+
+    def __init__(self) -> None:
+        self.ids = ["S2A_x"]
+        self.builds = 0
+        self.masks: list[str] = []
+        self.bounds: list[tuple[float, ...]] = []
+
+    def scene_ids(
+        self, year: int, bounds: tuple[float, ...], max_cloud_pct: float
+    ) -> list[str]:
+        self.bounds.append(bounds)
+        return list(self.ids)
+
+    def build(
+        self,
+        year: int,
+        region_metric: Any,
+        g: Any,
+        mask: str,
+        bounds: tuple[float, ...],
+        max_cloud_pct: float,
+        dest: Path,
+    ) -> None:
+        self.builds += 1
+        self.masks.append(mask)
+        self.bounds.append(bounds)
+        centres = g.west + (np.arange(g.width) + 0.5) * g.res
+        west = np.broadcast_to(centres < s2.WEST + 200, g.shape)
+        ndvi = np.where(west, 2 / 3, 1 / 6)
+        ndvi = np.where(green_ee.inside(region_metric, g), ndvi, np.nan)
+        with rasterio.open(dest, "w", **g.profile(2, "float32", None)) as out:
+            out.write(ndvi.astype("float32"), 1)
+            out.write(np.where(west, 1, 2).astype("float32"), 2)
 
 
 @pytest.fixture
-def bucket(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The scenes' cloud masks, which ``legacy_ee`` reads from the public bucket."""
-    monkeypatch.setattr(
-        httpx,
-        "get",
-        s2.fake_bucket(
-            {
-                s2.classi_key("S2A_a"): s2.classi(west_flagged=False),
-                s2.classi_key("S2B_b"): s2.classi(west_flagged=True),
-            }
-        ),
-    )
+def fake_ee(monkeypatch: pytest.MonkeyPatch) -> FakeEarthEngine:
+    fake = FakeEarthEngine()
+    monkeypatch.setattr(green_ee, "scene_ids", fake.scene_ids)
+    monkeypatch.setattr(green_ee, "build", fake.build)
+    return fake
+
+
+EE = {"method": "legacy_ee", "metric_crs": s2.CRS}
+METHODS = {
+    "reviewed": (_zonal_means, {}),
+    "legacy_ee": (green_ee.centre_means, EE),
+}
 
 
 def _with_areas(
@@ -245,7 +280,7 @@ def _composite(tmp_path: Path) -> Path:
 
 @pytest.mark.parametrize("method", list(METHODS))
 def test_greenness_measures_each_custom_area(
-    tmp_path: Path, setup: dict[str, Any], bucket: None, method: str
+    tmp_path: Path, setup: dict[str, Any], fake_ee: FakeEarthEngine, method: str
 ) -> None:
     zonal, params = METHODS[method]
     # one inside the green half, one across both, one overlapping the other two
@@ -285,7 +320,7 @@ TILING = {
 
 @pytest.mark.parametrize("method", list(METHODS))
 def test_tiling_areas_green_adds_up(
-    tmp_path: Path, setup: dict[str, Any], bucket: None, method: str
+    tmp_path: Path, setup: dict[str, Any], fake_ee: FakeEarthEngine, method: str
 ) -> None:
     """Edges on the pixel edges of the method's grid (40 m, or legacy's 50 m), so
     every pixel is wholly in one area: the areas' green pixels add up to the
@@ -402,10 +437,10 @@ def test_a_pixel_size_the_scenes_do_not_hold_exactly_is_refused(
         )
 
 
-def test_legacy_ee_composites_keep_their_key(
+def test_the_earth_engine_composites_key_ignores_the_reviewed_recipe(
     tmp_path: Path,
     setup: dict[str, Any],
-    bucket: None,
+    fake_ee: FakeEarthEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def key(method: str, where: str) -> tuple[str, str]:
@@ -415,8 +450,153 @@ def test_legacy_ee_composites_keep_their_key(
         composite = batch.observations[0].lineage_json["composite"]
         return composite, batch.details_json["recipe_version"]
 
-    legacy, reviewed = key("legacy_ee", "a"), key("reviewed", "b")
-    assert legacy[1] == "2" and reviewed[1] == "3"
+    earth_engine, reviewed = key("legacy_ee", "a"), key("reviewed", "b")
+    assert earth_engine[1] == green_ee.RECIPE_VERSION and reviewed[1] == "3"
     monkeypatch.setattr(greenness, "REVIEWED_RECIPE_VERSION", "4")
-    assert key("legacy_ee", "c") == legacy
+    assert key("legacy_ee", "c") == earth_engine
     assert key("reviewed", "d")[0] != reviewed[0]
+
+
+# The Earth Engine route (``legacy_ee``, ``legacy_ee_scl``).
+
+
+def _region(setup: dict[str, Any]) -> Any:
+    (region,) = setup["upstreams"]["region"].applied["features"]
+    return shapely.wkb.loads(bytes.fromhex(region.geometry_wkb_hex))
+
+
+def _derive_ee(
+    where: Path,
+    fake: FakeEarthEngine,
+    setup: dict[str, Any],
+    ids: list[str] | None = None,
+    **params: Any,
+) -> CuratedWriteBatch:
+    if ids is not None:
+        fake.ids = ids
+    return GreennessLoader().derive(
+        s2.context(where, **EE | params), setup["upstreams"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "mask"), [("legacy_ee", "qa60"), ("legacy_ee_scl", "scl")]
+)
+def test_earth_engine_route_writes_legacys_observations(
+    tmp_path: Path,
+    setup: dict[str, Any],
+    fake_ee: FakeEarthEngine,
+    method: str,
+    mask: str,
+) -> None:
+    batch = _derive_ee(tmp_path, fake_ee, setup, method=method)
+    v, ids = _values(batch), setup["ids"]
+    assert v[ids["park"], "ndvi_mean"] == pytest.approx(2 / 3, abs=1e-6)
+    assert v[ids["park"], "ndvi_valid_share"] == 1.0
+    assert v[ids["park"], "ndvi_green"] == 1.0
+    assert v[ids["west"], "green_share"] == 1.0
+    assert v[ids["east"], "green_share"] == 0.0
+    assert v[ids["region"], "green_share"] == pytest.approx(0.5)
+    assert len(batch.observations) == 8
+    assert fake_ee.masks == [mask]
+    d = batch.details_json
+    assert d["outcome"] == "ok" and d["method"] == method
+    assert d["collection"] == green_ee.COLLECTION
+    assert d["recipe_version"] == green_ee.RECIPE_VERSION
+    assert d["scenes_found"] == 1 and d["scene_ids"] == ["S2A_x"]
+    assert d["crs"] == s2.CRS and d["resolution_m"] == green_ee.RESOLUTION_M
+    assert d["composite_cache"] == "built" and d["request_s"] >= 0
+    assert d["clear_observations_median"] == 1.5  # west 1, east 2
+    # one extent, the region's 1,600 m buffer, for the scene list and the pixels
+    assert fake_ee.bounds == [green_ee.search_bounds(_region(setup), s2.CRS)] * 2
+
+
+def test_a_new_scene_rebuilds_and_the_same_list_reuses(
+    tmp_path: Path, setup: dict[str, Any], fake_ee: FakeEarthEngine
+) -> None:
+    first = _derive_ee(tmp_path / "a", fake_ee, setup, ids=["S2A_x"])
+    again = _derive_ee(tmp_path / "a", fake_ee, setup, ids=["S2A_x"])
+    changed = _derive_ee(tmp_path / "a", fake_ee, setup, ids=["S2A_x", "S2B_y"])
+    assert fake_ee.builds == 2
+    assert again.details_json["composite_cache"] == "hit"
+    assert "request_s" not in again.details_json
+    assert _values(again) == _values(first)
+    assert changed.details_json["composite_cache"] == "built"
+    assert changed.details_json["scene_ids"] == ["S2A_x", "S2B_y"]
+
+
+def test_the_two_masks_keep_their_own_composites(
+    tmp_path: Path, setup: dict[str, Any], fake_ee: FakeEarthEngine
+) -> None:
+    _derive_ee(tmp_path, fake_ee, setup, method="legacy_ee")
+    _derive_ee(tmp_path, fake_ee, setup, method="legacy_ee_scl")
+    assert fake_ee.builds == 2
+
+
+def test_earth_engine_with_no_scene_writes_no_observation(
+    tmp_path: Path, setup: dict[str, Any], fake_ee: FakeEarthEngine
+) -> None:
+    batch = _derive_ee(tmp_path, fake_ee, setup, ids=[])
+    assert batch.observations == []
+    assert batch.details_json["outcome"] == "no_scenes"
+    assert fake_ee.builds == 0
+
+
+def test_the_earth_engine_search_covers_the_regions_buffer(
+    setup: dict[str, Any],
+) -> None:
+    params = GreennessLoader.resolve_runtime_params(
+        {"year": 2025, **EE}, setup["upstreams"]
+    )
+    assert params["acquisition_bounds"] == green_ee.search_bounds(
+        _region(setup), s2.CRS
+    )
+
+
+def _resolve(method: str) -> Any:
+    bounds = green_ee.search_bounds(s2.utm_box(0, 400), s2.CRS)
+    return GreennessLoader.resolve_source_with_context(
+        {"year": 2025, **EE, "method": method, "acquisition_bounds": bounds},
+        cache_catalog_path=None,
+        cache_enabled=False,
+        source_update_mode="use_cache",
+    )
+
+
+def test_the_earth_engine_source_is_its_scene_list(fake_ee: FakeEarthEngine) -> None:
+    fake_ee.ids = ["S2A_x", "S2B_y"]
+    source = _resolve("legacy_ee_scl")
+    assert source.source_key == f"{green_ee.COLLECTION}/2025"
+    assert source.provider == "earth_engine"
+    assert source.metadata == {"scene_ids": ["S2A_x", "S2B_y"]}
+    fake_ee.ids = ["S2A_x"]
+    assert _resolve("legacy_ee_scl").identity_sha256 != source.identity_sha256
+
+
+def test_no_credential_fails_the_step_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unset() -> None:
+        raise EarthEngineUnavailable("GHSCI_EARTH_ENGINE__PROJECT is not set")
+
+    monkeypatch.setattr(earth_engine_client, "connect", unset)
+    with pytest.raises(EarthEngineUnavailable, match="GHSCI_EARTH_ENGINE__PROJECT"):
+        _resolve("legacy_ee")
+
+
+def _imports(module: Any) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(Path(module.__file__).read_text())):
+        if isinstance(node, ast.Import):
+            names |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names |= {node.module} | {f"{node.module}.{a.name}" for a in node.names}
+    return names
+
+
+def test_the_routes_import_nothing_from_each_other() -> None:
+    from ghsci.imagery import composite, read, sentinel2, zonal
+
+    open_data = (sentinel2, composite, read, zonal)
+    earth_engine = (green_ee, earth_engine_client)
+    for these, those in ((open_data, earth_engine), (earth_engine, open_data)):
+        for module in these:
+            assert not _imports(module) & {m.__name__ for m in those}, module
