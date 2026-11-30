@@ -30,7 +30,12 @@ def _no_expressions(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(green_ee, "ee", MagicMock())
 
 
-def _fake_geotiff(ndvi: float, count: int, hole: bool = False) -> Any:
+def _fake_geotiff(
+    ndvi: float,
+    count: int,
+    hole: tuple[int, int] | None = None,
+    count_hole: tuple[int, int] | None = None,
+) -> Any:
     def fake(
         image: Any,
         crs: str,
@@ -40,8 +45,11 @@ def _fake_geotiff(ndvi: float, count: int, hole: bool = False) -> Any:
         dest: Path,
     ) -> None:
         band = np.full((height, width), ndvi, "float32")
+        counts = np.full((height, width), count, "float32")
         if hole:
-            band[0, 0] = -9999
+            band[hole] = -9999
+        if count_hole:
+            counts[count_hole] = -9999
         with rasterio.open(
             dest,
             "w",
@@ -54,7 +62,7 @@ def _fake_geotiff(ndvi: float, count: int, hole: bool = False) -> Any:
             transform=rasterio.Affine(*transform),
         ) as dst:
             dst.write(band, 1)
-            dst.write(np.full((height, width), count, "float32"), 2)
+            dst.write(counts, 2)
 
     return fake
 
@@ -78,16 +86,36 @@ def test_build_keeps_the_region_and_both_bands(
     assert np.all(count[inside] == 7)
 
 
-def test_no_data_value_becomes_nan_and_count_is_kept(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(earth_engine_client, "geotiff", _fake_geotiff(0.5, 0, True))
+def _built(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **holes: tuple[int, int]
+) -> tuple[Any, Any, Any]:
+    monkeypatch.setattr(earth_engine_client, "geotiff", _fake_geotiff(0.5, 3, **holes))
     g = green_ee.grid(REGION_METRIC, CRS)
     green_ee.build(2025, REGION_METRIC, g, "scl", BOUNDS, 90.0, tmp_path / "n.tif")
     with rasterio.open(tmp_path / "n.tif") as src:
-        ndvi, count = src.read(1), src.read(2)
-    assert np.isnan(ndvi[0, 0]) and not (ndvi == -9999).any()
-    assert count.max() == 0
+        return green_ee.inside(REGION_METRIC, g), src.read(1), src.read(2)
+
+
+def test_no_data_value_inside_the_region_becomes_nan(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    g = green_ee.grid(REGION_METRIC, CRS)
+    at = tuple(np.argwhere(green_ee.inside(REGION_METRIC, g))[0])
+    inside, ndvi, count = _built(monkeypatch, tmp_path, hole=at)  # type: ignore[arg-type]
+    assert inside[at] and np.isnan(ndvi[at])
+    others = inside.copy()
+    others[at] = False
+    assert np.all(ndvi[others] == 0.5)
+    assert not (ndvi == -9999).any() and np.all(count[inside] == 3)
+
+
+def test_a_negative_count_is_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    g = green_ee.grid(REGION_METRIC, CRS)
+    at = tuple(np.argwhere(green_ee.inside(REGION_METRIC, g))[0])
+    _, _, count = _built(monkeypatch, tmp_path, count_hole=at)  # type: ignore[arg-type]
+    assert count[at] == 0 and count.min() == 0
 
 
 def test_scene_ids_are_sorted_product_ids(monkeypatch: pytest.MonkeyPatch) -> None:

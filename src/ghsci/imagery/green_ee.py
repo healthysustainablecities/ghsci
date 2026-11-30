@@ -116,10 +116,9 @@ def build(
 
     scenes = _scenes(year, bounds, max_cloud_pct).map(ndvi)
     image = (
-        ee.Image.cat([scenes.mean(), scenes.count()])
+        ee.Image.cat([scenes.mean().unmask(_NO_DATA), scenes.count().unmask(0)])
         .rename(["ndvi", "count"])
         .toFloat()
-        .unmask(_NO_DATA)
     )
     earth_engine_client.geotiff(
         image, g.crs, tuple(g.transform)[:6], g.width, g.height, dest
@@ -131,7 +130,7 @@ def build(
     ).astype("float32")
     with rasterio.open(dest, "w", **g.profile(2, "float32", None)) as out:
         out.write(values, 1)
-        out.write(count.astype("float32"), 2)
+        out.write(np.maximum(count, 0).astype("float32"), 2)
 
 
 def centre_means(
