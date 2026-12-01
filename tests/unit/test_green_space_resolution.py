@@ -48,9 +48,16 @@ def test_a_stored_switch_is_dropped_on_read_and_refused_in_an_import() -> None:
         ProjectConfig.model_validate(stored)
 
 
+def test_a_project_that_names_no_method_gets_the_replica_of_legacy() -> None:
+    assert GreenSpaceConfig().method == "legacy_ee"
+    params = loader_settings_identities(make_project_config())["greenness"]
+    assert params["method"] == "legacy_ee"
+
+
 def test_the_reviewed_composite_reads_the_buffered_region_on_no_project_grid() -> None:
     config = make_project_config().model_copy(
         update={
+            "green_space": GreenSpaceConfig(method="reviewed"),
             "metric_crs": CRSReference(id="EPSG:32633"),
         }
     )

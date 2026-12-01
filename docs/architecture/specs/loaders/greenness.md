@@ -27,7 +27,9 @@ family (large public urban green space, LPUGS) and writes it as observations on
 features other loaders already made: the open spaces, the grid cells, the region and
 the custom areas.
 It has the two profiles of [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md):
-`reviewed` (the default) and `legacy_ee`, an exact replica of legacy's Earth Engine raster.
+`reviewed` and `legacy_ee`, an exact replica of legacy's Earth Engine raster. A project that
+names no method gets `legacy_ee` (`green_space.method`, since 2026-12-01); the loader's own
+parameter, which the resolver always sets, still defaults to `reviewed`.
 
 ## 2. Identity
 
