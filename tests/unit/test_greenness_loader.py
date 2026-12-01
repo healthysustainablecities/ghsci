@@ -70,7 +70,9 @@ def test_composite_and_observations(tmp_path: Path, setup: dict[str, Any]) -> No
     assert v[ids["west"], "green_share"] == pytest.approx(1.0)
     assert v[ids["east"], "green_share"] == pytest.approx(0.0)
     assert v[ids["region"], "green_share"] == pytest.approx(0.5, abs=1e-3)
-    assert len(batch.observations) == 8
+    # the region's own mean over its pixels: its two halves read 2/3 and 1/6
+    assert v[ids["region"], "ndvi_mean"] == pytest.approx(5 / 12, abs=1e-3)
+    assert len(batch.observations) == 9
     d = batch.details_json
     assert d["outcome"] == "ok" and d["crs"] == s2.CRS
     assert d["scene_ids"] == ["S2A_a", "S2B_b"]
@@ -322,6 +324,7 @@ def test_greenness_without_custom_areas_is_unchanged(
         (ids["east"], "ndvi_mean"),
         (ids["east"], "green_share"),
         (ids["region"], "green_share"),
+        (ids["region"], "ndvi_mean"),
     }
     assert set(_values(without)) == expected
     assert {

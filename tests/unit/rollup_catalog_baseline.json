@@ -2020,6 +2020,26 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "green_index": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "green_space",
+      "computation_kind": "direct",
+      "description": "Mean, over the unbuffered analysis region's valid Sentinel-2 pixels, of the year's mean NDVI: the region's ``ndvi_mean`` observation as measured, on the pixels and not averaged from the cells.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional green index",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "index",
+      "valid_max": 1.0,
+      "valid_min": -1.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "grid_area_sqkm": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -2237,6 +2257,26 @@
       "unit": "percent",
       "valid_max": 100.0,
       "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_green_index": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "green_space",
+      "computation_kind": "direct",
+      "description": "Mean, over the cell's valid Sentinel-2 pixels, of the year's mean NDVI: its ``ndvi_mean`` observation as measured. The grid-grain twin of ``green_index``; a cell no clear pixel saw has no value.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid cell green index",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "index",
+      "valid_max": 1.0,
+      "valid_min": -1.0,
       "value_type": "numeric",
       "version": "1"
     },
@@ -11238,6 +11278,20 @@
         "required": true
       }
     ],
+    "green_index": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "ndvi",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "ndvi_mean",
+        "required": true
+      }
+    ],
     "grid_area_sqkm": [
       {
         "asset_role": null,
@@ -11605,6 +11659,20 @@
         "input_kind": "observation",
         "metadata_json": {},
         "observation_attribute_key": "green_share",
+        "required": true
+      }
+    ],
+    "grid_green_index": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "ndvi",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "ndvi_mean",
         "required": true
       }
     ],

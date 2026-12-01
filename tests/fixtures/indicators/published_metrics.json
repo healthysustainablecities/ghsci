@@ -1258,6 +1258,30 @@
     ]
   },
   {
+    "key": "green_index",
+    "label": "Green index",
+    "summary": "How green the land is over the year, from the year's satellite imagery.",
+    "unit_label": "NDVI (-1 to 1)",
+    "topic": "green_space",
+    "topic_label": "Green space",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_green_index",
+        "label": "Map grid",
+        "unit_label": "NDVI (-1 to 1)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "green_index",
+        "label": "Whole city",
+        "unit_label": "NDVI (-1 to 1)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
     "key": "urban_heat_ndbi",
     "label": "Built-up surface",
     "summary": "How built-up the land looks from above.",

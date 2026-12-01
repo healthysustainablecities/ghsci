@@ -36,8 +36,8 @@ Observations (coverage-weighted means over valid pixels, exactextract):
   ``ndvi_threshold`` (legacy's LPUGS test), else 0;
 - ``grid_cell``: ``ndvi_mean``; ``green_share`` (the share of valid pixels with
   NDVI ≥ ``ndvi_threshold``);
-- the unbuffered region and each ``custom_area``: ``green_share``, measured the same
-  way on the same pixels (ADR 0021). The areas come from ``custom_areas``, an optional
+- the unbuffered region: ``ndvi_mean`` and ``green_share``; each ``custom_area``:
+  ``green_share``; all measured the same way on the same pixels (ADR 0021). The areas come from ``custom_areas``, an optional
   upstream: a run without it (no area file, or that loader failed) writes nothing
   on them, so areas still current keep their last value.
 
@@ -89,6 +89,7 @@ OBSERVATION_SCOPES = (
     ("open_space", "ndvi_green"),
     ("grid_cell", "ndvi_mean"),
     ("grid_cell", "green_share"),
+    ("region", "ndvi_mean"),
     ("region", "green_share"),
     ("custom_area", "green_share"),
 )
@@ -408,8 +409,13 @@ class GreennessLoader:
                     obs(f, "ndvi_mean", ndvi, "NDVI"),
                     obs(f, "green_share", green, "fraction"),
                 ]
-            else:  # the region and the custom areas
+            elif f.type_slug == "custom_area":
                 out.append(obs(f, "green_share", green, "fraction"))
+            else:  # the region
+                out += [
+                    obs(f, "ndvi_mean", ndvi, "NDVI"),
+                    obs(f, "green_share", green, "fraction"),
+                ]
         return CuratedWriteBatch(
             observations=out,
             details_json=details | {"outcome": "ok"},

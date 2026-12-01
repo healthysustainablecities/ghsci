@@ -201,7 +201,7 @@ def test_final_unified_catalog_count() -> None:
     adds its 16 grid indicators and 15 of them at the region = 148. The share of
     people with a heat index adds its grid flag and its regional share = 150."""
     specs = _all_specs()
-    assert len(specs) == 150
+    assert len(specs) == 152
     assert not [s for s in specs if "__legacy" in s.slug]
 
 
