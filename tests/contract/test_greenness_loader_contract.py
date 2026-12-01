@@ -160,7 +160,7 @@ def test_observations_land_and_a_rerun_replaces_them(
         current("region"),
     )
     # Not doubled.
-    assert len(spaces) == 3 and len(cells) == 4 and len(regions) == 1
+    assert len(spaces) == 3 and len(cells) == 4 and len(regions) == 2
     assert spaces[park, "ndvi_mean"] == pytest.approx(2 / 3, abs=1e-3)
     assert spaces[park, "ndvi_valid_share"] == pytest.approx(1.0)
     assert regions[region, "green_share"] == pytest.approx(0.5, abs=1e-3)
@@ -296,7 +296,9 @@ def test_a_year_with_nothing_found_retires_the_areas_green_share(
 
 GREEN_INDICATORS = {
     "green_cover_pct",
+    "green_index",
     "grid_green_cover_pct",
+    "grid_green_index",
     "pct_access_500m_large_public_green_space_score",
     "pop_pct_access_500m_large_public_green_space_score",
     "sp_access_large_public_green_space_score",

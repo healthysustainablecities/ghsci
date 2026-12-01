@@ -44,8 +44,8 @@ It has the two profiles of [ADR 0019](../../../adr/0019-green-space-and-urban-he
   observations by provisioning
 - **Produces** — no features or relationships; observations `ndvi_mean`,
   `ndvi_valid_share`, `ndvi_green` (open spaces; 1 when `ndvi_mean` ≥ `ndvi_threshold`, the
-  LPUGS test, else 0), `ndvi_mean`, `green_share` (grid cells) and
-  `green_share` (the region and each custom area)
+  LPUGS test, else 0), `ndvi_mean`, `green_share` (grid cells and the region) and
+  `green_share` (each custom area)
 - **Runs when** — always; the data source is registered with the `custom` role, as the
   other derived chain links
 - **Fails how** — optional (`required=False`): a catalogue or image outage fails this
@@ -62,7 +62,7 @@ them from the `green_space` section.
 | `method` | `reviewed` \| `legacy_ee` | `reviewed` | — | The profile that builds the composite. Resolver: `green_space.method`. |
 | `metric_crs` | `str` \| `None` | `None` | — | `legacy_ee`: the CRS of the 50 m grid, or the local UTM zone. Resolver: the project's `metric_crs`, passed for `legacy_ee` only. Legacy's lattice needs legacy's `crs_srid` here. |
 | `year` | `int` (2017-2100) | — | always | The calendar year of the scenes. Resolver: `green_space.year`, else the project's target year, else (target year not ended) the last complete year. |
-| `region_record_ref` | `str` | `project_region` | — | The unbuffered region, whose `green_share` is written. |
+| `region_record_ref` | `str` | `project_region` | — | The unbuffered region, whose `ndvi_mean` and `green_share` are written. |
 | `acquisition_region_record_ref` | `str` | `project_region` | — | The region the composite covers. For `reviewed` the resolver passes the buffered region when a buffer is set, so open spaces at the edge are seen; for `legacy_ee` the unbuffered region, as legacy. |
 | `acquisition_bounds` | 4 `float`s \| `None` | `None` | — | That region's bounds (EPSG:4326), injected by `resolve_runtime_params` for the scene search. Not a setting. |
 | `stac_url` | `str` | Earth Search v1 | — | The STAC API serving the scenes. |

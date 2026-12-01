@@ -146,7 +146,7 @@ def test_total_v1_indicator_count_after_accessibility_producers() -> None:
     adds its 16 grid indicators and 15 of them at the region: 148. The share of
     people with a heat index adds its grid flag and its regional share: 150."""
     slugs = _all_slugs()
-    assert len(slugs) == 150
+    assert len(slugs) == 152
 
 
 # ---- kernel-shape sanity (no worker plumbing) -----------------------
