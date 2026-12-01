@@ -88,7 +88,7 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
 
 3. **Two method profiles per family.** A setting in the family's section (`green_space.method`, `urban_heat.method`)
    chooses between them.
-   - **`reviewed` (default):** legacy's method where legacy is right, with each defect fixed and listed in the
+   - **`reviewed` (the default until 2026-12-01, see below):** legacy's method where legacy is right, with each defect fixed and listed in the
      deviation register:
      - SCL cloud mask; the buffered extent; 40 m pixels with coverage-weighted means; the published annual-mean NDVI ≥ 0.2;
        - *2026-11-16:* 40 m, not 10 m. It is the stored average legacy read, a sixteenth of the pixels, and each tile
@@ -121,7 +121,12 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
    - **Not tied to `ProjectConfig.methodology`.** `legacy_v4_16` describes `main` @ `08f9614e`, which has neither
      family. It is also the project default, so binding the replica to it would switch legacy's defects on by
      default.
-   - **"Restore default settings" returns both families to `reviewed`.**
+   - **"Restore default settings" returns both families to the default.**
+   - *2026-12-01, the owner's decision:* for now ghsci is to give legacy's figures, so the default of
+     `green_space.method` is `legacy_ee`; `reviewed` is the setting to choose. A project that names no method moves
+     to the replica on its next run. Urban heat follows once its replica is on `main`; until then it has the
+     reviewed method only. This overrides "The replica as the default" under the rejected alternatives, whose
+     cost stands: the replica copies legacy's defects into every project that names no method.
 
 4. **Inputs are the latest, and their versions are recorded.**
    - A run fetches the current version of each input. It records that version in the composite's STAC provenance and

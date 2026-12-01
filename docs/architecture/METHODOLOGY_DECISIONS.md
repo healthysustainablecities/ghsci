@@ -2298,8 +2298,7 @@ by its brightness, and water is dark, so such a pixel reads 0.10 above the mean 
 in its land pixels, which read 0.016 higher. Why legacy sits below both was not measured. Against 10 m, Las Palmas's
 34 parks read 0.025 lower on average at 40 m, and two change their green flag.
 
-**The alternative.** Reproduce legacy's mask, extent and 50 m grid exactly. That is the `legacy_ee` profile, an opt-in
-setting (below), for anyone who needs legacy's own figures. A median or a growing-season composite is also defensible;
+**The alternative.** Reproduce legacy's mask, extent and 50 m grid exactly. That is the `legacy_ee` profile (below), the default since 2026-12-01. A median or a growing-season composite is also defensible;
 the published method is the annual mean. A finer pixel resolves a small park better and is still built when
 `resolution_m` asks for 10 or 20, but 20 m is further from legacy's figures in every city above, and a first run at
 10 m downloads nine times as much (Turin 2025: 4,561 MB against 518 MB).
@@ -2322,14 +2321,15 @@ another mask (s2cloudless, Cloud Score+) classifies public green space better ag
 
 ## Green space can reproduce legacy's Earth Engine figures exactly, defects included
 
-**What we do.** `green_space.method` is `reviewed` by default. `legacy_ee` builds legacy's own 50 m raster without Earth
+**What we do.** `green_space.method` is `legacy_ee` by default since 2026-12-01 (the owner's decision: for now ghsci
+gives legacy's figures); it was `reviewed` before, which is now the setting to choose. `legacy_ee` builds legacy's own 50 m raster without Earth
 Engine (`ghsci.imagery.legacy_ee`, `docs/architecture/specs/loaders/greenness.md`): legacy's `QA60` mask rebuilt from
 `MSK_CLASSI` in the public Sentinel-2 bucket, and not applied from 2022-01-25 to 2024-02-27, where `QA60` is empty; the
 40 m pyramid level sampled at 50 m in the project's metric CRS; reflectance clamped at 0; the unbuffered region; the
 unweighted mean of the pixels whose centre is inside each open space.
 
 **Why.** It is the only way to continue a legacy series or to compare with its published figures, and an Earth Engine
-path was rejected (ADR 0019). It is opt-in because it copies the defects listed in the entry above.
+path was rejected (ADR 0019). It copies the defects listed in the entry above, which is why it was opt-in at first.
 
 **The alternative.** Port only the reviewed method. Then ghsci could never give legacy's figures.
 
