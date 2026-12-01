@@ -1186,30 +1186,6 @@
     ]
   },
   {
-    "key": "green_cover_pct",
-    "label": "Green cover",
-    "summary": "The share of the study area whose vegetation is green in the year's imagery.",
-    "unit_label": "%",
-    "topic": "city_profile",
-    "topic_label": "City profile",
-    "grains": [
-      {
-        "grain": "grid_cell",
-        "slug": "grid_green_cover_pct",
-        "label": "Map grid",
-        "unit_label": "%",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
-      },
-      {
-        "grain": "region",
-        "slug": "green_cover_pct",
-        "label": "Whole city",
-        "unit_label": "%",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
-      }
-    ]
-  },
-  {
     "key": "intersections_per_sqkm",
     "label": "Street intersection density",
     "summary": "Street intersections per km\u00b2 citywide.",
@@ -1253,6 +1229,54 @@
         "slug": "intersection_count",
         "label": "Whole city",
         "unit_label": "intersections",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "green_cover_pct",
+    "label": "Green cover",
+    "summary": "The share of the study area whose vegetation is green in the year's imagery.",
+    "unit_label": "%",
+    "topic": "green_space",
+    "topic_label": "Green space",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_green_cover_pct",
+        "label": "Map grid",
+        "unit_label": "%",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "green_cover_pct",
+        "label": "Whole city",
+        "unit_label": "%",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      }
+    ]
+  },
+  {
+    "key": "green_index",
+    "label": "Green index",
+    "summary": "How green the land is over the year, from the year's satellite imagery.",
+    "unit_label": "NDVI (-1 to 1)",
+    "topic": "green_space",
+    "topic_label": "Green space",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "grid_green_index",
+        "label": "Map grid",
+        "unit_label": "NDVI (-1 to 1)",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+      },
+      {
+        "grain": "region",
+        "slug": "green_index",
+        "label": "Whole city",
+        "unit_label": "NDVI (-1 to 1)",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       }
     ]

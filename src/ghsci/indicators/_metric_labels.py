@@ -37,6 +37,7 @@ class Topic(StrEnum):
     DENSITY = "density", "Density and street connectivity"
     DESTINATIONS = "destinations", "Destinations"
     CITY_PROFILE = "city_profile", "City profile"
+    GREEN_SPACE = "green_space", "Green space"
     URBAN_HEAT = "urban_heat", "Urban heat"
 
 
