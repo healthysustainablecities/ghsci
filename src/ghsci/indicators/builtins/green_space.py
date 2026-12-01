@@ -41,7 +41,7 @@ def _percent(values: dict[Any, float]) -> IndicatorResultBatch:
         "observation. The grid-grain twin of ``green_cover_pct``; a cell no clear "
         "pixel saw has no value."
     ),
-    category=Topic.CITY_PROFILE,
+    category=Topic.GREEN_SPACE,
     metric_family="green_cover_pct",
     version="1",
     computation_kind="direct",
@@ -79,7 +79,7 @@ def compute_grid_green_cover(
         "100 × the region's ``green_share`` observation (legacy's overall greenery "
         "share). Only in a project with green space enabled."
     ),
-    category=Topic.CITY_PROFILE,
+    category=Topic.GREEN_SPACE,
     version="1",
     computation_kind="direct",
     result_grain="region",

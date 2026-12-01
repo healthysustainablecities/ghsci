@@ -243,7 +243,7 @@
     "area_green_cover_pct": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "city_profile",
+      "category": "green_space",
       "computation_kind": "direct",
       "description": "Percentage of the custom area's valid Sentinel-2 pixels whose annual mean NDVI is at least the green threshold (0.2 by default): 100 \u00d7 the area's ``green_share`` observation, measured on the pixels as the region's is (ADR 0021), so it is the custom-area twin of ``green_cover_pct``. An area no clear pixel saw has no value. Only in a project with green space enabled.",
       "materializations_json": {
@@ -2003,7 +2003,7 @@
     "green_cover_pct": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "city_profile",
+      "category": "green_space",
       "computation_kind": "direct",
       "description": "Percentage of the unbuffered analysis region's valid Sentinel-2 pixels whose annual mean NDVI is at least the green threshold (0.2 by default): 100 \u00d7 the region's ``green_share`` observation (legacy's overall greenery share). Only in a project with green space enabled.",
       "materializations_json": {
@@ -2223,7 +2223,7 @@
     "grid_green_cover_pct": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "city_profile",
+      "category": "green_space",
       "computation_kind": "direct",
       "description": "Percentage of the cell's valid Sentinel-2 pixels whose annual mean NDVI is at least the green threshold (0.2 by default): 100 \u00d7 its ``green_share`` observation. The grid-grain twin of ``green_cover_pct``; a cell no clear pixel saw has no value.",
       "materializations_json": {
