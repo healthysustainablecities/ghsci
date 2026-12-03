@@ -156,7 +156,9 @@ study:
 - **Composite:** NDVI per scene, then the mean of the scenes not masked at each pixel.
 - **Extent:** pixels whose centre is inside the exact region.
 - **Zonal statistics:** over the pixels whose centre is inside the geometry, unweighted
-  (`ST_Clip` in legacy).
+  (`ST_Clip` in legacy). An open space is measured on its public part where the open-space
+  loader kept one (`public_geometry_wkb_hex`, legacy's `geom_public`); `reviewed` measures
+  the whole area.
 
 The tile's cloud limit, the threshold and the year stay settings. Scenes are searched over
 the region, not over legacy's 1,600 m buffer: a scene that does not reach the region adds no

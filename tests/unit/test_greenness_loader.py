@@ -268,6 +268,31 @@ def test_greenness_measures_each_custom_area(
     assert 0 < v[areas[1].id, "green_share"] < 1
 
 
+@pytest.mark.parametrize("method", list(METHODS))
+def test_legacy_measures_a_park_on_its_public_part(
+    tmp_path: Path, setup: dict[str, Any], bucket: None, method: str
+) -> None:
+    """Legacy's ``NDVI_mean`` is over ``geom_public``; the reviewed method keeps the
+    whole park (register, "Large public green space is...")."""
+    from ghsci.loaders.builtins.open_space import PUBLIC_GEOMETRY_KEY
+
+    zonal, params = METHODS[method]
+    whole, public = s2.utm_box(50, 350), s2.utm_box(250, 350)
+    park = s2.feature("open_space", "open_space_1", whole).model_copy(
+        update={
+            "attributes_json": {
+                PUBLIC_GEOMETRY_KEY: shapely.wkb.dumps(public).hex().upper()
+            }
+        }
+    )
+    upstreams = setup["upstreams"] | {"open_space": s2.upstream("open_space", [park])}
+    batch = GreennessLoader().derive(s2.context(tmp_path, **params), upstreams)
+    on_whole, on_public = zonal(_composite(tmp_path), [whole, public], 0.2)["ndvi"]
+    assert on_whole != on_public
+    measured = _values(batch)[park.id, "ndvi_mean"]
+    assert measured == (on_public if method == "legacy_ee" else on_whole)
+
+
 def _valid_pixels(composite: Path, geometry: Any) -> int:
     """Clear pixels whose centre is inside ``geometry`` (EPSG:4326)."""
     import geopandas as gpd
