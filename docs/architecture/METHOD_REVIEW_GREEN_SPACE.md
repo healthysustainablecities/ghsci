@@ -54,60 +54,20 @@ The one point where the product did not follow legacy is at the end.
 ## 1. "Public" means that no tag says otherwise
 
 **Legacy.** An open-space polygon is public unless one of its tags is on a list of
-not-public values (schools, churches, golf, pitches, `natural=wood`, …), it is a water
-feature, or it lies inside a not-public polygon. Polygons tagged `access=private` or
-`no` were removed before. There is no positive test.
+not-public values, it is a water feature, or it lies inside a not-public polygon. There
+is no positive test.
 
-**Why weak.** OSM mappers rarely state access, and what they map differs by country. So
-the rule measures tagging habits as much as access. The paper's own validators reported
-every kind of error from it: green in gated communities (Mexico City, 61.7 % of sampled
-parks correct), parks with entry fees (Los Angeles), verges beside motorways (Munich),
-and public forests left out because they carry only `natural=wood` (Helsinki, Chapultepec
-in Mexico City). Legacy's import adds one more: it never reads the `golf` key, so a park
-tagged `golf=*` stays public (register, "Areas of open space are made from OSM…").
+**Why weak.** OSM mappers rarely state access, and what they map differs by country, so
+the rule measures tagging habits as much as access. Measured: an `access` tag is on
+0.6 % to 16 % of public polygons, and between 6 % and 57 % of public spaces of at least
+1 ha are touched by no edge of the pedestrian network.
 
-**Evidence, measured.** Public polygons that carry any `access` tag:
+**Suggestion.** Grade each space by evidence, tags and walkable paths, and publish the
+figure with its upper bound.
 
-| City | With an access tag |
-|---|---|
-| Santo Domingo | 2 of 330 (0.6 %) |
-| Las Palmas | 55 of 1,005 (5 %) |
-| Copenhagen | 275 of 3,102 (9 %) |
-| Tallinn | 334 of 2,042 (16 %) |
-
-What "public" is made of differs: in Tallinn 77 % of public open-space area is
-`landuse=forest` with no other tag; in Las Palmas 64 % is `leisure=park`.
-
-Public open spaces of at least 1 ha that no edge of legacy's pedestrian network touches:
-
-| City | Spaces | Not touched | Their area |
-|---|---|---|---|
-| Djibouti | 7 | 4 | 16 of 20 ha |
-| Olomouc | 103 | 34 | 76 of 1,508 ha |
-| Wellington | 173 | 51 | 410 of 4,467 ha |
-| Santo Domingo | 48 | 14 | 46 of 901 ha |
-| Las Palmas | 34 | 7 | 26 of 136 ha |
-| Tallinn | 266 | 50 | 441 of 4,812 ha |
-| Copenhagen | 187 | 11 | 26 of 3,231 ha |
-
-**Suggestion.** Grade each space by two independent signals instead of one yes or no:
-- *type or tag*: made for public use (`leisure=park`, playground, dog park, common,
-  square, recreation ground, nature reserve) or `access=yes` / `permissive`;
-- *paths*: the pedestrian network, which already leaves out private ways, enters or
-  crosses the space.
-
-Both: confirmed. One: probable. Neither: unverified. Publish access to confirmed spaces
-as the figure and access to confirmed plus probable as its upper bound. Tags fail by
-mapping culture and paths by mapping completeness; a space that passes both is hard to
-get wrong, and a city with poor mapping shows a wide band instead of a false precision.
-
-**Where.** A policy field for the rule (`open_space_public_rule`: `legacy_tags` |
-`evidence`), the grade as an attribute of the open space, and one destination row per
-grade. `legacy_v4_16` keeps `legacy_tags`.
-
-**Not known.** How far the access figure moves per city, and what counts as "a path
-enters" (any crossing, or a minimum length inside). A missing path can also mean nobody
-mapped it. One experiment on the seven cities answers both.
+The rule has a review of its own, with the evidence tables, ten weak points and a
+suggestion for each:
+[`METHOD_REVIEW_PUBLIC_OPEN_SPACE.md`](METHOD_REVIEW_PUBLIC_OPEN_SPACE.md).
 
 ## 2. A park is green by its mean NDVI
 
