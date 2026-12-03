@@ -2363,6 +2363,11 @@ section's one setting, so the green share and the green spaces cannot disagree o
 the setting. Or measure the NDVI over the whole open space instead of its public part (decision D6 of the green space
 study kept the stored geometry, the open space as `OpenSpaceLoader` makes it, and measures the gap later).
 
+*2026-12-03.* The gap is measured and closed for `legacy_ee`: of 818 public open spaces of at least 1 ha in
+the seven reference cities, 2 have a public part smaller than the whole (one in Copenhagen, one in Wellington) and
+no park changes side. The open-space loader now keeps that part where it is smaller (`public_geometry_wkb_hex`)
+and `legacy_ee` measures the park on it, as legacy does (`geom_public`). `reviewed` still measures the whole area.
+
 **Evidence.** With legacy's mask, extent and grid emulated, the same NDVI gives legacy's LPUGS sets and its access
 figure exactly in seven cities (the parity study, 2026-11-02). `tests/unit/test_green_space_indicators.py` pins the
 1 ha test under the three methodologies and the scheduling without green space.

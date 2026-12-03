@@ -65,6 +65,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins.open_space import PUBLIC_GEOMETRY_KEY
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
@@ -366,7 +367,14 @@ class GreennessLoader:
         zonal = legacy_ee.centre_means if legacy else _zonal_means
         stats = zonal(
             composite,
-            [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in targets],
+            [
+                _upstreams.decode_wkb_hex(
+                    # legacy measures a park on its public part (``geom_public``)
+                    (legacy and (f.attributes_json or {}).get(PUBLIC_GEOMETRY_KEY))
+                    or f.geometry_wkb_hex
+                )
+                for f in targets
+            ],
             p.ndvi_threshold,
         )
         details["clear_observations_median"] = _clear_median(composite)

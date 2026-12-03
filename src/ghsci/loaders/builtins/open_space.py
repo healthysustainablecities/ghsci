@@ -446,6 +446,23 @@ def _flag_within_public(spaces: list[_OS]) -> None:
             s.public_access = False
 
 
+PUBLIC_GEOMETRY_KEY = "public_geometry_wkb_hex"
+"""The attribute holding an area's public part (EPSG:4326 WKB hex), written only
+where it is smaller than the area: legacy's ``geom_public``, which is where legacy
+measures a park's NDVI. Most areas are public throughout and carry no such key."""
+
+
+def _public_part(aos: _AOS, full: BaseGeometry, metric_crs: str) -> dict[str, str]:
+    public = aos.public_geom
+    if public is None or full.area - public.area <= 1e-9 * full.area:
+        return {}
+    return {
+        PUBLIC_GEOMETRY_KEY: wkb_hex(
+            reproject(public, src_crs=metric_crs, dst_crs="EPSG:4326")
+        )
+    }
+
+
 @dataclass
 class _AOS:
     """A clustered Area of Open Space and its representative member."""
@@ -453,6 +470,7 @@ class _AOS:
     members: list[_OS]
     rep: _OS  # lowest (element_id, element_type) member — stable identity
     public_area_ha: float = 0.0  # area of the union of public members (= aos_ha_public)
+    public_geom: BaseGeometry | None = None  # that union (legacy ``geom_public``)
 
 
 def _cluster_public_aos(
@@ -516,7 +534,8 @@ def _cluster_public_aos(
         public_geoms = [m.geom for m in aos.members if m.public_access]
         if not public_geoms:
             continue
-        aos.public_area_ha = _area_ha(shapely.ops.unary_union(public_geoms))
+        aos.public_geom = shapely.ops.unary_union(public_geoms)
+        aos.public_area_ha = _area_ha(aos.public_geom)
         if aos.public_area_ha > d.min_public_ha:
             public_aos.append(aos)
     return public_aos
@@ -725,6 +744,7 @@ class OpenSpaceLoader:
                     attributes_json={
                         "area_ha": aos.public_area_ha,
                         "num_osm_elements": len(aos.members),
+                        **_public_part(aos, full_geom_metric, metric_crs),
                     },
                     valid_from=ctx.started_at,
                 )
