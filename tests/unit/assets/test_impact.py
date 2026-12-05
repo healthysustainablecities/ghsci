@@ -218,3 +218,15 @@ def test_a_node_whose_own_code_was_recorded_is_checked_only_if_that_code_moved()
     assert set(listed) == {moved} | graph.descendants([moved])
     for node in graph.descendants([moved]):
         assert listed[node].reason_codes == ("upstream_output_changed",)
+
+
+def test_a_change_of_green_method_updates_the_layer_and_checks_the_index() -> None:
+    """The method is the layer's setting: its loader builds another raster, and green
+    is checked, since it recomputes only if the layer came out different."""
+    built = make_project_config()
+    other = built.model_copy(
+        update={"green_space": GreenSpaceConfig(method="reviewed")}
+    )
+    moved = _listed(impact(other, _built(built), code_version="v1"))
+    assert moved[loader_node("ndvi_year")].status == "will_update"
+    assert moved[loader_node("greenness")].status == "will_check"

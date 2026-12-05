@@ -628,13 +628,55 @@ def heat_setup(tmp_path: Path, monkeypatch: Any) -> dict[str, Any]:
     }
 
 
+def green_context(tmp_path: Path, **params: Any) -> LoaderContext:
+    """``context`` with green's own parameters only: ``context`` always adds the
+    year, which is the layer's."""
+    from ghsci.loaders.builtins.greenness import GreennessLoaderParams
+
+    own = {k: v for k, v in params.items() if k in GreennessLoaderParams.model_fields}
+    return context(tmp_path).model_copy(update={"params": own})
+
+
+def run_green_with_layer(
+    tmp_path: Path,
+    upstreams: dict[str, Any],
+    *,
+    cache_dir: Path | None = None,
+    **params: Any,
+) -> tuple[CuratedWriteBatch, CuratedWriteBatch]:
+    """The year's NDVI layer, then green on it: each loader gets its own parameters
+    out of ``params``. Returns the two batches, the layer's first."""
+    from ghsci.loaders.builtins.greenness import GreennessLoader
+    from ghsci.loaders.builtins.ndvi_year import NdviYearLoader, NdviYearLoaderParams
+
+    layer = NdviYearLoader().derive(
+        ndvi_year_context(
+            tmp_path,
+            cache_dir=cache_dir,
+            **{
+                k: v
+                for k, v in params.items()
+                if k in NdviYearLoaderParams.model_fields
+            },
+        ),
+        {"region": upstreams["region"]},
+    )
+    green = GreennessLoader().derive(
+        green_context(tmp_path, **params),
+        upstreams | {"ndvi_year": layer_upstream(layer)},
+    )
+    return layer, green
+
+
 def run_green(
-    tmp_path: Path, upstreams: dict[str, Any], **params: Any
+    tmp_path: Path,
+    upstreams: dict[str, Any],
+    *,
+    cache_dir: Path | None = None,
+    **params: Any,
 ) -> CuratedWriteBatch:
     """Green's observations for ``upstreams``: the one call the pins go through."""
-    from ghsci.loaders.builtins.greenness import GreennessLoader
-
-    return GreennessLoader().derive(context(tmp_path, **params), upstreams)
+    return run_green_with_layer(tmp_path, upstreams, cache_dir=cache_dir, **params)[1]
 
 
 def run_heat(

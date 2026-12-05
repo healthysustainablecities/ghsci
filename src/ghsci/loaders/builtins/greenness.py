@@ -1,34 +1,12 @@
-"""GreennessLoader: the annual Sentinel-2 NDVI behind the green-space family.
+"""GreennessLoader: green space measured on the year's NDVI layer.
 
-ADR 0019. Two profiles build the composite, chosen by ``method``. ``legacy_ee`` is
-legacy's own raster, defects included: see ``ghsci.imagery.legacy_ee``, which also
-gives its grid, extent and zonal means. The rest of this docstring is ``reviewed``,
-the default.
+ADR 0019. The annual Sentinel-2 composite is built and kept by ``NdviYearLoader``
+(``ndvi_year.py``), a layer loader this one names as an upstream. This loader reads
+no scene and builds nothing: it measures the layer's file on the project's features.
+The layer says which method built it; under ``legacy_ee`` the zonal means are
+legacy's own (``ghsci.imagery.legacy_ee.centre_means``).
 
-For the project's year the loader takes every Sentinel-2 L2A scene (Earth Search
-``sentinel-2-c1-l2a``) over the acquisition region with less than
-``max_scene_cloud_pct`` scene cloud, masks each scene's non-clear pixels by its scene
-classification (``ghsci.imagery.composite.SCL_EXCLUDED``), and averages every clear
-NDVI observation per 40 m pixel: the published LPUGS composite, on the buffered extent
-so open spaces at the region's edge are seen. Scenes of one satellite pass are the same
-observation where their tiles overlap, so a pixel counts once per pass
-(``ghsci.imagery.sentinel2.index_pass_on_tiles``).
-
-A 40 m pixel is the average of the 16 pixels of 10 m under it, which Earth Search
-keeps in each band's file: the level legacy read, a sixteenth of the pixels. Each
-tile is read on its own pixels at that level and nothing is warped remotely. A pixel
-is clear only when every scene-classification pixel under it is.
-
-The composite is built in the scenes' own UTM grid (the CRS most of them carry, on
-the 40 m corner most of those share), and it is cached by its inputs: the grid, the
-recipe and the exact list of scene ids. A new or reprocessed scene therefore
-builds a new composite, and the run records which scenes it used.
-
-The scene list is also the loader's source (``resolve_source_with_context``), asked
-of the STAC API on every apply and in the reuse key. So an identical re-apply writes
-nothing and reads no pixel, and a new scene still re-derives.
-
-Observations (coverage-weighted means over valid pixels, exactextract):
+Observations (``reviewed``: coverage-weighted means over valid pixels, exactextract):
 
 - ``open_space``: ``ndvi_mean``; ``ndvi_valid_share`` (the share of the space
   with at least one clear observation), so a space no clear pixel saw is visible
@@ -41,30 +19,28 @@ Observations (coverage-weighted means over valid pixels, exactextract):
   upstream: a run without it (no area file, or that loader failed) writes nothing
   on them, so areas still current keep their last value.
 
-No scene, or no clear pixel on any open space, cell or the region (the custom areas
-never decide it), is not an error: the loader writes no NDVI observations, retires
-what an earlier run wrote (every ``green_share``, the areas' included, with or
-without ``custom_areas``), and records why in the run's details, and the indicators
-that need them are not scheduled.
+A layer with no file (no scene that year), or no clear pixel on any open space, cell
+or the region (the custom areas never decide it), is not an error: the loader writes
+no NDVI observations, retires what an earlier run wrote (every ``green_share``, the
+areas' included, with or without ``custom_areas``), and records why in the run's
+details, and the indicators that need them are not scheduled.
 
-The loader is optional, because a run of every project reads a public service. If
-the catalogue or the images cannot be reached, the step fails, the phase succeeds
-with a warning, what an earlier run wrote stays current, and the next run tries again.
+The loader is optional, as its layer is. If the imagery cannot be reached the layer
+loader fails and this one is skipped: the phase succeeds with a warning, what an
+earlier run wrote stays current, and the next run tries again.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci._hashing import canonical_digest, tagged_digest
-from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins.ndvi_year import LAYER_TYPE
 from ghsci.loaders.builtins.open_space import PUBLIC_GEOMETRY_KEY
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
@@ -72,17 +48,11 @@ from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
     LoaderContext,
-    ResolvedSource,
 )
 from ghsci.storage.interfaces.observation import ObservationWrite
 
 _LOG = logging.getLogger(__name__)
 
-#: Moves every cached ``legacy_ee`` composite when the way one is built changes.
-RECIPE_VERSION = "2"
-#: The same for ``reviewed``: its own, so a change to one profile leaves the other's
-#: composites where they are.
-REVIEWED_RECIPE_VERSION = "3"
 #: Every ``(feature type, attribute key)`` the loader writes.
 OBSERVATION_SCOPES = (
     ("open_space", "ndvi_mean"),
@@ -98,78 +68,21 @@ OBSERVATION_KEYS = tuple(dict.fromkeys(key for _, key in OBSERVATION_SCOPES))
 
 
 class GreennessLoaderParams(BaseModel):
+    """What the extraction itself needs. The method, the year and everything about
+    the scenes are ``NdviYearLoader``'s; this loader reads them from the layer."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
-
-    method: Literal["reviewed", "legacy_ee"] = "reviewed"
-    """The profile that builds the composite (ADR 0019)."""
-
-    metric_crs: str | None = None
-    """``legacy_ee``: the CRS of the 50 m grid (empty: the local UTM zone)."""
-
-    year: int = Field(ge=2017, le=2100)
-    """Calendar year of the scenes averaged (Sentinel-2 L2A is global from 2017)."""
 
     region_record_ref: str = "project_region"
     """The unbuffered region: its ``green_share``."""
 
-    acquisition_region_record_ref: str = "project_region"
-    """The region the composite covers (the buffered one when a buffer is set)."""
-
-    acquisition_bounds: tuple[float, float, float, float] | None = None
-    """Injected by ``resolve_runtime_params``: that region's bounds (EPSG:4326), which
-    the scene search needs before the reuse key, and which no setting knows."""
-
-    stac_url: str = "https://earth-search.aws.element84.com/v1"
-    """STAC API serving the scenes."""
-
-    collection: str = "sentinel-2-c1-l2a"
-    """Sentinel-2 L2A collection, Collection 1 (reflectance offset applied)."""
-
-    max_scene_cloud_pct: float = Field(default=90.0, ge=0, le=100)
-    """Scenes with at least this much cloud over their whole tile are skipped
-    (``eo:cloud_cover``; legacy's 90)."""
-
     ndvi_threshold: float = Field(default=0.2, ge=-1, le=1)
     """NDVI at or above which a pixel counts as green (published 0.2)."""
-
-    resolution_m: float = 40.0
-    """``reviewed``: composite pixel size in metres, 10, 20 or 40. The scenes hold exact
-    averages at 20 and 40 m only (40 is legacy's level)."""
-
-    @field_validator("resolution_m")
-    @classmethod
-    def _a_size_the_scenes_hold(cls, value: float) -> float:
-        if value not in (10.0, 20.0, 40.0):
-            raise ValueError("must be 10, 20 or 40: the pixel sizes the scenes hold")
-        return value
 
 
 class GreennessExpectations(ExpectationSet):
     expected_min_observations: int = 0
     """``0``: a year with no clear scene writes none (see the module docstring)."""
-
-
-def _scene_source(p: GreennessLoaderParams, bbox: tuple[float, ...]) -> ResolvedSource:
-    """The year's scenes over ``bbox``: one search, read by the reuse key (their ids)
-    and by ``derive`` (the items)."""
-    from ghsci.imagery import sentinel2
-
-    items = sentinel2.search(
-        p.stac_url,
-        p.collection,
-        bbox,
-        f"{p.year}-01-01",
-        f"{p.year + 1}-01-01",
-        p.max_scene_cloud_pct,
-    )
-    return ResolvedSource(
-        source_key=f"{p.collection}/{p.year}",
-        provider="stac",
-        source_uri=p.stac_url,
-        identity_sha256=tagged_digest("stac_scenes", [str(i["id"]) for i in items]),
-        resolved_at=datetime.now(UTC),
-        metadata={"items": items},
-    )
 
 
 def _zonal_means(
@@ -196,7 +109,7 @@ def _zonal_means(
 @source_loader(
     provider="derived",
     integration_role="greenness",
-    upstream_loaders=["region", "raster_grid", "open_space"],
+    upstream_loaders=["region", "raster_grid", "open_space", "ndvi_year"],
     optional_upstream_loaders=["custom_areas"],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
@@ -206,140 +119,41 @@ def _zonal_means(
     required=False,
 )
 class GreennessLoader:
-    """Annual Sentinel-2 NDVI as observations on open spaces, grid cells, the
-    region and custom areas (see the module docstring)."""
-
-    @classmethod
-    def resolve_runtime_params(
-        cls,
-        params: dict[str, Any],
-        upstreams: dict[str, Any],
-        *,
-        force_refresh: bool = False,
-    ) -> dict[str, Any]:
-        p = GreennessLoaderParams.model_validate(params)
-        acquisition = _upstreams.region_polygon(
-            upstreams["region"],
-            p.acquisition_region_record_ref,
-            loader_name="GreennessLoader",
-        )
-        return params | {"acquisition_bounds": acquisition.bounds}
-
-    @classmethod
-    def resolve_source_with_context(
-        cls,
-        params: dict[str, Any],
-        *,
-        cache_catalog_path: Path | None,
-        cache_enabled: bool,
-        source_update_mode: SourceUpdateMode,
-    ) -> ResolvedSource:
-        """The scene list, searched whatever ``source_update_mode`` says: reuse
-        skips ``derive``, so a list read only there could never move the key, and
-        a new scene would go unseen."""
-        p = GreennessLoaderParams.model_validate(params)
-        if p.acquisition_bounds is None:
-            raise ValueError("GreennessLoader: resolve_runtime_params must run first")
-        return _scene_source(p, p.acquisition_bounds)
+    """The year's NDVI layer as observations on open spaces, grid cells, the region
+    and custom areas (see the module docstring)."""
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        from ghsci.imagery import legacy_ee, sentinel2
-        from ghsci.imagery.composite import DEFAULT_READS, build_composite
-        from ghsci.imagery.read import block_store
-        from ghsci.loaders import _artifact_cache as ac
-        from ghsci.roi._geometry import resolve_metric_crs
-        from ghsci.spatial.geo import reproject
+        from ghsci.imagery import legacy_ee
+        from ghsci.imagery.layers import Layer
 
         p = GreennessLoaderParams.model_validate(ctx.params)
         region_result: LoaderRunResult = upstreams["region"]
         region = _upstreams.region_feature(
             region_result, p.region_record_ref, loader_name="GreennessLoader"
         )
-        acquisition = _upstreams.region_polygon(
-            region_result,
-            p.acquisition_region_record_ref,
-            loader_name="GreennessLoader",
-        )
-        # The runner always supplies it; a direct caller resolves it here.
-        source = ctx.resolved_source or _scene_source(p, acquisition.bounds)
-        items: list[dict[str, Any]] = source.metadata["items"]
-        legacy = p.method == "legacy_ee"
-        version = RECIPE_VERSION if legacy else REVIEWED_RECIPE_VERSION
+        layer = Layer.from_upstream(upstreams["ndvi_year"], LAYER_TYPE)
+        legacy = layer.meta["method"] == "legacy_ee"
+        # the year the layer was built for, as lineage has always written it
+        year = int(layer.meta["period"][0][:4])
         details: dict[str, Any] = {
-            "method": p.method,
-            "stac_url": p.stac_url,
-            "collection": p.collection,
-            "year": p.year,
-            "recipe_version": version,
-            "scenes_found": len(items),
+            "method": layer.meta["method"],
+            "year": year,
+            "scenes_found": layer.meta["scenes_found"],
         }
-        if not items:
-            _LOG.warning("greenness: no Sentinel-2 scene for %s", p.year)
+        composite, key = layer.path, layer.key
+        if composite is None or key is None:
+            _LOG.warning("greenness: no Sentinel-2 scene for %s", year)
             return _nothing_found(details, "no_scenes")
-
-        extent = None
-        without_mask: list[str] = []
-        recipe: dict[str, Any] = {"recipe": version}
-        observed: list[Any]
-        if legacy:
-            crs = resolve_metric_crs(acquisition, p.metric_crs)
-            projected = reproject(acquisition, src_crs="EPSG:4326", dst_crs=crs)
-            grid = legacy_ee.grid(projected, crs)
-            extent = legacy_ee.inside(projected, grid)
-            observed = items
-            recipe |= {"method": p.method, "region": acquisition.wkb_hex}
-        else:
-            grid = sentinel2.covering_grid(items, acquisition.bounds, p.resolution_m)
-            crs = grid.crs
-            observed = sentinel2.passes(items)
-        scene_ids = [str(i["id"]) for i in items]
-        key = canonical_digest(recipe | {"grid": grid.__dict__, "scenes": scene_ids})
-        used: list[int] = []
-
-        def build(staging: Path) -> None:
-            with block_store(ctx) as blocks:
-                scene: Any = (
-                    legacy_ee.scene_reader(grid, without_mask)
-                    if legacy
-                    else sentinel2.index_pass_on_tiles(
-                        grid, [("nir", "red")], blocks=blocks
-                    )
-                )
-                used.append(
-                    build_composite(
-                        observed,
-                        grid,
-                        scene,
-                        staging / "ndvi.tif",
-                        extent=extent,
-                        reads=DEFAULT_READS if legacy else sentinel2.MAX_READS,
-                    )
-                )
-
-        cached = ac.get_or_build_cached(
-            ctx,
-            ac.durable_base(ctx, "greenness", tier=2) / key[:16],
-            ["ndvi.tif"],
-            build,
-            artifact_key=key,
-            artifact_kind="sentinel2_annual_ndvi",
-            producer="ghsci.loaders.greenness",
-            producer_version=version,
-            input_manifest={"scene_ids": scene_ids, "grid": grid.__dict__},
-            force=ctx.force_refresh,
-        )
-        composite = cached.root_path / "ndvi.tif"
         details |= {
-            "crs": crs,
-            "resolution_m": grid.res,
-            "scene_ids": scene_ids,
-            "composite_cache": cached.outcome,
-            **({"scenes_with_clear_pixels": used[0]} if used else {}),
+            "crs": layer.meta["grid"]["crs"],
+            "resolution_m": layer.meta["grid"]["res"],
+            "scene_ids": layer.meta["scene_ids"],
+            "scenes_with_clear_pixels": layer.meta["scenes_with_clear_pixels"],
             **(
-                {"scenes_without_cloud_mask": sorted(without_mask)}
-                if used and legacy
+                {"scenes_without_cloud_mask": layer.meta["scenes_without_cloud_mask"]}
+                if legacy
                 else {}
             ),
         }
@@ -377,10 +191,10 @@ class GreennessLoader:
             ],
             p.ndvi_threshold,
         )
-        details["clear_observations_median"] = _clear_median(composite)
+        details["clear_observations_median"] = _clear_median(layer.count("ndvi"))
         # the areas never decide it: with or without them, the same outcome
         if not np.isfinite(stats["ndvi"][: len(targets) - len(areas)]).any():
-            _LOG.warning("greenness: no clear pixel over the region in %s", p.year)
+            _LOG.warning("greenness: no clear pixel over the region in %s", year)
             return _nothing_found(details, "no_clear_pixel")
 
         def obs(
@@ -397,7 +211,7 @@ class GreennessLoader:
                 quality_flag="ok" if finite else "null",
                 unit=unit,
                 valid_from=ctx.started_at,
-                lineage_json={"year": p.year, "composite": key[:16]},
+                lineage_json={"year": year, "composite": key[:16]},
             )
 
         out: list[ObservationWrite] = []
@@ -424,11 +238,9 @@ class GreennessLoader:
                     obs(f, "ndvi_mean", ndvi, "NDVI"),
                     obs(f, "green_share", green, "fraction"),
                 ]
+        # the file is the layer loader's to declare and to keep
         return CuratedWriteBatch(
-            observations=out,
-            details_json=details | {"outcome": "ok"},
-            # a reused run never opens it: declared, it survives the run's pruning
-            required_artifacts=[ac.required_artifact(cached, ["ndvi.tif"])],
+            observations=out, details_json=details | {"outcome": "ok"}
         )
 
 
@@ -442,12 +254,8 @@ def _nothing_found(details: dict[str, Any], outcome: str) -> CuratedWriteBatch:
     )
 
 
-def _clear_median(composite: Path) -> float | None:
+def _clear_median(count: np.ndarray) -> float | None:
     """Median clear observations per pixel that has any (a cloudiness diagnostic)."""
-    import rasterio
-
-    with rasterio.open(composite) as src:
-        count = src.read(2)
     seen = count[count > 0]
     return float(np.median(seen)) if seen.size else None
 

@@ -111,10 +111,12 @@ def _derive(
         standardized_dir=tmp_path / "std",
         work_dir=tmp_path / "work",
         artifact_dir=tmp_path / "art",
-        params={"year": 2025},
+        params={},
         started_at=datetime.now(UTC),
     )
-    return GreennessLoader().derive(ctx, upstreams)
+    # the layer as the search of this moment gives it, in a store of its own
+    layer = s2.run_ndvi_year(tmp_path / "layer", {"region": upstreams["region"]})
+    return GreennessLoader().derive(ctx, upstreams | {"ndvi_year": layer})
 
 
 @pytest.mark.contract

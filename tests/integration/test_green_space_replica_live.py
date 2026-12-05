@@ -16,7 +16,6 @@ import numpy as np
 import pytest
 import rasterio
 
-from ghsci.loaders.builtins.greenness import GreennessLoader
 from tests._support import sentinel2 as s2
 
 pytestmark = [
@@ -51,11 +50,9 @@ def test_the_replica_finds_legacys_green_parks(city: str, tmp_path: Path) -> Non
         "open_space": s2.upstream("open_space", features),
         "raster_grid": s2.upstream("raster_grid", []),
     }
-    context = s2.context(
-        tmp_path, method="legacy_ee", metric_crs=f"EPSG:{manifest['srid']}"
+    batch = s2.run_green(
+        tmp_path, upstreams, method="legacy_ee", metric_crs=f"EPSG:{manifest['srid']}"
     )
-
-    batch = GreennessLoader().derive(context, upstreams)
 
     green = {
         spaces[o.feature_id]

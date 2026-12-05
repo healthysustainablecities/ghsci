@@ -59,7 +59,9 @@ def _run(case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
     if index == "green":
         upstreams = s2.green_setup(tmp_path, monkeypatch)["upstreams"]
         s2.legacy_bucket(monkeypatch)
-        got = s2.pinned(s2.run_green(tmp_path, upstreams, **params), upstreams)
+        layer, green = s2.run_green_with_layer(tmp_path, upstreams, **params)
+        # the composite is the layer's artifact; its folder is named as before
+        got = s2.pinned(green, upstreams, artifacts_from=layer)
     else:
         upstreams = s2.heat_setup(tmp_path, monkeypatch)["upstreams"]
         got = s2.pinned(s2.run_heat(tmp_path, upstreams, **params), upstreams)
@@ -67,7 +69,12 @@ def _run(case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
         k: got["details"][k] for k in DETAILS[index] if k in got["details"]
     }
     # the climate-zone clip is keyed on its map's address, here a temporary folder
-    got["artifacts"] = [a for a in got["artifacts"] if not a.startswith("lcz")]
+    got["artifacts"] = [
+        # the rasters only: a layer keeps a ``meta.json`` beside its own
+        a
+        for a in got["artifacts"]
+        if ".tif:" in a and not a.startswith("lcz")
+    ]
     text = json.dumps(got)
     if case == "green_legacy_ee":
         # this key holds the region in metres, whose last digits are the platform's:

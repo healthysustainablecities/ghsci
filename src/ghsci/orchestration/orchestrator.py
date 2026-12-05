@@ -578,8 +578,11 @@ class Orchestrator:
             if blocking:
                 # An upstream this loader depends on failed on this attempt —
                 # it cannot (re-)run, so its in-memory result is unavailable
-                # and its own downstreams must block too.
-                loader_failed = True
+                # and its own downstreams must block too. It fails the run only
+                # if it is itself required, as a loader's own failure does: an
+                # optional loader behind an optional one that could not be reached
+                # (green space behind its imagery layer) leaves the run partial.
+                loader_failed = loader_failed or spec.required
                 any_failed = True
                 failed_roles.add(spec.integration_role)
                 if not resumed:

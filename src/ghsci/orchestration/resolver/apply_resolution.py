@@ -190,6 +190,7 @@ _SETTINGS_ONLY_IDS = Provisioned(
             "open_space",
             "pt_stop",
             "custom_area",
+            "ndvi_year",
         )
     },
     sources={},
@@ -735,17 +736,24 @@ def _shape_osm_chain(
     }
 
     # ---- Green space from imagery (ADR 0019) --------------------------
+    # The year's NDVI is a layer loader of its own; green only measures it. Each
+    # setting goes to the loader that uses it: the scenes' to the layer, the
+    # threshold to the extraction.
     from ghsci.loaders.builtins.greenness import GreennessLoader
+    from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
 
     green = project_config.green_space
     legacy_ee = green.method == "legacy_ee"
-    loader_classes.append(GreennessLoader)
+    loader_classes.extend([NdviYearLoader, GreennessLoader])
     params_by_role["greenness"] = {
+        "ndvi_threshold": green.ndvi_threshold,
+        "region_record_ref": REGION_SOURCE_RECORD_REF,
+    }
+    params_by_role["ndvi_year"] = {
+        "feature_type_id": str(ft["ndvi_year"]),
         "method": green.method,
         "year": green.year or imagery_year(project_config.target_year),
-        "ndvi_threshold": green.ndvi_threshold,
         "max_scene_cloud_pct": green.max_scene_cloud_pct,
-        "region_record_ref": REGION_SOURCE_RECORD_REF,
         # legacy reads the region only, on the project's metric grid
         "acquisition_region_record_ref": (
             REGION_SOURCE_RECORD_REF if legacy_ee else acquisition_region_record_ref

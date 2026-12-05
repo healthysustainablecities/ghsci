@@ -88,6 +88,7 @@ def test_every_node_of_a_full_project_is_in_the_graph() -> None:
             "sample_points",
             "poi",
             "open_space",
+            "ndvi_year",
             "greenness",
             "urban_heat",
             "custom_areas",

@@ -24,7 +24,6 @@ from rasterio.windows import Window
 from ghsci.imagery import legacy_ee, sentinel2
 from ghsci.imagery.read import read_window
 from ghsci.imagery.stac import item_crs
-from ghsci.loaders.builtins.greenness import GreennessLoader
 from tests._support import sentinel2 as s2
 
 pytestmark = [
@@ -78,9 +77,7 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> Built:
                 "open_space": s2.upstream("open_space", features),
                 "raster_grid": s2.upstream("raster_grid", []),
             }
-            batch = GreennessLoader().derive(
-                s2.context(folder, cache_dir=shared, resolution_m=res), upstreams
-            )
+            batch = s2.run_green(folder, upstreams, cache_dir=shared, resolution_m=res)
             means = {
                 o.feature_id: o.value_numeric
                 for o in batch.observations
