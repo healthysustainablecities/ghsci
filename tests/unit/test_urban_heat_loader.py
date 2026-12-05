@@ -18,7 +18,7 @@ from rasterio.warp import transform_bounds
 from shapely.geometry import box
 
 from ghsci._hashing import canonical_digest
-from ghsci.imagery import chelsa, lcz, planetary, sentinel2
+from ghsci.imagery import chelsa, lcz, sentinel2
 from ghsci.imagery.read import Grid
 from ghsci.loaders._download import DownloadHTTPError
 from ghsci.loaders.builtins import _age_structure, _grdi, _population_countries
@@ -46,39 +46,9 @@ pytestmark = pytest.mark.unit
 FIXED = {"season": "fixed", "season_start_month": 6, "scale_m": 200.0}
 
 
-class _Observation:
-    def __init__(self, feature_id: Any, value: float) -> None:
-        self.feature_id, self.attribute_key = feature_id, "population_total"
-        self.value_numeric = value
-
-
 @pytest.fixture
 def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    scenes = {
-        "sentinel-2-c1-l2a": s2.scenes(tmp_path),
-        "landsat-c2-l2": [s2.landsat_scene(tmp_path)],
-    }
-    bodies: list[dict] = []
-    monkeypatch.setattr(httpx, "post", s2.fake_search([], bodies, scenes))
-    monkeypatch.setattr(planetary, "signed", lambda href: href)
-    urls = s2.static_layers(tmp_path, monkeypatch)
-    region = s2.feature("region", "project_region", s2.utm_box(0, 400))
-    west = s2.feature("grid_cell", "px_0_0", s2.utm_box(0, 200))
-    east = s2.feature("grid_cell", "px_0_1", s2.utm_box(200, 400))
-    raster_grid = s2.upstream("raster_grid", [west, east])
-    raster_grid.applied["observations"] = [_Observation(west.id, 80.0)]  # type: ignore[index]
-    return {
-        "scenes": scenes,
-        "bodies": bodies,
-        "urls": urls,
-        "upstreams": {
-            "region": s2.upstream("region", [region]),
-            "raster_grid": raster_grid,
-        },
-        "region": region.id,
-        "west": west.id,
-        "east": east.id,
-    }
+    return s2.heat_setup(tmp_path, monkeypatch)
 
 
 def _values(batch: CuratedWriteBatch) -> dict[tuple[Any, str], Any]:
@@ -467,7 +437,7 @@ def test_population_splits_across_squares_and_conserves() -> None:
     geometry = gpd.GeoSeries([utm], crs=s2.CRS).to_crs(4326).iloc[0]
     cell = s2.feature("grid_cell", "c", geometry)
     grid = s2.upstream("raster_grid", [cell])
-    grid.applied["observations"] = [_Observation(cell.id, 1600.0)]  # type: ignore[index]
+    grid.applied["observations"] = [s2.PopulationObservation(cell.id, 1600.0)]  # type: ignore[index]
     density = _density(grid, [cell], [geometry], lattice)
     np.testing.assert_allclose(density, [[900, 300], [300, 100]], rtol=1e-5)
     assert density.sum() == pytest.approx(1600.0)  # squares of 1 km²
@@ -478,7 +448,7 @@ def test_a_cell_with_no_population_observation_counts_zero() -> None:
     counted = s2.feature("grid_cell", "a", s2.utm_box(0, 200))
     silent = s2.feature("grid_cell", "b", s2.utm_box(200, 400))
     grid = s2.upstream("raster_grid", [counted, silent])
-    grid.applied["observations"] = [_Observation(counted.id, 16.0)]  # type: ignore[index]
+    grid.applied["observations"] = [s2.PopulationObservation(counted.id, 16.0)]  # type: ignore[index]
     geometries = [s2.utm_box(0, 200), s2.utm_box(200, 400)]
     density = _density(grid, [counted, silent], geometries, lattice)
     assert density[0, 0] == pytest.approx(16.0 / 0.16)
