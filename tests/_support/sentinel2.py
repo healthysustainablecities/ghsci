@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import geopandas as gpd
 import httpx
@@ -683,3 +683,46 @@ def pinned(
             for member in a.members
         ),
     }
+
+
+# ---- The year's NDVI layer, as green's upstream ----
+
+NDVI_YEAR_TYPE_ID = FeatureTypeId(UUID(int=0x4E445649))
+
+
+def ndvi_year_context(
+    tmp_path: Path,
+    *,
+    cache_dir: Path | None = None,
+    cache_catalog_path: Path | None = None,
+    **params: Any,
+) -> LoaderContext:
+    """``context`` for ``NdviYearLoader``: its feature type is a parameter."""
+    return context(
+        tmp_path,
+        cache_dir=cache_dir,
+        cache_catalog_path=cache_catalog_path,
+        feature_type_id=str(NDVI_YEAR_TYPE_ID),
+        **params,
+    )
+
+
+def layer_upstream(batch: CuratedWriteBatch) -> LoaderRunResult:
+    """The layer loader's result as the loader downstream receives it."""
+    (write,) = batch.features
+    row = feature("ndvi_year", "ndvi_year", box(0, 0, 1, 1)).model_copy(
+        update={
+            "geometry_wkb_hex": write.geometry_wkb_hex,
+            "attributes_json": write.attributes_json,
+        }
+    )
+    return upstream("ndvi_year", [row])
+
+
+def run_ndvi_year(
+    tmp_path: Path, upstreams: dict[str, Any], **params: Any
+) -> LoaderRunResult:
+    from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
+
+    batch = NdviYearLoader().derive(ndvi_year_context(tmp_path, **params), upstreams)
+    return layer_upstream(batch)
