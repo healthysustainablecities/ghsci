@@ -631,6 +631,7 @@
 	"language_saved_account": "Saved to your account, so it follows you to other devices.",
 	"language_saved_browser": "Saved in this browser.",
 	"language_title": "Language",
+	"layer_ndvi_year": "NDVI, year",
 	"legend_about": "About {label}",
 	"legend_city_reference": "Whole city: {value}",
 	"legend_classes_hide": "Hide classes",

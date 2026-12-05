@@ -63,7 +63,7 @@ export type WorkflowTaskView = {
 
 /** Data preparation reads as three blocks: the boundary every download needs,
  *  the source downloads (all at once), then the processing steps. */
-export type TaskGroup = 'setup' | 'sources' | 'processing';
+export type TaskGroup = 'setup' | 'sources' | 'layers' | 'processing';
 
 /** An indicator step's topic card, as Settings › Indicators groups them. */
 export type IndicatorFamily = TopicCard;
@@ -285,6 +285,7 @@ export function runTimes(run: Timed): string | undefined {
 const GROUP_TITLES: Record<TaskGroup, string> = {
 	setup: 'Setup',
 	sources: 'Sources',
+	layers: 'Layers',
 	processing: 'Processing'
 };
 

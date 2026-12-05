@@ -197,6 +197,19 @@ describe('a task row', () => {
 		});
 	});
 
+	it('gives a finished layer its time, as a processing step', () => {
+		const row = taskStatus(
+			{
+				status: 'succeeded',
+				group: 'layers',
+				startedAt: at('12:33:09'),
+				completedAt: at('12:33:34')
+			},
+			now
+		);
+		expect(row).toEqual({ icon: 'done', text: '25s' });
+	});
+
 	it('gives a finished processing step its time', () => {
 		const row = taskStatus(
 			{
@@ -224,6 +237,24 @@ describe('the data-preparation list', () => {
 			['Setup', ['Load boundary']],
 			['Sources', ['OpenStreetMap']],
 			['Processing', ['Prepare study area']]
+		]);
+	});
+
+	it('lists the raster layers between the sources and the processing', () => {
+		const tasks = [
+			{
+				key: 'd',
+				label: 'Measure vegetation greenness',
+				status: 'pending',
+				group: 'processing' as const
+			},
+			{ key: 'b', label: 'NDVI, year (Sentinel-2)', status: 'running', group: 'layers' as const },
+			{ key: 'a', label: 'OpenStreetMap', status: 'succeeded', group: 'sources' as const }
+		];
+		expect(taskGroups(tasks).map((block) => block.title)).toEqual([
+			'Sources',
+			'Layers',
+			'Processing'
 		]);
 	});
 
