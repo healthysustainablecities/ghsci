@@ -28,29 +28,7 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture
 def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    items = s2.scenes(tmp_path)
-    bodies: list[dict] = []
-    monkeypatch.setattr(httpx, "post", s2.fake_search(items, bodies))
-    region = s2.feature("region", "project_region", s2.utm_box(0, 400))
-    park = s2.feature("open_space", "open_space_1", s2.utm_box(50, 150))
-    west_cell = s2.feature("grid_cell", "px_0_0", s2.utm_box(0, 200))
-    east_cell = s2.feature("grid_cell", "px_0_1", s2.utm_box(200, 400))
-    upstreams = {
-        "region": s2.upstream("region", [region]),
-        "open_space": s2.upstream("open_space", [park]),
-        "raster_grid": s2.upstream("raster_grid", [west_cell, east_cell]),
-    }
-    return dict(
-        items=items,
-        bodies=bodies,
-        upstreams=upstreams,
-        ids={
-            "region": region.id,
-            "park": park.id,
-            "west": west_cell.id,
-            "east": east_cell.id,
-        },
-    )
+    return s2.green_setup(tmp_path, monkeypatch)
 
 
 def _values(batch: CuratedWriteBatch) -> dict[tuple[Any, str], float | None]:
@@ -215,17 +193,7 @@ METHODS = {
 
 @pytest.fixture
 def bucket(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The scenes' cloud masks, which ``legacy_ee`` reads from the public bucket."""
-    monkeypatch.setattr(
-        httpx,
-        "get",
-        s2.fake_bucket(
-            {
-                s2.classi_key("S2A_a"): s2.classi(west_flagged=False),
-                s2.classi_key("S2B_b"): s2.classi(west_flagged=True),
-            }
-        ),
-    )
+    s2.legacy_bucket(monkeypatch)
 
 
 def _with_areas(

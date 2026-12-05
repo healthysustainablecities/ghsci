@@ -546,3 +546,140 @@ def chelsa_months(tmp: Path, hottest_first: int) -> str:
         ) as dst:
             dst.write(pixels, 1)
     return str(tmp / "tasmax_{month:02d}.tif")
+
+
+# ---- Shared set-ups and the value pins (tests/unit/test_imagery_value_pins.py) ----
+
+
+def green_setup(tmp_path: Path, monkeypatch: Any) -> dict[str, Any]:
+    """The two scenes behind a fake search, and a region, a park and two cells."""
+    items = scenes(tmp_path)
+    bodies: list[dict] = []
+    monkeypatch.setattr(httpx, "post", fake_search(items, bodies))
+    region = feature("region", "project_region", utm_box(0, 400))
+    park = feature("open_space", "open_space_1", utm_box(50, 150))
+    west_cell = feature("grid_cell", "px_0_0", utm_box(0, 200))
+    east_cell = feature("grid_cell", "px_0_1", utm_box(200, 400))
+    return {
+        "items": items,
+        "bodies": bodies,
+        "upstreams": {
+            "region": upstream("region", [region]),
+            "open_space": upstream("open_space", [park]),
+            "raster_grid": upstream("raster_grid", [west_cell, east_cell]),
+        },
+        "ids": {
+            "region": region.id,
+            "park": park.id,
+            "west": west_cell.id,
+            "east": east_cell.id,
+        },
+    }
+
+
+def legacy_bucket(monkeypatch: Any) -> None:
+    """The scenes' cloud masks, which ``legacy_ee`` reads from the public bucket."""
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        fake_bucket(
+            {
+                classi_key("S2A_a"): classi(west_flagged=False),
+                classi_key("S2B_b"): classi(west_flagged=True),
+            }
+        ),
+    )
+
+
+class PopulationObservation:
+    def __init__(self, feature_id: Any, value: float) -> None:
+        self.feature_id, self.attribute_key = feature_id, "population_total"
+        self.value_numeric = value
+
+
+def heat_setup(tmp_path: Path, monkeypatch: Any) -> dict[str, Any]:
+    """Sentinel-2 and Landsat scenes, the static layers, a region and two cells."""
+    from ghsci.imagery import planetary
+
+    found = {
+        "sentinel-2-c1-l2a": scenes(tmp_path),
+        "landsat-c2-l2": [landsat_scene(tmp_path)],
+    }
+    bodies: list[dict] = []
+    monkeypatch.setattr(httpx, "post", fake_search([], bodies, found))
+    monkeypatch.setattr(planetary, "signed", lambda href: href)
+    urls = static_layers(tmp_path, monkeypatch)
+    region = feature("region", "project_region", utm_box(0, 400))
+    west = feature("grid_cell", "px_0_0", utm_box(0, 200))
+    east = feature("grid_cell", "px_0_1", utm_box(200, 400))
+    raster_grid = upstream("raster_grid", [west, east])
+    raster_grid.applied["observations"] = [PopulationObservation(west.id, 80.0)]  # type: ignore[index]
+    return {
+        "scenes": found,
+        "bodies": bodies,
+        "urls": urls,
+        "upstreams": {
+            "region": upstream("region", [region]),
+            "raster_grid": raster_grid,
+        },
+        "region": region.id,
+        "west": west.id,
+        "east": east.id,
+    }
+
+
+def run_green(
+    tmp_path: Path, upstreams: dict[str, Any], **params: Any
+) -> CuratedWriteBatch:
+    """Green's observations for ``upstreams``: the one call the pins go through."""
+    from ghsci.loaders.builtins.greenness import GreennessLoader
+
+    return GreennessLoader().derive(context(tmp_path, **params), upstreams)
+
+
+def run_heat(
+    tmp_path: Path, upstreams: dict[str, Any], **params: Any
+) -> CuratedWriteBatch:
+    """Heat's observations for ``upstreams``: the one call the pins go through."""
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
+
+    return UrbanHeatLoader().derive(context(tmp_path, **params), upstreams)
+
+
+def pinned(
+    batch: CuratedWriteBatch,
+    upstreams: dict[str, Any],
+    *,
+    artifacts_from: CuratedWriteBatch | None = None,
+) -> dict[str, Any]:
+    """Everything ``batch`` writes, in a form a file can hold. Features are named by
+    their ``source_record_ref``: their ids are drawn anew on every run."""
+    refs = {
+        f.id: f.source_record_ref
+        for result in upstreams.values()
+        for f in result.applied.get("features", [])
+    }
+    return {
+        "observations": dict(
+            sorted(
+                (
+                    f"{refs[o.feature_id]}/{o.attribute_key}",
+                    [
+                        o.value_numeric if o.value_type == "numeric" else o.value_text,
+                        o.unit,
+                        o.quality_flag,
+                        o.lineage_json,
+                    ],
+                )
+                for o in batch.observations
+            )
+        ),
+        "retired": [list(scope) for scope in batch.retired_observation_scopes],
+        "details": batch.details_json,
+        # without a cache catalog a folder is named by its key's first 16 characters
+        "artifacts": sorted(
+            f"{member.member_name}:{a.root_path.name}"
+            for a in (artifacts_from or batch).required_artifacts
+            for member in a.members
+        ),
+    }
