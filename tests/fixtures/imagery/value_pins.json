@@ -1,7 +1,7 @@
 {
  "green_legacy_ee": {
   "artifacts": [
-   "ndvi.tif:7b852309da98f9fe"
+   "ndvi.tif:composite-key"
   ],
   "details": {
    "clear_observations_median": 1.5,
@@ -24,7 +24,7 @@
     "flag",
     "ok",
     {
-     "composite": "7b852309da98f9fe",
+     "composite": "composite-key",
      "year": 2025
     }
    ],
@@ -33,7 +33,7 @@
     "NDVI",
     "ok",
     {
-     "composite": "7b852309da98f9fe",
+     "composite": "composite-key",
      "year": 2025
     }
    ],
@@ -42,7 +42,7 @@
     "fraction",
     "ok",
     {
-     "composite": "7b852309da98f9fe",
+     "composite": "composite-key",
      "year": 2025
     }
    ],
@@ -51,7 +51,7 @@
     "fraction",
     "ok",
     {
-     "composite": "7b852309da98f9fe",
+     "composite": "composite-key",
      "year": 2025
     }
    ],
@@ -60,7 +60,7 @@
     "NDVI",
     "ok",
     {
-     "composite": "7b852309da98f9fe",
+     "composite": "composite-key",
      "year": 2025
     }
    ],
@@ -69,7 +69,7 @@
     "fraction",
     "ok",
     {
-     "composite": "7b852309da98f9fe",
+     "composite": "composite-key",
      "year": 2025
     }
    ],
@@ -78,7 +78,7 @@
     "NDVI",
     "ok",
     {
-     "composite": "7b852309da98f9fe",
+     "composite": "composite-key",
      "year": 2025
     }
    ],
@@ -87,7 +87,7 @@
     "fraction",
     "ok",
     {
-     "composite": "7b852309da98f9fe",
+     "composite": "composite-key",
      "year": 2025
     }
    ],
@@ -96,7 +96,7 @@
     "NDVI",
     "ok",
     {
-     "composite": "7b852309da98f9fe",
+     "composite": "composite-key",
      "year": 2025
     }
    ]

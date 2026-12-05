@@ -68,7 +68,13 @@ def _run(case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
     }
     # the climate-zone clip is keyed on its map's address, here a temporary folder
     got["artifacts"] = [a for a in got["artifacts"] if not a.startswith("lcz")]
-    return json.loads(json.dumps(got))  # as the file gives it back
+    text = json.dumps(got)
+    if case == "green_legacy_ee":
+        # this key holds the region in metres, whose last digits are the platform's:
+        # pinned is that the observations name the folder the composite is kept in
+        (folder,) = {a.split(":")[1] for a in got["artifacts"]}
+        text = text.replace(folder, "composite-key")
+    return json.loads(text)  # as the file gives it back
 
 
 @pytest.mark.parametrize("case", list(CASES))
