@@ -811,7 +811,13 @@ def _shape_osm_chain(
             "feature_type_id": str(ft[layer]),
             "year": heat_year,
             "season": heat.season,
-            "season_start_month": heat.season_start_month,
+            # the months the project fixes: under the climate's season they are not
+            # read, so a change of them moves no layer
+            **(
+                {"season_start_month": heat.season_start_month}
+                if heat.season == "fixed"
+                else {}
+            ),
             "region_record_ref": REGION_SOURCE_RECORD_REF,
             "acquisition_region_record_ref": acquisition_region_record_ref,
             # where the climate's monthly means are kept (how they are read, not what

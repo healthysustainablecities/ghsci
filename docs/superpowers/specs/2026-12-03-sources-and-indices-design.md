@@ -431,8 +431,9 @@ The reviews traced these in the code and found them sound.
 - There is no Postgres adapter in the product today.
 - The scenario overlay merges only the user's changes; no reader takes features of
   every type.
-- The composites left in the old `greenness` and `urban_heat` folders are pruned by the
-  first complete run, not orphaned.
+- The composites left in the old `greenness` and `urban_heat` folders are not orphaned:
+  the first complete run retires them, and the shared cache's garbage collection
+  removes the files after its grace period (24 hours).
 - A rebuild of heat or of reviewed green from the same scenes gives the same file:
   scene lists are sorted, passes and tiles keep request order, sums add in order.
 - "Refresh sources" reads each layer's scenes once.

@@ -332,3 +332,14 @@ def test_a_parameter_no_loader_takes_is_refused(
     vanish and leave the test running on a default."""
     with pytest.raises(TypeError, match="ndvi_treshold"):
         s2.run_green(tmp_path, setup["upstreams"], ndvi_treshold=0.9)
+
+
+def test_how_the_composite_is_built_is_not_greens_code() -> None:
+    """As for heat: an edit to the layer loader re-keys the layer, not green. (Legacy's
+    zonal rule lives beside legacy's reader, so that module is green's too.)"""
+    from ghsci.loaders._ingestion import loader_code_files
+    from ghsci.loaders.builtins.greenness import GreennessLoader
+
+    names = {path.name for path in loader_code_files(GreennessLoader)}
+    assert "_layer_roles.py" in names
+    assert not names & {"ndvi_year.py", "sentinel2.py"}

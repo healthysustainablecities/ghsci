@@ -58,7 +58,7 @@ the two hot-season loaders share, and three of its own. The resolver sets them f
 | `feature_type_id` | `UUID` | — | always | The `s2_hot_season` feature type, created by provisioning. |
 | `year` | `int` (2017-2100) | — | always | The hot season's year; the last season that has ended is used. Resolver: `urban_heat.year`, else the project's target year. |
 | `season` | `chelsa_tasmax` \| `fixed` | `chelsa_tasmax` | — | How the season is found. Resolver: `urban_heat.season`. |
-| `season_start_month` | `int` (1-12) | `6` | — | `fixed`: the first of the four months. Resolver: `urban_heat.season_start_month`. |
+| `season_start_month` | `int` (1-12) | `6` | — | `fixed`: the first of the four months. Resolver: `urban_heat.season_start_month`, passed only under `fixed`, so a change of it under the climate's season moves no layer. |
 | `region_record_ref` | `str` | `project_region` | — | The unbuffered region: the climate is read over it. |
 | `acquisition_region_record_ref` | `str` | `project_region` | — | The region the composite covers (the buffered one when a buffer is set). |
 | `acquisition_bounds` | 4 `float`s \| `None` | `None` | — | That region's bounds (EPSG:4326), injected by `resolve_runtime_params` for the scene search. Not a setting. |

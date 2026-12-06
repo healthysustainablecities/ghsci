@@ -54,6 +54,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins._layer_roles import (
+    HOT_SEASON_RECIPE_VERSION,
+    HOT_SEASON_SENTINEL2_RES_M,
+    LANDSAT_HOT_SEASON,
+    S2_HOT_SEASON,
+    Sentinel2Search,
+)
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -65,14 +72,6 @@ from ghsci.storage.ids import FeatureTypeId
 
 _LOG = logging.getLogger(__name__)
 
-#: Moves every cached hot-season composite when the way one is built changes, and the
-#: climate-zone clip ``UrbanHeatLoader`` keeps beside them.
-RECIPE_VERSION = "3"
-LANDSAT_TYPE = "landsat_hot_season"
-S2_TYPE = "s2_hot_season"
-#: The pixels Sentinel-2 is read at: the average each file keeps, the green index's
-#: (ADR 0019). Not a setting.
-SENTINEL2_RES_M = 40.0
 #: Scene classification 6: water is masked here, not only cloud.
 _SCL_WATER = 6
 
@@ -119,16 +118,8 @@ class HotSeasonParams(BaseModel):
     cannot read (it runs before a ``LoaderContext`` exists)."""
 
 
-class S2HotSeasonParams(HotSeasonParams):
-    stac_url: str = "https://earth-search.aws.element84.com/v1"
-    """STAC API serving the Sentinel-2 scenes."""
-
-    collection: str = "sentinel-2-c1-l2a"
-    """Sentinel-2 L2A collection, Collection 1 (reflectance offset applied)."""
-
-    max_scene_cloud_pct: float = Field(default=90.0, ge=0, le=100)
-    """Scenes with at least this much cloud over their whole tile are skipped
-    (``eo:cloud_cover``)."""
+class S2HotSeasonParams(HotSeasonParams, Sentinel2Search):
+    """The season's parameters and the Sentinel-2 search's."""
 
 
 class HotSeasonExpectations(ExpectationSet):
@@ -273,7 +264,7 @@ class _HotSeasonLayer:
         items: list[dict[str, Any]] = source.metadata["items"]
         scene_ids = [str(i["id"]) for i in items]
         details: dict[str, Any] = {
-            "recipe_version": RECIPE_VERSION,
+            "recipe_version": HOT_SEASON_RECIPE_VERSION,
             "season": p.season,
             "hot_season": period,
             "scenes_found": len(items),
@@ -309,7 +300,7 @@ class _HotSeasonLayer:
         grid = cls._grid(items, acquisition.bounds)
         key = canonical_digest(
             {
-                "recipe": RECIPE_VERSION,
+                "recipe": HOT_SEASON_RECIPE_VERSION,
                 "sensor": cls.SENSOR,
                 "grid": grid.__dict__,
                 "scenes": scene_ids,
@@ -327,16 +318,13 @@ class _HotSeasonLayer:
             namespace=cls.TYPE,
             key=key,
             tif=cls.tif(),
-            meta={
-                "bands": cls.BANDS,
-                "grid": dict(grid.__dict__),
-                "layer_key": key,
-                "scene_ids": scene_ids,
-            },
+            bands=cls.BANDS,
+            grid=dict(grid.__dict__),
+            scene_ids=scene_ids,
             build=build,
             artifact_kind=f"{cls.SENSOR}_hot_season_composite",
             producer=f"ghsci.loaders.{cls.TYPE}",
-            producer_version=RECIPE_VERSION,
+            producer_version=HOT_SEASON_RECIPE_VERSION,
             input_manifest={"scenes": scene_ids, "grid": grid.__dict__},
         )
         details["composite_cache"] = cached.outcome
@@ -345,11 +333,11 @@ class _HotSeasonLayer:
 
 @source_loader(
     provider="derived",
-    integration_role=LANDSAT_TYPE,
+    integration_role=LANDSAT_HOT_SEASON,
     upstream_loaders=["region"],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
-    produces_feature_types=[LANDSAT_TYPE],
+    produces_feature_types=[LANDSAT_HOT_SEASON],
     parameters=HotSeasonParams,
     expectation_set=HotSeasonExpectations,
     required=False,
@@ -358,7 +346,7 @@ class LandsatHotSeasonLoader(_HotSeasonLayer):
     """Hot-season surface temperature and albedo as a stored layer (see the module
     docstring)."""
 
-    TYPE = LANDSAT_TYPE
+    TYPE = LANDSAT_HOT_SEASON
     SENSOR = "landsat"
     BANDS: ClassVar[list[str]] = ["lst_c", "albedo", "lst_c_count", "albedo_count"]
 
@@ -396,11 +384,11 @@ class LandsatHotSeasonLoader(_HotSeasonLayer):
 
 @source_loader(
     provider="derived",
-    integration_role=S2_TYPE,
+    integration_role=S2_HOT_SEASON,
     upstream_loaders=["region"],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
-    produces_feature_types=[S2_TYPE],
+    produces_feature_types=[S2_HOT_SEASON],
     parameters=S2HotSeasonParams,
     expectation_set=HotSeasonExpectations,
     required=False,
@@ -410,7 +398,7 @@ class S2HotSeasonLoader(_HotSeasonLayer):
     docstring)."""
 
     PARAMS = S2HotSeasonParams
-    TYPE = S2_TYPE
+    TYPE = S2_HOT_SEASON
     SENSOR = "sentinel2"
     BANDS: ClassVar[list[str]] = ["ndvi", "ndbi", "ndvi_count", "ndbi_count"]
 
@@ -437,7 +425,7 @@ class S2HotSeasonLoader(_HotSeasonLayer):
     ) -> Any:
         from ghsci.imagery import sentinel2
 
-        return sentinel2.covering_grid(items, bounds, SENTINEL2_RES_M)
+        return sentinel2.covering_grid(items, bounds, HOT_SEASON_SENTINEL2_RES_M)
 
     @classmethod
     def _composite(
@@ -462,10 +450,6 @@ class S2HotSeasonLoader(_HotSeasonLayer):
 
 
 __all__ = [
-    "LANDSAT_TYPE",
-    "RECIPE_VERSION",
-    "S2_TYPE",
-    "SENTINEL2_RES_M",
     "HotSeasonExpectations",
     "HotSeasonParams",
     "LandsatHotSeasonLoader",

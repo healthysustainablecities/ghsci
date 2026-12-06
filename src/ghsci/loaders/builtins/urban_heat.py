@@ -71,11 +71,11 @@ from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.imagery.layers import Layer
 from ghsci.loaders.builtins import _age_structure, _grdi, _upstreams
-from ghsci.loaders.builtins.hot_season import (
-    LANDSAT_TYPE,
-    RECIPE_VERSION,
-    S2_TYPE,
-    SENTINEL2_RES_M,
+from ghsci.loaders.builtins._layer_roles import (
+    HOT_SEASON_RECIPE_VERSION,
+    HOT_SEASON_SENTINEL2_RES_M,
+    LANDSAT_HOT_SEASON,
+    S2_HOT_SEASON,
 )
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
@@ -199,33 +199,33 @@ def _land(sentinel2: Layer) -> tuple[np.ndarray, dict[str, Any]]:
 
 
 def _land_means(
-    composite: Path, land: tuple[np.ndarray, dict[str, Any]], lattice: Any
+    layer: Layer,
+    names: tuple[str, str],
+    land: tuple[np.ndarray, dict[str, Any]],
+    lattice: Any,
 ) -> list[np.ndarray]:
-    """The two layers of a composite on the lattice, from its land pixels alone."""
-    import rasterio
+    """The two bands of a layer on the lattice, from its land pixels alone."""
     from rasterio.enums import Resampling
     from rasterio.warp import reproject
 
-    mask, profile = land
-    with rasterio.open(composite) as src:
-        on_pixels = np.zeros(src.shape, np.float32)
-        reproject(
-            mask,
-            on_pixels,
-            src_transform=profile["transform"],
-            src_crs=profile["crs"],
-            dst_transform=src.transform,
-            dst_crs=src.crs,
-            resampling=Resampling.average,
+    mask, mask_profile = land
+    profile = layer.profile
+    on_pixels = np.zeros((profile["height"], profile["width"]), np.float32)
+    reproject(
+        mask,
+        on_pixels,
+        src_transform=mask_profile["transform"],
+        src_crs=mask_profile["crs"],
+        dst_transform=profile["transform"],
+        dst_crs=profile["crs"],
+        resampling=Resampling.average,
+    )
+    return [
+        _block_mean(
+            np.where(on_pixels >= 0.5, layer.band(name), np.nan), profile, lattice
         )
-        return [
-            _block_mean(
-                np.where(on_pixels >= 0.5, src.read(band), np.nan),
-                dict(src.profile),
-                lattice,
-            )
-            for band in (1, 2)
-        ]
+        for name in names
+    ]
 
 
 def _demography(
@@ -306,7 +306,7 @@ def _grdi_source(year: int) -> ResolvedSource:
 @source_loader(
     provider="derived",
     integration_role="urban_heat",
-    upstream_loaders=["region", "raster_grid", LANDSAT_TYPE, S2_TYPE],
+    upstream_loaders=["region", "raster_grid", LANDSAT_HOT_SEASON, S2_HOT_SEASON],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
     produces_observation_keys=list(OBSERVATION_KEYS),
@@ -353,8 +353,8 @@ class UrbanHeatLoader:
             p.acquisition_region_record_ref,
             loader_name="UrbanHeatLoader",
         )
-        landsat = Layer.from_upstream(upstreams[LANDSAT_TYPE], LANDSAT_TYPE)
-        sentinel2 = Layer.from_upstream(upstreams[S2_TYPE], S2_TYPE)
+        landsat = Layer.from_upstream(upstreams[LANDSAT_HOT_SEASON], LANDSAT_HOT_SEASON)
+        sentinel2 = Layer.from_upstream(upstreams[S2_HOT_SEASON], S2_HOT_SEASON)
         if landsat.period != sentinel2.period:
             raise ValueError(
                 "UrbanHeatLoader: the two hot-season layers were built for different "
@@ -365,7 +365,7 @@ class UrbanHeatLoader:
         # The runner always supplies it; a direct caller resolves it here.
         source = ctx.resolved_source or _grdi_source(p.year)
         details: dict[str, Any] = {
-            "recipe_version": RECIPE_VERSION,
+            "recipe_version": HOT_SEASON_RECIPE_VERSION,
             "season": sentinel2.meta["season"]["rule"],
             "hot_season": [start, end],
             "monthly_tasmax": sentinel2.meta["season"]["monthly_tasmax"],
@@ -382,7 +382,7 @@ class UrbanHeatLoader:
         details |= {
             "metric_crs": metric_crs,
             "scale_m": p.scale_m,
-            "sentinel2_resolution_m": SENTINEL2_RES_M,
+            "sentinel2_resolution_m": HOT_SEASON_SENTINEL2_RES_M,
         }
 
         cells = [
@@ -400,9 +400,9 @@ class UrbanHeatLoader:
         else:
             land = _land(sentinel2)
             land_share = _block_mean(*land, lattice)
-            indices = _land_means(sentinel2.path, land, lattice)
+            indices = _land_means(sentinel2, ("ndvi", "ndbi"), land, lattice)
             if landsat.path is not None:
-                thermal = _land_means(landsat.path, land, lattice)
+                thermal = _land_means(landsat, ("lst_c", "albedo"), land, lattice)
         keys = {
             **_LANDSAT_LAYERS,
             **_SENTINEL2_LAYERS,
@@ -422,7 +422,7 @@ class UrbanHeatLoader:
         zone_inputs = {"source": lcz.URL, "pixels": "native"}
         zone_key = canonical_digest(
             {
-                "recipe": RECIPE_VERSION,
+                "recipe": HOT_SEASON_RECIPE_VERSION,
                 "sensor": "lcz",
                 "grid": lattice.__dict__,
                 **zone_inputs,
@@ -436,7 +436,7 @@ class UrbanHeatLoader:
             artifact_key=zone_key,
             artifact_kind="lcz_zones",
             producer="ghsci.loaders.urban_heat",
-            producer_version=RECIPE_VERSION,
+            producer_version=HOT_SEASON_RECIPE_VERSION,
             input_manifest=zone_inputs | {"grid": lattice.__dict__},
             force=ctx.source_update_mode == "force_redownload",
         )

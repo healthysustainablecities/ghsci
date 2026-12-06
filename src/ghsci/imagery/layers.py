@@ -50,7 +50,9 @@ def build_layer(
     namespace: str,
     key: str,
     tif: str,
-    meta: dict[str, Any],
+    bands: list[str],
+    grid: dict[str, Any],
+    scene_ids: list[str],
     build: Callable[[Path], dict[str, Any]],
     artifact_kind: str,
     producer: str,
@@ -59,11 +61,12 @@ def build_layer(
 ) -> ac.CacheBuildResult:
     """``tif`` under ``key`` in the loader's durable store, built once.
 
-    ``meta`` is what is known before the build (bands, grid, key, scenes); ``build``
-    writes the file into the folder it is given and returns what only a build knows.
-    Both go into ``meta.json`` beside the file, with the file's size.
+    ``bands`` (in file order), ``grid`` and ``scene_ids`` are known before the build;
+    ``build`` writes the file into the folder it is given and returns what only a build
+    knows. All of it goes into ``meta.json`` beside the file, with the key and the
+    file's size.
     """
-
+    meta = {"bands": bands, "grid": grid, "layer_key": key, "scene_ids": scene_ids}
     # before the build, not after it: a fact JSON cannot hold would otherwise cost a
     # whole composite on every run
     json.dumps(meta)

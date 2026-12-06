@@ -17,7 +17,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from ghsci.imagery import planetary
+from ghsci.imagery import chelsa, planetary
 from ghsci.indicators import indicator_registry
 from ghsci.loaders.builtins import hot_season
 from ghsci.loaders.builtins.hot_season import (
@@ -63,6 +63,7 @@ def _apply(
     expect: str = "succeeded",
     cache_catalog_path: Path | None = None,
     year: int = 2025,
+    season: dict[str, Any] | None = None,
 ) -> None:
     global_backend, project_backend, project_id = backends
     global_backend.project_config.save_intent(project_id, _ON)
@@ -116,7 +117,7 @@ def _apply(
                 layer: {
                     "feature_type_id": str(ft[layer]),
                     "year": year,
-                    "season": "fixed",
+                    **(season or {"season": "fixed"}),
                 }
                 for layer in _LAYERS
             },
@@ -380,3 +381,34 @@ def test_a_season_that_ends_moves_the_period_and_builds_nothing(
         "hot_season_start": season[0],
         "hot_season_end": season[1],
     }
+
+
+@pytest.mark.integration
+def test_the_climates_season_is_stable_from_run_to_run(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The twelve means go on each layer's feature and into its key. Kept, read back
+    or read again, they must come out the same numbers, or heat would recompute on
+    every run."""
+    _, project_backend, _ = backends
+    _online(tmp_path, monkeypatch)
+    monkeypatch.setattr(chelsa, "URL", s2.chelsa_months(tmp_path, hottest_first=6))
+    kept = {
+        "season": "chelsa_tasmax",
+        "fetch_cache_dir": str(tmp_path / "climate"),
+        "fetch_cache_catalog_path": str(tmp_path / "cache.sqlite"),
+    }
+    _apply(backends, tmp_path, "one", season=kept)
+    layer = _layer(project_backend, "s2_hot_season")
+    assert layer["season"]["start_month"] == 6
+    assert len(layer["season"]["monthly_tasmax"]) == 12
+    applies = _count_applies(project_backend, monkeypatch)
+
+    _apply(backends, tmp_path, "from-the-store", season=kept)
+    # with no store the means are read from the files again: the same numbers
+    _apply(backends, tmp_path, "read-again", season={"season": "chelsa_tasmax"})
+
+    assert applies == []
+    assert _layer(project_backend, "s2_hot_season") == layer

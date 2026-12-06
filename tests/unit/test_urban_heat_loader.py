@@ -22,7 +22,8 @@ from ghsci.imagery.layers import Layer
 from ghsci.imagery.read import Grid
 from ghsci.loaders._download import DownloadHTTPError
 from ghsci.loaders.builtins import _age_structure, _grdi, _population_countries
-from ghsci.loaders.builtins.hot_season import RECIPE_VERSION, S2HotSeasonLoader
+from ghsci.loaders.builtins._layer_roles import HOT_SEASON_RECIPE_VERSION
+from ghsci.loaders.builtins.hot_season import S2HotSeasonLoader
 from ghsci.loaders.builtins.urban_heat import (
     UrbanHeatLoader,
     _block_mean,
@@ -434,8 +435,9 @@ def test_a_cold_reading_at_sea_stays_out_of_the_layer(tmp_path: Path) -> None:
     layer = _composite(tmp_path / "s.tif", values, readings)
     land = _land(layer)
     lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 20.0, 1, 1)
-    assert layer.path is not None
-    assert _land_means(layer.path, land, lattice)[0][0, 0] == pytest.approx(30.0)
+    assert _land_means(layer, ("ndvi", "ndbi"), land, lattice)[0][0, 0] == (
+        pytest.approx(30.0)
+    )
     assert _block_mean(*land, lattice)[0, 0] == pytest.approx(0.5)
 
 
@@ -485,7 +487,7 @@ def test_the_zones_are_not_taken_for_the_old_metric_copy(
     bounds = transform_bounds("EPSG:4326", s2.CRS, west, south, east, north)
     old_key = canonical_digest(
         {
-            "recipe": RECIPE_VERSION,
+            "recipe": HOT_SEASON_RECIPE_VERSION,
             "sensor": "lcz",
             "grid": Grid.covering(s2.CRS, bounds, 100.0).__dict__,
             "source": lcz.URL,
@@ -847,6 +849,15 @@ def test_each_setting_goes_to_the_loader_that_uses_it() -> None:
     assert not {"season", "season_start_month"} & set(identities["urban_heat"])
 
 
+def test_under_the_climates_season_the_fixed_months_move_no_layer() -> None:
+    climate = make_project_config()
+    other = climate.model_copy(
+        update={"urban_heat": UrbanHeatConfig(season_start_month=11)}
+    )
+    assert climate.urban_heat.season == "chelsa_tasmax"
+    assert loader_settings_identities(other) == loader_settings_identities(climate)
+
+
 def test_the_climate_store_reaches_the_layers_and_is_not_a_setting() -> None:
     config = make_project_config()
     params = _settings_only_args(config).params_by_role
@@ -873,3 +884,14 @@ def test_a_parameter_no_loader_takes_is_refused(
     not vanish and leave the test running on a default."""
     with pytest.raises(TypeError, match="scale_n"):
         s2.run_heat(tmp_path, setup["upstreams"], scale_n=200.0)
+
+
+def test_how_a_composite_is_read_is_not_heats_code() -> None:
+    """Heat's reuse key holds the code it depends on. An edit to a scene reader must
+    re-key the layer loader alone: heat runs again only if the layer came out
+    different."""
+    from ghsci.loaders._ingestion import loader_code_files
+
+    names = {path.name for path in loader_code_files(UrbanHeatLoader)}
+    assert "_layer_roles.py" in names and "layers.py" in names
+    assert not names & {"hot_season.py", "landsat.py", "sentinel2.py", "chelsa.py"}

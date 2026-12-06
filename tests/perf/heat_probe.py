@@ -3,9 +3,9 @@
     heat_probe.py REGION [--year 2025] [--res 40|20|10] [--store DIR] [--out FILE.npz]
 
 ``REGION`` is a city of ``tests/fixtures/legacy_ee`` (``lp``, ``tll``, ...) or a file
-GeoPandas reads. The season and both scene lists are the loader's own
-(``_scene_source``). The composites are built from the loader's parts: at ``--res 40``
-as ``UrbanHeatLoader`` builds them, at ``--res 20`` the same read one stored level finer
+GeoPandas reads. The season and both scene lists are the two hot-season layer loaders'
+own. The composites are built from those loaders' parts: at ``--res 40`` as the layer
+loaders build them, at ``--res 20`` the same read one stored level finer
 (the classification's own pixels), at ``--res 10`` Sentinel-2 as it was built before it
 read the averages (a 10 m grid, short-wave infrared warped). Each is then averaged over
 the 1 km squares, land only, by the loader's own functions.
@@ -36,7 +36,11 @@ from rasterio.warp import transform_bounds
 from ghsci.imagery import composite, landsat, planetary, read, sentinel2
 from ghsci.imagery.layers import Layer
 from ghsci.imagery.stac import item_crs
-from ghsci.loaders.builtins.hot_season import _SCL_WATER, S2HotSeasonLoader
+from ghsci.loaders.builtins.hot_season import (
+    _SCL_WATER,
+    LandsatHotSeasonLoader,
+    S2HotSeasonLoader,
+)
 from ghsci.loaders.builtins.urban_heat import _block_mean, _land, _land_means
 from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.spatial.geo import reproject_many
@@ -123,11 +127,15 @@ def squares(region: Any, sentinel2_tif: Path, landsat_tif: Path) -> dict[str, An
     the squares that touch the region."""
     lattice = lattice_of(region)
     crs = lattice.crs
-    land = _land(
-        Layer(meta={"path": str(sentinel2_tif), "bands": S2HotSeasonLoader.BANDS})
+    sentinel2_layer = Layer(
+        meta={"path": str(sentinel2_tif), "bands": S2HotSeasonLoader.BANDS}
     )
-    ndvi, ndbi = _land_means(sentinel2_tif, land, lattice)
-    lst, albedo = _land_means(landsat_tif, land, lattice)
+    landsat_layer = Layer(
+        meta={"path": str(landsat_tif), "bands": LandsatHotSeasonLoader.BANDS}
+    )
+    land = _land(sentinel2_layer)
+    ndvi, ndbi = _land_means(sentinel2_layer, ("ndvi", "ndbi"), land, lattice)
+    lst, albedo = _land_means(landsat_layer, ("lst_c", "albedo"), land, lattice)
     [outline] = reproject_many([region], src_crs="EPSG:4326", dst_crs=crs)
     touching = shapely.intersects(np.array(lattice.squares(), dtype=object), outline)
     return {

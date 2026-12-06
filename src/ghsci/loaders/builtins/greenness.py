@@ -40,7 +40,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.loaders.builtins import _upstreams
-from ghsci.loaders.builtins.ndvi_year import LAYER_TYPE
+from ghsci.loaders.builtins._layer_roles import NDVI_YEAR
 from ghsci.loaders.builtins.open_space import PUBLIC_GEOMETRY_KEY
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
@@ -133,7 +133,7 @@ class GreennessLoader:
         region = _upstreams.region_feature(
             region_result, p.region_record_ref, loader_name="GreennessLoader"
         )
-        layer = Layer.from_upstream(upstreams["ndvi_year"], LAYER_TYPE)
+        layer = Layer.from_upstream(upstreams[NDVI_YEAR], NDVI_YEAR)
         legacy = layer.meta["method"] == "legacy_ee"
         # the year the layer was built for, as lineage has always written it
         year = int(layer.period[0][:4])

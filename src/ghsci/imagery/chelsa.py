@@ -58,8 +58,9 @@ def kept_monthly_tasmax(
     would never compare equal to itself, and the season would be a guess."""
     from ghsci.loaders import _artifact_cache as ac
 
-    def read() -> list[float]:
-        monthly = monthly_tasmax(region)
+    def checked(monthly: list[float]) -> list[float]:
+        if len(monthly) != 12:
+            raise ValueError(f"CHELSA gave {len(monthly)} monthly means, not 12")
         for month, mean in enumerate(monthly, start=1):
             if not math.isfinite(mean):
                 raise ValueError(
@@ -71,13 +72,14 @@ def kept_monthly_tasmax(
         return monthly
 
     def keep(staging: Path) -> None:
-        (staging / _KEPT).write_text(json.dumps(read()))
+        (staging / _KEPT).write_text(json.dumps(checked(monthly_tasmax(region))))
 
-    if cache_dir is None:
-        return read()
+    # with the cache off nothing is written to the shared store, as for any download
+    if cache_dir is None or not cache_enabled:
+        return checked(monthly_tasmax(region))
     key = canonical_digest({"chelsa": VERSION, "region": region.wkb_hex})
     kept = ac.get_or_build_cached_at(
-        cache_enabled=cache_enabled,
+        cache_enabled=True,
         cache_catalog_path=catalog_path,
         landing_dir=Path(cache_dir) / key[:16],
         members=[_KEPT],
@@ -88,7 +90,10 @@ def kept_monthly_tasmax(
         producer_version=VERSION,
         input_manifest={"release": VERSION},
     )
-    return [float(mean) for mean in json.loads((kept.root_path / _KEPT).read_text())]
+    # checked again as read back: a kept file is only as good as what it holds
+    return checked(
+        [float(mean) for mean in json.loads((kept.root_path / _KEPT).read_text())]
+    )
 
 
 def hottest_start_month(monthly: list[float]) -> int:

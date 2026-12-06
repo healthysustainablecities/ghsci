@@ -532,6 +532,20 @@ def test_without_a_store_or_with_the_cache_off_the_means_are_read_every_time(
     for _ in range(2):
         _kept(tmp_path, region, cache_enabled=False)
     assert len(asked) == 4
+    # and nothing is written to the shared store with the cache off
+    assert not (tmp_path / "climate").exists()
+
+
+def test_a_kept_file_is_checked_as_it_is_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _counted(monkeypatch, [1.0] * 12)
+    region = box(0, 0, 1, 1)
+    _kept(tmp_path, region, catalog_path=None)
+    (kept,) = (tmp_path / "climate").rglob("tasmax.json")
+    kept.write_text("[1.0, NaN]")
+    with pytest.raises(ValueError, match="2 monthly means"):
+        _kept(tmp_path, region, catalog_path=None)
 
 
 def test_a_month_without_a_temperature_stops_and_is_not_kept(

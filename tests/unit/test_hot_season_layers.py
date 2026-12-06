@@ -13,7 +13,6 @@ import rasterio
 import shapely.wkb
 
 from ghsci.imagery import chelsa
-from ghsci.loaders.builtins import hot_season
 from ghsci.loaders.types import CuratedWriteBatch, ResolvedSource
 from tests._support import sentinel2 as s2
 
@@ -289,4 +288,3 @@ def test_the_loaders_are_optional_and_read_only_the_region() -> None:
         assert spec.required is False
         assert spec.upstream_loaders == ["region"]
         assert spec.produces_feature_types == [role]
-    assert hot_season.RECIPE_VERSION == "3"

@@ -49,11 +49,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import Field, field_validator
 
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins._layer_roles import NDVI_YEAR, Sentinel2Search
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -70,15 +71,12 @@ RECIPE_VERSION = "2"
 #: The same for ``reviewed``: its own, so a change to one profile leaves the other's
 #: composites where they are.
 REVIEWED_RECIPE_VERSION = "3"
-LAYER_TYPE = "ndvi_year"
 TIF = "ndvi.tif"
 #: In file order: the mean of clear observations, and how many there were.
 BANDS = ["ndvi", "ndvi_count"]
 
 
-class NdviYearLoaderParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class NdviYearLoaderParams(Sentinel2Search):
     feature_type_id: FeatureTypeId
     """The ``ndvi_year`` feature type, which provisioning creates."""
 
@@ -97,16 +95,6 @@ class NdviYearLoaderParams(BaseModel):
     acquisition_bounds: tuple[float, float, float, float] | None = None
     """Injected by ``resolve_runtime_params``: that region's bounds (EPSG:4326), which
     the scene search needs before the reuse key, and which no setting knows."""
-
-    stac_url: str = "https://earth-search.aws.element84.com/v1"
-    """STAC API serving the scenes."""
-
-    collection: str = "sentinel-2-c1-l2a"
-    """Sentinel-2 L2A collection, Collection 1 (reflectance offset applied)."""
-
-    max_scene_cloud_pct: float = Field(default=90.0, ge=0, le=100)
-    """Scenes with at least this much cloud over their whole tile are skipped
-    (``eo:cloud_cover``; legacy's 90)."""
 
     resolution_m: float = 40.0
     """``reviewed``: composite pixel size in metres, 10, 20 or 40. The scenes hold exact
@@ -154,7 +142,7 @@ def _scene_source(p: NdviYearLoaderParams, bbox: tuple[float, ...]) -> ResolvedS
     upstream_loaders=["region"],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
-    produces_feature_types=[LAYER_TYPE],
+    produces_feature_types=[NDVI_YEAR],
     parameters=NdviYearLoaderParams,
     expectation_set=NdviYearExpectations,
     required=False,
@@ -236,7 +224,7 @@ class NdviYearLoader:
             return layers.layer_batch(
                 ctx,
                 feature_type_id=p.feature_type_id,
-                type_slug=LAYER_TYPE,
+                type_slug=NDVI_YEAR,
                 geometry=acquisition,
                 cached=cached,
                 tif=TIF,
@@ -296,12 +284,9 @@ class NdviYearLoader:
             namespace="ndvi_year",
             key=key,
             tif=TIF,
-            meta={
-                "bands": BANDS,
-                "grid": dict(grid.__dict__),
-                "layer_key": key,
-                "scene_ids": scene_ids,
-            },
+            bands=BANDS,
+            grid=dict(grid.__dict__),
+            scene_ids=scene_ids,
             build=build,
             artifact_kind="sentinel2_annual_ndvi",
             producer="ghsci.loaders.ndvi_year",
@@ -314,7 +299,6 @@ class NdviYearLoader:
 
 __all__ = [
     "BANDS",
-    "LAYER_TYPE",
     "RECIPE_VERSION",
     "REVIEWED_RECIPE_VERSION",
     "TIF",
