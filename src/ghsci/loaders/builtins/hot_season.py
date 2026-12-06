@@ -49,7 +49,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
@@ -59,6 +59,7 @@ from ghsci.loaders.builtins._layer_roles import (
     HOT_SEASON_SENTINEL2_RES_M,
     LANDSAT_HOT_SEASON,
     S2_HOT_SEASON,
+    LayerParams,
     Sentinel2Search,
 )
 from ghsci.loaders.decorator import source_loader
@@ -68,7 +69,6 @@ from ghsci.loaders.types import (
     LoaderContext,
     ResolvedSource,
 )
-from ghsci.storage.ids import FeatureTypeId
 
 _LOG = logging.getLogger(__name__)
 
@@ -76,12 +76,7 @@ _LOG = logging.getLogger(__name__)
 _SCL_WATER = 6
 
 
-class HotSeasonParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    feature_type_id: FeatureTypeId
-    """The layer's feature type, which provisioning creates."""
-
+class HotSeasonParams(LayerParams):
     year: int = Field(ge=2017, le=2100)
     """The hot season's year; the last season that has ended is used."""
 
@@ -93,13 +88,6 @@ class HotSeasonParams(BaseModel):
 
     region_record_ref: str = "project_region"
     """The unbuffered region: the climate is read over it."""
-
-    acquisition_region_record_ref: str = "project_region"
-    """The region the composite covers (the buffered one when a buffer is set)."""
-
-    acquisition_bounds: tuple[float, float, float, float] | None = None
-    """Injected by ``resolve_runtime_params``: that region's bounds (EPSG:4326), which
-    the scene search needs before the reuse key, and which no setting knows."""
 
     monthly_tasmax: list[float] | None = None
     """Injected by ``resolve_runtime_params`` under ``chelsa_tasmax``: the region's
@@ -450,9 +438,7 @@ class S2HotSeasonLoader(_HotSeasonLayer):
 
 
 __all__ = [
-    "HotSeasonExpectations",
     "HotSeasonParams",
     "LandsatHotSeasonLoader",
     "S2HotSeasonLoader",
-    "S2HotSeasonParams",
 ]

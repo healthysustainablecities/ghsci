@@ -206,8 +206,6 @@ class Layer:
 
 
 __all__ = [
-    "META_NAME",
-    "NO_LAYER",
     "Layer",
     "build_layer",
     "layer_batch",

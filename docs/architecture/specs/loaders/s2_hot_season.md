@@ -65,7 +65,7 @@ the two hot-season loaders share, and three of its own. The resolver sets them f
 | `monthly_tasmax` | 12 `float`s \| `None` | `None` | — | Under `chelsa_tasmax`, the region's monthly means, injected by `resolve_runtime_params`. Not a setting. |
 | `fetch_cache_dir` | `str` \| `None` | `None` | — | The shared download store the monthly means are kept in, injected by the resolver (`DeploymentConfig.cache.dir_for("climate")`). Not in the reuse key. Without it the means are read on every run. |
 | `fetch_cache_catalog_path` | `str` \| `None` | `None` | — | The shared artifact catalog, for the same store. Not in the reuse key. |
-| `fetch_cache_enabled` | `bool` | `True` | — | `DeploymentConfig.cache.enabled`. Not in the reuse key. |
+| `fetch_cache_enabled` | `bool` | `True` | — | `DeploymentConfig.cache.enabled`. Not in the reuse key. With the cache off the means are read on every run and nothing is kept. |
 | `stac_url` | `str` | Earth Search v1 | — | The STAC API serving the scenes. |
 | `collection` | `str` | `sentinel-2-c1-l2a` | — | The Sentinel-2 L2A collection (Collection 1). |
 | `max_scene_cloud_pct` | `float` (0-100) | `90` | — | Scenes at or above this `eo:cloud_cover` are skipped. |
@@ -109,7 +109,7 @@ The single `derive` step:
    runs second downloads none of them, and nor does a second project on the city or a repair.
 3. The file holds four bands: the two means, then the clear readings behind each.
 4. The file `sentinel2.tif` is kept (Tier 2, with its `meta.json`) under a key of the
-   recipe version (`hot_season.RECIPE_VERSION`), the sensor, the grid and the scene-id
+   recipe version (`_layer_roles.HOT_SEASON_RECIPE_VERSION`), the sensor, the grid and the scene-id
    list. The window is not in the key: two windows that find the same scenes share one
    file. Every block is read through the shared image block store (`CACHING.md`), so a
    rebuild downloads none the green index or an earlier run already holds.

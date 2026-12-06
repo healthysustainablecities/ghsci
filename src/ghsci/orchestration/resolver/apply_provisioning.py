@@ -41,21 +41,19 @@ _SENTINEL2 = (
     "Contains modified Copernicus Sentinel data",
     "Copernicus Sentinel data terms",
 )
-#: The raster layers, each a loader of its own: its feature type's name.
-_LAYER_TYPES = {
-    "ndvi_year": "NDVI, year",
-    "landsat_hot_season": "Surface temperature, hot season",
-    "s2_hot_season": "Vegetation and built-up, hot season",
-}
-#: The dataset each layer reads: title, attribution, licence of its source row.
-_LAYER_DATASETS = {
-    "ndvi_year": _SENTINEL2,
+#: The raster layers, each a loader of its own: its feature type's name, then the
+#: dataset it reads (title, attribution, licence of its source row).
+_LAYERS = {
+    "ndvi_year": ("NDVI, year", _SENTINEL2),
     "landsat_hot_season": (
-        "Landsat Collection 2 Level-2",
-        "Landsat 8-9 courtesy of the U.S. Geological Survey",
-        "Public domain (USGS)",
+        "Surface temperature, hot season",
+        (
+            "Landsat Collection 2 Level-2",
+            "Landsat 8-9 courtesy of the U.S. Geological Survey",
+            "Public domain (USGS)",
+        ),
     ),
-    "s2_hot_season": _SENTINEL2,
+    "s2_hot_season": ("Vegetation and built-up, hot season", _SENTINEL2),
 }
 
 
@@ -283,7 +281,7 @@ def provision_apply(
     ).id
 
     # A raster layer's one feature, which points to its file.
-    for slug, name in _LAYER_TYPES.items():
+    for slug, (name, _) in _LAYERS.items():
         ft[slug] = backend.feature_type.upsert_feature_type(
             type_slug=slug, name=name, geometry_family="polygon"
         ).id
@@ -351,8 +349,9 @@ def provision_apply(
     # Each layer loader's own row: every loader has one. They are not credited; the
     # credit for the imagery stays on ``greenness`` and ``urban_heat``, so no
     # project's credits depend on whether it has been run since the layers became
-    # loaders.
-    for slug, (title, attribution, licence) in _LAYER_DATASETS.items():
+    # loaders. (A tile archive's own record lists every row's attribution, so it
+    # gains these datasets' names; nothing reads that list.)
+    for slug, (_, (title, attribution, licence)) in _LAYERS.items():
         src[slug] = backend.source_catalog.register_or_get_source(
             slot_name=slug,
             provider="derived",

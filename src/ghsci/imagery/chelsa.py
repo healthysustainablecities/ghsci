@@ -78,22 +78,32 @@ def kept_monthly_tasmax(
     if cache_dir is None or not cache_enabled:
         return checked(monthly_tasmax(region))
     key = canonical_digest({"chelsa": VERSION, "region": region.wkb_hex})
-    kept = ac.get_or_build_cached_at(
-        cache_enabled=True,
-        cache_catalog_path=catalog_path,
-        landing_dir=Path(cache_dir) / key[:16],
-        members=[_KEPT],
-        build=keep,
-        artifact_key=key,
-        artifact_kind="chelsa_monthly_tasmax",
-        producer="ghsci.imagery.chelsa",
-        producer_version=VERSION,
-        input_manifest={"release": VERSION},
-    )
-    # checked again as read back: a kept file is only as good as what it holds
-    return checked(
-        [float(mean) for mean in json.loads((kept.root_path / _KEPT).read_text())]
-    )
+
+    def kept(*, again: bool) -> list[float]:
+        landing = ac.get_or_build_cached_at(
+            cache_enabled=True,
+            cache_catalog_path=catalog_path,
+            landing_dir=Path(cache_dir) / key[:16],
+            members=[_KEPT],
+            build=keep,
+            artifact_key=key,
+            artifact_kind="chelsa_monthly_tasmax",
+            producer="ghsci.imagery.chelsa",
+            producer_version=VERSION,
+            input_manifest={"release": VERSION},
+            force=again,
+        )
+        # checked as read back: a kept file is only as good as what it holds
+        return checked(
+            [float(m) for m in json.loads((landing.root_path / _KEPT).read_text())]
+        )
+
+    try:
+        return kept(again=False)
+    except ValueError:
+        # a damaged kept file (JSON's own error is a ValueError too) is read once
+        # more from CHELSA; a month CHELSA does not have raises again from there
+        return kept(again=True)
 
 
 def hottest_start_month(monthly: list[float]) -> int:

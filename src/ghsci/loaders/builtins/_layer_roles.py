@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci.storage.ids import FeatureTypeId
+
 #: Each layer's integration role, feature type, source slot and durable folder.
 NDVI_YEAR = "ndvi_year"
 LANDSAT_HOT_SEASON = "landsat_hot_season"
@@ -21,6 +23,22 @@ HOT_SEASON_RECIPE_VERSION = "3"
 #: The pixels Sentinel-2 is read at for the hot season: the average each file keeps,
 #: the green index's (ADR 0019). Not a setting.
 HOT_SEASON_SENTINEL2_RES_M = 40.0
+
+
+class LayerParams(BaseModel):
+    """What every layer loader is told: its feature type and the area it covers."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    feature_type_id: FeatureTypeId
+    """The layer's feature type, which provisioning creates."""
+
+    acquisition_region_record_ref: str = "project_region"
+    """The region the layer covers (the buffered one when a buffer is set)."""
+
+    acquisition_bounds: tuple[float, float, float, float] | None = None
+    """Injected by ``resolve_runtime_params``: that region's bounds (EPSG:4326), which
+    the scene search needs before the reuse key, and which no setting knows."""
 
 
 class Sentinel2Search(BaseModel):

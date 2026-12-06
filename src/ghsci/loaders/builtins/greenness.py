@@ -109,7 +109,7 @@ def _zonal_means(
 @source_loader(
     provider="derived",
     integration_role="greenness",
-    upstream_loaders=["region", "raster_grid", "open_space", "ndvi_year"],
+    upstream_loaders=["region", "raster_grid", "open_space", NDVI_YEAR],
     optional_upstream_loaders=["custom_areas"],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",

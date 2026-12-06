@@ -536,23 +536,18 @@ def test_without_a_store_or_with_the_cache_off_the_means_are_read_every_time(
     assert not (tmp_path / "climate").exists()
 
 
-def test_a_kept_file_is_checked_as_it_is_read_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("damaged", ["[1.0, NaN]", "[1.0]", "not json"])
+def test_a_damaged_kept_file_is_read_again_from_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damaged: str
 ) -> None:
-    _counted(monkeypatch, [1.0] * 12)
+    """Without a catalog nothing else would notice it, and no update mode reads the
+    climate again: the file would stop the layers for good."""
+    asked = _counted(monkeypatch, [1.0] * 12)
     region = box(0, 0, 1, 1)
     _kept(tmp_path, region, catalog_path=None)
     (kept,) = (tmp_path / "climate").rglob("tasmax.json")
-    kept.write_text("[1.0, NaN]")
-    with pytest.raises(ValueError, match="2 monthly means"):
-        _kept(tmp_path, region, catalog_path=None)
-
-
-def test_a_month_without_a_temperature_stops_and_is_not_kept(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    asked = _counted(monkeypatch, [1.0] * 11 + [float("nan")])
-    for _ in range(2):
-        with pytest.raises(ValueError, match="month 12"):
-            _kept(tmp_path, box(0, 0, 1, 1))
+    kept.write_text(damaged)
+    assert _kept(tmp_path, region, catalog_path=None) == [1.0] * 12
+    assert len(asked) == 2
+    assert _kept(tmp_path, region, catalog_path=None) == [1.0] * 12
     assert len(asked) == 2

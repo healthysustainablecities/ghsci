@@ -396,6 +396,8 @@ class UrbanHeatLoader:
         thermal, indices, land_share = [empty, empty], [empty, empty], empty
         if sentinel2.path is None:
             if landsat.path is not None:
+                # no land mask to apply: every pixel of the file's two means, which
+                # are its first two bands
                 thermal = block_means(landsat.path, 2, lattice)
         else:
             land = _land(sentinel2)

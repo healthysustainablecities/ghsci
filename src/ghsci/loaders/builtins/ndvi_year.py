@@ -54,7 +54,11 @@ from pydantic import Field, field_validator
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
-from ghsci.loaders.builtins._layer_roles import NDVI_YEAR, Sentinel2Search
+from ghsci.loaders.builtins._layer_roles import (
+    NDVI_YEAR,
+    LayerParams,
+    Sentinel2Search,
+)
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -62,7 +66,6 @@ from ghsci.loaders.types import (
     LoaderContext,
     ResolvedSource,
 )
-from ghsci.storage.ids import FeatureTypeId
 
 _LOG = logging.getLogger(__name__)
 
@@ -76,10 +79,7 @@ TIF = "ndvi.tif"
 BANDS = ["ndvi", "ndvi_count"]
 
 
-class NdviYearLoaderParams(Sentinel2Search):
-    feature_type_id: FeatureTypeId
-    """The ``ndvi_year`` feature type, which provisioning creates."""
-
+class NdviYearLoaderParams(LayerParams, Sentinel2Search):
     method: Literal["reviewed", "legacy_ee"] = "reviewed"
     """The profile that builds the composite (ADR 0019)."""
 
@@ -88,13 +88,6 @@ class NdviYearLoaderParams(Sentinel2Search):
 
     year: int = Field(ge=2017, le=2100)
     """Calendar year of the scenes averaged (Sentinel-2 L2A is global from 2017)."""
-
-    acquisition_region_record_ref: str = "project_region"
-    """The region the composite covers (the buffered one when a buffer is set)."""
-
-    acquisition_bounds: tuple[float, float, float, float] | None = None
-    """Injected by ``resolve_runtime_params``: that region's bounds (EPSG:4326), which
-    the scene search needs before the reuse key, and which no setting knows."""
 
     resolution_m: float = 40.0
     """``reviewed``: composite pixel size in metres, 10, 20 or 40. The scenes hold exact
@@ -138,7 +131,7 @@ def _scene_source(p: NdviYearLoaderParams, bbox: tuple[float, ...]) -> ResolvedS
 
 @source_loader(
     provider="derived",
-    integration_role="ndvi_year",
+    integration_role=NDVI_YEAR,
     upstream_loaders=["region"],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
@@ -281,7 +274,7 @@ class NdviYearLoader:
 
         cached = layers.build_layer(
             ctx,
-            namespace="ndvi_year",
+            namespace=NDVI_YEAR,
             key=key,
             tif=TIF,
             bands=BANDS,
@@ -298,10 +291,6 @@ class NdviYearLoader:
 
 
 __all__ = [
-    "BANDS",
-    "RECIPE_VERSION",
-    "REVIEWED_RECIPE_VERSION",
-    "TIF",
     "NdviYearExpectations",
     "NdviYearLoader",
     "NdviYearLoaderParams",
