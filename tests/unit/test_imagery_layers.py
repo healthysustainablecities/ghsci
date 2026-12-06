@@ -14,7 +14,7 @@ from rasterio.transform import from_origin
 
 from ghsci.imagery import layers
 from ghsci.imagery.layers import Layer
-from ghsci.loaders.types import LoaderContext
+from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support import sentinel2 as s2
@@ -71,8 +71,8 @@ def _build(ctx: LoaderContext, calls: list[int] | None = None) -> Any:
     )
 
 
-def _sentinel(ctx: LoaderContext, *, built: bool = True, **run: Any) -> FeatureWrite:
-    return layers.layer_sentinel(
+def _batch(ctx: LoaderContext, *, built: bool = True, **run: Any) -> CuratedWriteBatch:
+    return layers.layer_batch(
         ctx,
         feature_type_id=TYPE_ID,
         type_slug="x_type",
@@ -80,7 +80,24 @@ def _sentinel(ctx: LoaderContext, *, built: bool = True, **run: Any) -> FeatureW
         cached=_build(ctx) if built else None,
         tif="x.tif",
         run={"period": ["2025-01-01", "2026-01-01"]} | run,
+        details={"outcome": "ok"},
     )
+
+
+def _sentinel(ctx: LoaderContext, *, built: bool = True, **run: Any) -> FeatureWrite:
+    (sentinel,) = _batch(ctx, built=built, **run).features
+    return sentinel
+
+
+def test_a_layer_loader_writes_its_feature_and_declares_its_file(
+    tmp_path: Path,
+) -> None:
+    batch = _batch(s2.context(tmp_path))
+    (artifact,) = batch.required_artifacts
+    assert sorted(m.member_name for m in artifact.members) == ["meta.json", "x.tif"]
+    assert batch.details_json == {"outcome": "ok"}
+    # no file, nothing to keep
+    assert _batch(s2.context(tmp_path), built=False).required_artifacts == []
 
 
 def test_a_built_layer_keeps_its_facts_beside_the_file(tmp_path: Path) -> None:

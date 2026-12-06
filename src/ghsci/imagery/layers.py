@@ -30,10 +30,9 @@ from ghsci.loaders import _artifact_cache as ac
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.result import LoaderRunResult
-from ghsci.loaders.types import LoaderContext
+from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.loader_manifest import RequiredArtifact
 
 META_NAME = "meta.json"
 #: What a sentinel says of the file when there is none (no scene was found).
@@ -86,7 +85,7 @@ def build_layer(
     )
 
 
-def layer_sentinel(
+def layer_batch(
     ctx: LoaderContext,
     *,
     feature_type_id: FeatureTypeId,
@@ -95,14 +94,16 @@ def layer_sentinel(
     cached: ac.CacheBuildResult | None,
     tif: str,
     run: dict[str, Any],
-) -> FeatureWrite:
-    """The layer's one feature: where the file is, what it holds, and ``run``, the
-    facts of this run (its period, why there is no file)."""
+    details: dict[str, Any],
+) -> CuratedWriteBatch:
+    """All a layer loader writes: its one feature, which says where the file is, what
+    it holds and ``run``, the facts of this run (its period, why there is no file);
+    and the file itself, when there is one."""
     stored: dict[str, Any] = {}
     if cached is not None:
         stored = json.loads((cached.root_path / META_NAME).read_text())
         stored["path"] = str(cached.root_path / tif)
-    return FeatureWrite(
+    sentinel = FeatureWrite(
         id=feature_id_for(feature_type_id, ctx.source_id, type_slug),
         feature_type_id=feature_type_id,
         type_slug=type_slug,
@@ -114,11 +115,16 @@ def layer_sentinel(
         attributes_json=NO_LAYER | stored | run,
         valid_from=ctx.started_at,
     )
-
-
-def layer_artifact(cached: ac.CacheBuildResult, tif: str) -> RequiredArtifact:
-    """The file and its ``meta.json``, declared so the run's clean-up keeps them."""
-    return ac.required_artifact(cached, [tif, META_NAME])
+    return CuratedWriteBatch(
+        features=[sentinel],
+        details_json=details,
+        # a reused run never opens them: declared, they survive the run's pruning
+        required_artifacts=(
+            [ac.required_artifact(cached, [tif, META_NAME])]
+            if cached is not None
+            else []
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -168,6 +174,5 @@ __all__ = [
     "NO_LAYER",
     "Layer",
     "build_layer",
-    "layer_artifact",
-    "layer_sentinel",
+    "layer_batch",
 ]

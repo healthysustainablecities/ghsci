@@ -233,23 +233,15 @@ class NdviYearLoader:
         }
 
         def batch(cached: Any, outcome: str, **more: Any) -> CuratedWriteBatch:
-            return CuratedWriteBatch(
-                features=[
-                    layers.layer_sentinel(
-                        ctx,
-                        feature_type_id=p.feature_type_id,
-                        type_slug=LAYER_TYPE,
-                        geometry=acquisition,
-                        cached=cached,
-                        tif=TIF,
-                        run=run | more,
-                    )
-                ],
-                details_json=details | {"outcome": outcome},
-                # a reused run never opens it: declared, it survives the run's pruning
-                required_artifacts=(
-                    [layers.layer_artifact(cached, TIF)] if cached is not None else []
-                ),
+            return layers.layer_batch(
+                ctx,
+                feature_type_id=p.feature_type_id,
+                type_slug=LAYER_TYPE,
+                geometry=acquisition,
+                cached=cached,
+                tif=TIF,
+                run=run | more,
+                details=details | {"outcome": outcome},
             )
 
         if not items:
