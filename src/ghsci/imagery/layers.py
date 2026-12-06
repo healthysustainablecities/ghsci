@@ -6,6 +6,10 @@ one small "sentinel" feature that points to the file and repeats those facts, an
 loader that needs the layer names the layer loader as an upstream and reads it back
 through :class:`Layer`.
 
+``NetworkLoader`` keeps its own code for this: it holds several files, and filters what
+of its ``meta.json`` reaches the feature. A raster layer is one file whose facts all go
+on the feature, which is what this module writes once for every layer loader.
+
 The sentinel is written from ``meta.json``, so a run that finds the file writes the same
 feature as the run that built it: storage recognises an identical feature and nothing
 downstream is re-keyed. Every attribute is therefore in the form JSON gives back.

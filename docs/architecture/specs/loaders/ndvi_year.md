@@ -25,7 +25,8 @@ expectation_fields:
 `NdviYearLoader` is a layer loader: it builds the year's Sentinel-2 NDVI composite, keeps
 it as a file of the project, and emits one feature that points to it. It writes no
 observation. [`GreennessLoader`](greenness.md) names it as an upstream and measures the
-file; the map and the Data page read the same feature. The model (a raster an index reads
+file; the map and the Data page are to read the same feature (stages 3 and 4 of the
+design). The model (a raster an index reads
 is a loader of its own, on `NetworkLoader`'s pattern) is the design
 `docs/superpowers/specs/2026-12-03-sources-and-indices-design.md`; the shared code is
 `ghsci.imagery.layers`.

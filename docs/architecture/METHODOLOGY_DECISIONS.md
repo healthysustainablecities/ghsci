@@ -2324,7 +2324,7 @@ another mask (s2cloudless, Cloud Score+) classifies public green space better ag
 
 **What we do.** `green_space.method` is `legacy_ee` by default since 2026-12-01 (the owner's decision: for now ghsci
 gives legacy's figures); it was `reviewed` before, which is now the setting to choose. `legacy_ee` builds legacy's own 50 m raster without Earth
-Engine (`ghsci.imagery.legacy_ee`, `docs/architecture/specs/loaders/greenness.md`): legacy's `QA60` mask rebuilt from
+Engine (`ghsci.imagery.legacy_ee`, `docs/architecture/specs/loaders/ndvi_year.md`): legacy's `QA60` mask rebuilt from
 `MSK_CLASSI` in the public Sentinel-2 bucket, and not applied from 2022-01-25 to 2024-02-27, where `QA60` is empty; the
 40 m pyramid level sampled at 50 m in the project's metric CRS; reflectance clamped at 0; the unbuffered region; the
 unweighted mean of the pixels whose centre is inside each open space.

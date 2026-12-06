@@ -312,3 +312,23 @@ def test_scenes_with_no_clear_pixel_retire_the_observations(
     assert batch.details_json["outcome"] == "no_clear_pixel"
     assert batch.observations == []
     assert batch.retired_observation_scopes == list(OBSERVATION_SCOPES)
+
+
+def test_green_names_the_scenes_the_layer_had_no_cloud_mask_for(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(httpx, "get", s2.fake_bucket({}))
+    batch = s2.run_green(
+        tmp_path, setup["upstreams"], method="legacy_ee", metric_crs=s2.CRS
+    )
+    assert batch.details_json["scenes_without_cloud_mask"] == ["S2A_a", "S2B_b"]
+    assert batch.details_json["outcome"] == "no_clear_pixel"
+
+
+def test_a_parameter_no_loader_takes_is_refused(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """The helper shares parameters out between two loaders: a misspelt one must not
+    vanish and leave the test running on a default."""
+    with pytest.raises(TypeError, match="ndvi_treshold"):
+        s2.run_green(tmp_path, setup["upstreams"], ndvi_treshold=0.9)

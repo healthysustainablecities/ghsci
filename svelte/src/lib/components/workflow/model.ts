@@ -61,8 +61,9 @@ export type WorkflowTaskView = {
 	waitingOn?: string | null;
 };
 
-/** Data preparation reads as three blocks: the boundary every download needs,
- *  the source downloads (all at once), then the processing steps. */
+/** Data preparation reads as four blocks: the boundary every download needs,
+ *  the source downloads (all at once), the raster layers, then the processing
+ *  steps. */
 export type TaskGroup = 'setup' | 'sources' | 'layers' | 'processing';
 
 /** An indicator step's topic card, as Settings › Indicators groups them. */
@@ -299,7 +300,7 @@ export type TaskBlock = {
 };
 
 /** The task list in its blocks, in block order: data preparation's setup,
- *  sources and processing, or the indicators by family. Tasks without a group
+ *  sources, layers and processing, or the indicators by family. Tasks without a group
  *  come back as one untitled block. */
 export function taskGroups(tasks: ReadonlyArray<WorkflowTaskView>): TaskBlock[] {
 	if (!tasks.some((task) => task.group)) {

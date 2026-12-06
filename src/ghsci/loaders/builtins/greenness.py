@@ -144,7 +144,7 @@ class GreennessLoader:
         }
         composite, key = layer.path, layer.key
         if composite is None or key is None:
-            _LOG.warning("greenness: no Sentinel-2 scene for %s", year)
+            # the layer loader has said so in the log
             return _nothing_found(details, "no_scenes")
         details |= {
             "crs": layer.meta["grid"]["crs"],

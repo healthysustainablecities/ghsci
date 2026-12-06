@@ -1,5 +1,6 @@
 """Two synthetic Sentinel-2 L2A scenes over a 400 m square, a fake STAC search and a
-fake copy of the public bucket, for the GreennessLoader tests.
+fake copy of the public bucket, for the tests of the imagery loaders (the layer
+loaders and the loaders that measure their layers).
 
 Scene A is clear: the west half has NDVI 2/3, the east half 0. Scene B has cloud
 over the west half and NDVI 1/3 in the east half. So the composite is 2/3 in the
@@ -628,6 +629,17 @@ def heat_setup(tmp_path: Path, monkeypatch: Any) -> dict[str, Any]:
     }
 
 
+def split(params: dict[str, Any], *models: Any) -> list[dict[str, Any]]:
+    """``params`` shared out to the loaders that declare them, one dict per model. A
+    parameter none declares is refused, as the loaders refuse it."""
+    unknown = set(params) - {name for model in models for name in model.model_fields}
+    if unknown:
+        raise TypeError(f"no loader takes {sorted(unknown)}")
+    return [
+        {k: v for k, v in params.items() if k in model.model_fields} for model in models
+    ]
+
+
 def green_context(tmp_path: Path, **params: Any) -> LoaderContext:
     """``context`` with green's own parameters only: ``context`` always adds the
     year, which is the layer's."""
@@ -646,23 +658,16 @@ def run_green_with_layer(
 ) -> tuple[CuratedWriteBatch, CuratedWriteBatch]:
     """The year's NDVI layer, then green on it: each loader gets its own parameters
     out of ``params``. Returns the two batches, the layer's first."""
-    from ghsci.loaders.builtins.greenness import GreennessLoader
+    from ghsci.loaders.builtins.greenness import GreennessLoader, GreennessLoaderParams
     from ghsci.loaders.builtins.ndvi_year import NdviYearLoader, NdviYearLoaderParams
 
+    own, of_layer = split(params, GreennessLoaderParams, NdviYearLoaderParams)
     layer = NdviYearLoader().derive(
-        ndvi_year_context(
-            tmp_path,
-            cache_dir=cache_dir,
-            **{
-                k: v
-                for k, v in params.items()
-                if k in NdviYearLoaderParams.model_fields
-            },
-        ),
+        ndvi_year_context(tmp_path, cache_dir=cache_dir, **of_layer),
         {"region": upstreams["region"]},
     )
     green = GreennessLoader().derive(
-        green_context(tmp_path, **params),
+        green_context(tmp_path, **own),
         upstreams | {"ndvi_year": layer_upstream(layer)},
     )
     return layer, green

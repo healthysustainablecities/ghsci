@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import numpy as np
 import pytest
 import rasterio
@@ -232,6 +233,21 @@ def test_legacy_names_the_cloud_masks_it_lacked(
     a = _attrs(_derive(setup, tmp_path, **LEGACY))
     assert a["method"] == "legacy_ee" and a["scenes_without_cloud_mask"] == []
     assert a["grid"]["res"] == 50.0
+
+
+def test_scenes_without_a_cloud_mask_are_named_built_or_found(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fact only a build knows: it is kept beside the file, so the run that finds
+    the composite names the same scenes as the run that built it."""
+    monkeypatch.setattr(httpx, "get", s2.fake_bucket({}))
+    context = s2.ndvi_year_context(tmp_path, **LEGACY)
+    built, found = _derive(setup, context), _derive(setup, context)
+    assert built.details_json["composite_cache"] == "built"
+    assert found.details_json["composite_cache"] == "hit"
+    for batch in (built, found):
+        assert _attrs(batch)["scenes_without_cloud_mask"] == ["S2A_a", "S2B_b"]
+        assert _attrs(batch)["scenes_with_clear_pixels"] == 0
 
 
 @pytest.mark.parametrize("res", [10.0, 20.0])

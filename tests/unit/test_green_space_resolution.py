@@ -102,8 +102,9 @@ def test_imagery_year_is_the_last_complete_one() -> None:
 
 
 def test_settings_identities_name_the_layer() -> None:
-    """A project prepared before the layer was a loader has no such role in its
-    stored fingerprint: it must read as out of date, so the call cannot raise."""
+    """The layer is a role of its own in the settings identities, beside the loader
+    that measures it: that is what makes a project prepared before the split read as
+    out of date."""
     identities = loader_settings_identities(make_project_config())
     assert {"ndvi_year", "greenness"} <= set(identities)
 
