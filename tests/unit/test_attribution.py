@@ -226,3 +226,20 @@ def test_the_imagery_of_green_space_and_urban_heat_is_credited() -> None:
     [credit] = project_credits([row])
     assert credit.role == "imagery"
     assert credit.attribution == "Contains modified Copernicus Sentinel data"
+
+
+def test_a_layers_own_source_row_adds_no_credit() -> None:
+    """The imagery is credited once, on the index that reads it: the layer loader's
+    row names the same dataset and is not credited again."""
+    green = _row(
+        "custom",
+        title="Sentinel-2 L2A annual NDVI",
+        attribution="Contains modified Copernicus Sentinel data",
+    ).model_copy(update={"slot_name": "greenness"})
+    layer = _row(
+        "custom",
+        title="Sentinel-2 L2A",
+        attribution="Contains modified Copernicus Sentinel data",
+    ).model_copy(update={"slot_name": "ndvi_year"})
+    assert project_credits([layer]) == []
+    assert project_credits([green, layer]) == project_credits([green])

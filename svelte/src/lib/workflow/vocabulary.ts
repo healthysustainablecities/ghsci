@@ -58,7 +58,8 @@ const STEPS: Record<string, string> = {
 	osm: 'Prepare study area',
 	network: 'Build street network',
 	open_space: 'Extract open space',
-	greenness: 'Extract greenery',
+	ndvi_year: 'NDVI, year (Sentinel-2)',
+	greenness: 'Measure vegetation greenness',
 	custom_areas: 'Load custom areas',
 	urban_heat: 'Measure urban heat',
 	poi: 'Extract destinations',
@@ -74,6 +75,10 @@ const SOURCES: Record<string, string> = {
 	gtfs: 'GTFS'
 };
 
+/** The loaders whose product is a stored raster layer that other steps read: the
+ *  panel lists them apart, between the sources and the processing. */
+export const LAYER_ROLES: readonly string[] = ['ndvi_year'];
+
 /** The order a run builds in, so the panel lists steps the way they happen
  *  rather than by node_ref. */
 export const LOADER_ORDER = [
@@ -81,6 +86,7 @@ export const LOADER_ORDER = [
 	'osm',
 	'network',
 	'open_space',
+	'ndvi_year',
 	'greenness',
 	'custom_areas',
 	'poi',
@@ -262,6 +268,7 @@ const LOADER_NOUNS: Record<string, () => string> = {
 	region: m.map_layer_region,
 	network: m.map_layer_network,
 	open_space: m.map_layer_open_space,
+	ndvi_year: m.layer_ndvi_year,
 	greenness: m.settings_section_green_space,
 	custom_areas: m.settings_section_custom_areas,
 	urban_heat: m.urban_heat_label,

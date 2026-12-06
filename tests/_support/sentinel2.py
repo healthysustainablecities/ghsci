@@ -1,5 +1,6 @@
 """Two synthetic Sentinel-2 L2A scenes over a 400 m square, a fake STAC search and a
-fake copy of the public bucket, for the GreennessLoader tests.
+fake copy of the public bucket, for the tests of the imagery loaders (the layer
+loaders and the loaders that measure their layers).
 
 Scene A is clear: the west half has NDVI 2/3, the east half 0. Scene B has cloud
 over the west half and NDVI 1/3 in the east half. So the composite is 2/3 in the
@@ -16,7 +17,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import geopandas as gpd
 import httpx
@@ -628,13 +629,59 @@ def heat_setup(tmp_path: Path, monkeypatch: Any) -> dict[str, Any]:
     }
 
 
+def split(params: dict[str, Any], *models: Any) -> list[dict[str, Any]]:
+    """``params`` shared out to the loaders that declare them, one dict per model. A
+    parameter none declares is refused, as the loaders refuse it."""
+    unknown = set(params) - {name for model in models for name in model.model_fields}
+    if unknown:
+        raise TypeError(f"no loader takes {sorted(unknown)}")
+    return [
+        {k: v for k, v in params.items() if k in model.model_fields} for model in models
+    ]
+
+
+def green_context(tmp_path: Path, **params: Any) -> LoaderContext:
+    """``context`` with green's own parameters only: ``context`` always adds the
+    year, which is the layer's."""
+    from ghsci.loaders.builtins.greenness import GreennessLoaderParams
+
+    own = {k: v for k, v in params.items() if k in GreennessLoaderParams.model_fields}
+    return context(tmp_path).model_copy(update={"params": own})
+
+
+def run_green_with_layer(
+    tmp_path: Path,
+    upstreams: dict[str, Any],
+    *,
+    cache_dir: Path | None = None,
+    **params: Any,
+) -> tuple[CuratedWriteBatch, CuratedWriteBatch]:
+    """The year's NDVI layer, then green on it: each loader gets its own parameters
+    out of ``params``. Returns the two batches, the layer's first."""
+    from ghsci.loaders.builtins.greenness import GreennessLoader, GreennessLoaderParams
+    from ghsci.loaders.builtins.ndvi_year import NdviYearLoader, NdviYearLoaderParams
+
+    own, of_layer = split(params, GreennessLoaderParams, NdviYearLoaderParams)
+    layer = NdviYearLoader().derive(
+        ndvi_year_context(tmp_path, cache_dir=cache_dir, **of_layer),
+        {"region": upstreams["region"]},
+    )
+    green = GreennessLoader().derive(
+        green_context(tmp_path, **own),
+        upstreams | {"ndvi_year": layer_upstream(layer)},
+    )
+    return layer, green
+
+
 def run_green(
-    tmp_path: Path, upstreams: dict[str, Any], **params: Any
+    tmp_path: Path,
+    upstreams: dict[str, Any],
+    *,
+    cache_dir: Path | None = None,
+    **params: Any,
 ) -> CuratedWriteBatch:
     """Green's observations for ``upstreams``: the one call the pins go through."""
-    from ghsci.loaders.builtins.greenness import GreennessLoader
-
-    return GreennessLoader().derive(context(tmp_path, **params), upstreams)
+    return run_green_with_layer(tmp_path, upstreams, cache_dir=cache_dir, **params)[1]
 
 
 def run_heat(
@@ -683,3 +730,46 @@ def pinned(
             for member in a.members
         ),
     }
+
+
+# ---- The year's NDVI layer, as green's upstream ----
+
+NDVI_YEAR_TYPE_ID = FeatureTypeId(UUID(int=0x4E445649))
+
+
+def ndvi_year_context(
+    tmp_path: Path,
+    *,
+    cache_dir: Path | None = None,
+    cache_catalog_path: Path | None = None,
+    **params: Any,
+) -> LoaderContext:
+    """``context`` for ``NdviYearLoader``: its feature type is a parameter."""
+    return context(
+        tmp_path,
+        cache_dir=cache_dir,
+        cache_catalog_path=cache_catalog_path,
+        feature_type_id=str(NDVI_YEAR_TYPE_ID),
+        **params,
+    )
+
+
+def layer_upstream(batch: CuratedWriteBatch) -> LoaderRunResult:
+    """The layer loader's result as the loader downstream receives it."""
+    (write,) = batch.features
+    row = feature("ndvi_year", "ndvi_year", box(0, 0, 1, 1)).model_copy(
+        update={
+            "geometry_wkb_hex": write.geometry_wkb_hex,
+            "attributes_json": write.attributes_json,
+        }
+    )
+    return upstream("ndvi_year", [row])
+
+
+def run_ndvi_year(
+    tmp_path: Path, upstreams: dict[str, Any], **params: Any
+) -> LoaderRunResult:
+    from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
+
+    batch = NdviYearLoader().derive(ndvi_year_context(tmp_path, **params), upstreams)
+    return layer_upstream(batch)

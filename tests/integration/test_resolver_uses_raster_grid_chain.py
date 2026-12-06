@@ -102,6 +102,7 @@ FULL_CHAIN = [
     "SamplePointLoader",
     "PoiLoader",
     "OpenSpaceLoader",
+    "NdviYearLoader",
     "GreennessLoader",
     "UrbanHeatLoader",
 ]
@@ -170,6 +171,7 @@ def test_resolved_sources_keys_cover_the_full_chain(
         "sample_points",
         "poi",
         "open_space",
+        "ndvi_year",
         "greenness",
         "urban_heat",
     }
@@ -754,6 +756,7 @@ def test_resolver_extends_chain_when_osm_source_configured(
         "SamplePointLoader",
         "PoiLoader",
         "OpenSpaceLoader",
+        "NdviYearLoader",
         "GreennessLoader",
         "UrbanHeatLoader",
     ], f"chain mismatch: {chain}"
@@ -892,6 +895,7 @@ def test_resolver_wires_gtfs_when_feed_configured(
         "SamplePointLoader",
         "PoiLoader",
         "OpenSpaceLoader",
+        "NdviYearLoader",
         "GreennessLoader",
         "UrbanHeatLoader",
         "GtfsLoader",

@@ -259,6 +259,13 @@ def provision_apply(
         geometry_family="polygon",
     ).id
 
+    # A raster layer's one feature, which points to its file: the year's NDVI.
+    ft["ndvi_year"] = backend.feature_type.upsert_feature_type(
+        type_slug="ndvi_year",
+        name="NDVI, year",
+        geometry_family="polygon",
+    ).id
+
     # Layer A walkability benchmark: the 25-city reference that
     # all_cities_walkability requires (and sp_walkability_index reads under
     # ``reference="benchmark"``).
@@ -319,6 +326,24 @@ def provision_apply(
         ).id
 
     # ---- Green space imagery (ADR 0019) -------------------------------
+    # The layer loader's own row: every loader has one. It is not credited; the
+    # credit for the imagery stays on ``greenness``, so no project's credits
+    # depend on whether it has been run since the layer became a loader.
+    src["ndvi_year"] = backend.source_catalog.register_or_get_source(
+        slot_name="ndvi_year",
+        provider="derived",
+        storage_type="raster",
+        integration_role="custom",
+        loader="ndvi_year",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "Sentinel-2 L2A",
+            "attribution": "Contains modified Copernicus Sentinel data",
+            "license": "Copernicus Sentinel data terms",
+            "citations": [],
+        },
+    ).id
     src["greenness"] = backend.source_catalog.register_or_get_source(
         slot_name="greenness",
         provider="derived",
