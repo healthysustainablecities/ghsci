@@ -104,6 +104,8 @@ FULL_CHAIN = [
     "OpenSpaceLoader",
     "NdviYearLoader",
     "GreennessLoader",
+    "LandsatHotSeasonLoader",
+    "S2HotSeasonLoader",
     "UrbanHeatLoader",
 ]
 
@@ -173,6 +175,8 @@ def test_resolved_sources_keys_cover_the_full_chain(
         "open_space",
         "ndvi_year",
         "greenness",
+        "landsat_hot_season",
+        "s2_hot_season",
         "urban_heat",
     }
     assert set(args.sources.keys()) == expected, (
@@ -758,6 +762,8 @@ def test_resolver_extends_chain_when_osm_source_configured(
         "OpenSpaceLoader",
         "NdviYearLoader",
         "GreennessLoader",
+        "LandsatHotSeasonLoader",
+        "S2HotSeasonLoader",
         "UrbanHeatLoader",
     ], f"chain mismatch: {chain}"
 
@@ -897,6 +903,8 @@ def test_resolver_wires_gtfs_when_feed_configured(
         "OpenSpaceLoader",
         "NdviYearLoader",
         "GreennessLoader",
+        "LandsatHotSeasonLoader",
+        "S2HotSeasonLoader",
         "UrbanHeatLoader",
         "GtfsLoader",
     ], f"chain mismatch: {chain}"

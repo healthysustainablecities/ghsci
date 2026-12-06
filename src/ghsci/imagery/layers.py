@@ -30,10 +30,9 @@ from ghsci.loaders import _artifact_cache as ac
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.result import LoaderRunResult
-from ghsci.loaders.types import LoaderContext
+from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.loader_manifest import RequiredArtifact
 
 META_NAME = "meta.json"
 #: What a sentinel says of the file when there is none (no scene was found).
@@ -51,7 +50,9 @@ def build_layer(
     namespace: str,
     key: str,
     tif: str,
-    meta: dict[str, Any],
+    bands: list[str],
+    grid: dict[str, Any],
+    scene_ids: list[str],
     build: Callable[[Path], dict[str, Any]],
     artifact_kind: str,
     producer: str,
@@ -60,10 +61,15 @@ def build_layer(
 ) -> ac.CacheBuildResult:
     """``tif`` under ``key`` in the loader's durable store, built once.
 
-    ``meta`` is what is known before the build (bands, grid, key, scenes); ``build``
-    writes the file into the folder it is given and returns what only a build knows.
-    Both go into ``meta.json`` beside the file, with the file's size.
+    ``bands`` (in file order), ``grid`` and ``scene_ids`` are known before the build;
+    ``build`` writes the file into the folder it is given and returns what only a build
+    knows. All of it goes into ``meta.json`` beside the file, with the key and the
+    file's size.
     """
+    meta = {"bands": bands, "grid": grid, "layer_key": key, "scene_ids": scene_ids}
+    # before the build, not after it: a fact JSON cannot hold would otherwise cost a
+    # whole composite on every run
+    json.dumps(meta)
 
     def with_meta(staging: Path) -> None:
         facts = build(staging)
@@ -86,7 +92,18 @@ def build_layer(
     )
 
 
-def layer_sentinel(
+def no_scenes(bands: list[str]) -> dict[str, Any]:
+    """The run facts of a layer with nothing to build from: what a built layer's
+    ``meta.json`` would say of its scenes, so a reader finds the same keys."""
+    return {
+        "reason": "no_scenes",
+        "bands": bands,
+        "scene_ids": [],
+        "scenes_with_clear_pixels": 0,
+    }
+
+
+def layer_batch(
     ctx: LoaderContext,
     *,
     feature_type_id: FeatureTypeId,
@@ -95,14 +112,16 @@ def layer_sentinel(
     cached: ac.CacheBuildResult | None,
     tif: str,
     run: dict[str, Any],
-) -> FeatureWrite:
-    """The layer's one feature: where the file is, what it holds, and ``run``, the
-    facts of this run (its period, why there is no file)."""
+    details: dict[str, Any],
+) -> CuratedWriteBatch:
+    """All a layer loader writes: its one feature, which says where the file is, what
+    it holds and ``run``, the facts of this run (its period, why there is no file);
+    and the file itself, when there is one."""
     stored: dict[str, Any] = {}
     if cached is not None:
         stored = json.loads((cached.root_path / META_NAME).read_text())
         stored["path"] = str(cached.root_path / tif)
-    return FeatureWrite(
+    sentinel = FeatureWrite(
         id=feature_id_for(feature_type_id, ctx.source_id, type_slug),
         feature_type_id=feature_type_id,
         type_slug=type_slug,
@@ -114,11 +133,16 @@ def layer_sentinel(
         attributes_json=NO_LAYER | stored | run,
         valid_from=ctx.started_at,
     )
-
-
-def layer_artifact(cached: ac.CacheBuildResult, tif: str) -> RequiredArtifact:
-    """The file and its ``meta.json``, declared so the run's clean-up keeps them."""
-    return ac.required_artifact(cached, [tif, META_NAME])
+    return CuratedWriteBatch(
+        features=[sentinel],
+        details_json=details,
+        # a reused run never opens them: declared, they survive the run's pruning
+        required_artifacts=(
+            [ac.required_artifact(cached, [tif, META_NAME])]
+            if cached is not None
+            else []
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -150,24 +174,40 @@ class Layer:
         key = self.meta.get("layer_key")
         return str(key) if key else None
 
-    def band(self, name: str) -> np.ndarray:
+    @property
+    def period(self) -> list[str]:
+        """What the layer stands for in this run: its first day, and the day after
+        its last."""
+        return list(self.meta["period"])
+
+    @property
+    def profile(self) -> dict[str, Any]:
+        """Where the file's pixels are: its rasterio profile."""
         import rasterio
 
-        if self.path is None:
-            raise ValueError("the layer has no file")
-        with rasterio.open(self.path) as src:
+        with rasterio.open(self._file()) as src:
+            return dict(src.profile)
+
+    def band(self, name: str) -> np.ndarray:
+        """The band the layer names ``name``, whatever its place in the file."""
+        import rasterio
+
+        with rasterio.open(self._file()) as src:
             return np.asarray(src.read(self.meta["bands"].index(name) + 1))
 
     def count(self, name: str) -> np.ndarray:
         """Clear observations per pixel behind ``name``."""
         return self.band(f"{name}_count")
 
+    def _file(self) -> Path:
+        if self.path is None:
+            raise ValueError("the layer has no file")
+        return self.path
+
 
 __all__ = [
-    "META_NAME",
-    "NO_LAYER",
     "Layer",
     "build_layer",
-    "layer_artifact",
-    "layer_sentinel",
+    "layer_batch",
+    "no_scenes",
 ]

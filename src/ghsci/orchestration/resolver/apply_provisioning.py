@@ -36,6 +36,27 @@ _UNKNOWN_CITATION = {
 }
 
 
+_SENTINEL2 = (
+    "Sentinel-2 L2A",
+    "Contains modified Copernicus Sentinel data",
+    "Copernicus Sentinel data terms",
+)
+#: The raster layers, each a loader of its own: its feature type's name, then the
+#: dataset it reads (title, attribution, licence of its source row).
+_LAYERS = {
+    "ndvi_year": ("NDVI, year", _SENTINEL2),
+    "landsat_hot_season": (
+        "Surface temperature, hot season",
+        (
+            "Landsat Collection 2 Level-2",
+            "Landsat 8-9 courtesy of the U.S. Geological Survey",
+            "Public domain (USGS)",
+        ),
+    ),
+    "s2_hot_season": ("Vegetation and built-up, hot season", _SENTINEL2),
+}
+
+
 def _derived_citation(
     title: str,
     attribution: str = "Derived from the project's own inputs",
@@ -259,12 +280,11 @@ def provision_apply(
         geometry_family="polygon",
     ).id
 
-    # A raster layer's one feature, which points to its file: the year's NDVI.
-    ft["ndvi_year"] = backend.feature_type.upsert_feature_type(
-        type_slug="ndvi_year",
-        name="NDVI, year",
-        geometry_family="polygon",
-    ).id
+    # A raster layer's one feature, which points to its file.
+    for slug, (name, _) in _LAYERS.items():
+        ft[slug] = backend.feature_type.upsert_feature_type(
+            type_slug=slug, name=name, geometry_family="polygon"
+        ).id
 
     # Layer A walkability benchmark: the 25-city reference that
     # all_cities_walkability requires (and sp_walkability_index reads under
@@ -325,25 +345,30 @@ def provision_apply(
             citation=_derived_citation(title),
         ).id
 
+    # ---- Imagery layers (ADR 0019) ------------------------------------
+    # Each layer loader's own row: every loader has one. They are not credited; the
+    # credit for the imagery stays on ``greenness`` and ``urban_heat``, so no
+    # project's credits depend on whether it has been run since the layers became
+    # loaders. (A tile archive's own record lists every row's attribution, so it
+    # gains these datasets' names; nothing reads that list.)
+    for slug, (_, (title, attribution, licence)) in _LAYERS.items():
+        src[slug] = backend.source_catalog.register_or_get_source(
+            slot_name=slug,
+            provider="derived",
+            storage_type="raster",
+            integration_role="custom",
+            loader=slug,
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": title,
+                "attribution": attribution,
+                "license": licence,
+                "citations": [],
+            },
+        ).id
+
     # ---- Green space imagery (ADR 0019) -------------------------------
-    # The layer loader's own row: every loader has one. It is not credited; the
-    # credit for the imagery stays on ``greenness``, so no project's credits
-    # depend on whether it has been run since the layer became a loader.
-    src["ndvi_year"] = backend.source_catalog.register_or_get_source(
-        slot_name="ndvi_year",
-        provider="derived",
-        storage_type="raster",
-        integration_role="custom",
-        loader="ndvi_year",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "Sentinel-2 L2A",
-            "attribution": "Contains modified Copernicus Sentinel data",
-            "license": "Copernicus Sentinel data terms",
-            "citations": [],
-        },
-    ).id
     src["greenness"] = backend.source_catalog.register_or_get_source(
         slot_name="greenness",
         provider="derived",

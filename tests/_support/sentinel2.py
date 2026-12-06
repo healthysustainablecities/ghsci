@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -684,23 +684,55 @@ def run_green(
     return run_green_with_layer(tmp_path, upstreams, cache_dir=cache_dir, **params)[1]
 
 
+def run_heat_with_layers(
+    tmp_path: Path,
+    upstreams: dict[str, Any],
+    *,
+    cache_dir: Path | None = None,
+    update: dict[str, Any] | None = None,
+    **params: Any,
+) -> tuple[dict[str, CuratedWriteBatch], CuratedWriteBatch]:
+    """The two hot-season layers, then heat on them: each loader gets its own
+    parameters out of ``params``, and every context ``update`` (a forced refresh,
+    an update mode). Returns the layers' batches by role, and heat's."""
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader, UrbanHeatLoaderParams
+
+    loaders = hot_season_loaders()
+    own, *of_layers = split(
+        params, UrbanHeatLoaderParams, *(loader.PARAMS for loader in loaders.values())
+    )
+    layers = {
+        role: loader().derive(
+            hot_season_context(
+                tmp_path, role, cache_dir=cache_dir, **of_layer
+            ).model_copy(update=update or {}),
+            {"region": upstreams["region"]},
+        )
+        for (role, loader), of_layer in zip(loaders.items(), of_layers, strict=True)
+    }
+    heat = UrbanHeatLoader().derive(
+        context(tmp_path, cache_dir=cache_dir, **own).model_copy(update=update or {}),
+        upstreams | {role: layer_upstream(batch) for role, batch in layers.items()},
+    )
+    return layers, heat
+
+
 def run_heat(
     tmp_path: Path, upstreams: dict[str, Any], **params: Any
 ) -> CuratedWriteBatch:
     """Heat's observations for ``upstreams``: the one call the pins go through."""
-    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
-
-    return UrbanHeatLoader().derive(context(tmp_path, **params), upstreams)
+    return run_heat_with_layers(tmp_path, upstreams, **params)[1]
 
 
 def pinned(
     batch: CuratedWriteBatch,
     upstreams: dict[str, Any],
     *,
-    artifacts_from: CuratedWriteBatch | None = None,
+    layers: Iterable[CuratedWriteBatch] = (),
 ) -> dict[str, Any]:
-    """Everything ``batch`` writes, in a form a file can hold. Features are named by
-    their ``source_record_ref``: their ids are drawn anew on every run."""
+    """Everything ``batch`` writes, in a form a file can hold, with the files of the
+    ``layers`` it read. Features are named by their ``source_record_ref``: their ids
+    are drawn anew on every run."""
     refs = {
         f.id: f.source_record_ref
         for result in upstreams.values()
@@ -726,7 +758,8 @@ def pinned(
         # without a cache catalog a folder is named by its key's first 16 characters
         "artifacts": sorted(
             f"{member.member_name}:{a.root_path.name}"
-            for a in (artifacts_from or batch).required_artifacts
+            for written in (batch, *layers)
+            for a in written.required_artifacts
             for member in a.members
         ),
     }
@@ -755,15 +788,16 @@ def ndvi_year_context(
 
 
 def layer_upstream(batch: CuratedWriteBatch) -> LoaderRunResult:
-    """The layer loader's result as the loader downstream receives it."""
+    """A layer loader's result as the loader downstream receives it."""
     (write,) = batch.features
-    row = feature("ndvi_year", "ndvi_year", box(0, 0, 1, 1)).model_copy(
+    slug = write.type_slug
+    row = feature(slug, slug, box(0, 0, 1, 1)).model_copy(
         update={
             "geometry_wkb_hex": write.geometry_wkb_hex,
             "attributes_json": write.attributes_json,
         }
     )
-    return upstream("ndvi_year", [row])
+    return upstream(slug, [row])
 
 
 def run_ndvi_year(
@@ -773,3 +807,54 @@ def run_ndvi_year(
 
     batch = NdviYearLoader().derive(ndvi_year_context(tmp_path, **params), upstreams)
     return layer_upstream(batch)
+
+
+# ---- The two hot-season layers, as heat's upstreams ----
+
+HOT_SEASON_TYPE_IDS = {
+    "landsat_hot_season": FeatureTypeId(UUID(int=0x4C414E44)),
+    "s2_hot_season": FeatureTypeId(UUID(int=0x53324853)),
+}
+
+
+def hot_season_loaders() -> dict[str, Any]:
+    from ghsci.loaders.builtins.hot_season import (
+        LandsatHotSeasonLoader,
+        S2HotSeasonLoader,
+    )
+
+    return {
+        "landsat_hot_season": LandsatHotSeasonLoader,
+        "s2_hot_season": S2HotSeasonLoader,
+    }
+
+
+def hot_season_context(
+    tmp_path: Path,
+    role: str,
+    *,
+    cache_dir: Path | None = None,
+    cache_catalog_path: Path | None = None,
+    **params: Any,
+) -> LoaderContext:
+    """``context`` for one hot-season layer loader: its feature type is a parameter."""
+    return context(
+        tmp_path,
+        cache_dir=cache_dir,
+        cache_catalog_path=cache_catalog_path,
+        feature_type_id=str(HOT_SEASON_TYPE_IDS[role]),
+        **params,
+    )
+
+
+def run_hot_season(
+    tmp_path: Path, upstreams: dict[str, Any], **params: Any
+) -> dict[str, CuratedWriteBatch]:
+    """Both hot-season layers, by role, on parameters both take."""
+    return {
+        role: loader().derive(
+            hot_season_context(tmp_path, role, **params),
+            {"region": upstreams["region"]},
+        )
+        for role, loader in hot_season_loaders().items()
+    }

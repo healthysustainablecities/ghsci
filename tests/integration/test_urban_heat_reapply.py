@@ -1,12 +1,15 @@
 """The heat inputs through real re-applies.
 
-``UrbanHeatLoader`` writes observations only, on features other loaders keep, and reuse
-skips ``derive``: what it reads there has to be in the key, or new imagery goes unseen.
+The two hot-season layers each write one feature, and ``UrbanHeatLoader`` observations
+only, on features other loaders keep. Reuse skips ``derive``: what a loader reads there
+has to be in its key, or new imagery goes unseen.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -14,8 +17,13 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from ghsci.imagery import planetary
+from ghsci.imagery import chelsa, planetary
 from ghsci.indicators import indicator_registry
+from ghsci.loaders.builtins import hot_season
+from ghsci.loaders.builtins.hot_season import (
+    LandsatHotSeasonLoader,
+    S2HotSeasonLoader,
+)
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
@@ -28,6 +36,15 @@ from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import write_population_raster
 
 _ON = make_project_config()
+_LAYERS = ("landsat_hot_season", "s2_hot_season")
+_ROLES = ("region", "raster_grid", *_LAYERS, "urban_heat")
+#: Every run of the test in progress, so its tasks can be read back.
+_RUNS: list[Any] = []
+
+
+@pytest.fixture(autouse=True)
+def _no_runs() -> None:
+    _RUNS.clear()
 
 
 @pytest.fixture
@@ -44,6 +61,9 @@ def _apply(
     tmp_path: Path,
     scratch: str,
     expect: str = "succeeded",
+    cache_catalog_path: Path | None = None,
+    year: int = 2025,
+    season: dict[str, Any] | None = None,
 ) -> None:
     global_backend, project_backend, project_id = backends
     global_backend.project_config.save_intent(project_id, _ON)
@@ -67,9 +87,19 @@ def _apply(
         config_snapshot_id=snapshot.id,
         scratch_dir=tmp_path / scratch,
         code_version="test",
-        loader_classes=[RegionLoader, RasterGridLoader, UrbanHeatLoader],
+        # durable, as every real run has it: a layer kept in a run's scratch
+        # would move with each run, and its sentinel with it
+        artifact_dir=tmp_path / "art",
+        cache_catalog_path=cache_catalog_path,
+        loader_classes=[
+            RegionLoader,
+            RasterGridLoader,
+            LandsatHotSeasonLoader,
+            S2HotSeasonLoader,
+            UrbanHeatLoader,
+        ],
         indicator_slugs=[],
-        sources={role: src[role] for role in ("region", "raster_grid", "urban_heat")},
+        sources={role: src[role] for role in _ROLES},
         params_by_role={
             "region": {
                 "bounds": {"bbox": (west, south, east, north)},
@@ -83,15 +113,73 @@ def _apply(
                 "unit": "people",
                 "validate_as_cog": False,
             },
-            "urban_heat": {
-                "year": 2025,
-                "season": "fixed",
-                "scale_m": 200.0,
-                "metric_crs": s2.CRS,
+            **{
+                layer: {
+                    "feature_type_id": str(ft[layer]),
+                    "year": year,
+                    **(season or {"season": "fixed"}),
+                }
+                for layer in _LAYERS
             },
+            "urban_heat": {"year": year, "scale_m": 200.0, "metric_crs": s2.CRS},
         },
     ).run()
+    _RUNS.append(run)
     assert run.status == expect
+
+
+def _task_outcomes(global_backend: Any) -> dict[str, tuple[str, str | None]]:
+    """The last run's loader tasks: status and error, by role."""
+    return {
+        task.node_ref.split(".")[1]: (task.status, task.error)
+        for task in global_backend.task.list_for_run(_RUNS[-1].id)
+        if task.kind == "loader_step"
+    }
+
+
+def _layer(project_backend: Any, slug: str) -> dict[str, Any]:
+    """The current feature of a layer: its id and attributes."""
+    ((feature_id, attributes),) = project_backend._con.execute(
+        "SELECT f.id, f.attributes_json FROM curated.feature f "
+        "JOIN curated.feature_type t ON t.id = f.feature_type_id "
+        "WHERE f.is_current = TRUE AND t.type_slug = ?",
+        [slug],
+    ).fetchall()
+    return {"id": str(feature_id)} | json.loads(attributes)
+
+
+def _observation_ids(project_backend: Any) -> list[str]:
+    """The ids of every current observation: a rewritten one has a new id."""
+    return sorted(
+        str(row[0])
+        for row in project_backend._con.execute(
+            "SELECT id FROM curated.observation WHERE is_current = TRUE"
+        ).fetchall()
+    )
+
+
+def _count_applies(project_backend: Any, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    applies: list[Any] = []
+    apply = project_backend.apply_curated_write_batch
+
+    def counted(batch: Any) -> Any:
+        applies.append(batch)
+        return apply(batch)
+
+    monkeypatch.setattr(project_backend, "apply_curated_write_batch", counted)
+    return applies
+
+
+def _online(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Both catalogues and the static layers offline; the scenes each one answers."""
+    catalogue = {
+        "sentinel-2-c1-l2a": s2.scenes(tmp_path),
+        "landsat-c2-l2": [s2.landsat_scene(tmp_path)],
+    }
+    monkeypatch.setattr(httpx, "post", s2.fake_search([], [], catalogue))
+    monkeypatch.setattr(planetary, "signed", lambda href: href)
+    s2.static_layers(tmp_path, monkeypatch)
+    return catalogue
 
 
 @pytest.mark.integration
@@ -112,30 +200,29 @@ def test_an_identical_reapply_writes_nothing_and_a_new_scene_rebuilds(
     s2.static_layers(tmp_path, monkeypatch)
     _apply(backends, tmp_path, "first")
 
-    applies: list[Any] = []
-    apply = project_backend.apply_curated_write_batch
-
-    def counted(batch: Any) -> Any:
-        applies.append(batch)
-        return apply(batch)
-
-    monkeypatch.setattr(project_backend, "apply_curated_write_batch", counted)
+    applies = _count_applies(project_backend, monkeypatch)
 
     searches.clear()
     _apply(backends, tmp_path, "again")
     assert applies == []
     assert len(searches) == 2  # each sensor is asked once, reused or not
 
+    landsat = _layer(project_backend, "landsat_hot_season")
     catalogue["sentinel-2-c1-l2a"] = scenes
     _apply(backends, tmp_path, "new-scene")
-    assert len(applies) == 1 and applies[0].observations
-    assert applies[0].details_json["sentinel2_scene_ids"] == ["S2A_a", "S2B_b"]
+    # the Sentinel-2 layer and heat; Landsat's, with no new scene, is left alone
+    layer, heat = applies
+    assert [f.type_slug for f in layer.features] == ["s2_hot_season"]
+    assert heat.observations and not heat.features
+    assert heat.details_json["sentinel2_scene_ids"] == ["S2A_a", "S2B_b"]
+    assert _layer(project_backend, "landsat_hot_season") == landsat
 
-    # a copy of GRDI put on the server after the first run is seen, not skipped
+    # a copy of GRDI put on the server after the first run is seen, not skipped:
+    # it is heat's own source, so no layer runs again
     s2.grdi_copy(tmp_path, monkeypatch)
     _apply(backends, tmp_path, "grdi")
-    assert len(applies) == 2
-    assert {"shdi", "imr"} <= set(applies[1].details_json["keys_written"])
+    assert len(applies) == 3 and not applies[2].features
+    assert {"shdi", "imr"} <= set(applies[2].details_json["keys_written"])
 
 
 def _current_keys(project_backend: Any) -> set[str]:
@@ -152,13 +239,7 @@ def test_a_sensor_that_finds_nothing_retires_what_it_wrote(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, project_backend, _ = backends
-    catalogue = {
-        "sentinel-2-c1-l2a": s2.scenes(tmp_path),
-        "landsat-c2-l2": [s2.landsat_scene(tmp_path)],
-    }
-    monkeypatch.setattr(httpx, "post", s2.fake_search([], [], catalogue))
-    monkeypatch.setattr(planetary, "signed", lambda href: href)
-    s2.static_layers(tmp_path, monkeypatch)
+    catalogue = _online(tmp_path, monkeypatch)
     _apply(backends, tmp_path, "first")
     assert {"lst_c", "ndvi_hot"} <= _current_keys(project_backend)
 
@@ -186,8 +267,10 @@ def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every project measures heat, so a catalogue being down must not fail a run."""
-    _, project_backend, _ = backends
+    """Every project measures heat, so a catalogue being down must not fail a run. The
+    layers fail and heat is skipped: it never runs without them, so "no layer" cannot be
+    read as "no scene", which would retire its observations."""
+    global_backend, project_backend, _ = backends
     catalogue = {
         "sentinel-2-c1-l2a": s2.scenes(tmp_path),
         "landsat-c2-l2": [s2.landsat_scene(tmp_path)],
@@ -200,17 +283,17 @@ def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
     values = _current_values(project_backend)
     assert {"lst_c", "ndvi_hot"} <= {key for _, key in values}
 
-    applies: list[Any] = []
-    apply = project_backend.apply_curated_write_batch
-
-    def counted(batch: Any) -> Any:
-        applies.append(batch)
-        return apply(batch)
-
-    monkeypatch.setattr(project_backend, "apply_curated_write_batch", counted)
+    applies = _count_applies(project_backend, monkeypatch)
 
     monkeypatch.setattr(httpx, "post", _unreachable)
     _apply(backends, tmp_path, "outage", expect="partial_success")
+    outcomes = _task_outcomes(global_backend)
+    assert {outcomes[layer][0] for layer in _LAYERS} == {"failed"}
+    assert outcomes["urban_heat"] == (
+        "skipped",
+        "upstream task failed: ['landsat_hot_season', 's2_hot_season']",
+    )
+    assert {outcomes[role][0] for role in ("region", "raster_grid")} == {"succeeded"}
     assert applies == []
     assert _current_values(project_backend) == values
 
@@ -218,3 +301,114 @@ def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
     _apply(backends, tmp_path, "back")
     assert applies == []
     assert _current_values(project_backend) == values
+
+
+@pytest.mark.integration
+def test_a_removed_layer_file_is_rebuilt_and_heat_runs_again(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the cache catalog bound, as every real run has it, a rebuild lands in a
+    new folder: the layer's path moves, heat runs again on the new file, and its
+    identical values are not rewritten. The other layer is left alone."""
+    _, project_backend, _ = backends
+    catalog = tmp_path / "cache.sqlite"
+    _online(tmp_path, monkeypatch)
+    _apply(backends, tmp_path, "one", cache_catalog_path=catalog)
+    before = {slug: _layer(project_backend, slug) for slug in _LAYERS}
+    observations = _observation_ids(project_backend)
+    Path(before["s2_hot_season"]["path"]).unlink()
+    applies = _count_applies(project_backend, monkeypatch)
+
+    _apply(backends, tmp_path, "two", cache_catalog_path=catalog)
+
+    after = {slug: _layer(project_backend, slug) for slug in _LAYERS}
+    assert Path(after["s2_hot_season"]["path"]).is_file()
+    assert after["s2_hot_season"]["path"] != before["s2_hot_season"]["path"]
+    assert after["landsat_hot_season"] == before["landsat_hot_season"]
+    # the Sentinel-2 layer wrote its new feature, and heat ran on it
+    layer, heat = applies
+    assert [f.type_slug for f in layer.features] == ["s2_hot_season"]
+    assert heat.observations
+    assert _observation_ids(project_backend) == observations
+
+
+class _Clock(datetime):
+    """``datetime`` whose ``now`` a test sets: the season is the last that has ended."""
+
+    at: datetime
+
+    @classmethod
+    def now(cls, tz: Any = None) -> _Clock:  # type: ignore[override]
+        return cls.fromtimestamp(cls.at.timestamp(), tz)
+
+
+@pytest.mark.integration
+def test_a_season_that_ends_moves_the_period_and_builds_nothing(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The project asks for a year whose season is under way, so the last one that
+    ended is read. Once it ends, the window moves; the catalogue here answers the same
+    scenes, so the same files stand for the new season: each layer's feature is
+    rewritten with it, heat runs again and stores it, and no composite is built."""
+    _, project_backend, _ = backends
+    _online(tmp_path, monkeypatch)
+    monkeypatch.setattr(hot_season, "datetime", _Clock)
+    _Clock.at = datetime(2026, 9, 30, tzinfo=UTC)
+    _apply(backends, tmp_path, "under-way", year=2026)
+    before = {slug: _layer(project_backend, slug) for slug in _LAYERS}
+    assert before["s2_hot_season"]["period"] == ["2025-06-01", "2025-10-01"]
+    applies = _count_applies(project_backend, monkeypatch)
+
+    _Clock.at = datetime(2026, 10, 1, tzinfo=UTC)
+    _apply(backends, tmp_path, "ended", year=2026)
+
+    season = ["2026-06-01", "2026-10-01"]
+    for slug in _LAYERS:
+        after = _layer(project_backend, slug)
+        assert after["period"] == season
+        assert after["path"] == before[slug]["path"]
+    layers, heat = applies[:2], applies[2]
+    assert [b.details_json["composite_cache"] for b in layers] == ["hit", "hit"]
+    assert heat.details_json["hot_season"] == season
+    rows = project_backend.observation.list_current_observations(
+        feature_type_slug="region"
+    )
+    assert {r.attribute_key: r.value_text for r in rows} == {
+        "hot_season_start": season[0],
+        "hot_season_end": season[1],
+    }
+
+
+@pytest.mark.integration
+def test_the_climates_season_is_stable_from_run_to_run(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The twelve means go on each layer's feature and into its key. Kept, read back
+    or read again, they must come out the same numbers, or heat would recompute on
+    every run."""
+    _, project_backend, _ = backends
+    _online(tmp_path, monkeypatch)
+    monkeypatch.setattr(chelsa, "URL", s2.chelsa_months(tmp_path, hottest_first=6))
+    kept = {
+        "season": "chelsa_tasmax",
+        "fetch_cache_dir": str(tmp_path / "climate"),
+        "fetch_cache_catalog_path": str(tmp_path / "cache.sqlite"),
+    }
+    _apply(backends, tmp_path, "one", season=kept)
+    layer = _layer(project_backend, "s2_hot_season")
+    assert layer["season"]["start_month"] == 6
+    assert len(layer["season"]["monthly_tasmax"]) == 12
+    applies = _count_applies(project_backend, monkeypatch)
+
+    _apply(backends, tmp_path, "from-the-store", season=kept)
+    # with no store the means are read from the files again: the same numbers
+    _apply(backends, tmp_path, "read-again", season={"season": "chelsa_tasmax"})
+
+    assert applies == []
+    assert _layer(project_backend, "s2_hot_season") == layer

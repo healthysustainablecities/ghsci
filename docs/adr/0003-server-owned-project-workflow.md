@@ -625,6 +625,9 @@ made, as on every earlier change of the loader chain.
   was not yet planned is unaffected.
 - **Rule for now.** Deploy a change of plan with no run in flight.
 
+The same holds for the next change of the same design: the two hot-season layers
+(`landsat_hot_season`, `s2_hot_season`), added to every plan with no bump.
+
 Making a plan change safe across a deploy (a version per workflow, or a start-up check
 that fails the affected run and not the service) is work of its own.
 

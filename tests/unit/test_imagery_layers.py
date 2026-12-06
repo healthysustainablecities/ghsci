@@ -14,7 +14,7 @@ from rasterio.transform import from_origin
 
 from ghsci.imagery import layers
 from ghsci.imagery.layers import Layer
-from ghsci.loaders.types import LoaderContext
+from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support import sentinel2 as s2
@@ -57,12 +57,9 @@ def _build(ctx: LoaderContext, calls: list[int] | None = None) -> Any:
         namespace="x",
         key=KEY,
         tif="x.tif",
-        meta={
-            "bands": ["ndvi", "ndvi_count"],
-            "grid": GRID,
-            "layer_key": KEY,
-            "scene_ids": ["a", "b"],
-        },
+        bands=["ndvi", "ndvi_count"],
+        grid=GRID,
+        scene_ids=["a", "b"],
         build=build,
         artifact_kind="test_layer",
         producer="tests",
@@ -71,8 +68,8 @@ def _build(ctx: LoaderContext, calls: list[int] | None = None) -> Any:
     )
 
 
-def _sentinel(ctx: LoaderContext, *, built: bool = True, **run: Any) -> FeatureWrite:
-    return layers.layer_sentinel(
+def _batch(ctx: LoaderContext, *, built: bool = True, **run: Any) -> CuratedWriteBatch:
+    return layers.layer_batch(
         ctx,
         feature_type_id=TYPE_ID,
         type_slug="x_type",
@@ -80,7 +77,24 @@ def _sentinel(ctx: LoaderContext, *, built: bool = True, **run: Any) -> FeatureW
         cached=_build(ctx) if built else None,
         tif="x.tif",
         run={"period": ["2025-01-01", "2026-01-01"]} | run,
+        details={"outcome": "ok"},
     )
+
+
+def _sentinel(ctx: LoaderContext, *, built: bool = True, **run: Any) -> FeatureWrite:
+    (sentinel,) = _batch(ctx, built=built, **run).features
+    return sentinel
+
+
+def test_a_layer_loader_writes_its_feature_and_declares_its_file(
+    tmp_path: Path,
+) -> None:
+    batch = _batch(s2.context(tmp_path))
+    (artifact,) = batch.required_artifacts
+    assert sorted(m.member_name for m in artifact.members) == ["meta.json", "x.tif"]
+    assert batch.details_json == {"outcome": "ok"}
+    # no file, nothing to keep
+    assert _batch(s2.context(tmp_path), built=False).required_artifacts == []
 
 
 def test_a_built_layer_keeps_its_facts_beside_the_file(tmp_path: Path) -> None:
@@ -136,3 +150,38 @@ def test_a_layer_is_read_back_by_band_name(tmp_path: Path) -> None:
 def test_an_upstream_without_its_sentinel_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="x_type"):
         Layer.from_upstream(s2.upstream("x", []), "x_type")
+
+
+def test_a_fact_json_cannot_hold_stops_before_the_build(tmp_path: Path) -> None:
+    """After it, a whole composite would be built and thrown away on every run."""
+    built: list[int] = []
+
+    def build(staging: Path) -> dict[str, Any]:
+        built.append(1)
+        return {}
+
+    with pytest.raises(TypeError, match="JSON"):
+        layers.build_layer(
+            s2.context(tmp_path),
+            namespace="x_layer",
+            key=KEY,
+            tif="x.tif",
+            bands=["ndvi", "ndvi_count"],
+            grid=GRID | {"width": np.int64(4)},
+            scene_ids=[],
+            build=build,
+            artifact_kind="test_layer",
+            producer="tests",
+            producer_version="1",
+            input_manifest={},
+        )
+    assert built == []
+
+
+def test_a_layer_says_where_its_pixels_are_and_what_it_stands_for(
+    tmp_path: Path,
+) -> None:
+    layer = Layer(meta=_sentinel(s2.context(tmp_path)).attributes_json)
+    assert layer.period == ["2025-01-01", "2026-01-01"]
+    assert (layer.profile["width"], layer.profile["height"]) == (4, 4)
+    assert layer.profile["crs"].to_string() == s2.CRS

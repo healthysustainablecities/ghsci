@@ -61,6 +61,8 @@ const STEPS: Record<string, string> = {
 	ndvi_year: 'NDVI, year (Sentinel-2)',
 	greenness: 'Measure vegetation greenness',
 	custom_areas: 'Load custom areas',
+	landsat_hot_season: 'Surface temperature, hot season (Landsat)',
+	s2_hot_season: 'Vegetation and built-up, hot season (Sentinel-2)',
 	urban_heat: 'Measure urban heat',
 	poi: 'Extract destinations',
 	raster_grid: 'Build population grid',
@@ -77,10 +79,11 @@ const SOURCES: Record<string, string> = {
 
 /** The loaders whose product is a stored raster layer that other steps read: the
  *  panel lists them apart, between the sources and the processing. */
-export const LAYER_ROLES: readonly string[] = ['ndvi_year'];
+export const LAYER_ROLES: readonly string[] = ['ndvi_year', 'landsat_hot_season', 's2_hot_season'];
 
-/** The order a run builds in, so the panel lists steps the way they happen
- *  rather than by node_ref. */
+/** The order the panel lists steps in: what a step reads comes before it. A run
+ *  may build in another order (a layer needs only the boundary, so it can run
+ *  before OpenStreetMap is processed); this is how the steps read, not when. */
 export const LOADER_ORDER = [
 	'region',
 	'osm',
@@ -91,6 +94,8 @@ export const LOADER_ORDER = [
 	'custom_areas',
 	'poi',
 	'raster_grid',
+	'landsat_hot_season',
+	's2_hot_season',
 	'urban_heat',
 	'gtfs',
 	'sample_points'
@@ -271,6 +276,8 @@ const LOADER_NOUNS: Record<string, () => string> = {
 	ndvi_year: m.layer_ndvi_year,
 	greenness: m.settings_section_green_space,
 	custom_areas: m.settings_section_custom_areas,
+	landsat_hot_season: m.layer_landsat_hot_season,
+	s2_hot_season: m.layer_s2_hot_season,
 	urban_heat: m.urban_heat_label,
 	poi: m.map_layer_poi,
 	raster_grid: m.map_layer_population,

@@ -2381,7 +2381,8 @@ not a change to this one.
 
 **What we do.** For every project, `UrbanHeatLoader` writes the
 satellite and population inputs of the heat vulnerability index onto the project's grid cells (ADR 0019,
-`docs/architecture/specs/loaders/urban_heat.md`):
+`docs/architecture/specs/loaders/urban_heat.md`). The two satellite composites are layers, each built by a loader of
+its own (`landsat_hot_season.md`, `s2_hot_season.md` beside it), which find the season:
 - the hot season is the four consecutive months with the highest CHELSA V2.1 1981-2010 maximum air temperature over the
   region, on the last such season that has ended, or four months the project fixes;
 - land surface temperature and albedo come from every Tier 1 Landsat 8 and 9 scene of the season, on pixels clear of

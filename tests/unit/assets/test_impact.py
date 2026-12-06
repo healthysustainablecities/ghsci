@@ -25,6 +25,7 @@ from ghsci.settings import (
 )
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
+from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.testing import make_population_source, make_project_config
 from tests.unit.test_phase_fingerprints_follow_node_identities import _pairs, _run_keys
@@ -230,3 +231,26 @@ def test_a_change_of_green_method_updates_the_layer_and_checks_the_index() -> No
     moved = _listed(impact(other, _built(built), code_version="v1"))
     assert moved[loader_node("ndvi_year")].status == "will_update"
     assert moved[loader_node("greenness")].status == "will_check"
+
+
+def test_a_change_of_heat_season_updates_the_layers_and_checks_the_index() -> None:
+    """The season is the two layers' setting: their loaders find another window, and
+    heat is checked, since it recomputes only if a layer came out different."""
+    built = make_project_config()
+    other = built.model_copy(
+        update={"urban_heat": UrbanHeatConfig(season="fixed", season_start_month=7)}
+    )
+    moved = _listed(impact(other, _built(built), code_version="v1"))
+    for layer in ("landsat_hot_season", "s2_hot_season"):
+        assert moved[loader_node(layer)].status == "will_update"
+    assert moved[loader_node("urban_heat")].status == "will_check"
+
+
+def test_a_change_of_heat_scale_updates_the_index_alone() -> None:
+    """The scale is heat's own: the layers are not read again."""
+    built = make_project_config()
+    other = built.model_copy(update={"urban_heat": UrbanHeatConfig(scale_m=500)})
+    moved = _listed(impact(other, _built(built), code_version="v1"))
+    assert moved[loader_node("urban_heat")].status == "will_update"
+    for layer in ("landsat_hot_season", "s2_hot_season"):
+        assert loader_node(layer) not in moved
