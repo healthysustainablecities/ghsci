@@ -136,7 +136,7 @@ class GreennessLoader:
         layer = Layer.from_upstream(upstreams["ndvi_year"], LAYER_TYPE)
         legacy = layer.meta["method"] == "legacy_ee"
         # the year the layer was built for, as lineage has always written it
-        year = int(layer.meta["period"][0][:4])
+        year = int(layer.period[0][:4])
         details: dict[str, Any] = {
             "method": layer.meta["method"],
             "year": year,

@@ -56,6 +56,7 @@ import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
 # lazily, and one first imported inside the isolation would be gone after it.
 import ghsci.loaders.builtins.custom_areas
 import ghsci.loaders.builtins.greenness
+import ghsci.loaders.builtins.hot_season
 import ghsci.loaders.builtins.ndvi_year
 import ghsci.loaders.builtins.network
 import ghsci.loaders.builtins.open_space
@@ -390,7 +391,13 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         provision_apply(config, project)
     resolved = resolve_apply_args(config, project)
     shops_loader = _shops_loader()
-    online = {"ndvi_year", "greenness", "urban_heat"}
+    online = {
+        "ndvi_year",
+        "greenness",
+        "landsat_hot_season",
+        "s2_hot_season",
+        "urban_heat",
+    }
     loaders = [
         shops_loader if cls.__name__ == "PoiLoader" else cls
         for cls in resolved.loader_classes

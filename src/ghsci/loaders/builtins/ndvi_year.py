@@ -249,10 +249,7 @@ class NdviYearLoader:
             return batch(
                 None,
                 "no_scenes",
-                reason="no_scenes",
-                bands=BANDS,
-                scene_ids=[],
-                scenes_with_clear_pixels=0,
+                **layers.no_scenes(BANDS),
                 scenes_without_cloud_mask=[],
             )
 

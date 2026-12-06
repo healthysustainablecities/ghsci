@@ -94,14 +94,20 @@ The single `derive` step:
 
 1. No scene: no file. The sentinel is still written, with `path`, `grid`, `layer_key`
    and `size_bytes` null and `reason = "no_scenes"`; `details_json.outcome = "no_scenes"`.
-2. The grid covers the acquisition polygon at 40 m in the CRS most scenes carry, on the
-   corner most of them share (`ghsci.imagery.sentinel2.covering_grid`).
-3. The composite: NDVI (`nir`, `red`) and NDBI (`swir16`, `nir`) per satellite pass, from
-   the 40 m averages each file keeps, each tile on its own pixels
-   (`sentinel2.index_pass_on_tiles`, the green index's read). A pixel is clear only when
-   every scene-classification pixel under it is outside `SCL_EXCLUDED` and is not water
-   (class 6). The mean of the clear readings per pixel, then the count per pixel, for
-   each index: four bands.
+2. Every scene of the season under `max_scene_cloud_pct`, read as the green index
+   reads it (`ghsci.imagery.sentinel2.index_pass_on_tiles`, [`ndvi_year.md`](ndvi_year.md)): on a 40 m grid in the
+   CRS most scenes carry, on the corner most of them share, from the 40 m average each band's
+   file keeps (`nir`, `red` and `swir16`) and the classification at its own 20 m. A file whose
+   smaller copies are not declared averages fails the step, naming the file. A pixel counts where
+   every classification pixel under it is not in `SCL_EXCLUDED` or water (6). NDVI is
+   `(nir - red) / (nir + red)` and NDBI `(swir16 - nir) / (swir16 + nir)`, from reflectance by each
+   asset's scale and offset. Scenes of one satellite pass (`s2:datatake_id`) are one observation:
+   where their tiles overlap, a pixel comes from the tile that sees most of the grid clear, so
+   `scenes_with_clear_pixels` counts passes. Each layer is the mean over
+   the season. Every block goes through the shared image block store: the `nir`, `red` and
+   classification blocks are the ones the green index keeps, so whichever of the loaders
+   runs second downloads none of them, and nor does a second project on the city or a repair.
+3. The file holds four bands: the two means, then the clear readings behind each.
 4. The file `sentinel2.tif` is kept (Tier 2, with its `meta.json`) under a key of the
    recipe version (`hot_season.RECIPE_VERSION`), the sensor, the grid and the scene-id
    list. The window is not in the key: two windows that find the same scenes share one

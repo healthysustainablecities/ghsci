@@ -243,3 +243,14 @@ def test_a_layers_own_source_row_adds_no_credit() -> None:
     ).model_copy(update={"slot_name": "ndvi_year"})
     assert project_credits([layer]) == []
     assert project_credits([green, layer]) == project_credits([green])
+
+
+@pytest.mark.parametrize("slot", ["landsat_hot_season", "s2_hot_season"])
+def test_a_hot_season_layers_source_row_adds_no_credit(slot: str) -> None:
+    """Heat's row credits its imagery; the layers' own rows are not credited."""
+    layer = _row(
+        "custom",
+        title="Landsat Collection 2 Level-2",
+        attribution="Landsat 8-9 courtesy of the U.S. Geological Survey",
+    ).model_copy(update={"slot_name": slot})
+    assert project_credits([layer]) == []

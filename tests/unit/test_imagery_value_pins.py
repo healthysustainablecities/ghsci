@@ -61,10 +61,11 @@ def _run(case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
         s2.legacy_bucket(monkeypatch)
         layer, green = s2.run_green_with_layer(tmp_path, upstreams, **params)
         # the composite is the layer's artifact; its folder is named as before
-        got = s2.pinned(green, upstreams, artifacts_from=layer)
+        got = s2.pinned(green, upstreams, layers=[layer])
     else:
         upstreams = s2.heat_setup(tmp_path, monkeypatch)["upstreams"]
-        got = s2.pinned(s2.run_heat(tmp_path, upstreams, **params), upstreams)
+        layers, heat = s2.run_heat_with_layers(tmp_path, upstreams, **params)
+        got = s2.pinned(heat, upstreams, layers=layers.values())
     got["details"] = {
         k: got["details"][k] for k in DETAILS[index] if k in got["details"]
     }

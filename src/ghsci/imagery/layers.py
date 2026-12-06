@@ -64,6 +64,10 @@ def build_layer(
     Both go into ``meta.json`` beside the file, with the file's size.
     """
 
+    # before the build, not after it: a fact JSON cannot hold would otherwise cost a
+    # whole composite on every run
+    json.dumps(meta)
+
     def with_meta(staging: Path) -> None:
         facts = build(staging)
         size = (staging / tif).stat().st_size
@@ -83,6 +87,17 @@ def build_layer(
         input_manifest=input_manifest,
         force=ctx.force_refresh,
     )
+
+
+def no_scenes(bands: list[str]) -> dict[str, Any]:
+    """The run facts of a layer with nothing to build from: what a built layer's
+    ``meta.json`` would say of its scenes, so a reader finds the same keys."""
+    return {
+        "reason": "no_scenes",
+        "bands": bands,
+        "scene_ids": [],
+        "scenes_with_clear_pixels": 0,
+    }
 
 
 def layer_batch(
@@ -156,17 +171,35 @@ class Layer:
         key = self.meta.get("layer_key")
         return str(key) if key else None
 
-    def band(self, name: str) -> np.ndarray:
+    @property
+    def period(self) -> list[str]:
+        """What the layer stands for in this run: its first day, and the day after
+        its last."""
+        return list(self.meta["period"])
+
+    @property
+    def profile(self) -> dict[str, Any]:
+        """Where the file's pixels are: its rasterio profile."""
         import rasterio
 
-        if self.path is None:
-            raise ValueError("the layer has no file")
-        with rasterio.open(self.path) as src:
+        with rasterio.open(self._file()) as src:
+            return dict(src.profile)
+
+    def band(self, name: str) -> np.ndarray:
+        """The band the layer names ``name``, whatever its place in the file."""
+        import rasterio
+
+        with rasterio.open(self._file()) as src:
             return np.asarray(src.read(self.meta["bands"].index(name) + 1))
 
     def count(self, name: str) -> np.ndarray:
         """Clear observations per pixel behind ``name``."""
         return self.band(f"{name}_count")
+
+    def _file(self) -> Path:
+        if self.path is None:
+            raise ValueError("the layer has no file")
+        return self.path
 
 
 __all__ = [
@@ -175,4 +208,5 @@ __all__ = [
     "Layer",
     "build_layer",
     "layer_batch",
+    "no_scenes",
 ]

@@ -304,14 +304,7 @@ class _HotSeasonLayer:
 
         if not items:
             _LOG.warning("%s: no scene for %s to %s", cls.TYPE, *period)
-            return batch(
-                None,
-                "no_scenes",
-                reason="no_scenes",
-                bands=cls.BANDS,
-                scene_ids=[],
-                scenes_with_clear_pixels=0,
-            )
+            return batch(None, "no_scenes", **layers.no_scenes(cls.BANDS))
 
         grid = cls._grid(items, acquisition.bounds)
         key = canonical_digest(

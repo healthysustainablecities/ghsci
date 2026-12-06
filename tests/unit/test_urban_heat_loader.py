@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from contextlib import nullcontext
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +17,13 @@ from rasterio.warp import transform_bounds
 from shapely.geometry import box
 
 from ghsci._hashing import canonical_digest
-from ghsci.imagery import chelsa, lcz, sentinel2
+from ghsci.imagery import chelsa, composite, landsat, lcz, sentinel2
+from ghsci.imagery.layers import Layer
 from ghsci.imagery.read import Grid
 from ghsci.loaders._download import DownloadHTTPError
 from ghsci.loaders.builtins import _age_structure, _grdi, _population_countries
+from ghsci.loaders.builtins.hot_season import RECIPE_VERSION, S2HotSeasonLoader
 from ghsci.loaders.builtins.urban_heat import (
-    RECIPE_VERSION,
     UrbanHeatLoader,
     _block_mean,
     _density,
@@ -32,6 +32,7 @@ from ghsci.loaders.builtins.urban_heat import (
 )
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.orchestration.resolver.apply_resolution import (
+    _settings_only_args,
     loader_settings_identities,
     planned_loader_classes,
 )
@@ -63,8 +64,7 @@ def _values(batch: CuratedWriteBatch) -> dict[tuple[Any, str], Any]:
 def test_the_inputs_reach_the_cells_and_the_season_the_region(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     v, region, west, east = (
         _values(batch),
         setup["region"],
@@ -103,12 +103,6 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
     assert details["landsat_scene_ids"] == ["LC09_T1"]
     assert details["sentinel2_scene_ids"] == ["S2A_a", "S2B_b"]
     assert details["sentinel2_scenes_with_clear_pixels"] == 2
-    # a reused run never opens them: declared, they survive the run's pruning
-    assert {
-        member.member_name
-        for artifact in batch.required_artifacts
-        for member in artifact.members
-    } >= {"landsat.tif", "sentinel2.tif"}
     assert details["metric_crs"] == s2.CRS
     assert details["lcz_version"] == "v3.0.0"
     assert details["worldpop"] == {
@@ -127,17 +121,14 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
 def test_each_composite_sits_on_its_scenes_own_pixels(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
-    context = s2.context(tmp_path, metric_crs="EPSG:3035", **FIXED)
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
-    found = {
-        member.member_name: Path(artifact.root_path) / member.member_name
-        for artifact in batch.required_artifacts
-        for member in artifact.members
-    }
-    with rasterio.open(found["sentinel2.tif"]) as src:
+    layers, batch = s2.run_heat_with_layers(
+        tmp_path, setup["upstreams"], metric_crs="EPSG:3035", **FIXED
+    )
+    found = _layer_files(layers)
+    with rasterio.open(found["s2_hot_season"]) as src:
         assert (src.crs.to_string(), src.res) == (s2.CRS, (40.0, 40.0))
         assert (src.transform.c % 40, src.transform.f % 40) == (0, 0)
-    with rasterio.open(found["landsat.tif"]) as src:
+    with rasterio.open(found["landsat_hot_season"]) as src:
         assert (src.crs.to_string(), src.res) == (s2.CRS, (30.0, 30.0))
         assert (src.transform.c % 30, src.transform.f % 30) == (s2.WEST % 30, 0)
     assert batch.details_json["sentinel2_resolution_m"] == 40.0
@@ -157,15 +148,11 @@ def test_a_landsat_scene_of_the_next_zone_reaches_the_cells(
             tmp_path / "z33", west=west, north=north, crs="EPSG:32633", size=20
         )
     ]
-    batch = UrbanHeatLoader().derive(s2.context(tmp_path, **FIXED), setup["upstreams"])
-    found = {
-        member.member_name: Path(artifact.root_path) / member.member_name
-        for artifact in batch.required_artifacts
-        for member in artifact.members
-    }
-    with rasterio.open(found["landsat.tif"]) as src:
+    layers, batch = s2.run_heat_with_layers(tmp_path, setup["upstreams"], **FIXED)
+    found = _layer_files(layers)
+    with rasterio.open(found["landsat_hot_season"]) as src:
         assert src.crs.to_string() == "EPSG:32633"
-    with rasterio.open(found["sentinel2.tif"]) as src:
+    with rasterio.open(found["s2_hot_season"]) as src:
         assert src.crs.to_string() == s2.CRS
     v = _values(batch)
     lst = s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
@@ -193,10 +180,25 @@ def test_water_is_masked_in_the_season_as_cloud_is(
     )
     scenes = setup["scenes"]["sentinel-2-c1-l2a"]
     scenes[:] = [wet, *(scene for scene in scenes if scene["id"] == "S2A_a")]
-    batch = UrbanHeatLoader().derive(s2.context(tmp_path, **FIXED), setup["upstreams"])
+    batch = s2.run_heat(tmp_path, setup["upstreams"], **FIXED)
     v = _values(batch)
     assert v[setup["east"], "ndvi_hot"] == pytest.approx(0.0, abs=1e-3)
     assert v[setup["west"], "ndvi_hot"] == pytest.approx(2 / 3, abs=1e-3)
+
+
+def _layer_files(layers: dict[str, CuratedWriteBatch]) -> dict[str, str]:
+    """Each layer's file, by role."""
+    return {
+        role: batch.features[0].attributes_json["path"]
+        for role, batch in layers.items()
+    }
+
+
+def _composite_cache(layers: dict[str, CuratedWriteBatch]) -> dict[str, str]:
+    """Whether each layer's composite was built or found, by role."""
+    return {
+        role: batch.details_json["composite_cache"] for role, batch in layers.items()
+    }
 
 
 def _one_store(monkeypatch: pytest.MonkeyPatch) -> s2.Blocks:
@@ -224,7 +226,7 @@ def test_heat_finds_the_blocks_green_kept(
     for one in sentinel2.passes(items):
         green(one)
     before = set(kept.kept)
-    UrbanHeatLoader().derive(s2.context(tmp_path, **FIXED), setup["upstreams"])
+    s2.run_heat(tmp_path, setup["upstreams"], **FIXED)
     files = {Path(key.split("|")[0]).name for key in set(kept.kept) - before}
     new = {name.split("_")[-1] for name in files if name.startswith("S2")}
     assert new == {"swir16.tif"}  # no red, near-infrared or classification block
@@ -234,19 +236,18 @@ def test_a_second_project_and_a_repair_download_no_image_block(
     tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     kept = _one_store(monkeypatch)
-    loader, upstreams = UrbanHeatLoader(), setup["upstreams"]
-    first = loader.derive(s2.context(tmp_path / "a", **FIXED), upstreams)
+    upstreams = setup["upstreams"]
+    first = s2.run_heat(tmp_path / "a", upstreams, **FIXED)
     count = len(kept.kept)
     _blank_every_file(setup["scenes"])
-    other = loader.derive(s2.context(tmp_path / "b", **FIXED), upstreams)
-    repair = loader.derive(
-        s2.context(tmp_path / "a", **FIXED).model_copy(update={"force_refresh": True}),
-        upstreams,
+    built, other = s2.run_heat_with_layers(tmp_path / "b", upstreams, **FIXED)
+    forced, repair = s2.run_heat_with_layers(
+        tmp_path / "a", upstreams, update={"force_refresh": True}, **FIXED
     )
     assert len(kept.kept) == count  # Landsat's blocks included
     assert any("T1_lwir11.tif" in key for key in kept.kept)
-    assert other.details_json["sentinel2_composite_cache"] == "built"
-    assert repair.details_json["landsat_composite_cache"] == "forced"
+    assert _composite_cache(built)["s2_hot_season"] == "built"
+    assert _composite_cache(forced)["landsat_hot_season"] == "forced"
     assert _values(other) == _values(repair) == _values(first)
 
 
@@ -254,10 +255,10 @@ def test_with_no_store_the_values_are_the_same(
     tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     kept = _one_store(monkeypatch)
-    loader, upstreams = UrbanHeatLoader(), setup["upstreams"]
-    stored = loader.derive(s2.context(tmp_path / "a", **FIXED), upstreams)
+    upstreams = setup["upstreams"]
+    stored = s2.run_heat(tmp_path / "a", upstreams, **FIXED)
     monkeypatch.setattr("ghsci.imagery.read.block_store", lambda ctx: nullcontext(None))
-    plain = loader.derive(s2.context(tmp_path / "b", **FIXED), upstreams)
+    plain = s2.run_heat(tmp_path / "b", upstreams, **FIXED)
     assert kept.kept and _values(plain) == _values(stored)
 
 
@@ -266,12 +267,12 @@ def test_a_season_across_new_year_builds_from_an_empty_store(
 ) -> None:
     for item in setup["scenes"]["sentinel-2-c1-l2a"]:
         item["properties"]["datetime"] = "2025-01-05T10:00:00Z"
-    context = s2.context(
+    batch = s2.run_heat(
         tmp_path,
+        setup["upstreams"],
         cache_dir=tmp_path / "cache",  # a real store, with nothing of green's year
         **FIXED | {"season_start_month": 11, "year": 2024},
     )
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
     assert batch.details_json["hot_season"] == ["2024-11-01", "2025-03-01"]
     assert _values(batch)[setup["west"], "ndvi_hot"] == pytest.approx(2 / 3, abs=1e-3)
     assert (tmp_path / "cache" / "imagery" / "blocks.sqlite").exists()
@@ -284,34 +285,35 @@ def test_a_band_with_no_average_copy_fails_naming_the_file(
     with rasterio.open(red, "r+") as dst:
         dst.update_tags(OVR_RESAMPLING_ALG="NEAREST")
     with pytest.raises(ValueError, match=r"red\.tif.*not declared average"):
-        UrbanHeatLoader().derive(s2.context(tmp_path, **FIXED), setup["upstreams"])
+        s2.run_heat(tmp_path, setup["upstreams"], **FIXED)
 
 
 def test_the_composites_are_reused_until_a_scene_list_changes(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
-    def run() -> CuratedWriteBatch:
-        context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-        return UrbanHeatLoader().derive(context, setup["upstreams"])
+    def run() -> tuple[dict[str, CuratedWriteBatch], CuratedWriteBatch]:
+        return s2.run_heat_with_layers(
+            tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED
+        )
 
-    first, again = run(), run()
-    assert again.details_json["landsat_composite_cache"] == "hit"
-    assert again.details_json["sentinel2_composite_cache"] == "hit"
+    (_, first), (found, again) = run(), run()
+    assert set(_composite_cache(found).values()) == {"hit"}
     assert again.details_json["lcz_cache"] == "hit"
     assert len(setup["urls"]) == 20
     assert _values(again) == _values(first)
     setup["scenes"]["sentinel-2-c1-l2a"].pop()
-    changed = run()
-    assert changed.details_json["landsat_composite_cache"] == "hit"
-    assert changed.details_json["sentinel2_composite_cache"] == "built"
+    changed, _ = run()
+    assert _composite_cache(changed) == {
+        "landsat_hot_season": "hit",
+        "s2_hot_season": "built",
+    }
 
 
 def test_a_sensor_with_no_scene_writes_none_of_its_keys(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
     setup["scenes"]["landsat-c2-l2"].clear()
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     written = {o.attribute_key for o in batch.observations}
     assert written == {
         "ndvi_hot",
@@ -341,8 +343,7 @@ def test_a_gap_in_landsat_is_still_land(tmp_path: Path, setup: dict[str, Any]) -
     thermal = np.full((s2.LANDSAT_SIZE, s2.LANDSAT_SIZE), s2.LANDSAT_LST_DN, np.uint16)
     thermal[:, : s2.LANDSAT_SIZE // 2] = 0  # fill, as over land with no emissivity
     setup["scenes"]["landsat-c2-l2"][:] = [s2.landsat_scene(tmp_path, thermal=thermal)]
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     v = _values(batch)
     assert v[setup["west"], "lst_c"] is None
     assert v[setup["west"], "heat_land_share"] > 0.9
@@ -363,8 +364,14 @@ def test_a_cell_on_a_square_with_no_value_has_none(
     # 1 mm over the edge of the square to its east, as a cell stored in EPSG:4326 can be
     without, valued = cell(100, 200.001), cell(300, 400)
     setup["upstreams"]["raster_grid"] = s2.upstream("raster_grid", [without, valued])
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED | {"scale_m": 100.0})
-    v = _values(UrbanHeatLoader().derive(context, setup["upstreams"]))
+    v = _values(
+        s2.run_heat(
+            tmp_path,
+            setup["upstreams"],
+            metric_crs=s2.CRS,
+            **FIXED | {"scale_m": 100.0},
+        )
+    )
     assert v[without.id, "lst_c"] is None
     lst = s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
     assert v[valued.id, "lst_c"] == pytest.approx(lst, abs=1e-3)
@@ -397,18 +404,19 @@ def test_a_square_takes_its_pixels_by_the_share_of_each_in_it(tmp_path: Path) ->
     )
 
 
-def _composite(path: Path, layer: np.ndarray, readings: np.ndarray) -> Path:
+def _composite(path: Path, layer: np.ndarray, readings: np.ndarray) -> Layer:
+    """A Sentinel-2 hot-season layer of ``layer`` seen ``readings`` times."""
     bands = np.stack([layer, layer, readings, readings]).astype(np.float32)
     grid = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, layer.shape[1], layer.shape[0])
     with rasterio.open(path, "w", **grid.profile(4, "float32", np.nan)) as out:
         out.write(bands)
-    return path
+    return Layer(meta={"path": str(path), "bands": S2HotSeasonLoader.BANDS})
 
 
 def test_land_is_what_sentinel_2_sees_regularly(tmp_path: Path) -> None:
     readings = np.array([[50.0, 50.0], [5.0, 4.0]])
-    tif = _composite(tmp_path / "s.tif", np.ones((2, 2)), readings)
-    land, _ = _land(tif)
+    layer = _composite(tmp_path / "s.tif", np.ones((2, 2)), readings)
+    land, _ = _land(layer)
     # 10 % of the most-seen pixels' 50 readings
     assert land.tolist() == [[1, 1], [1, 0]]
 
@@ -416,17 +424,18 @@ def test_land_is_what_sentinel_2_sees_regularly(tmp_path: Path) -> None:
 def test_tile_overlap_does_not_turn_land_into_water(tmp_path: Path) -> None:
     readings = np.full((20, 20), 20.0)
     readings[:, 18:] = 80.0  # seen four times as often where tiles overlap
-    tif = _composite(tmp_path / "s.tif", np.ones((20, 20)), readings)
-    assert _land(tif)[0].min() == 1
+    layer = _composite(tmp_path / "s.tif", np.ones((20, 20)), readings)
+    assert _land(layer)[0].min() == 1
 
 
 def test_a_cold_reading_at_sea_stays_out_of_the_layer(tmp_path: Path) -> None:
-    layer = np.array([[30.0, 30.0], [-24.0, -24.0]])
+    values = np.array([[30.0, 30.0], [-24.0, -24.0]])
     readings = np.array([[40.0, 40.0], [1.0, 1.0]])
-    tif = _composite(tmp_path / "s.tif", layer, readings)
-    land = _land(tif)
+    layer = _composite(tmp_path / "s.tif", values, readings)
+    land = _land(layer)
     lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 20.0, 1, 1)
-    assert _land_means(tif, land, lattice)[0][0, 0] == pytest.approx(30.0)
+    assert layer.path is not None
+    assert _land_means(layer.path, land, lattice)[0][0, 0] == pytest.approx(30.0)
     assert _block_mean(*land, lattice)[0, 0] == pytest.approx(0.5)
 
 
@@ -464,8 +473,9 @@ def test_the_zones_are_not_taken_for_the_old_metric_copy(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
     """At 100 m the lattice is the very grid that copy was cached by, nearest-resampled."""
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED | {"scale_m": 100.0})
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(
+        tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED | {"scale_m": 100.0}
+    )
     zones = next(
         artifact.root_path
         for artifact in batch.required_artifacts
@@ -488,8 +498,7 @@ def test_a_land_share_reaches_the_cells_and_a_scene_free_season_has_none(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
     setup["scenes"]["sentinel-2-c1-l2a"].clear()
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     assert ("grid_cell", "heat_land_share") in batch.retired_observation_scopes
     assert "lst_c" in batch.details_json["keys_written"]
 
@@ -497,8 +506,7 @@ def test_a_land_share_reaches_the_cells_and_a_scene_free_season_has_none(
 def test_each_age_band_of_the_country_is_read(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-    UrbanHeatLoader().derive(context, setup["upstreams"])
+    s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     assert len(setup["urls"]) == 20
     assert setup["urls"][2] == (
         "https://data.worldpop.org/GIS/AgeSex_structures/Global_2015_2030/R2025A/2025/"
@@ -511,18 +519,16 @@ def test_a_repair_downloads_no_country_again(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
     """A repair rebuilds outputs; WorldPop's files are a source, as image blocks are."""
-    loader, context = UrbanHeatLoader(), s2.context(tmp_path, **FIXED)
-    loader.derive(context, setup["upstreams"])
+    s2.run_heat(tmp_path, setup["upstreams"], **FIXED)
     asked = len(setup["urls"])
-    repair = context.model_copy(update={"force_refresh": True})
-    loader.derive(repair, setup["upstreams"])
+    s2.run_heat(tmp_path, setup["upstreams"], update={"force_refresh": True}, **FIXED)
     assert len(setup["urls"]) == asked
 
 
 def test_a_repair_reads_the_zone_map_once_and_fresh_sources_read_it_again(
     tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The zone map is a source too: a repair rebuilds the composites, not its clip."""
+    """The zone map is a source too: a repair rebuilds the layers, not its clip."""
     clips: list[Path] = []
     clip = lcz.clip
 
@@ -531,36 +537,35 @@ def test_a_repair_reads_the_zone_map_once_and_fresh_sources_read_it_again(
         clip(lattice, out)
 
     monkeypatch.setattr(lcz, "clip", counted)
-    loader, context = UrbanHeatLoader(), s2.context(tmp_path, **FIXED)
-    loader.derive(context, setup["upstreams"])
-    repair = context.model_copy(update={"force_refresh": True})
-    repaired = loader.derive(repair, setup["upstreams"])
+    s2.run_heat(tmp_path, setup["upstreams"], **FIXED)
+    repair = {"force_refresh": True}
+    forced, repaired = s2.run_heat_with_layers(
+        tmp_path, setup["upstreams"], update=repair, **FIXED
+    )
     assert len(clips) == 1
     assert repaired.details_json["lcz_cache"] == "hit"
-    assert repaired.details_json["landsat_composite_cache"] == "forced"
-    fresh = repair.model_copy(update={"source_update_mode": "force_redownload"})
-    loader.derive(fresh, setup["upstreams"])
+    assert _composite_cache(forced)["landsat_hot_season"] == "forced"
+    fresh = repair | {"source_update_mode": "force_redownload"}
+    s2.run_heat(tmp_path, setup["upstreams"], update=fresh, **FIXED)
     assert len(clips) == 2
 
 
 def test_fresh_sources_download_the_country_again(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
-    loader, context = UrbanHeatLoader(), s2.context(tmp_path, **FIXED)
-    loader.derive(context, setup["upstreams"])
+    s2.run_heat(tmp_path, setup["upstreams"], **FIXED)
     asked = len(setup["urls"])
-    fresh = context.model_copy(
-        update={"force_refresh": True, "source_update_mode": "force_redownload"}
-    )
-    loader.derive(fresh, setup["upstreams"])
+    fresh = {"force_refresh": True, "source_update_mode": "force_redownload"}
+    s2.run_heat(tmp_path, setup["upstreams"], update=fresh, **FIXED)
     assert len(setup["urls"]) == 2 * asked
 
 
 def test_a_year_past_the_product_reads_its_last_year(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED | {"year": 2031})
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(
+        tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED | {"year": 2031}
+    )
     assert batch.details_json["worldpop"]["year"] == 2030
 
 
@@ -578,8 +583,7 @@ def test_a_neighbour_without_a_product_is_named_and_left_out(
     monkeypatch.setattr(
         _population_countries, "countries_reaching", lambda region: ["ITA", "VAT"]
     )
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     worldpop = batch.details_json["worldpop"]
     assert worldpop["countries"] == ["ITA"]
     assert worldpop["countries_without_product"] == ["VAT"]
@@ -590,8 +594,7 @@ def test_a_region_no_country_reaches_writes_no_age_structure(
     tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(_population_countries, "countries_reaching", lambda region: [])
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     assert batch.details_json["worldpop"]["countries"] == []
     assert not {"popv_pct", "cdr"} & set(batch.details_json["keys_written"])
 
@@ -599,8 +602,7 @@ def test_a_region_no_country_reaches_writes_no_age_structure(
 def test_without_its_grdi_copy_a_deployment_writes_neither_layer_and_says_why(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     assert batch.details_json["grdi"] == {
         "version": "v1",
         "missing_files": ["povmap-grdi-v1_SHDI.tif", "povmap-grdi-v1_IMR.tif"],
@@ -612,8 +614,7 @@ def test_the_deployments_grdi_copy_reaches_the_cells(
     tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     s2.grdi_copy(tmp_path, monkeypatch)
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     v, west, east = _values(batch), setup["west"], setup["east"]
     assert v[west, "shdi"] == pytest.approx(s2.GRDI_SHDI)
     assert v[west, "imr"] == pytest.approx(s2.GRDI_IMR)
@@ -627,8 +628,7 @@ def test_half_a_grdi_copy_writes_neither_layer(
 ) -> None:
     root = s2.grdi_copy(tmp_path, monkeypatch)
     (root / "imr.tif").unlink()
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     assert batch.details_json["grdi"]["missing_files"] == ["imr.tif"]
     assert not {"shdi", "imr"} & set(batch.details_json["keys_written"])
 
@@ -639,9 +639,8 @@ def test_a_file_that_is_not_grdis_fails_the_run(
     root = s2.grdi_copy(tmp_path, monkeypatch)
     with (root / "shdi.tif").open("ab") as file:
         file.write(b"\0")
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
     with pytest.raises(ValueError, match="sha256"):
-        UrbanHeatLoader().derive(context, setup["upstreams"])
+        s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
 
 
 def test_a_region_outside_grdi_has_no_layers(
@@ -654,21 +653,20 @@ def test_a_region_outside_grdi_has_no_layers(
 def test_a_grdi_copy_put_there_later_moves_the_source(
     tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    params = UrbanHeatLoader.resolve_runtime_params(
-        {"year": 2025, **FIXED}, setup["upstreams"]
-    )
-
     def source() -> Any:
         return UrbanHeatLoader.resolve_source_with_context(
-            params,
+            {"year": 2025},
             cache_catalog_path=None,
             cache_enabled=False,
             source_update_mode="use_available",
         )
 
-    before = source().identity_sha256
+    before = source()
+    # GRDI alone: the season and the scenes are the layers' sources
+    assert set(before.metadata) == {"grdi_missing"}
+    assert source().identity_sha256 == before.identity_sha256
     s2.grdi_copy(tmp_path, monkeypatch)
-    assert source().identity_sha256 != before
+    assert source().identity_sha256 != before.identity_sha256
 
 
 def test_a_stalled_download_is_tried_again(
@@ -687,8 +685,7 @@ def test_a_stalled_download_is_tried_again(
     monkeypatch.setattr(
         _age_structure, "_RETRY", _age_structure.RetryPolicy(initial_delay_seconds=0.0)
     )
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     assert not stalls
     assert "popv_pct" in batch.details_json["keys_written"]
 
@@ -700,54 +697,85 @@ def test_a_failed_download_fails_the_run(
         raise DownloadHTTPError("server error", status_code=503)
 
     monkeypatch.setattr(_age_structure, "_download_worldpop_member", refused)
-    context = s2.context(tmp_path, metric_crs=s2.CRS, **FIXED)
     with pytest.raises(DownloadHTTPError):
-        UrbanHeatLoader().derive(context, setup["upstreams"])
+        s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
 
 
-def test_the_season_comes_from_the_climate_of_the_region(
+def test_the_season_and_the_scenes_are_the_layers(
     tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(chelsa, "URL", s2.chelsa_months(tmp_path, hottest_first=7))
-    context = s2.context(
-        tmp_path, metric_crs=s2.CRS, season="chelsa_tasmax", scale_m=200.0
+    layers, batch = s2.run_heat_with_layers(
+        tmp_path,
+        setup["upstreams"],
+        metric_crs=s2.CRS,
+        season="chelsa_tasmax",
+        scale_m=200.0,
     )
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
-    assert batch.details_json["hot_season"] == ["2025-07-01", "2025-11-01"]
-    assert len(batch.details_json["monthly_tasmax"]) == 12
+    details = batch.details_json
+    assert details["season"] == "chelsa_tasmax"
+    assert details["hot_season"] == ["2025-07-01", "2025-11-01"]
+    assert len(details["monthly_tasmax"]) == 12
+    for name, role in (
+        ("landsat", "landsat_hot_season"),
+        ("sentinel2", "s2_hot_season"),
+    ):
+        (sentinel,) = layers[role].features
+        assert details[f"{name}_scene_ids"] == sentinel.attributes_json["scene_ids"]
+        assert (
+            details[f"{name}_scenes_with_clear_pixels"]
+            == sentinel.attributes_json["scenes_with_clear_pixels"]
+        )
+    assert _values(batch)[setup["region"], "hot_season_start"] == "2025-07-01"
 
 
-def test_the_source_is_the_season_and_both_scene_lists(
+def _on_layers(tmp_path: Path, setup: dict[str, Any], **params: Any) -> dict[str, Any]:
+    """Heat's upstreams with the two layers already built."""
+    layers = s2.run_hot_season(tmp_path, setup["upstreams"], **FIXED | params)
+    return setup["upstreams"] | {
+        role: s2.layer_upstream(batch) for role, batch in layers.items()
+    }
+
+
+def test_heat_searches_no_scene_and_builds_no_composite(
     tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(chelsa, "URL", s2.chelsa_months(tmp_path, hottest_first=7))
-    params = UrbanHeatLoader.resolve_runtime_params({"year": 2025}, setup["upstreams"])
+    upstreams = _on_layers(tmp_path, setup)
 
-    def source() -> Any:
-        return UrbanHeatLoader.resolve_source_with_context(
-            params,
-            cache_catalog_path=None,
-            cache_enabled=False,
-            source_update_mode="use_available",
-        )
+    def unreachable(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("heat read the imagery itself")
 
-    found = source()
-    assert found.metadata["hot_season"] == ["2025-07-01", "2025-11-01"]
-    assert source().identity_sha256 == found.identity_sha256
-    for sensor in ("landsat-c2-l2", "sentinel-2-c1-l2a"):
-        setup["scenes"][sensor] = []
-        assert source().identity_sha256 != found.identity_sha256
+    monkeypatch.setattr(httpx, "post", unreachable)
+    monkeypatch.setattr(sentinel2, "search", unreachable)
+    monkeypatch.setattr(sentinel2, "index_pass_on_tiles", unreachable)
+    monkeypatch.setattr(landsat, "search", unreachable)
+    monkeypatch.setattr(landsat, "scene_reader", unreachable)
+    monkeypatch.setattr(composite, "build_composite", unreachable)
+    monkeypatch.setattr(chelsa, "monthly_tasmax", unreachable)
+    monkeypatch.setattr("ghsci.imagery.read.block_store", unreachable)
+    batch = UrbanHeatLoader().derive(
+        s2.context(tmp_path, metric_crs=s2.CRS, scale_m=200.0), upstreams
+    )
+    assert {"lst_c", "albedo", "ndvi_hot", "ndbi"} <= set(
+        batch.details_json["keys_written"]
+    )
+    # the layers' files are the layers' to keep
+    assert [m.member_name for a in batch.required_artifacts for m in a.members] == [
+        "lcz.tif"
+    ]
 
 
-def test_a_later_year_takes_the_last_season_that_has_ended(
+def test_layers_of_different_seasons_stop_heat(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
-    today = date.today()
-    context = s2.context(
-        tmp_path, metric_crs=s2.CRS, **FIXED | {"year": today.year + 1}
-    )
-    batch = UrbanHeatLoader().derive(context, setup["upstreams"])
-    assert date.fromisoformat(batch.details_json["hot_season"][1]) <= today
+    upstreams = _on_layers(tmp_path, setup)
+    (sentinel,) = upstreams["landsat_hot_season"].applied["features"]
+    moved = sentinel.attributes_json | {"period": ["2025-07-01", "2025-11-01"]}
+    upstreams["landsat_hot_season"].applied["features"] = [
+        sentinel.model_copy(update={"attributes_json": moved})
+    ]
+    with pytest.raises(ValueError, match="different seasons.*Run again"):
+        UrbanHeatLoader().derive(s2.context(tmp_path, scale_m=200.0), upstreams)
 
 
 def test_every_project_plans_the_loader() -> None:
@@ -788,6 +816,45 @@ def test_the_loader_is_planned_after_the_grid() -> None:
     assert "metric_crs" not in params
     assert params["region_record_ref"] == "project_region"
     assert params["acquisition_region_record_ref"] != "project_region"
+
+
+def test_each_setting_goes_to_the_loader_that_uses_it() -> None:
+    config = make_project_config().model_copy(
+        update={
+            "urban_heat": UrbanHeatConfig(
+                season="fixed", season_start_month=7, scale_m=500
+            )
+        }
+    )
+    config.region.buffer_m = 1600
+    roles = [
+        c.__loader_spec__.integration_role  # type: ignore[attr-defined]
+        for c in planned_loader_classes(config)
+    ]
+    identities = loader_settings_identities(config)
+    for layer in ("landsat_hot_season", "s2_hot_season"):
+        assert roles.index("urban_heat") > roles.index(layer) > roles.index("region")
+        params = identities[layer]
+        assert (params["season"], params["season_start_month"]) == ("fixed", 7)
+        assert params["year"] == config.target_year
+        assert "scale_m" not in params
+        # the climate over the region itself, the scenes over the buffered one
+        assert params["region_record_ref"] == "project_region"
+        assert params["acquisition_region_record_ref"] != "project_region"
+    # the season is the layers': heat reads it from their features
+    assert not {"season", "season_start_month"} & set(identities["urban_heat"])
+
+
+def test_the_climate_store_reaches_the_layers_and_is_not_a_setting() -> None:
+    config = make_project_config()
+    params = _settings_only_args(config).params_by_role
+    for layer in ("landsat_hot_season", "s2_hot_season"):
+        assert params[layer]["fetch_cache_dir"] == "<cache>"
+        # where the means are kept is not what is built: out of the identity
+        assert not {
+            k for k in loader_settings_identities(config)[layer] if "cache" in k
+        }
+    assert "fetch_cache_dir" not in params["urban_heat"]
 
 
 def test_an_explicit_year_is_used_as_given() -> None:

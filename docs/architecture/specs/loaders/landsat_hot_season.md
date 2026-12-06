@@ -71,14 +71,20 @@ Computer's and the collection `landsat-c2-l2`, neither a parameter
 
 As `s2_hot_season`, with the sensor's own search, grid and reader:
 
-- **Search.** Every Tier 1 Landsat 8 and 9 Collection 2 Level-2 scene of the season over
-  the acquisition bounds (`ghsci.imagery.landsat.search`).
-- **Grid.** The scenes' own 30 m pixels over the acquisition polygon
-  (`landsat.covering_grid`).
-- **Composite.** Land surface temperature (°C) and albedo (Liang's shortwave formula on
-  surface reflectance), on the pixels `QA_PIXEL` and `QA_RADSAT` give as clear, water
-  excluded (`landsat.scene_reader`). The mean of the clear readings per pixel, then the count per
-  pixel, for each: four bands, `["lst_c", "albedo", "lst_c_count", "albedo_count"]`.
+- **Read.** Every Tier 1 `L2SP` Landsat 8 and 9 scene of the season over the acquisition polygon's
+  bounds, from Planetary Computer's `landsat-c2-l2` with an anonymous token per storage account.
+  The grid is 30 m, in the CRS most scenes carry, on the pixels most of them have
+  (`ghsci.imagery.landsat.covering_grid`). Each scene is read on its own pixels, a block at a
+  time through the shared image block store (`CACHING.md`), the quality band first: a block with
+  no clear pixel is not downloaded. A scene of the next UTM zone is moved onto the grid in
+  memory, each grid pixel taking the scene pixel that holds its centre. Nothing is warped
+  remotely. A pixel counts where `QA_PIXEL` bits 0-4
+  and 7 (fill, dilated cloud, cirrus, cloud, shadow, water) and `QA_RADSAT` are clear and the
+  thermal band has a value. Land surface temperature is the thermal band in °C. Albedo is
+  `(0.356 blue + 0.130 red + 0.373 nir + 0.085 swir1 + 0.072 swir2 - 0.0018) / 1.016` on surface
+  reflectance. Each layer is the mean over the season.
+  The file's four bands are `["lst_c", "albedo", "lst_c_count", "albedo_count"]`: the two
+  means, then the clear readings behind each.
 - **File.** `landsat.tif`, kept under a key of the recipe version, the sensor, the grid
   and the scene-id list.
 

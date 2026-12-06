@@ -63,7 +63,10 @@ def kept_monthly_tasmax(
         for month, mean in enumerate(monthly, start=1):
             if not math.isfinite(mean):
                 raise ValueError(
-                    f"CHELSA has no temperature over the region for month {month}"
+                    f"CHELSA has no temperature over the region for month {month}, so "
+                    "the hot season cannot be found from the climate. Set the months "
+                    "in the project (urban_heat.season: fixed, with "
+                    "season_start_month)."
                 )
         return monthly
 
@@ -83,7 +86,7 @@ def kept_monthly_tasmax(
         artifact_kind="chelsa_monthly_tasmax",
         producer="ghsci.imagery.chelsa",
         producer_version=VERSION,
-        input_manifest={"region": region.wkb_hex},
+        input_manifest={"release": VERSION},
     )
     return [float(mean) for mean in json.loads((kept.root_path / _KEPT).read_text())]
 
