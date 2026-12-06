@@ -61,6 +61,8 @@ const STEPS: Record<string, string> = {
 	ndvi_year: 'NDVI, year (Sentinel-2)',
 	greenness: 'Measure vegetation greenness',
 	custom_areas: 'Load custom areas',
+	s2_hot_season: 'Vegetation and built-up, hot season (Sentinel-2)',
+	landsat_hot_season: 'Surface temperature, hot season (Landsat)',
 	urban_heat: 'Measure urban heat',
 	poi: 'Extract destinations',
 	raster_grid: 'Build population grid',
@@ -77,7 +79,7 @@ const SOURCES: Record<string, string> = {
 
 /** The loaders whose product is a stored raster layer that other steps read: the
  *  panel lists them apart, between the sources and the processing. */
-export const LAYER_ROLES: readonly string[] = ['ndvi_year'];
+export const LAYER_ROLES: readonly string[] = ['ndvi_year', 's2_hot_season', 'landsat_hot_season'];
 
 /** The order a run builds in, so the panel lists steps the way they happen
  *  rather than by node_ref. */
@@ -91,6 +93,8 @@ export const LOADER_ORDER = [
 	'custom_areas',
 	'poi',
 	'raster_grid',
+	's2_hot_season',
+	'landsat_hot_season',
 	'urban_heat',
 	'gtfs',
 	'sample_points'
@@ -271,6 +275,8 @@ const LOADER_NOUNS: Record<string, () => string> = {
 	ndvi_year: m.layer_ndvi_year,
 	greenness: m.settings_section_green_space,
 	custom_areas: m.settings_section_custom_areas,
+	s2_hot_season: m.layer_s2_hot_season,
+	landsat_hot_season: m.layer_landsat_hot_season,
 	urban_heat: m.urban_heat_label,
 	poi: m.map_layer_poi,
 	raster_grid: m.map_layer_population,
