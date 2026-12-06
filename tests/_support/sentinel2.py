@@ -755,15 +755,16 @@ def ndvi_year_context(
 
 
 def layer_upstream(batch: CuratedWriteBatch) -> LoaderRunResult:
-    """The layer loader's result as the loader downstream receives it."""
+    """A layer loader's result as the loader downstream receives it."""
     (write,) = batch.features
-    row = feature("ndvi_year", "ndvi_year", box(0, 0, 1, 1)).model_copy(
+    slug = write.type_slug
+    row = feature(slug, slug, box(0, 0, 1, 1)).model_copy(
         update={
             "geometry_wkb_hex": write.geometry_wkb_hex,
             "attributes_json": write.attributes_json,
         }
     )
-    return upstream("ndvi_year", [row])
+    return upstream(slug, [row])
 
 
 def run_ndvi_year(
@@ -773,3 +774,56 @@ def run_ndvi_year(
 
     batch = NdviYearLoader().derive(ndvi_year_context(tmp_path, **params), upstreams)
     return layer_upstream(batch)
+
+
+# ---- The two hot-season layers, as heat's upstreams ----
+
+HOT_SEASON_TYPE_IDS = {
+    "landsat_hot_season": FeatureTypeId(UUID(int=0x4C414E44)),
+    "s2_hot_season": FeatureTypeId(UUID(int=0x53324853)),
+}
+
+
+def hot_season_loaders() -> dict[str, Any]:
+    from ghsci.loaders.builtins.hot_season import (
+        LandsatHotSeasonLoader,
+        S2HotSeasonLoader,
+    )
+
+    return {
+        "landsat_hot_season": LandsatHotSeasonLoader,
+        "s2_hot_season": S2HotSeasonLoader,
+    }
+
+
+def hot_season_context(
+    tmp_path: Path,
+    role: str,
+    *,
+    cache_dir: Path | None = None,
+    cache_catalog_path: Path | None = None,
+    **params: Any,
+) -> LoaderContext:
+    """``context`` for one hot-season layer loader, with its own parameters out of
+    ``params``."""
+    fields = hot_season_loaders()[role].PARAMS.model_fields
+    return context(
+        tmp_path,
+        cache_dir=cache_dir,
+        cache_catalog_path=cache_catalog_path,
+        feature_type_id=str(HOT_SEASON_TYPE_IDS[role]),
+        **{k: v for k, v in params.items() if k in fields},
+    )
+
+
+def run_hot_season(
+    tmp_path: Path, upstreams: dict[str, Any], **params: Any
+) -> dict[str, CuratedWriteBatch]:
+    """Both hot-season layers, by role."""
+    return {
+        role: loader().derive(
+            hot_season_context(tmp_path, role, **params),
+            {"region": upstreams["region"]},
+        )
+        for role, loader in hot_season_loaders().items()
+    }
