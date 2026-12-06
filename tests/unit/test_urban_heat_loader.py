@@ -731,7 +731,9 @@ def test_the_season_and_the_scenes_are_the_layers(
 
 def _on_layers(tmp_path: Path, setup: dict[str, Any], **params: Any) -> dict[str, Any]:
     """Heat's upstreams with the two layers already built."""
-    layers = s2.run_hot_season(tmp_path, setup["upstreams"], **FIXED | params)
+    layers = s2.run_hot_season(
+        tmp_path, setup["upstreams"], season="fixed", season_start_month=6, **params
+    )
     return setup["upstreams"] | {
         role: s2.layer_upstream(batch) for role, batch in layers.items()
     }
@@ -862,3 +864,12 @@ def test_an_explicit_year_is_used_as_given() -> None:
         update={"urban_heat": UrbanHeatConfig(year=2019)}
     )
     assert loader_settings_identities(config)["urban_heat"]["year"] == 2019
+
+
+def test_a_parameter_no_loader_takes_is_refused(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """The helper shares parameters out between three loaders: a misspelt one must
+    not vanish and leave the test running on a default."""
+    with pytest.raises(TypeError, match="scale_n"):
+        s2.run_heat(tmp_path, setup["upstreams"], scale_n=200.0)
