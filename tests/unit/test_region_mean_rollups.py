@@ -117,7 +117,13 @@ def test_a_plain_mean_over_the_cities_squares_is_worded_as_one() -> None:
     assert _basis(_spec("pop_walkability")) == "per_person"
     assert _basis(_spec("local_walkability")) == "per_cell"
     assert _basis(_spec("region_area_sqkm")) == "direct"
-    assert set(BASIS_NOTES) == {"per_person", "per_square", "per_cell", "direct"}
+    assert set(BASIS_NOTES) == {
+        "per_person",
+        "per_square",
+        "per_cell",
+        "per_km_square",
+        "direct",
+    }
 
 
 def test_they_are_published_with_their_own_copy_and_a_whole_city_figure_only() -> None:

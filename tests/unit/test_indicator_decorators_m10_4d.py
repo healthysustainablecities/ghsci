@@ -112,7 +112,7 @@ def test_total_v1_indicator_count_after_4d() -> None:
     adds its access family (4) and green cover at grid and region (2): 117; urban heat
     adds its 16 grid indicators and 15 of them at the region: 148. The share of
     people with a heat index adds its grid flag and its regional share: 150."""
-    assert len(_all_specs()) == 152
+    assert len(_all_specs()) == 156
 
 
 # ---- Phase 2 grid/city promotions ----------------------------------

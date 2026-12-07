@@ -9,7 +9,7 @@ upstream_loaders: [landsat_hot_season, raster_grid, region, s2_hot_season]
 optional_upstream_loaders: []
 produces_feature_types: []
 produces_relationship_kinds: []
-produces_observation_keys: [albedo, cdr, heat_land_share, hot_season_end, hot_season_start, imr, lcz_rank, lst_c, ndbi, ndvi_hot, pop_density, popv_pct, shdi]
+produces_observation_keys: [albedo, albedo_cell, cdr, heat_land_share, hot_season_end, hot_season_start, imr, lcz_rank, lst_c, lst_c_cell, ndbi, ndbi_cell, ndvi_hot, ndvi_hot_cell, pop_density, popv_pct, shdi]
 parameters_model: UrbanHeatLoaderParams
 parameters_fields:
   [acquisition_region_record_ref, metric_crs, region_record_ref, scale_m, year]
@@ -43,7 +43,8 @@ through `ghsci.imagery.layers.Layer`. The season is theirs too.
 - **Produces** — no features or relationships; observations `lst_c` (°C), `albedo`,
   `ndvi_hot`, `ndbi`, `pop_density` (people per km²), `lcz_rank` (1 to 17), `popv_pct` (percent)
   `cdr` (children per 100 people aged 15 to 64), `shdi` and `imr` (0 to 100, higher meaning
-  more deprived) and `heat_land_share` (0 to 1) on grid cells, and `hot_season_start`,
+  more deprived) and `heat_land_share` (0 to 1) on grid cells, the four satellite layers again
+  on each cell's own pixels (`lst_c_cell`, `albedo_cell`, `ndvi_hot_cell`, `ndbi_cell`), and `hot_season_start`,
   `hot_season_end` (text, ISO dates; the end is the day after the season) on the region
 - **Runs when** — always; the data source is registered with the `custom` role, as the
   other derived chain links
@@ -111,6 +112,11 @@ The single `derive` step:
    a cell wholly on a square with no value has none, where a mean over valid pixels would otherwise
    take the neighbour's whole value from that sliver. A cell with a value keeps it. A real cell under
    about 3 m across on a 1 km square would read as having no value.
+   The four satellite layers are also written per cell from the layer's own land pixels, under
+   the key with `_cell` after it (`lst_c_cell`, `albedo_cell`, `ndvi_hot_cell`, `ndbi_cell`): the
+   coverage-weighted mean of the pixels in the cell, no square in between. These are for the
+   maps of the inputs only. The index, its three scores and the city figures read the squares'
+   keys, so the published 1 km scale of the method does not move.
 10. `lcz_rank`: Demuzere et al.'s global map v3.0.0, the window of its own pixels under the lattice
    read from Zenodo in its own CRS, nothing resampled, and cached (Tier 2) by the lattice. A repair
    (`force_refresh` alone) does not read the map again; `force_redownload` does. Each

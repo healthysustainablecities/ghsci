@@ -43,6 +43,7 @@ from ghsci.indicators._metric_labels import (
 from ghsci.indicators.decorator import IndicatorDefinitionError, IndicatorSpec
 from ghsci.indicators.idl import IndicatorResultInput, ObservationInput
 from ghsci.indicators.registry import IndicatorRegistry, indicator_registry
+from ghsci.loaders.builtins.urban_heat import OWN_PIXELS
 
 # Finest → coarsest. ``sample_point`` ⊂ ``grid_cell`` ⊂ ``region``.
 _GRAIN_ORDER = {"sample_point": 0, "grid_cell": 1, "region": 2}
@@ -129,14 +130,10 @@ def _basis(spec: IndicatorSpec) -> str:
     return "direct"
 
 
-#: ``UrbanHeatLoader``'s mark for an observation measured on a cell's own pixels.
-_OWN_PIXELS = "_cell"
-
-
 def _on_own_pixels(spec: IndicatorSpec) -> bool:
     observed = [i for i in spec.inputs.values() if isinstance(i, ObservationInput)]
     return bool(observed) and all(
-        i.attribute_key.endswith(_OWN_PIXELS) for i in observed
+        i.attribute_key.endswith(OWN_PIXELS) for i in observed
     )
 
 

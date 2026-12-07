@@ -306,7 +306,7 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +1 (results by area): ``area_pop_all_cities_walkability`` reads
         # ``population_total``.
         # +1 (urban heat): the people of the area twin of the with-an-index share.
-        "observation_values_pushdown": 72,
+        "observation_values_pushdown": 76,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (
