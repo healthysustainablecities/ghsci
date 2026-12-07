@@ -5,13 +5,19 @@
 	// classes and the legend (`RasterLegend`) are the reader's, and the pointer
 	// reads the pixel it is on.
 	//
-	// The picture is a MapLibre canvas source: one canvas and its four corners. (An
-	// image source would fetch a `data:` address, which the app's content security
-	// policy rightly refuses.) The server warped the band to the map's projection,
-	// so the corners are exact, and `nearest` keeps a pixel a pixel at every zoom
-	// instead of blurring neighbours.
-	import { CanvasSource, getMapContext, Popup, RasterLayer } from 'svelte-maplibre-gl';
-	import type { MapMouseEvent } from 'maplibre-gl';
+	// The picture is a MapLibre canvas source: one canvas and its four corners. The
+	// server warped the band to the map's projection, so the corners are exact, and
+	// `nearest` keeps a pixel a pixel at every zoom instead of blurring neighbours.
+	//
+	// It is added to the map by hand, not through svelte-maplibre-gl's components.
+	// Those carry every source they own into the next style when the basemap
+	// changes, and MapLibre refuses a style that holds a canvas source, so the
+	// change would not happen. (An image source would be legal there, but it fetches
+	// its address, and the content security policy rightly refuses `data:`.) Left
+	// out of the next style, the picture is simply put back once that style is in.
+	import { untrack } from 'svelte';
+	import { getMapContext, Popup } from 'svelte-maplibre-gl';
+	import type { Map as MaplibreMap, MapMouseEvent } from 'maplibre-gl';
 	import {
 		layerRasterQuery,
 		layersManifestQuery,
@@ -24,7 +30,7 @@
 		rasterScale,
 		resolveLayerStyle
 	} from './layerCatalog';
-	import { cornersOf, decodeRaster, paintRaster, rasterValues, valueAt } from './raster';
+	import { cornersOf, paintRaster, rasterValues, valueAt } from './raster';
 
 	let {
 		projectId,
@@ -37,27 +43,83 @@
 	const raster = layerRasterQuery(() =>
 		manifest.data?.pipeline_running ? null : (layer.raster_url ?? null)
 	);
-	const grid = $derived(raster.data ? decodeRaster(raster.data) : null);
-	const prefs = $derived(prefsStore.prefs);
-	const scale = $derived(
-		grid ? rasterScale(layer.type_slug, layer.value_unit, prefs, rasterValues(grid)) : null
+	const grid = $derived(raster.data ?? null);
+	const values = $derived(grid ? rasterValues(grid) : []);
+	const scale = $derived(rasterScale(layer.type_slug, layer.value_unit, prefsStore.prefs, values));
+	// The scale as text: a preference that does not move it (this layer's opacity,
+	// another layer's colour) then paints nothing again.
+	const scaleKey = $derived(scale ? JSON.stringify(scale) : '');
+	const opacity = $derived(
+		resolveLayerStyle(layer.type_slug, layer.color, prefsStore.prefs).opacity
 	);
-	const opacity = $derived(resolveLayerStyle(layer.type_slug, layer.color, prefs).opacity);
 
 	const picture = $derived.by(() => {
-		if (!grid || !scale) return null;
+		if (!grid || !scaleKey) return null;
+		const painted = untrack(() => scale);
+		if (!painted) return null;
 		const canvas = document.createElement('canvas');
 		canvas.width = grid.width;
 		canvas.height = grid.height;
 		const pixels = new ImageData(grid.width, grid.height);
-		pixels.data.set(paintRaster(grid, scale));
+		pixels.data.set(paintRaster(grid, painted));
 		canvas.getContext('2d')?.putImageData(pixels, 0, 0);
 		return { canvas, coordinates: cornersOf(grid) };
 	});
 
-	// The value under the pointer, unless a line, a point or a cell drawn above is
-	// under it too: that feature's own card is the answer there (`MapHover`).
 	const mapContext = getMapContext();
+	const sourceId = $derived(layer.type_slug);
+	const layerId = $derived(`${layer.type_slug}:raster`);
+
+	$effect(() => {
+		const map = mapContext.map;
+		if (!map || !picture) return;
+		const shown = picture;
+		const source = sourceId;
+		const id = layerId;
+		const put = (target: MaplibreMap) => {
+			if (!target.style?._loaded || target.getSource(source)) return;
+			target.addSource(source, {
+				type: 'canvas',
+				canvas: shown.canvas,
+				coordinates: shown.coordinates,
+				animate: false
+			});
+			target.addLayer(
+				{
+					id,
+					type: 'raster',
+					source,
+					paint: {
+						'raster-opacity': untrack(() => opacity),
+						'raster-resampling': 'nearest',
+						'raster-fade-duration': 0
+					}
+				},
+				target.getLayer(beforeId) ? beforeId : undefined
+			);
+		};
+		const again = () => put(map);
+		mapContext.waitForStyleLoaded(put);
+		// A new basemap is a new style without this picture: put it back.
+		map.on('styledata', again);
+		return () => {
+			map.off('styledata', again);
+			if (!map.style) return;
+			if (map.getLayer(id)) map.removeLayer(id);
+			if (map.getSource(source)) map.removeSource(source);
+		};
+	});
+
+	$effect(() => {
+		const value = opacity;
+		const map = mapContext.map;
+		if (picture && map?.getLayer(layerId)) map.setPaintProperty(layerId, 'raster-opacity', value);
+	});
+
+	// The value under the pointer, unless a line, a point or a cell drawn above is
+	// under it too: that feature's own card is the answer there (`MapHover`). Paint
+	// layers are named `<source>:<kind>` (`paintLayerIds`); the boundary is one of
+	// them and has nothing to say of a pixel.
 	let read = $state<{ lngLat: [number, number]; value: number } | null>(null);
 	$effect(() => {
 		const map = mapContext.map;
@@ -69,7 +131,7 @@
 				value !== null &&
 				map
 					.queryRenderedFeatures(event.point)
-					.some((feature) => feature.layer.id.includes(':') && feature.source !== layer.type_slug);
+					.some(({ layer: hit }) => hit.id.includes(':') && !hit.id.startsWith('region'));
 			read =
 				value === null || covered ? null : { lngLat: [event.lngLat.lng, event.lngLat.lat], value };
 		};
@@ -84,27 +146,6 @@
 	});
 </script>
 
-{#if picture}
-	<!-- Keyed on the picture: a canvas source reads its canvas once (`animate` off). -->
-	{#key picture}
-		<CanvasSource
-			id={layer.type_slug}
-			canvas={picture.canvas}
-			coordinates={picture.coordinates}
-			animate={false}
-		>
-			<RasterLayer
-				id={`${layer.type_slug}:raster`}
-				{beforeId}
-				paint={{
-					'raster-opacity': opacity,
-					'raster-resampling': 'nearest',
-					'raster-fade-duration': 0
-				}}
-			/>
-		</CanvasSource>
-	{/key}
-{/if}
 {#if read}
 	<Popup
 		lnglat={read.lngLat}

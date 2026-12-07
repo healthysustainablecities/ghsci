@@ -9,6 +9,10 @@ export type SurfaceLayer = Pick<LayerManifestEntry, 'type_slug' | 'surface' | 'z
 	shownAt?: number;
 };
 
+/** The mark in the draw order every raster is placed before: mounted first in the
+ *  map, so it is under each line, point, cell and result. */
+export const UNDER_VECTORS = 'input-layers:floor';
+
 let clock = 0;
 /** A stamp later than every earlier one, for the layer just switched on. */
 export const nextShown = (): number => (clock += 1);

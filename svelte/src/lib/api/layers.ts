@@ -8,6 +8,7 @@ import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
+import { decodeRaster } from '#lib/components/layers/raster.js';
 
 // These mirror the backend response models 1:1, so source them from the generated
 // OpenAPI client (`components['schemas']`) rather than re-declaring them — that way
@@ -78,6 +79,8 @@ export function layerRasterQuery(url: () => string | null) {
 			queryKey: ['layer-raster', address],
 			enabled: browser && !!address,
 			staleTime: Infinity,
+			// Decoded once per answer, for the picture, the legend and the pointer.
+			select: decodeRaster,
 			queryFn: async () =>
 				unwrap(
 					await api.GET('/api/v1/projects/{project_id}/layers/{type_slug}/raster', {

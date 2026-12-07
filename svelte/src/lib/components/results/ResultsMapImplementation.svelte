@@ -8,7 +8,7 @@
 	import type * as GeoJSON from 'geojson';
 	import type { Map as MlMap, FillLayerSpecification, LineLayerSpecification } from 'maplibre-gl';
 	import { untrack } from 'svelte';
-	import { VectorTileSource, FillLayer, LineLayer } from 'svelte-maplibre-gl';
+	import { BackgroundLayer, VectorTileSource, FillLayer, LineLayer } from 'svelte-maplibre-gl';
 	import BaseMap from '#lib/components/map/BaseMap.svelte';
 	import type { MapBbox } from '#lib/components/map/mapCamera.js';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
@@ -31,6 +31,7 @@
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import MapHover from '#lib/components/map/MapHover.svelte';
 	import ManifestLayers from '#lib/components/layers/ManifestLayers.svelte';
+	import { UNDER_VECTORS } from '#lib/components/layers/surfaces.js';
 	import type { LayerManifestEntry } from '#lib/api/layers.js';
 	import { creditHtml, projectAttributionQuery } from '#lib/api/attribution.js';
 	import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
@@ -399,6 +400,12 @@
 	showStyleControl
 	showNavigationControl
 >
+	<!-- Where a raster input goes in the draw order. A layer switched on later is
+		 added on top of the map, and a picture of the whole city there would hide
+		 every line, point and result; it is placed before this mark, which is mounted
+		 first and always, so it is under all of them. -->
+	<BackgroundLayer id={UNDER_VECTORS} layout={{ visibility: 'none' }} />
+
 	<!-- Inputs first: lower in the draw order, so the indicator surface paints on
 		 top of the context it was computed from. -->
 	{#if manifestLayers.length}

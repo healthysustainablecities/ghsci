@@ -4,17 +4,27 @@ import type { ProjectWorkspaceManifest } from '#lib/api/workspace.js';
 import type { VisibleLayer } from '#lib/analysis/workspace.js';
 import { aoiBounds } from '#lib/components/map/aoi.js';
 import { regionPreviewable } from '#lib/region/previewable.js';
-import { loadLayerVisibility, saveLayerVisibility } from '#lib/stores/exploreLayerVisibility.js';
+import {
+	loadLayerVisibility,
+	loadTopSurface,
+	saveLayerVisibility,
+	saveTopSurface
+} from '#lib/stores/exploreLayerVisibility.js';
+import { nextShown, topSurface } from '#lib/components/layers/surfaces.js';
 
 type PreparedLayers = ProjectWorkspaceManifest['prepared_layers'];
 
+/** `top`: the surface that was drawn when the choices were saved. It is stamped as
+ *  switched on last, so a reload or a new generation keeps it on top. */
 export function seedAnalysisLayers(
 	entries: NonNullable<PreparedLayers['items']>,
-	saved: Record<string, boolean>
+	saved: Record<string, boolean>,
+	top: string | null = null
 ): VisibleLayer[] {
 	return entries.map((layer) => ({
 		...layer,
-		visible: saved[layer.type_slug] ?? layer.type_slug === 'region'
+		visible: saved[layer.type_slug] ?? layer.type_slug === 'region',
+		...(layer.type_slug === top ? { shownAt: nextShown() } : {})
 	}));
 }
 
@@ -73,7 +83,7 @@ export function createAnalysisLayersController(
 		if (!entries.length || key === seededKey) return;
 		seededKey = key;
 		const saved = loadLayerVisibility(id);
-		layers = seedAnalysisLayers(entries, saved);
+		layers = seedAnalysisLayers(entries, saved, loadTopSurface(id));
 	});
 
 	$effect(() => {
@@ -83,6 +93,7 @@ export function createAnalysisLayersController(
 				id,
 				Object.fromEntries(layers.map((layer) => [layer.type_slug, layer.visible]))
 			);
+			saveTopSurface(id, topSurface(layers));
 		}
 	});
 

@@ -432,8 +432,8 @@ export function rasterScale(
 	prefs: MapPrefs,
 	values: number[]
 ): ChoroplethScale | null {
+	if (values.length === 0) return null;
 	const fixed = fixedScaleFor(unit);
-	if (!fixed && values.length === 0) return null;
 	const cls = fixed?.classification ?? resolveClassification(slug, prefs);
 	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes), fixed?.domain);
 }

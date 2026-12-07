@@ -11,8 +11,7 @@
 	import GeoJsonLayer from './GeoJsonLayer.svelte';
 	import MvtLayer from './MvtLayer.svelte';
 	import RasterLayer from './RasterLayer.svelte';
-	import { topSurface } from './surfaces';
-	import { BackgroundLayer } from 'svelte-maplibre-gl';
+	import { topSurface, UNDER_VECTORS } from './surfaces';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
 	import type { LayerManifestEntry } from '#lib/api/layers.js';
 
@@ -44,13 +43,8 @@
 	// Of the layers that paint the whole city, only the one switched on last is
 	// drawn: the others would be hidden under it, and say so in the panel.
 	const top = $derived(topSurface(layers));
-	// Where a raster goes in the draw order. A layer switched on later is added on
-	// top of the map, and a picture of the whole city there would hide every line
-	// and point; it is placed before this mark, which is under all of them.
-	const UNDER_VECTORS = 'input-layers:floor';
 </script>
 
-<BackgroundLayer id={UNDER_VECTORS} layout={{ visibility: 'none' }} />
 {#each ordered as layer (layer.type_slug)}
 	{#if layer.visible && (!layer.surface || layer.type_slug === top)}
 		{#if layer.type_slug === 'region'}

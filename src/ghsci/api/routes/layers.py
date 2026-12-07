@@ -4,6 +4,8 @@
   counts; data-readiness signal).
 - ``GET /api/v1/projects/{id}/layers/{type_slug}/geojson`` — a GeoJSON
   FeatureCollection for a ``geojson``-transport layer.
+- ``GET /api/v1/projects/{id}/layers/{type_slug}/raster`` — one band's values
+  for a ``raster``-transport layer (a satellite composite).
 
 ``async def`` endpoints: every DuckDB read runs through the app-owned DB
 execution gate (``get_db_gate``), off the event loop and bounded, so a busy
@@ -424,14 +426,15 @@ async def get_layer_raster(
     def _read() -> dict[str, Any] | None:
         return raster_file(open_project_backend_or_404(request, project_id), type_slug)
 
-    facts = await get_db_gate(request).run(_read, label="layers:raster")
-    path = Path(str(facts["path"])) if facts else None
-    if facts is None or path is None or not path.is_file():
+    facts = await get_db_gate(request).run(_read, label="layers:raster") or {}
+    path = Path(str(facts.get("path") or ""))
+    bands = list(facts.get("bands") or [])
+    if not path.is_file() or band_name not in bands:
         raise NotFoundError(
             f"layer {type_slug!r} has no file to draw",
             context={"type_slug": type_slug, "project_id": str(project_id)},
         )
-    band = list(facts["bands"]).index(band_name) + 1
+    band = bands.index(band_name) + 1
     # the warp is pure computation: off the event loop, and off the database gate
     raster = await anyio.to_thread.run_sync(
         functools.partial(layer_raster, path, band, scale=scale, unit=unit)

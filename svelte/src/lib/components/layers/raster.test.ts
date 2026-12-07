@@ -34,8 +34,9 @@ describe('a raster layer', () => {
 	});
 
 	test('samples evenly when the band is large', () => {
-		// every second pixel; the one with no value is not a value
-		expect(rasterValues(decodeRaster(raster()), 3)).toEqual([0.1, 0.6]);
+		// every second pixel (the one with no value is not a value), then the band's
+		// lowest and highest, which the sample may have stepped over
+		expect(rasterValues(decodeRaster(raster()), 3)).toEqual([0.1, 0.6, 0.1, 0.9]);
 	});
 
 	test('paints each pixel its class and leaves a gap transparent', () => {

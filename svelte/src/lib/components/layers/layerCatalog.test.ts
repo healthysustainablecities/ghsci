@@ -83,9 +83,9 @@ describe('LAYER_CATALOG', () => {
 		expect([ndvi?.min, ndvi?.max]).toEqual([0, 1]);
 		const heat = rasterScale('landsat_hot_season', 'celsius', prefs(), [20, 25, 30, 35, 40]);
 		expect([heat?.min, heat?.max]).toEqual([20, 40]);
-		// a band with no value has no scale to draw, unless its ruler is fixed
+		// a band with no value has nothing to key, fixed ruler or not
 		expect(rasterScale('s2_hot_season', 'index', prefs(), [])).toBeNull();
-		expect(rasterScale('ndvi_year', 'ndvi', prefs(), [])?.breaks).toHaveLength(4);
+		expect(rasterScale('ndvi_year', 'ndvi', prefs(), [])).toBeNull();
 	});
 
 	it('says a value in its unit', () => {

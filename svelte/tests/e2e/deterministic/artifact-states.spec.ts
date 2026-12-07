@@ -993,6 +993,17 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 	await page.mouse.move(box.x + box.width * 0.56, box.y + box.height * 0.5);
 	await expect(page.getByTestId('raster-value')).toContainText(/NDVI, year\s*0\.\d\d/);
 
+	// another basemap keeps the layer: the map takes the new style, and the pixel
+	// is still read
+	const idles = await mapIdles(page);
+	const basemap = page.getByRole('button', { name: 'Change basemap style' });
+	await basemap.click();
+	await page.getByRole('menuitemradio', { name: 'Bright' }).click();
+	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
+	await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+	await page.mouse.move(box.x + box.width * 0.56, box.y + box.height * 0.5);
+	await expect(page.getByTestId('raster-value')).toContainText(/NDVI, year/);
+
 	// Population on after it covers it; nothing is switched off
 	await page.getByRole('checkbox', { name: 'Show Population' }).check();
 	await expect(page.getByTestId('layer-cover-ndvi_year')).toContainText('Covered by Population');

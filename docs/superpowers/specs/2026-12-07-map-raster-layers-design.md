@@ -83,6 +83,11 @@ drawn at their size, not smoothed; the legend shows the classes the map paints.
 - A raster layer is drawn from its values on a canvas, classified by the choropleth
   kit with the reader's palette. Its row shows its legend while it is visible, and the
   pointer reads the pixel's value.
+- Found in review, and built: the picture is added to the map by hand, so a basemap
+  change keeps working (a canvas source cannot ride in a style); the mark it is placed
+  before is mounted first in the map, so it is under the results too; the surface on top
+  is remembered per project across reloads and new generations; a band with no value at
+  all has no legend.
 - A composite is off when the map first opens; the choice is kept per project as for
   the other layers.
 

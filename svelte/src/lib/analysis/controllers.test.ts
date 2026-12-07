@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
+import { topSurface } from '#lib/components/layers/surfaces.js';
 import { layersSeedKey, seedAnalysisLayers } from './layersController.svelte';
 
 const layer = (type_slug: string): LayerManifestEntry =>
@@ -16,6 +17,18 @@ describe('analysis controllers', () => {
 			{ type_slug: 'population', visible: false },
 			{ type_slug: 'network', visible: true }
 		]);
+	});
+
+	it('keeps the surface that was on top across a reload or a new generation', () => {
+		const surface = (type_slug: string, z_index: number) =>
+			({ ...layer(type_slug), surface: true, z_index }) as LayerManifestEntry;
+		const entries = [surface('ndvi_year', 12), surface('grid_cell', 20)];
+		const saved = { ndvi_year: true, grid_cell: true };
+		// with nothing remembered, the registry's order decides: Population
+		expect(topSurface(seedAnalysisLayers(entries, saved))).toBe('grid_cell');
+		expect(topSurface(seedAnalysisLayers(entries, saved, 'ndvi_year'))).toBe('ndvi_year');
+		// twice over: a later seed does not lose it
+		expect(topSurface(seedAnalysisLayers(entries, saved, 'ndvi_year'))).toBe('ndvi_year');
 	});
 
 	it('re-seeds the layers when a recompute republishes a tile archive under the same generation', () => {

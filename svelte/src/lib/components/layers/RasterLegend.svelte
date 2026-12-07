@@ -7,21 +7,13 @@
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { formatRasterValue, rasterScale } from './layerCatalog';
-	import { decodeRaster, rasterValues } from './raster';
+	import { rasterValues } from './raster';
 
 	let { layer, label }: { layer: LayerManifestEntry; label: string } = $props();
 
 	const raster = layerRasterQuery(() => layer.raster_url ?? null);
-	const scale = $derived(
-		raster.data
-			? rasterScale(
-					layer.type_slug,
-					layer.value_unit,
-					prefsStore.prefs,
-					rasterValues(decodeRaster(raster.data))
-				)
-			: null
-	);
+	const values = $derived(raster.data ? rasterValues(raster.data) : []);
+	const scale = $derived(rasterScale(layer.type_slug, layer.value_unit, prefsStore.prefs, values));
 	const rows = $derived(scale ? legendClasses(scale, null) : []);
 	const text = (value: number) => formatRasterValue(value, layer.value_unit);
 </script>

@@ -29,14 +29,21 @@ export function decodeRaster(
 }
 
 /** The band's values, for classifying: every one, or an even sample of at most
- *  `limit` of them. Quantiles of 20,000 values are the band's own to a pixel. */
+ *  about `limit` of them, always with the band's lowest and highest, so the
+ *  legend's ends are the band's own and no pixel reads outside them. */
 export function rasterValues(grid: RasterGrid, limit = 20_000): number[] {
 	const step = Math.max(1, Math.ceil(grid.data.length / limit));
 	const values: number[] = [];
-	for (let index = 0; index < grid.data.length; index += step) {
+	let low = Infinity;
+	let high = -Infinity;
+	for (let index = 0; index < grid.data.length; index += 1) {
 		const raw = grid.data[index];
-		if (raw !== grid.nodata) values.push(raw / grid.scale);
+		if (raw === grid.nodata) continue;
+		if (raw < low) low = raw;
+		if (raw > high) high = raw;
+		if (index % step === 0) values.push(raw / grid.scale);
 	}
+	if (step > 1 && high >= low) values.push(low / grid.scale, high / grid.scale);
 	return values;
 }
 
@@ -68,8 +75,12 @@ export function paintRaster(grid: RasterGrid, scale: ChoroplethScale): Uint8Clam
 	for (let index = 0; index < grid.data.length; index += 1) {
 		const raw = grid.data[index];
 		if (raw === grid.nodata) continue;
-		const [r, g, b] = colors[classOf(raw / grid.scale, scale.breaks)];
-		pixels.set([r, g, b, 255], index * 4);
+		const color = colors[classOf(raw / grid.scale, scale.breaks)];
+		const at = index * 4;
+		pixels[at] = color[0];
+		pixels[at + 1] = color[1];
+		pixels[at + 2] = color[2];
+		pixels[at + 3] = 255;
 	}
 	return pixels;
 }
