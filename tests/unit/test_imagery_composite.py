@@ -22,7 +22,8 @@ from ghsci.imagery.composite import (
     clear_pixels,
     normalised_difference,
 )
-from ghsci.imagery.read import Grid, read_band, read_onto
+from ghsci.imagery.grid import Grid
+from ghsci.imagery.read import read_band, read_onto
 from ghsci.imagery.sentinel2 import index_pass, passes
 from tests._support import sentinel2 as s2
 

@@ -52,7 +52,7 @@ def utm_box(x0: float, x1: float) -> Any:
 
 
 def inside_square(grid: Any) -> np.ndarray:
-    """The pixels of ``grid`` (a ``ghsci.imagery.read.Grid``) whose centre is in the
+    """The pixels of ``grid`` (a ``ghsci.imagery.grid.Grid``) whose centre is in the
     square."""
     from pyproj import Transformer
 

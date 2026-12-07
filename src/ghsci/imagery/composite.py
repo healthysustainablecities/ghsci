@@ -24,10 +24,10 @@ import numpy.typing as npt
 import rasterio
 
 from ghsci._abort import raise_if_aborted
-from ghsci.imagery.scl import SCL_EXCLUDED as SCL_EXCLUDED  # re-export; see scl.py
+from ghsci.imagery.scl import SCL_EXCLUDED
 
 if TYPE_CHECKING:
-    from ghsci.imagery.read import Grid
+    from ghsci.imagery.grid import Grid
 
 #: Passes read at once unless a caller has measured more.
 DEFAULT_READS = 6

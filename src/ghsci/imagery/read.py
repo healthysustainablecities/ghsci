@@ -16,7 +16,7 @@ from rasterio.vrt import WarpedVRT
 from rasterio.warp import transform_bounds
 from rasterio.windows import Window, intersect
 
-from ghsci.imagery.grid import Grid as Grid  # re-export; defined in grid.py
+from ghsci.imagery.grid import Grid
 from ghsci.imagery.stac import gdal_env
 from ghsci.retrying import RetryPolicy, retry_transient
 

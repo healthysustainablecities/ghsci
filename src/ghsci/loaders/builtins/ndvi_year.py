@@ -12,7 +12,7 @@ open-data pipeline (ADR 0019).
 For the project's year the loader takes every Sentinel-2 L2A scene (Earth Search
 ``sentinel-2-c1-l2a``) over the acquisition region with less than
 ``max_scene_cloud_pct`` scene cloud, masks each scene's non-clear pixels by its scene
-classification (``ghsci.imagery.composite.SCL_EXCLUDED``), and averages every clear
+classification (``ghsci.imagery.scl.SCL_EXCLUDED``), and averages every clear
 NDVI observation per 40 m pixel: the published LPUGS composite, on the buffered extent
 so open spaces at the region's edge are seen. Scenes of one satellite pass are the same
 observation where their tiles overlap, so a pixel counts once per pass

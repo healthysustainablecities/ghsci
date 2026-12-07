@@ -74,7 +74,7 @@ still be measured without Google.
 
 - Values `legacy_ee` and `reviewed` keep their names, so stored drafts and snapshots stay valid; no migration. Only
   `legacy_ee`'s implementation and the default change, plus one new value.
-- `SCL` classes masked: the set `ghsci.imagery.composite.SCL_EXCLUDED` already defines, so "better mask" means the
+- `SCL` classes masked: the set `ghsci.imagery.scl.SCL_EXCLUDED` defines, so "better mask" means the
   same thing in both routes.
 - `ndvi_threshold`, `year`, `max_scene_cloud_pct` keep their meaning for all three. `resolution_m` and the buffered
   acquisition region stay `reviewed`-only, as today.

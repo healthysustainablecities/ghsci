@@ -22,8 +22,8 @@ from ghsci.imagery.composite import (
     normalised_difference,
     reflectance,
 )
+from ghsci.imagery.grid import Grid
 from ghsci.imagery.read import (
-    Grid,
     Lattice,
     common_grid,
     read_band,
