@@ -95,8 +95,9 @@ Three transformation steps, executed in order.
    the identity (`ResolvedSource.content_sha256`), and a download for a pinned
    identity must reproduce those bytes: anything else the URL serves is refused
    before it lands. Geofabrik replaces each region's file under the same URL
-   daily, so once the cache's LRU budget has evicted the pinned extract the URL
-   holds only a newer one. While the clipped PBF cut from the pinned bytes is
+   daily, so once the pinned extract is gone the URL holds only a newer one. The
+   cache's LRU budget never evicts it (see `CACHING.md`); it can still be lost
+   outside the app. While the clipped PBF cut from the pinned bytes is
    still kept, `fetch_raw` does not download: it returns a `RawAsset` with the
    pinned SHA-256 at the extract's cache location, now empty
    (`metadata_json["raw_evicted"] = true`), and `standardize` reads the clip and
