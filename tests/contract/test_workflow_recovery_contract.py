@@ -448,6 +448,9 @@ def test_a_restart_does_not_resurrect_a_cancelled_workflow(
     stored = plane.workflow.get_phase(phase.id)
     assert stored is not None
     assert stored.status == "cancelled"
+    # its steps with it: the one a restart had put back in line is not left ready
+    left = {task.status for task in plane.workflow.list_tasks(stored.id)}
+    assert left <= {"succeeded", "cancelled"}, left
     workflow_row = plane.workflow.get_workflow(workflow.id)
     assert workflow_row is not None
     assert workflow_row.status == "cancelled"
@@ -604,3 +607,7 @@ def test_relaunches_are_bounded_and_end_in_a_visible_failure(
     workflow_row = plane.workflow.get_workflow(workflow.id)
     assert workflow_row is not None
     assert workflow_row.status == "failed"
+    # and it is not left stopped over a step that reads as about to run: this path
+    # settled no task, so the panel showed one at work under a stopped phase
+    left = {task.status for task in plane.workflow.list_tasks(phase.id)}
+    assert left <= {"succeeded", "failed", "skipped", "cancelled"}, left

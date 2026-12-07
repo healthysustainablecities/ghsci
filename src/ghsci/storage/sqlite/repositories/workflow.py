@@ -92,6 +92,13 @@ _STATE_COLUMNS = (
 )
 
 
+#: The verdicts that end a phase short of its work.
+_STOPPED_PHASE_STATUSES = frozenset({"failed", "cancelled", "unavailable"})
+#: A step that has begun and not settled, and one that has not begun.
+_BEGUN = "'running', 'waiting_retry', 'cancelling'"
+_UNBEGUN = "'pending', 'blocked', 'ready'"
+
+
 class SqliteWorkflowRepository:
     """Workflow, phase, task and attempt lifecycle."""
 
@@ -447,24 +454,72 @@ class SqliteWorkflowRepository:
         warning_count: int = 0,
         warning_summary_json: dict[str, Any] | None = None,
     ) -> bool:
-        return (
-            execute(
-                self._con,
-                "UPDATE phase_runs SET status = ?, completed_at = ?, error = ?, "
-                "warning_count = ?, warning_summary_json = ? "
-                "WHERE id = ? AND status NOT IN "
-                "('succeeded', 'failed', 'cancelled', 'skipped', 'unavailable')",
+        with atomic(self._con):
+            won = (
+                execute(
+                    self._con,
+                    "UPDATE phase_runs SET status = ?, completed_at = ?, error = ?, "
+                    "warning_count = ?, warning_summary_json = ? "
+                    "WHERE id = ? AND status NOT IN "
+                    "('succeeded', 'failed', 'cancelled', 'skipped', 'unavailable')",
+                    (
+                        status,
+                        to_timestamp_text(now),
+                        error,
+                        warning_count,
+                        to_json_text(warning_summary_json),
+                        to_uuid_text(phase_run_id),
+                    ),
+                )
+                == 1
+            )
+            if won and status in _STOPPED_PHASE_STATUSES:
+                self._settle_unfinished_tasks(
+                    phase_run_id, cancelled=status == "cancelled", now=now
+                )
+            return won
+
+    def _settle_unfinished_tasks(
+        self, phase_run_id: str, *, cancelled: bool, now: datetime
+    ) -> None:
+        """A phase that stopped runs nothing more: settle what it left unfinished.
+
+        Several paths end a phase short (its worker died, it could not be
+        relaunched, its launcher raised, a restart found it mid-cancel) and only
+        the first settled the steps. The others left a step ``running`` under a
+        ``failed`` phase for good, which every reader showed as still at work.
+        Done here, in the phase's own transaction, no path can forget it.
+
+        A step that had begun did not finish (``failed``); one that had not begun
+        did not run (``skipped``); under a cancelled phase both are ``cancelled``.
+        Their open attempts are closed (``cancelled`` with the phase, else
+        ``interrupted``), so a late answer from one is refused as any answer for a
+        settled step is. It settles what the phase holds at this moment: an
+        executor that outlives the verdict is its launcher's to stop.
+        """
+        phase = to_uuid_text(phase_run_id)
+        at = to_timestamp_text(now)
+        self._con.execute(
+            "UPDATE task_attempts SET status = ?, completed_at = ? "
+            "WHERE status IN ('starting', 'running') AND task_run_id IN ("
+            "  SELECT id FROM task_runs WHERE phase_run_id = ?)",
+            ("cancelled" if cancelled else "interrupted", at, phase),
+        )
+        for begun, settled, reason in (
+            (True, "failed", "the phase stopped before this step finished"),
+            (False, "skipped", "the phase stopped before this step started"),
+        ):
+            self._con.execute(
+                "UPDATE task_runs SET status = ?, completed_at = ?, "
+                "error = COALESCE(error, ?), next_attempt_at = NULL "
+                f"WHERE phase_run_id = ? AND status IN ({_BEGUN if begun else _UNBEGUN})",
                 (
-                    status,
-                    to_timestamp_text(now),
-                    error,
-                    warning_count,
-                    to_json_text(warning_summary_json),
-                    to_uuid_text(phase_run_id),
+                    "cancelled" if cancelled else settled,
+                    at,
+                    None if cancelled else reason,
+                    phase,
                 ),
             )
-            == 1
-        )
 
     def set_publication_status(
         self,
