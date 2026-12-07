@@ -3905,8 +3905,6 @@ export interface components {
             dataset_id?: string | null;
             /** Url */
             url?: string | null;
-            /** Sha256 */
-            sha256?: string | null;
         };
         /** GtfsDownloadStarted */
         GtfsDownloadStarted: {

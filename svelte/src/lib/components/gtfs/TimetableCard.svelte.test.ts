@@ -336,44 +336,6 @@ test('a slow check never replaces the check of newer inputs', async () => {
 	expect(screen.getByText(/111 stops in your area/).elements()).toHaveLength(0);
 });
 
-test('a link whose file changed can be pinned to the file as it is now', async () => {
-	const url = 'https://opendata.example/parma/gtfs.zip';
-	projectStore.config.sources.gtfs = [
-		timetable({ provider: 'url', feed_id: 'link-1', url, sha256: 'a'.repeat(64) })
-	];
-	post.mockImplementation(async (path: string, options: { body: Record<string, unknown> }) =>
-		path.endsWith('/gtfs/downloads')
-			? { data: { id: id(options.body.sha256 ? 'PINNED' : 'AFRESH') } }
-			: { data: undefined }
-	);
-	downloads[id('PINNED')] = async () => ({
-		data: {
-			state: 'failed',
-			done_bytes: 0,
-			total_bytes: null,
-			feed: null,
-			problem: 'gtfs_feed_changed'
-		}
-	});
-	downloads[id('AFRESH')] = async () => ready(facts({ dataset_id: null, sha256: 'b'.repeat(64) }));
-	const screen = await mount();
-	await expect
-		.element(screen.getByText('This timetable changed since it was added.'))
-		.toBeVisible();
-
-	await screen.getByRole('button', { name: 'Use the newer copy' }).click();
-	await expect.element(screen.getByText('Ready')).toBeVisible();
-	await vi.waitFor(() =>
-		expect(gtfs()[0].params.fetch).toEqual({
-			provider: 'url',
-			feed_id: 'link-1',
-			url,
-			sha256: 'b'.repeat(64)
-		})
-	);
-	expect(posted().at(-1)).toEqual({ provider: 'url', feed_id: 'link-1', url, sha256: null });
-});
-
 test('a link already listed is not added twice', async () => {
 	const url = 'https://opendata.example/parma/gtfs.zip';
 	projectStore.config.sources.gtfs = [

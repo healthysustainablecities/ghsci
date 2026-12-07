@@ -10740,17 +10740,6 @@
               }
             ],
             "title": "Url"
-          },
-          "sha256": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sha256"
           }
         },
         "additionalProperties": false,

@@ -20,6 +20,8 @@ from collections.abc import Iterator, Mapping
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit, urlunsplit
 
+from ghsci._hashing import tagged_digest
+
 
 class LinkKey(NamedTuple):
     """One link's query, moved out of its ``fetch`` spec."""
@@ -76,4 +78,39 @@ def without_link_keys(config: dict[str, Any]) -> tuple[dict[str, Any], list[Link
     return stripped, moved
 
 
-__all__ = ["LinkKey", "link_fetches", "split_link", "with_query", "without_link_keys"]
+class FeedSource(NamedTuple):
+    """How the runner pins one fetched timetable (``GtfsLoader.source_selector``),
+    worked out from its ``fetch`` spec alone: no file is read."""
+
+    part: str
+    """Its source part: the copy's ``dataset_id`` (which names its feed), else
+    the feed id, so two copies of one feed are two parts."""
+    selector: str
+    """Which feed: provider, feed id and copy or link. Never which bytes."""
+    uri: str
+    """Where it comes from, for people: a link as kept (no key), else
+    ``provider:part``."""
+
+
+def feed_source(fetch: Mapping[str, Any]) -> FeedSource:
+    """The pin's names of one ``sources.gtfs[i].params.fetch``. The cache's seed
+    of old pins (``backfill_gtfs_pins``) names them as the loader does."""
+    provider, feed_id = str(fetch["provider"]), str(fetch["feed_id"])
+    dataset_id, url = fetch.get("dataset_id"), fetch.get("url")
+    part = str(dataset_id or feed_id)
+    return FeedSource(
+        part=part,
+        selector=tagged_digest("gtfs_feed_v1", provider, feed_id, dataset_id or url),
+        uri=str(url) if url else f"{provider}:{part}",
+    )
+
+
+__all__ = [
+    "FeedSource",
+    "LinkKey",
+    "feed_source",
+    "link_fetches",
+    "split_link",
+    "with_query",
+    "without_link_keys",
+]

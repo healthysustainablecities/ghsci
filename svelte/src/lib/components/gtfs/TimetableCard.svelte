@@ -86,8 +86,7 @@
 					? {
 							provider: 'url',
 							feed_id: spec.feed_id,
-							url: spec.url ?? null,
-							sha256: spec.sha256 ?? null
+							url: spec.url ?? null
 						}
 					: {
 							provider: 'mobilitydatabase',

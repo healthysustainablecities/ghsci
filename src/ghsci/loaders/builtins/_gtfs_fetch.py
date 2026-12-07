@@ -77,6 +77,9 @@ _MAX_FEED_UNZIPPED_BYTES = 16 * 2**30
 _MAX_MEMBER_RATIO = 100
 
 
+_RETIRED_KEYS = frozenset({"download_url", "sha256", "pinned_for"})
+
+
 class GtfsFetchSpec(BaseModel):
     """One feed's auto-fetch intent. Lives in a ``sources.gtfs[i].params.fetch``;
     carries everything the loader needs to download at apply (no re-discovery)."""
@@ -90,22 +93,14 @@ class GtfsFetchSpec(BaseModel):
     server, so no character may change the path."""
     url: str | None = Field(default=None, max_length=2048)
     """A link to a GTFS zip (``provider="url"`` only): https, no credentials, and
-    fetched from the public internet only. Applying needs ``sha256``: a linked
-    file is always pinned to the copy that was added. The project keeps it without
+    fetched from the public internet only. The project keeps it without
     its query string, which may hold its key: that is kept apart
     (``ghsci.launch.gtfs_link_keys``) and given back as ``link_query`` to fetch."""
     dataset_id: str | None = None
     """One Mobility Database copy of the feed (``{feed_id}-{YYYYMMDDHHMM}``). It
-    never changes, so a re-run reads the same file. ``None``: the latest copy."""
-    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    """The SHA-256 of the file that was added. A download or cached copy that
-    differs is refused (``GtfsFeedChanged``), never used."""
-    pinned_for: Literal["latest", "study_year"] = "latest"
-    """Why this copy is pinned: ``latest``, the catalogue's current copy when it
-    was added (the settings page offers a newer one once the catalogue has it);
-    ``study_year``, the copy that runs in the project's target year (*Use the
-    {year} copy*), which is never offered a newer one. Not part of the feed's
-    identity: it changes no file that is read."""
+    never changes, so a re-run reads the same file. ``None``: the latest copy.
+    Which copy of a latest feed or a link a project reads is its pin's to say
+    (the runner keeps it), not the settings'."""
     force_refetch: bool = False
     timeout_s: float = 600.0
 
@@ -138,17 +133,18 @@ class GtfsFetchSpec(BaseModel):
                 f"dataset_id {self.dataset_id!r} is not a Mobility Database copy of "
                 f"{self.feed_id!r}"
             )
-        if self.pinned_for == "study_year" and self.dataset_id is None:
-            raise ValueError("A copy pinned for the study year names its dataset_id.")
         return self
 
     @model_validator(mode="before")
     @classmethod
-    def _drop_client_url(cls, data: Any) -> Any:
+    def _drop_retired_keys(cls, data: Any) -> Any:
         # Configs saved before the server resolved URLs itself carry the URL the
         # selector saw. It is never fetched; dropping it keeps them loadable.
+        # ``sha256`` and ``pinned_for`` are deprecated: which copy a project reads
+        # is the runner's pin now. Accepted and ignored for one release, so older
+        # drafts and snapshots still load.
         if isinstance(data, dict):
-            return {k: v for k, v in data.items() if k != "download_url"}
+            return {k: v for k, v in data.items() if k not in _RETIRED_KEYS}
         return data
 
 
@@ -455,6 +451,7 @@ def fetch_feed(
     cache_catalog_path: Path | None = None,
     cache_enabled: bool = True,
     deadline_s: float | None = None,
+    expected_sha256: str | None = None,
 ) -> Path:
     """Download the feed described by ``spec`` to an **identity-addressed**
     ``.zip`` (keyed by provider + feed id + download URL — NOT by content: a
@@ -467,6 +464,10 @@ def fetch_feed(
     ``link_query`` is a link's kept query string (its key), put back on the URL
     for this request only: the cache key is a digest of the URL, and the
     manifest records it without its query.
+
+    ``expected_sha256`` is the project's pinned copy: a download or cached copy
+    with other bytes is refused (``SourcePinUnavailable``), a download before it
+    lands, so the cache never keeps a copy the pin refuses.
     """
     from ghsci.loaders import _artifact_cache as ac
 
@@ -495,6 +496,7 @@ def fetch_feed(
                 api_key=api_key,
                 transport=transport,
                 deadline_s=deadline_s,
+                expected_sha256=expected_sha256,
             ),
             artifact_key=key,
             artifact_kind="gtfs_feed_zip",
@@ -508,25 +510,23 @@ def fetch_feed(
             force=spec.force_refetch,
         )
     path = artifact.root_path / feed_name
-    _check_sha256(spec, path)
+    _check_pin(spec, path, expected_sha256)
     return path
 
 
-class GtfsFeedChanged(ValueError):
-    """The feed's file is not the one that was added (its SHA-256 differs)."""
-
-    error_code = "gtfs_feed_changed"
-
-
-def _check_sha256(spec: GtfsFetchSpec, path: Path) -> None:
-    if spec.sha256 is None:
+def _check_pin(spec: GtfsFetchSpec, path: Path, expected_sha256: str | None) -> None:
+    """Refuse a copy of a pinned feed that is not the pinned one."""
+    if expected_sha256 is None:
         return
+    from ghsci.loaders.pins import SourcePinUnavailable
+
     with path.open("rb") as fh:
         found = hashlib.file_digest(fh, "sha256").hexdigest()
-    if found != spec.sha256:
-        raise GtfsFeedChanged(
-            f"The timetable {spec.feed_id} is not the copy that was added: it has "
-            "changed since. Use the newer copy in the public transport settings."
+    if found != expected_sha256:
+        raise SourcePinUnavailable(
+            f"Transit timetable {spec.feed_id}",
+            "the copy this project was prepared from is no longer served "
+            f"(SHA-256 {expected_sha256}, now {found})",
         )
 
 
@@ -538,6 +538,7 @@ def _download_feed_member(
     api_key: str | None,
     transport: Any,
     deadline_s: float | None = None,
+    expected_sha256: str | None = None,
 ) -> None:
     """Catalog `build` body: bool swallowed (a feed 404 is an error here).
 
@@ -559,7 +560,7 @@ def _download_feed_member(
         deadline_s=deadline_s,
     )
     # Before it lands in the cache: a pinned feed's other copy is never kept.
-    _check_sha256(spec, dest)
+    _check_pin(spec, dest, expected_sha256)
 
 
 def download_url_for(

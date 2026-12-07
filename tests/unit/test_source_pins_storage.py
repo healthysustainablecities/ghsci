@@ -149,3 +149,79 @@ def test_osm_pin_is_left_without_json_when_the_row_moved(tmp_path: Path) -> None
         assert pin is not None and pin.resolved_json is None
     finally:
         plane.close()
+
+
+def _snapshot(
+    plane: SqliteControlPlane,
+    project: str,
+    version: int,
+    fetch: list[dict[str, object]],
+) -> None:
+    config = {
+        "sources": {"gtfs": [{"preset": "x", "params": {"fetch": f}} for f in fetch]}
+    }
+    with atomic(plane._con):  # noqa: SLF001 - a snapshot written before the seed
+        plane._con.execute(  # noqa: SLF001
+            "INSERT INTO project_config_snapshot (id, project_id, config_version, "
+            "config_hash, config_json, resolved_sources_json, source, code_version, "
+            "created_at) VALUES (?, ?, ?, ?, ?, '{}', 'api', 'test', ?)",
+            (
+                str(uuid4()),
+                project,
+                version,
+                f"hash-{version}",
+                json.dumps(config),
+                to_timestamp_text(_NOW),
+            ),
+        )
+
+
+def test_seed_pins_from_config_sha256(tmp_path: Path) -> None:
+    """Each fetched timetable of a project's latest snapshot is pinned to the copy
+    its settings named (its sha256) on the first open after the field went; a pin
+    already there is never overwritten, and an earlier snapshot is not read."""
+    from ghsci.loaders.builtins.gtfs import GtfsLoader
+
+    path = tmp_path / "global.sqlite"
+    plane = SqliteControlPlane(path)
+    project = _project(plane)
+    feeds: list[dict[str, object]] = [
+        {"provider": "mobilitydatabase", "feed_id": "a", "sha256": "a" * 64},
+        {
+            "provider": "url",
+            "feed_id": "link-1",
+            "url": "https://x/gtfs.zip",
+            "sha256": "b" * 64,
+        },
+        {"provider": "mobilitydatabase", "feed_id": "unpinned"},
+    ]
+    _snapshot(plane, project, 1, [{**feeds[0], "sha256": "0" * 64}])
+    _snapshot(plane, project, 2, feeds)
+    plane.cache_catalog.pin_project_source(
+        _pin(project, "gtfs", "link-1", provider="url", identity_sha256="kept")
+    )
+    plane.close()
+
+    selectors = GtfsLoader.source_selector(
+        {"feature_type_id": "ft", "fetch_feeds": feeds}
+    )
+    for _ in range(2):  # idempotent
+        plane = SqliteControlPlane(path)
+        try:
+            pins = {
+                p.source_part: p
+                for p in plane.cache_catalog.list_project_sources(project, "gtfs")
+            }
+        finally:
+            plane.close()
+        assert set(pins) == {"a", "link-1"}
+        assert pins["link-1"].identity_sha256 == "kept"
+        seeded = pins["a"]
+        assert seeded.provider == "mobilitydatabase"
+        assert seeded.source_key == selectors["a"]
+        assert seeded.identity_sha256 == seeded.content_sha256 == "a" * 64
+        assert seeded.resolved_json is not None
+        resolved = ResolvedSource.model_validate_json(seeded.resolved_json)
+        assert resolved.source_key == selectors["a"]
+        assert resolved.identity_sha256 == "a" * 64
+        assert resolved.metadata == {"replaced_in_place": False}

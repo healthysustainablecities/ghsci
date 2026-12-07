@@ -418,8 +418,7 @@ test('a pasted link is added, downloaded like a catalogue feed, and pinned', asy
 					body: {
 						provider: 'url',
 						feed_id: fetch?.feed_id,
-						url: 'https://opendata.example/parma/gtfs.zip',
-						sha256: null
+						url: 'https://opendata.example/parma/gtfs.zip'
 					}
 				})
 			),

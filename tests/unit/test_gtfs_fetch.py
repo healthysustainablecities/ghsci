@@ -343,12 +343,14 @@ def test_a_dataset_is_read_from_its_own_copy_without_the_catalogue(
 
     seen: list[httpx.Request] = []
     spec = GtfsFetchSpec(
-        provider="mobilitydatabase",
-        feed_id="tfl",
-        dataset_id="tfl-202610120102",
-        sha256=hashlib.sha256(_BODY).hexdigest(),
+        provider="mobilitydatabase", feed_id="tfl", dataset_id="tfl-202610120102"
     )
-    path = fetch_feed(spec, tmp_path, transport=_feed_transport(seen))
+    path = fetch_feed(
+        spec,
+        tmp_path,
+        transport=_feed_transport(seen),
+        expected_sha256=hashlib.sha256(_BODY).hexdigest(),
+    )
     assert path.read_bytes() == _BODY
     assert [_url(r) for r in seen] == [
         "https://files.mobilitydatabase.org/tfl/tfl-202610120102/tfl-202610120102.zip"
@@ -363,10 +365,9 @@ def test_a_dataset_must_be_a_copy_of_its_feed(dataset_id: str) -> None:
         GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl", dataset_id=dataset_id)
 
 
-def test_a_copy_pinned_for_the_study_year_says_so_and_is_read_like_any_copy() -> None:
-    """``pinned_for`` records why a copy is pinned, so the settings page offers a
-    newer copy only for the latest one (plan GTFS-3 c). A configured copy with
-    days of its own is named by its spec, which must take it."""
+def test_a_configured_copy_with_days_of_its_own_is_named_by_its_spec() -> None:
+    """A copy's days are keyed by its spec, which takes it; a ``pinned_for`` saved
+    before the field went is ignored."""
     from ghsci.loaders.builtins._gtfs_days import days_of_entries
 
     year_copy = {
@@ -375,10 +376,6 @@ def test_a_copy_pinned_for_the_study_year_says_so_and_is_read_like_any_copy() ->
         "dataset_id": "tfl-202301010000",
         "pinned_for": "study_year",
     }
-    assert GtfsFetchSpec.model_validate(year_copy).pinned_for == "study_year"
-    assert GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl").pinned_for == (
-        "latest"
-    )
     days = days_of_entries(
         [
             {"fetch": year_copy, "representative_date": "20230612"},
@@ -394,55 +391,42 @@ def test_a_copy_pinned_for_the_study_year_says_so_and_is_read_like_any_copy() ->
     }
 
 
-@pytest.mark.parametrize(
-    "spec",
-    [
-        {"provider": "mobilitydatabase", "feed_id": "tfl", "pinned_for": "study_year"},
-        {
-            "provider": "url",
-            "feed_id": "link-1",
-            "url": "https://feeds.example/gtfs.zip",
-            "pinned_for": "study_year",
-        },
-        {"provider": "mobilitydatabase", "feed_id": "tfl", "pinned_for": "2023"},
-    ],
-)
-def test_only_a_catalogue_copy_can_be_pinned_for_the_study_year(
-    spec: dict[str, str],
-) -> None:
-    with pytest.raises(ValidationError):
-        GtfsFetchSpec.model_validate(spec)
-
-
-def test_a_copy_that_is_not_the_one_added_is_refused_and_not_kept(
+def test_a_copy_that_is_not_the_pinned_one_is_refused_and_not_kept(
     tmp_path: Path,
 ) -> None:
-    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl", sha256="0" * 64)
-    with pytest.raises(_gtfs_fetch.GtfsFeedChanged) as caught:
-        fetch_feed(spec, tmp_path, transport=_feed_transport())
-    assert caught.value.error_code == "gtfs_feed_changed"
+    from ghsci.loaders.pins import SourcePinUnavailable
+
+    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl")
+    with pytest.raises(SourcePinUnavailable) as caught:
+        fetch_feed(
+            spec, tmp_path, transport=_feed_transport(), expected_sha256="0" * 64
+        )
+    assert caught.value.dataset == "Transit timetable tfl"
     assert not list(tmp_path.rglob("*.zip"))
 
 
 def test_a_cached_copy_is_checked_too(tmp_path: Path) -> None:
     import hashlib
 
-    unpinned = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl")
-    fetch_feed(unpinned, tmp_path, transport=_feed_transport())
+    from ghsci.loaders.pins import SourcePinUnavailable
+
+    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl")
+    fetch_feed(spec, tmp_path, transport=_feed_transport())
     # The same latest copy, cached: a pin on other bytes refuses it.
-    other = GtfsFetchSpec(
-        provider="mobilitydatabase",
-        feed_id="tfl",
-        sha256=hashlib.sha256(b"x").hexdigest(),
+    with pytest.raises(SourcePinUnavailable):
+        fetch_feed(
+            spec,
+            tmp_path,
+            transport=_feed_transport(),
+            expected_sha256=hashlib.sha256(b"x").hexdigest(),
+        )
+    pinned = hashlib.sha256(_BODY).hexdigest()
+    assert (
+        fetch_feed(
+            spec, tmp_path, transport=_feed_transport(), expected_sha256=pinned
+        ).read_bytes()
+        == _BODY
     )
-    with pytest.raises(_gtfs_fetch.GtfsFeedChanged):
-        fetch_feed(other, tmp_path, transport=_feed_transport())
-    same = GtfsFetchSpec(
-        provider="mobilitydatabase",
-        feed_id="tfl",
-        sha256=hashlib.sha256(_BODY).hexdigest(),
-    )
-    assert fetch_feed(same, tmp_path, transport=_feed_transport()).read_bytes() == _BODY
 
 
 # --- A pasted link -----------------------------------------------------------------
@@ -511,27 +495,6 @@ def test_a_link_is_fetched_from_where_it_points(tmp_path: Path) -> None:
     path = fetch_feed(spec, tmp_path, transport=_feed_transport(seen))
     assert path.read_bytes() == _BODY
     assert [_url(r) for r in seen] == ["https://feeds.example/city/gtfs.zip"]
-
-
-def test_applying_a_link_needs_its_pin(tmp_path: Path) -> None:
-    from ghsci.loaders.builtins.gtfs import GtfsLoader
-
-    with pytest.raises(ValueError, match="pinned"):
-        GtfsLoader.resolve_runtime_params(
-            {
-                "feature_type_id": "ft",
-                "fetch_feeds": [
-                    {
-                        "provider": "url",
-                        "feed_id": "link-1",
-                        "url": "https://feeds.example/gtfs.zip",
-                    }
-                ],
-                "fetch_cache_dir": str(tmp_path),
-                "representative_date": "20240515",
-            },
-            {},
-        )
 
 
 def test_many_small_members_that_unpack_to_gigabytes_are_refused() -> None:
@@ -658,7 +621,6 @@ def test_a_run_puts_each_link_key_back_and_holds_links_to_a_deadline(
                 "provider": "url",
                 "feed_id": "link-1",
                 "url": "https://feeds.example/g.zip",
-                "sha256": "a" * 64,
             },
             {"provider": "mobilitydatabase", "feed_id": "mdb-1"},
         ],

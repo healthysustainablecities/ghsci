@@ -1169,8 +1169,8 @@ def test_a_gtfs_entry_without_days_gets_them_picked(
 
 
 @pytest.mark.integration
-def test_gtfs_loader_source_fingerprint_rejects_symlink(tmp_path: Path) -> None:
-    """Round-2 I1: GtfsLoader.source_fingerprint refuses to follow
+def test_gtfs_loader_source_selector_rejects_symlink(tmp_path: Path) -> None:
+    """Round-2 I1: GtfsLoader.source_selector refuses to follow
     a symlink. A symlink in feed_paths could be swapped to point at
     a different file mid-life and the fingerprint over the target's
     bytes would silently shift lineage."""
@@ -1182,11 +1182,11 @@ def test_gtfs_loader_source_fingerprint_rejects_symlink(tmp_path: Path) -> None:
     link.symlink_to(real)
 
     with pytest.raises(ValueError, match="symlink"):
-        GtfsLoader.source_fingerprint({"feed_paths": [str(link)]})
+        GtfsLoader.source_selector({"feed_paths": [str(link)]})
 
 
 @pytest.mark.integration
-def test_gtfs_loader_source_fingerprint_changes_when_bytes_change(
+def test_gtfs_loader_source_selector_changes_when_bytes_change(
     tmp_path: Path,
 ) -> None:
     """Idempotency contract: the fingerprint must change when any
@@ -1195,9 +1195,9 @@ def test_gtfs_loader_source_fingerprint_changes_when_bytes_change(
 
     feed = tmp_path / "feed.zip"
     feed.write_bytes(b"v1 bytes")
-    fp_v1 = GtfsLoader.source_fingerprint({"feed_paths": [str(feed)]})
+    fp_v1 = GtfsLoader.source_selector({"feed_paths": [str(feed)]})
     feed.write_bytes(b"v2 bytes - same path, different content")
-    fp_v2 = GtfsLoader.source_fingerprint({"feed_paths": [str(feed)]})
+    fp_v2 = GtfsLoader.source_selector({"feed_paths": [str(feed)]})
     assert fp_v1 != fp_v2
 
 

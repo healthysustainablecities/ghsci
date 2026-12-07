@@ -32,6 +32,7 @@ from ghsci.storage.sqlite.repositories import (
     SqliteWorkflowRepository,
 )
 from ghsci.storage.sqlite.repositories.cache_catalog import backfill_osm_pins
+from ghsci.storage.sqlite.repositories.gtfs_pin_seed import backfill_gtfs_pins
 from ghsci.storage.sqlite.transaction import atomic
 
 
@@ -66,6 +67,7 @@ class SqliteControlPlane:
                 "baseline schema is absent"
             )
         backfill_osm_pins(self._con)
+        backfill_gtfs_pins(self._con)
 
         self.project_config = SqliteProjectConfigRepository(self._con)
         self.cache_catalog = SqliteCacheCatalogRepository(self._con)

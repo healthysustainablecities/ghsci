@@ -572,10 +572,6 @@ class GtfsDownloadBody(BaseModel):
     url: str | None = None
     """A pasted link (``provider="url"``): as the project keeps it, and the
     project's kept key is put back; or as pasted, with its key in it."""
-    sha256: str | None = None
-    """The copy that was added. Without it a link is always downloaded afresh, so
-    nobody learns from the cache what someone else fetched; with it the cached
-    copy serves, checked against it."""
 
 
 class GtfsDownloadStarted(BaseModel):
@@ -620,8 +616,9 @@ async def start_gtfs_download(
             feed_id=body.feed_id,
             dataset_id=body.dataset_id,
             url=url,
-            sha256=body.sha256,
-            force_refetch=body.provider == "url" and body.sha256 is None,
+            # A link is always downloaded afresh, so nobody learns from the cache
+            # what someone else fetched.
+            force_refetch=body.provider == "url",
             timeout_s=_READ_TIMEOUT_S,
         )
     except ValueError as exc:
@@ -640,7 +637,7 @@ async def start_gtfs_download(
         link = hashlib.sha256(with_query(spec.url, link_query).encode()).hexdigest()
     file_id = hashlib.sha256(
         f"{owner}|{project_id}|{spec.provider}|{spec.feed_id}|{spec.dataset_id}|"
-        f"{link or spec.url}|{spec.sha256}".encode()
+        f"{link or spec.url}".encode()
     ).hexdigest()[:32]
     project = await _project(project_id, request, repo, gate)
     # The check depends on the project's days, hours and filters too: once they
@@ -664,12 +661,8 @@ async def start_gtfs_download(
         for key, owned in _DOWNLOAD_OWNERS.items()
         if owned.owner == owner and _DOWNLOADS[key].state != "failed"
     ]
-    # A link not pinned is downloaded every time (force_refetch), so it always
-    # counts; a pinned one counts once per link, whatever pin it claims (a pin
-    # that is not the file's is refused only once the file is downloaded).
-    new_link = link is not None and (
-        spec.force_refetch or not any(owned.link == link for owned in had)
-    )
+    # A link is downloaded afresh every time (force_refetch), so it always counts.
+    new_link = link is not None
     if new_link or not any(owned.file_id == file_id for owned in had):
         try:
             _DOWNLOADS_PER_OWNER.record(owner, datetime.now(UTC))
@@ -819,11 +812,6 @@ def _checked(
     with path.open("rb") as fh:
         sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
     mine = feed_profile(path, project.around, project.routes)
-    # The added copy's days: what the days route reads for a pinned timetable.
-    cache.set(
-        _days_key(sha256, project.around, project.routes),
-        _iso_days(mine),
-    )
     stated = days_of_entries(project.entries, project.around.year)
     own = _own_days(spec, project.entries)
     if own is not None:
@@ -928,7 +916,7 @@ def _profiles(
     link_queries: dict[str, str],
 ) -> list[dict[date, int] | None]:
     """Each timetable's trips per date, four read at once (a catalogue feed or a
-    link, with range requests, or a pinned one's added copy); ``None`` for one that
+    link, with range requests); ``None`` for one that
     cannot be read here: without a key (Transitland), not in time, not at all, or
     with calendars too large to read with range requests. Each fails on its own.
     A link is read with its key (``link_queries``) put back."""
@@ -941,10 +929,6 @@ def _profiles(
             path = _checked_source_path(str(entry["source_path"]), request)
             return _iso_days(feed_profile(Path(path), around, routes))
         fetch = entry.get("fetch") or {}
-        if fetch.get("sha256") and (
-            pinned := cache.get(_days_key(fetch["sha256"], around, routes))
-        ):
-            return dict(pinned)
         spec = GtfsFetchSpec.model_validate(
             {k: fetch.get(k) for k in ("provider", "feed_id", "dataset_id", "url")}
         )
@@ -997,12 +981,6 @@ def _profiles(
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         return list(pool.map(one, entries))
-
-
-def _days_key(sha256: str, around: date, routes: RouteFilter) -> str:
-    return hashlib.sha256(
-        f"days|sha256|{sha256}|{around}|{routes.key()}".encode()
-    ).hexdigest()
 
 
 __all__ = ["project_router"]
