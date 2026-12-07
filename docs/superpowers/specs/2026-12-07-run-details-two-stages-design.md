@@ -52,7 +52,9 @@ that said "Stopped · 17 m 38 s") and called the rows that would never run "Queu
   (found in review).
 - The satellite rows each name their satellite: "Sentinel-2 images, year", "Landsat
   images, hot season", "Sentinel-2 images, hot season".
-- "Cached" becomes "Already downloaded".
+- A download that found its file already here says "Cached". ("Already downloaded"
+  was tried and was too long beside the durations of the other rows: the owner's
+  ruling.)
 
 Frontend only: the grouping (`workflowModel.loaderGroup`), the names and order
 (`workflow/vocabulary.ts`) and the row's status (`workflow/model.ts`).
