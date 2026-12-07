@@ -924,3 +924,42 @@ function stopSampling(page: Page): Promise<number[]> {
 		return sampler.alphas;
 	});
 }
+
+test('the Data page lists a satellite dataset as a source, with what was read', async ({
+	page
+}) => {
+	// Ends on the open card, so the end-of-test audit covers it as well.
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	const read = (layer: string, dataset: string, found: number, used: number) => ({
+		layer,
+		dataset,
+		provider: `${dataset} publisher`,
+		attribution: `${dataset} attribution`,
+		license: `${dataset} terms`,
+		source_url: 'https://example.org/dataset',
+		period_from: '2025-05-01',
+		period_to: '2025-09-01',
+		scenes_found: found,
+		scenes_used: used,
+		ingest: null
+	});
+	await page.route('**/api/v1/projects/*/assets*', (route) =>
+		route.fulfill({
+			json: {
+				items: [],
+				reads: [
+					read('ndvi_year', 'Sentinel-2 L2A', 279, 270),
+					read('landsat_hot_season', 'Landsat Collection 2 Level-2', 54, 50),
+					read('s2_hot_season', 'Sentinel-2 L2A', 120, 118)
+				]
+			}
+		})
+	);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/data`);
+
+	await expect(page.getByText('2 of 2 sources')).toBeVisible();
+	await page.getByRole('button', { name: /Sentinel-2 L2A/ }).click();
+	await expect(page.getByText('NDVI, year')).toBeVisible();
+	await expect(page.getByText('118 of 120 scenes')).toBeVisible();
+	await expect(page.getByText(/no file is kept/)).toBeVisible();
+});

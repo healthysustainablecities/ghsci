@@ -2165,8 +2165,8 @@ export interface paths {
         };
         /**
          * List Assets
-         * @description The project's file-asset inventory, newest-first; ``zone`` filters to
-         *     one medallion zone. 409 ``pipeline_running`` while a run holds the
+         * @description The project's file-asset inventory, newest-first, and the satellite
+         *     scenes it read (``reads``); ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the
          *     project DB.
          */
         get: operations["list_assets"];
@@ -2894,6 +2894,44 @@ export interface components {
         AssetListResponse: {
             /** Items */
             items: components["schemas"]["AssetItem"][];
+            /**
+             * Reads
+             * @default []
+             */
+            reads: components["schemas"]["AssetRead"][];
+        };
+        /**
+         * AssetRead
+         * @description Scenes of a satellite dataset read for one layer.
+         *
+         *     A scene is read by window from its provider: no file is kept, so the file
+         *     inventory says nothing of it. The layer's one feature says what was read.
+         */
+        AssetRead: {
+            /** Layer */
+            layer: string;
+            /** Dataset */
+            dataset: string;
+            /** Provider */
+            provider: string;
+            /** Attribution */
+            attribution: string;
+            /** License */
+            license: string;
+            /**
+             * Source Url
+             * Format: uri
+             */
+            source_url: string;
+            /** Period From */
+            period_from?: string | null;
+            /** Period To */
+            period_to?: string | null;
+            /** Scenes Found */
+            scenes_found: number;
+            /** Scenes Used */
+            scenes_used: number;
+            ingest?: components["schemas"]["AssetIngest"] | null;
         };
         /**
          * AssetSource

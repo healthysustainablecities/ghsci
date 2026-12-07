@@ -189,6 +189,74 @@ test('empty inventory points to the Analysis workflow and offers no search', asy
 	expect(screen.getByRole('textbox', { name: /search sources/i }).query()).toBeNull();
 });
 
+const read = (layer: string, dataset: string, found: number, used: number, from: string) => ({
+	layer,
+	dataset,
+	provider: `${dataset} publisher`,
+	attribution: `${dataset} attribution`,
+	license: `${dataset} terms`,
+	source_url: `https://example.org/${layer}`,
+	period_from: from,
+	period_to: '2025-09-01',
+	scenes_found: found,
+	scenes_used: used,
+	ingest: sampleItem.ingest
+});
+const reads = [
+	read('ndvi_year', 'Sentinel-2 L2A', 279, 270, '2025-01-01'),
+	read('landsat_hot_season', 'Landsat Collection 2 Level-2', 54, 50, '2025-05-01'),
+	read('s2_hot_season', 'Sentinel-2 L2A', 120, 118, '2025-05-01')
+];
+
+test('a satellite dataset is one source, whatever the number of layers read from it', async () => {
+	get.mockResolvedValue({ data: { items: [sampleItem], reads }, error: undefined });
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('3 of 3 sources')).toBeInTheDocument();
+	// scenes in place of a size: nothing is kept on disk
+	await expect.element(screen.getByText('399 scenes')).toBeInTheDocument();
+	await expect.element(screen.getByText('54 scenes')).toBeInTheDocument();
+
+	await screen.getByRole('button', { name: /Sentinel-2 L2A/ }).click();
+	await expect.element(screen.getByText('Sentinel-2 L2A publisher')).toBeInTheDocument();
+	await expect.element(screen.getByText('Sentinel-2 L2A terms')).toBeInTheDocument();
+	await expect.element(screen.getByText('NDVI, year')).toBeInTheDocument();
+	await expect.element(screen.getByText('270 of 279 scenes')).toBeInTheDocument();
+	await expect.element(screen.getByText('Vegetation and built-up, hot season')).toBeInTheDocument();
+	await expect.element(screen.getByText('118 of 120 scenes')).toBeInTheDocument();
+	await expect.element(screen.getByText(/no file is kept/i)).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: /Dataset/ }))
+		.toHaveAttribute('href', 'https://example.org/ndvi_year');
+	// a read has no footprint of its own: no map
+	expect(screen.getByTestId('map-stub').query()).toBeNull();
+});
+
+test('search finds a dataset by a layer read from it', async () => {
+	get.mockResolvedValue({ data: { items: [sampleItem], reads }, error: undefined });
+	const screen = await render(Harness, { client: new QueryClient() });
+	await screen.getByRole('textbox', { name: /search sources/i }).fill('surface temperature');
+	await expect.element(screen.getByText('1 of 3 sources')).toBeInTheDocument();
+	await expect.element(screen.getByText('Landsat Collection 2 Level-2')).toBeInTheDocument();
+	expect(screen.getByText('WorldPop 100m').query()).toBeNull();
+});
+
+test('a project that only read scenes still has an inventory', async () => {
+	get.mockResolvedValue({ data: { items: [], reads: reads.slice(1, 2) }, error: undefined });
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('1 of 1 source')).toBeInTheDocument();
+	expect(screen.getByText(/nothing ingested yet/i).query()).toBeNull();
+});
+
+test('a layer that found no scene says so', async () => {
+	get.mockResolvedValue({
+		data: { items: [], reads: [read('landsat_hot_season', 'Landsat', 0, 0, '2025-05-01')] },
+		error: undefined
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /Landsat/ }).click();
+	await expect.element(screen.getByText('No scene found')).toBeInTheDocument();
+});
+
 test('formatBytes humanizes sizes', () => {
 	expect(formatBytes(null)).toBe('—');
 	expect(formatBytes(512)).toBe('512 B');

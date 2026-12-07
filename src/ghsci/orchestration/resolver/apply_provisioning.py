@@ -16,6 +16,7 @@ retires what an earlier run wrote for it, since no loader in the plan will.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, HttpUrl
@@ -36,24 +37,42 @@ _UNKNOWN_CITATION = {
 }
 
 
-_SENTINEL2 = (
-    "Sentinel-2 L2A",
-    "Contains modified Copernicus Sentinel data",
-    "Copernicus Sentinel data terms",
+@dataclass(frozen=True)
+class Dataset:
+    """A dataset a layer loader reads scenes of: what its source row says (title,
+    attribution, licence), and who publishes it where, for the Data page."""
+
+    title: str
+    attribution: str
+    licence: str
+    provider: str
+    url: str
+
+
+_SENTINEL2 = Dataset(
+    title="Sentinel-2 L2A",
+    attribution="Contains modified Copernicus Sentinel data",
+    licence="Copernicus Sentinel data terms",
+    provider="ESA Copernicus, through Earth Search (Element 84)",
+    url="https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a",
+)
+_LANDSAT = Dataset(
+    title="Landsat Collection 2 Level-2",
+    attribution="Landsat 8-9 courtesy of the U.S. Geological Survey",
+    licence="Public domain (USGS)",
+    provider="U.S. Geological Survey, through Microsoft Planetary Computer",
+    url="https://planetarycomputer.microsoft.com/dataset/landsat-c2-l2",
 )
 #: The raster layers, each a loader of its own: its feature type's name, then the
-#: dataset it reads (title, attribution, licence of its source row).
+#: dataset it reads.
 _LAYERS = {
     "ndvi_year": ("NDVI, year", _SENTINEL2),
-    "landsat_hot_season": (
-        "Surface temperature, hot season",
-        (
-            "Landsat Collection 2 Level-2",
-            "Landsat 8-9 courtesy of the U.S. Geological Survey",
-            "Public domain (USGS)",
-        ),
-    ),
+    "landsat_hot_season": ("Surface temperature, hot season", _LANDSAT),
     "s2_hot_season": ("Vegetation and built-up, hot season", _SENTINEL2),
+}
+#: The dataset each layer reads, by the layer's role.
+LAYER_DATASETS: dict[str, Dataset] = {
+    slug: dataset for slug, (_, dataset) in _LAYERS.items()
 }
 
 
@@ -351,7 +370,7 @@ def provision_apply(
     # project's credits depend on whether it has been run since the layers became
     # loaders. (A tile archive's own record lists every row's attribution, so it
     # gains these datasets' names; nothing reads that list.)
-    for slug, (_, (title, attribution, licence)) in _LAYERS.items():
+    for slug, dataset in LAYER_DATASETS.items():
         src[slug] = backend.source_catalog.register_or_get_source(
             slot_name=slug,
             provider="derived",
@@ -361,9 +380,9 @@ def provision_apply(
             upstream_version="v1",
             preset_id=None,
             citation={
-                "title": title,
-                "attribution": attribution,
-                "license": licence,
+                "title": dataset.title,
+                "attribution": dataset.attribution,
+                "license": dataset.licence,
                 "citations": [],
             },
         ).id
@@ -465,4 +484,4 @@ def provision_apply(
     return Provisioned(feature_type_ids=ft, sources=src)
 
 
-__all__ = ["Provisioned", "provision_apply"]
+__all__ = ["LAYER_DATASETS", "Dataset", "Provisioned", "provision_apply"]

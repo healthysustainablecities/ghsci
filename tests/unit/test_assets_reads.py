@@ -1,0 +1,145 @@
+"""The satellite datasets a project read, as the Data page lists them.
+
+A scene is read by window from its provider, so no file is kept and the file inventory
+says nothing of it. Each layer loader's one feature says what was read.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.api.routes.assets import AssetRead, asset_reads
+from ghsci.orchestration.resolver.apply_provisioning import LAYER_DATASETS
+
+pytestmark = pytest.mark.unit
+
+NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+
+
+class _Backend:
+    """The three repositories the reads are built from."""
+
+    def __init__(self, layers: dict[str, dict[str, Any] | None]) -> None:
+        self._features: dict[str, list[Any]] = {}
+        sources, runs = [], []
+        for slug, attributes in layers.items():
+            source = SimpleNamespace(
+                id=uuid4(),
+                slot_name=slug,
+                title=LAYER_DATASETS[slug].title,
+                attribution=LAYER_DATASETS[slug].attribution,
+                license=LAYER_DATASETS[slug].licence,
+            )
+            sources.append(source)
+            if attributes is None:
+                continue
+            run = SimpleNamespace(
+                id=uuid4(),
+                status="succeeded",
+                started_at=NOW,
+                completed_at=NOW,
+                error=None,
+                code_version="abc",
+            )
+            runs.append(run)
+            self._features[slug] = [
+                SimpleNamespace(
+                    type_slug=slug,
+                    source_id=source.id,
+                    ingestion_run_id=run.id,
+                    attributes_json=attributes,
+                )
+            ]
+        self.feature = SimpleNamespace(
+            list_current_features=lambda *, feature_type_slug: self._features.get(
+                feature_type_slug, []
+            )
+        )
+        self.source_catalog = SimpleNamespace(list=lambda: sources)
+        self.ingestion_run = SimpleNamespace(
+            list_by_ids=lambda ids: [r for r in runs if r.id in ids]
+        )
+
+
+def _built(period: list[str], found: int, used: int) -> dict[str, Any]:
+    return {
+        "period": period,
+        "scenes_found": found,
+        "scenes_with_clear_pixels": used,
+        "scene_ids": [f"s{i}" for i in range(found)],
+        "path": "/somewhere/layer.tif",
+    }
+
+
+YEAR = _built(["2025-01-01", "2026-01-01"], 279, 270)
+HOT = ["2025-05-01", "2025-09-01"]
+
+
+def _by_layer(reads: list[AssetRead]) -> dict[str, AssetRead]:
+    return {read.layer: read for read in reads}
+
+
+def test_each_layer_with_a_feature_is_one_read_of_its_dataset() -> None:
+    reads = _by_layer(
+        asset_reads(
+            _Backend(
+                {
+                    "ndvi_year": YEAR,
+                    "landsat_hot_season": _built(HOT, 54, 50),
+                    "s2_hot_season": _built(HOT, 120, 118),
+                }
+            )
+        )
+    )
+    assert sorted(reads) == ["landsat_hot_season", "ndvi_year", "s2_hot_season"]
+    year = reads["ndvi_year"]
+    assert year.dataset == "Sentinel-2 L2A" == reads["s2_hot_season"].dataset
+    assert year.attribution == "Contains modified Copernicus Sentinel data"
+    assert year.license == "Copernicus Sentinel data terms"
+    # the publisher, not the loader's "derived"
+    assert year.provider == LAYER_DATASETS["ndvi_year"].provider != "derived"
+    assert str(year.source_url) == LAYER_DATASETS["ndvi_year"].url
+    assert (year.period_from, year.period_to) == (date(2025, 1, 1), date(2026, 1, 1))
+    assert (year.scenes_found, year.scenes_used) == (279, 270)
+    assert year.ingest is not None and year.ingest.status == "succeeded"
+    landsat = reads["landsat_hot_season"]
+    assert landsat.dataset == "Landsat Collection 2 Level-2"
+    assert (landsat.scenes_found, landsat.scenes_used) == (54, 50)
+
+
+def test_a_layer_never_built_is_no_read() -> None:
+    reads = asset_reads(_Backend({"ndvi_year": YEAR, "s2_hot_season": None}))
+    assert [read.layer for read in reads] == ["ndvi_year"]
+    assert asset_reads(_Backend({})) == []
+
+
+def test_a_layer_that_found_no_scene_is_a_read_of_nothing() -> None:
+    """It says why the index has no value."""
+    nothing = {
+        "period": HOT,
+        "scenes_found": 0,
+        "scenes_with_clear_pixels": 0,
+        "scene_ids": [],
+        "path": None,
+        "reason": "no_scenes",
+    }
+    (read,) = asset_reads(_Backend({"landsat_hot_season": nothing}))
+    assert (read.scenes_found, read.scenes_used) == (0, 0)
+    assert read.period_from == date(2025, 5, 1)
+
+
+def test_every_layer_role_names_its_dataset() -> None:
+    from ghsci.loaders.builtins._layer_roles import (
+        LANDSAT_HOT_SEASON,
+        NDVI_YEAR,
+        S2_HOT_SEASON,
+    )
+
+    assert set(LAYER_DATASETS) == {NDVI_YEAR, LANDSAT_HOT_SEASON, S2_HOT_SEASON}
+    for dataset in LAYER_DATASETS.values():
+        assert dataset.url.startswith("https://")

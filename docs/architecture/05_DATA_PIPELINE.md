@@ -168,6 +168,14 @@ accepted — the name/sha256/size/license record is the deliverable, not the
 bytes. Standardized/serving/report-zone registration remains a target-design
 follow-up.
 
+Satellite scenes are read by window from their provider and no file is kept,
+so they have no row in this inventory. The same route lists them as `reads`:
+one per layer loader with a current feature (dataset, provider, licence, the
+period read, the scenes found and those with a clear pixel), built from that
+feature, its source row and its ingestion run; nothing is stored for it. The
+Data page groups the reads by dataset, one card each. The composite a layer
+builds from the scenes is a processed product and is not listed.
+
 Raw-zone rows also carry the STAC-aligned footprint keys (`crs`, `bbox`,
 `gsd`, `resolution`) on `metadata_json` where the loader can read them —
 RasterGridLoader opens the raster in `external_file_reports`, OsmLoader's

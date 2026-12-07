@@ -225,6 +225,39 @@ def test_an_identical_reapply_writes_nothing_and_a_new_scene_rebuilds(
     assert {"shdi", "imr"} <= set(applies[2].details_json["keys_written"])
 
 
+@pytest.mark.integration
+def test_the_data_page_lists_the_scenes_each_layer_read(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No file is kept of a scene, so the file inventory says nothing of it."""
+    from ghsci.api.routes.assets import asset_reads
+
+    _, project_backend, _ = backends
+    catalogue = {
+        "sentinel-2-c1-l2a": s2.scenes(tmp_path),
+        "landsat-c2-l2": [s2.landsat_scene(tmp_path)],
+    }
+    monkeypatch.setattr(httpx, "post", s2.fake_search([], [], catalogue))
+    monkeypatch.setattr(planetary, "signed", lambda href: href)
+    s2.static_layers(tmp_path, monkeypatch)
+    _apply(backends, tmp_path, "first")
+
+    reads = {read.layer: read for read in asset_reads(project_backend)}
+    assert set(reads) >= {"landsat_hot_season", "s2_hot_season"}
+    for slug, dataset in (
+        ("landsat_hot_season", "Landsat Collection 2 Level-2"),
+        ("s2_hot_season", "Sentinel-2 L2A"),
+    ):
+        layer, read = _layer(project_backend, slug), reads[slug]
+        assert read.dataset == dataset
+        assert read.scenes_found == len(layer["scene_ids"]) >= 1
+        assert read.scenes_used == layer["scenes_with_clear_pixels"]
+        assert [str(read.period_from), str(read.period_to)] == layer["period"]
+        assert read.ingest is not None and read.ingest.status == "succeeded"
+
+
 def _current_keys(project_backend: Any) -> set[str]:
     rows = project_backend.observation.list_current_observations(
         feature_type_slug="grid_cell"

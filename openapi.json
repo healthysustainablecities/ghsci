@@ -5800,7 +5800,7 @@
           "assets"
         ],
         "summary": "List Assets",
-        "description": "The project's file-asset inventory, newest-first; ``zone`` filters to\none medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
+        "description": "The project's file-asset inventory, newest-first, and the satellite\nscenes it read (``reads``); ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
         "operationId": "list_assets",
         "security": [
           {
@@ -8040,6 +8040,14 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "reads": {
+            "items": {
+              "$ref": "#/components/schemas/AssetRead"
+            },
+            "type": "array",
+            "title": "Reads",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -8048,6 +8056,93 @@
           "items"
         ],
         "title": "AssetListResponse"
+      },
+      "AssetRead": {
+        "properties": {
+          "layer": {
+            "type": "string",
+            "title": "Layer"
+          },
+          "dataset": {
+            "type": "string",
+            "title": "Dataset"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "attribution": {
+            "type": "string",
+            "title": "Attribution"
+          },
+          "license": {
+            "type": "string",
+            "title": "License"
+          },
+          "source_url": {
+            "type": "string",
+            "maxLength": 2083,
+            "minLength": 1,
+            "format": "uri",
+            "title": "Source Url"
+          },
+          "period_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period From"
+          },
+          "period_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period To"
+          },
+          "scenes_found": {
+            "type": "integer",
+            "title": "Scenes Found"
+          },
+          "scenes_used": {
+            "type": "integer",
+            "title": "Scenes Used"
+          },
+          "ingest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetIngest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "layer",
+          "dataset",
+          "provider",
+          "attribution",
+          "license",
+          "source_url",
+          "scenes_found",
+          "scenes_used"
+        ],
+        "title": "AssetRead",
+        "description": "Scenes of a satellite dataset read for one layer.\n\nA scene is read by window from its provider: no file is kept, so the file\ninventory says nothing of it. The layer's one feature says what was read."
       },
       "AssetSource": {
         "properties": {

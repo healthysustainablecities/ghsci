@@ -297,6 +297,35 @@
 	],
 	"custom_areas_where": "Solo las filas donde",
 	"custom_areas_where_hint": "Una condición sobre las columnas del archivo, como tipo == 'distrito'.",
+	"data_read_attribution": "Atribución",
+	"data_read_dataset": "Conjunto de datos",
+	"data_read_for": "Leído para",
+	"data_read_layers": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} capa",
+				"countPlural=other": "{count} capas"
+			}
+		}
+	],
+	"data_read_license": "Licencia",
+	"data_read_no_scene": "No se encontró ninguna escena",
+	"data_read_note": "Escenas con algún píxel despejado sobre la región, de las encontradas. Se leen del proveedor a medida que se necesitan: no se guarda ningún archivo.",
+	"data_read_provider": "Proveedor",
+	"data_read_scenes": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} escena",
+				"countPlural=other": "{count} escenas"
+			}
+		}
+	],
+	"data_read_used": "{used} de {found} escenas",
+	"data_read_when": "leído el {when}",
 	"date_choose": "Elegir la fecha",
 	"date_field_day": "dd",
 	"date_field_month": "mm",
