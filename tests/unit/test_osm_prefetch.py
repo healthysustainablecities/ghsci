@@ -111,6 +111,7 @@ def test_prefetch_source_skips_without_durable_cache(
         cache_dir=None,
         cache_catalog_path=None,
         cache_enabled=True,
+        pinned={},
     )
     OsmLoader.prefetch_source(
         {"aoi_bbox": (7.0, 45.0, 8.0, 45.5)},
@@ -118,6 +119,7 @@ def test_prefetch_source_skips_without_durable_cache(
         cache_dir=Path("/tmp/x"),
         cache_catalog_path=None,
         cache_enabled=False,
+        pinned={},
     )
 
 
@@ -135,6 +137,7 @@ def test_prefetch_source_skips_operator_uploads(
         cache_dir=tmp_path / "cache",
         cache_catalog_path=None,
         cache_enabled=True,
+        pinned={},
     )
 
 
@@ -165,6 +168,7 @@ def test_prefetch_source_lands_resolved_extract_under_cache_dir(
         cache_dir=tmp_path / "cache",
         cache_catalog_path=tmp_path / "catalog.sqlite",
         cache_enabled=True,
+        pinned={},
     )
 
     assert len(landed) == 1
@@ -203,6 +207,7 @@ def test_prefetch_leaves_a_pinned_extract_that_left_the_cache_to_the_loader(
         "cache_dir": tmp_path / "cache",
         "cache_catalog_path": tmp_path / "global.sqlite",
         "cache_enabled": True,
+        "pinned": {},
     }
 
     OsmLoader.prefetch_source(**prefetch)  # type: ignore[arg-type]

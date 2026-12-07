@@ -18,7 +18,7 @@ coverage-fraction allocator.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -53,6 +53,7 @@ from ghsci.loaders.types import (
     ExpectationSet,
     ExternalFileReport,
     LoaderContext,
+    ResolvedSource,
 )
 from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import FeatureId, FeatureTypeId
@@ -648,6 +649,7 @@ class RasterGridLoader:
         cache_dir: Path | None = None,
         cache_catalog_path: Path | None = None,
         cache_enabled: bool = True,
+        pinned: Mapping[str, ResolvedSource] | None = None,
         force_refresh: bool = False,
     ) -> None:
         """Warm the population fetch cache ahead of this loader's serial slot.

@@ -32,7 +32,8 @@ from ghsci.loaders.builtins.osm_assets import (
     PREPARED_OSM_METADATA_KEY,
     PreparedOsmAsset,
 )
-from ghsci.loaders.types import LoaderContext
+from ghsci.loaders.pins import SourcePinUnavailable
+from ghsci.loaders.types import LoaderContext, ResolvedSource
 from ghsci.storage.errors import ExpectationSuiteFailed
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -593,7 +594,7 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_raises_loud(
 
     with pytest.raises(ValueError, match="MD5") as caught:
         OsmLoader().fetch_raw(ctx)
-    assert not isinstance(caught.value, osm_module.NewerOsmExtractAvailable)
+    assert not isinstance(caught.value, SourcePinUnavailable)
     assert "damaged in transit" in str(caught.value)
 
 
@@ -674,7 +675,7 @@ class _BodyStream:
 
 
 @pytest.mark.unit
-def test_osm_md5_mismatch_from_a_newer_extract_is_its_own_coded_failure(
+def test_osm_md5_mismatch_from_a_newer_extract_is_an_unavailable_pin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A source pinned to yesterday's MD5 meets today's file once its own copy
@@ -702,10 +703,11 @@ def test_osm_md5_mismatch_from_a_newer_extract_is_its_own_coded_failure(
     ctx = _make_ctx(tmp_path).model_copy(update={"cache_dir": tmp_path / "cache"})
     ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
 
-    with pytest.raises(osm_module.NewerOsmExtractAvailable) as caught:
+    with pytest.raises(SourcePinUnavailable) as caught:
         OsmLoader().fetch_raw(ctx)
 
-    assert caught.value.error_code == "osm_newer_extract_available"
+    assert caught.value.error_code == "source_pin_unavailable"
+    assert caught.value.dataset == "OpenStreetMap extract"
     assert "corruption" not in str(caught.value)
     assert "Check for source updates" in str(caught.value)
     # The newer bytes never stand in for the pinned ones under their key.
@@ -713,7 +715,7 @@ def test_osm_md5_mismatch_from_a_newer_extract_is_its_own_coded_failure(
     envelope = FailureEnvelopeFactory(
         redactor=Redactor(tmp_path), runtime_manifest=lambda: {}
     ).from_exception(caught.value, component="loader.osm", operation="execute")
-    assert envelope.error_subtype == "osm_newer_extract_available"
+    assert envelope.error_subtype == "source_pin_unavailable"
 
 
 @pytest.mark.unit
@@ -762,9 +764,48 @@ def test_osm_pinned_bytes_refuse_a_validator_that_outlived_its_file(
     )
     ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
 
-    with pytest.raises(osm_module.NewerOsmExtractAvailable, match="SHA-256"):
+    with pytest.raises(SourcePinUnavailable, match="SHA-256"):
         OsmLoader().fetch_raw(ctx)
     assert list((tmp_path / "cache").rglob("*.osm.pbf")) == []
+
+
+@pytest.mark.unit
+def test_osm_a_pinned_extract_is_reused_without_resolving(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project's pin is the extract it reads: neither the network nor the
+    shared latest selection is consulted, whatever another project moved it to."""
+    from ghsci.loaders.builtins import osm as osm_module
+
+    monkeypatch.setattr(
+        osm_module,
+        "_resolve_auto_extract_for_policy",
+        lambda *a, **k: pytest.fail("a pinned extract must not be re-resolved"),
+    )
+    params = {"aoi_bbox": (7.41, 43.72, 7.43, 43.74)}
+    selector = OsmLoader.source_selector(params)[""]
+    pin = ResolvedSource(
+        source_key=selector,
+        provider="osm_extract",
+        source_uri="https://x/monaco.osm.pbf",
+        identity_sha256="monday",
+        content_sha256="a" * 64,
+        validator_kind="md5",
+        validator_value="0" * 32,
+        selector_fingerprint=selector,
+        resolved_at=datetime.now(UTC),
+        metadata={"extract_id": "Geofabrik_monaco"},
+    )
+
+    resolved = OsmLoader.resolve_source_with_context(
+        params,
+        cache_catalog_path=tmp_path / "global.sqlite",
+        cache_enabled=True,
+        source_update_mode="use_available",
+        pinned={"": pin},
+    )
+
+    assert resolved == {"": pin}
 
 
 @pytest.mark.unit

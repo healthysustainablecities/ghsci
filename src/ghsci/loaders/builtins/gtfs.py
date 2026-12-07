@@ -96,6 +96,7 @@ from ghsci.loaders.types import (
     ExpectationSet,
     ExternalFileReport,
     LoaderContext,
+    ResolvedSource,
 )
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -736,6 +737,7 @@ class GtfsLoader:
         cache_dir: Path | None = None,
         cache_catalog_path: Path | None = None,
         cache_enabled: bool = True,
+        pinned: Mapping[str, ResolvedSource] | None = None,
         force_refresh: bool = False,
     ) -> None:
         """Warm the GTFS feed cache ahead of this loader's serial slot.

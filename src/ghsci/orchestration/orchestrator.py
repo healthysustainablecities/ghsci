@@ -49,12 +49,15 @@ from uuid import UUID
 
 from ghsci._abort import IndicatorAbortedError, bind_abort_check
 from ghsci._code_identity import software_versions
+from ghsci.cache.sources import source_catalog_for
 from ghsci.diagnostics import FailureEnvelopeFactory, FailureRole
 from ghsci.domain import SourceUpdateMode
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders._download import bind_download_progress
+from ghsci.loaders.pins import pinned_sources_for
+from ghsci.loaders.types import ResolvedSource
 from ghsci.principal import current_principal, set_request_principal
 
 if TYPE_CHECKING:
@@ -1037,6 +1040,7 @@ class Orchestrator:
                     cache_dir=self._cache_dir,
                     cache_catalog_path=self._cache_catalog_path,
                     cache_enabled=self._cache_enabled,
+                    pinned=self._pinned_for(cls, role, params, upstreams),
                 )
         except IndicatorAbortedError:
             self._complete(tid, "cancelled", performance=performance.snapshot())
@@ -1055,6 +1059,30 @@ class Orchestrator:
             return "failed"
         self._complete(tid, "succeeded", performance=performance.snapshot())
         return "succeeded"
+
+    def _pinned_for(
+        self,
+        cls: type,
+        role: str,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+    ) -> dict[str, ResolvedSource]:
+        """The project's pins for ``cls``'s sources, decided as the runner
+        decides them, so a download never fetches a newer snapshot than the
+        loader will accept. Empty for a loader that names no source parts."""
+        select = getattr(cls, "source_selector", None)
+        if not callable(select) or self._cache_catalog_path is None:
+            return {}
+        merged = cls.resolve_runtime_params(  # type: ignore[attr-defined]
+            params, upstreams, force_refresh=self._force_refresh
+        )
+        return pinned_sources_for(
+            catalog=source_catalog_for(str(self._cache_catalog_path.resolve())),
+            project_id=str(self._project_id),
+            loader_role=role,
+            selectors=select(merged),
+            mode=self._source_update_mode,
+        )
 
     def _download_reporter(self, task_id: TaskId) -> Callable[[int, int | None], None]:
         """Forward a download's byte count to the row of ``task_id``, the task

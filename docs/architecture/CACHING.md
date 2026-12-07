@@ -320,7 +320,7 @@ raw SHA-256 the manifest names) rather than by path or name, and reads that clip
 and the GeoParquet parsed from it. The project reads exactly the bytes it read
 before, with no download. With nothing of the extract left (an extract too
 small to be clipped, a region that changed, or a clip past the project's own
-retention), the run fails as `osm_newer_extract_available` and asks for a source
+retention), the run fails as `source_pin_unavailable` and asks for a source
 update check, which moves the project to the newer extract on purpose. A
 download for a pinned identity accepts only the pinned bytes, so the newer file
 never lands under the old key; an MD5 mismatch the sidecar does not explain is

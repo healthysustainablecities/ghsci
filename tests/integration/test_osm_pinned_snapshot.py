@@ -6,8 +6,8 @@ cache's LRU budget has evicted that extract, the URL serves only Tuesday's. The
 rerun must come from what the project already cut from Monday's bytes (the
 clipped PBF and the GeoParquet parsed from it), proven by their recorded
 digests, and read exactly what the first run read. With nothing of Monday's
-left, it must say that a newer extract is available rather than call it
-corruption.
+left, it must say the pinned extract is no longer available rather than call
+it corruption. Another project's update check never moves this one.
 
 The provider is faked at ``httpx``: the sandbox has no network, and the point is
 what happens when it answers with a newer file.
@@ -29,11 +29,12 @@ from ghsci.cache.maintenance import (
     enforce_shared_cache_budget,
     prune_stale_project_artifacts,
 )
+from ghsci.cache.sources import source_catalog_for
+from ghsci.domain import SourceUpdateMode
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders.builtins import osm as osm_module
 from ghsci.loaders.builtins.network import _network_pbf_from_upstream
 from ghsci.loaders.builtins.osm import (
-    NewerOsmExtractAvailable,
     OsmExtractResolution,
     OsmLoader,
     OsmUpstreamValidator,
@@ -43,6 +44,7 @@ from ghsci.loaders.builtins.osm_assets import (
     PreparedOsmAsset,
 )
 from ghsci.loaders.builtins.region import RegionLoader
+from ghsci.loaders.pins import SourcePinUnavailable, pinned_sources_for
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.storage.sqlite._serde import to_timestamp_text
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -155,77 +157,97 @@ def pinned_project(
     monkeypatch.setattr(osm_module._osm_clip, "MIN_CLIP_BYTES", 0)
     monkeypatch.setattr(osm_module._osm_clip, "_native_osmium_executable", lambda: None)
 
-    project_id = ProjectId(uuid4())
     catalog_path = tmp_path / "control" / "global.sqlite"
     catalog_path.parent.mkdir()
     plane = SqliteControlPlane(catalog_path)
-    with atomic(plane._con):  # noqa: SLF001 - the project row a pin refers to
-        plane._con.execute(  # noqa: SLF001
-            "INSERT INTO projects (id, codename, name, created_at) VALUES (?,?,?,?)",
-            (str(project_id), "monaco", "Monaco", to_timestamp_text(datetime.now(UTC))),
-        )
     with duckdb_backend(tmp_path / "db") as db:
-        backend = db.open_project_backend(project_id)
-        region_ftype = backend.feature_type.upsert_feature_type(
-            type_slug="region", name="Region", geometry_family="polygon"
-        )
-        sources = {
-            role: backend.source_catalog.register_or_get_source(
-                slot_name=role,
-                provider=provider_name,
-                storage_type="vector",
-                integration_role=role,
-                loader=role,
-                upstream_version="v1",
-                preset_id=None,
-                citation={
-                    "title": "x",
-                    "attribution": "x",
-                    "license": "ODbL-1.0",
-                    "citations": ["x"],
-                },
-            ).id
-            for role, provider_name in (
-                ("region", "custom"),
-                ("osm", "OpenStreetMap"),
-            )
-        }
-        snapshot_id = ConfigSnapshotId(uuid4())
-        artifact_root = tmp_path / "artifacts" / str(project_id)
 
-        def run() -> dict[str, Any]:
-            return LoaderRunner(
-                project_backend=backend,
-                project_id=project_id,
-                config_snapshot_id=snapshot_id,
-                phase_run_id=RunId(uuid4()),
-                scratch_dir=tmp_path / "scratch" / uuid4().hex,
-                artifact_dir=artifact_root,
-                cache_dir=tmp_path / "cache",
-                cache_catalog_path=catalog_path,
-                cache_enabled=True,
-                registry=loader_registry,
-            ).run(
-                [RegionLoader, OsmLoader],
-                sources=sources,
-                params_by_role={
-                    "region": {
-                        "bounds": {"bbox": _AOI},
-                        "feature_type_id": str(region_ftype.id),
+        def new_project(codename: str) -> dict[str, Any]:
+            """A project registered with the region and OSM sources, sharing
+            the cache and the control plane with every other one."""
+            project_id = ProjectId(uuid4())
+            with atomic(plane._con):  # noqa: SLF001 - the project row a pin refers to
+                plane._con.execute(  # noqa: SLF001
+                    "INSERT INTO projects (id, codename, name, created_at) "
+                    "VALUES (?,?,?,?)",
+                    (
+                        str(project_id),
+                        codename,
+                        codename,
+                        to_timestamp_text(datetime.now(UTC)),
+                    ),
+                )
+            backend = db.open_project_backend(project_id)
+            region_ftype = backend.feature_type.upsert_feature_type(
+                type_slug="region", name="Region", geometry_family="polygon"
+            )
+            sources = {
+                role: backend.source_catalog.register_or_get_source(
+                    slot_name=role,
+                    provider=provider_name,
+                    storage_type="vector",
+                    integration_role=role,
+                    loader=role,
+                    upstream_version="v1",
+                    preset_id=None,
+                    citation={
+                        "title": "x",
+                        "attribution": "x",
+                        "license": "ODbL-1.0",
+                        "citations": ["x"],
                     },
-                    "osm": {"aoi_bbox": _AOI},
-                },
-            )
+                ).id
+                for role, provider_name in (
+                    ("region", "custom"),
+                    ("osm", "OpenStreetMap"),
+                )
+            }
+            snapshot_id = ConfigSnapshotId(uuid4())
+            artifact_root = tmp_path / "artifacts" / str(project_id)
 
+            def run(
+                source_update_mode: SourceUpdateMode = "use_available",
+            ) -> dict[str, Any]:
+                return LoaderRunner(
+                    project_backend=backend,
+                    project_id=project_id,
+                    config_snapshot_id=snapshot_id,
+                    phase_run_id=RunId(uuid4()),
+                    scratch_dir=tmp_path / "scratch" / uuid4().hex,
+                    artifact_dir=artifact_root,
+                    cache_dir=tmp_path / "cache",
+                    cache_catalog_path=catalog_path,
+                    cache_enabled=True,
+                    registry=loader_registry,
+                    source_update_mode=source_update_mode,
+                ).run(
+                    [RegionLoader, OsmLoader],
+                    sources=sources,
+                    params_by_role={
+                        "region": {
+                            "bounds": {"bbox": _AOI},
+                            "feature_type_id": str(region_ftype.id),
+                        },
+                        "osm": {"aoi_bbox": _AOI},
+                    },
+                )
+
+            return {
+                "run": run,
+                "project_id": project_id,
+                "artifact_root": artifact_root,
+            }
+
+        first = new_project("monaco")
         try:
             yield {
-                "run": run,
+                **first,
+                "new_project": new_project,
                 "provider": provider,
                 "plane": plane,
-                "project_id": project_id,
                 "monday_sha256": hashlib.sha256(provider.body).hexdigest(),
                 "cache_dir": tmp_path / "cache",
-                "artifact_root": artifact_root,
+                "catalog_path": catalog_path,
             }
         finally:
             plane.close()
@@ -298,7 +320,7 @@ def test_a_pinned_project_reruns_from_its_clip_after_the_extract_is_evicted(
     assert pin is not None and pin.content_sha256 == monday_sha256
 
 
-def test_with_nothing_of_the_pinned_extract_left_a_rerun_names_the_newer_one(
+def test_with_nothing_of_the_pinned_extract_left_the_pin_is_unavailable(
     pinned_project: dict[str, Any],
 ) -> None:
     project, provider = pinned_project, pinned_project["provider"]
@@ -312,10 +334,95 @@ def test_with_nothing_of_the_pinned_extract_left_a_rerun_names_the_newer_one(
     )
     provider.publish(b"Tuesday's extract")
 
-    with pytest.raises(NewerOsmExtractAvailable) as caught:
+    with pytest.raises(SourcePinUnavailable) as caught:
         project["run"]()
 
-    assert caught.value.error_code == "osm_newer_extract_available"
+    assert caught.value.error_code == "source_pin_unavailable"
+    assert caught.value.dataset == "OpenStreetMap extract"
     assert provider.md5 in str(caught.value)
     # Tuesday's bytes never land under Monday's key.
     assert list(project["cache_dir"].rglob("*.osm.pbf")) == []
+
+
+def _write_tuesday(path: Path) -> None:
+    """Tuesday's extract: a valid PBF, other bytes than Monday's."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_tiny_pbf(path)
+
+
+def test_another_projects_update_does_not_move_this_project(
+    pinned_project: dict[str, Any], tmp_path: Path
+) -> None:
+    project, provider = pinned_project, pinned_project["provider"]
+    first = project["run"]()["osm"]
+    assert first.raw_asset.content_sha256 == project["monday_sha256"]
+
+    tuesday = tmp_path / "tuesday" / "monaco-latest.osm.pbf"
+    _write_tuesday(tuesday)
+    provider.publish(tuesday.read_bytes())
+    other = project["new_project"]("other")
+    moved = other["run"]("check_for_updates")["osm"]
+    assert (
+        moved.raw_asset.content_sha256
+        == hashlib.sha256(tuesday.read_bytes()).hexdigest()
+    )
+    downloads = provider.downloads
+
+    again = project["run"]()["osm"]
+
+    assert again.raw_asset.content_sha256 == project["monday_sha256"]
+    assert again.ingestion_run_id == first.ingestion_run_id
+    assert provider.downloads == downloads
+    pin = project["plane"].cache_catalog.get_project_source(
+        str(project["project_id"]), "osm"
+    )
+    assert pin is not None and pin.content_sha256 == project["monday_sha256"]
+
+
+def test_prefetch_downloads_the_pinned_extract_not_the_newer_one(
+    pinned_project: dict[str, Any], tmp_path: Path
+) -> None:
+    project, provider = pinned_project, pinned_project["provider"]
+    project["run"]()
+    tuesday = tmp_path / "tuesday" / "monaco-latest.osm.pbf"
+    _write_tuesday(tuesday)
+    provider.publish(tuesday.read_bytes())
+    project["new_project"]("other")["run"]("check_for_updates")
+    downloads = provider.downloads
+    params = {"aoi_bbox": _AOI}
+    catalog = source_catalog_for(str(project["catalog_path"].resolve()))
+
+    pinned = pinned_sources_for(
+        catalog=catalog,
+        project_id=str(project["project_id"]),
+        loader_role="osm",
+        selectors=OsmLoader.source_selector(params),
+        mode="use_available",
+    )
+    landed: list[Any] = []
+    real_land = osm_module._land_osm_extract
+
+    def recording_land(resolved: Any, **kwargs: Any) -> Any:
+        landed.append(resolved)
+        return real_land(resolved, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(osm_module, "_land_osm_extract", recording_land)
+        OsmLoader.prefetch_source(
+            params,
+            {},
+            cache_dir=project["cache_dir"],
+            cache_catalog_path=project["catalog_path"],
+            cache_enabled=True,
+            pinned=pinned,
+        )
+
+    # Monday's extract, still cached: landed as a hit, nothing downloaded.
+    assert [r.identity_sha256 for r in landed] == [pinned[""].identity_sha256]
+    assert (
+        landed[0].validator_value
+        == hashlib.md5(  # noqa: S324
+            (tmp_path / "monday" / "monaco-latest.osm.pbf").read_bytes()
+        ).hexdigest()
+    )
+    assert provider.downloads == downloads
