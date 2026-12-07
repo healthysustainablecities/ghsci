@@ -121,13 +121,14 @@ dependencies = [
     # numerical stack quiet and reproducible until those upstreams migrate.
     "numpy>=2.3.0,<2.6",
     "pandas>=2.3.0",                   # everywhere tabular
+    # green index: Earth Engine builds the yearly NDVI average (ADR 0023)
+    "earthengine-api>=1.7.53",
 
     # NOTE no plotting dependency. matplotlib was declared here for M12 report
     # figures and removed again: reports are not built (there is no reports
     # package), nothing imported it, and it cost ~90 MB of every container image
     # with its own dependency tree. Re-add it in the PR that renders the first
     # figure — see docs/architecture/13_REPORTS.md.
-    "earthengine-api>=1.7.53",         # green index: yearly NDVI average from Earth Engine
 ]
 
 [project.optional-dependencies]

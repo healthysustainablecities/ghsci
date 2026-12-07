@@ -37,8 +37,9 @@ finds the composite writes the feature of the run that built it. With no scene t
 is no file: the sentinel says so (``path`` null, ``reason``), and the loaders
 downstream do what they do with no scene.
 
-The loader is optional, because a run of every project reads a public service. If
-the catalogue or the images cannot be reached, the step fails, the loaders that read
+The loader is optional, because a run of every project reads a remote service: Earth
+Search, or Earth Engine under its methods. If the scenes cannot be listed or read, or
+Earth Engine is not configured on the server, the step fails, the loaders that read
 the layer are skipped, the phase succeeds with a warning, what an earlier run wrote
 stays current, and the next run tries again.
 """

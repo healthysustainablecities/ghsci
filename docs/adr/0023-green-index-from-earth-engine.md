@@ -67,7 +67,8 @@ path and built an open-data imitation of it. The study since then found:
 4. **The source identity is the scene ids Earth Engine returns** for the filtered collection (one small metadata call,
    on every apply). The composite is cached in the tier-2 artifact cache, keyed by recipe version (`ee-1`), method,
    region, grid and those scene ids. An identical re-apply reads nothing; a new or reprocessed scene rebuilds. The
-   run's details record the method, collection, scene count and ids, and the request time.
+   run's details record the method, collection and scene count; the layer's feature (from the composite's
+   `meta.json`) records the scene ids and the request time.
 5. **The credential is the server's, never a user's.** A Google Cloud service account registered for Earth Engine. Its
    Cloud project and its key file's path are `GHSCI_EARTH_ENGINE__PROJECT` and
    `GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE`. The key is never logged, never stored in a run's details, never

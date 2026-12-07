@@ -2,8 +2,8 @@
 
 A composite never holds a scene longer than it takes to add it: each scene adds its
 usable pixels to a running sum and count, and the mean is read at the end. That is the
-published LPUGS composite (the annual mean NDVI of every clear observation), and it keeps
-memory at 12 bytes per output pixel whatever the number of scenes.
+published LPUGS composite (the annual mean NDVI of every clear observation), and it
+keeps memory at 12 bytes per output pixel whatever the number of scenes.
 
 Sentinel-2 L2A scene classification (SCL) decides which pixels are usable. The
 reviewed default masks the classes ``SCL_EXCLUDED`` (ADR 0019): no data (0),
@@ -136,8 +136,8 @@ def build_composite[T](
     reads: int = DEFAULT_READS,
 ) -> int:
     """The mean of each of ``scene``'s layers over ``items``, as a GeoTIFF at ``out``:
-    a band per layer, then each layer's observation count. Up to ``reads`` items are read at once. Returns how many added a usable
-    pixel."""
+    a band per layer, then each layer's observation count. Up to ``reads`` items are
+    read at once. Returns how many added a usable pixel."""
 
     composites = [MeanComposite(grid.shape) for _ in range(layers)]
 

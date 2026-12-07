@@ -104,7 +104,8 @@ the project's `buffer_m`; it only sets the scene list, not the pixels), 1 Januar
   re-apply reads nothing; a new or reprocessed scene rebuilds.
 - **Cache:** the downloaded raster goes through the existing tier-2 artifact cache, keyed by method, year, grid,
   region and scene ids.
-- **Recorded in the run's details:** method, Earth Engine collection, scene count and ids, request time.
+- **Recorded:** method, Earth Engine collection and scene count in the run's details; scene ids and request time in
+  the layer's feature (from the composite's `meta.json`).
 
 ### Module boundaries ("clearly separated")
 

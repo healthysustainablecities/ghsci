@@ -25,8 +25,7 @@ expectation_fields:
 `NdviYearLoader` is a layer loader: it builds the year's Sentinel-2 NDVI composite, keeps
 it as a file of the project, and emits one feature that points to it. It writes no
 observation. [`GreennessLoader`](greenness.md) names it as an upstream and measures the
-file; the map and the Data page are to read the same feature (stages 3 and 4 of the
-design). The model (a raster an index reads
+file; the map and the Data page read the same feature. The model (a raster an index reads
 is a loader of its own, on `NetworkLoader`'s pattern) is the design
 `docs/superpowers/specs/2026-12-03-sources-and-indices-design.md`; the shared code is
 `ghsci.imagery.layers`.
@@ -36,8 +35,8 @@ Its `method` chooses who builds the composite: `reviewed`, the open-data profile
 from Earth Search; or `legacy_ee` and `legacy_ee_scl`, in which Google Earth Engine
 evaluates legacy's own expression on legacy's grid
 ([ADR 0023](../../../adr/0023-green-index-from-earth-engine.md)). A project that names no
-method gets `legacy_ee` (`green_space.method`); the loader's own parameter, which the
-resolver always sets, defaults to `reviewed`. `derive` picks the route by `method`, in one
+method gets `legacy_ee` (`green_space.method`); the loader's own parameter has no
+default, and the resolver always sets it. `derive` picks the route by `method`, in one
 place (`_open_data`, `_earth_engine`); the two routes share the cache and the sentinel,
 not the build.
 
@@ -65,11 +64,11 @@ from the `green_space` section.
 | Field | Type | Default | Required when | Semantics |
 | ----- | ---- | ------- | ------------- | --------- |
 | `feature_type_id` | `UUID` | — | always | The `ndvi_year` feature type, created by provisioning. |
-| `method` | `reviewed` \| `legacy_ee` \| `legacy_ee_scl` | `reviewed` | — | Who builds the composite. Resolver: `green_space.method` (default `legacy_ee`). |
+| `method` | `reviewed` \| `legacy_ee` \| `legacy_ee_scl` | — | always | Who builds the composite. Resolver: `green_space.method` (default `legacy_ee`). |
 | `metric_crs` | `str` \| `None` | `None` | — | The Earth Engine methods: the CRS of the 50 m grid, or the local UTM zone. Resolver: the project's `metric_crs`, passed for them only. Legacy's lattice needs legacy's `crs_srid` here. |
 | `year` | `int` (2017-2100) | — | always | The calendar year of the scenes. Resolver: `green_space.year`, else the project's target year, else (target year not ended) the last complete year. |
 | `acquisition_region_record_ref` | `str` | `project_region` | — | The region the composite covers. For `reviewed` the resolver passes the buffered region when a buffer is set, so open spaces at the edge are seen; for the Earth Engine methods the unbuffered region, as legacy. |
-| `acquisition_bounds` | 4 `float`s \| `None` | `None` | — | The bounds (EPSG:4326) of the scene search, injected by `resolve_runtime_params`: that region's, or under Earth Engine the region's 1,600 m buffer (legacy's, fixed). Not a setting. |
+| `acquisition_bounds` | 4 `float`s \| `None` | `None` | — | The bounds (EPSG:4326) of the scene search, injected by `resolve_runtime_params`: that region's, or under Earth Engine the region's 1,600 m buffer (legacy's, fixed), over which Earth Engine is asked for both the scene list and the pixels. Not a setting. |
 | `stac_url` | `str` | Earth Search v1 | — | `reviewed`: the STAC API serving the scenes. |
 | `collection` | `str` | `sentinel-2-c1-l2a` | — | `reviewed`: the Sentinel-2 L2A collection (Collection 1: reflectance offset in the asset metadata). |
 | `max_scene_cloud_pct` | `float` (0-100) | `90` | — | Scenes at or above this scene cloud (`eo:cloud_cover`; Earth Engine `CLOUDY_PIXEL_PERCENTAGE`) are skipped (legacy's 90). |
@@ -224,7 +223,7 @@ without a file.
 | ---------- | ------ |
 | Reviewed profile: Earth Search C1, SCL mask, 40 m, buffered extent, annual mean | Shipped |
 | `legacy_ee` and `legacy_ee_scl` (Earth Engine, legacy's expression on legacy's 50 m grid; `legacy_ee` the default) | Shipped |
-| The layer on the map and on the Data page | Planned (stages 3 and 4 of the design) |
+| The layer on the map and on the Data page | Shipped |
 
 Most of 2022 is missing from `sentinel-2-c1-l2a`, so `reviewed` sees few scenes that
 year. Planetary Computer's smaller copies are not averages, so it cannot serve this read. At
