@@ -101,6 +101,10 @@ ends, between the two; `UrbanHeatLoader` then stops, and the next run agrees.
 As `s2_hot_season`, without the file-copy condition; a signed-URL request to Planetary
 Computer that fails raises `httpx.HTTPError`.
 
+Source pin: as `s2_hot_season` ([ADR 0024](../../../adr/0024-source-pins.md)): one part
+(`""`), the season window and the scene ids, held by the project until "Check for source
+updates"; a missing scene is `source_pin_unavailable`.
+
 ## 7. Status & roadmap
 
 | Capability | Status |

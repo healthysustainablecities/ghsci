@@ -167,7 +167,7 @@ _REVIEWED_EXEMPTIONS = frozenset(
         # key only by rebuilding the table. Every row is copied before the old
         # table is dropped and renamed over, and the view reading it is
         # recreated verbatim, so no pin is lost. Unified source pins design,
-        # 2026-12-07 (pending owner review).
+        # 2026-12-07; the rebuild approved by the owner.
         "control_sqlite/0013_unified_source_pins.sql",
         # UPDATEs `ingestion_run.parameters_json` to remove only
         # `transitland_api_key`: a deployment credential the GTFS loader's

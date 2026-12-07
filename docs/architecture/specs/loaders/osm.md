@@ -89,7 +89,7 @@ Three transformation steps, executed in order.
    206 `Content-Range`; an ignored Range response safely restarts the file.
    a mismatch raises inside the staging build, so a corrupt PBF never lands
    as a cache hit. Cache-disabled runs land in per-run scratch without reuse.
-   **Pinned snapshots.** A successful run pins the project to its extract: the
+   **Pinned snapshots** ([ADR 0024](../../../adr/0024-source-pins.md)). The loader's one source part (`""`) has the selector the AOI bbox plus the extract provider (or an operator file's path), so a new region re-resolves without an update check. The pin is `replaced_in_place`: the provider overwrites the extract daily. A successful run pins the project to its extract: the
    pin (`cache_project_sources`) records the extract identity and the raw
    SHA-256 of the bytes it resolved to, and its `ResolvedSource` as JSON. On an
    ordinary rerun (`use_available`) the project's own pin is the extract it
