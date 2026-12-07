@@ -123,7 +123,7 @@ def test_the_green_index_is_published_for_the_grid_and_the_city() -> None:
     from ghsci.indicators.metrics import published_metrics
 
     metric = next(m for m in published_metrics() if m.key == "green_index")
-    assert metric.label == "Green index"
+    assert metric.label == "Vegetation greenness (NDVI)"
     assert metric.topic == "green_space"
     assert {g.grain: g.slug for g in metric.grains} == {
         "grid_cell": "grid_green_index",

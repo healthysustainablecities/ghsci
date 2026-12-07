@@ -1,0 +1,461 @@
+{
+ "green_legacy_ee": {
+  "artifacts": [
+   "ndvi.tif:composite-key"
+  ],
+  "details": {
+   "clear_observations_median": 1.5,
+   "crs": "EPSG:32632",
+   "method": "legacy_ee",
+   "outcome": "ok",
+   "resolution_m": 50.0,
+   "scene_ids": [
+    "S2A_a",
+    "S2B_b"
+   ],
+   "scenes_found": 2,
+   "scenes_with_clear_pixels": 2,
+   "scenes_without_cloud_mask": [],
+   "year": 2025
+  },
+  "observations": {
+   "open_space_1/ndvi_green": [
+    1.0,
+    "flag",
+    "ok",
+    {
+     "composite": "composite-key",
+     "year": 2025
+    }
+   ],
+   "open_space_1/ndvi_mean": [
+    0.6666666865348816,
+    "NDVI",
+    "ok",
+    {
+     "composite": "composite-key",
+     "year": 2025
+    }
+   ],
+   "open_space_1/ndvi_valid_share": [
+    1.0,
+    "fraction",
+    "ok",
+    {
+     "composite": "composite-key",
+     "year": 2025
+    }
+   ],
+   "project_region/green_share": [
+    0.5,
+    "fraction",
+    "ok",
+    {
+     "composite": "composite-key",
+     "year": 2025
+    }
+   ],
+   "project_region/ndvi_mean": [
+    0.416666679084301,
+    "NDVI",
+    "ok",
+    {
+     "composite": "composite-key",
+     "year": 2025
+    }
+   ],
+   "px_0_0/green_share": [
+    1.0,
+    "fraction",
+    "ok",
+    {
+     "composite": "composite-key",
+     "year": 2025
+    }
+   ],
+   "px_0_0/ndvi_mean": [
+    0.6666666865348816,
+    "NDVI",
+    "ok",
+    {
+     "composite": "composite-key",
+     "year": 2025
+    }
+   ],
+   "px_0_1/green_share": [
+    0.0,
+    "fraction",
+    "ok",
+    {
+     "composite": "composite-key",
+     "year": 2025
+    }
+   ],
+   "px_0_1/ndvi_mean": [
+    0.1666666716337204,
+    "NDVI",
+    "ok",
+    {
+     "composite": "composite-key",
+     "year": 2025
+    }
+   ]
+  },
+  "retired": []
+ },
+ "green_reviewed": {
+  "artifacts": [
+   "ndvi.tif:7ba70afab9db4a74"
+  ],
+  "details": {
+   "clear_observations_median": 1.5,
+   "crs": "EPSG:32632",
+   "method": "reviewed",
+   "outcome": "ok",
+   "resolution_m": 40.0,
+   "scene_ids": [
+    "S2A_a",
+    "S2B_b"
+   ],
+   "scenes_found": 2,
+   "scenes_with_clear_pixels": 2,
+   "year": 2025
+  },
+  "observations": {
+   "open_space_1/ndvi_green": [
+    1.0,
+    "flag",
+    "ok",
+    {
+     "composite": "7ba70afab9db4a74",
+     "year": 2025
+    }
+   ],
+   "open_space_1/ndvi_mean": [
+    0.6666666865348816,
+    "NDVI",
+    "ok",
+    {
+     "composite": "7ba70afab9db4a74",
+     "year": 2025
+    }
+   ],
+   "open_space_1/ndvi_valid_share": [
+    1.0,
+    "fraction",
+    "ok",
+    {
+     "composite": "7ba70afab9db4a74",
+     "year": 2025
+    }
+   ],
+   "project_region/green_share": [
+    0.5,
+    "fraction",
+    "ok",
+    {
+     "composite": "7ba70afab9db4a74",
+     "year": 2025
+    }
+   ],
+   "project_region/ndvi_mean": [
+    0.416666679084301,
+    "NDVI",
+    "ok",
+    {
+     "composite": "7ba70afab9db4a74",
+     "year": 2025
+    }
+   ],
+   "px_0_0/green_share": [
+    1.0,
+    "fraction",
+    "ok",
+    {
+     "composite": "7ba70afab9db4a74",
+     "year": 2025
+    }
+   ],
+   "px_0_0/ndvi_mean": [
+    0.6666666865348816,
+    "NDVI",
+    "ok",
+    {
+     "composite": "7ba70afab9db4a74",
+     "year": 2025
+    }
+   ],
+   "px_0_1/green_share": [
+    2.9103830890406097e-13,
+    "fraction",
+    "ok",
+    {
+     "composite": "7ba70afab9db4a74",
+     "year": 2025
+    }
+   ],
+   "px_0_1/ndvi_mean": [
+    0.1666666716338659,
+    "NDVI",
+    "ok",
+    {
+     "composite": "7ba70afab9db4a74",
+     "year": 2025
+    }
+   ]
+  },
+  "retired": []
+ },
+ "heat": {
+  "artifacts": [
+   "landsat.tif:afa0d5f7e232c0e7",
+   "sentinel2.tif:2d6a634074606ca8"
+  ],
+  "details": {
+   "hot_season": [
+    "2025-06-01",
+    "2025-10-01"
+   ],
+   "landsat_scene_ids": [
+    "LC09_T1"
+   ],
+   "sentinel2_scene_ids": [
+    "S2A_a",
+    "S2B_b"
+   ],
+   "sentinel2_scenes_with_clear_pixels": 2
+  },
+  "observations": {
+   "project_region/hot_season_end": [
+    "2025-10-01",
+    null,
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "project_region/hot_season_start": [
+    "2025-06-01",
+    null,
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_0/albedo": [
+    0.19821584224700928,
+    "fraction",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_0/cdr": [
+    74.99999999999999,
+    "percent",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_0/heat_land_share": [
+    1.0,
+    "fraction",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_0/lcz_rank": [
+    16.0,
+    "rank",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_0/lst_c": [
+    39.91495895385742,
+    "degC",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_0/ndbi": [
+    -0.25,
+    "NDBI",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_0/ndvi_hot": [
+    0.6666666865348816,
+    "NDVI",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_0/pop_density": [
+    1000.0,
+    "people/km2",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_0/popv_pct": [
+    40.0,
+    "percent_0_100",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_1/albedo": [
+    0.19821584224700928,
+    "fraction",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_1/cdr": [
+    null,
+    "percent",
+    "null",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_1/heat_land_share": [
+    1.0,
+    "fraction",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_1/lcz_rank": [
+    1.0,
+    "rank",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_1/lst_c": [
+    39.91495895385742,
+    "degC",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_1/ndbi": [
+    0.10000000149011612,
+    "NDBI",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_1/ndvi_hot": [
+    0.1666666716337204,
+    "NDVI",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_1/pop_density": [
+    0.0,
+    "people/km2",
+    "ok",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ],
+   "px_0_1/popv_pct": [
+    null,
+    "percent_0_100",
+    "null",
+    {
+     "hot_season": [
+      "2025-06-01",
+      "2025-10-01"
+     ]
+    }
+   ]
+  },
+  "retired": [
+   [
+    "grid_cell",
+    "shdi"
+   ],
+   [
+    "grid_cell",
+    "imr"
+   ]
+  ]
+ }
+}

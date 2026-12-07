@@ -1,7 +1,7 @@
 """Shared map-read semantics; engine-specific selection stays in adapters."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import shapely
@@ -10,6 +10,12 @@ from ghsci.spatial.geo import reproject, reproject_many
 from ghsci.storage.ids import ScenarioId
 from ghsci.storage.interfaces.feature import FeatureGeoJSONRow, FeatureRow
 from ghsci.storage.interfaces.observation import ObservationRepository
+
+
+def drawable_properties(attributes: Mapping[str, Any]) -> dict[str, Any]:
+    """A feature's attributes as GeoJSON properties: a geometry kept as an attribute
+    (``*_wkb_hex``, e.g. an open space's public part) is not one to draw or export."""
+    return {k: v for k, v in attributes.items() if not k.endswith("_wkb_hex")}
 
 
 def geojson_geometries(geometries: Any, *, src_crs: str) -> list[dict[str, Any]]:
@@ -48,7 +54,7 @@ def scenario_geojson(
             type_slug=r.type_slug,
             name=r.name,
             geometry=g,
-            properties=dict(r.attributes_json),
+            properties=drawable_properties(r.attributes_json),
         )
         for r, g in zip(rows, converted, strict=True)
     ]

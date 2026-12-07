@@ -19,9 +19,10 @@ class GreenSpaceConfig(BaseModel):
 
     model_config = _CONFIG
 
-    # ``legacy_ee`` is the exact replica of legacy's Earth Engine raster (ADR 0019).
+    # ``legacy_ee`` is the exact replica of legacy's Earth Engine raster (ADR 0019),
+    # and the default since 2026-12-01: for now ghsci gives legacy's figures.
     method: Literal["reviewed", "legacy_ee"] = Field(
-        default="reviewed",
+        default="legacy_ee",
         title="Method",
         json_schema_extra={
             "x-ui": {"advanced": True, "enumNames": ["Reviewed", "Legacy replica"]}

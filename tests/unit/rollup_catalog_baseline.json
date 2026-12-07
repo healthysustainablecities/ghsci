@@ -2030,7 +2030,7 @@
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Regional green index",
+      "name": "Regional vegetation greenness (NDVI)",
       "parameters_json": {},
       "result_grain": "region",
       "status": "active",
@@ -2270,7 +2270,7 @@
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Grid cell green index",
+      "name": "Grid cell vegetation greenness (NDVI)",
       "parameters_json": {},
       "result_grain": "grid_cell",
       "status": "active",
