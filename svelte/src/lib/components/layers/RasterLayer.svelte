@@ -90,7 +90,7 @@
 		<CanvasSource
 			id={layer.type_slug}
 			canvas={picture.canvas}
-			coordinates={picture.coordinates as never}
+			coordinates={picture.coordinates}
 			animate={false}
 		>
 			<RasterLayer

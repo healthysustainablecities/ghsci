@@ -88,7 +88,8 @@ export function valueAt(grid: RasterGrid, lng: number, lat: number): number | nu
 }
 
 /** The four corners MapLibre's image source wants: from the north-west, clockwise. */
-export function cornersOf(grid: RasterGrid): [number, number][] {
+type Corner = [number, number];
+export function cornersOf(grid: RasterGrid): [Corner, Corner, Corner, Corner] {
 	const [west, south, east, north] = grid.bounds;
 	return [
 		[west, north],

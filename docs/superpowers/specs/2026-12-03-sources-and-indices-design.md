@@ -457,7 +457,8 @@ specs of the loaders it touches or adds.
    `UrbanHeatLoader` reduced to extraction of them.
 3. **Data page.** The layers block. The assets route lists files only today, so this is
    a second kind of row and gets a short design of its own.
-4. **Map.** Raster tiles of a layer. The registry names a raster transport but nothing
+4. **Map.** *Built on 2026-12-07 without tiles: a city's file is small enough to send
+   whole (`2026-12-07-map-raster-layers-design.md`). As first written:* Raster tiles of a layer. The registry names a raster transport but nothing
    implements one, and two of the three files hold two value bands against one
    presentation per type; this stage gets a short design of its own.
 5. **Documents.** A new ADR for this model; ADR 0019 and `CACHING.md` brought in line
