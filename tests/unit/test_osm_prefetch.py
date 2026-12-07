@@ -226,3 +226,60 @@ def test_prefetch_leaves_a_pinned_extract_that_left_the_cache_to_the_loader(
     OsmLoader.prefetch_source(**prefetch)  # type: ignore[arg-type]
     assert landed == [resolved.source_uri]
     assert calls == [resolved.source_uri]
+
+
+def test_a_region_without_bounds_skips_the_download_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No bbox means no extract to choose: the step is skipped, as before pins,
+    and no pin is looked up for a selector that cannot be built."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ghsci.orchestration import orchestrator as orchestrator_module
+    from ghsci.orchestration.orchestrator import Orchestrator
+    from ghsci.storage.ids import RunId, TaskId
+
+    completed: list[str] = []
+
+    def complete_task(tid: Any, status: str, **_kw: Any) -> Any:
+        completed.append(status)
+        return SimpleNamespace(node_ref=str(tid))
+
+    monkeypatch.setattr(
+        osm_module,
+        "_land_osm_extract",
+        lambda *a, **k: pytest.fail("nothing to download without a bbox"),
+    )
+    monkeypatch.setattr(
+        orchestrator_module,
+        "pinned_sources_for",
+        lambda **_k: pytest.fail("no selector, so no pin to look up"),
+    )
+    orchestrator = Orchestrator(
+        global_backend=SimpleNamespace(  # type: ignore[arg-type]
+            task=SimpleNamespace(
+                transition_ready=lambda _ids: None,
+                mark_task_running=lambda _tid, **_kw: None,
+                complete_task=complete_task,
+            )
+        ),
+        project_backend=object(),  # type: ignore[arg-type]
+        project_id=uuid4(),  # type: ignore[arg-type]
+        config_snapshot_id=uuid4(),  # type: ignore[arg-type]
+        scratch_dir=tmp_path / "scratch",
+        code_version="test",
+        loader_classes=[],
+        indicator_slugs=[],
+        sources={},
+        cache_dir=tmp_path / "cache",
+        cache_catalog_path=tmp_path / "global.sqlite",
+        cache_enabled=True,
+    )
+
+    outcome = orchestrator._run_download(  # noqa: SLF001
+        RunId(uuid4()), OsmLoader, TaskId(uuid4()), {}, {}
+    )
+
+    assert outcome == "succeeded"
+    assert completed == ["succeeded"]

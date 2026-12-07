@@ -426,3 +426,70 @@ def test_prefetch_downloads_the_pinned_extract_not_the_newer_one(
         ).hexdigest()
     )
     assert provider.downloads == downloads
+
+
+def test_the_orchestrators_download_step_hands_prefetch_the_pin(
+    pinned_project: dict[str, Any], tmp_path: Path
+) -> None:
+    """The real download step, not a hand-built pin: it looks the project's pin
+    up itself, so prefetch lands Monday's extract while the shared selection
+    names Tuesday's."""
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from ghsci.orchestration.orchestrator import Orchestrator
+    from ghsci.storage.ids import TaskId
+
+    project, provider = pinned_project, pinned_project["provider"]
+    project["run"]()
+    pin = project["plane"].cache_catalog.get_project_source(
+        str(project["project_id"]), "osm"
+    )
+    tuesday = tmp_path / "tuesday" / "monaco-latest.osm.pbf"
+    _write_tuesday(tuesday)
+    provider.publish(tuesday.read_bytes())
+    project["new_project"]("other")["run"]("check_for_updates")
+    downloads = provider.downloads
+    orchestrator = Orchestrator(
+        global_backend=SimpleNamespace(  # type: ignore[arg-type]
+            task=SimpleNamespace(
+                transition_ready=lambda _ids: None,
+                mark_task_running=lambda _tid, **_kw: None,
+                complete_task=lambda tid, **_kw: SimpleNamespace(node_ref=str(tid)),
+            )
+        ),
+        project_backend=object(),  # type: ignore[arg-type]
+        project_id=project["project_id"],
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scratch_dir=tmp_path / "scratch-orchestrator",
+        code_version="test",
+        loader_classes=[],
+        indicator_slugs=[],
+        sources={},
+        cache_dir=project["cache_dir"],
+        cache_catalog_path=project["catalog_path"],
+        cache_enabled=True,
+    )
+    landed: list[Any] = []
+    real_land = osm_module._land_osm_extract
+
+    def recording_land(resolved: Any, **kwargs: Any) -> Any:
+        landed.append(resolved)
+        return real_land(resolved, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(osm_module, "_land_osm_extract", recording_land)
+        with ThreadPoolExecutor(1) as pool:
+            outcome = pool.submit(
+                orchestrator._run_download,  # noqa: SLF001
+                RunId(uuid4()),
+                OsmLoader,
+                TaskId(uuid4()),
+                {"aoi_bbox": _AOI},
+                {},
+            ).result()
+
+    assert outcome == "succeeded"
+    assert pin is not None
+    assert [r.identity_sha256 for r in landed] == [pin.identity_sha256]
+    assert provider.downloads == downloads

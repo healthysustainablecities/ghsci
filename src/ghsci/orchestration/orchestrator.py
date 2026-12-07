@@ -1076,11 +1076,17 @@ class Orchestrator:
         merged = cls.resolve_runtime_params(  # type: ignore[attr-defined]
             params, upstreams, force_refresh=self._force_refresh
         )
+        try:
+            selectors = select(merged)
+        except ValueError:
+            # A source that cannot be named yet (OSM with a region that has no
+            # bounds) has no pin; the prefetcher skips it, as it always did.
+            return {}
         return pinned_sources_for(
             catalog=source_catalog_for(str(self._cache_catalog_path.resolve())),
             project_id=str(self._project_id),
             loader_role=role,
-            selectors=select(merged),
+            selectors=selectors,
             mode=self._source_update_mode,
         )
 
