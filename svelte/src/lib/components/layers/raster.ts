@@ -1,0 +1,99 @@
+// A raster layer as the map draws it: one band's values, sent whole by the server
+// (`api/layer_raster.py`), classified and coloured here. Pure, so the picture, the
+// legend and the value under the pointer are the same numbers.
+import type { ChoroplethScale } from '#lib/choropleth/index.js';
+import type { components } from '#lib/api/schema.js';
+
+export type LayerRaster = components['schemas']['LayerRaster'];
+export type ValueUnit = LayerRaster['unit'];
+
+/** A decoded band: `data[row * width + column]`, rows from the north. */
+export interface RasterGrid {
+	width: number;
+	height: number;
+	/** West, south, east, north in degrees. */
+	bounds: readonly [number, number, number, number];
+	scale: number;
+	nodata: number;
+	unit: ValueUnit;
+	data: Int16Array;
+}
+
+export function decodeRaster(
+	raster: Omit<LayerRaster, 'bounds'> & { bounds: readonly number[] }
+): RasterGrid {
+	const bytes = Uint8Array.from(atob(raster.values), (c) => c.charCodeAt(0));
+	// The server writes little-endian; so is every browser this app runs in.
+	const data = new Int16Array(bytes.buffer, 0, raster.width * raster.height);
+	return { ...raster, bounds: raster.bounds as RasterGrid['bounds'], data };
+}
+
+/** The band's values, for classifying: every one, or an even sample of at most
+ *  `limit` of them. Quantiles of 20,000 values are the band's own to a pixel. */
+export function rasterValues(grid: RasterGrid, limit = 20_000): number[] {
+	const step = Math.max(1, Math.ceil(grid.data.length / limit));
+	const values: number[] = [];
+	for (let index = 0; index < grid.data.length; index += step) {
+		const raw = grid.data[index];
+		if (raw !== grid.nodata) values.push(raw / grid.scale);
+	}
+	return values;
+}
+
+/** `#rgb`, `#rrggbb` or `rgb(r, g, b)`, the two spellings the palettes use. */
+export function rgbOf(color: string): [number, number, number] {
+	const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())?.[1];
+	if (hex) {
+		const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex;
+		return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)) as [number, number, number];
+	}
+	const parts = /^rgba?\(([^)]+)\)$/i.exec(color.trim())?.[1].split(/[\s,/]+/);
+	if (parts && parts.length >= 3) return parts.slice(0, 3).map(Number) as [number, number, number];
+	throw new Error(`not a colour the map can paint: ${color}`);
+}
+
+/** The class a value falls in: its lower break is inclusive, as MapLibre's `step`
+ *  paints the other choropleths. */
+export function classOf(value: number, breaks: readonly number[]): number {
+	let index = 0;
+	while (index < breaks.length && value >= breaks[index]) index += 1;
+	return index;
+}
+
+/** The band as RGBA pixels. A pixel with no value is left transparent: it is not
+ *  the lowest class. */
+export function paintRaster(grid: RasterGrid, scale: ChoroplethScale): Uint8ClampedArray {
+	const colors = scale.colors.map(rgbOf);
+	const pixels = new Uint8ClampedArray(grid.data.length * 4);
+	for (let index = 0; index < grid.data.length; index += 1) {
+		const raw = grid.data[index];
+		if (raw === grid.nodata) continue;
+		const [r, g, b] = colors[classOf(raw / grid.scale, scale.breaks)];
+		pixels.set([r, g, b, 255], index * 4);
+	}
+	return pixels;
+}
+
+const mercatorY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+
+/** The value of the pixel at a place, or `null` outside the band or where it has
+ *  none. Rows are even in the map's projection, not in degrees of latitude. */
+export function valueAt(grid: RasterGrid, lng: number, lat: number): number | null {
+	const [west, south, east, north] = grid.bounds;
+	const x = (lng - west) / (east - west);
+	const y = (mercatorY(north) - mercatorY(lat)) / (mercatorY(north) - mercatorY(south));
+	if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return null;
+	const raw = grid.data[Math.floor(y * grid.height) * grid.width + Math.floor(x * grid.width)];
+	return raw === grid.nodata ? null : raw / grid.scale;
+}
+
+/** The four corners MapLibre's image source wants: from the north-west, clockwise. */
+export function cornersOf(grid: RasterGrid): [number, number][] {
+	const [west, south, east, north] = grid.bounds;
+	return [
+		[west, north],
+		[east, north],
+		[east, south],
+		[west, south]
+	];
+}

@@ -67,4 +67,28 @@ export function layerGeojsonQuery(
 	}));
 }
 
+/** One band of a raster layer, whole (`LayerManifestEntry.raster_url`, which names
+ *  the layer's file: another file is another address, so this never goes stale). */
+export function layerRasterQuery(url: () => string | null) {
+	return createQuery(() => {
+		const address = url();
+		const parsed = address ? new URL(address, 'http://local') : null;
+		const [, project_id, , type_slug] = parsed?.pathname.split('/').slice(3) ?? [];
+		return {
+			queryKey: ['layer-raster', address],
+			enabled: browser && !!address,
+			staleTime: Infinity,
+			queryFn: async () =>
+				unwrap(
+					await api.GET('/api/v1/projects/{project_id}/layers/{type_slug}/raster', {
+						params: {
+							path: { project_id, type_slug },
+							query: { v: parsed?.searchParams.get('v') ?? undefined }
+						}
+					})
+				)
+		};
+	});
+}
+
 /** Terminal run statuses — once reached, polling stops. */

@@ -10,4 +10,4 @@
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 </script>
 
-<LayerPanel layers={workspace.layers} />
+<LayerPanel layers={workspace.layers} surfaceAbove={workspace.surfaceAbove} />

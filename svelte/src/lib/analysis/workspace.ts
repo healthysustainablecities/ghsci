@@ -19,7 +19,11 @@ import type { LayerManifestEntry } from '#lib/api/layers.js';
 import type { WorkspaceReports } from '#lib/api/workspace.js';
 import type { PickableMetric } from '#lib/components/analysis/indicatorModel.js';
 
-export type VisibleLayer = LayerManifestEntry & { visible: boolean };
+export type VisibleLayer = LayerManifestEntry & {
+	visible: boolean;
+	/** When it was last switched on in this visit (`layers/surfaces.ts`). */
+	shownAt?: number;
+};
 
 export type AnalysisWorkspace = {
 	/** The open project — the Download tool builds its links from it. */
@@ -65,6 +69,9 @@ export type AnalysisWorkspace = {
 	// --- input layers --------------------------------------------------------
 	/** Mutated in place by LayerPanel's `bind:checked` — see the note above. */
 	readonly layers: VisibleLayer[];
+	/** The result drawn over every input layer, by name, while it shows; else null.
+	 *  A surface under it says so in the panel. */
+	readonly surfaceAbove: string | null;
 
 	// --- reports -------------------------------------------------------------
 	/** The project's rendered reports, one PDF per language, and whether they are
