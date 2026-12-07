@@ -71,21 +71,21 @@ def connect() -> None:
                 "(GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE)."
             )
         try:
-            ee.Initialize(
-                credentials=ee.ServiceAccountCredentials(None, key_file=str(key_file)),
-                project=project,
-            )
+            credentials = ee.ServiceAccountCredentials(None, key_file=str(key_file))
+            _retried(lambda: ee.Initialize(credentials=credentials, project=project))
         except Exception as exc:
             # The cause is left out of the message and the chain: it may quote the key.
+            cause = exc.__cause__ if isinstance(exc, _Transient) else exc
             raise EarthEngineUnavailable(
-                f"Earth Engine refused the key file {key_file} for project {project} "
-                f"({type(exc).__name__})."
+                f"Could not start Earth Engine with key file {key_file} for project "
+                f"{project} ({type(cause).__name__})."
             ) from None
         _connected = True
 
 
-def _request[T](call: Callable[[], T]) -> T:
-    """Run an Earth Engine call, retrying transient failures, naming refusals."""
+def _retried[T](call: Callable[[], T]) -> T:
+    """Run ``call``, retrying transient failures; the last one is raised as
+    ``_Transient`` (its cause the failure), anything else as it came."""
 
     def attempt() -> T:
         try:
@@ -93,15 +93,20 @@ def _request[T](call: Callable[[], T]) -> T:
         except ee.EEException as exc:
             if _TRANSIENT.search(str(exc)):
                 raise _Transient(str(exc)) from exc
-            raise EarthEngineUnavailable(str(exc)) from exc
+            raise
         except (OSError, httplib2.HttpLib2Error) as exc:
             # ee.data translates only HTTP errors; a dropped connection or a timeout
             # reaches here as the transport raised it.
             raise _Transient(f"{type(exc).__name__}: {exc}") from exc
 
+    return retry_transient(attempt, policy=EE_RETRY, retry_on=_Transient)
+
+
+def _request[T](call: Callable[[], T]) -> T:
+    """Run an Earth Engine call, retrying transient failures, naming refusals."""
     try:
-        return retry_transient(attempt, policy=EE_RETRY, retry_on=_Transient)
-    except _Transient as exc:
+        return _retried(call)
+    except (_Transient, ee.EEException) as exc:
         raise EarthEngineUnavailable(str(exc)) from exc
 
 

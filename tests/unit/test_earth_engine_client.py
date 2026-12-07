@@ -85,6 +85,65 @@ def test_no_credential_names_the_settings(monkeypatch: pytest.MonkeyPatch) -> No
         earth_engine_client.connect()
 
 
+@pytest.mark.parametrize(("project", "key"), [("", "/k.json"), ("p", ""), ("", "")])
+def test_an_empty_setting_is_a_missing_one(
+    monkeypatch: pytest.MonkeyPatch, project: str, key: str
+) -> None:
+    monkeypatch.setenv(_PROJECT, project)
+    monkeypatch.setenv(_KEY, key)
+    with pytest.raises(EarthEngineUnavailable, match="not configured"):
+        earth_engine_client.connect()
+
+
+def _flaky_initialise(
+    monkeypatch: pytest.MonkeyPatch, failures: int, error: Exception
+) -> dict[str, int]:
+    count = {"n": 0}
+
+    def initialize(credentials: Any = None, project: str = "") -> None:
+        count["n"] += 1
+        if count["n"] <= failures:
+            raise error
+
+    monkeypatch.setattr(ee, "Initialize", initialize)
+    monkeypatch.setattr(ee, "ServiceAccountCredentials", lambda *a, **k: object())
+    return count
+
+
+def test_a_dropped_connection_while_starting_is_retried(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    count = _flaky_initialise(monkeypatch, 2, ConnectionResetError("peer reset"))
+    _settings(monkeypatch, project="p", key=_key_file(tmp_path))
+    earth_engine_client.connect()
+    assert count["n"] == 3
+
+
+def test_a_start_that_keeps_failing_names_the_key_file_and_project(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    count = _flaky_initialise(monkeypatch, 99, ConnectionResetError("peer reset"))
+    key = _key_file(tmp_path)
+    _settings(monkeypatch, project="p", key=key)
+    with pytest.raises(EarthEngineUnavailable) as err:
+        earth_engine_client.connect()
+    assert str(err.value) == (
+        f"Could not start Earth Engine with key file {key} for project p "
+        "(ConnectionResetError)."
+    )
+    assert count["n"] == EE_RETRY.max_attempts
+
+
+def test_a_refused_start_is_not_retried(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    count = _flaky_initialise(monkeypatch, 99, ee.EEException("invalid_grant"))
+    _settings(monkeypatch, project="p", key=_key_file(tmp_path))
+    with pytest.raises(EarthEngineUnavailable, match=r"\(EEException\)"):
+        earth_engine_client.connect()
+    assert count["n"] == 1
+
+
 def test_a_missing_key_file_is_named(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

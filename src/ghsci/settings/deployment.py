@@ -817,6 +817,12 @@ class EarthEngineSettings(BaseModel):
     (``GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE``), registered for Earth Engine
     in that project."""
 
+    @field_validator("project", "service_account_key_file", mode="before")
+    @classmethod
+    def _empty_is_unset(cls, value: Any) -> Any:
+        # an env file's ``KEY=`` is not a project named "" or the key file "."
+        return value or None
+
 
 class GtfsSettings(BaseModel):
     """Public-transport (GTFS) service-fetch settings.
