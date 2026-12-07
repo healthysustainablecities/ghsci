@@ -51,7 +51,7 @@ are not scheduled.
 The loader's own inputs are its sources (``resolve_source_with_context``), one part
 each, and the project's pins: the GRDI copy (its files' SHA-256, or that the deployment
 has none), the zone map (a published Zenodo file, which never changes) and WorldPop's
-files for the countries the region reaches (their SHA-256). An ordinary run reads what
+files, a part per country the region reaches (their SHA-256). An ordinary run reads what
 is pinned, and fails with ``SourcePinUnavailable`` if that is gone: a GRDI copy put
 there later, or a file WorldPop replaced, reaches the project only through "Check for
 source updates". The season and its scenes are the layers' pins; heat reads no climate.
@@ -281,28 +281,31 @@ def _age_files(
     }
 
 
-def _age_identity(files: dict[str, dict[int, Path] | None]) -> str:
-    """The SHA-256 of every file, by country and age band."""
-    return tagged_digest(
-        "worldpop_age_structure",
-        {
-            iso3: None
-            if bands is None
-            else {a: sha256_file(f) for a, f in bands.items()}
-            for iso3, bands in files.items()
-        },
-    )
+def _age_part(iso3: str) -> str:
+    """A country's source part: each is pinned, kept and moved on its own."""
+    return f"{_AGE}/{iso3}"
+
+
+def _age_identity(bands: dict[int, Path] | None) -> tuple[str, str | None]:
+    """A country's identity, the SHA-256 of each age band's file (or that WorldPop
+    publishes none), and the first band's SHA-256: one member of the country's
+    cached artifact, which is how a pin keeps the whole artifact out of the cache
+    budget (``cache_retained_artifacts``)."""
+    if bands is None:
+        return tagged_digest("worldpop_age_structure_none"), None
+    digests = {age: sha256_file(path) for age, path in bands.items()}
+    return tagged_digest("worldpop_age_structure", digests), digests[min(digests)]
 
 
 def _demography(
     ctx: LoaderContext,
     p: UrbanHeatLoaderParams,
-    source: ResolvedSource,
+    sources: Mapping[str, ResolvedSource],
     acquisition: Any,
     geometries: list[Any],
     details: dict[str, Any],
 ) -> dict[str, tuple[str, np.ndarray]]:
-    """``popv_pct`` and ``cdr`` per cell from the files ``source`` resolved, and in
+    """``popv_pct`` and ``cdr`` per cell from the files ``sources`` resolved, and in
     ``details`` the countries they read. None without a country WorldPop
     publishes."""
     from ghsci.imagery.zonal import band_means
@@ -317,10 +320,12 @@ def _demography(
         cache_enabled=ctx.cache_enabled,
         force=False,
     )
-    if _age_identity(files) != source.identity_sha256:
-        raise SourcePinUnavailable(
-            _DATASETS[_AGE], "the files read are not the ones this run resolved"
-        )
+    for iso3, country in files.items():
+        if _age_identity(country)[0] != sources[_age_part(iso3)].identity_sha256:
+            raise SourcePinUnavailable(
+                _DATASETS[_AGE],
+                f"{iso3}: the files read are not the ones this run resolved",
+            )
     published = {iso3: found for iso3, found in files.items() if found is not None}
     details["worldpop"] = {
         "release": _age_structure.RELEASE,
@@ -414,18 +419,19 @@ def _lcz_source(selector: str) -> ResolvedSource:
 def _age_source(
     selector: str,
     p: UrbanHeatLoaderParams,
+    iso3: str,
     pin: ResolvedSource | None,
-    files: dict[str, dict[int, Path] | None],
+    bands: dict[int, Path] | None,
 ) -> ResolvedSource:
-    """WorldPop's ``files`` for the countries, by their SHA-256. A pinned set that
-    WorldPop now serves other bytes of fails by name."""
-    identity = _age_identity(files)
+    """A country's WorldPop files, by their SHA-256. A pinned country that WorldPop
+    now serves other bytes of fails by name."""
+    identity, content = _age_identity(bands)
     if pin is not None:
         if pin.identity_sha256 != identity:
             raise SourcePinUnavailable(
                 _DATASETS[_AGE],
-                "the files this project was prepared from are no longer served "
-                "as they were",
+                f"{iso3}: the files this project was prepared from are no longer "
+                "served as they were",
             )
         return pin
     return ResolvedSource(
@@ -433,11 +439,15 @@ def _age_source(
         provider="worldpop",
         source_uri=_age_structure.URL,
         identity_sha256=identity,
+        content_sha256=content,
         resolved_at=datetime.now(UTC),
         metadata={
             "release": _age_structure.RELEASE,
             "year": _age_year(p.year),
-            "countries": [i for i, f in files.items() if f is not None],
+            "iso3": iso3,
+            "published": bands is not None,
+            # WorldPop republishes a file at the same address
+            "replaced_in_place": True,
         },
     )
 
@@ -489,13 +499,16 @@ class UrbanHeatLoader:
         return {
             _GRDI: tagged_digest("urban_heat_grdi_v1", _grdi.VERSION, p.year),
             _LCZ: tagged_digest("urban_heat_lcz_v1", lcz.URL, lcz.VERSION),
-            _AGE: tagged_digest(
-                "urban_heat_age_structure_v1",
-                _age_structure.URL,
-                _age_structure.RELEASE,
-                _age_year(p.year),
-                p.age_countries,
-            ),
+            **{
+                _age_part(iso3): tagged_digest(
+                    "urban_heat_age_structure_v1",
+                    _age_structure.URL,
+                    _age_structure.RELEASE,
+                    _age_year(p.year),
+                    iso3,
+                )
+                for iso3 in p.age_countries
+            },
         }
 
     @classmethod
@@ -514,7 +527,7 @@ class UrbanHeatLoader:
         p = UrbanHeatLoaderParams.model_validate(params)
         selectors = cls.source_selector(params)
 
-        def age(base: Path, catalog: Path | None) -> ResolvedSource:
+        def ages(base: Path, catalog: Path | None) -> dict[str, ResolvedSource]:
             files = _age_files(
                 p,
                 base,
@@ -522,20 +535,30 @@ class UrbanHeatLoader:
                 cache_enabled=cache_enabled,
                 force=source_update_mode != "use_available",
             )
-            return _age_source(selectors[_AGE], p, pinned.get(_AGE), files)
+            return {
+                _age_part(iso3): _age_source(
+                    selectors[_age_part(iso3)],
+                    p,
+                    iso3,
+                    pinned.get(_age_part(iso3)),
+                    bands,
+                )
+                for iso3, bands in files.items()
+            }
 
-        if p.fetch_cache_dir is None:
-            # nowhere to keep them: checked here, and downloaded again by derive
+        if p.fetch_cache_dir is None or not cache_enabled:
+            # nowhere to keep them (the cache off writes nothing to the shared
+            # store): checked here, and downloaded again by derive
             with tempfile.TemporaryDirectory() as tmp:
-                age_source = age(Path(tmp), None)
+                age_sources = ages(Path(tmp), None)
         else:
-            age_source = age(
+            age_sources = ages(
                 Path(p.fetch_cache_dir) / _age_structure.NAMESPACE, cache_catalog_path
             )
         return {
             _GRDI: _grdi_source(selectors[_GRDI], p.year, pinned.get(_GRDI)),
             _LCZ: pinned.get(_LCZ) or _lcz_source(selectors[_LCZ]),
-            _AGE: age_source,
+            **age_sources,
         }
 
     def derive(
@@ -669,7 +692,7 @@ class UrbanHeatLoader:
         ranks = lcz.heat_rank(zones.root_path / "lcz.tif", lattice)
         columns[_LCZ_KEY] = ("rank", lcz.cell_rank(ranks, lattice, geometries))
 
-        columns |= _demography(ctx, p, sources[_AGE], acquisition, geometries, details)
+        columns |= _demography(ctx, p, sources, acquisition, geometries, details)
         columns |= _deprivation(
             sources[_GRDI].metadata["missing_files"], acquisition, geometries, details
         )

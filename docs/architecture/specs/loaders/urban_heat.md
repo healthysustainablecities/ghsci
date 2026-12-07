@@ -91,11 +91,16 @@ part each (`source_selector`), which the runner pins for the project:
   `source_pin_unavailable` ("GRDI v1").
 - `lcz`: the zone map, a published Zenodo file that never changes: its address and version name
   it, and nothing is read to resolve it.
-- `age_structure`: WorldPop's files for `age_countries` and the year, downloaded into the shared
-  store (or found kept there) and named by their SHA-256. A pinned set WorldPop now serves other
-  bytes of fails with `source_pin_unavailable` ("WorldPop R2025A age structure"); an update
-  check downloads them again. The selector names the release, the year, the countries and the
-  URL template, so a change of any is a new source rather than a failure.
+- `age_structure/<ISO3>`, one part per country in `age_countries`: that country's WorldPop files
+  for the year, downloaded into the shared store (or found kept there) and named by their
+  SHA-256. The pin's `content_sha256` is the first age band's SHA-256, a member of the country's
+  cached artifact, so `cache_retained_artifacts` keeps the whole artifact out of the cache
+  budget; `metadata.replaced_in_place` is true (WorldPop republishes at the same address). A
+  pinned country WorldPop now serves other bytes of fails with `source_pin_unavailable`
+  ("WorldPop R2025A age structure"); an update check downloads them again. The selector names
+  the release, the year, the country and the URL template, so a change of any is a new source
+  rather than a failure. With the cache off the files are checked in a temporary folder and
+  downloaded again by `derive`.
 
 The season and its scenes are the layers' pins: a new or withdrawn scene, or a season that has
 since ended, reaches a layer loader only through the update check, and its rewritten feature

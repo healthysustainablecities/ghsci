@@ -33,7 +33,7 @@ neither should know both.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -121,8 +121,16 @@ def create_workflow_run(
     ):
         if plane.workflow.find_active_workflow(project_id, request.scenario_id or ""):
             raise ActiveWorkflowExistsError(project_id)
+        from ghsci.orchestration.resolver.apply_resolution import (
+            planned_loader_classes,
+        )
+
         changed = _sources_changed(
-            project_id=project_id, plane=plane, deployment=deployment
+            project_id=project_id,
+            plane=plane,
+            deployment=deployment,
+            # the project's own loaders: a heavy one registers only when planned
+            loader_classes=planned_loader_classes(config),
         )
         if changed is False:
             # A read/revalidation command whose answer is "nothing to do"
@@ -210,31 +218,42 @@ def create_workflow_run(
     return WorkflowCreated(workflow=workflow, phases=phases, freshness=freshness)
 
 
-def _sources_changed(*, project_id: str, plane: Any, deployment: Any) -> bool | None:
-    """Ask every loader that can check its upstream cheaply (``source_changed``)
-    whether the project's pins are still what it serves, without mutating data.
+def _sources_changed(
+    *,
+    project_id: str,
+    plane: Any,
+    deployment: Any,
+    loader_classes: Iterable[type],
+) -> bool | None:
+    """Ask each of the project's loaders that can check its upstream cheaply
+    (``source_changed``) whether the project's pins are still what it serves,
+    without mutating data.
 
-    ``True`` if any changed; ``None`` when none could tell (no pin, or no loader
-    with the check), so normal data preparation is required; else ``False``. A
-    pin is advanced only by a successful loader run.
+    ``True`` if any changed; ``False`` only when every pinned source answered
+    unchanged; otherwise ``None`` (no pin, or a source with no check), so the
+    update run itself resolves them. A pin is advanced only by a successful
+    loader run.
     """
-    import ghsci.loaders.builtins  # noqa: F401 - registers the loaders
-    from ghsci.loaders.registry import loader_registry
-
     answers: list[bool | None] = []
-    for cls, spec in loader_registry.all_specs():
+    for cls in loader_classes:
+        # a pinned source with no cheap check is unknown: the update run checks it
         check = getattr(cls, "source_changed", None)
-        if not callable(check):
-            continue
         for pin in plane.cache_catalog.list_project_sources(
-            project_id, spec.integration_role
+            project_id,
+            cls.__loader_spec__.integration_role,  # type: ignore[attr-defined]
         ):
-            answer: bool | None = check(
-                pin,
-                cache_catalog_path=plane.path,
-                cache_enabled=bool(deployment is not None and deployment.cache.enabled),
+            answer: bool | None = (
+                check(
+                    pin,
+                    cache_catalog_path=plane.path,
+                    cache_enabled=bool(
+                        deployment is not None and deployment.cache.enabled
+                    ),
+                )
+                if callable(check)
+                else None
             )
             if answer:
                 return True
             answers.append(answer)
-    return False if False in answers else None
+    return False if answers and None not in answers else None

@@ -51,12 +51,16 @@ def test_urban_heat_inputs_are_pinned_per_file(
 ) -> None:
     params = _params(tmp_path, setup)
     selectors = UrbanHeatLoader.source_selector(params)
-    assert set(selectors) == {"grdi", "lcz", "age_structure"}
+    assert set(selectors) == {"grdi", "lcz", "age_structure/ITA"}
     first = _resolve(params)
     assert {part: s.source_key for part, s in first.items()} == selectors
     # no GRDI copy on this deployment: that absence is what is pinned
     assert first["grdi"].identity_sha256 == tagged_digest("grdi_absent", 2025)
-    assert first["age_structure"].metadata["countries"] == ["ITA"]
+    # a country is its own part: its files are one cached artifact, kept by one
+    # of their SHA-256s, and WorldPop replaces them in place
+    age = first["age_structure/ITA"]
+    assert age.content_sha256 is not None
+    assert age.metadata["replaced_in_place"] is True
 
     # a rerun reads what is pinned, and downloads nothing again
     asked = len(setup["urls"])
@@ -65,7 +69,7 @@ def test_urban_heat_inputs_are_pinned_per_file(
 
     # another year asks for other files: a new selector, so the pin does not apply
     other = UrbanHeatLoader.source_selector(params | {"year": 2024})
-    assert other["age_structure"] != selectors["age_structure"]
+    assert other["age_structure/ITA"] != selectors["age_structure/ITA"]
 
     # WorldPop serves other bytes once the kept copy is gone: refused by name
     shutil.rmtree(tmp_path / "cache" / "worldpop_age_structure")
@@ -82,8 +86,8 @@ def test_urban_heat_inputs_are_pinned_per_file(
     assert raised.value.dataset == "WorldPop R2025A age structure"
     # the update check moves to them
     moved = _resolve(params, mode="check_for_updates")
-    assert moved["age_structure"].identity_sha256 != (
-        first["age_structure"].identity_sha256
+    assert moved["age_structure/ITA"].identity_sha256 != (
+        first["age_structure/ITA"].identity_sha256
     )
 
 
@@ -123,3 +127,52 @@ def test_the_layers_written_follow_the_pinned_grdi(
         metric_crs=s2.CRS,
     )
     assert not {"shdi", "imr"} & set(batch.details_json["keys_written"])
+
+
+def test_the_cache_budget_keeps_the_pinned_worldpop_files(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """WorldPop replaces a file at the same address: once evicted, the pinned
+    bytes could not be fetched again, so a pin keeps them out of the budget."""
+    from ghsci.cache.maintenance import enforce_shared_cache_budget
+    from ghsci.cache.sources import SourceCatalog
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+    from tests.unit.test_cache_artifact_service import _project
+
+    catalog_path = tmp_path / "global.sqlite"
+    plane = SqliteControlPlane(catalog_path)
+    try:
+        project = _project(plane)
+        params = _params(tmp_path, setup)
+        resolved = UrbanHeatLoader.resolve_source_with_context(
+            params,
+            cache_catalog_path=catalog_path,
+            cache_enabled=True,
+            source_update_mode="use_available",
+            pinned={},
+        )
+        sources = SourceCatalog(catalog_path)
+        try:
+            for part, source in resolved.items():
+                sources.pin_project_source(
+                    project_id=project,
+                    loader_role="urban_heat",
+                    source_part=part,
+                    provider=source.provider,
+                    source_key=source.source_key,
+                    identity_sha256=source.identity_sha256,
+                    content_sha256=source.content_sha256,
+                    resolved_json=source.model_dump_json(),
+                )
+        finally:
+            sources.close()
+        kept = tmp_path / "cache" / "worldpop_age_structure"
+        retained = plane.cache_catalog.list_retained_artifacts()
+        assert {a.artifact_kind for a in retained} == {"worldpop_age_structure"}
+        # a budget of nothing: only what the pins hold stays
+        enforce_shared_cache_budget(
+            tmp_path / "cache", plane.cache_catalog, max_bytes=0
+        )
+    finally:
+        plane.close()
+    assert any(path.suffix == ".tif" for path in kept.rglob("*"))
