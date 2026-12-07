@@ -5,10 +5,12 @@
 	// classes and the legend (`RasterLegend`) are the reader's, and the pointer
 	// reads the pixel it is on.
 	//
-	// The picture is a MapLibre image source: one image and its four corners. The
-	// server warped the band to the map's projection, so the corners are exact, and
-	// `nearest` keeps a pixel a pixel at every zoom instead of blurring neighbours.
-	import { getMapContext, ImageSource, Popup, RasterLayer } from 'svelte-maplibre-gl';
+	// The picture is a MapLibre canvas source: one canvas and its four corners. (An
+	// image source would fetch a `data:` address, which the app's content security
+	// policy rightly refuses.) The server warped the band to the map's projection,
+	// so the corners are exact, and `nearest` keeps a pixel a pixel at every zoom
+	// instead of blurring neighbours.
+	import { CanvasSource, getMapContext, Popup, RasterLayer } from 'svelte-maplibre-gl';
 	import type { MapMouseEvent } from 'maplibre-gl';
 	import {
 		layerRasterQuery,
@@ -50,7 +52,7 @@
 		const pixels = new ImageData(grid.width, grid.height);
 		pixels.data.set(paintRaster(grid, scale));
 		canvas.getContext('2d')?.putImageData(pixels, 0, 0);
-		return { url: canvas.toDataURL('image/png'), coordinates: cornersOf(grid) };
+		return { canvas, coordinates: cornersOf(grid) };
 	});
 
 	// The value under the pointer, unless a line, a point or a cell drawn above is
@@ -83,9 +85,14 @@
 </script>
 
 {#if picture}
-	<!-- Keyed on the picture: an image source takes a new address, not new pixels. -->
-	{#key picture.url}
-		<ImageSource id={layer.type_slug} url={picture.url} coordinates={picture.coordinates as never}>
+	<!-- Keyed on the picture: a canvas source reads its canvas once (`animate` off). -->
+	{#key picture}
+		<CanvasSource
+			id={layer.type_slug}
+			canvas={picture.canvas}
+			coordinates={picture.coordinates as never}
+			animate={false}
+		>
 			<RasterLayer
 				id={`${layer.type_slug}:raster`}
 				{beforeId}
@@ -95,7 +102,7 @@
 					'raster-fade-duration': 0
 				}}
 			/>
-		</ImageSource>
+		</CanvasSource>
 	{/key}
 {/if}
 {#if read}

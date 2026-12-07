@@ -58,6 +58,8 @@ export type ArtifactScenario = {
 	tilesBake?: boolean;
 	/** An open-space input layer of this many polygons, drawn from GeoJSON. */
 	openSpaces?: number;
+	/** The year's NDVI as a raster input layer over the study area. */
+	satellite?: boolean;
 	/** The workspace's rendered reports; none by default. */
 	reports?: { status: 'absent' | 'available' | 'updating' | 'stale' | 'failed'; items: unknown[] };
 	/** How the project card states the condition: the state block's title, or for
@@ -127,6 +129,17 @@ export const ARTIFACT_SCENARIOS = {
 		hasLayers: true,
 		hasRenderableResults: true,
 		grid: 'mvt'
+	}),
+	current_satellite: artifactScenario(/^up to date$/i, {
+		overall: 'current',
+		mapLayers: 'current',
+		indicators: 'current',
+		results: 'current',
+		hasLayers: true,
+		hasRenderableResults: true,
+		grid: 'mvt',
+		openSpaces: 4,
+		satellite: true
 	}),
 	current_open_spaces: artifactScenario(/^up to date$/i, {
 		overall: 'current',
@@ -366,11 +379,63 @@ function openSpaceLayer(count: number) {
 	} satisfies components['schemas']['LayerManifestEntry'];
 }
 
+/** The year's NDVI: a raster layer, as the server lists one that has a file. */
+function ndviLayer() {
+	return {
+		type_slug: 'ndvi_year',
+		name: 'NDVI, year',
+		role: 'input',
+		theme: 'green_space',
+		surface: true,
+		transport: 'raster',
+		count: 1,
+		render_as: 'raster',
+		color: '#16a34a',
+		z_index: 12,
+		minzoom: 0,
+		maxzoom: null,
+		native_min_zoom: null,
+		cluster: false,
+		default_visible: false,
+		scenario_aware: false,
+		choropleth_attribute: null,
+		baked_result_sets: {},
+		geojson_url: null,
+		tile_url_template: null,
+		pmtiles_url: null,
+		raster_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/ndvi_year/raster?v=fixturekey0000001`,
+		value_unit: 'ndvi'
+	} satisfies components['schemas']['LayerManifestEntry'];
+}
+
+/** `GET …/layers/ndvi_year/raster`: 40 × 40 pixels over the study area, greener to
+ *  the east, with a gap in the north-west corner. */
+export function ndviRaster() {
+	const size = 40;
+	const data = new Int16Array(size * size);
+	for (let row = 0; row < size; row += 1)
+		for (let column = 0; column < size; column += 1)
+			data[row * size + column] =
+				row < 8 && column < 8 ? -32768 : Math.round((column / (size - 1)) * 9000);
+	const [west, south] = STUDY_AREA.coordinates[0][0];
+	const [east, north] = STUDY_AREA.coordinates[0][2];
+	return {
+		width: size,
+		height: size,
+		bounds: [west, south, east, north],
+		scale: 10000,
+		nodata: -32768,
+		unit: 'ndvi',
+		values: Buffer.from(data.buffer).toString('base64')
+	};
+}
+
 const preparedLayers = (scenario: ArtifactScenario) =>
 	scenario.hasLayers
 		? [
 				gridLayer(scenario.grid ?? 'geojson', bakes(scenario)),
-				...(scenario.openSpaces ? [openSpaceLayer(scenario.openSpaces)] : [])
+				...(scenario.openSpaces ? [openSpaceLayer(scenario.openSpaces)] : []),
+				...(scenario.satellite ? [ndviLayer()] : [])
 			]
 		: [];
 
@@ -647,6 +712,7 @@ export async function installArtifactFixture(
 				reports: scenario.reports ?? { status: 'absent', items: [] }
 			});
 		}
+		if (path.endsWith('/layers/ndvi_year/raster')) return json(route, ndviRaster());
 		if (path.endsWith('/layers')) {
 			return json(route, {
 				project_id: FIXTURE_PROJECT_ID,
