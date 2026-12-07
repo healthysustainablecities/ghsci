@@ -79,3 +79,23 @@ What belongs here is the dataset the scenes come from.
   gives zero scenes; the period ends on the last day read.
 - Page: two cards from three reads, the "Read for" lines, the no-file sentence, search.
 - Integration: after a real synthetic run the route's reads match the run's scenes.
+
+## Addition: the other data urban heat reads (2026-12-07)
+
+The owner asked for the work this design had set aside. It is built with the same
+mechanism, not the file recorder: these datasets are fetched inside the urban heat step,
+where `external_file_reports(params)` cannot see them, and a hook that could would change
+the loader, so every project would run it again.
+
+- CHELSA is a read of each hot-season layer whose feature says its season came from the
+  climate (`season.rule = chelsa_tasmax`); a season set by hand reads none.
+- The zones map, WorldPop's age structure and GRDI are reads of `urban_heat`, taken from
+  the details of its run that settled last: listed only when that run wrote observations
+  from them (`keys_written`). What it tried to read is not enough: a city outside GRDI's
+  extent reads the files and writes nothing (found in review).
+- Each dataset's name, credit, licence and address are one table beside the layers'
+  (`HEAT_DATASETS`), written from what the reader's own module states. Credits are not
+  read from it: they stay the `urban_heat` source row's.
+- A read not counted in scenes has `scenes_found` null and carries `release`; its card
+  shows the release where a satellite dataset shows its scenes, and no sentence about
+  files.
