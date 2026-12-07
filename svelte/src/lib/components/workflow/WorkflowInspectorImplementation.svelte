@@ -49,8 +49,10 @@
 	// Families the reader opened or closed; any other follows whether it is
 	// running now.
 	const expanded = new SvelteMap<string, boolean>();
-	function isOpen(block: TaskBlock): boolean {
-		return expanded.get(block.key) ?? block.tasks.some((task) => task.status === 'running');
+	function isOpen(block: TaskBlock, halted: boolean): boolean {
+		return (
+			expanded.get(block.key) ?? (!halted && block.tasks.some((task) => task.status === 'running'))
+		);
 	}
 
 	const ICONS = {
@@ -64,6 +66,7 @@
 		cancelled: Ban
 	} as const;
 
+	const uid = $props.id();
 	let {
 		open,
 		title = 'Workflow',
@@ -204,8 +207,8 @@
 							<div class="mt-2 space-y-3 border-t pt-2 pl-5">
 								{#each taskGroups(phase.tasks) as block (block.key)}
 									{#if block.family}
-										{@const summary = blockStatus(block.tasks, now)}
-										{@const open = isOpen(block)}
+										{@const summary = blockStatus(block.tasks, now, phaseHalted(phase))}
+										{@const open = isOpen(block, phaseHalted(phase))}
 										<!-- An indicator family collapses to one row, like a job in a CI
 											 run: its status, and how far it has got or how long it took.
 											 The family running now is open; the rest open on request. -->
@@ -244,23 +247,28 @@
 													 and how far it has got. -->
 												<div class="mb-1.5 flex items-baseline justify-between gap-2">
 													<h3
+														id={`${uid}-${phase.key}-${block.key}`}
 														class="text-muted-foreground text-2xs font-semibold tracking-wide uppercase"
 													>
 														{block.stage ? `${block.stage} · ${block.title}` : block.title}
 													</h3>
 													{#if block.stage}
 														<span class="text-muted-foreground text-2xs tabular-nums">
-															{block.tasks.filter((task) => task.status === 'succeeded').length} of {block
-																.tasks.length}
+															{m.run_stage_count({
+																done: block.tasks.filter((task) => task.status === 'succeeded')
+																	.length,
+																total: block.tasks.length
+															})}
 														</span>
 													{/if}
 												</div>
 											{/if}
 											<ul
 												class="space-y-1.5"
-												aria-label={block.title
-													? `${phase.label} ${block.title.toLowerCase()}`
-													: `${phase.label} tasks`}
+												aria-labelledby={block.title
+													? `${uid}-${phase.key}-${block.key}`
+													: undefined}
+												aria-label={block.title ? undefined : `${phase.label} tasks`}
 											>
 												{#each block.tasks as task (task.key)}
 													{@render taskRow(task, phaseHalted(phase))}

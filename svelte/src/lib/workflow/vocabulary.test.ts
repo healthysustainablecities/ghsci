@@ -266,7 +266,7 @@ describe('affectedLine', () => {
 
 describe('raster layers', () => {
 	it('names each step by the thing it gets or makes', () => {
-		expect(loaderStepName('derived.ndvi_year.derive')).toBe('Satellite images, year');
+		expect(loaderStepName('derived.ndvi_year.derive')).toBe('Sentinel-2 images, year');
 		expect(loaderStepName('derived.landsat_hot_season.derive')).toBe('Landsat images, hot season');
 		expect(loaderStepName('derived.s2_hot_season.derive')).toBe('Sentinel-2 images, hot season');
 		expect(loaderStepName('derived.greenness.derive')).toBe('Greenness per grid cell');

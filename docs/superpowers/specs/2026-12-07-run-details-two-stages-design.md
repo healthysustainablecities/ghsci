@@ -46,8 +46,12 @@ that said "Stopped · 17 m 38 s") and called the rows that would never run "Queu
   read as indicators; they are the values the indicators are computed from.
 - **Fixed order within a stage**, so a row is always in the same place.
 - **A stopped phase runs nothing.** A step it left marked as running says "Stopped",
-  without its clock; a step that never started says "Not run", the word a skipped step
-  now uses too.
+  without its clock and without the red cross, which stays the mark of the step that
+  failed; a step that never started says "Not run", the word a skipped step now uses
+  too. The indicator groups of a stopped "Compute indicators" follow the same rule
+  (found in review).
+- The satellite rows each name their satellite: "Sentinel-2 images, year", "Landsat
+  images, hot season", "Sentinel-2 images, hot season".
 - "Cached" becomes "Already downloaded".
 
 Frontend only: the grouping (`workflowModel.loaderGroup`), the names and order

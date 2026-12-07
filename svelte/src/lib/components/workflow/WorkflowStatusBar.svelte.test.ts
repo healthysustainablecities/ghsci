@@ -423,12 +423,12 @@ test('data preparation reads as two numbered stages, each with its count', async
 
 	await screen.getByRole('button', { name: 'Details' }).click();
 	const details = screen.getByTestId('workflow-inspector');
-	const fetched = details.getByRole('list', { name: 'Prepare data get data' });
+	const fetched = details.getByRole('list', { name: '1 · Get data' });
 	await expect.element(fetched.getByText('120 / 385 MB · 31%')).toBeVisible();
 	await expect
 		.element(fetched.getByRole('progressbar', { name: 'OpenStreetMap download' }))
 		.toHaveAttribute('aria-valuenow', '31');
-	const built = details.getByRole('list', { name: 'Prepare data build' });
+	const built = details.getByRole('list', { name: '2 · Build' });
 	await expect.element(built.getByText('Waiting on OpenStreetMap')).toBeVisible();
 	await expect.element(details.getByRole('heading', { name: '1 · Get data' })).toBeVisible();
 	await expect.element(details.getByRole('heading', { name: '2 · Build' })).toBeVisible();
@@ -447,7 +447,7 @@ test('a stopped phase spins nothing: what was running stopped, the rest did not 
 					{ key: 'region', label: 'Boundary', status: 'succeeded', group: 'get' },
 					{
 						key: 'ndvi',
-						label: 'Satellite images, year',
+						label: 'Sentinel-2 images, year',
 						status: 'running',
 						group: 'get',
 						startedAt: new Date(NOW - 3_840_000).toISOString()
@@ -461,10 +461,10 @@ test('a stopped phase spins nothing: what was running stopped, the rest did not 
 
 	await screen.getByRole('button', { name: 'Details' }).click();
 	const details = screen.getByTestId('workflow-inspector');
-	const fetched = details.getByRole('list', { name: 'Prepare data get data' });
+	const fetched = details.getByRole('list', { name: '1 · Get data' });
 	await expect.element(fetched.getByText('Stopped')).toBeVisible();
 	expect(fetched.getByText(/1h/).query()).toBeNull();
-	const built = details.getByRole('list', { name: 'Prepare data build' });
+	const built = details.getByRole('list', { name: '2 · Build' });
 	expect(built.getByText('Not run').elements()).toHaveLength(2);
 	expect(details.getByText('Queued').query()).toBeNull();
 });

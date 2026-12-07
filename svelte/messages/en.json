@@ -1148,6 +1148,7 @@
 	"run_see_why": "See what happened",
 	"run_show": "Show the run",
 	"run_show_results": "Show results",
+	"run_stage_count": "{done} of {total}",
 	"run_starting": "Starting…",
 	"run_step": "{done} of {total} done",
 	"run_stopped": "The analysis stopped.",

@@ -129,7 +129,6 @@ const NOT_RUN = 'Not run';
 export function taskStatus(
 	task: {
 		status: string;
-		group?: TaskGroup | IndicatorFamily;
 		waitingOn?: string | null;
 		download?: TaskDownloadView | null;
 		bytesDownloaded?: number | null;
@@ -142,7 +141,8 @@ export function taskStatus(
 ): { icon: TaskIcon; text: string; percent?: number | null } {
 	// A stopped phase runs nothing: a step it left marked as running stopped with
 	// it (its clock would count on for ever), and one that never started will not.
-	if (halted && task.status === 'running') return { icon: 'failed', text: 'Stopped' };
+	// It did not fail: the red cross stays the mark of the step that did.
+	if (halted && task.status === 'running') return { icon: 'cancelled', text: 'Stopped' };
 	if (halted && (task.status === 'pending' || task.status === 'ready'))
 		return { icon: 'skipped', text: NOT_RUN };
 	const arriving = downloadInFlight(task);
@@ -352,10 +352,12 @@ export function taskGroups(tasks: ReadonlyArray<WorkflowTaskView>): TaskBlock[] 
 
 /** A collapsed family's one-line status: done with how long the family took
  *  (first start to last finish), how far a running one has got, or that it is
- *  waiting. */
+ *  waiting. In a phase that has stopped (`halted`) it neither runs nor waits, as
+ *  its rows do not: begun, it stopped; not begun, it did not run. */
 export function blockStatus(
 	tasks: ReadonlyArray<WorkflowTaskView>,
-	now: number
+	now: number,
+	halted = false
 ): { icon: TaskIcon; text: string } {
 	const done = tasks.filter((task) => task.status === 'succeeded').length;
 	if (tasks.some((task) => task.status === 'failed')) return { icon: 'failed', text: 'Stopped' };
@@ -375,10 +377,12 @@ export function blockStatus(
 		return { icon: 'done', text: took ?? 'Completed' };
 	}
 	if (tasks.some((task) => task.status === 'running') || done > 0) {
-		return { icon: 'running', text: `${done} of ${tasks.length}` };
+		return halted
+			? { icon: 'cancelled', text: 'Stopped' }
+			: { icon: 'running', text: `${done} of ${tasks.length}` };
 	}
-	if (tasks.every((task) => ['skipped', 'cancelled'].includes(task.status))) {
-		return { icon: 'skipped', text: 'Skipped' };
+	if (halted || tasks.every((task) => ['skipped', 'cancelled'].includes(task.status))) {
+		return { icon: 'skipped', text: NOT_RUN };
 	}
 	return { icon: 'queued', text: 'Queued' };
 }

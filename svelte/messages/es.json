@@ -1040,6 +1040,7 @@
 	"run_see_why": "Ver qué pasó",
 	"run_show": "Ver el análisis en curso",
 	"run_show_results": "Ver resultados",
+	"run_stage_count": "{done} de {total}",
 	"run_starting": "Empezando…",
 	"run_step": "{done} de {total} listos",
 	"run_stopped": "El análisis se detuvo.",

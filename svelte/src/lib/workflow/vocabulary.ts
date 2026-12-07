@@ -57,7 +57,7 @@ export function phaseActivity(phaseKey: string | null | undefined): string {
 const STEPS: Record<string, string> = {
 	region: 'Boundary',
 	custom_areas: 'Custom areas',
-	ndvi_year: 'Satellite images, year',
+	ndvi_year: 'Sentinel-2 images, year',
 	landsat_hot_season: 'Landsat images, hot season',
 	s2_hot_season: 'Sentinel-2 images, hot season',
 	osm: 'Map features',
@@ -292,7 +292,8 @@ const LOADER_NOUNS: Record<string, () => string> = {
 	sample_points: m.map_layer_sample_point
 };
 
-/** A raster layer by what it holds, as the workflow panel names it. */
+/** A raster layer by what it holds: the picture, as the map's layer list names it
+ *  (the workflow panel names the images it is made from, `STEPS`). */
 export function layerName(role: string): string {
 	return LOADER_NOUNS[role]?.() ?? sentenceCase(role);
 }
