@@ -190,10 +190,10 @@ describe('a task row', () => {
 		expect(row).toEqual({ icon: 'done', text: '625 MB · 1m 40s' });
 	});
 
-	it('says of a download that fetched nothing that it was already downloaded', () => {
+	it('calls a download that fetched nothing cached', () => {
 		expect(taskStatus({ status: 'succeeded', isDownload: true }, now)).toEqual({
 			icon: 'cached',
-			text: 'Already downloaded'
+			text: 'Cached'
 		});
 	});
 
