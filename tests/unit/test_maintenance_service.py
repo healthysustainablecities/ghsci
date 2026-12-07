@@ -404,3 +404,17 @@ def test_pinned_projects_lists_replaced_in_place_sources_only(tmp_path: Path) ->
         ]
     finally:
         plane.close()
+
+
+@pytest.mark.unit
+def test_dataset_names_match_the_ones_loaders_report() -> None:
+    """The dialog names a source as the loader's ``SourcePinUnavailable`` does."""
+    from ghsci.loaders.builtins import osm, urban_heat
+
+    assert svc._dataset_name("osm", "") == osm._OSM_DATASET  # noqa: SLF001
+    for part, name in urban_heat._DATASETS.items():  # noqa: SLF001
+        assert svc._dataset_name("urban_heat", part) == name  # noqa: SLF001
+        assert svc._dataset_name("urban_heat", f"{part}/ESP") == name  # noqa: SLF001
+    # Written in the loaders' messages as literals.
+    assert svc._dataset_name("population", "") == "Population"  # noqa: SLF001
+    assert svc._dataset_name("gtfs", "f-1") == "Transit timetable f-1"  # noqa: SLF001

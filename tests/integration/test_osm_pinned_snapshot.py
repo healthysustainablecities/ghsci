@@ -538,3 +538,31 @@ def test_after_clear_downloads_osm_reruns_from_its_clip_or_fails_closed(
         project["run"]()
     assert caught.value.error_code == "source_pin_unavailable"
     assert list(project["cache_dir"].rglob("*.osm.pbf")) == []
+
+
+def test_a_new_project_after_clear_downloads_resolves_its_extract_afresh(
+    pinned_project: dict[str, Any], tmp_path: Path
+) -> None:
+    """The shared memo of the extract Monday's project read says nothing of a
+    project with no pin: once its payload is cleared and the upstream has moved
+    on, that project resolves the current extract and is pinned to it. The
+    project pinned to Monday's keeps its behaviour."""
+    project, provider = pinned_project, pinned_project["provider"]
+    project["run"]()
+    _clear_downloads(project)
+    tuesday = tmp_path / "tuesday" / "monaco-latest.osm.pbf"
+    _write_tuesday(tuesday)
+    provider.publish(tuesday.read_bytes())
+
+    fresh = project["new_project"]("fresh")
+    result = fresh["run"]()["osm"]
+
+    tuesday_sha256 = hashlib.sha256(tuesday.read_bytes()).hexdigest()
+    assert result.raw_asset.content_sha256 == tuesday_sha256
+    pin = project["plane"].cache_catalog.get_project_source(
+        str(fresh["project_id"]), "osm"
+    )
+    assert pin is not None and pin.content_sha256 == tuesday_sha256
+    # Monday's project still reads its clip.
+    again = project["run"]()["osm"]
+    assert again.raw_asset.content_sha256 == project["monday_sha256"]

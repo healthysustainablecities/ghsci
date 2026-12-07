@@ -645,6 +645,11 @@ class SqliteCacheCatalogRepository:
                 "= ? || '/')",
                 (normalized, normalized, normalized),
             )
+            # The shared "latest" selection is a memo for a project's first
+            # run, and its payload is gone: a project with no pin must
+            # resolve afresh, not be held to a copy nobody has. Pins carry
+            # their own resolved source, so none of them reads this memo.
+            self._con.execute("DELETE FROM cache_sources")
 
 
 def backfill_osm_pins(con: sqlite3.Connection) -> int:
