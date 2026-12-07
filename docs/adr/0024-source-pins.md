@@ -42,7 +42,7 @@ review that followed found three pinning schemes.
    copy" (it drops the `dataset_id`), since an existing project has no other way off that copy.
 6. **Clear downloads keeps pins.** It frees disk and drops the shared resolver memo (`cache_sources`), never a pin.
    Sources replaced in place upstream (`replaced_in_place`) then fail with `source_pin_unavailable` until the update
-   check; the dialog lists the projects that will need one. The byte budget keeps every pinned payload
+   check; the dialog names the projects that may need one (five, then how many more). The byte budget keeps every pinned payload
    (`cache_retained_artifacts`).
 7. **GTFS link slots are per owner.** A link's cached copy lives in its owner's slot, so one owner's pin never serves
    or overwrites another's. Known limit: an owner who only settings-checked a link (no pin) can have another owner's

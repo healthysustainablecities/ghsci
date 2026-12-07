@@ -38,14 +38,16 @@ test('factory reset is available without a current project', async () => {
 	expect(mocks.get).toHaveBeenCalledWith('/api/v1/system/storage');
 });
 
-test('clearing downloads names the projects that will need a source update check', async () => {
+test('clearing downloads names the projects that may need a source update check', async () => {
+	const names = ['Milan', 'Parma', 'Turin', 'Genoa', 'Pisa', 'Lucca', 'Siena'];
 	mocks.get.mockImplementation(async (path: string) =>
 		path === '/api/v1/system/cache/pinned-projects'
 			? {
-					data: [
-						{ project_id: 'p1', name: 'Milan', datasets: ['OpenStreetMap extract'] },
-						{ project_id: 'p2', name: 'Parma', datasets: ['Transit timetable f-1'] }
-					],
+					data: names.map((name, i) => ({
+						project_id: `p${i}`,
+						name,
+						datasets: ['OpenStreetMap extract']
+					})),
 					error: undefined
 				}
 			: {
@@ -66,7 +68,7 @@ test('clearing downloads names the projects that will need a source update check
 	await expect
 		.element(
 			screen.getByText(
-				/ These projects will need Check for source updates before they can run again: Milan, Parma\.$/
+				/ These projects may need Check for source updates before they can run again: Milan, Parma, Turin, Genoa, Pisa and 2 more\.$/
 			)
 		)
 		.toBeVisible();
@@ -93,19 +95,26 @@ test('clearing downloads opens without its list when the list cannot be loaded',
 	await expect.element(clear).toBeEnabled();
 
 	await clear.click();
-	// Busy while the list loads: a second click asks nothing more.
-	await expect.element(clear).toBeDisabled();
+	// Busy while the list loads: a second click asks nothing more, and the
+	// button keeps the focus (a disabled one would drop it to the page top).
+	await expect.element(clear).toHaveAttribute('aria-disabled', 'true');
+	expect(clear.element().hasAttribute('disabled')).toBe(false);
+	await expect.element(clear).toHaveFocus();
+	(clear.element() as HTMLButtonElement).click();
+	expect(
+		mocks.get.mock.calls.filter(([path]) => path === '/api/v1/system/cache/pinned-projects')
+	).toHaveLength(1);
 	fail(new TypeError('Failed to fetch'));
 
 	await expect.element(screen.getByText('Clear downloaded sources?')).toBeVisible();
 	await expect
 		.element(
-			screen.getByText(/The projects that will need Check for source updates could not be listed\./)
+			screen.getByText(/The projects that may need Check for source updates could not be listed\./)
 		)
 		.toBeVisible();
 });
 
-test('clearing downloads says nothing of projects when none will need it', async () => {
+test('clearing downloads says nothing of projects when none may need it', async () => {
 	mocks.get.mockImplementation(async (path: string) =>
 		path === '/api/v1/system/cache/pinned-projects'
 			? { data: [], error: undefined }
@@ -125,5 +134,5 @@ test('clearing downloads says nothing of projects when none will need it', async
 	await screen.getByRole('button', { name: 'Clear' }).first().click();
 
 	await expect.element(screen.getByText('Clear downloaded sources?')).toBeVisible();
-	expect(screen.getByText(/will need Check for source updates/).elements()).toHaveLength(0);
+	expect(screen.getByText(/need Check for source updates/).elements()).toHaveLength(0);
 });

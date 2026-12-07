@@ -31,6 +31,7 @@
 	let pageError = $state<string | null>(null);
 	let notice = $state<string | null>(null);
 	let busy = $state(false);
+	let listing = $state(false);
 	let confirmOpen = $state(false);
 	let pending = $state<PendingAction | null>(null);
 
@@ -72,24 +73,33 @@
 		}
 	}
 
+	/** How many projects the Clear downloads warning names before "and N more". */
+	const LISTED_PROJECTS = 5;
+
+	function namesOf(projects: { name: string }[]): string {
+		const shown = projects.slice(0, LISTED_PROJECTS).map((project) => project.name);
+		const more = projects.length - shown.length;
+		return more > 0 ? `${shown.join(', ')} and ${more} more` : shown.join(', ');
+	}
+
 	async function clearDownloads() {
-		// Projects reading a source its provider replaces in place cannot download
-		// their copy again: they move on only through the update check.
-		// The dialog opens whatever the list does: it only warns.
-		busy = true;
+		// Projects reading a source its provider replaces in place may not
+		// download the same copy again: they move on only through the update check.
+		// The dialog opens whatever the list does: it only warns. While the list
+		// loads, the button stays focusable (aria-disabled), so focus stays on it.
+		if (listing) return;
+		listing = true;
 		let stuck: string;
 		try {
 			const { data: pinned, error } = await api.GET('/api/v1/system/cache/pinned-projects');
 			if (error) throw error;
 			stuck = pinned?.length
-				? ` These projects will need Check for source updates before they can run again: ${pinned
-						.map((project) => project.name)
-						.join(', ')}.`
+				? ` These projects may need Check for source updates before they can run again: ${namesOf(pinned)}.`
 				: '';
 		} catch {
-			stuck = ' The projects that will need Check for source updates could not be listed.';
+			stuck = ' The projects that may need Check for source updates could not be listed.';
 		} finally {
-			busy = false;
+			listing = false;
 		}
 		ask({
 			title: 'Clear downloaded sources?',
@@ -234,6 +244,7 @@
 				size="sm"
 				onclick={() => void clearDownloads()}
 				disabled={busy || downloadsBytes === 0}
+				aria-disabled={listing}
 			>
 				<Trash2 class="size-4" aria-hidden="true" /> Clear
 			</Button>
