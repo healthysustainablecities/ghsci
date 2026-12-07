@@ -116,7 +116,7 @@ def _as_measured(values: dict[Any, float]) -> IndicatorResultBatch:
 
 @indicator(
     slug="grid_green_index",
-    name="Grid cell green index",
+    name="Grid cell vegetation greenness (NDVI)",
     description=(
         "Mean, over the cell's valid Sentinel-2 pixels, of the year's mean NDVI: its "
         "``ndvi_mean`` observation as measured. The grid-grain twin of "
@@ -148,12 +148,12 @@ def compute_grid_green_index(
 
 @indicator(
     publication=MetricLabel(
-        label="Green index",
+        label="Vegetation greenness (NDVI)",
         summary="How green the land is over the year, from the year's satellite imagery.",
         unit_label="NDVI (-1 to 1)",
     ),
     slug="green_index",
-    name="Regional green index",
+    name="Regional vegetation greenness (NDVI)",
     description=(
         "Mean, over the unbuffered analysis region's valid Sentinel-2 pixels, of the "
         "year's mean NDVI: the region's ``ndvi_mean`` observation as measured, on the "
