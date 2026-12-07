@@ -6,8 +6,6 @@ vi.mock('#lib/api/client.js', () => ({ api: { GET: get } }));
 import {
 	bandProblem,
 	bandTime,
-	copyForYear,
-	coversYear,
 	daysUntil,
 	fetchCheck,
 	formatPicked,
@@ -21,7 +19,6 @@ import {
 	weekOf,
 	windowDays,
 	type Candidate,
-	type Dataset,
 	type QuickCheck
 } from './gtfs';
 
@@ -235,31 +232,5 @@ describe('fetchCheck', () => {
 		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(6));
 		pending.shift()?.();
 		await Promise.all(all);
-	});
-});
-
-describe('earlier copies', () => {
-	const copy = (id: string, start: string, end: string) =>
-		({ id, service_start: start, service_end: end }) as Dataset;
-
-	it('tells whether a copy runs at all in a year', () => {
-		expect(coversYear({ start: '20260914', end: '20261019' }, 2026)).toBe(true);
-		expect(coversYear({ start: '20260914', end: '20261019' }, 2025)).toBe(false);
-		expect(coversYear({ start: '20251201', end: '20260131' }, 2025)).toBe(true);
-		expect(coversYear(null, 2026)).toBe(false);
-	});
-
-	it('picks the copy that runs most in the year, the newest on a tie', () => {
-		const copies = [
-			copy('mdb-1-202409010000', '20240901', '20250630'),
-			copy('mdb-1-202305010000', '20230417', '20230618'),
-			copy('mdb-1-202301050000', '20230105', '20230620'),
-			copy('mdb-1-202201010000', '20220101', '20220201')
-		];
-		expect(copyForYear(copies, 2023)?.id).toBe('mdb-1-202301050000');
-		expect(copyForYear(copies, 2025)?.id).toBe('mdb-1-202409010000');
-		expect(copyForYear(copies, 2019)).toBeNull();
-		const twins = [copy('newer', '20230101', '20231231'), copy('older', '20230101', '20231231')];
-		expect(copyForYear(twins, 2023)?.id).toBe('newer');
 	});
 });

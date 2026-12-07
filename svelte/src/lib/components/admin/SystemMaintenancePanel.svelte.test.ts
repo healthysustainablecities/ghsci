@@ -37,3 +37,60 @@ test('factory reset is available without a current project', async () => {
 	await expect.element(screen.getByRole('button', { name: 'Delete everything' })).toBeEnabled();
 	expect(mocks.get).toHaveBeenCalledWith('/api/v1/system/storage');
 });
+
+test('clearing downloads names the projects that will need a source update check', async () => {
+	mocks.get.mockImplementation(async (path: string) =>
+		path === '/api/v1/system/cache/pinned-projects'
+			? {
+					data: [
+						{ project_id: 'p1', name: 'Milan', datasets: ['OpenStreetMap extract'] },
+						{ project_id: 'p2', name: 'Parma', datasets: ['Transit timetable f-1'] }
+					],
+					error: undefined
+				}
+			: {
+					data: {
+						categories: [{ key: 'downloads', label: 'Downloads', bytes: 10 }],
+						total_bytes: 10,
+						warnings: []
+					},
+					error: undefined
+				}
+	);
+	const screen = await render(SystemMaintenancePanelHarness, {
+		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
+	});
+
+	await screen.getByRole('button', { name: 'Clear' }).first().click();
+
+	await expect
+		.element(
+			screen.getByText(
+				/ These projects will need Check for source updates before they can run again: Milan, Parma\.$/
+			)
+		)
+		.toBeVisible();
+});
+
+test('clearing downloads says nothing of projects when none will need it', async () => {
+	mocks.get.mockImplementation(async (path: string) =>
+		path === '/api/v1/system/cache/pinned-projects'
+			? { data: [], error: undefined }
+			: {
+					data: {
+						categories: [{ key: 'downloads', label: 'Downloads', bytes: 10 }],
+						total_bytes: 10,
+						warnings: []
+					},
+					error: undefined
+				}
+	);
+	const screen = await render(SystemMaintenancePanelHarness, {
+		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
+	});
+
+	await screen.getByRole('button', { name: 'Clear' }).first().click();
+
+	await expect.element(screen.getByText('Clear downloaded sources?')).toBeVisible();
+	expect(screen.getByText(/will need Check for source updates/).elements()).toHaveLength(0);
+});

@@ -13,6 +13,7 @@ import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 import * as m from '#lib/paraglide/messages.js';
+import { loaderStepName } from '#lib/workflow/vocabulary.js';
 
 export type Incident = components['schemas']['IncidentResponse'];
 export type FailedStep = components['schemas']['FailedStep'];
@@ -37,8 +38,9 @@ export function runDiagnosticsQuery(runId: () => string | null) {
 	}));
 }
 
-/** What the UI should offer for a failure. Exactly one primary action. */
-type FailureAction = 'rebuild' | 'operator' | 'settings' | 'retry';
+/** What the UI should offer for a failure. Exactly one primary action.
+ *  `update`: the run menu's "Check for source updates". */
+type FailureAction = 'rebuild' | 'operator' | 'settings' | 'retry' | 'update';
 
 type FailurePresentation = {
 	title: string;
@@ -103,18 +105,6 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 	osm_pbf_unsorted: OSM_EXTRACT,
 	osm_incomplete_way_references: OSM_EXTRACT,
 	// Messages, read when shown: the entries above predate the catalogue.
-	osm_newer_extract_available: {
-		get title() {
-			return m.run_failure_osm_newer_extract_title();
-		},
-		get message() {
-			return m.run_failure_osm_newer_extract_message();
-		},
-		section: 'osm',
-		get label() {
-			return m.run_failure_edit_osm();
-		}
-	},
 	custom_areas_source_invalid: {
 		get title() {
 			return m.run_failure_custom_areas_title();
@@ -138,13 +128,6 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 		title: 'A public transport feed cannot be used',
 		message:
 			'A public transport feed is missing, too large or not a GTFS .zip file. Under Public transport, upload it again or choose a feed to download, then run the analysis again.',
-		section: 'gtfs',
-		label: 'Edit public transport'
-	},
-	gtfs_feed_changed: {
-		title: 'A timetable changed since it was added',
-		message:
-			'The copy of a timetable this project uses is not the one that was added. Under Public transport, use the newer copy, then run the analysis again.',
 		section: 'gtfs',
 		label: 'Edit public transport'
 	},
@@ -201,6 +184,13 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 
 function settingsFailure(subtype: string | null): SettingsFailure | null {
 	return subtype && Object.hasOwn(SETTINGS_FAILURES, subtype) ? SETTINGS_FAILURES[subtype] : null;
+}
+
+/** The source a `SourcePinUnavailable` names: its summary reads
+ *  `SourcePinUnavailable: {dataset}: {detail}`. Else the step's own name. */
+function pinnedDataset(step: FailedStep): string {
+	const named = /^SourcePinUnavailable: (.+?): /.exec(step.technical_summary);
+	return named ? named[1] : loaderStepName(step.node_ref);
 }
 
 /** Codes where only an operator can help, and a user retry is actively unwise. */
@@ -263,6 +253,18 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 						: 'Internal error',
 			message,
 			action: 'operator',
+			showRetry: false,
+			showRebuild: false
+		};
+	}
+
+	// A pinned snapshot its provider no longer serves: no setting brings it back,
+	// and running again fails the same way. Only the source update check moves on.
+	if (step.error_subtype === 'source_pin_unavailable') {
+		return {
+			title: m.source_pin_unavailable_title(),
+			message: m.source_pin_unavailable_message({ dataset: pinnedDataset(step) }),
+			action: 'update',
 			showRetry: false,
 			showRebuild: false
 		};

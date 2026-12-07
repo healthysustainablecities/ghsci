@@ -123,6 +123,7 @@ function taskViews(
 				: null,
 			bytesDownloaded: task.performance_json?.counters?.bytes_downloaded ?? null,
 			reused: !indicator && foundAlreadyHere(task.node_ref, task.performance_json?.counters),
+			pinMoved: (task.performance_json?.counters?.source_pin_moved ?? 0) > 0,
 			group,
 			waitingOn: group === 'build' && pendingSources.has(role) ? sourceName(role) : null,
 			// Producers before the composites that read them, as Settings orders them.

@@ -115,7 +115,6 @@ const DEFAULT_CHECKS: Record<string, unknown> = {
 type Answer = { data?: unknown; error?: unknown; response?: { status: number } };
 let checks: Record<string, () => Promise<Answer>>;
 let download: () => Promise<Answer>;
-let datasets: { available: boolean; datasets: unknown[] };
 let candidates: Record<string, unknown>;
 
 beforeEach(() => {
@@ -127,7 +126,6 @@ beforeEach(() => {
 	put.mockResolvedValue({ error: undefined });
 	checks = {};
 	download = async () => ({ data: ready('mdb-2666') });
-	datasets = { available: false, datasets: [] };
 	candidates = CANDIDATES;
 	get.mockImplementation(
 		async (path: string, options: { params: { path: Record<string, string> } }) => {
@@ -140,7 +138,6 @@ beforeEach(() => {
 				return (checks[id] ?? (async () => ({ data: DEFAULT_CHECKS[id] ?? check() })))();
 			}
 			if (path.endsWith('/gtfs/downloads/{download_id}')) return download();
-			if (path.endsWith('/{feed_id}/datasets')) return { data: datasets };
 			return { data: undefined };
 		}
 	);
@@ -279,7 +276,7 @@ test('two copies of one network are said to be the same, never hidden', async ()
 	await expect.element(screen.getByRole('button', { name: 'Add Trenord' })).toBeEnabled();
 });
 
-test('Add downloads the feed, then pins the copy that was checked', async () => {
+test('Add downloads the latest copy and leaves which copy to the source pin', async () => {
 	checks['mdb-2666'] = async () => ({ data: check({ dataset_id: 'mdb-2666-202609140000' }) });
 	const progress = deferred();
 	download = () => progress.promise;
@@ -287,24 +284,15 @@ test('Add downloads the feed, then pins the copy that was checked', async () => 
 
 	await screen.getByRole('button', { name: 'Add Azienda Trasporti Milanesi (ATM)' }).click();
 	expect(gtfs()).toHaveLength(1);
-	expect(gtfs()[0].params.fetch).toEqual({
-		provider: 'mobilitydatabase',
-		feed_id: 'mdb-2666',
-		dataset_id: 'mdb-2666-202609140000'
-	});
+	const added = { provider: 'mobilitydatabase', feed_id: 'mdb-2666' };
+	expect(gtfs()[0].params.fetch).toEqual(added);
 	expect(gtfs()[0].metadata.title).toBe('Azienda Trasporti Milanesi (ATM)');
 	// Checked once the draft holding it is saved (the autosave's debounce).
 	await vi.waitFor(
 		() =>
 			expect(post).toHaveBeenCalledWith(
 				'/api/v1/projects/{project_id}/gtfs/downloads',
-				expect.objectContaining({
-					body: {
-						provider: 'mobilitydatabase',
-						feed_id: 'mdb-2666',
-						dataset_id: 'mdb-2666-202609140000'
-					}
-				})
+				expect.objectContaining({ body: { ...added, dataset_id: null } })
 			),
 		{ timeout: 3000 }
 	);
@@ -314,8 +302,7 @@ test('Add downloads the feed, then pins the copy that was checked', async () => 
 	progress.resolve({ data: ready('mdb-2666') });
 	await expect.element(card.getByText('Ready')).toBeVisible();
 	await expect.element(card.getByText(/3,190 stops in your area · runs/)).toBeVisible();
-	await vi.waitFor(() => expect(gtfs()[0].params.fetch?.sha256).toBe('a'.repeat(64)));
-	expect(gtfs()[0].metadata.retrieved_at).toBe('2026-10-13T08:00:00+00:00');
+	expect(gtfs()[0].params.fetch).toEqual(added);
 });
 
 test('a download that failed says why and can be tried again', async () => {
@@ -325,14 +312,12 @@ test('a download that failed says why and can be tried again', async () => {
 			done_bytes: 0,
 			total_bytes: null,
 			feed: null,
-			problem: 'gtfs_feed_changed'
+			problem: 'gtfs_feed_unreadable'
 		}
 	});
 	projectStore.config.sources.gtfs = [timetable('mdb-2666')];
 	const screen = await mount();
-	await expect
-		.element(screen.getByText('This timetable changed since it was added.'))
-		.toBeVisible();
+	await expect.element(screen.getByText("Couldn't download it.")).toBeVisible();
 	const asked = post.mock.calls.length;
 	await screen.getByRole('button', { name: 'Try again' }).click();
 	await vi.waitFor(() => expect(post.mock.calls.length).toBe(asked + 1));
@@ -398,7 +383,7 @@ test('with no study area the list says to set one', async () => {
 		.toHaveAttribute('href', '/projects/p-test/settings/region');
 });
 
-test('a pasted link is added, downloaded like a catalogue feed, and pinned', async () => {
+test('a pasted link is added and downloaded like a catalogue feed', async () => {
 	const screen = await mount();
 	await screen
 		.getByLabelText('Link to a GTFS .zip')
@@ -424,7 +409,6 @@ test('a pasted link is added, downloaded like a catalogue feed, and pinned', asy
 			),
 		{ timeout: 3000 }
 	);
-	await vi.waitFor(() => expect(gtfs()[0].params.fetch?.sha256).toBe('a'.repeat(64)));
 	await expect.element(screen.getByText(/from opendata\.example/)).toBeVisible();
 });
 
@@ -456,7 +440,6 @@ test('a link the browser repairs is saved as it reads it, so the draft saves and
 	expect(gtfs()[0].params.fetch?.url).toBe('https://opendata.example/parma/gtfs.zip');
 	expect(gtfs()[0].metadata.citations).toEqual(['https://opendata.example/parma/gtfs.zip']);
 	await expect.element(screen.getByText('Ready')).toBeVisible();
-	// Its pin is saved too.
 	await vi.waitFor(() => expect(projectStore.syncStatus).toBe('synced'), { timeout: 3000 });
 });
 
@@ -521,44 +504,6 @@ test('a link the server refuses says why on its card', async () => {
 	await expect
 		.element(screen.getByText(/This link cannot be used: give an https link/))
 		.toBeVisible();
-});
-
-test('a study of an earlier year is offered the copy of that year', async () => {
-	projectStore.config.target_year = 2023;
-	datasets = {
-		available: true,
-		datasets: [
-			{
-				id: 'mdb-2666-202305010000',
-				downloaded_at: '2023-05-01T00:00:00Z',
-				sha256: null,
-				service_start: '20230417',
-				service_end: '20230618',
-				size_bytes: 1
-			}
-		]
-	};
-	const screen = await mount();
-	const list = screen.getByRole('list', { name: 'Timetables' });
-	const older = list.getByRole('button', { name: 'Use the 2023 copy' }).first();
-	await expect.element(older).toBeVisible();
-	await older.click();
-	// Pinned for the study year, so the card never offers the newer copy (plan GTFS-3 c).
-	expect(gtfs()[0].params.fetch).toMatchObject({
-		provider: 'mobilitydatabase',
-		dataset_id: 'mdb-2666-202305010000',
-		pinned_for: 'study_year'
-	});
-});
-
-test('without the deployment token, no earlier copy is offered', async () => {
-	projectStore.config.target_year = 2023;
-	const screen = await mount();
-	await expect.element(screen.getByText(/3,235 stops in your area/).first()).toBeVisible();
-	await vi.waitFor(() =>
-		expect(get.mock.calls.some(([p]) => String(p).endsWith('/datasets'))).toBe(true)
-	);
-	expect(screen.getByRole('button', { name: /Use the 2023 copy/ }).elements()).toHaveLength(0);
 });
 
 test('a feed whose server sends it whole says it is checked when added', async () => {

@@ -64,11 +64,11 @@ function incident(error_subtype: string | null, overrides: Partial<Incident> = {
 	};
 }
 
-function show(steps: FailedStep[], root: Incident | null = null) {
+function show(steps: FailedStep[], root: Incident | null = null, onCheckForUpdates = () => {}) {
 	mocks.steps = steps;
 	mocks.root = root;
 	return render(RunFailureImplementation, {
-		props: { projectId: 'p1', runId: 'r1', onRebuild: () => {} }
+		props: { projectId: 'p1', runId: 'r1', onRebuild: () => {}, onCheckForUpdates }
 	});
 }
 
@@ -80,7 +80,6 @@ test.each([
 	['no_schedulable_indicators', 'unknown_error', 'Edit indicators', 'indicators'],
 	['directed_network_profile', 'unknown_error', 'Edit street network', 'network'],
 	['osm_source_coverage_insufficient', 'expectation_failure', 'Edit OSM data', 'osm'],
-	['osm_newer_extract_available', 'unknown_error', 'Edit OSM data', 'osm'],
 	['osm_network_graph_empty', 'expectation_failure', 'Edit study area', 'region'],
 	['region_source_invalid', 'unresolvable_config', 'Edit study area', 'region'],
 	['population_source_invalid', 'unresolvable_config', 'Edit population', 'population'],
@@ -98,13 +97,31 @@ test.each([
 	await expect.element(page.getByText(/Use Run again/)).not.toBeInTheDocument();
 });
 
-test('a pinned extract the provider replaced asks for a source update check', async () => {
-	await show([step('osm_newer_extract_available', 'unknown_error')]);
+test('a source that is gone offers the run menu’s source update check', async () => {
+	const check = vi.fn();
+	await show(
+		[
+			{
+				...step('source_pin_unavailable', 'unknown_error'),
+				node_ref: 'derived.gtfs.download',
+				technical_summary: 'SourcePinUnavailable: Transit timetable f-1: the pinned copy is gone'
+			}
+		],
+		null,
+		check
+	);
 
 	await expect
-		.element(page.getByText("This project's OpenStreetMap extract is no longer here"))
+		.element(page.getByText('A source this project was prepared from is gone'))
 		.toBeVisible();
-	await expect.element(page.getByText(/choose Check for source updates/)).toBeVisible();
+	await expect
+		.element(page.getByText(/^The Transit timetable f-1 this project was prepared from/))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole('link', { name: 'Edit configuration' }))
+		.not.toBeInTheDocument();
+	await page.getByRole('button', { name: 'Check for source updates' }).click();
+	expect(check).toHaveBeenCalledOnce();
 });
 
 test('a run refused before any step ran is explained by its run incident', async () => {

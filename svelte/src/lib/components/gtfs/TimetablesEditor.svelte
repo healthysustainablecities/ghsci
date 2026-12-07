@@ -5,16 +5,9 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { gtfsCheckOptions, gtfsDaysQuery } from '#lib/api/queries.js';
-	import {
-		linkCitation,
-		storedLink,
-		type Candidate,
-		type Dataset,
-		type QuickCheck
-	} from '#lib/api/gtfs.js';
+	import { gtfsDaysQuery } from '#lib/api/queries.js';
+	import { linkCitation, storedLink, type Candidate } from '#lib/api/gtfs.js';
 	import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
-	import { createQueries } from '@tanstack/svelte-query';
 	import DayAndHours from './DayAndHours.svelte';
 	import TimetableCard from './TimetableCard.svelte';
 	import TimetableFinder from './TimetableFinder.svelte';
@@ -62,27 +55,9 @@
 		enabled: !!projectId && projectStore.syncStatus === 'synced'
 	}));
 
-	// The catalogue's current copy of each pinned catalogue feed, for "Use the
-	// newer copy" (the same cached checks the list makes): asked once per feed,
-	// however often it is listed.
-	const newerFor = $derived([
-		...new Set(
-			feeds.flatMap(({ params: { fetch } }) =>
-				fetch?.provider === 'mobilitydatabase' && fetch.dataset_id ? [fetch.feed_id] : []
-			)
-		)
-	]);
-	const latest = createQueries(() => ({
-		queries: newerFor.map((feedId) =>
-			gtfsCheckOptions(projectId, region, feedId, projectStore.syncStatus === 'synced')
-		)
-	}));
-	const latestOf = (feed: GtfsSource) =>
-		latest[newerFor.indexOf(feed.params.fetch?.feed_id ?? '')]?.data ?? null;
-
 	// Each card's key. A card holds its timetable's download and check, so its key
-	// stays with the timetable: every change this page makes (an edit, the pin, a
-	// newer copy, another timetable removed) carries the keys over. A list the
+	// stays with the timetable: every change this page makes (an edit, another
+	// timetable removed) carries the keys over. A list the
 	// page did not write (a draft loaded) is keyed by what names each feed and its
 	// place among the timetables of the same feed (two copies of one feed are two
 	// timetables), never by its index alone.
@@ -135,20 +110,15 @@
 		document.getElementById(`gtfs-card-${feeds.length - 1}`)?.focus();
 	}
 
-	function addCandidate(candidate: Candidate, check: QuickCheck | undefined, copy?: Dataset): void {
-		const dataset = copy?.id ?? check?.dataset_id;
+	// The latest copy: which one a run reads is the project's source pin, moved
+	// on by "Check for source updates".
+	function addCandidate(candidate: Candidate): void {
 		void append({
 			loader: LOADER,
 			preset: null,
 			params: {
 				...inherited(),
-				fetch: {
-					provider: 'mobilitydatabase',
-					feed_id: candidate.feed_id,
-					...(dataset ? { dataset_id: dataset } : {}),
-					// The copy of the study year stays it: no newer copy is offered.
-					...(copy ? { pinned_for: 'study_year' as const } : {})
-				}
+				fetch: { provider: 'mobilitydatabase', feed_id: candidate.feed_id }
 			},
 			metadata: {
 				title: candidate.operator,
@@ -239,11 +209,9 @@
 					id={`gtfs-card-${i}`}
 					{feed}
 					{projectId}
-					latest={latestOf(feed)}
 					ownDays={days.data?.pick?.per_feed?.[i] ?? null}
 					analysed={days.data?.hours.days ?? []}
 					{checkedFor}
-					onchange={(next) => write(feeds.map((f, j) => (j === i ? next : f)))}
 					onremove={() =>
 						write(
 							feeds.filter((_, j) => j !== i),
@@ -264,7 +232,6 @@
 		<TimetableFinder
 			{projectId}
 			{region}
-			year={projectStore.config.target_year ?? new Date().getFullYear()}
 			{added}
 			onadd={addCandidate}
 			onuploaded={addUpload}

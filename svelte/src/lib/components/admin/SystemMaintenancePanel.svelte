@@ -72,11 +72,18 @@
 		}
 	}
 
-	function clearDownloads() {
+	async function clearDownloads() {
+		// Projects reading a source its provider replaces in place cannot download
+		// their copy again: they move on only through the update check.
+		const { data: pinned } = await api.GET('/api/v1/system/cache/pinned-projects');
+		const stuck = pinned?.length
+			? ` These projects will need Check for source updates before they can run again: ${pinned
+					.map((project) => project.name)
+					.join(', ')}.`
+			: '';
 		ask({
 			title: 'Clear downloaded sources?',
-			description:
-				'Removes cached OSM extracts, population rasters, GTFS and geocoding downloads shared by all projects. The next analysis that needs them downloads fresh data. This cannot be undone.',
+			description: `Removes cached OSM extracts, population rasters, GTFS and geocoding downloads shared by all projects. The next analysis that needs them downloads them again. This cannot be undone.${stuck}`,
 			confirmLabel: 'Clear downloads',
 			run: async () => {
 				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/cache'));
@@ -215,7 +222,7 @@
 			<Button
 				variant="outline"
 				size="sm"
-				onclick={clearDownloads}
+				onclick={() => void clearDownloads()}
 				disabled={busy || downloadsBytes === 0}
 			>
 				<Trash2 class="size-4" aria-hidden="true" /> Clear
