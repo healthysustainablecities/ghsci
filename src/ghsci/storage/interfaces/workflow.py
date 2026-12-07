@@ -402,7 +402,16 @@ class WorkflowRepository(Protocol):
         error: str | None = None,
         warning_count: int = 0,
         warning_summary_json: dict[str, Any] | None = None,
-    ) -> bool: ...
+    ) -> bool:
+        """Settle a phase that is not yet terminal; False when it already is.
+
+        A verdict that ends the phase short (``failed``, ``cancelled``,
+        ``unavailable``) settles its unfinished tasks in the same transaction: one
+        that had begun is ``failed``, one that had not is ``skipped``, and under
+        ``cancelled`` both are ``cancelled``. No task stays ``running`` or waiting
+        under a stopped phase, whichever path stopped it.
+        """
+        ...
 
     def set_publication_status(
         self,

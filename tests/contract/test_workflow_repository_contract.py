@@ -855,6 +855,104 @@ def test_a_terminal_phase_cannot_be_completed_twice(
     assert not plane.workflow.complete_phase(phase.id, status="failed", now=NOW)
 
 
+def _left_mid_flight(plane: SqliteControlPlane, project: str) -> tuple[str, list[str]]:
+    """A phase with one step done, one running, one waiting to retry and one that
+    never started: what an executor that died, or could not be started again,
+    leaves behind."""
+    phase = _phase(plane, _workflow(plane, project).id)
+    plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint="fp")
+    done, running, retrying, waiting = _tasks(
+        plane, phase.id, ["region", "ndvi_year", "osm", "network"]
+    )
+    plane.workflow.promote_ready_tasks(phase.id)
+    for task, token in ((done, "a"), (running, "b"), (retrying, "c")):
+        plane.workflow.claim_task(
+            task.id, attempt_id=str(uuid4()), token=token, boot_id="boot", now=NOW
+        )
+    plane.workflow.complete_task(done.id, status="succeeded", token="a", now=NOW)
+    plane.workflow.complete_task(
+        retrying.id,
+        status="waiting_retry",
+        token="c",
+        now=NOW,
+        next_attempt_at=NOW + timedelta(minutes=5),
+    )
+    return phase.id, [done.id, running.id, retrying.id, waiting.id]
+
+
+def _statuses(plane: SqliteControlPlane, phase_run_id: str) -> dict[str, str]:
+    return {
+        task.task_key: task.status for task in plane.workflow.list_tasks(phase_run_id)
+    }
+
+
+@pytest.mark.parametrize("status", ["failed", "unavailable"])
+def test_a_phase_that_stops_leaves_no_step_running_or_waiting(
+    plane: SqliteControlPlane, project: str, status: str
+) -> None:
+    """Whatever ends the phase: a worker that died, a relaunch that could not be
+    made, a launcher that raised. A step left ``running`` under a stopped phase
+    was shown spinning for as long as anyone looked."""
+    phase_id, (_, running, _, waiting) = _left_mid_flight(plane, project)
+    later = NOW + timedelta(minutes=17)
+
+    assert plane.workflow.complete_phase(
+        phase_id,
+        status=status,  # type: ignore[arg-type]
+        now=later,
+        error="no executor",
+    )
+
+    assert _statuses(plane, phase_id) == {
+        "region": "succeeded",
+        # begun and not finished
+        "ndvi_year": "failed",
+        "osm": "failed",
+        # never begun
+        "network": "skipped",
+    }
+    cut = plane.workflow.get_task(running)
+    assert cut is not None and cut.completed_at == later
+    assert cut.error == "the phase stopped before this step finished"
+    assert cut.next_attempt_at is None
+    never = plane.workflow.get_task(waiting)
+    assert never is not None and never.completed_at == later
+    assert never.error == "the phase stopped before this step started"
+    # its attempt is closed too, and a late answer from it changes nothing
+    attempt = plane.workflow.get_current_attempt(running)
+    assert attempt is not None and attempt.status == "interrupted"
+    assert not plane.workflow.complete_task(
+        running, status="succeeded", token="b", now=later
+    )
+    assert _statuses(plane, phase_id)["ndvi_year"] == "failed"
+
+
+def test_a_cancelled_phase_cancels_what_it_had_not_finished(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    phase_id, _ = _left_mid_flight(plane, project)
+    assert plane.workflow.complete_phase(phase_id, status="cancelled", now=NOW)
+    assert _statuses(plane, phase_id) == {
+        "region": "succeeded",
+        "ndvi_year": "cancelled",
+        "osm": "cancelled",
+        "network": "cancelled",
+    }
+
+
+def test_a_phase_that_succeeds_or_was_already_settled_touches_no_step(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    phase_id, _ = _left_mid_flight(plane, project)
+    before = _statuses(plane, phase_id)
+    # a success says nothing of steps: its executor settled them
+    assert plane.workflow.complete_phase(phase_id, status="succeeded", now=NOW)
+    assert _statuses(plane, phase_id) == before
+    # and a second verdict on a settled phase is refused whole
+    assert not plane.workflow.complete_phase(phase_id, status="failed", now=NOW)
+    assert _statuses(plane, phase_id) == before
+
+
 def test_warnings_ride_on_a_succeeded_phase(
     plane: SqliteControlPlane, project: str
 ) -> None:
