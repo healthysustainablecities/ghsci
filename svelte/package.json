@@ -93,7 +93,7 @@
 		"d3-scale-chromatic": "^3.1.1",
 		"driver.js": "^1.14.0",
 		"js-yaml": "^5.5.0",
-		"maplibre-gl": "^6.19.0",
+		"maplibre-gl": "^6.17.0",
 		"openapi-fetch": "^0.17.0",
 		"pmtiles": "^4.4.1",
 		"simple-statistics": "^8.0.0",
