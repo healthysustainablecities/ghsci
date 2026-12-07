@@ -18,6 +18,7 @@ from ghsci.loaders.builtins._gtfs_fetch import _MOBILITYDB_FEEDS_CSV, GtfsFetchS
 from ghsci.loaders.builtins.gtfs import GtfsLoader
 from ghsci.loaders.pins import SourcePinUnavailable, pinned_sources_for
 from ghsci.storage.sqlite.backend import SqliteControlPlane
+from ghsci.storage.sqlite.transaction import atomic
 from tests.unit.test_source_pins_storage import _project
 
 pytestmark = pytest.mark.unit
@@ -271,3 +272,104 @@ def test_a_feed_no_longer_carries_its_sha256() -> None:
     assert old == GtfsFetchSpec(
         provider="mobilitydatabase", feed_id="tfl", dataset_id="tfl-202301010000"
     )
+
+
+_LINK = {"provider": "url", "feed_id": "link-1", "url": "https://x/link/gtfs.zip"}
+
+
+def _owned(plane: SqliteControlPlane, owner: str | None) -> str:
+    project = _project(plane)
+    with atomic(plane._con):  # noqa: SLF001 - the project's owner
+        plane._con.execute(  # noqa: SLF001
+            "UPDATE projects SET owner_id = ? WHERE id = ?", (owner, project)
+        )
+    return project
+
+
+def _linked(tmp_path: Path, project: str) -> dict[str, Any]:
+    return {
+        **_params(tmp_path / "cache", _LINK),
+        "fetch_cache_catalog_path": str(tmp_path / "global.sqlite"),
+        "link_project_id": project,
+    }
+
+
+def _pin(catalog: SourceCatalog, project: str, source: Any) -> None:
+    catalog.pin_project_source(
+        project_id=project,
+        loader_role="gtfs",
+        source_part="link-1",
+        provider=source.provider,
+        source_key=source.source_key,
+        identity_sha256=source.identity_sha256,
+        content_sha256=source.content_sha256,
+        resolved_json=source.model_dump_json(),
+    )
+
+
+def test_a_run_reads_only_its_owners_copy_of_a_link(tmp_path: Path) -> None:
+    """Alice pins a link in the shared slot. Bob's first ordinary run of the same
+    link (the prefetch, then the loader) is not served Alice's copy and does not
+    replace it; each owner's later runs read their own pinned copy, downloading
+    nothing."""
+    plane = SqliteControlPlane(tmp_path / "global.sqlite")
+    alice, bob = _owned(plane, "alice"), _owned(plane, "bob")
+    plane.close()
+    catalog = SourceCatalog(tmp_path / "global.sqlite")
+    bodies = {"link": b"PK-alice"}
+    mine = _resolve(_download_all(_linked(tmp_path, alice), bodies))["link-1"]
+    _pin(catalog, alice, mine)
+
+    bodies["link"] = b"PK-bob"
+    seen: list[str] = []
+    for pinned in ({}, None):  # the prefetch + the loader, then the loader alone
+        theirs = _resolve(
+            _download_all(_linked(tmp_path, bob), bodies, seen=seen, pinned=pinned)
+        )["link-1"]
+        assert theirs.identity_sha256 == hashlib.sha256(b"PK-bob").hexdigest()
+    assert seen == ["https://x/link/gtfs.zip"]
+    _pin(catalog, bob, theirs)
+
+    again: list[str] = []
+    for owner, source in ((alice, mine), (bob, theirs)):
+        for pinned in ({"link-1": source}, None):
+            params = _download_all(
+                _linked(tmp_path, owner), bodies, seen=again, pinned=pinned
+            )
+            assert _resolve(params, {"link-1": source})["link-1"] == source
+    assert again == []
+    catalog.close()
+
+
+def test_whose_copy_moves_no_key(tmp_path: Path) -> None:
+    """The project a run reads a link for is out of the reuse key, the settings
+    comparison and the selector: no pin or key moves."""
+    from ghsci.loaders._ingestion import params_for_key
+
+    linked = _linked(tmp_path, "p-1")
+    plain = {k: v for k, v in linked.items() if k != "link_project_id"}
+    for source in (False, True):
+        assert params_for_key(GtfsLoader, linked, source=source) == (
+            params_for_key(GtfsLoader, plain, source=source)
+        )
+    assert GtfsLoader.source_selector(linked) == GtfsLoader.source_selector(plain)
+
+
+def test_one_owner_reads_the_shared_copy_of_a_link(tmp_path: Path) -> None:
+    """Without sign-in every project has the one owner: a project that has not
+    pinned a link another project pins reads the shared copy, downloading
+    nothing, as before."""
+    plane = SqliteControlPlane(tmp_path / "global.sqlite")
+    first, second = _owned(plane, None), _owned(plane, None)
+    plane.close()
+    catalog = SourceCatalog(tmp_path / "global.sqlite")
+    bodies = {"link": b"PK-one"}
+    pinned = _resolve(_download_all(_linked(tmp_path, first), bodies))["link-1"]
+    _pin(catalog, first, pinned)
+
+    bodies["link"] = b"PK-newer"
+    seen: list[str] = []
+    params = _download_all(_linked(tmp_path, second), bodies, seen=seen, pinned={})
+    assert _resolve(params)["link-1"].identity_sha256 == pinned.identity_sha256
+    assert seen == []
+    catalog.close()

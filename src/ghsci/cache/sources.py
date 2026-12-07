@@ -112,6 +112,16 @@ class SourceCatalog:
     ) -> list[ProjectSourcePin]:
         return self._repo.list_project_sources(project_id, loader_role)
 
+    def list_pins_of_source(
+        self, loader_role: str, source_key: str, *, owner_of: str | None = None
+    ) -> list[ProjectSourcePin]:
+        return self._repo.list_pins_of_source(
+            loader_role, source_key, owner_of=owner_of
+        )
+
+    def project_owner(self, project_id: str) -> str | None:
+        return self._repo.project_owner(project_id)
+
     def drop_project_source(
         self, project_id: str, loader_role: str, source_part: str
     ) -> None:

@@ -66,6 +66,7 @@ import shapely.wkb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from shapely.geometry.base import BaseGeometry
 
+from ghsci.cache.sources import SourceCatalog, source_catalog_for
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
@@ -112,6 +113,31 @@ _LOG = logging.getLogger("ghsci.loaders.gtfs")
 # ---------------------------------------------------------------------
 
 
+def _owner_slot(
+    catalog: SourceCatalog,
+    project_id: str,
+    selector: str,
+    pinned_sha256: str | None,
+    *,
+    find_pin: bool,
+) -> tuple[str | None, str | None]:
+    """The cache slot of this owner's copy of a link and the copy it pins:
+    no slot of its own (the shared one) unless another owner's project pins the
+    link. ``find_pin`` (the loader, which is not given the pins) reads this
+    project's pin from the catalog."""
+    from ghsci.loaders.builtins._gtfs_fetch import link_cache_scope
+
+    every = catalog.list_pins_of_source("gtfs", selector)
+    mine = catalog.list_pins_of_source("gtfs", selector, owner_of=project_id)
+    if len(every) == len(mine):
+        return None, pinned_sha256
+    if find_pin:
+        pinned_sha256 = next(
+            (p.identity_sha256 for p in mine if p.project_id == project_id), None
+        )
+    return link_cache_scope(catalog.project_owner(project_id)), pinned_sha256
+
+
 class GtfsLoaderParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -145,6 +171,14 @@ class GtfsLoaderParams(BaseModel):
     """The downloads of ``fetch_feeds``, in their order, as appended to
     ``feed_paths`` by ``resolve_runtime_params``: which copy of each feed is
     read, for its pin (``resolve_source_with_context``)."""
+
+    link_project_id: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """The project whose run reads the links: whose owner's copy of a link it
+    is (``_owner_slot``). Injected by the resolver when a feed is a link. Which
+    slot a link is read from, not which copy (the pin's to say):
+    ``_EXECUTION_ONLY_PARAMS``."""
 
     link_queries: dict[str, str] | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -824,10 +858,18 @@ class GtfsLoader:
         pinned: Mapping[str, ResolvedSource] | None = None,
     ) -> dict[str, Any]:
         """Download every fetched feed; with ``pinned``, each pinned feed's copy
-        only (the prefetch)."""
+        only (the prefetch).
+
+        A link another owner's project pins is read from this owner's slot of
+        the cache (``link_cache_scope``), never from or over the other owner's
+        copy: a link this project pins is read from the shared slot when that
+        holds the pin, else from this owner's slot, held to the pin; one this
+        project has not pinned from this owner's slot. With no other owner (one
+        user, or no sign-in) every project reads the shared slot, as before."""
         from ghsci.loaders.builtins._gtfs_fetch import fetch_feed, fetch_key
         from ghsci.settings.gtfs_links import feed_source
 
+        prefetch = pinned is not None
         pinned = pinned or {}
 
         cache_dir = params.get("fetch_cache_dir")
@@ -844,32 +886,42 @@ class GtfsLoader:
         link_queries = params.get("link_queries") or {}
         link_deadline_s = params.get("fetch_link_deadline_s")
         catalog_path = params.get("fetch_cache_catalog_path")
+        project_id = params.get("link_project_id")
+        cache_enabled = bool(params.get("fetch_cache_enabled", True))
         downloaded: list[str] = []
         feed_dates = dict(params.get("feed_dates") or {})
         # Only the feed's identity comes from the config: rebuilding the shared
         # cross-project copy (force_refetch) is the apply's refresh intent alone,
         # and the read timeout is the server's.
         for spec in _fetch_specs(params):
-            pin = pinned.get(feed_source(spec.model_dump()).part)
+            source = feed_source(spec.model_dump())
+            pin = pinned.get(source.part)
+            expected = None if pin is None else pin.identity_sha256
             if force_refresh:
                 spec = spec.model_copy(update={"force_refetch": True})
             linked = spec.provider == "url"
-            downloaded.append(
-                str(
-                    fetch_feed(
-                        spec,
-                        Path(cache_dir),
-                        api_key=api_key,
-                        link_query=link_queries.get(spec.feed_id) if linked else None,
-                        cache_catalog_path=(
-                            Path(catalog_path) if catalog_path else None
-                        ),
-                        cache_enabled=bool(params.get("fetch_cache_enabled", True)),
-                        deadline_s=link_deadline_s if linked else None,
-                        expected_sha256=None if pin is None else pin.identity_sha256,
-                    )
+            link_query = link_queries.get(spec.feed_id) if linked else None
+            scope: str | None = None
+            if linked and project_id and catalog_path:
+                scope, expected = _owner_slot(
+                    source_catalog_for(catalog_path),
+                    project_id,
+                    source.selector,
+                    expected,
+                    find_pin=not prefetch and not force_refresh,
                 )
+            path = fetch_feed(
+                spec,
+                Path(cache_dir),
+                api_key=api_key,
+                link_query=link_query,
+                cache_catalog_path=Path(catalog_path) if catalog_path else None,
+                cache_enabled=cache_enabled,
+                deadline_s=link_deadline_s if linked else None,
+                expected_sha256=expected,
+                cache_scope=scope,
             )
+            downloaded.append(str(path))
             key = fetch_key(spec)
             if key in feed_dates:
                 feed_dates[downloaded[-1]] = feed_dates.pop(key)

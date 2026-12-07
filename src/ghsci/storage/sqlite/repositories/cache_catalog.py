@@ -146,6 +146,13 @@ class SqliteCacheCatalogRepository:
         )
         return [self._pin(row) for row in rows]
 
+    def project_owner(self, project_id: str) -> str | None:
+        """The project's owner (``projects.owner_id``; none without sign-in)."""
+        row = fetch_one(
+            self._con, "SELECT owner_id FROM projects WHERE id = ?", (project_id,)
+        )
+        return None if row is None else row[0]
+
     def pin_project_source(self, pin: ProjectSourcePin) -> None:
         """Upsert the pin of one source part. A pin that does not know its
         bytes or its resolved source keeps the ones already recorded for the

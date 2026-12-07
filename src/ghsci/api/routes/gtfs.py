@@ -90,6 +90,7 @@ from ghsci.loaders.builtins._gtfs_fetch import (
     check_feed_members,
     check_feed_zip,
     is_zip_of_feeds,
+    link_cache_scope,
 )
 from ghsci.loaders.builtins._mdb_api import Dataset
 from ghsci.loaders.builtins.gtfs import GtfsLoaderParams
@@ -632,16 +633,16 @@ async def start_gtfs_download(
     # cache slot the run reads, and the next run would find another file. So is
     # a link another project of the same owner pins (a copied project shares its
     # slot): read from the cache, never replaced. Any other link is downloaded
-    # afresh, so nobody learns from the cache what someone else fetched; when
-    # another owner's project pins it, into a slot of this owner's, beside the
-    # pinned copy and never over it.
+    # afresh, so nobody learns from the cache what someone else fetched. A link
+    # another owner's project pins is this owner's slot's, as for the run
+    # (``GtfsLoader._download_fetched``): never that owner's copy, never over it.
     pins, mine = await run_in_threadpool(_pins_of, request, spec, project_id)
     own = next((p for p in mine if p.project_id == str(project_id)), None)
     cache_scope: str | None = None
     if spec.provider == "url" and not mine:
         spec = spec.model_copy(update={"force_refetch": True})
-        if pins:
-            cache_scope = f"owner:{owner}"
+    if spec.provider == "url" and len(pins) > len(mine):
+        cache_scope = link_cache_scope(request_owner_id(request))
     pinned_sha256 = None if own is None else own.identity_sha256
     link: str | None = None
     if spec.provider == "url" and spec.url is not None:

@@ -470,9 +470,11 @@ def fetch_feed(
     with other bytes is refused (``SourcePinUnavailable``), a download before it
     lands, so the cache never keeps a copy the pin refuses.
 
-    ``cache_scope`` gives the download a cache slot of its own: a link one
-    owner downloads afresh while another owner's project pins the shared slot
-    lands beside that pinned copy, never over it.
+    ``cache_scope`` is one owner's cache slot (``link_cache_scope``), for a link
+    another owner's project pins: read and written there, beside that owner's
+    copy in the shared slot and never over it. A pinned copy is still read from
+    the shared slot when that holds the pin (it was pinned there before another
+    owner pinned the link), never downloaded again.
     """
     from ghsci.loaders import _artifact_cache as ac
 
@@ -483,22 +485,18 @@ def fetch_feed(
         transport=transport,
         link_query=link_query,
     )
-    feed_name = (
-        f"{_safe_name(spec.feed_id)}_"
-        f"{hashlib.sha256(spec.feed_id.encode()).hexdigest()[:12]}.zip"
-    )
-    key = ac.fingerprint(
-        "gtfs_feed",
-        spec.provider,
-        spec.feed_id,
-        url,
-        *([] if cache_scope is None else [cache_scope]),
-    )
+    if cache_scope is not None and expected_sha256 is not None:
+        shared = _pinned_shared_copy(
+            spec, url, cache_dir, cache_catalog_path, cache_enabled, expected_sha256
+        )
+        if shared is not None:
+            return shared
+    feed_name, key, landing_dir = _slot(spec, url, cache_dir, cache_scope)
     with single_flight(key):
         artifact = ac.get_or_build_cached_at(
             cache_enabled=cache_enabled,
             cache_catalog_path=cache_catalog_path,
-            landing_dir=Path(cache_dir) / spec.provider / key,
+            landing_dir=landing_dir,
             members=[feed_name],
             build=lambda staging: _download_feed_member(
                 spec,
@@ -523,6 +521,56 @@ def fetch_feed(
     path = artifact.root_path / feed_name
     _check_pin(spec, path, expected_sha256)
     return path
+
+
+def _slot(
+    spec: GtfsFetchSpec, url: str, cache_dir: Path, cache_scope: str | None
+) -> tuple[str, str, Path]:
+    """The feed's member name, cache key and landing dir."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    feed_name = (
+        f"{_safe_name(spec.feed_id)}_"
+        f"{hashlib.sha256(spec.feed_id.encode()).hexdigest()[:12]}.zip"
+    )
+    key = ac.fingerprint(
+        "gtfs_feed",
+        spec.provider,
+        spec.feed_id,
+        url,
+        *([] if cache_scope is None else [cache_scope]),
+    )
+    return feed_name, key, Path(cache_dir) / spec.provider / key
+
+
+def link_cache_scope(owner_id: str | None) -> str:
+    """The cache slot of one owner's copy of a link (``fetch_feed``'s
+    ``cache_scope``); no owner, as without sign-in, is one owner."""
+    return f"owner:{owner_id or '-'}"
+
+
+def _pinned_shared_copy(
+    spec: GtfsFetchSpec,
+    url: str,
+    cache_dir: Path,
+    cache_catalog_path: Path | None,
+    cache_enabled: bool,
+    expected_sha256: str,
+) -> Path | None:
+    """The shared slot's cached copy when it is the pinned one; never downloads."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    feed_name, key, landing_dir = _slot(spec, url, cache_dir, None)
+    cached = ac.lookup_cached_at(
+        cache_enabled=cache_enabled,
+        cache_catalog_path=cache_catalog_path,
+        landing_dir=landing_dir,
+        artifact_key=key,
+    )
+    digests = {} if cached is None else cached.member_sha256 or {}
+    if cached is None or digests.get(feed_name) != expected_sha256:
+        return None
+    return cached.root_path / feed_name
 
 
 def _check_pin(spec: GtfsFetchSpec, path: Path, expected_sha256: str | None) -> None:
