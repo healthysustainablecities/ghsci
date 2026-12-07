@@ -73,7 +73,8 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
 
 2. **Pixels become observations at ingest.**
    - Two loaders, `GreennessLoader` (role `greenness`) and `UrbanHeatLoader` (role `urban_heat`), compute zonal
-     statistics and write `curated.observation` rows. Indicators read them through `ObservationInput`, as today. The
+     statistics and write `curated.observation` rows. Since [ADR 0022](0022-raster-layers-are-loaders.md) the
+     composites they measure are built by loaders of their own (`ndvi_year`, `s2_hot_season`, `landsat_hot_season`). Indicators read them through `ObservationInput`, as today. The
      planner still refuses `AssetInput`.
    - They share one package, `ghsci.imagery`: STAC search (the report basemap's, moved), windowed reads, block-wise
      compositing, exactextract zonal statistics, and provenance.

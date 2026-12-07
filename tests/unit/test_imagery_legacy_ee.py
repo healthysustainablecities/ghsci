@@ -13,7 +13,6 @@ import pytest
 from ghsci.imagery import legacy_ee
 from ghsci.imagery.legacy_ee import _band, _pyramid_40m
 from ghsci.imagery.read import Grid
-from ghsci.loaders.builtins.greenness import GreennessLoader
 from tests._support import sentinel2 as s2
 
 pytestmark = pytest.mark.unit
@@ -166,8 +165,7 @@ def test_the_loader_builds_the_replica_on_the_regions_50_m_grid(
 ) -> None:
     monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
     upstreams, region, park = _loader_inputs(400, (50, 150))
-    context = s2.context(tmp_path, method="legacy_ee", metric_crs=s2.CRS)
-    batch = GreennessLoader().derive(context, upstreams)
+    batch = s2.run_green(tmp_path, upstreams, method="legacy_ee", metric_crs=s2.CRS)
     values = {
         (o.feature_id, o.attribute_key): o.value_numeric for o in batch.observations
     }
@@ -187,8 +185,7 @@ def test_the_replica_sees_nothing_beyond_the_region(
 ) -> None:
     monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
     upstreams, _, park = _loader_inputs(200, (250, 350))
-    context = s2.context(tmp_path, method="legacy_ee", metric_crs=s2.CRS)
-    batch = GreennessLoader().derive(context, upstreams)
+    batch = s2.run_green(tmp_path, upstreams, method="legacy_ee", metric_crs=s2.CRS)
     flags = {
         o.attribute_key: o.quality_flag
         for o in batch.observations

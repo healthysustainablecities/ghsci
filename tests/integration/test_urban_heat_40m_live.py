@@ -46,7 +46,6 @@ from ghsci.imagery.composite import build_composite
 from ghsci.imagery.zonal import squares_to_cells
 from ghsci.indicators.builtins import urban_heat as heat
 from ghsci.indicators.builtins._params import HeatIndexParams
-from ghsci.loaders.builtins.greenness import GreennessLoader
 from tests._support import sentinel2 as s2
 from tests.perf import heat_probe as probe
 from tests.perf.composite_probe import Recorded
@@ -278,10 +277,9 @@ def _green(region: Any, folder: Path, keys: set[str]) -> None:
         "open_space": s2.upstream("open_space", []),
         "raster_grid": s2.upstream("raster_grid", []),
     }
-    context = s2.context(folder / "green", cache_dir=folder / "cache", year=YEAR)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(read, "block_store", recording)
-        GreennessLoader().derive(context, upstreams)
+        s2.run_green(folder / "green", upstreams, cache_dir=folder / "cache", year=YEAR)
 
 
 def _heat(region: Any, folder: Path, keys: set[str]) -> None:

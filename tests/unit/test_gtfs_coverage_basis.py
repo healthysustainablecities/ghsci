@@ -91,7 +91,16 @@ def _resolved(methodology: str, feed: Path, **entry: Any) -> dict[str, Any]:
     slugs = ["region", "grid_cell", "network", "sample_point", "poi", "open_space"]
     roles = ["region", "raster_grid", "osm", "network", "sample_point", "poi"]
     provisioned = Provisioned(
-        feature_type_ids={s: FeatureTypeId(uuid4()) for s in [*slugs, "pt_stop"]},
+        feature_type_ids={
+            s: FeatureTypeId(uuid4())
+            for s in [
+                *slugs,
+                "pt_stop",
+                "ndvi_year",
+                "landsat_hot_season",
+                "s2_hot_season",
+            ]
+        },
         sources={r: DataSourceId(uuid4()) for r in [*roles, "open_space", "gtfs"]},
     )
     args = _shape_apply_args(

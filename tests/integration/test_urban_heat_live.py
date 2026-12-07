@@ -26,7 +26,6 @@ from ghsci.imagery.zonal import band_means
 from ghsci.indicators.builtins import urban_heat as heat
 from ghsci.indicators.builtins._params import HeatIndexParams
 from ghsci.loaders.builtins import _grdi
-from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
 from ghsci.loaders.types import CuratedWriteBatch
 from tests._support import sentinel2 as s2
 
@@ -65,8 +64,7 @@ def _derive(
         ),
         "raster_grid": s2.upstream("raster_grid", features),
     }
-    context = s2.context(tmp_path, cache_dir=downloads, **params)
-    return UrbanHeatLoader().derive(context, upstreams), features
+    return s2.run_heat(tmp_path, upstreams, cache_dir=downloads, **params), features
 
 
 def _by_cell(batch: CuratedWriteBatch, key: str) -> dict[Any, float | None]:

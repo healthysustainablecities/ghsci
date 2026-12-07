@@ -9,7 +9,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { formatDate } from '#lib/utils.js';
 
-	const PREPARED = '2026-11-12';
+	const PREPARED = '2026-11-19';
 	const ENFORCEMENT_URL = 'https://www.agid.gov.it/';
 
 	const issues = [
