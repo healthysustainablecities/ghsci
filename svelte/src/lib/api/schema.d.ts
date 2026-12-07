@@ -2257,6 +2257,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/layers/{type_slug}/raster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Layer Raster
+         * @description One band of a raster layer, for drawing: its values, its size and its corners
+         *     on the map (``layer_raster``). ``v`` is the key of the file the manifest named;
+         *     while it is still the layer's file the answer can be kept for good.
+         */
+        get: operations["get_layer_raster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/layers/{type_slug}/export": {
         parameters: {
             query?: never;
@@ -4225,6 +4247,16 @@ export interface components {
              */
             role: "result" | "input" | "reference";
             /**
+             * Theme
+             * @enum {string}
+             */
+            theme: "population" | "streets" | "destinations" | "green_space" | "urban_heat" | "reference";
+            /**
+             * Surface
+             * @default false
+             */
+            surface: boolean;
+            /**
              * Transport
              * @enum {string}
              */
@@ -4265,6 +4297,38 @@ export interface components {
             tile_url_template?: string | null;
             /** Pmtiles Url */
             pmtiles_url?: string | null;
+            /** Raster Url */
+            raster_url?: string | null;
+            /** Value Unit */
+            value_unit?: ("ndvi" | "celsius" | "index") | null;
+        };
+        /** LayerRaster */
+        LayerRaster: {
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /** Bounds */
+            bounds: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Scale */
+            scale: number;
+            /**
+             * Nodata
+             * @default -32768
+             */
+            nodata: number;
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "ndvi" | "celsius" | "index";
+            /** Values */
+            values: string;
         };
         /** LayersManifestResponse */
         LayersManifestResponse: {
@@ -9180,6 +9244,37 @@ export interface operations {
             409: components["responses"]["Conflict"];
             410: components["responses"]["Gone"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_layer_raster: {
+        parameters: {
+            query?: {
+                v?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                type_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LayerRaster"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };
