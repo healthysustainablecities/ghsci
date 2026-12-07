@@ -298,8 +298,8 @@ def test_the_earth_engine_sentinel_points_to_the_composite(
     assert d["outcome"] == "ok" and d["composite_cache"] == "built"
     assert d["collection"] == green_ee.COLLECTION
     assert d["recipe_version"] == green_ee.RECIPE_VERSION
-    # the scene list over the region's 1,600 m buffer; the pixels of those scenes
-    assert fake_ee.bounds == [green_ee.search_bounds(_region(setup), s2.CRS)]
+    # one extent, the region's 1,600 m buffer, for the scene list and the pixels
+    assert fake_ee.bounds == [green_ee.search_bounds(_region(setup), s2.CRS)] * 2
     assert fake_ee.built_ids == [["S2A_x"]]
 
 
@@ -391,7 +391,7 @@ def test_earth_engine_reads_the_extent_the_runner_resolved(
     bounds = (-15.5, 28.0, -15.3, 28.2)
     ctx = s2.ndvi_year_context(tmp_path, **EE, acquisition_bounds=bounds)
     NdviYearLoader().derive(ctx, {"region": setup["upstreams"]["region"]})
-    assert fake_ee.bounds == [bounds]
+    assert fake_ee.bounds == [bounds] * 2
 
 
 def test_earth_engine_needs_the_runner_to_resolve_the_extent(

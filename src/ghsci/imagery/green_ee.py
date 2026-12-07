@@ -70,12 +70,19 @@ def search_bounds(
     return (w, s, e, n)
 
 
-def _scenes(year: int, bounds: tuple[float, ...], max_cloud_pct: float) -> Any:
+def _year(year: int, bounds: tuple[float, ...]) -> Any:
+    """The year's scenes over ``bounds``: every lookup starts here, so none scans the
+    whole collection."""
     return (
         ee.ImageCollection(COLLECTION)
         .filterBounds(ee.Geometry.Rectangle(list(bounds)))
         .filterDate(f"{year}-01-01", f"{year + 1}-01-01")
-        .filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", max_cloud_pct))
+    )
+
+
+def _scenes(year: int, bounds: tuple[float, ...], max_cloud_pct: float) -> Any:
+    return _year(year, bounds).filter(
+        ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", max_cloud_pct)
     )
 
 
@@ -88,16 +95,21 @@ def scene_ids(year: int, bounds: tuple[float, ...], max_cloud_pct: float) -> lis
     return sorted(ids)
 
 
-def _named(ids: list[str]) -> Any:
-    return ee.ImageCollection(COLLECTION).filter(ee.Filter.inList("PRODUCT_ID", ids))
+def _named(year: int, bounds: tuple[float, ...], ids: list[str]) -> Any:
+    """Exactly the scenes ``ids`` names, among the year's over ``bounds`` (where
+    ``scene_ids`` found them)."""
+    return _year(year, bounds).filter(ee.Filter.inList("PRODUCT_ID", ids))
 
 
-def images_by_product_id(ids: list[str]) -> list[str]:
+def images_by_product_id(
+    year: int, bounds: tuple[float, ...], ids: list[str]
+) -> list[str]:
     """The ``PRODUCT_ID`` of ``ids`` Earth Engine still holds, sorted."""
     if not ids:
         return []
     earth_engine_client.connect()  # an expression cannot be built before it
-    return sorted(earth_engine_client.info(_named(ids).aggregate_array("PRODUCT_ID")))
+    named = _named(year, bounds, ids)
+    return sorted(earth_engine_client.info(named.aggregate_array("PRODUCT_ID")))
 
 
 def _clear(image: Any, mask: Mask) -> Any:
@@ -112,6 +124,8 @@ def _clear(image: Any, mask: Mask) -> Any:
 
 
 def build(
+    year: int,
+    bounds: tuple[float, ...],
     scene_ids: list[str],
     region_metric: BaseGeometry,
     g: Grid,
@@ -127,7 +141,7 @@ def build(
         return masked.divide(10000).normalizedDifference(["B8", "B4"])
 
     earth_engine_client.connect()  # an expression cannot be built before it
-    scenes = _named(scene_ids).map(ndvi)
+    scenes = _named(year, bounds, scene_ids).map(ndvi)
     image = (
         ee.Image.cat([scenes.mean().unmask(_NO_DATA), scenes.count().unmask(0)])
         .rename(["ndvi", "count"])

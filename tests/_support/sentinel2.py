@@ -549,16 +549,27 @@ class FakeEarthEngine:
         self.bounds.append(bounds)
         return list(self.ids)
 
-    def images_by_product_id(self, ids: list[str]) -> list[str]:
+    def images_by_product_id(
+        self, year: int, bounds: tuple[float, ...], ids: list[str]
+    ) -> list[str]:
+        self.bounds.append(bounds)
         return [i for i in ids if i in self.ids]
 
     def build(
-        self, scene_ids: list[str], region_metric: Any, g: Any, mask: str, dest: Path
+        self,
+        year: int,
+        bounds: tuple[float, ...],
+        scene_ids: list[str],
+        region_metric: Any,
+        g: Any,
+        mask: str,
+        dest: Path,
     ) -> None:
         from ghsci.imagery import green_ee
 
         self.builds += 1
         self.masks.append(mask)
+        self.bounds.append(bounds)
         self.built_ids.append(list(scene_ids))
         centres = g.west + (np.arange(g.width) + 0.5) * g.res
         west = np.broadcast_to(centres < WEST + 200, g.shape)

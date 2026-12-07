@@ -249,7 +249,8 @@ class NdviYearLoader:
         if earth_engine:
             from ghsci.imagery import green_ee
 
-            require_held(_DATASET, ids, green_ee.images_by_product_id(ids))
+            held = green_ee.images_by_product_id(p.year, _bounds(p), ids)
+            require_held(_DATASET, ids, held)
         else:
             _items(p, ids)
         return {"": pin}
@@ -382,7 +383,7 @@ def _earth_engine(
     from ghsci.spatial.geo import reproject
 
     # the scene list is asked over the extent ``resolve_runtime_params`` set
-    _bounds(p)
+    bounds = _bounds(p)
     crs = resolve_metric_crs(acquisition, p.metric_crs)
     source = ctx.resolved_source or _ee_source(p)
     scene_ids = list(source.metadata["scene_ids"])
@@ -392,7 +393,13 @@ def _earth_engine(
         start = time.monotonic()
         # exactly the listed scenes, so a pinned list builds what it names
         green_ee.build(
-            scene_ids, projected, grid, green_ee.MASK_OF_METHOD[p.method], out
+            p.year,
+            bounds,
+            scene_ids,
+            projected,
+            grid,
+            green_ee.MASK_OF_METHOD[p.method],
+            out,
         )
         # Earth Engine averages the scenes itself and does not say which had a
         # clear pixel

@@ -36,6 +36,7 @@ from ghsci.storage.input_generation import feature_term, observation_term
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
 from tests._support import sentinel2 as s2
+from tests._support.control_plane import register_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import write_population_raster
 from tests._support.stub_chain import isolate_loaders
@@ -500,8 +501,9 @@ def test_a_removed_layer_file_is_rebuilt_and_green_runs_again(
     """With the cache catalog bound, as every real run has it, a rebuild lands in a
     new folder: the sentinel's path moves, green runs again on the new file, and
     its identical values are not rewritten."""
-    _, project_backend, _ = backends
+    _, project_backend, project_id = backends
     catalog = tmp_path / "cache.sqlite"
+    register_project(catalog, project_id)
     monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
     _apply(backends, park_loader, tmp_path, _CONFIG, "one", cache_catalog_path=catalog)
     before, rows = _layer_path(project_backend), _current_rows(project_backend)
