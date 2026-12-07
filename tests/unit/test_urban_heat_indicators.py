@@ -16,7 +16,9 @@ from ghsci.indicators import indicator_registry
 from ghsci.indicators.builtins import urban_heat as heat
 from ghsci.indicators.builtins._params import HeatIndexParams
 from ghsci.indicators.config import indicator_params_by_slug
+from ghsci.indicators.idl import IndicatorResultInput, ObservationInput
 from ghsci.indicators.metrics import published_metrics
+from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
 from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
 from ghsci.settings.urban_heat import UrbanHeatConfig
@@ -222,6 +224,25 @@ def empty_backend(tmp_path: Path) -> Iterator[Any]:
         yield db.open_project_backend(ProjectId(uuid4()))
 
 
+def test_only_the_input_maps_read_what_a_cell_saw_itself() -> None:
+    """The index, its scores and every city figure stay on the squares of the method:
+    a cell's own pixels reach four maps and nothing built on them."""
+    own = {spec.own_slug for spec in heat.HEAT_INPUTS if spec.own_pixels}
+    assert len(own) == 4
+    for spec in indicator_registry.all_specs():
+        inputs = spec.inputs.values()
+        reads_own = any(
+            isinstance(i, ObservationInput) and i.attribute_key.endswith(OWN_PIXELS)
+            for i in inputs
+        )
+        assert reads_own == (spec.slug in own), spec.slug
+        assert not own & {
+            i.dependency_indicator_slug
+            for i in inputs
+            if isinstance(i, IndicatorResultInput)
+        }, spec.slug
+
+
 def _family(backend: Any) -> set[str]:
     slugs = _resolve_schedulable_indicator_slugs(
         loader_classes=planned_loader_classes(make_project_config()),
@@ -236,7 +257,7 @@ def _family(backend: Any) -> set[str]:
 
 
 def test_the_family_is_scheduled_for_every_project(empty_backend: Any) -> None:
-    assert len(_family(empty_backend)) == 33
+    assert len(_family(empty_backend)) == 37
 
 
 def test_each_family_reaches_the_map_and_the_city_but_the_class() -> None:

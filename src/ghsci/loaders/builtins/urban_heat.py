@@ -71,6 +71,7 @@ from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.imagery.layers import Layer
 from ghsci.loaders.builtins import _age_structure, _grdi, _upstreams
+from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
 from ghsci.loaders.builtins._layer_roles import (
     HOT_SEASON_RECIPE_VERSION,
     HOT_SEASON_SENTINEL2_RES_M,
@@ -98,9 +99,16 @@ _LCZ_KEY = "lcz_rank"
 _VULNERABLE_KEY, _DEPENDENCY_KEY = "popv_pct", "cdr"
 _SEASON_KEYS = ("hot_season_start", "hot_season_end")
 
+
+def _own(layers: dict[str, str]) -> dict[str, str]:
+    return {f"{key}{OWN_PIXELS}": unit for key, unit in layers.items()}
+
+
 _CELL_KEYS = (
     *_LANDSAT_LAYERS,
     *_SENTINEL2_LAYERS,
+    *_own(_LANDSAT_LAYERS),
+    *_own(_SENTINEL2_LAYERS),
     _DENSITY_KEY,
     _LAND_SHARE_KEY,
     _LCZ_KEY,
@@ -198,13 +206,12 @@ def _land(sentinel2: Layer) -> tuple[np.ndarray, dict[str, Any]]:
     return land, sentinel2.profile
 
 
-def _land_means(
+def _land_pixels(
     layer: Layer,
     names: tuple[str, str],
     land: tuple[np.ndarray, dict[str, Any]],
-    lattice: Any,
 ) -> list[np.ndarray]:
-    """The two bands of a layer on the lattice, from its land pixels alone."""
+    """The two bands of a layer on its own pixels, NaN off the land."""
     from rasterio.enums import Resampling
     from rasterio.warp import reproject
 
@@ -220,12 +227,24 @@ def _land_means(
         dst_crs=profile["crs"],
         resampling=Resampling.average,
     )
-    return [
-        _block_mean(
-            np.where(on_pixels >= 0.5, layer.band(name), np.nan), profile, lattice
-        )
-        for name in names
-    ]
+    return [np.where(on_pixels >= 0.5, layer.band(name), np.nan) for name in names]
+
+
+def _measured(
+    pixels: list[np.ndarray],
+    profile: dict[str, Any],
+    lattice: Any,
+    geometries: list[Any],
+) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Two bands of a layer, measured twice from the same pixels: over the squares of
+    the lattice, which is what the index reads, and over each cell itself, which is
+    what the satellite saw there. One has the method's scale; the other keeps the
+    layer's detail, for a map of the input."""
+    from ghsci.imagery.zonal import band_means
+
+    squares = [_block_mean(band, profile, lattice) for band in pixels]
+    cells = band_means(np.stack(pixels).astype(np.float32), profile, geometries)
+    return squares, [cells[:, column] for column in range(len(pixels))]
 
 
 def _demography(
@@ -339,7 +358,7 @@ class UrbanHeatLoader:
 
         from ghsci.imagery import lcz
         from ghsci.imagery.grid import Grid
-        from ghsci.imagery.zonal import block_means, squares_to_cells
+        from ghsci.imagery.zonal import squares_to_cells
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.roi._geometry import resolve_metric_crs
 
@@ -393,18 +412,34 @@ class UrbanHeatLoader:
         geometries = [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in cells]
         density = _density(upstreams["raster_grid"], cells, geometries, lattice)
         empty = np.full(lattice.shape, np.nan)
+        none = np.full(len(cells), np.nan)
         thermal, indices, land_share = [empty, empty], [empty, empty], empty
+        own_thermal, own_indices = [none, none], [none, none]
         if sentinel2.path is None:
             if landsat.path is not None:
-                # no land mask to apply: every pixel of the file's two means, which
-                # are its first two bands
-                thermal = block_means(landsat.path, 2, lattice)
+                # no land mask to apply: every pixel of the layer's two means
+                thermal, own_thermal = _measured(
+                    [landsat.band("lst_c"), landsat.band("albedo")],
+                    landsat.profile,
+                    lattice,
+                    geometries,
+                )
         else:
             land = _land(sentinel2)
             land_share = _block_mean(*land, lattice)
-            indices = _land_means(sentinel2, ("ndvi", "ndbi"), land, lattice)
+            indices, own_indices = _measured(
+                _land_pixels(sentinel2, ("ndvi", "ndbi"), land),
+                sentinel2.profile,
+                lattice,
+                geometries,
+            )
             if landsat.path is not None:
-                thermal = _land_means(landsat, ("lst_c", "albedo"), land, lattice)
+                thermal, own_thermal = _measured(
+                    _land_pixels(landsat, ("lst_c", "albedo"), land),
+                    landsat.profile,
+                    lattice,
+                    geometries,
+                )
         keys = {
             **_LANDSAT_LAYERS,
             **_SENTINEL2_LAYERS,
@@ -417,6 +452,15 @@ class UrbanHeatLoader:
         columns = {
             key: (unit, stats[:, column])
             for column, (key, unit) in enumerate(keys.items())
+        }
+        # the satellite layers on each cell's own pixels, for the maps of the inputs
+        columns |= {
+            key: (unit, values)
+            for (key, unit), values in zip(
+                (_own(_LANDSAT_LAYERS) | _own(_SENTINEL2_LAYERS)).items(),
+                [*own_thermal, *own_indices],
+                strict=True,
+            )
         }
 
         # the zone map clipped to the squares: a source, as an image block is, so only

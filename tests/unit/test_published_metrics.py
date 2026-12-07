@@ -193,6 +193,57 @@ def test_each_published_grain_carries_a_truthful_unit_label() -> None:
             assert by_grain["region"] == metric.unit_label, metric.key
 
 
+SATELLITE_INPUTS = {
+    "urban_heat_land_surface_temp_c",
+    "urban_heat_land_surface_albedo",
+    "urban_heat_ndvi",
+    "urban_heat_ndbi",
+}
+
+
+@pytest.mark.unit
+def test_a_satellite_input_is_mapped_on_the_cells_own_pixels() -> None:
+    """Its published map is what the satellite saw in each cell; its city figure is
+    still formed from the squares the index reads, so it does not move."""
+    metrics = {metric.key: metric for metric in published_metrics()}
+    for slug in SATELLITE_INPUTS:
+        # the metric it was, under the key it had
+        metric = metrics[slug]
+        assert [grain.grain for grain in metric.grains] == ["grid_cell", "region"]
+        by_grain = {grain.grain: grain for grain in metric.grains}
+        # its map: one, and the cell's own pixels
+        assert by_grain["grid_cell"].slug == f"{slug}_cell"
+        assert by_grain["grid_cell"].basis_note == BASIS_NOTES["direct"]
+        # the city figure it had: the people-weighted mean of the squares' values
+        assert by_grain["region"].slug == f"pop_{slug}"
+        assert f"{slug}_cell" not in metrics
+    # the squares' own values stay computed: the index and the city figure read them
+    specs = {spec.slug: spec for spec in indicator_registry.all_specs()}
+    for slug in SATELLITE_INPUTS:
+        assert specs[slug].publication is None
+        assert specs[f"{slug}_cell"].publication is not None
+
+
+@pytest.mark.unit
+def test_what_is_measured_on_the_squares_says_so() -> None:
+    """Urban heat averages every input over 1 km squares (the published scale) and
+    builds its scores and index on them: about a hundred cells share one value.
+    "Measured directly for this area" was false of those maps, and the squares on the
+    map read as a fault."""
+    note = BASIS_NOTES["per_km_square"]
+    seen = 0
+    for metric in published_metrics():
+        for grain in metric.grains:
+            on_squares = (
+                metric.topic == "urban_heat"
+                and grain.grain == "grid_cell"
+                and not grain.slug.endswith("_cell")
+            )
+            seen += on_squares
+            assert (grain.basis_note == note) == on_squares, (metric.key, grain.grain)
+    assert seen >= 6
+
+
 @pytest.mark.unit
 def test_every_published_grain_carries_a_derived_basis_note() -> None:
     for metric in published_metrics():
