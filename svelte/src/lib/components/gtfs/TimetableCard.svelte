@@ -34,6 +34,7 @@
 		ownDays = null,
 		analysed = [],
 		checkedFor = '',
+		onchange,
 		onremove,
 		onusedays
 	}: {
@@ -47,9 +48,12 @@
 		/** What the check reads from the saved draft (its days, hours, filters and
 		 *  area), or null while the draft is not saved: checked again on a change. */
 		checkedFor?: string | null;
+		onchange: (next: GtfsSource) => void;
 		onremove: () => void;
 		onusedays: () => void;
 	} = $props();
+
+	type GtfsFetch = NonNullable<GtfsSource['params']['fetch']>;
 
 	const name = $derived(feed.metadata.title || feed.params.fetch?.feed_id || '');
 	const fetchSpec = $derived(feed.params.fetch);
@@ -65,8 +69,9 @@
 	// is dropped when it comes late.
 	let asked = 0;
 
-	async function start(): Promise<void> {
-		const spec = fetchSpec;
+	// `spec`: the copy to download, which "Use the latest copy" gives before the
+	// prop that carries it has changed.
+	async function start(spec: GtfsFetch | undefined = fetchSpec): Promise<void> {
 		if (!spec || (spec.provider !== 'mobilitydatabase' && spec.provider !== 'url')) return;
 		const ask = ++asked;
 		starting = true;
@@ -140,6 +145,18 @@
 	const untimed = $derived(facts?.untimed_stops_in_area ?? 0);
 	const pastService = $derived(!!facts && outsideService(facts));
 	const licence = $derived(feed.metadata.license);
+
+	// A catalogue feed whose settings name one dated copy (added before the runner
+	// kept which copy): the update check never moves it, so it can be let go.
+	const fixed = $derived(fetchSpec?.provider === 'mobilitydatabase' && !!fetchSpec.dataset_id);
+
+	function useLatest(): void {
+		if (!fetchSpec) return;
+		const next: GtfsFetch = { provider: fetchSpec.provider, feed_id: fetchSpec.feed_id };
+		onchange({ ...feed, params: { ...feed.params, fetch: next } });
+		downloadId = null;
+		void start(next);
+	}
 
 	function hostOf(url: string): string {
 		try {
@@ -256,13 +273,19 @@
 				<Spinner class="size-3.5" aria-hidden="true" />{m.gtfs_checking_download()}
 			</p>
 		{/if}
+		{#if fixed}
+			<p class="text-muted-foreground text-sm">{m.gtfs_fixed_copy()}</p>
+		{/if}
 
-		{#if (failed && !gone) || (servesNone && ownDays)}
+		{#if (failed && !gone) || (servesNone && ownDays) || fixed}
 			<div class="mt-1 flex flex-wrap gap-2">
 				{#if failed && !gone}
 					<Button variant="outline" size="sm" onclick={() => void start()}>
 						{m.gtfs_try_again()}
 					</Button>
+				{/if}
+				{#if fixed}
+					<Button variant="outline" size="sm" onclick={useLatest}>{m.gtfs_use_latest()}</Button>
 				{/if}
 				{#if servesNone && ownDays}
 					<Button size="sm" onclick={onusedays}>

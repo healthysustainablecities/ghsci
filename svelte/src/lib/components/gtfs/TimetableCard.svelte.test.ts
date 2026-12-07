@@ -126,6 +126,31 @@ test('the card never writes which copy the project reads', async () => {
 	await new Promise((r) => setTimeout(r, 300));
 	expect(gtfs()[0].params.fetch).toEqual({ provider: 'mobilitydatabase', feed_id: 'mdb-2666' });
 	expect(screen.getByRole('button', { name: 'Use the newer copy' }).elements()).toHaveLength(0);
+	expect(screen.getByRole('button', { name: 'Use the latest copy' }).elements()).toHaveLength(0);
+});
+
+test('a feed fixed to a dated copy can move to the latest', async () => {
+	// Added before the runner kept the copy: its settings name one dated copy.
+	projectStore.config.sources.gtfs = [
+		timetable({ provider: 'mobilitydatabase', feed_id: 'mdb-2666', dataset_id: 'OLD' })
+	];
+	downloads[id('OLD')] = async () => ready(facts());
+	downloads[id('x')] = async () => ready(facts({ dataset_id: 'NEW' }));
+	const screen = await mount();
+	await expect.element(screen.getByText('Ready')).toBeVisible();
+	await expect
+		.element(
+			screen.getByText(/fixed to one dated copy, so Check for source updates never moves it/)
+		)
+		.toBeVisible();
+
+	await screen.getByRole('button', { name: 'Use the latest copy' }).click();
+
+	expect(gtfs()[0].params.fetch).toEqual({ provider: 'mobilitydatabase', feed_id: 'mdb-2666' });
+	await vi.waitFor(() => expect(posted().map((body) => body.dataset_id)).toEqual(['OLD', null]));
+	await expect
+		.element(screen.getByRole('button', { name: 'Use the latest copy' }))
+		.not.toBeInTheDocument();
 });
 
 test('a pinned copy that is gone asks for a source update check', async () => {

@@ -212,6 +212,7 @@
 					ownDays={days.data?.pick?.per_feed?.[i] ?? null}
 					analysed={days.data?.hours.days ?? []}
 					{checkedFor}
+					onchange={(next) => write(feeds.map((f, j) => (j === i ? next : f)))}
 					onremove={() =>
 						write(
 							feeds.filter((_, j) => j !== i),

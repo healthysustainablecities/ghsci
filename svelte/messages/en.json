@@ -493,6 +493,7 @@
 	"gtfs_expired_group": "Expired. Useful for a study of an earlier year.",
 	"gtfs_find_hint_ranked": "From Mobility Database, the ones covering most of your area first.",
 	"gtfs_find_title": "Find timetables",
+	"gtfs_fixed_copy": "This timetable is fixed to one dated copy, so Check for source updates never moves it.",
 	"gtfs_from_transitland": "From Transitland",
 	"gtfs_hours": "Hours",
 	"gtfs_hours_value": "{days} {start}–{end}",
@@ -567,6 +568,7 @@
 		}
 	],
 	"gtfs_uploaded": "Uploaded file · {name}",
+	"gtfs_use_latest": "Use the latest copy",
 	"gtfs_use_own_days": "Use {span} for this timetable",
 	"gtfs_use_these_days": "Use these days",
 	"gtfs_week_of": "A day in the week",

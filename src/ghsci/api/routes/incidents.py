@@ -122,6 +122,9 @@ class FailedStep(BaseModel):
     """True when this step is described by the run's root incident rather than
     one of its own. Lets the UI present a single shared cause once instead of
     repeating it under every step it took down."""
+    dataset: str | None = None
+    """The source a ``source_pin_unavailable`` failure names ("OpenStreetMap
+    extract"), from its incident's diagnostic context; else None."""
 
 
 class RunDiagnosticsResponse(BaseModel):
@@ -187,7 +190,13 @@ def _failed_step(task: Any, incident: IncidentRecord | None) -> FailedStep:
         user_message=incident.user_message,
         technical_summary=incident.technical_summary,
         from_run_root=incident.task_id != str(task.id),
+        dataset=_dataset(incident.diagnostic_context),
     )
+
+
+def _dataset(context: dict[str, Any] | None) -> str | None:
+    named = (context or {}).get("dataset")
+    return named if isinstance(named, str) else None
 
 
 @incidents_router.get("/{incident_id}", status_code=status.HTTP_200_OK)

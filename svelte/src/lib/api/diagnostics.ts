@@ -186,11 +186,9 @@ function settingsFailure(subtype: string | null): SettingsFailure | null {
 	return subtype && Object.hasOwn(SETTINGS_FAILURES, subtype) ? SETTINGS_FAILURES[subtype] : null;
 }
 
-/** The source a `SourcePinUnavailable` names: its summary reads
- *  `SourcePinUnavailable: {dataset}: {detail}`. Else the step's own name. */
+/** The source the failure names, else the step's own name. */
 function pinnedDataset(step: FailedStep): string {
-	const named = /^SourcePinUnavailable: (.+?): /.exec(step.technical_summary);
-	return named ? named[1] : loaderStepName(step.node_ref);
+	return step.dataset ?? loaderStepName(step.node_ref);
 }
 
 /** Codes where only an operator can help, and a user retry is actively unwise. */
@@ -348,7 +346,11 @@ export function runScopedStep(incident: Incident): FailedStep {
 		database_invalidated: incident.database_invalidated,
 		user_message: incident.user_message,
 		technical_summary: incident.technical_summary,
-		from_run_root: true
+		from_run_root: true,
+		dataset:
+			typeof incident.diagnostic_context?.dataset === 'string'
+				? incident.diagnostic_context.dataset
+				: null
 	};
 }
 

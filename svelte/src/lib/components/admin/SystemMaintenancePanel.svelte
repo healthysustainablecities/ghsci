@@ -75,12 +75,22 @@
 	async function clearDownloads() {
 		// Projects reading a source its provider replaces in place cannot download
 		// their copy again: they move on only through the update check.
-		const { data: pinned } = await api.GET('/api/v1/system/cache/pinned-projects');
-		const stuck = pinned?.length
-			? ` These projects will need Check for source updates before they can run again: ${pinned
-					.map((project) => project.name)
-					.join(', ')}.`
-			: '';
+		// The dialog opens whatever the list does: it only warns.
+		busy = true;
+		let stuck: string;
+		try {
+			const { data: pinned, error } = await api.GET('/api/v1/system/cache/pinned-projects');
+			if (error) throw error;
+			stuck = pinned?.length
+				? ` These projects will need Check for source updates before they can run again: ${pinned
+						.map((project) => project.name)
+						.join(', ')}.`
+				: '';
+		} catch {
+			stuck = ' The projects that will need Check for source updates could not be listed.';
+		} finally {
+			busy = false;
+		}
 		ask({
 			title: 'Clear downloaded sources?',
 			description: `Removes cached OSM extracts, population rasters, GTFS and geocoding downloads shared by all projects. The next analysis that needs them downloads them again. This cannot be undone.${stuck}`,

@@ -20,6 +20,9 @@ class SourcePinUnavailable(ValueError):
     def __init__(self, dataset: str, detail: str) -> None:
         super().__init__(f"{dataset}: {detail}")
         self.dataset = dataset
+        # Merged into the incident's diagnostic context, from which the failure
+        # UI reads which source is gone (``FailedStep.dataset``).
+        self.context = {"dataset": dataset}
 
 
 def require_held(dataset: str, wanted: Iterable[str], held: Iterable[str]) -> None:

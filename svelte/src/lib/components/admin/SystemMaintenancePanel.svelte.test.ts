@@ -72,6 +72,39 @@ test('clearing downloads names the projects that will need a source update check
 		.toBeVisible();
 });
 
+test('clearing downloads opens without its list when the list cannot be loaded', async () => {
+	let fail!: (reason: unknown) => void;
+	mocks.get.mockImplementation(async (path: string) =>
+		path === '/api/v1/system/cache/pinned-projects'
+			? new Promise((_, reject) => (fail = reject))
+			: {
+					data: {
+						categories: [{ key: 'downloads', label: 'Downloads', bytes: 10 }],
+						total_bytes: 10,
+						warnings: []
+					},
+					error: undefined
+				}
+	);
+	const screen = await render(SystemMaintenancePanelHarness, {
+		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
+	});
+	const clear = screen.getByRole('button', { name: 'Clear' }).first();
+	await expect.element(clear).toBeEnabled();
+
+	await clear.click();
+	// Busy while the list loads: a second click asks nothing more.
+	await expect.element(clear).toBeDisabled();
+	fail(new TypeError('Failed to fetch'));
+
+	await expect.element(screen.getByText('Clear downloaded sources?')).toBeVisible();
+	await expect
+		.element(
+			screen.getByText(/The projects that will need Check for source updates could not be listed\./)
+		)
+		.toBeVisible();
+});
+
 test('clearing downloads says nothing of projects when none will need it', async () => {
 	mocks.get.mockImplementation(async (path: string) =>
 		path === '/api/v1/system/cache/pinned-projects'

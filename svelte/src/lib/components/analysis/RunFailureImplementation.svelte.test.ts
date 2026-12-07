@@ -104,7 +104,7 @@ test('a source that is gone offers the run menu’s source update check', async 
 			{
 				...step('source_pin_unavailable', 'unknown_error'),
 				node_ref: 'derived.gtfs.download',
-				technical_summary: 'SourcePinUnavailable: Transit timetable f-1: the pinned copy is gone'
+				dataset: 'Transit timetable f-1'
 			}
 		],
 		null,

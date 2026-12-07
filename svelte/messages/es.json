@@ -441,6 +441,7 @@
 	"gtfs_expired_group": "Caducados. Útiles para un estudio de un año anterior.",
 	"gtfs_find_hint_ranked": "De Mobility Database, primero los que cubren más parte de tu área.",
 	"gtfs_find_title": "Buscar horarios",
+	"gtfs_fixed_copy": "Este horario está fijado a una copia con fecha, así que «Check for source updates» nunca lo cambia.",
 	"gtfs_from_transitland": "De Transitland",
 	"gtfs_hours": "Horas",
 	"gtfs_hours_value": "{days} {start}–{end}",
@@ -515,6 +516,7 @@
 		}
 	],
 	"gtfs_uploaded": "Archivo subido · {name}",
+	"gtfs_use_latest": "Usar la copia más reciente",
 	"gtfs_use_own_days": "Usar {span} para este horario",
 	"gtfs_use_these_days": "Usar estos días",
 	"gtfs_week_of": "Un día de la semana",

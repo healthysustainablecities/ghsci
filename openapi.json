@@ -10364,6 +10364,17 @@
           "from_run_root": {
             "type": "boolean",
             "title": "From Run Root"
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset"
           }
         },
         "additionalProperties": false,
