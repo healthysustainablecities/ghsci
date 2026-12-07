@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from pydantic import ValidationError
+
 from ghsci._hashing import tagged_digest
 from ghsci.cache.sources import SourceCatalog
 from ghsci.domain import SourceUpdateMode
@@ -41,7 +43,14 @@ def pinned_sources_for(
                 "the pinned source was saved without its identity; "
                 "check for updates to select it again",
             )
-        found[pin.source_part] = ResolvedSource.model_validate_json(pin.resolved_json)
+        try:
+            found[pin.source_part] = ResolvedSource.model_validate_json(
+                pin.resolved_json
+            )
+        except ValidationError as exc:
+            raise SourcePinUnavailable(
+                loader_role, "the stored pin could not be read"
+            ) from exc
     return found
 
 

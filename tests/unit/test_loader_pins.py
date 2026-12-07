@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from ghsci.cache.sources import SourceCatalog
 from ghsci.loaders.pins import SourcePinUnavailable, pinned_sources_for, step_identity
@@ -96,3 +97,20 @@ def test_parts_identity_is_order_independent():
     a, b = _rs("a", "1"), _rs("b", "2")
     assert step_identity({"a": a, "b": b}) == step_identity({"b": b, "a": a})
     assert step_identity({"a": a, "b": b}) != step_identity({"a": b, "b": a})
+
+
+def test_corrupt_pin_json_fails_closed(catalog):
+    catalog.pin_project_source(
+        project_id=catalog.project,
+        loader_role="gtfs",
+        provider="p",
+        source_key="ka",
+        identity_sha256="x",
+        source_part="a",
+        resolved_json='{"source_key": 1}',
+    )
+    with pytest.raises(SourcePinUnavailable) as e:
+        _call(catalog, {"a": "ka"})
+    assert e.value.error_code == "source_pin_unavailable"
+    assert e.value.dataset == "gtfs"
+    assert isinstance(e.value.__cause__, ValidationError)
