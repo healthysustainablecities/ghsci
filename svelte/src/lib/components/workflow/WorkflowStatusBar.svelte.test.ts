@@ -406,7 +406,6 @@ test('data preparation reads as two numbered stages, each with its count', async
 						label: 'OpenStreetMap',
 						status: 'running',
 						group: 'get',
-						isDownload: true,
 						download: { bytesDone: 120_400_000, bytesTotal: 384_857_630 }
 					},
 					{
