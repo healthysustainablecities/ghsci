@@ -1,5 +1,6 @@
 """``GET /api/v1/projects/{project_id}/assets`` — the project's file-asset
-inventory (the "Data" page).
+inventory (the "Data" page), and the satellite scenes it read, of which no
+file is kept (``reads``; see :func:`asset_reads`).
 
 Lists ``catalog.file_asset`` rows (newest-first), each joined with its
 ``catalog.data_source`` citation block so the UI can show provenance
@@ -19,13 +20,20 @@ source block is subject to the allocation-manifest precedence rule below.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import PurePath
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    TypeAdapter,
+    ValidationError,
+)
 
 from ghsci._time import as_utc
 from ghsci.api.dependencies import ReadableProjectBackendDep, get_db_gate
@@ -33,6 +41,8 @@ from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.loaders.builtins._population_dataset_registry import (
     population_certification,
 )
+from ghsci.orchestration.resolver.apply_provisioning import LAYER_DATASETS
+from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow, FileAssetZone
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow, IngestionStatus
 from ghsci.storage.interfaces.source_catalog import (
@@ -176,10 +186,35 @@ class AssetItem(BaseModel):
     vintage: AssetVintage | None = None
 
 
+class AssetRead(BaseModel):
+    """Scenes of a satellite dataset read for one layer.
+
+    A scene is read by window from its provider: no file is kept, so the file
+    inventory says nothing of it. The layer's one feature says what was read.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    layer: str
+    dataset: str
+    provider: str
+    attribution: str
+    license: str
+    source_url: HttpUrl
+    period_from: date | None = None
+    period_to: date | None = None
+    """The last day read (the layer stores the day after it)."""
+    scenes_found: int
+    """Images the catalogue gave for the region and the period: one per tile of a
+    satellite pass."""
+    ingest: AssetIngest | None = None
+
+
 class AssetListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[AssetItem]
+    reads: list[AssetRead] = []
 
 
 def _freshness(
@@ -343,6 +378,50 @@ def _vintage(details: dict[str, Any]) -> AssetVintage | None:
     )
 
 
+def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
+    """One read per layer that has a current feature, in the layers' order."""
+    features = [
+        feature
+        for slug in LAYER_DATASETS
+        for feature in project_backend.feature.list_current_features(
+            feature_type_slug=slug
+        )
+    ]
+    if not features:
+        return []
+    runs = {
+        run.id: run
+        for run in project_backend.ingestion_run.list_by_ids(
+            [feature.ingestion_run_id for feature in features]
+        )
+    }
+    reads: list[AssetRead] = []
+    for feature in features:
+        facts = feature.attributes_json
+        dataset = LAYER_DATASETS[feature.type_slug]
+        start, end = facts.get("period") or (None, None)
+        run = runs.get(feature.ingestion_run_id)
+        reads.append(
+            AssetRead(
+                layer=feature.type_slug,
+                dataset=dataset.title,
+                provider=dataset.provider,
+                attribution=dataset.attribution,
+                license=dataset.licence,
+                source_url=HttpUrl(dataset.url),
+                period_from=start,
+                period_to=date.fromisoformat(end) - timedelta(days=1) if end else None,
+                scenes_found=facts.get("scenes_found", 0),
+                ingest=(
+                    AssetIngest.model_validate(run, from_attributes=True)
+                    if run is not None
+                    else None
+                ),
+            )
+        )
+    return reads
+
+
 @router.get(
     "/{project_id}/assets",
     status_code=status.HTTP_200_OK,
@@ -354,11 +433,11 @@ async def list_assets(
     request: Request,
     zone: Annotated[FileAssetZone | None, Query()] = None,
 ) -> Response:
-    """The project's file-asset inventory, newest-first; ``zone`` filters to
-    one medallion zone. 409 ``pipeline_running`` while a run holds the
+    """The project's file-asset inventory, newest-first, and the satellite scenes
+    it read (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the
     project DB."""
 
-    def _build() -> list[AssetItem]:
+    def _build() -> AssetListResponse:
         now = datetime.now(UTC)
         listed = project_backend.file_asset.list_assets(zone=zone)
 
@@ -420,10 +499,12 @@ async def list_assets(
                     vintage=_vintage(details),
                 )
             )
-        return items
+        # a scene is raw data, as a downloaded file is
+        reads = asset_reads(project_backend) if zone in (None, "raw") else []
+        return AssetListResponse(items=items, reads=reads)
 
-    items = await get_db_gate(request).run(_build, label="assets:list")
-    payload = AssetListResponse(items=items).model_dump(mode="json")
+    listed = await get_db_gate(request).run(_build, label="assets:list")
+    payload = listed.model_dump(mode="json")
     return etagged_json(payload, request, cache_control=PRIVATE_REVALIDATE)
 
 

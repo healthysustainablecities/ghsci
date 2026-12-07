@@ -120,7 +120,8 @@ test('status dots and the selected option stay visible in forced colours', async
 		() => getComputedStyle(document.body).backgroundColor
 	);
 	const dots = forcedColorsPage.locator('[data-slot="status-dot"]');
-	expect(await dots.count()).toBeGreaterThanOrEqual(2);
+	// Waits: the dots arrive with the project state, after the heading.
+	await expect(dots.nth(1)).toBeAttached();
 	const backgrounds = await dots.evaluateAll((elements) =>
 		elements.map((e) => getComputedStyle(e).backgroundColor)
 	);

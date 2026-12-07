@@ -306,12 +306,81 @@ def test_assets_listing_does_not_fetch_per_row(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
+def test_assets_listing_gives_the_satellite_scenes_read_with_the_raw_files(
+    client: TestClient,
+) -> None:
+    """A scene is read by window and no file is kept: the layer's feature says what
+    was read, and it is raw data, as a downloaded file is."""
+    from ghsci.storage.interfaces.feature import FeatureWrite
+
+    pid = str(uuid4())
+    backend = client.app.state.backend
+    _seed_project(backend, pid)
+    pb = backend.open_project_backend(ProjectId(UUID(pid)))
+    source = pb.source_catalog.register_or_get_source(
+        slot_name="ndvi_year",
+        provider="derived",
+        storage_type="raster",
+        integration_role="custom",
+        loader="ndvi_year",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "Sentinel-2 L2A",
+            "attribution": "Contains modified Copernicus Sentinel data",
+            "license": "Copernicus Sentinel data terms",
+            "citations": [],
+        },
+    )
+    feature_type = pb.feature_type.upsert_feature_type(
+        type_slug="ndvi_year", name="NDVI, year", geometry_family="polygon"
+    )
+    pb.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=feature_type.id,
+                type_slug="ndvi_year",
+                source_id=source.id,
+                ingestion_run_id=IngestionRunId(uuid4()),
+                # POLYGON((0 0, 1 0, 1 1, 0 0))
+                geometry_wkb_hex=(
+                    "0103000000010000000400000000000000000000000000000000000000"
+                    "000000000000F03F0000000000000000000000000000F03F000000000000F03F"
+                    "00000000000000000000000000000000"
+                ),
+                source_record_ref="ndvi_year",
+                attributes_json={
+                    "period": ["2025-01-01", "2026-01-01"],
+                    "scenes_found": 279,
+                    "scenes_with_clear_pixels": 270,
+                },
+                valid_from=datetime(2026, 12, 7, tzinfo=UTC),
+            )
+        ]
+    )
+
+    for params in ({}, {"zone": "raw"}):
+        body = client.get(f"/api/v1/projects/{pid}/assets", params=params).json()
+        assert body["items"] == []
+        (read,) = body["reads"]
+        assert read["layer"] == "ndvi_year"
+        assert read["dataset"] == "Sentinel-2 L2A"
+        assert read["provider"] != "derived"
+        assert (read["period_from"], read["period_to"]) == ("2025-01-01", "2025-12-31")
+        assert read["scenes_found"] == 279
+        # the run is not found: the page shows the read without it
+        assert read["ingest"] is None
+    served = client.get(f"/api/v1/projects/{pid}/assets", params={"zone": "serving"})
+    assert served.json()["reads"] == []
+
+
+@pytest.mark.e2e
 def test_assets_listing_empty_project(client: TestClient) -> None:
     pid = str(uuid4())
     _seed_project(client.app.state.backend, pid)
     response = client.get(f"/api/v1/projects/{pid}/assets")
     assert response.status_code == 200
-    assert response.json() == {"items": []}
+    assert response.json() == {"items": [], "reads": []}
 
 
 @pytest.mark.e2e

@@ -32,6 +32,11 @@ import yaml
 from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
 from ghsci.loaders.builtins.greenness import GreennessLoader
 from ghsci.loaders.builtins.gtfs import GtfsLoader
+from ghsci.loaders.builtins.hot_season import (
+    LandsatHotSeasonLoader,
+    S2HotSeasonLoader,
+)
+from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
 from ghsci.loaders.builtins.network import NetworkLoader
 from ghsci.loaders.builtins.open_space import OpenSpaceLoader
 from ghsci.loaders.builtins.osm import OsmLoader
@@ -54,8 +59,11 @@ BUILTIN_LOADERS: list[type] = [
     OpenSpaceLoader,
     PoiLoader,
     SamplePointLoader,
+    NdviYearLoader,
     GreennessLoader,
     CustomAreasLoader,
+    LandsatHotSeasonLoader,
+    S2HotSeasonLoader,
     UrbanHeatLoader,
 ]
 

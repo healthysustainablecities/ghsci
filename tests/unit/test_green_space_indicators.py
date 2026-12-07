@@ -19,7 +19,9 @@ from ghsci.indicators.builtins.accessibility import (
 from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.builtins.green_space import (
     compute_green_cover,
+    compute_green_index,
     compute_grid_green_cover,
+    compute_grid_green_index,
 )
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
@@ -38,6 +40,8 @@ FAMILY = {
     "pop_pct_access_500m_large_public_green_space_score",
     "grid_green_cover_pct",
     "green_cover_pct",
+    "grid_green_index",
+    "green_index",
 }
 
 
@@ -102,3 +106,26 @@ def test_green_cover_is_the_green_share_in_percent() -> None:
     assert batch.values == [pytest.approx(42.35)]
     grid = compute_grid_green_cover(None, {"green": {cell: 1.0}}, None)  # type: ignore[arg-type]
     assert grid.values == [100.0]
+
+
+def test_the_green_index_is_the_mean_ndvi_as_measured() -> None:
+    region, cell, bare = uuid4(), uuid4(), uuid4()
+    batch = compute_green_index(None, {"ndvi": {region: 0.4167}}, None)  # type: ignore[arg-type]
+    assert batch.feature_ids == [region]
+    assert batch.values == [0.4167]
+    # bare ground and water read below zero, and stay so
+    grid = compute_grid_green_index(None, {"ndvi": {cell: 0.61, bare: -0.08}}, None)  # type: ignore[arg-type]
+    assert grid.feature_ids == [cell, bare]
+    assert grid.values == [0.61, -0.08]
+
+
+def test_the_green_index_is_published_for_the_grid_and_the_city() -> None:
+    from ghsci.indicators.metrics import published_metrics
+
+    metric = next(m for m in published_metrics() if m.key == "green_index")
+    assert metric.label == "Vegetation greenness (NDVI)"
+    assert metric.topic == "green_space"
+    assert {g.grain: g.slug for g in metric.grains} == {
+        "grid_cell": "grid_green_index",
+        "region": "green_index",
+    }
