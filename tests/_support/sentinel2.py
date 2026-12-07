@@ -1,12 +1,11 @@
 """Two synthetic Sentinel-2 L2A scenes over a 400 m square, a fake STAC search and a
-fake copy of the public bucket, for the tests of the imagery loaders (the layer
-loaders and the loaders that measure their layers).
+fake Earth Engine, for the tests of the imagery loaders (the layer loaders and the
+loaders that measure their layers).
 
 Scene A is clear: the west half has NDVI 2/3, the east half 0. Scene B has cloud
 over the west half and NDVI 1/3 in the east half. So the composite is 2/3 in the
 west (one observation per pixel) and 1/6 in the east (two). Their NDBI comes to -1/4 in
-the west and 1/10 in the east. Scene B's ``MSK_CLASSI`` flags the same half; scene A has
-none flagged.
+the west and 1/10 in the east.
 """
 
 from __future__ import annotations
@@ -53,7 +52,7 @@ def utm_box(x0: float, x1: float) -> Any:
 
 
 def inside_square(grid: Any) -> np.ndarray:
-    """The pixels of ``grid`` (a ``ghsci.imagery.read.Grid``) whose centre is in the
+    """The pixels of ``grid`` (a ``ghsci.imagery.grid.Grid``) whose centre is in the
     square."""
     from pyproj import Transformer
 
@@ -207,7 +206,6 @@ def _item(
             "proj:code": crs,
             "eo:cloud_cover": 10.0,
             "datetime": "2025-06-01T10:00:00Z",
-            "s2:product_uri": product_uri(name),
         },
         "assets": {
             "scl": asset("scl", scl[::2, ::2].astype(np.uint8), 20),
@@ -229,10 +227,6 @@ def clear_strip(
     item = _item(tmp, name, scl, nir * full, 0.1 * full, full)
     item["properties"]["s2:datatake_id"] = "take"
     return item
-
-
-def product_uri(name: str) -> str:
-    return f"S2A_MSIL2A_20250601T100000_N0511_R022_T32TQM_{name}.SAFE"
 
 
 def scenes(tmp: Path) -> list[dict[str, Any]]:
@@ -278,51 +272,6 @@ def fake_search(
         )
 
     return search
-
-
-def classi(west_flagged: bool) -> bytes:
-    """A 60 m ``MSK_CLASSI_B00.jp2`` of the square: opaque, cirrus and snow bands; cloud
-    over its west half when ``west_flagged``. 60 m pixels straddle the 200 m line, so
-    the last flagged column ends at 180 m."""
-    size = 7  # 420 m
-    opaque, cirrus = np.zeros((2, size, size), np.uint8)
-    if west_flagged:
-        opaque[:, :2] = 1  # 0-120 m
-        cirrus[:, 2] = 1  # 120-180 m
-    with rasterio.MemoryFile() as memory:
-        with memory.open(
-            driver="JP2OpenJPEG",
-            width=size,
-            height=size,
-            count=3,
-            dtype="uint8",
-            crs=CRS,
-            transform=from_origin(WEST, NORTH, 60, 60),
-            QUALITY=100,
-            REVERSIBLE=True,
-        ) as dst:
-            dst.write(np.stack([opaque, cirrus, np.zeros_like(opaque)]))
-        return bytes(memory.read())
-
-
-def classi_key(name: str) -> str:
-    """Where the public bucket holds a scene's ``MSK_CLASSI``."""
-    granule = "GRANULE/L2A_T32TQM/QI_DATA/MSK_CLASSI_B00.jp2"
-    return f"L2/tiles/32/T/QM/{product_uri(name)}/{granule}"
-
-
-def fake_bucket(objects: dict[str, bytes]) -> Any:
-    """``httpx.get`` against the public bucket holding ``objects`` by key."""
-
-    def get(url: str, *, timeout: float, params: Any = None) -> httpx.Response:
-        request = httpx.Request("GET", url)
-        if params is None:
-            key = url.split("gcp-public-data-sentinel-2/")[1]
-            return httpx.Response(200, content=objects[key], request=request)
-        names = [{"name": k} for k in objects if k.startswith(params["prefix"])]
-        return httpx.Response(200, json={"items": names}, request=request)
-
-    return get
 
 
 def feature(slug: str, ref: str, geometry: Any) -> FeatureRow:
@@ -578,18 +527,56 @@ def green_setup(tmp_path: Path, monkeypatch: Any) -> dict[str, Any]:
     }
 
 
-def legacy_bucket(monkeypatch: Any) -> None:
-    """The scenes' cloud masks, which ``legacy_ee`` reads from the public bucket."""
-    monkeypatch.setattr(
-        httpx,
-        "get",
-        fake_bucket(
-            {
-                classi_key("S2A_a"): classi(west_flagged=False),
-                classi_key("S2B_b"): classi(west_flagged=True),
-            }
-        ),
-    )
+class FakeEarthEngine:
+    """Earth Engine as the loaders see it (``ghsci.imagery.green_ee``): a scene list,
+    and a composite of the square on the grid asked for, 2/3 in the west half (one
+    observation), 1/6 in the east (two), no data outside the region. An Earth Engine
+    expression cannot be built without a session, so ``build`` is faked whole."""
+
+    def __init__(self) -> None:
+        self.ids = ["S2A_x"]
+        self.builds = 0
+        self.masks: list[str] = []
+        self.bounds: list[tuple[float, ...]] = []
+
+    def scene_ids(
+        self, year: int, bounds: tuple[float, ...], max_cloud_pct: float
+    ) -> list[str]:
+        self.bounds.append(bounds)
+        return list(self.ids)
+
+    def build(
+        self,
+        year: int,
+        region_metric: Any,
+        g: Any,
+        mask: str,
+        bounds: tuple[float, ...],
+        max_cloud_pct: float,
+        dest: Path,
+    ) -> None:
+        from ghsci.imagery import green_ee
+
+        self.builds += 1
+        self.masks.append(mask)
+        self.bounds.append(bounds)
+        centres = g.west + (np.arange(g.width) + 0.5) * g.res
+        west = np.broadcast_to(centres < WEST + 200, g.shape)
+        ndvi = np.where(west, 2 / 3, 1 / 6)
+        ndvi = np.where(green_ee.inside(region_metric, g), ndvi, np.nan)
+        with rasterio.open(dest, "w", **g.profile(2, "float32", None)) as out:
+            out.write(ndvi.astype("float32"), 1)
+            out.write(np.where(west, 1, 2).astype("float32"), 2)
+
+
+def fake_earth_engine(monkeypatch: Any) -> FakeEarthEngine:
+    """``FakeEarthEngine`` in place of ``green_ee``'s scene list and build."""
+    from ghsci.imagery import green_ee
+
+    fake = FakeEarthEngine()
+    monkeypatch.setattr(green_ee, "scene_ids", fake.scene_ids)
+    monkeypatch.setattr(green_ee, "build", fake.build)
+    return fake
 
 
 class PopulationObservation:
@@ -663,7 +650,9 @@ def run_green_with_layer(
 
     own, of_layer = split(params, GreennessLoaderParams, NdviYearLoaderParams)
     layer = NdviYearLoader().derive(
-        ndvi_year_context(tmp_path, cache_dir=cache_dir, **of_layer),
+        ndvi_year_context(
+            tmp_path, cache_dir=cache_dir, region=upstreams["region"], **of_layer
+        ),
         {"region": upstreams["region"]},
     )
     green = GreennessLoader().derive(
@@ -775,16 +764,25 @@ def ndvi_year_context(
     *,
     cache_dir: Path | None = None,
     cache_catalog_path: Path | None = None,
+    region: LoaderRunResult | None = None,
     **params: Any,
 ) -> LoaderContext:
-    """``context`` for ``NdviYearLoader``: its feature type is a parameter."""
-    return context(
+    """``context`` for ``NdviYearLoader``: its feature type is a parameter, and the
+    method the synthetic scenes are served for (``reviewed``) unless given. With
+    ``region``, the parameters are resolved on it, as the runner resolves them."""
+    from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
+
+    ctx = context(
         tmp_path,
         cache_dir=cache_dir,
         cache_catalog_path=cache_catalog_path,
         feature_type_id=str(NDVI_YEAR_TYPE_ID),
-        **params,
+        **{"method": "reviewed"} | params,
     )
+    if region is None:
+        return ctx
+    resolved = NdviYearLoader.resolve_runtime_params(ctx.params, {"region": region})
+    return ctx.model_copy(update={"params": resolved})
 
 
 def layer_upstream(batch: CuratedWriteBatch) -> LoaderRunResult:
@@ -805,7 +803,8 @@ def run_ndvi_year(
 ) -> LoaderRunResult:
     from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
 
-    batch = NdviYearLoader().derive(ndvi_year_context(tmp_path, **params), upstreams)
+    ctx = ndvi_year_context(tmp_path, region=upstreams["region"], **params)
+    batch = NdviYearLoader().derive(ctx, upstreams)
     return layer_upstream(batch)
 
 

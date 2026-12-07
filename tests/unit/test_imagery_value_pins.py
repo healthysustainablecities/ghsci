@@ -21,7 +21,6 @@ pytestmark = pytest.mark.unit
 PINS = Path(__file__).resolve().parents[1] / "fixtures/imagery/value_pins.json"
 CASES: dict[str, tuple[str, dict[str, Any]]] = {
     "green_reviewed": ("green", {}),
-    "green_legacy_ee": ("green", {"method": "legacy_ee", "metric_crs": s2.CRS}),
     "heat": (
         "heat",
         {
@@ -41,7 +40,6 @@ DETAILS = {
         "resolution_m",
         "scene_ids",
         "scenes_with_clear_pixels",
-        "scenes_without_cloud_mask",
         "clear_observations_median",
         "outcome",
     ),
@@ -58,7 +56,6 @@ def _run(case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
     index, params = CASES[case]
     if index == "green":
         upstreams = s2.green_setup(tmp_path, monkeypatch)["upstreams"]
-        s2.legacy_bucket(monkeypatch)
         layer, green = s2.run_green_with_layer(tmp_path, upstreams, **params)
         # the composite is the layer's artifact; its folder is named as before
         got = s2.pinned(green, upstreams, layers=[layer])
@@ -76,13 +73,7 @@ def _run(case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
         for a in got["artifacts"]
         if ".tif:" in a and not a.startswith("lcz")
     ]
-    text = json.dumps(got)
-    if case == "green_legacy_ee":
-        # this key holds the region in metres, whose last digits are the platform's:
-        # pinned is that the observations name the folder the composite is kept in
-        (folder,) = {a.split(":")[1] for a in got["artifacts"]}
-        text = text.replace(folder, "composite-key")
-    return json.loads(text)  # as the file gives it back
+    return json.loads(json.dumps(got))  # as the file gives it back
 
 
 @pytest.mark.parametrize("case", list(CASES))

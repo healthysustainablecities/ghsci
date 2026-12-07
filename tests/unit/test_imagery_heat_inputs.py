@@ -14,8 +14,9 @@ from rasterio.transform import from_origin
 from shapely.geometry import box
 
 from ghsci.imagery import chelsa, landsat, lcz, planetary
-from ghsci.imagery.composite import SCL_EXCLUDED, build_composite
-from ghsci.imagery.read import Grid
+from ghsci.imagery.composite import build_composite
+from ghsci.imagery.grid import Grid
+from ghsci.imagery.scl import SCL_EXCLUDED
 from ghsci.imagery.sentinel2 import index_pass
 from ghsci.imagery.zonal import block_means, squares_to_cells
 from tests._support import sentinel2 as s2

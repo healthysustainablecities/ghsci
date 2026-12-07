@@ -171,6 +171,19 @@ registry, so a new administrative route outside them fails the build.
 
 ## Notes
 
+- **Earth Engine for green space.** The default green method (`legacy_ee`, ADR
+  0023) asks Google Earth Engine for the year's NDVI. Set
+  `GHSCI_EARTH_ENGINE__PROJECT` and `GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE`
+  before deploying it, or every project's "NDVI, year" step fails and says which
+  setting is missing (the run ends partial; no fallback to open data). Use a Cloud
+  project registered for Earth Engine as noncommercial with **no billing account
+  linked**: then nothing can be charged, and over quota Earth Engine only slows
+  down. The service account needs the roles Earth Engine Resource Viewer and
+  Service Usage Consumer. On hpc4ai the key is `/opt/ghsci/secrets/ee-key.json`
+  (directory `700`, file `600`, both owned by `ghsci`); install it from a copy with
+  `sudo install -d -o ghsci -g ghsci -m 700 /opt/ghsci/secrets` then
+  `sudo install -o ghsci -g ghsci -m 600 ee-key.json /opt/ghsci/secrets/`, and delete
+  the copy. `.env` survives deploys, so this is done once.
 - **Same origin ⇒ no CORS.** The browser only ever talks to one origin; client
   code uses relative `/api/...`, so nothing changes moving local → remote.
   `CorsSettings.allow_origins` therefore ships **empty**. CORS governs what

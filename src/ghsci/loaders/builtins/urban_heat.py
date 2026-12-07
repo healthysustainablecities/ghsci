@@ -338,7 +338,7 @@ class UrbanHeatLoader:
         from rasterio.warp import transform_bounds
 
         from ghsci.imagery import lcz
-        from ghsci.imagery.read import Grid
+        from ghsci.imagery.grid import Grid
         from ghsci.imagery.zonal import block_means, squares_to_cells
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.roi._geometry import resolve_metric_crs
