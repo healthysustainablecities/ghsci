@@ -5800,7 +5800,7 @@
           "assets"
         ],
         "summary": "List Assets",
-        "description": "The project's file-asset inventory, newest-first, and the satellite scenes\nit read (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
+        "description": "The project's file-asset inventory, newest-first, and what it read with no\nfile recorded (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
         "operationId": "list_assets",
         "security": [
           {
@@ -8245,8 +8245,26 @@
             "title": "Period To"
           },
           "scenes_found": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Scenes Found"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
           },
           "ingest": {
             "anyOf": [
@@ -8267,11 +8285,10 @@
           "provider",
           "attribution",
           "license",
-          "source_url",
-          "scenes_found"
+          "source_url"
         ],
         "title": "AssetRead",
-        "description": "Scenes of a satellite dataset read for one layer.\n\nA scene is read by window from its provider: no file is kept, so the file\ninventory says nothing of it. The layer's one feature says what was read."
+        "description": "A dataset one step read without a file of it being recorded.\n\nA satellite scene is read by window from its provider: no file is kept, so the\nfile inventory says nothing of it, and the layer's one feature says what was\nread. The other data urban heat reads is fetched inside its step, which the\nfile recorder does not see; its run says what it read."
       },
       "AssetSource": {
         "properties": {

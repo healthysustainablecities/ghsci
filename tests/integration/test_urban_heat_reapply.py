@@ -245,7 +245,11 @@ def test_the_data_page_lists_the_scenes_each_layer_read(
     s2.static_layers(tmp_path, monkeypatch)
     _apply(backends, tmp_path, "first")
 
-    reads = {read.layer: read for read in asset_reads(project_backend)}
+    reads = {
+        read.layer: read
+        for read in asset_reads(project_backend)
+        if read.scenes_found is not None
+    }
     assert set(reads) >= {"landsat_hot_season", "s2_hot_season"}
     for slug, dataset in (
         ("landsat_hot_season", "Landsat Collection 2 Level-2"),
@@ -257,6 +261,14 @@ def test_the_data_page_lists_the_scenes_each_layer_read(
         start, end = (date.fromisoformat(day) for day in layer["period"])
         assert (read.period_from, read.period_to) == (start, end - timedelta(days=1))
         assert read.ingest is not None and read.ingest.status == "succeeded"
+    # and what urban heat read besides the images: the zones map at least (the
+    # fixture has no country file and no copy of GRDI unless a test puts one)
+    heat = {
+        r.dataset: r for r in asset_reads(project_backend) if r.layer == "urban_heat"
+    }
+    assert "Global map of local climate zones" in heat
+    assert heat["Global map of local climate zones"].release
+    assert all(r.scenes_found is None for r in heat.values())
 
 
 def _current_keys(project_backend: Any) -> set[str]:

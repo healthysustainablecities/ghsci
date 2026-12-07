@@ -155,10 +155,15 @@ class ReportPhase:
             failure = self._envelopes.from_exception(
                 exc, component="reports", operation="report_phase"
             )
+            # The verdicts a stopped phase gives its tasks (``complete_phase``, which
+            # settles whatever is left here): what had begun did not finish, what
+            # had not did not run.
             for task in self._progress.task.list_for_run(self._run_id):
                 if task.status not in _SETTLED:
                     self._progress.task.complete_task(
-                        task.id, status="skipped", completed_at=datetime.now(UTC)
+                        task.id,
+                        status="failed" if task.status == "running" else "skipped",
+                        completed_at=datetime.now(UTC),
                     )
             self._progress.complete_run_with_incident(
                 self._run_id,

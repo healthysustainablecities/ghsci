@@ -398,7 +398,7 @@ def test_pinned_projects_lists_replaced_in_place_sources_only(tmp_path: Path) ->
                 [
                     "Transit timetable feed-1",
                     "OpenStreetMap extract",
-                    "WorldPop R2025A age structure",
+                    "WorldPop age structure",
                 ],
             )
         ]

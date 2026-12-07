@@ -2165,8 +2165,8 @@ export interface paths {
         };
         /**
          * List Assets
-         * @description The project's file-asset inventory, newest-first, and the satellite scenes
-         *     it read (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the
+         * @description The project's file-asset inventory, newest-first, and what it read with no
+         *     file recorded (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the
          *     project DB.
          */
         get: operations["list_assets"];
@@ -2946,10 +2946,12 @@ export interface components {
         };
         /**
          * AssetRead
-         * @description Scenes of a satellite dataset read for one layer.
+         * @description A dataset one step read without a file of it being recorded.
          *
-         *     A scene is read by window from its provider: no file is kept, so the file
-         *     inventory says nothing of it. The layer's one feature says what was read.
+         *     A satellite scene is read by window from its provider: no file is kept, so the
+         *     file inventory says nothing of it, and the layer's one feature says what was
+         *     read. The other data urban heat reads is fetched inside its step, which the
+         *     file recorder does not see; its run says what it read.
          */
         AssetRead: {
             /** Layer */
@@ -2972,7 +2974,9 @@ export interface components {
             /** Period To */
             period_to?: string | null;
             /** Scenes Found */
-            scenes_found: number;
+            scenes_found?: number | null;
+            /** Release */
+            release?: string | null;
             ingest?: components["schemas"]["AssetIngest"] | null;
         };
         /**

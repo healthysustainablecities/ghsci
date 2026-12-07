@@ -135,9 +135,9 @@ class PinnedProject(BaseModel):
 #: Each pinned source's user-facing name, by loader role (and, for the parts
 #: of one loader, by part). The one place that maps a pin to its name.
 _URBAN_HEAT_DATASETS = {
-    "grdi": "GRDI v1",
-    "lcz": "Global LCZ map v3",
-    "age_structure": "WorldPop R2025A age structure",
+    "grdi": "Global Gridded Relative Deprivation Index (GRDI)",
+    "lcz": "Global map of local climate zones",
+    "age_structure": "WorldPop age structure",
 }
 _ROLE_DATASETS = {"osm": "OpenStreetMap extract", "population": "Population"}
 

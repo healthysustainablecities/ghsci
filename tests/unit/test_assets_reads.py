@@ -14,7 +14,10 @@ from uuid import uuid4
 import pytest
 
 from ghsci.api.routes.assets import AssetRead, asset_reads
-from ghsci.orchestration.resolver.apply_provisioning import LAYER_DATASETS
+from ghsci.orchestration.resolver.apply_provisioning import (
+    HEAT_DATASETS,
+    LAYER_DATASETS,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -22,7 +25,7 @@ NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 
 
 class _Backend:
-    """The two repositories the reads are built from."""
+    """The repositories the reads are built from."""
 
     def __init__(self, layers: dict[str, dict[str, Any] | None]) -> None:
         self._features: dict[str, list[Any]] = {}
@@ -55,6 +58,8 @@ class _Backend:
         self.ingestion_run = SimpleNamespace(
             list_by_ids=lambda ids: [r for r in runs if r.id in ids]
         )
+        # no urban heat step yet
+        self.source_catalog = SimpleNamespace(list=lambda: [])
 
 
 def _built(period: list[str], found: int, used: int) -> dict[str, Any]:
@@ -135,6 +140,128 @@ def test_every_layer_role_names_its_dataset() -> None:
     assert set(LAYER_DATASETS) == {NDVI_YEAR, LANDSAT_HOT_SEASON, S2_HOT_SEASON}
     for dataset in LAYER_DATASETS.values():
         assert dataset.url.startswith("https://")
+
+
+# ---- the other data urban heat reads -------------------------------------------
+
+
+class _HeatBackend(_Backend):
+    """With the urban heat source and the runs it has had."""
+
+    def __init__(
+        self, layers: dict[str, dict[str, Any] | None], heat_runs: list[Any]
+    ) -> None:
+        super().__init__(layers)
+        heat = SimpleNamespace(id=uuid4(), slot_name="urban_heat")
+        self.source_catalog = SimpleNamespace(list=lambda: [heat])
+        self.ingestion_run.list_by_source = (  # type: ignore[attr-defined]
+            lambda source_id, *, status=None: [
+                run
+                for run in heat_runs
+                if source_id == heat.id and status in (None, run.status)
+            ]
+        )
+
+
+def _heat_run(
+    details: dict[str, Any], *, minutes: int = 0, status: str = "succeeded"
+) -> Any:
+    at = datetime(2026, 12, 7, 12, minutes, tzinfo=UTC)
+    return SimpleNamespace(
+        id=uuid4(),
+        status=status,
+        started_at=at,
+        completed_at=at,
+        error=None,
+        code_version="abc",
+        details_json=details,
+    )
+
+
+FULL = {
+    "lcz_version": "v3.0.0",
+    "worldpop": {"release": "R2025A", "year": 2025, "countries": ["CZE"]},
+    "grdi": {"version": "v1", "missing_files": []},
+    "keys_written": ["lst_c", "lcz_rank", "popv_pct", "cdr", "shdi", "imr"],
+}
+
+
+def _datasets(reads: list[AssetRead]) -> dict[str, AssetRead]:
+    return {read.dataset: read for read in reads if read.layer == "urban_heat"}
+
+
+def test_urban_heat_lists_the_three_datasets_it_read() -> None:
+    reads = _datasets(asset_reads(_HeatBackend({}, [_heat_run(FULL)])))
+    assert sorted(reads) == sorted(
+        HEAT_DATASETS[key].title for key in ("lcz", "worldpop_age", "grdi")
+    )
+    zones = reads[HEAT_DATASETS["lcz"].title]
+    assert (zones.release, zones.license) == ("v3.0.0", "CC BY 4.0")
+    assert zones.scenes_found is None and zones.period_from is None
+    assert zones.ingest is not None and zones.ingest.status == "succeeded"
+    # the year whose files were read, said as one
+    assert reads[HEAT_DATASETS["worldpop_age"].title].release == "R2025A, year 2025"
+    assert reads[HEAT_DATASETS["grdi"].title].release == "v1"
+
+
+def test_a_dataset_is_listed_for_what_the_run_wrote_from_it() -> None:
+    """Not for what it tried: with every GRDI file on the server and a city outside
+    GRDI's extent, the run reads the files and writes nothing, and the page must
+    not credit it. The same for a country file with no value over the city."""
+    tried = FULL | {"keys_written": ["lst_c", "lcz_rank"]}
+    reads = _datasets(asset_reads(_HeatBackend({}, [_heat_run(tried)])))
+    assert list(reads) == [HEAT_DATASETS["lcz"].title]
+    nothing = FULL | {"keys_written": ["lst_c"]}
+    assert _datasets(asset_reads(_HeatBackend({}, [_heat_run(nothing)]))) == {}
+    assert asset_reads(_HeatBackend({}, [])) == []
+
+
+def test_a_run_that_did_not_succeed_says_nothing_of_what_was_read() -> None:
+    good = _heat_run(FULL | {"lcz_version": "v2"}, minutes=1)
+    failed = _heat_run(FULL, minutes=9, status="failed")
+    reads = _datasets(asset_reads(_HeatBackend({}, [good, failed])))
+    assert reads[HEAT_DATASETS["lcz"].title].release == "v2"
+
+
+def test_the_run_that_settled_last_is_the_one_read_from() -> None:
+    old = _heat_run(FULL | {"lcz_version": "v2"}, minutes=1)
+    new = _heat_run(FULL, minutes=9)
+    for runs in ([old, new], [new, old]):
+        reads = _datasets(asset_reads(_HeatBackend({}, runs)))
+        assert reads[HEAT_DATASETS["lcz"].title].release == "v3.0.0"
+
+
+def test_the_climate_is_a_read_of_each_layer_that_found_its_season_in_it() -> None:
+    climate = {"rule": "chelsa_tasmax", "start_month": 5, "monthly_tasmax": [1.0] * 12}
+    fixed = {"rule": "fixed", "start_month": 6, "monthly_tasmax": None}
+    backend = _HeatBackend(
+        {
+            "landsat_hot_season": _built(HOT, 54, 50) | {"season": climate},
+            "s2_hot_season": _built(HOT, 120, 118) | {"season": climate},
+            "ndvi_year": YEAR,
+        },
+        [],
+    )
+    title = HEAT_DATASETS["chelsa"].title
+    reads = [read for read in asset_reads(backend) if read.dataset == title]
+    assert sorted(read.layer for read in reads) == [
+        "landsat_hot_season",
+        "s2_hot_season",
+    ]
+    assert {read.license for read in reads} == {"CC0"}
+    assert all(read.scenes_found is None for read in reads)
+    # months set by hand read no climate
+    by_hand = _HeatBackend(
+        {"landsat_hot_season": _built(HOT, 54, 50) | {"season": fixed}}, []
+    )
+    assert all(read.dataset != title for read in asset_reads(by_hand))
+
+
+def test_every_heat_dataset_says_where_it_comes_from() -> None:
+    assert set(HEAT_DATASETS) == {"chelsa", "lcz", "worldpop_age", "grdi"}
+    for dataset in HEAT_DATASETS.values():
+        assert dataset.url.startswith("https://")
+        assert dataset.provider and dataset.attribution and dataset.licence
 
 
 @pytest.mark.parametrize("method", ["legacy_ee", "legacy_ee_scl"])

@@ -128,9 +128,9 @@ _MOST_SEEN_PERCENTILE = 95
 #: The source parts, and the names the Data page credits them by.
 _GRDI, _LCZ, _AGE = "grdi", "lcz", "age_structure"
 _DATASETS = {
-    _GRDI: "GRDI v1",
-    _LCZ: "Global LCZ map v3",
-    _AGE: "WorldPop R2025A age structure",
+    _GRDI: "Global Gridded Relative Deprivation Index (GRDI)",
+    _LCZ: "Global map of local climate zones",
+    _AGE: "WorldPop age structure",
 }
 
 

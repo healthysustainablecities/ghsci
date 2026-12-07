@@ -258,6 +258,43 @@ test('a layer that found no scene says so', async () => {
 	await expect.element(screen.getByText('No scene found')).toBeInTheDocument();
 });
 
+test('a dataset that is not read by scene shows the release it was read at', async () => {
+	const zones = {
+		...read('urban_heat', 'Global map of local climate zones', 0, '2025-05-01'),
+		period_from: null,
+		period_to: null,
+		scenes_found: null,
+		release: 'v3.0.0'
+	};
+	get.mockResolvedValue({ data: { items: [], reads: [zones] }, error: undefined });
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('1 of 1 source')).toBeInTheDocument();
+	// the release where a satellite dataset shows its scenes
+	await expect.element(screen.getByText('v3.0.0').first()).toBeInTheDocument();
+	expect(screen.getByText(/scene/).query()).toBeNull();
+
+	await screen.getByRole('button', { name: /Global map of local climate zones/ }).click();
+	// read for the urban heat step; no period, no scenes, and no word on scenes
+	await expect.element(screen.getByText('Urban heat', { exact: true })).toBeInTheDocument();
+	expect(screen.getByText(/no file is kept/i).query()).toBeNull();
+	expect(screen.getByText(/No scene found/).query()).toBeNull();
+});
+
+test('a dataset with no release to show leaves no empty line', async () => {
+	const climate = {
+		...read('landsat_hot_season', 'CHELSA', 0, '2025-05-01'),
+		period_from: null,
+		period_to: null,
+		scenes_found: null
+	};
+	get.mockResolvedValue({ data: { items: [], reads: [climate] }, error: undefined });
+	const screen = await render(Harness, { client: new QueryClient() });
+	const card = screen.getByRole('button', { name: /CHELSA/ });
+	await expect.element(card).toBeInTheDocument();
+	// its name and how many steps read it; nothing between
+	expect(card.element().textContent?.replace(/\s+/g, ' ').trim()).toBe('CHELSA 1 use');
+});
+
 test('formatBytes humanizes sizes', () => {
 	expect(formatBytes(null)).toBe('—');
 	expect(formatBytes(512)).toBe('512 B');

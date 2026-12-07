@@ -83,7 +83,7 @@ def test_urban_heat_inputs_are_pinned_per_file(
     monkeypatch.setattr(_age_structure, "_download_worldpop_member", republished)
     with pytest.raises(SourcePinUnavailable) as raised:
         _resolve(params, first)
-    assert raised.value.dataset == "WorldPop R2025A age structure"
+    assert raised.value.dataset == "WorldPop age structure"
     # the update check moves to them
     moved = _resolve(params, mode="check_for_updates")
     assert moved["age_structure/ITA"].identity_sha256 != (
@@ -108,7 +108,7 @@ def test_grdi_added_later_waits_for_an_update_check(
     shutil.rmtree(tmp_path / "reference" / "grdi")
     with pytest.raises(SourcePinUnavailable) as raised:
         _resolve(params, {**absent, "grdi": present})
-    assert raised.value.dataset == "GRDI v1"
+    assert raised.value.dataset == "Global Gridded Relative Deprivation Index (GRDI)"
 
 
 def test_the_layers_written_follow_the_pinned_grdi(
@@ -176,3 +176,14 @@ def test_the_cache_budget_keeps_the_pinned_worldpop_files(
     finally:
         plane.close()
     assert any(path.suffix == ".tif" for path in kept.rglob("*"))
+
+
+def test_heat_pins_are_named_as_the_data_page_names_them() -> None:
+    from ghsci.loaders.builtins import urban_heat
+    from ghsci.orchestration.resolver.apply_provisioning import HEAT_DATASETS
+
+    assert urban_heat._DATASETS == {
+        "grdi": HEAT_DATASETS["grdi"].title,
+        "lcz": HEAT_DATASETS["lcz"].title,
+        "age_structure": HEAT_DATASETS["worldpop_age"].title,
+    }
