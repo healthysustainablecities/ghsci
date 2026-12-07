@@ -59,12 +59,15 @@ export type WorkflowTaskView = {
 	group?: TaskGroup | IndicatorFamily;
 	/** The source a queued step cannot start without, while it is not there. */
 	waitingOn?: string | null;
+	/** The step is a source download: done with nothing fetched, its file was
+	 *  already here. */
+	isDownload?: boolean;
 };
 
-/** Data preparation reads as four blocks: the boundary every download needs,
- *  the source downloads (all at once), the raster layers, then the processing
- *  steps. */
-export type TaskGroup = 'setup' | 'sources' | 'layers' | 'processing';
+/** Data preparation reads as two stages, as a run does in a pipeline tool: what is
+ *  fetched from outside (the boundary, the downloads, the satellite images), then
+ *  what the app makes from it. */
+export type TaskGroup = 'get' | 'build';
 
 /** An indicator step's topic card, as Settings › Indicators groups them. */
 export type IndicatorFamily = TopicCard;
@@ -116,6 +119,11 @@ export type TaskIcon =
 	| 'skipped'
 	| 'cancelled';
 
+/** A step that did not run: skipped because an earlier one stopped, or never
+ *  started before its phase stopped. One word for both; the reader need not tell
+ *  them apart. */
+const NOT_RUN = 'Not run';
+
 /** One row of the task list: an icon, the right-aligned status text, and the
  *  percent for a download bar when one is arriving. */
 export function taskStatus(
@@ -126,9 +134,17 @@ export function taskStatus(
 		download?: TaskDownloadView | null;
 		bytesDownloaded?: number | null;
 		attempt?: number;
+		isDownload?: boolean;
 	} & Timed,
-	now: number
+	now: number,
+	/** The step's phase has stopped (`phaseHalted`): nothing in it runs or will. */
+	halted = false
 ): { icon: TaskIcon; text: string; percent?: number | null } {
+	// A stopped phase runs nothing: a step it left marked as running stopped with
+	// it (its clock would count on for ever), and one that never started will not.
+	if (halted && task.status === 'running') return { icon: 'failed', text: 'Stopped' };
+	if (halted && (task.status === 'pending' || task.status === 'ready'))
+		return { icon: 'skipped', text: NOT_RUN };
 	const arriving = downloadInFlight(task);
 	if (arriving) {
 		const percent = downloadPercent(arriving);
@@ -150,16 +166,16 @@ export function taskStatus(
 				? { icon: 'waiting', text: `Waiting on ${task.waitingOn}` }
 				: { icon: 'queued', text: 'Queued' };
 		case 'succeeded': {
-			if (task.group !== 'sources') return { icon: 'done', text: duration ?? 'Completed' };
+			if (!task.isDownload) return { icon: 'done', text: duration ?? 'Completed' };
 			// A download step that fetched nothing found its file already here.
 			const bytes = task.bytesDownloaded || task.download?.bytesTotal || task.download?.bytesDone;
-			if (!bytes) return { icon: 'cached', text: 'Cached' };
+			if (!bytes) return { icon: 'cached', text: 'Already downloaded' };
 			return { icon: 'done', text: [megabytes(bytes), duration].filter(Boolean).join(' · ') };
 		}
 		case 'failed':
 			return { icon: 'failed', text: ['Stopped', duration].filter(Boolean).join(' · ') };
 		case 'skipped':
-			return { icon: 'skipped', text: 'Skipped' };
+			return { icon: 'skipped', text: NOT_RUN };
 		case 'cancelled':
 			return { icon: 'cancelled', text: 'Cancelled' };
 		default:
@@ -196,6 +212,9 @@ export function phaseState(phase: { status: string; freshness?: string }): {
 
 const EXECUTING = new Set(['ready', 'running', 'cancelling']);
 const ABANDONED = new Set(['failed', 'cancelled']);
+
+/** Whether a phase has stopped short: its steps neither run nor will. */
+export const phaseHalted = (phase: { status: string }): boolean => ABANDONED.has(phase.status);
 
 /** Freshness values that mean there is no output on disk: never produced, or
  *  produced and since invalidated. */
@@ -284,10 +303,8 @@ export function runTimes(run: Timed): string | undefined {
 }
 
 const GROUP_TITLES: Record<TaskGroup, string> = {
-	setup: 'Setup',
-	sources: 'Sources',
-	layers: 'Layers',
-	processing: 'Processing'
+	get: 'Get data',
+	build: 'Build'
 };
 
 export type TaskBlock = {
@@ -297,14 +314,16 @@ export type TaskBlock = {
 	 *  are short and always open. */
 	family: IndicatorFamily | null;
 	tasks: WorkflowTaskView[];
+	/** A data-preparation stage's place in the run, from 1; null otherwise. */
+	stage: number | null;
 };
 
-/** The task list in its blocks, in block order: data preparation's setup,
- *  sources, layers and processing, or the indicators by family. Tasks without a group
+/** The task list in its blocks, in block order: data preparation's two stages,
+ *  or the indicators by family. Tasks without a group
  *  come back as one untitled block. */
 export function taskGroups(tasks: ReadonlyArray<WorkflowTaskView>): TaskBlock[] {
 	if (!tasks.some((task) => task.group)) {
-		return [{ key: 'all', title: null, family: null, tasks: [...tasks] }];
+		return [{ key: 'all', title: null, family: null, tasks: [...tasks], stage: null }];
 	}
 	const families = new Map<string, TaskBlock>();
 	for (const task of tasks) {
@@ -313,18 +332,20 @@ export function taskGroups(tasks: ReadonlyArray<WorkflowTaskView>): TaskBlock[] 
 			key: task.group.family,
 			title: task.group.label,
 			family: task.group,
-			tasks: []
+			tasks: [],
+			stage: null
 		};
 		block.tasks.push(task);
 		families.set(task.group.family, block);
 	}
 	if (families.size) return [...families.values()].sort((a, b) => a.family!.rank - b.family!.rank);
 	return (Object.keys(GROUP_TITLES) as TaskGroup[])
-		.map((group) => ({
+		.map((group, index) => ({
 			key: group,
 			title: GROUP_TITLES[group],
 			family: null,
-			tasks: tasks.filter((task) => task.group === group)
+			tasks: tasks.filter((task) => task.group === group),
+			stage: index + 1
 		}))
 		.filter((block) => block.tasks.length);
 }

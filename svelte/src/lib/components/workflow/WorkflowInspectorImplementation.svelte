@@ -20,6 +20,7 @@
 	import { cn } from '#lib/utils.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import {
+		phaseHalted,
 		phaseState,
 		runDuration,
 		runTimes,
@@ -231,7 +232,7 @@
 													aria-label={`${phase.label} ${block.title}`}
 												>
 													{#each block.tasks as task (task.key)}
-														{@render taskRow(task)}
+														{@render taskRow(task, phaseHalted(phase))}
 													{/each}
 												</ul>
 											{/if}
@@ -239,11 +240,21 @@
 									{:else}
 										<div>
 											{#if block.title}
-												<h3
-													class="text-muted-foreground mb-1.5 text-2xs font-semibold tracking-wide uppercase"
-												>
-													{block.title}
-												</h3>
+												<!-- A stage reads as a step of the run: its number, its name
+													 and how far it has got. -->
+												<div class="mb-1.5 flex items-baseline justify-between gap-2">
+													<h3
+														class="text-muted-foreground text-2xs font-semibold tracking-wide uppercase"
+													>
+														{block.stage ? `${block.stage} · ${block.title}` : block.title}
+													</h3>
+													{#if block.stage}
+														<span class="text-muted-foreground text-2xs tabular-nums">
+															{block.tasks.filter((task) => task.status === 'succeeded').length} of {block
+																.tasks.length}
+														</span>
+													{/if}
+												</div>
 											{/if}
 											<ul
 												class="space-y-1.5"
@@ -252,7 +263,7 @@
 													: `${phase.label} tasks`}
 											>
 												{#each block.tasks as task (task.key)}
-													{@render taskRow(task)}
+													{@render taskRow(task, phaseHalted(phase))}
 												{/each}
 											</ul>
 										</div>
@@ -284,15 +295,15 @@
 	</aside>
 {/if}
 
-{#snippet taskRow(task: WorkflowTaskView)}
-	{@const status = taskStatus(task, now)}
+{#snippet taskRow(task: WorkflowTaskView, halted: boolean)}
+	{@const status = taskStatus(task, now, halted)}
 	<li class="text-xs">
 		<div class="flex items-start gap-2">
 			{@render taskIcon(status.icon)}
 			<!-- No `capitalize`: these labels are written, not derived from a
 				 node_ref, and that class title-cased every word of them. -->
 			<span
-				class={`min-w-0 flex-1 truncate ${['pending', 'ready'].includes(task.status) ? 'text-muted-foreground' : 'text-foreground'}`}
+				class={`min-w-0 flex-1 truncate ${['pending', 'ready', 'skipped'].includes(task.status) ? 'text-muted-foreground' : 'text-foreground'}`}
 			>
 				{task.label}
 			</span>

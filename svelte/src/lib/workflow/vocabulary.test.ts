@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	LAYER_ROLES,
+	FETCHED_ROLES,
 	LOADER_ORDER,
 	PHASES,
 	REASONS,
@@ -174,10 +174,10 @@ describe('reasons', () => {
 describe('loaderStepName names a data-preparation step', () => {
 	it('names the step a loader runs, dropping the provider and the step chain', () => {
 		expect(loaderStepName('OpenStreetMap.osm.raw_fetch|standardize_to_geoparquet')).toBe(
-			'Prepare study area'
+			'Map features'
 		);
-		expect(loaderStepName('derived.sample_points.derive')).toBe('Generate sample points');
-		expect(loaderStepName('derived.region.derive')).toBe('Load boundary');
+		expect(loaderStepName('derived.sample_points.derive')).toBe('Sample points');
+		expect(loaderStepName('derived.region.derive')).toBe('Boundary');
 	});
 
 	it('names a source download by the dataset it fetches', () => {
@@ -265,28 +265,28 @@ describe('affectedLine', () => {
 });
 
 describe('raster layers', () => {
-	it("names the year's NDVI as a layer and green space as what measures it", () => {
-		expect(loaderStepName('derived.ndvi_year.derive')).toBe('NDVI, year (Sentinel-2)');
-		expect(loaderStepName('derived.greenness.derive')).toBe('Measure vegetation greenness');
+	it('names each step by the thing it gets or makes', () => {
+		expect(loaderStepName('derived.ndvi_year.derive')).toBe('Satellite images, year');
+		expect(loaderStepName('derived.landsat_hot_season.derive')).toBe('Landsat images, hot season');
+		expect(loaderStepName('derived.s2_hot_season.derive')).toBe('Sentinel-2 images, hot season');
+		expect(loaderStepName('derived.greenness.derive')).toBe('Greenness per grid cell');
+		expect(loaderStepName('derived.urban_heat.derive')).toBe('Heat data per grid cell');
+		// a download and the step that reads it are told apart by their names
+		expect(loaderStepName('external_fetch.gtfs.download')).toBe('Transit timetable');
+		expect(loaderStepName('derived.gtfs.derive')).toBe('Transit stops');
 	});
 
-	it('builds a layer just before the step that reads it', () => {
-		expect(LAYER_ROLES).toContain('ndvi_year');
-		expect(LOADER_ORDER.indexOf('ndvi_year')).toBe(LOADER_ORDER.indexOf('greenness') - 1);
+	it('fetches the boundary, the custom areas and the satellite images; builds the rest', () => {
+		expect([...FETCHED_ROLES].sort()).toEqual(
+			['custom_areas', 'landsat_hot_season', 'ndvi_year', 'region', 's2_hot_season'].sort()
+		);
+		for (const role of FETCHED_ROLES) expect(LOADER_ORDER).toContain(role);
 	});
 
-	it('names the two hot-season layers and builds them before urban heat', () => {
-		expect(loaderStepName('derived.s2_hot_season.derive')).toBe(
-			'Vegetation and built-up, hot season (Sentinel-2)'
-		);
-		expect(loaderStepName('derived.landsat_hot_season.derive')).toBe(
-			'Surface temperature, hot season (Landsat)'
-		);
-		for (const role of ['s2_hot_season', 'landsat_hot_season']) {
-			expect(LAYER_ROLES).toContain(role);
-			expect(LOADER_ORDER.indexOf(role)).toBeGreaterThan(-1);
+	it('lists the satellite images before what is made from them', () => {
+		expect(LOADER_ORDER.indexOf('ndvi_year')).toBeLessThan(LOADER_ORDER.indexOf('greenness'));
+		for (const role of ['s2_hot_season', 'landsat_hot_season'])
 			expect(LOADER_ORDER.indexOf(role)).toBeLessThan(LOADER_ORDER.indexOf('urban_heat'));
-		}
 		const line = affectedLine([
 			{ node: 'loader:s2_hot_season', kind: 'loader', status: 'will_update', reason_codes: [] },
 			{ node: 'loader:landsat_hot_season', kind: 'loader', status: 'will_update', reason_codes: [] }

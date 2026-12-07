@@ -159,7 +159,8 @@ describe('a task row', () => {
 		const row = taskStatus(
 			{
 				status: 'running',
-				group: 'sources',
+				group: 'get',
+				isDownload: true,
 				startedAt: at('12:31:03'),
 				download: { bytesDone: 40_000_000, bytesTotal: 625_011_207 }
 			},
@@ -180,7 +181,8 @@ describe('a task row', () => {
 		const row = taskStatus(
 			{
 				status: 'succeeded',
-				group: 'sources',
+				group: 'get',
+				isDownload: true,
 				startedAt: at('12:31:04'),
 				completedAt: at('12:32:44'),
 				bytesDownloaded: 625_011_207
@@ -190,77 +192,72 @@ describe('a task row', () => {
 		expect(row).toEqual({ icon: 'done', text: '625 MB · 1m 40s' });
 	});
 
-	it('calls a download that fetched nothing cached', () => {
-		expect(taskStatus({ status: 'succeeded', group: 'sources' }, now)).toEqual({
+	it('says of a download that fetched nothing that it was already downloaded', () => {
+		expect(taskStatus({ status: 'succeeded', group: 'get', isDownload: true }, now)).toEqual({
 			icon: 'cached',
-			text: 'Cached'
+			text: 'Already downloaded'
 		});
 	});
 
-	it('gives a finished layer its time, as a processing step', () => {
-		const row = taskStatus(
-			{
-				status: 'succeeded',
-				group: 'layers',
-				startedAt: at('12:33:09'),
-				completedAt: at('12:33:34')
-			},
-			now
-		);
-		expect(row).toEqual({ icon: 'done', text: '25s' });
+	it('gives every other finished step its time, in either stage', () => {
+		for (const group of ['get', 'build'] as const) {
+			const row = taskStatus(
+				{ status: 'succeeded', group, startedAt: at('12:33:09'), completedAt: at('12:33:34') },
+				now
+			);
+			expect(row).toEqual({ icon: 'done', text: '25s' });
+		}
 	});
 
-	it('gives a finished processing step its time', () => {
-		const row = taskStatus(
-			{
-				status: 'succeeded',
-				group: 'processing',
-				startedAt: at('12:33:09'),
-				completedAt: at('12:33:34')
-			},
-			now
-		);
-		expect(row).toEqual({ icon: 'done', text: '25s' });
+	it('spins nothing and queues nothing once the phase has stopped', () => {
+		// left marked as running when the phase stopped: its clock would count on
+		const stale = { status: 'running', startedAt: at('11:29:00') };
+		expect(taskStatus(stale, now)).toEqual({ icon: 'running', text: '1h 4m' });
+		expect(taskStatus(stale, now, true)).toEqual({ icon: 'failed', text: 'Stopped' });
+		for (const status of ['pending', 'ready'])
+			expect(taskStatus({ status, waitingOn: 'Population' }, now, true)).toEqual({
+				icon: 'skipped',
+				text: 'Not run'
+			});
+		// what did settle says what it said
+		expect(taskStatus({ status: 'succeeded' }, now, true).icon).toBe('done');
+		expect(taskStatus({ status: 'failed' }, now, true)).toEqual({
+			icon: 'failed',
+			text: 'Stopped'
+		});
+	});
+
+	it('says of a skipped step what it says of one that never started', () => {
+		expect(taskStatus({ status: 'skipped' }, now)).toEqual({ icon: 'skipped', text: 'Not run' });
 	});
 });
 
 describe('the data-preparation list', () => {
-	it('reads as setup, sources, then processing', () => {
+	it('reads as two numbered stages: what is fetched, then what is built', () => {
 		const tasks = [
-			{ key: 'b', label: 'Prepare study area', status: 'pending', group: 'processing' as const },
-			{ key: 'a', label: 'OpenStreetMap', status: 'running', group: 'sources' as const },
-			{ key: 'c', label: 'Load boundary', status: 'succeeded', group: 'setup' as const }
+			{ key: 'b', label: 'Map features', status: 'pending', group: 'build' as const },
+			{ key: 'a', label: 'OpenStreetMap', status: 'running', group: 'get' as const },
+			{ key: 'd', label: 'Satellite images, year', status: 'running', group: 'get' as const },
+			{ key: 'c', label: 'Boundary', status: 'succeeded', group: 'get' as const }
 		];
 		expect(
-			taskGroups(tasks).map((block) => [block.title, block.tasks.map((t) => t.label)])
+			taskGroups(tasks).map((block) => [block.stage, block.title, block.tasks.map((t) => t.label)])
 		).toEqual([
-			['Setup', ['Load boundary']],
-			['Sources', ['OpenStreetMap']],
-			['Processing', ['Prepare study area']]
+			[1, 'Get data', ['OpenStreetMap', 'Satellite images, year', 'Boundary']],
+			[2, 'Build', ['Map features']]
 		]);
 	});
 
-	it('lists the raster layers between the sources and the processing', () => {
-		const tasks = [
-			{
-				key: 'd',
-				label: 'Measure vegetation greenness',
-				status: 'pending',
-				group: 'processing' as const
-			},
-			{ key: 'b', label: 'NDVI, year (Sentinel-2)', status: 'running', group: 'layers' as const },
-			{ key: 'a', label: 'OpenStreetMap', status: 'succeeded', group: 'sources' as const }
-		];
-		expect(taskGroups(tasks).map((block) => block.title)).toEqual([
-			'Sources',
-			'Layers',
-			'Processing'
-		]);
+	it('keeps its number for a stage that stands alone', () => {
+		const tasks = [{ key: 'b', label: 'Map features', status: 'pending', group: 'build' as const }];
+		expect(taskGroups(tasks).map((block) => [block.stage, block.title])).toEqual([[2, 'Build']]);
 	});
 
 	it('keeps an ungrouped list (the indicators) as one untitled block', () => {
 		const tasks = [{ key: 'x', label: 'Population density', status: 'running' }];
-		expect(taskGroups(tasks)).toEqual([{ key: 'all', title: null, family: null, tasks }]);
+		expect(taskGroups(tasks)).toEqual([
+			{ key: 'all', title: null, family: null, tasks, stage: null }
+		]);
 	});
 });
 

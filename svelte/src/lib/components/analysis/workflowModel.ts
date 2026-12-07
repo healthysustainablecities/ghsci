@@ -5,7 +5,7 @@ import type { TaskGroup, WorkflowPhaseView } from '#lib/components/workflow/mode
 import { topicCard, type Topic } from '#lib/components/indicators/families.js';
 import { activePhase } from '#lib/workflow/phase.js';
 import {
-	LAYER_ROLES,
+	FETCHED_ROLES,
 	LOADER_ORDER,
 	isDownloadStep,
 	loaderRole,
@@ -52,13 +52,11 @@ function taskLabel(
 
 type DetailTask = components['schemas']['TaskSummary'];
 
-/** Where a loader step sits: the boundary first (every download needs it), then
- *  the source downloads, the raster layers, then the processing steps. */
+/** Which stage a loader step is in: what comes from outside the app (a download,
+ *  the boundary and the custom areas the project names, the satellite images),
+ *  or what the app makes from it. */
 function loaderGroup(nodeRef: string): TaskGroup {
-	if (isDownloadStep(nodeRef)) return 'sources';
-	const role = loaderRole(nodeRef);
-	if (role === 'region') return 'setup';
-	return LAYER_ROLES.includes(role) ? 'layers' : 'processing';
+	return isDownloadStep(nodeRef) || FETCHED_ROLES.includes(loaderRole(nodeRef)) ? 'get' : 'build';
 }
 
 /** Run order, not node_ref order: the API sorts by key, which put the
@@ -108,7 +106,8 @@ function taskViews(
 				: null,
 			bytesDownloaded: task.performance_json?.counters?.bytes_downloaded ?? null,
 			group,
-			waitingOn: group === 'processing' && pendingSources.has(role) ? sourceName(role) : null,
+			waitingOn: group === 'build' && pendingSources.has(role) ? sourceName(role) : null,
+			isDownload: !indicator && isDownloadStep(task.node_ref),
 			// Producers before the composites that read them, as Settings orders them.
 			rank: loaders ? loaderRank(task.node_ref) : (entry?.order ?? Number.MAX_SAFE_INTEGER)
 		};
