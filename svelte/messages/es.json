@@ -305,8 +305,8 @@
 			"declarations": ["input count", "local countPlural = count: plural"],
 			"selectors": ["countPlural"],
 			"match": {
-				"countPlural=one": "{count} capa",
-				"countPlural=other": "{count} capas"
+				"countPlural=one": "{count} uso",
+				"countPlural=other": "{count} usos"
 			}
 		}
 	],

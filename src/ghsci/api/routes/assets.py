@@ -41,7 +41,11 @@ from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.loaders.builtins._population_dataset_registry import (
     population_certification,
 )
-from ghsci.orchestration.resolver.apply_provisioning import LAYER_DATASETS
+from ghsci.orchestration.resolver.apply_provisioning import (
+    HEAT_DATASETS,
+    LAYER_DATASETS,
+    Dataset,
+)
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow, FileAssetZone
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow, IngestionStatus
@@ -53,6 +57,11 @@ from ghsci.storage.interfaces.source_catalog import (
 )
 
 router = APIRouter(prefix="/api/v1/projects", tags=["assets"])
+
+#: The urban heat step's source slot and role.
+URBAN_HEAT = "urban_heat"
+#: The season rule under which a hot-season layer reads the climate.
+CLIMATE_SEASON = "chelsa_tasmax"
 
 
 AssetFreshness = Literal["current", "due", "upstream_changed", "unknown"]
@@ -187,15 +196,18 @@ class AssetItem(BaseModel):
 
 
 class AssetRead(BaseModel):
-    """Scenes of a satellite dataset read for one layer.
+    """A dataset one step read without a file of it being recorded.
 
-    A scene is read by window from its provider: no file is kept, so the file
-    inventory says nothing of it. The layer's one feature says what was read.
+    A satellite scene is read by window from its provider: no file is kept, so the
+    file inventory says nothing of it, and the layer's one feature says what was
+    read. The other data urban heat reads is fetched inside its step, which the
+    file recorder does not see; its run says what it read.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     layer: str
+    """What it was read for: the role of the step (a layer's, or ``urban_heat``)."""
     dataset: str
     provider: str
     attribution: str
@@ -204,9 +216,11 @@ class AssetRead(BaseModel):
     period_from: date | None = None
     period_to: date | None = None
     """The last day read (the layer stores the day after it)."""
-    scenes_found: int
+    scenes_found: int | None = None
     """Images the catalogue gave for the region and the period: one per tile of a
-    satellite pass."""
+    satellite pass. None for a dataset that is not read by scene."""
+    release: str | None = None
+    """The release of the dataset that was read, where the run records one."""
     ingest: AssetIngest | None = None
 
 
@@ -378,8 +392,65 @@ def _vintage(details: dict[str, Any]) -> AssetVintage | None:
     )
 
 
+def _read(
+    dataset: Dataset, purpose: str, run: IngestionRunRow | None, **facts: Any
+) -> AssetRead:
+    return AssetRead(
+        layer=purpose,
+        dataset=dataset.title,
+        provider=dataset.provider,
+        attribution=dataset.attribution,
+        license=dataset.licence,
+        source_url=HttpUrl(dataset.url),
+        ingest=(
+            AssetIngest.model_validate(run, from_attributes=True)
+            if run is not None
+            else None
+        ),
+        **facts,
+    )
+
+
+def _heat_reads(project_backend: ProjectBackend) -> list[AssetRead]:
+    """What the urban heat step read besides the satellite images, by what its run
+    that settled last says it read: a dataset it could not reach (no country WorldPop
+    publishes, no copy of GRDI on the server) is not listed."""
+    source = next(
+        (s for s in project_backend.source_catalog.list() if s.slot_name == URBAN_HEAT),
+        None,
+    )
+    if source is None:
+        return []
+    runs = project_backend.ingestion_run.list_by_source(source.id, status="succeeded")
+    if not runs:
+        return []
+    run = max(runs, key=_recency)
+    said = run.details_json
+    people = said.get("worldpop") or {}
+    releases = {
+        "lcz": said.get("lcz_version"),
+        "worldpop_age": (
+            f"{people.get('release')}, {people.get('year')}"
+            if people.get("countries")
+            else None
+        ),
+        "grdi": (
+            (said.get("grdi") or {}).get("version")
+            if "grdi" in said and not said["grdi"].get("missing_files")
+            else None
+        ),
+    }
+    return [
+        _read(HEAT_DATASETS[key], URBAN_HEAT, run, release=str(release))
+        for key, release in releases.items()
+        if release
+    ]
+
+
 def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
-    """One read per layer that has a current feature, in the layers' order."""
+    """What the project read and kept no file of: the satellite scenes, one read
+    per layer that has a current feature; the climate a hot-season layer found its
+    season in; and what urban heat read besides."""
     features = [
         feature
         for slug in LAYER_DATASETS
@@ -387,8 +458,6 @@ def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
             feature_type_slug=slug
         )
     ]
-    if not features:
-        return []
     runs = {
         run.id: run
         for run in project_backend.ingestion_run.list_by_ids(
@@ -396,30 +465,24 @@ def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
         )
     }
     reads: list[AssetRead] = []
+    climate: list[AssetRead] = []
     for feature in features:
         facts = feature.attributes_json
-        dataset = LAYER_DATASETS[feature.type_slug]
         start, end = facts.get("period") or (None, None)
         run = runs.get(feature.ingestion_run_id)
         reads.append(
-            AssetRead(
-                layer=feature.type_slug,
-                dataset=dataset.title,
-                provider=dataset.provider,
-                attribution=dataset.attribution,
-                license=dataset.licence,
-                source_url=HttpUrl(dataset.url),
+            _read(
+                LAYER_DATASETS[feature.type_slug],
+                feature.type_slug,
+                run,
                 period_from=start,
                 period_to=date.fromisoformat(end) - timedelta(days=1) if end else None,
                 scenes_found=facts.get("scenes_found", 0),
-                ingest=(
-                    AssetIngest.model_validate(run, from_attributes=True)
-                    if run is not None
-                    else None
-                ),
             )
         )
-    return reads
+        if (facts.get("season") or {}).get("rule") == CLIMATE_SEASON:
+            climate.append(_read(HEAT_DATASETS["chelsa"], feature.type_slug, run))
+    return reads + climate + _heat_reads(project_backend)
 
 
 @router.get(

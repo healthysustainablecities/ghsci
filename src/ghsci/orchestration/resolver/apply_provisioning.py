@@ -70,6 +70,43 @@ _LAYERS = {
     "landsat_hot_season": ("Surface temperature, hot season", _LANDSAT),
     "s2_hot_season": ("Vegetation and built-up, hot season", _SENTINEL2),
 }
+#: What urban heat reads besides the satellite images, for the Data page: each
+#: dataset's own name, credit and licence, as its reader's module states them
+#: (``imagery/chelsa``, ``imagery/lcz``, ``_age_structure``, ``_grdi``). Credits are
+#: not read from here: they stay the ``urban_heat`` source row's.
+HEAT_DATASETS: dict[str, Dataset] = {
+    "chelsa": Dataset(
+        title="CHELSA V2.1 monthly maximum temperature, 1981-2010",
+        attribution="CHELSA V2.1 (Karger et al.)",
+        licence="CC0",
+        provider="Swiss Federal Institute WSL",
+        url="https://chelsa-climate.org/",
+    ),
+    "lcz": Dataset(
+        title="Global map of local climate zones",
+        attribution="Global LCZ map v3 (Demuzere et al., 2022)",
+        licence="CC BY 4.0",
+        provider="Zenodo",
+        url="https://doi.org/10.5281/zenodo.8419340",
+    ),
+    "worldpop_age": Dataset(
+        title="WorldPop age and sex structure",
+        attribution="WorldPop R2025A age structure (WorldPop, University of Southampton)",
+        licence="CC BY 4.0",
+        provider="WorldPop, University of Southampton",
+        url="https://doi.org/10.5258/SOTON/WP00842",
+    ),
+    "grdi": Dataset(
+        title="Global Gridded Relative Deprivation Index (GRDI)",
+        attribution=(
+            "GRDI v1 (CIESIN, Columbia University; NASA SEDAC), whose SHDI layer "
+            "derives from Global Data Lab's SHDI v4.0"
+        ),
+        licence="CC BY 4.0; Global Data Lab terms (non-commercial use)",
+        provider="NASA SEDAC",
+        url="https://doi.org/10.7927/3xxe-ap97",
+    ),
+}
 #: The dataset each layer reads, by the layer's role.
 LAYER_DATASETS: dict[str, Dataset] = {
     slug: dataset for slug, (_, dataset) in _LAYERS.items()
@@ -484,4 +521,10 @@ def provision_apply(
     return Provisioned(feature_type_ids=ft, sources=src)
 
 
-__all__ = ["LAYER_DATASETS", "Dataset", "Provisioned", "provision_apply"]
+__all__ = [
+    "HEAT_DATASETS",
+    "LAYER_DATASETS",
+    "Dataset",
+    "Provisioned",
+    "provision_apply",
+]

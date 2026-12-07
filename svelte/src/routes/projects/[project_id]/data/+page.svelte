@@ -94,17 +94,19 @@
 
 	/** A satellite dataset and what was read from it. A scene is read by window
 	 *  from the provider, so there is no file to list: the reads are the card. */
-	type DatasetGroup = { key: string; title: string; reads: AssetRead[]; scenes: number };
+	/** `scenes`: null for a dataset that is not read by scene (a climate, a map of
+	 *  zones); its card then shows the release that was read. */
+	type DatasetGroup = { key: string; title: string; reads: AssetRead[]; scenes: number | null };
 	const datasets = $derived.by<DatasetGroup[]>(() => {
 		const built: DatasetGroup[] = [];
 		for (const read of assets.data?.reads ?? []) {
 			let group = built.find((g) => g.title === read.dataset);
 			if (!group) {
-				group = { key: `dataset:${read.dataset}`, title: read.dataset, reads: [], scenes: 0 };
+				group = { key: `dataset:${read.dataset}`, title: read.dataset, reads: [], scenes: null };
 				built.push(group);
 			}
 			group.reads.push(read);
-			group.scenes += read.scenes_found;
+			if (read.scenes_found != null) group.scenes = (group.scenes ?? 0) + read.scenes_found;
 		}
 		return built;
 	});
@@ -523,7 +525,9 @@
 						</div>
 						<div class="text-muted-foreground shrink-0 text-right text-xs">
 							<div class="text-foreground text-sm font-medium tabular-nums">
-								{m.data_read_scenes({ count: group.scenes })}
+								{group.scenes === null
+									? (first.release ?? '')
+									: m.data_read_scenes({ count: group.scenes })}
 							</div>
 							{m.data_read_layers({ count: group.reads.length })}
 						</div>
@@ -559,16 +563,24 @@
 								{#each group.reads as read (read.layer)}
 									<li class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
 										<span class="min-w-0 font-medium">{layerName(read.layer)}</span>
-										<span class="text-muted-foreground text-xs tabular-nums">
-											{formatCalendarDate(read.period_from)} – {formatCalendarDate(read.period_to)}
-										</span>
-										<span class="text-muted-foreground text-xs tabular-nums">
-											{#if read.scenes_found === 0}
-												{m.data_read_no_scene()}
-											{:else}
-												{m.data_read_scenes({ count: read.scenes_found })}
-											{/if}
-										</span>
+										{#if read.period_from}
+											<span class="text-muted-foreground text-xs tabular-nums">
+												{formatCalendarDate(read.period_from)} – {formatCalendarDate(
+													read.period_to
+												)}
+											</span>
+										{/if}
+										{#if read.scenes_found != null}
+											<span class="text-muted-foreground text-xs tabular-nums">
+												{#if read.scenes_found === 0}
+													{m.data_read_no_scene()}
+												{:else}
+													{m.data_read_scenes({ count: read.scenes_found })}
+												{/if}
+											</span>
+										{:else if read.release}
+											<span class="text-muted-foreground text-xs tabular-nums">{read.release}</span>
+										{/if}
 										{#if read.ingest?.completed_at}
 											<span class="text-muted-foreground text-xs tabular-nums">
 												{m.data_read_when({ when: formatDateTime(read.ingest.completed_at) })}
@@ -577,9 +589,11 @@
 									</li>
 								{/each}
 							</ul>
-							<p class="text-muted-foreground text-xs">
-								{m.data_read_note()}
-							</p>
+							{#if group.scenes !== null}
+								<p class="text-muted-foreground text-xs">
+									{m.data_read_note()}
+								</p>
+							{/if}
 						</div>
 
 						<div class="flex flex-wrap gap-4 text-xs">
