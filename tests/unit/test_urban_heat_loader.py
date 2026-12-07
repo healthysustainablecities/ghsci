@@ -761,8 +761,15 @@ def test_layers_of_different_seasons_stop_heat(
     upstreams["landsat_hot_season"].applied["features"] = [
         sentinel.model_copy(update={"attributes_json": moved})
     ]
-    with pytest.raises(ValueError, match="different seasons.*Run again"):
+    # pinned apart (a Green space setting moved one, or an update check reached
+    # one layer only): running again would fail the same way, so the failure
+    # offers the update check, which moves both to one season
+    from ghsci.loaders.pins import SourcePinUnavailable
+
+    with pytest.raises(SourcePinUnavailable, match="different seasons") as raised:
         UrbanHeatLoader().derive(s2.context(tmp_path, scale_m=200.0), upstreams)
+    assert raised.value.error_code == "source_pin_unavailable"
+    assert raised.value.dataset == "hot season"
 
 
 def test_every_project_plans_the_loader() -> None:

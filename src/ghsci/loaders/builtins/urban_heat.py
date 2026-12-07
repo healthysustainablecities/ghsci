@@ -7,8 +7,9 @@ loader of its own for the region's hot season (``ghsci.loaders.builtins.hot_seas
 - ``s2_hot_season``: NDVI and NDBI, on 40 m pixels, water masked as well as cloud.
 
 It searches no scene and builds no composite. The season is the one the two layers were
-built for; if they differ (a run that crossed the day after a season ended) the loader
-stops, and the next run agrees.
+built for. Each layer pins its own, so they can differ (a Green space setting moved one
+layer's, or an update check reached one layer only); the loader then fails as
+``SourcePinUnavailable``, whose remedy, the update check, moves both to one season.
 
 Scene masks miss water: under thin cloud a sea pixel can pass as clear land, and with
 every other scene of it masked as water, that one reading is its whole season. So a pixel
@@ -639,10 +640,15 @@ class UrbanHeatLoader:
         landsat = Layer.from_upstream(upstreams[LANDSAT_HOT_SEASON], LANDSAT_HOT_SEASON)
         sentinel2 = Layer.from_upstream(upstreams[S2_HOT_SEASON], S2_HOT_SEASON)
         if landsat.period != sentinel2.period:
-            raise ValueError(
-                "UrbanHeatLoader: the two hot-season layers were built for different "
-                f"seasons ({landsat.period} and {sentinel2.period}): a season ended "
-                "between them. Run again."
+            # Each layer pins its own season: a setting that chooses one layer's
+            # (Green space's cloud limit), or an update check that reached one
+            # layer only, leaves them apart, and every rerun reads the same two
+            # pins. The update check resolves both from one day, legacy's rule.
+            raise SourcePinUnavailable(
+                "hot season",
+                "the two hot-season layers were built for different seasons "
+                f"({landsat.period} and {sentinel2.period}); check for source "
+                "updates to bring both to the latest season",
             )
         start, end = sentinel2.period
         details: dict[str, Any] = {
