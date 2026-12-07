@@ -32,7 +32,7 @@ from ghsci.indicators.idl import (
     IndicatorResultInput,
     ObservationInput,
 )
-from ghsci.loaders.builtins.urban_heat import OWN_PIXELS
+from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
 
 Pillar = Literal["exposure", "sensitivity", "adaptive_capability"]
 

@@ -28,7 +28,7 @@ Not a goal: a finer index. Not allowed: any computed figure reading the finer va
 ## Design
 
 - Loader (`loaders/builtins/urban_heat.py`): `_measured` returns the squares' values and the cells' own from the
-  same land pixels, one read. `OWN_PIXELS = "_cell"` is the one mark, defined here.
+  same land pixels, one read. `OWN_PIXELS = "_cell"` is the one mark, in `_heat_keys.py`, a module that imports nothing so that reading it does not tie every indicator's code hash to the loader.
 - Indicators (`indicators/builtins/urban_heat.py`): `HeatInput.own_pixels` marks the four. Each gets a second grid
   indicator `urban_heat_<input>_cell`, tagged `metric_family=<the 1 km slug>`: one metric, its map from the cell, its
   city figure from the squares. The 1 km grid indicator stays, unpublished, because the scores and the city rollup

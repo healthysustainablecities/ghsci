@@ -43,7 +43,7 @@ from ghsci.indicators._metric_labels import (
 from ghsci.indicators.decorator import IndicatorDefinitionError, IndicatorSpec
 from ghsci.indicators.idl import IndicatorResultInput, ObservationInput
 from ghsci.indicators.registry import IndicatorRegistry, indicator_registry
-from ghsci.loaders.builtins.urban_heat import OWN_PIXELS
+from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
 
 # Finest → coarsest. ``sample_point`` ⊂ ``grid_cell`` ⊂ ``region``.
 _GRAIN_ORDER = {"sample_point": 0, "grid_cell": 1, "region": 2}

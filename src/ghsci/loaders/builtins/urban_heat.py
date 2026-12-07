@@ -71,6 +71,7 @@ from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.imagery.layers import Layer
 from ghsci.loaders.builtins import _age_structure, _grdi, _upstreams
+from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
 from ghsci.loaders.builtins._layer_roles import (
     HOT_SEASON_RECIPE_VERSION,
     HOT_SEASON_SENTINEL2_RES_M,
@@ -97,10 +98,6 @@ _LAND_SHARE_KEY = "heat_land_share"
 _LCZ_KEY = "lcz_rank"
 _VULNERABLE_KEY, _DEPENDENCY_KEY = "popv_pct", "cdr"
 _SEASON_KEYS = ("hot_season_start", "hot_season_end")
-
-#: What marks a satellite layer measured on a cell's own pixels, beside the same key
-#: on the squares of the index.
-OWN_PIXELS = "_cell"
 
 
 def _own(layers: dict[str, str]) -> dict[str, str]:
@@ -544,7 +541,6 @@ class UrbanHeatLoader:
 
 __all__ = [
     "OBSERVATION_KEYS",
-    "OWN_PIXELS",
     "UrbanHeatExpectations",
     "UrbanHeatLoader",
     "UrbanHeatLoaderParams",

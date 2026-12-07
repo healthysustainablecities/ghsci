@@ -18,7 +18,7 @@ from ghsci.indicators.builtins._params import HeatIndexParams
 from ghsci.indicators.config import indicator_params_by_slug
 from ghsci.indicators.idl import IndicatorResultInput, ObservationInput
 from ghsci.indicators.metrics import published_metrics
-from ghsci.loaders.builtins.urban_heat import OWN_PIXELS
+from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
 from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
 from ghsci.settings.urban_heat import UrbanHeatConfig
