@@ -524,11 +524,13 @@
 							<h2 class="min-w-0 truncate font-semibold leading-tight">{group.title}</h2>
 						</div>
 						<div class="text-muted-foreground shrink-0 text-right text-xs">
-							<div class="text-foreground text-sm font-medium tabular-nums">
-								{group.scenes === null
-									? (first.release ?? '')
-									: m.data_read_scenes({ count: group.scenes })}
-							</div>
+							{#if group.scenes !== null || first.release}
+								<div class="text-foreground text-sm font-medium tabular-nums">
+									{group.scenes === null
+										? first.release
+										: m.data_read_scenes({ count: group.scenes })}
+								</div>
+							{/if}
 							{m.data_read_layers({ count: group.reads.length })}
 						</div>
 					{/snippet}

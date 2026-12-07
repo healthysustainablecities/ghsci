@@ -1,6 +1,7 @@
 """``GET /api/v1/projects/{project_id}/assets`` — the project's file-asset
-inventory (the "Data" page), and the satellite scenes it read, of which no
-file is kept (``reads``; see :func:`asset_reads`).
+inventory (the "Data" page), and what it read without a file of it being
+recorded: satellite scenes, the climate, and the other data urban heat uses
+(``reads``; see :func:`asset_reads`).
 
 Lists ``catalog.file_asset`` rows (newest-first), each joined with its
 ``catalog.data_source`` citation block so the UI can show provenance
@@ -426,17 +427,21 @@ def _heat_reads(project_backend: ProjectBackend) -> list[AssetRead]:
         return []
     run = max(runs, key=_recency)
     said = run.details_json
+    written = set(said.get("keys_written") or [])
     people = said.get("worldpop") or {}
+    # A dataset is listed for what the run wrote from it, not for what it tried:
+    # a city outside GRDI's extent, or a country file with no value over it, reads
+    # the dataset and writes nothing.
     releases = {
-        "lcz": said.get("lcz_version"),
+        "lcz": said.get("lcz_version") if "lcz_rank" in written else None,
         "worldpop_age": (
-            f"{people.get('release')}, {people.get('year')}"
-            if people.get("countries")
+            f"{people.get('release')}, year {people.get('year')}"
+            if written & {"popv_pct", "cdr"}
             else None
         ),
         "grdi": (
             (said.get("grdi") or {}).get("version")
-            if "grdi" in said and not said["grdi"].get("missing_files")
+            if written & {"shdi", "imr"}
             else None
         ),
     }
@@ -496,8 +501,8 @@ async def list_assets(
     request: Request,
     zone: Annotated[FileAssetZone | None, Query()] = None,
 ) -> Response:
-    """The project's file-asset inventory, newest-first, and the satellite scenes
-    it read (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the
+    """The project's file-asset inventory, newest-first, and what it read with no
+    file recorded (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the
     project DB."""
 
     def _build() -> AssetListResponse:

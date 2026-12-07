@@ -156,16 +156,20 @@ class _HeatBackend(_Backend):
         self.source_catalog = SimpleNamespace(list=lambda: [heat])
         self.ingestion_run.list_by_source = (  # type: ignore[attr-defined]
             lambda source_id, *, status=None: [
-                run for run in heat_runs if source_id == heat.id
+                run
+                for run in heat_runs
+                if source_id == heat.id and status in (None, run.status)
             ]
         )
 
 
-def _heat_run(details: dict[str, Any], *, minutes: int = 0) -> Any:
+def _heat_run(
+    details: dict[str, Any], *, minutes: int = 0, status: str = "succeeded"
+) -> Any:
     at = datetime(2026, 12, 7, 12, minutes, tzinfo=UTC)
     return SimpleNamespace(
         id=uuid4(),
-        status="succeeded",
+        status=status,
         started_at=at,
         completed_at=at,
         error=None,
@@ -178,6 +182,7 @@ FULL = {
     "lcz_version": "v3.0.0",
     "worldpop": {"release": "R2025A", "year": 2025, "countries": ["CZE"]},
     "grdi": {"version": "v1", "missing_files": []},
+    "keys_written": ["lst_c", "lcz_rank", "popv_pct", "cdr", "shdi", "imr"],
 }
 
 
@@ -194,21 +199,28 @@ def test_urban_heat_lists_the_three_datasets_it_read() -> None:
     assert (zones.release, zones.license) == ("v3.0.0", "CC BY 4.0")
     assert zones.scenes_found is None and zones.period_from is None
     assert zones.ingest is not None and zones.ingest.status == "succeeded"
-    assert reads[HEAT_DATASETS["worldpop_age"].title].release == "R2025A, 2025"
+    # the year whose files were read, said as one
+    assert reads[HEAT_DATASETS["worldpop_age"].title].release == "R2025A, year 2025"
     assert reads[HEAT_DATASETS["grdi"].title].release == "v1"
 
 
-def test_a_dataset_urban_heat_could_not_read_is_not_listed() -> None:
-    """No country WorldPop publishes, and no copy of GRDI on the server: the run
-    says so, and the page must not credit what was not read."""
-    partial = {
-        "lcz_version": "v3.0.0",
-        "worldpop": {"release": "R2025A", "year": 2025, "countries": []},
-        "grdi": {"version": "v1", "missing_files": ["shdi.tif"]},
-    }
-    reads = _datasets(asset_reads(_HeatBackend({}, [_heat_run(partial)])))
+def test_a_dataset_is_listed_for_what_the_run_wrote_from_it() -> None:
+    """Not for what it tried: with every GRDI file on the server and a city outside
+    GRDI's extent, the run reads the files and writes nothing, and the page must
+    not credit it. The same for a country file with no value over the city."""
+    tried = FULL | {"keys_written": ["lst_c", "lcz_rank"]}
+    reads = _datasets(asset_reads(_HeatBackend({}, [_heat_run(tried)])))
     assert list(reads) == [HEAT_DATASETS["lcz"].title]
+    nothing = FULL | {"keys_written": ["lst_c"]}
+    assert _datasets(asset_reads(_HeatBackend({}, [_heat_run(nothing)]))) == {}
     assert asset_reads(_HeatBackend({}, [])) == []
+
+
+def test_a_run_that_did_not_succeed_says_nothing_of_what_was_read() -> None:
+    good = _heat_run(FULL | {"lcz_version": "v2"}, minutes=1)
+    failed = _heat_run(FULL, minutes=9, status="failed")
+    reads = _datasets(asset_reads(_HeatBackend({}, [good, failed])))
+    assert reads[HEAT_DATASETS["lcz"].title].release == "v2"
 
 
 def test_the_run_that_settled_last_is_the_one_read_from() -> None:

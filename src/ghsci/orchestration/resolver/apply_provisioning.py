@@ -39,8 +39,8 @@ _UNKNOWN_CITATION = {
 
 @dataclass(frozen=True)
 class Dataset:
-    """A dataset a layer loader reads scenes of: what its source row says (title,
-    attribution, licence), and who publishes it where, for the Data page."""
+    """A dataset a step reads: its name, credit and licence (for a layer loader,
+    what its source row says), and who publishes it where, for the Data page."""
 
     title: str
     attribution: str
@@ -70,27 +70,28 @@ _LAYERS = {
     "landsat_hot_season": ("Surface temperature, hot season", _LANDSAT),
     "s2_hot_season": ("Vegetation and built-up, hot season", _SENTINEL2),
 }
-#: What urban heat reads besides the satellite images, for the Data page: each
-#: dataset's own name, credit and licence, as its reader's module states them
-#: (``imagery/chelsa``, ``imagery/lcz``, ``_age_structure``, ``_grdi``). Credits are
-#: not read from here: they stay the ``urban_heat`` source row's.
+#: What urban heat reads besides the satellite images, for the Data page. Credit,
+#: licence and DOI are the ones each dataset's reader states (``imagery/chelsa``,
+#: ``imagery/lcz``, ``_age_structure``, ``_grdi``) and the ``urban_heat`` source row
+#: below credits; the publisher and CHELSA's address are added here. Credits are
+#: not read from this table: they stay the source row's.
 HEAT_DATASETS: dict[str, Dataset] = {
     "chelsa": Dataset(
         title="CHELSA V2.1 monthly maximum temperature, 1981-2010",
         attribution="CHELSA V2.1 (Karger et al.)",
         licence="CC0",
-        provider="Swiss Federal Institute WSL",
+        provider="Swiss Federal Institute for Forest, Snow and Landscape Research WSL",
         url="https://chelsa-climate.org/",
     ),
     "lcz": Dataset(
         title="Global map of local climate zones",
         attribution="Global LCZ map v3 (Demuzere et al., 2022)",
         licence="CC BY 4.0",
-        provider="Zenodo",
+        provider="Demuzere et al., through Zenodo",
         url="https://doi.org/10.5281/zenodo.8419340",
     ),
     "worldpop_age": Dataset(
-        title="WorldPop age and sex structure",
+        title="WorldPop age structure",
         attribution="WorldPop R2025A age structure (WorldPop, University of Southampton)",
         licence="CC BY 4.0",
         provider="WorldPop, University of Southampton",

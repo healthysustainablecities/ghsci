@@ -5800,7 +5800,7 @@
           "assets"
         ],
         "summary": "List Assets",
-        "description": "The project's file-asset inventory, newest-first, and the satellite scenes\nit read (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
+        "description": "The project's file-asset inventory, newest-first, and what it read with no\nfile recorded (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
         "operationId": "list_assets",
         "security": [
           {

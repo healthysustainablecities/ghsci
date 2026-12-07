@@ -90,8 +90,9 @@ the loader, so every project would run it again.
 - CHELSA is a read of each hot-season layer whose feature says its season came from the
   climate (`season.rule = chelsa_tasmax`); a season set by hand reads none.
 - The zones map, WorldPop's age structure and GRDI are reads of `urban_heat`, taken from
-  the details of its run that settled last: listed only when that run says it read them
-  (a country WorldPop publishes; no GRDI file missing).
+  the details of its run that settled last: listed only when that run wrote observations
+  from them (`keys_written`). What it tried to read is not enough: a city outside GRDI's
+  extent reads the files and writes nothing (found in review).
 - Each dataset's name, credit, licence and address are one table beside the layers'
   (`HEAT_DATASETS`), written from what the reader's own module states. Credits are not
   read from it: they stay the `urban_heat` source row's.

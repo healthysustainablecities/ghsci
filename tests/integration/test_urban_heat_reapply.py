@@ -244,7 +244,11 @@ def test_the_data_page_lists_the_scenes_each_layer_read(
     s2.static_layers(tmp_path, monkeypatch)
     _apply(backends, tmp_path, "first")
 
-    reads = {read.layer: read for read in asset_reads(project_backend)}
+    reads = {
+        read.layer: read
+        for read in asset_reads(project_backend)
+        if read.scenes_found is not None
+    }
     assert set(reads) >= {"landsat_hot_season", "s2_hot_season"}
     for slug, dataset in (
         ("landsat_hot_season", "Landsat Collection 2 Level-2"),
