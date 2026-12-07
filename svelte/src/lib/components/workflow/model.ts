@@ -59,9 +59,9 @@ export type WorkflowTaskView = {
 	group?: TaskGroup | IndicatorFamily;
 	/** The source a queued step cannot start without, while it is not there. */
 	waitingOn?: string | null;
-	/** The step is a source download: done with nothing fetched, its file was
-	 *  already here. */
-	isDownload?: boolean;
+	/** Done without fetching or building anything: its result was already here.
+	 *  The same for every source, a download or a satellite layer. */
+	reused?: boolean;
 };
 
 /** Data preparation reads as two stages, as a run does in a pipeline tool: what is
@@ -133,7 +133,7 @@ export function taskStatus(
 		download?: TaskDownloadView | null;
 		bytesDownloaded?: number | null;
 		attempt?: number;
-		isDownload?: boolean;
+		reused?: boolean;
 	} & Timed,
 	now: number,
 	/** The step's phase has stopped (`phaseHalted`): nothing in it runs or will. */
@@ -166,11 +166,12 @@ export function taskStatus(
 				? { icon: 'waiting', text: `Waiting on ${task.waitingOn}` }
 				: { icon: 'queued', text: 'Queued' };
 		case 'succeeded': {
-			if (!task.isDownload) return { icon: 'done', text: duration ?? 'Completed' };
-			// A download step that fetched nothing found its file already here.
 			const bytes = task.bytesDownloaded || task.download?.bytesTotal || task.download?.bytesDone;
-			if (!bytes) return { icon: 'cached', text: 'Cached' };
-			return { icon: 'done', text: [megabytes(bytes), duration].filter(Boolean).join(' · ') };
+			if (!bytes && task.reused) return { icon: 'cached', text: 'Cached' };
+			return {
+				icon: 'done',
+				text: [bytes ? megabytes(bytes) : null, duration].filter(Boolean).join(' · ') || 'Completed'
+			};
 		}
 		case 'failed':
 			return { icon: 'failed', text: ['Stopped', duration].filter(Boolean).join(' · ') };

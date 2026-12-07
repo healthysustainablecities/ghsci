@@ -83,6 +83,7 @@ def test_a_worker_that_exits_without_reporting_is_settled(
     tasks = [
         SimpleNamespace(id="running", status="running"),
         SimpleNamespace(id="done", status="succeeded"),
+        SimpleNamespace(id="waiting", status="pending"),
     ]
     settled: list[tuple[str, str, str | None]] = []
     backend = SimpleNamespace(
@@ -111,7 +112,13 @@ def test_a_worker_that_exits_without_reporting_is_settled(
 
     assert finalized["status"] == status
     assert handle.terminal_status == status
-    assert settled == [("running", status, finalized["error"])]
+    # What was cut did not finish, and says why the worker stopped; what never
+    # started did not run. Failing it too listed every later step as a failed one.
+    unstarted = "cancelled" if status == "cancelled" else "skipped"
+    assert settled == [
+        ("running", status, finalized["error"]),
+        ("waiting", unstarted, finalized["error"]),
+    ]
     if error is None:
         assert finalized["error"] is None
     else:

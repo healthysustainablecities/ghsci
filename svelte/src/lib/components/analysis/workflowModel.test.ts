@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loaderGroup } from './workflowModel';
+import { foundAlreadyHere, loaderGroup } from './workflowModel';
 
 describe('the stage of a data-preparation step', () => {
 	it('gets what comes from outside the app', () => {
@@ -31,5 +31,29 @@ describe('the stage of a data-preparation step', () => {
 			'derived.air_quality.derive'
 		])
 			expect([ref, loaderGroup(ref)]).toEqual([ref, 'build']);
+	});
+});
+
+describe('a step that found its result already here', () => {
+	it('is any step that reused its result or its cached file, satellite layers included', () => {
+		expect(foundAlreadyHere('derived.ndvi_year.derive', { reused_ingestion: 1 })).toBe(true);
+		expect(foundAlreadyHere('derived.landsat_hot_season.derive', { artifact_cache_hit: 1 })).toBe(
+			true
+		);
+		expect(foundAlreadyHere('derived.gtfs.download', { artifact_cache_hit: 1 })).toBe(true);
+	});
+
+	it('is a download that fetched nothing, as before', () => {
+		expect(foundAlreadyHere('OpenStreetMap.osm.download', {})).toBe(true);
+		expect(foundAlreadyHere('OpenStreetMap.osm.download', undefined)).toBe(true);
+	});
+
+	it('is not a step that built or fetched anything', () => {
+		expect(
+			foundAlreadyHere('derived.gtfs.derive', { artifact_cache_built: 1, artifact_cache_hit: 1 })
+		).toBe(false);
+		expect(foundAlreadyHere('derived.ndvi_year.derive', { artifact_cache_forced: 1 })).toBe(false);
+		expect(foundAlreadyHere('derived.osm.download', { bytes_downloaded: 5 })).toBe(false);
+		expect(foundAlreadyHere('derived.network.derive', {})).toBe(false);
 	});
 });
