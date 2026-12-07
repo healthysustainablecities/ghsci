@@ -511,7 +511,7 @@ fails open: a fault degrades to the source. See `CACHING.md`.
 |---|---|---|---|
 | `enabled` | `bool` | `True` | Global kill-switch; `False` disables all caching (debugging). |
 | `dir` | `Path` | `<data_dir>/cache` | Root for `file` backends. **Derived from `storage.data_dir`** unless set explicitly. Must be persistent (not `/tmp`), but is disposable. |
-| `loader_max_bytes` | `int` | `21474836480` (20 GiB) | Startup and periodic physical-byte LRU budget for catalog-managed shared loader payloads such as OSM PBF extracts. Minimum 512 MiB. Does not evict per-project derived artifacts. |
+| `loader_max_bytes` | `int` | `21474836480` (20 GiB) | Startup and periodic physical-byte LRU budget for catalog-managed shared loader payloads such as OSM PBF extracts. Minimum 512 MiB. Does not evict per-project derived artifacts, nor a payload a project pin names (`cache_retained_artifacts`), so the cache can stay above it while pins hold more. |
 | `geocoding` | `CacheNamespacePolicy` | `file`, 7 days | Persisted to disk so a restart serves a previously-resolved boundary without re-hitting Nominatim — whose usage policy *requires* result caching. |
 | `region_preview` | `CacheNamespacePolicy` | `file`, 30 days | Region preview geometry. |
 | `gtfs_check` | `CacheNamespacePolicy` | `file`, 6 hours, `threshold=4096` | One GTFS feed's facts for one study area (stops inside it, dates, modes), from `GET /projects/{id}/gtfs/feeds/…`, a feed's trips per date, from `GET /projects/{id}/gtfs/days`, and an added feed's full check. The catalogue's hosted copies refresh about daily. |

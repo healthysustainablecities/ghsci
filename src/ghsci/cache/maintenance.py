@@ -181,6 +181,14 @@ def enforce_shared_cache_budget(
 
     resolved_root = root.resolve()
     garbage = collect_shared_cache_garbage(root, repository)
+    # Bytes a project pin names are never budget candidates: the provider
+    # replaces its file under the same URL (Geofabrik, daily), so once gone they
+    # cannot be fetched again and the project cannot rerun to the same results.
+    # They become ordinary cache when no pin names them (cache_retained_artifacts
+    # follows the pins). They still count toward the total.
+    pinned = {
+        artifact.artifact_key for artifact in repository.list_retained_artifacts()
+    }
     candidates: list[tuple[CacheArtifactRecord, Path, int]] = []
     total = 0
     for artifact in repository.list_artifacts():
@@ -191,7 +199,8 @@ def enforce_shared_cache_budget(
             continue
         size = _filesystem_bytes(landing)
         total += size
-        candidates.append((artifact, landing, size))
+        if artifact.artifact_key not in pinned:
+            candidates.append((artifact, landing, size))
 
     before = total
     removed = 0
