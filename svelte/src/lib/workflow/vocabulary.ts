@@ -50,55 +50,62 @@ export function phaseActivity(phaseKey: string | null | undefined): string {
 	return PHASES[phaseKey as keyof typeof PHASES]?.active ?? '';
 }
 
-/** Data-preparation steps, named the way a pipeline names its steps: a verb and
- *  what it makes. Keyed by the loader's integration role — the middle segment of
- *  a `provider.role.step|step` node_ref; provider and steps are addressing. */
+/** Data-preparation steps, named by the thing each one gets or makes: the panel's
+ *  stage title ("Get data", "Build") says what is done to it. Keyed by the loader's
+ *  integration role — the middle segment of a `provider.role.step|step` node_ref;
+ *  provider and steps are addressing. */
 const STEPS: Record<string, string> = {
-	region: 'Load boundary',
-	osm: 'Prepare study area',
-	network: 'Build street network',
-	open_space: 'Extract open space',
-	ndvi_year: 'NDVI, year (Sentinel-2)',
-	greenness: 'Measure vegetation greenness',
-	custom_areas: 'Load custom areas',
-	landsat_hot_season: 'Surface temperature, hot season (Landsat)',
-	s2_hot_season: 'Vegetation and built-up, hot season (Sentinel-2)',
-	urban_heat: 'Measure urban heat',
-	poi: 'Extract destinations',
-	raster_grid: 'Build population grid',
-	gtfs: 'Build transit stops',
-	sample_points: 'Generate sample points'
+	region: 'Boundary',
+	custom_areas: 'Custom areas',
+	ndvi_year: 'Sentinel-2 images, year',
+	landsat_hot_season: 'Landsat images, hot season',
+	s2_hot_season: 'Sentinel-2 images, hot season',
+	osm: 'Map features',
+	raster_grid: 'Population grid',
+	network: 'Street network',
+	sample_points: 'Sample points',
+	poi: 'Destinations',
+	gtfs: 'Transit stops',
+	open_space: 'Open spaces',
+	greenness: 'Greenness per grid cell',
+	urban_heat: 'Heat data per grid cell'
 };
 
-/** The dataset each online source download fetches, by the role that needs it. */
+/** The datasets with a download step of their own, by the role that reads them. */
 const SOURCES: Record<string, string> = {
 	osm: 'OpenStreetMap',
 	raster_grid: 'Population',
-	gtfs: 'GTFS'
+	gtfs: 'Transit timetable'
 };
 
-/** The loaders whose product is a stored raster layer that other steps read: the
- *  panel lists them apart, between the sources and the processing. */
-export const LAYER_ROLES: readonly string[] = ['ndvi_year', 'landsat_hot_season', 's2_hot_season'];
+/** The loaders whose step is in the panel's "Get data" stage beside the downloads:
+ *  each brings in something from outside the app (the boundary and the custom areas
+ *  the project names, the satellite images read from their provider). */
+export const FETCHED_ROLES: readonly string[] = [
+	'region',
+	'custom_areas',
+	'ndvi_year',
+	'landsat_hot_season',
+	's2_hot_season'
+];
 
-/** The order the panel lists steps in: what a step reads comes before it. A run
- *  may build in another order (a layer needs only the boundary, so it can run
- *  before OpenStreetMap is processed); this is how the steps read, not when. */
+/** The order the panel lists steps in, within each stage: the same from run to
+ *  run, so a row is always in the same place. A run may work in another order. */
 export const LOADER_ORDER = [
 	'region',
+	'custom_areas',
 	'osm',
+	'raster_grid',
 	'network',
+	'sample_points',
+	'poi',
+	'gtfs',
 	'open_space',
 	'ndvi_year',
 	'greenness',
-	'custom_areas',
-	'poi',
-	'raster_grid',
 	'landsat_hot_season',
 	's2_hot_season',
-	'urban_heat',
-	'gtfs',
-	'sample_points'
+	'urban_heat'
 ];
 
 export function loaderRole(nodeRef: string): string {
@@ -285,7 +292,8 @@ const LOADER_NOUNS: Record<string, () => string> = {
 	sample_points: m.map_layer_sample_point
 };
 
-/** A raster layer by what it holds, as the workflow panel names it. */
+/** A raster layer by what it holds: the picture, as the map's layer list names it
+ *  (the workflow panel names the images it is made from, `STEPS`). */
 export function layerName(role: string): string {
 	return LOADER_NOUNS[role]?.() ?? sentenceCase(role);
 }

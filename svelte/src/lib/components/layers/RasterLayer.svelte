@@ -158,12 +158,12 @@
 			class="bg-popover text-popover-foreground border-border rounded-lg border px-2.5 py-2 text-xs shadow-md"
 			data-testid="raster-value"
 		>
-			<span class="text-muted-foreground"
-				>{CATALOG_BY_SLUG[layer.type_slug]?.name ?? layer.name}</span
-			>
-			<span class="ml-2 font-medium tabular-nums"
-				>{formatRasterValue(read.value, layer.value_unit)}</span
-			>
+			<span class="text-muted-foreground">
+				{CATALOG_BY_SLUG[layer.type_slug]?.name ?? layer.name}
+			</span>
+			<span class="ml-2 font-medium tabular-nums">
+				{formatRasterValue(read.value, layer.value_unit)}
+			</span>
 		</div>
 	</Popup>
 {/if}

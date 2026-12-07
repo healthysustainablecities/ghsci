@@ -5,7 +5,7 @@ import type { TaskGroup, WorkflowPhaseView } from '#lib/components/workflow/mode
 import { topicCard, type Topic } from '#lib/components/indicators/families.js';
 import { activePhase } from '#lib/workflow/phase.js';
 import {
-	LAYER_ROLES,
+	FETCHED_ROLES,
 	LOADER_ORDER,
 	isDownloadStep,
 	loaderRole,
@@ -52,16 +52,14 @@ function taskLabel(
 
 type DetailTask = components['schemas']['TaskSummary'];
 
-/** Where a loader step sits: the boundary first (every download needs it), then
- *  the source downloads, the raster layers, then the processing steps. */
-function loaderGroup(nodeRef: string): TaskGroup {
-	if (isDownloadStep(nodeRef)) return 'sources';
-	const role = loaderRole(nodeRef);
-	if (role === 'region') return 'setup';
-	return LAYER_ROLES.includes(role) ? 'layers' : 'processing';
+/** Which stage a loader step is in: what comes from outside the app (a download,
+ *  the boundary and the custom areas the project names, the satellite images),
+ *  or what the app makes from it. */
+export function loaderGroup(nodeRef: string): TaskGroup {
+	return isDownloadStep(nodeRef) || FETCHED_ROLES.includes(loaderRole(nodeRef)) ? 'get' : 'build';
 }
 
-/** Run order, not node_ref order: the API sorts by key, which put the
+/** The panel's order, not node_ref order: the API sorts by key, which put the
  *  boundary after the population grid. Unknown roles keep their place at the
  *  end. */
 function loaderRank(nodeRef: string): number {
@@ -75,7 +73,7 @@ function taskViews(
 	topics: readonly Topic[]
 ) {
 	const loaders = tasks.every((task) => task.task_kind === 'loader_step');
-	// A processing step waits on its own source until that download is done.
+	// A build step waits on its own source until that download is done.
 	const pendingSources = new Set(
 		tasks
 			.filter((task) => isDownloadStep(task.node_ref) && task.status !== 'succeeded')
@@ -108,7 +106,8 @@ function taskViews(
 				: null,
 			bytesDownloaded: task.performance_json?.counters?.bytes_downloaded ?? null,
 			group,
-			waitingOn: group === 'processing' && pendingSources.has(role) ? sourceName(role) : null,
+			waitingOn: group === 'build' && pendingSources.has(role) ? sourceName(role) : null,
+			isDownload: !indicator && isDownloadStep(task.node_ref),
 			// Producers before the composites that read them, as Settings orders them.
 			rank: loaders ? loaderRank(task.node_ref) : (entry?.order ?? Number.MAX_SAFE_INTEGER)
 		};
