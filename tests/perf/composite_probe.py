@@ -8,9 +8,10 @@ GeoPandas reads. Prints one JSON line. ``green`` is a cold run of the loader's o
 composite (``reviewed``); ``heat`` is urban heat's NDVI and NDBI as that loader built
 them at 10 m, with no block store. ``heat_probe.py`` builds them as it does now.
 
-A script, not a test: it reads a year of scenes. It imports only names older than the
-40 m read, so the same file runs against an earlier checkout
-(``PYTHONPATH=<checkout>/src:.``) and two digests can be compared. On a checkout that
+A script, not a test: it reads a year of scenes. Run against an earlier checkout
+(``PYTHONPATH=<checkout>/src:.``), two digests can be compared; before
+``ghsci.imagery.grid`` and ``ghsci.imagery.scl`` existed, ``Grid`` was imported from
+``read`` and ``SCL_EXCLUDED`` from ``composite``. On a checkout that
 warps the scene classification, ``wire_mb`` leaves those bytes out: the block store
 never saw them.
 """
@@ -33,6 +34,8 @@ import rasterio
 from rasterio.warp import transform_bounds
 
 from ghsci.imagery import composite, read, sentinel2
+from ghsci.imagery.grid import Grid
+from ghsci.imagery.scl import SCL_EXCLUDED
 from ghsci.imagery.stac import gdal_env, item_crs
 from tests._support import sentinel2 as s2
 
@@ -148,9 +151,7 @@ def green(region: Any, res: float, year: int) -> dict[str, Any]:
 def heat(region: Any, start: str, end: str) -> dict[str, Any]:
     items = sentinel2.search(STAC, "sentinel-2-c1-l2a", region.bounds, start, end, 90.0)
     crs = collections.Counter(item_crs(i) for i in items).most_common(1)[0][0]
-    grid = read.Grid.covering(
-        crs, transform_bounds("EPSG:4326", crs, *region.bounds), 10.0
-    )
+    grid = Grid.covering(crs, transform_bounds("EPSG:4326", crs, *region.bounds), 10.0)
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "indices.tif"
         began = time.perf_counter()
@@ -160,7 +161,7 @@ def heat(region: Any, start: str, end: str) -> dict[str, Any]:
             sentinel2.index_pass(
                 grid,
                 [("nir", "red"), ("swir16", "nir")],
-                composite.SCL_EXCLUDED | {6},  # water, as urban heat masks it
+                SCL_EXCLUDED | {6},  # water, as urban heat masks it
             ),
             out,
             layers=2,

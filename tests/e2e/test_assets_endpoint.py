@@ -351,6 +351,7 @@ def test_assets_listing_gives_the_satellite_scenes_read_with_the_raw_files(
                 source_record_ref="ndvi_year",
                 attributes_json={
                     "period": ["2025-01-01", "2026-01-01"],
+                    "method": "legacy_ee",
                     "scenes_found": 279,
                     "scenes_with_clear_pixels": 270,
                 },
@@ -364,8 +365,9 @@ def test_assets_listing_gives_the_satellite_scenes_read_with_the_raw_files(
         assert body["items"] == []
         (read,) = body["reads"]
         assert read["layer"] == "ndvi_year"
-        assert read["dataset"] == "Sentinel-2 L2A"
-        assert read["provider"] != "derived"
+        # built by Earth Engine: its copy of the scenes, not Earth Search's
+        assert read["dataset"] == "Sentinel-2 L2A (harmonized)"
+        assert read["provider"] == "ESA Copernicus, through Google Earth Engine"
         assert (read["period_from"], read["period_to"]) == ("2025-01-01", "2025-12-31")
         assert read["scenes_found"] == 279
         # the run is not found: the page shows the read without it

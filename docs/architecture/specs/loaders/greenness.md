@@ -28,8 +28,10 @@ as observations: the green-space family (large public urban green space, LPUGS).
 It reads no scene and builds no raster. The layer is built and kept by
 [`NdviYearLoader`](ndvi_year.md), which this loader names as an upstream; the two profiles
 of [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md)
-(`reviewed` and `legacy_ee`) are that loader's `method`, and this one reads from the
-layer which of them built it.
+and the two Earth Engine methods of
+[ADR 0023](../../../adr/0023-green-index-from-earth-engine.md) (`reviewed`, `legacy_ee`,
+`legacy_ee_scl`) are that loader's `method`, and this one reads from the layer which of
+them built it.
 
 ## 2. Identity
 
@@ -50,7 +52,7 @@ layer which of them built it.
 - **Runs when** — always; the data source is registered with the `custom` role, as the
   other derived chain links
 - **Fails how** — optional (`required=False`). It reaches no service itself. When the
-  layer loader fails (a catalogue or image outage) this step is skipped: the phase
+  layer loader fails (a catalogue, image or Earth Engine outage, or no Earth Engine credential) this step is skipped: the phase
   succeeds with a warning, earlier observations stay current, and the next run tries
   again. It never runs without its layer, so an outage is never read as "no scene"
 
@@ -83,8 +85,8 @@ The single `derive` step:
    - `reviewed`: exactextract, coverage-weighted, the geometries reprojected into the
      composite's CRS: per geometry the mean NDVI over valid pixels, the valid share of
      its area, and the share of its valid pixels at or above `ndvi_threshold`.
-   - `legacy_ee`: over the pixels whose centre is inside the geometry, unweighted
-     (`ST_Clip` in legacy; `ghsci.imagery.legacy_ee.centre_means`). An open space is
+   - `legacy_ee`, `legacy_ee_scl`: over the pixels whose centre is inside the geometry,
+     unweighted (`ST_Clip` in legacy; `ghsci.imagery.green_ee.centre_means`). An open space is
      measured on its public part where the open-space loader kept one
      (`public_geometry_wkb_hex`, legacy's `geom_public`); `reviewed` measures the whole
      area.
@@ -96,16 +98,17 @@ The single `derive` step:
    Their lineage holds the year (the first year of the layer's period) and the first 16
    characters of the layer's key. `details_json` repeats from the layer what the report
    reads: the method, the year, the scenes found, the CRS, the pixel size, the scene
-   ids, `scenes_with_clear_pixels`, under `legacy_ee` `scenes_without_cloud_mask`; and
+   ids, `scenes_with_clear_pixels` (null under Earth Engine, which does not say); and
    adds the median clear observations per pixel and the outcome. Whether the composite
    was built or found, the recipe version and the catalogue address are in the layer
    loader's details.
 
-`tests/unit/test_imagery_value_pins.py` pins every observation of both methods on
-synthetic scenes; `tests/unit/test_legacy_ee_fixtures.py` holds the parks' means and the
-green share to the seven reference runs in `tests/fixtures/legacy_ee`, and
-`tests/integration/test_green_space_replica_live.py` (`GHSCI_NET_TESTS=1`) builds the
-layer from the real scenes for Olomouc and Djibouti and requires legacy's LPUGS sets.
+`tests/unit/test_imagery_value_pins.py` pins the observations on synthetic scenes;
+`tests/unit/test_legacy_ee_fixtures.py` holds the parks' means and the green share to the
+seven reference runs in `tests/fixtures/legacy_ee`, on legacy's own raster; and
+`tests/integration/test_green_space_earth_engine_live.py` (skipped without
+`GHSCI_EARTH_ENGINE__PROJECT`) asks Earth Engine for the seven cities on 2025 and requires
+legacy's raster and green parks.
 
 ## 5. Validation & expectations
 
@@ -135,11 +138,12 @@ Errors of the scene search and of the composite are [`NdviYearLoader`](ndvi_year
 
 | Capability | Status |
 | ---------- | ------ |
-| Extraction from the `ndvi_year` layer, both methods' zonal rules | Shipped |
+| Extraction from the `ndvi_year` layer, the zonal rules of `reviewed` and of the Earth Engine methods | Shipped |
 | LPUGS access indicators (destination `large_public_green_space`, reading `ndvi_green`) | Shipped |
 
 ## 8. References
 
 - [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md)
+- [ADR 0023](../../../adr/0023-green-index-from-earth-engine.md)
 - [`ndvi_year.md`](ndvi_year.md) — the layer this loader reads
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract

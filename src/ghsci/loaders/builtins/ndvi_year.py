@@ -3,15 +3,16 @@
 A layer loader (``ghsci.imagery.layers``): it builds the annual composite the
 green-space family reads, keeps it in the project's durable store, and emits one
 ``ndvi_year`` feature that points to the file. ``GreennessLoader`` names this loader
-as an upstream and only measures the file. ADR 0019 gives the two profiles that build
-the composite, chosen by ``method``. ``legacy_ee`` is legacy's own raster, defects
-included: see ``ghsci.imagery.legacy_ee``, which also gives its grid and extent. The
-rest of this docstring is ``reviewed``.
+as an upstream and only measures the file. ``method`` chooses who builds it (ADR 0023).
+``legacy_ee`` and ``legacy_ee_scl`` ask Earth Engine for legacy's own expression on
+legacy's grid, with the QA60 or the SCL cloud mask: see ``ghsci.imagery.green_ee``,
+whose scene ids are then the source. The rest of this docstring is ``reviewed``, the
+open-data pipeline (ADR 0019).
 
 For the project's year the loader takes every Sentinel-2 L2A scene (Earth Search
 ``sentinel-2-c1-l2a``) over the acquisition region with less than
 ``max_scene_cloud_pct`` scene cloud, masks each scene's non-clear pixels by its scene
-classification (``ghsci.imagery.composite.SCL_EXCLUDED``), and averages every clear
+classification (``ghsci.imagery.scl.SCL_EXCLUDED``), and averages every clear
 NDVI observation per 40 m pixel: the published LPUGS composite, on the buffered extent
 so open spaces at the region's edge are seen. Scenes of one satellite pass are the same
 observation where their tiles overlap, so a pixel counts once per pass
@@ -36,8 +37,9 @@ finds the composite writes the feature of the run that built it. With no scene t
 is no file: the sentinel says so (``path`` null, ``reason``), and the loaders
 downstream do what they do with no scene.
 
-The loader is optional, because a run of every project reads a public service. If
-the catalogue or the images cannot be reached, the step fails, the loaders that read
+The loader is optional, because a run of every project reads a remote service: Earth
+Search, or Earth Engine under its methods. If the scenes cannot be listed or read, or
+Earth Engine is not configured on the server, the step fails, the loaders that read
 the layer are skipped, the phase succeeds with a warning, what an earlier run wrote
 stays current, and the next run tries again.
 """
@@ -45,15 +47,17 @@ stays current, and the next run tries again.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pydantic import Field, field_validator
 
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
+from ghsci.imagery.grid import Grid
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._layer_roles import (
     NDVI_YEAR,
@@ -67,13 +71,12 @@ from ghsci.loaders.types import (
     LoaderContext,
     ResolvedSource,
 )
+from ghsci.settings.green_space import EARTH_ENGINE_METHODS
 
 _LOG = logging.getLogger(__name__)
 
-#: Moves every cached ``legacy_ee`` composite when the way one is built changes.
-RECIPE_VERSION = "2"
-#: The same for ``reviewed``: its own, so a change to one profile leaves the other's
-#: composites where they are.
+#: Moves every cached ``reviewed`` composite when the way one is built changes (the
+#: Earth Engine route has its own, ``green_ee.RECIPE_VERSION``).
 REVIEWED_RECIPE_VERSION = "3"
 TIF = "ndvi.tif"
 #: In file order: the mean of clear observations, and how many there were.
@@ -81,11 +84,12 @@ BANDS = ["ndvi", "ndvi_count"]
 
 
 class NdviYearLoaderParams(LayerParams, Sentinel2Search):
-    method: Literal["reviewed", "legacy_ee"] = "reviewed"
-    """The profile that builds the composite (ADR 0019)."""
+    method: Literal["reviewed", "legacy_ee", "legacy_ee_scl"]
+    """Who builds the composite: the open-data pipeline, or Earth Engine (ADR 0023).
+    No default: ``GreenSpaceConfig.method`` holds it."""
 
     metric_crs: str | None = None
-    """``legacy_ee``: the CRS of the 50 m grid (empty: the local UTM zone)."""
+    """Earth Engine: the CRS of the 50 m grid (empty: the local UTM zone)."""
 
     year: int = Field(ge=2017, le=2100)
     """Calendar year of the scenes averaged (Sentinel-2 L2A is global from 2017)."""
@@ -130,6 +134,21 @@ def _scene_source(p: NdviYearLoaderParams, bbox: tuple[float, ...]) -> ResolvedS
     )
 
 
+def _ee_source(p: NdviYearLoaderParams, bounds: tuple[float, ...]) -> ResolvedSource:
+    """The ids of the scenes Earth Engine averages over ``bounds``: the reuse key."""
+    from ghsci.imagery import green_ee
+
+    ids = green_ee.scene_ids(p.year, bounds, p.max_scene_cloud_pct)
+    return ResolvedSource(
+        source_key=f"{green_ee.COLLECTION}/{p.year}",
+        provider="earth_engine",
+        source_uri="earthengine.googleapis.com",
+        identity_sha256=tagged_digest("ee_scenes", ids),
+        resolved_at=datetime.now(UTC),
+        metadata={"scene_ids": ids},
+    )
+
+
 @source_loader(
     provider="derived",
     integration_role=NDVI_YEAR,
@@ -158,7 +177,13 @@ class NdviYearLoader:
             p.acquisition_region_record_ref,
             loader_name="NdviYearLoader",
         )
-        return params | {"acquisition_bounds": acquisition.bounds}
+        if p.method not in EARTH_ENGINE_METHODS:
+            return params | {"acquisition_bounds": acquisition.bounds}
+        from ghsci.imagery import green_ee
+        from ghsci.roi._geometry import resolve_metric_crs
+
+        crs = resolve_metric_crs(acquisition, p.metric_crs)
+        return params | {"acquisition_bounds": green_ee.search_bounds(acquisition, crs)}
 
     @classmethod
     def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
@@ -181,16 +206,14 @@ class NdviYearLoader:
         p = NdviYearLoaderParams.model_validate(params)
         if p.acquisition_bounds is None:
             raise ValueError("NdviYearLoader: resolve_runtime_params must run first")
+        if p.method in EARTH_ENGINE_METHODS:
+            return {"": _ee_source(p, p.acquisition_bounds)}
         return {"": _scene_source(p, p.acquisition_bounds)}
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        from ghsci.imagery import layers, legacy_ee, sentinel2
-        from ghsci.imagery.composite import DEFAULT_READS, build_composite
-        from ghsci.imagery.read import block_store
-        from ghsci.roi._geometry import resolve_metric_crs
-        from ghsci.spatial.geo import reproject
+        from ghsci.imagery import layers
 
         p = NdviYearLoaderParams.model_validate(ctx.params)
         acquisition = _upstreams.region_polygon(
@@ -198,26 +221,20 @@ class NdviYearLoader:
             p.acquisition_region_record_ref,
             loader_name="NdviYearLoader",
         )
-        # The runner always supplies it; a direct caller resolves it here.
-        source = ctx.resolved_source or _scene_source(p, acquisition.bounds)
-        items: list[dict[str, Any]] = source.metadata["items"]
-        legacy = p.method == "legacy_ee"
-        version = RECIPE_VERSION if legacy else REVIEWED_RECIPE_VERSION
-        scene_ids = [str(i["id"]) for i in items]
+        build_route = _earth_engine if p.method in EARTH_ENGINE_METHODS else _open_data
+        route = build_route(ctx, p, acquisition)
         details: dict[str, Any] = {
             "method": p.method,
-            "stac_url": p.stac_url,
-            "collection": p.collection,
             "year": p.year,
-            "recipe_version": version,
-            "scenes_found": len(items),
+            **route.details,
+            "scenes_found": len(route.scene_ids),
         }
         # facts of this run, not of the file: two years that find the same scenes
         # share one file, and each run's sentinel carries its own period
         run: dict[str, Any] = {
             "period": [f"{p.year}-01-01", f"{p.year + 1}-01-01"],
             "method": p.method,
-            "scenes_found": len(items),
+            "scenes_found": len(route.scene_ids),
         }
 
         def batch(cached: Any, outcome: str, **more: Any) -> CuratedWriteBatch:
@@ -232,53 +249,14 @@ class NdviYearLoader:
                 details=details | {"outcome": outcome},
             )
 
-        if not items:
+        if not route.scene_ids:
             _LOG.warning("ndvi_year: no Sentinel-2 scene for %s", p.year)
-            return batch(
-                None,
-                "no_scenes",
-                **layers.no_scenes(BANDS),
-                scenes_without_cloud_mask=[],
-            )
+            return batch(None, "no_scenes", **layers.no_scenes(BANDS))
 
-        extent = None
-        without_mask: list[str] = []
-        recipe: dict[str, Any] = {"recipe": version}
-        observed: list[Any]
-        if legacy:
-            crs = resolve_metric_crs(acquisition, p.metric_crs)
-            projected = reproject(acquisition, src_crs="EPSG:4326", dst_crs=crs)
-            grid = legacy_ee.grid(projected, crs)
-            extent = legacy_ee.inside(projected, grid)
-            observed = items
-            recipe |= {"method": p.method, "region": acquisition.wkb_hex}
-        else:
-            grid = sentinel2.covering_grid(items, acquisition.bounds, p.resolution_m)
-            observed = sentinel2.passes(items)
-        key = canonical_digest(recipe | {"grid": grid.__dict__, "scenes": scene_ids})
-
-        def build(staging: Path) -> dict[str, Any]:
-            with block_store(ctx) as blocks:
-                scene: Any = (
-                    legacy_ee.scene_reader(grid, without_mask)
-                    if legacy
-                    else sentinel2.index_pass_on_tiles(
-                        grid, [("nir", "red")], blocks=blocks
-                    )
-                )
-                used = build_composite(
-                    observed,
-                    grid,
-                    scene,
-                    staging / TIF,
-                    extent=extent,
-                    reads=DEFAULT_READS if legacy else sentinel2.MAX_READS,
-                )
-            return {
-                "scenes_with_clear_pixels": used,
-                "scenes_without_cloud_mask": sorted(without_mask),
-            }
-
+        grid = route.grid()
+        key = canonical_digest(
+            route.recipe | {"grid": grid.__dict__, "scenes": route.scene_ids}
+        )
         cached = layers.build_layer(
             ctx,
             namespace=NDVI_YEAR,
@@ -286,15 +264,118 @@ class NdviYearLoader:
             tif=TIF,
             bands=BANDS,
             grid=dict(grid.__dict__),
-            scene_ids=scene_ids,
-            build=build,
+            scene_ids=route.scene_ids,
+            build=lambda staging: route.build(grid, staging / TIF),
             artifact_kind="sentinel2_annual_ndvi",
             producer="ghsci.loaders.ndvi_year",
-            producer_version=version,
-            input_manifest={"scene_ids": scene_ids, "grid": grid.__dict__},
+            producer_version=str(route.recipe["recipe"]),
+            input_manifest={
+                "method": p.method,
+                "scene_ids": route.scene_ids,
+                "grid": grid.__dict__,
+            },
         )
         details["composite_cache"] = cached.outcome
         return batch(cached, "ok")
+
+
+class _Route(NamedTuple):
+    """What one way of building the composite hands ``derive``."""
+
+    scene_ids: list[str]
+    details: dict[str, Any]
+    #: The cache key's recipe part; ``recipe["recipe"]`` is its version.
+    recipe: dict[str, Any]
+    grid: Callable[[], Grid]
+    #: Writes the file at the path given; returns what only a build knows.
+    build: Callable[[Grid, Path], dict[str, Any]]
+
+
+def _open_data(ctx: LoaderContext, p: NdviYearLoaderParams, acquisition: Any) -> _Route:
+    """``reviewed``: every clear Sentinel-2 observation of the year from Earth
+    Search, averaged here (see the module docstring)."""
+    from ghsci.imagery import sentinel2
+    from ghsci.imagery.composite import build_composite
+    from ghsci.imagery.read import block_store
+
+    # The runner always supplies it; a direct caller resolves it here.
+    source = ctx.resolved_source or _scene_source(p, acquisition.bounds)
+    items: list[dict[str, Any]] = source.metadata["items"]
+
+    def build(grid: Grid, out: Path) -> dict[str, Any]:
+        with block_store(ctx) as blocks:
+            used = build_composite(
+                sentinel2.passes(items),
+                grid,
+                sentinel2.index_pass_on_tiles(grid, [("nir", "red")], blocks=blocks),
+                out,
+                reads=sentinel2.MAX_READS,
+            )
+        return {"scenes_with_clear_pixels": used}
+
+    return _Route(
+        scene_ids=[str(i["id"]) for i in items],
+        details={
+            "stac_url": p.stac_url,
+            "collection": p.collection,
+            "recipe_version": REVIEWED_RECIPE_VERSION,
+        },
+        recipe={"recipe": REVIEWED_RECIPE_VERSION},
+        grid=lambda: sentinel2.covering_grid(items, acquisition.bounds, p.resolution_m),
+        build=build,
+    )
+
+
+def _earth_engine(
+    ctx: LoaderContext, p: NdviYearLoaderParams, acquisition: Any
+) -> _Route:
+    """``legacy_ee`` / ``legacy_ee_scl``: legacy's expression, evaluated by Earth
+    Engine on legacy's grid over the region (``ghsci.imagery.green_ee``)."""
+    from ghsci.imagery import green_ee
+    from ghsci.roi._geometry import resolve_metric_crs
+    from ghsci.spatial.geo import reproject
+
+    # the scene list and the pixels are asked over the one extent
+    # ``resolve_runtime_params`` set
+    bounds = p.acquisition_bounds
+    if bounds is None:
+        raise ValueError("NdviYearLoader: resolve_runtime_params must run first")
+    crs = resolve_metric_crs(acquisition, p.metric_crs)
+    source = ctx.resolved_source or _ee_source(p, bounds)
+    projected = reproject(acquisition, src_crs="EPSG:4326", dst_crs=crs)
+
+    def build(grid: Grid, out: Path) -> dict[str, Any]:
+        start = time.monotonic()
+        green_ee.build(
+            p.year,
+            projected,
+            grid,
+            green_ee.MASK_OF_METHOD[p.method],
+            bounds,
+            p.max_scene_cloud_pct,
+            out,
+        )
+        # Earth Engine averages the scenes itself and does not say which had a
+        # clear pixel
+        return {
+            "scenes_with_clear_pixels": None,
+            "request_s": round(time.monotonic() - start, 1),
+        }
+
+    return _Route(
+        scene_ids=list(source.metadata["scene_ids"]),
+        details={
+            "collection": green_ee.COLLECTION,
+            "recipe_version": green_ee.RECIPE_VERSION,
+        },
+        recipe={
+            "recipe": green_ee.RECIPE_VERSION,
+            "method": p.method,
+            "region": acquisition.wkb_hex,
+        },
+        grid=lambda: green_ee.grid(projected, crs),
+        build=build,
+    )
 
 
 __all__ = [
