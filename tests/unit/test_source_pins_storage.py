@@ -142,14 +142,54 @@ def test_osm_pin_backfills_when_identity_matches(tmp_path: Path) -> None:
         plane.close()
 
 
-def test_osm_pin_is_left_without_json_when_the_row_moved(tmp_path: Path) -> None:
+def test_osm_pin_the_row_moved_on_keeps_its_own_identity(tmp_path: Path) -> None:
+    """The row names a newer extract: the pin keeps its own identity and bytes,
+    with no validator, so the loader looks for the clip cut from those bytes
+    and never downloads the newer extract as this one."""
     path, project = _pre_0013_database(tmp_path)
     plane = SqliteControlPlane(path)
     try:
         pin = plane.cache_catalog.get_project_source(project, "osm_old")
-        assert pin is not None and pin.resolved_json is None
+        assert pin is not None and pin.resolved_json is not None
+        resolved = ResolvedSource.model_validate_json(pin.resolved_json)
+        assert resolved.identity_sha256 == "moved-on"
+        assert resolved.content_sha256 == "c" * 64
+        assert (resolved.validator_kind, resolved.validator_value) == (None, None)
+        assert resolved.metadata["extract_id"] == "monaco"
     finally:
         plane.close()
+
+
+def test_osm_backfill_never_overwrites_a_pin_written_since(tmp_path: Path) -> None:
+    """The back-fill writes only a pin still without its source, and still on
+    the identity it read: a run that pinned anew in between keeps its pin."""
+    from ghsci.storage.sqlite.repositories import cache_catalog
+
+    path, project = _pre_0013_database(tmp_path)
+    con = open_connection(path)
+    MigrationRunner(con).apply_directory(CONTROL_MIGRATIONS)
+    real = cache_catalog.fetch_all
+
+    def read_then_a_run_pins(*args: object, **kw: object) -> object:
+        rows = real(*args, **kw)  # type: ignore[arg-type]
+        con.execute(
+            "UPDATE cache_project_sources SET identity_sha256 = 'new', "
+            "resolved_json = '{}' WHERE project_id = ?",
+            (project,),
+        )
+        return rows
+
+    try:
+        cache_catalog.fetch_all = read_then_a_run_pins  # type: ignore[assignment]
+        assert cache_catalog.backfill_osm_pins(con) == 0
+    finally:
+        cache_catalog.fetch_all = real
+    rows = con.execute(
+        "SELECT resolved_json FROM cache_project_sources WHERE project_id = ?",
+        (project,),
+    ).fetchall()
+    close_connection(con)
+    assert [row[0] for row in rows] == ["{}", "{}"]
 
 
 def _snapshot(

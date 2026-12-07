@@ -86,7 +86,7 @@ from ghsci.loaders.builtins._layer_roles import (
     S2_HOT_SEASON,
 )
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.pins import SourcePinUnavailable
+from ghsci.loaders.pins import URBAN_HEAT_DATASETS, SourcePinUnavailable
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -128,11 +128,7 @@ _MOST_SEEN_PERCENTILE = 95
 
 #: The source parts, and the names the Data page credits them by.
 _GRDI, _LCZ, _AGE = "grdi", "lcz", "age_structure"
-_DATASETS = {
-    _GRDI: "Global Gridded Relative Deprivation Index (GRDI)",
-    _LCZ: "Global map of local climate zones",
-    _AGE: "WorldPop age structure",
-}
+_DATASETS = URBAN_HEAT_DATASETS
 
 
 class UrbanHeatLoaderParams(BaseModel):

@@ -344,6 +344,44 @@ def test_with_nothing_of_the_pinned_extract_left_the_pin_is_unavailable(
     assert list(project["cache_dir"].rglob("*.osm.pbf")) == []
 
 
+def test_a_pin_the_backfill_could_not_fill_reruns_from_its_clip(
+    pinned_project: dict[str, Any],
+) -> None:
+    """A pin from before 0013 whose resolver row another project's update check
+    moved on: it keeps its own identity and bytes, so the run reads the clip cut
+    from them; with no clip either, it fails naming the extract."""
+    from ghsci.storage.sqlite.repositories.cache_catalog import backfill_osm_pins
+
+    project, provider, plane = (
+        pinned_project,
+        pinned_project["provider"],
+        pinned_project["plane"],
+    )
+    project["run"]()
+    con = plane._con  # noqa: SLF001 - the pre-0013 rows, written by hand
+    with atomic(con):
+        con.execute("UPDATE cache_project_sources SET resolved_json = NULL")
+        con.execute("UPDATE cache_sources SET upstream_validator = ?", ("f" * 32,))
+    provider.publish(b"Tuesday's extract")
+    assert backfill_osm_pins(con) == 1
+    _evict_the_extract(project)
+
+    second = project["run"]()["osm"]
+    assert provider.downloads == 1
+    assert second.raw_asset.content_sha256 == project["monday_sha256"]
+    assert second.raw_asset.metadata_json["raw_evicted"] is True
+
+    prune_stale_project_artifacts(
+        project["artifact_root"],
+        plane.cache_catalog,
+        accessed_before=datetime.now(UTC) + timedelta(hours=1),
+    )
+    with pytest.raises(SourcePinUnavailable) as caught:
+        project["run"]()
+    assert caught.value.dataset == "OpenStreetMap extract"
+    assert provider.downloads == 1
+
+
 def _write_tuesday(path: Path) -> None:
     """Tuesday's extract: a valid PBF, other bytes than Monday's."""
     path.parent.mkdir(parents=True, exist_ok=True)

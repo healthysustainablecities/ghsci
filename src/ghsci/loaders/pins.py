@@ -11,6 +11,25 @@ from ghsci.cache.sources import SourceCatalog
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.types import ResolvedSource
 
+#: Each pinned source's user-facing name, by loader role (and, for the parts
+#: of one loader, by part): what ``SourcePinUnavailable`` and the Clear
+#: downloads dialog call it. The one place that maps a pin to its name.
+URBAN_HEAT_DATASETS = {
+    "grdi": "Global Gridded Relative Deprivation Index (GRDI)",
+    "lcz": "Global map of local climate zones",
+    "age_structure": "WorldPop age structure",
+}
+_ROLE_DATASETS = {"osm": "OpenStreetMap extract", "population": "Population"}
+
+
+def dataset_name(loader_role: str, source_part: str) -> str:
+    """What the user calls a pinned source part."""
+    if loader_role == "gtfs":
+        return f"Transit timetable {source_part}"
+    if loader_role == "urban_heat":
+        return URBAN_HEAT_DATASETS.get(source_part.split("/")[0], source_part)
+    return _ROLE_DATASETS.get(loader_role, source_part or loader_role)
+
 
 class SourcePinUnavailable(ValueError):
     """A pinned source exists but its resolved identity was not stored."""
@@ -55,7 +74,7 @@ def pinned_sources_for(
             continue
         if pin.resolved_json is None:
             raise SourcePinUnavailable(
-                pin.source_part or loader_role,
+                dataset_name(loader_role, pin.source_part),
                 "the pinned source was saved without its identity; "
                 "check for updates to select it again",
             )
@@ -65,7 +84,8 @@ def pinned_sources_for(
             )
         except ValidationError as exc:
             raise SourcePinUnavailable(
-                loader_role, "the stored pin could not be read"
+                dataset_name(loader_role, pin.source_part),
+                "the stored pin could not be read",
             ) from exc
     return found
 

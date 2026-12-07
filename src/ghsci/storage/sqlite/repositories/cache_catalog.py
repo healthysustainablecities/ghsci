@@ -656,34 +656,38 @@ def backfill_osm_pins(con: sqlite3.Connection) -> int:
     """Give OSM pins written before 0013 their resolved source.
 
     Built from the pin's ``cache_sources`` row the way ``OsmLoader`` resolves
-    it, and only when that row's recomputed identity is still the pin's: a row
-    another project's update check moved on names a newer extract, and pinning
-    that would be the silent move pins exist to prevent. Such a pin stays
-    without ``resolved_json`` and fails closed on its next run. Idempotent:
-    only OSM pins still without ``resolved_json`` are read. Returns how many
-    were filled.
+    it. A row another project's update check moved on names a newer extract,
+    and pinning that would be the silent move pins exist to prevent: such a pin
+    keeps its own identity and bytes (``content_sha256``) with no validator, so
+    the loader reruns from the clip cut from those bytes, or fails closed
+    (``source_pin_unavailable``) without downloading. Idempotent: only OSM pins
+    still without ``resolved_json`` are read, and one is written only while it
+    still is so, on the identity read. Returns how many were filled.
     """
-    rows = fetch_all(
-        con,
-        "SELECT p.project_id, p.loader_role, p.source_part, p.source_key, "
-        "p.identity_sha256, p.content_sha256, s.source_uri, "
-        "s.selector_fingerprint, s.upstream_validator, s.checked_at, "
-        "s.updated_at, s.metadata_json "
-        "FROM cache_project_sources p JOIN cache_sources s "
-        "ON s.provider = p.provider AND s.source_key = p.source_key "
-        "WHERE p.provider = 'osm_extract' AND p.resolved_json IS NULL",
-    )
     filled = 0
     with atomic(con):
+        rows = fetch_all(
+            con,
+            "SELECT p.project_id, p.loader_role, p.source_part, p.source_key, "
+            "p.identity_sha256, p.content_sha256, s.source_uri, "
+            "s.selector_fingerprint, s.upstream_validator, s.checked_at, "
+            "s.updated_at, s.metadata_json "
+            "FROM cache_project_sources p JOIN cache_sources s "
+            "ON s.provider = p.provider AND s.source_key = p.source_key "
+            "WHERE p.provider = 'osm_extract' AND p.resolved_json IS NULL",
+        )
         for row in rows:
             metadata = from_json_text(row["metadata_json"])
             extract_id = metadata.get("extract_id")
+            if extract_id is None:
+                continue
             kind = metadata.get("validator_kind")
             value = row["upstream_validator"]
-            if extract_id is None or row["identity_sha256"] != tagged_digest(
+            if row["identity_sha256"] != tagged_digest(
                 "osm_extract", extract_id, kind, value
             ):
-                continue
+                # the row's validator is a newer extract's, not this pin's
+                kind = value = None
             # The fields of ``ghsci.loaders.types.ResolvedSource``, written
             # as JSON here: the cache imports this module, and the cache may
             # not import the loaders (import-linter). A read validates it.
@@ -708,17 +712,18 @@ def backfill_osm_pins(con: sqlite3.Connection) -> int:
                     "replaced_in_place": True,
                 },
             }
-            con.execute(
+            filled += con.execute(
                 "UPDATE cache_project_sources SET resolved_json = ? "
-                "WHERE project_id = ? AND loader_role = ? AND source_part = ?",
+                "WHERE project_id = ? AND loader_role = ? AND source_part = ? "
+                "AND resolved_json IS NULL AND identity_sha256 = ?",
                 (
                     to_json_text(resolved),
                     row["project_id"],
                     row["loader_role"],
                     row["source_part"],
+                    row["identity_sha256"],
                 ),
-            )
-            filled += 1
+            ).rowcount
     return filled
 
 

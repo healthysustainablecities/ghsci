@@ -71,7 +71,7 @@ from ghsci.loaders.builtins.osm_network_extract import (
 )
 from ghsci.loaders.crs import crs_equals
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.pins import SourcePinUnavailable
+from ghsci.loaders.pins import SourcePinUnavailable, dataset_name
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -121,7 +121,7 @@ _OSM_DOWNLOAD_RETRY_POLICY = RetryPolicy(
 
 
 #: The panel's name for this source in ``SourcePinUnavailable``.
-_OSM_DATASET = "OpenStreetMap extract"
+_OSM_DATASET = dataset_name("osm", "")
 
 
 class _TransientOsmDownloadError(RuntimeError):
@@ -222,7 +222,14 @@ def _land_osm_extract(
         "etag",
         "last_modified",
     }:
-        raise RuntimeError("resolved remote OSM source has no validator")
+        # Only a pin from before 0013 whose resolver row had moved on is
+        # without one (``backfill_osm_pins``): its bytes are known, not where
+        # to fetch them, and the clip cut from them is gone too.
+        raise SourcePinUnavailable(
+            _OSM_DATASET,
+            f"the extract this project was prepared from ({extract_id!r}) is no "
+            "longer kept, nor its clip; check for updates to select the current one",
+        )
     file_name = _extract_file_name(resolved)
     has_md5 = validator_kind == "md5"
 

@@ -73,7 +73,7 @@ review that followed found three pinning schemes.
 
 - A rerun never reads newer data silently. A gone snapshot is one failure, with one remedy, for every source.
 - The first run after deploy: OSM and timetable pins are back-filled from what they held (an OSM pin whose memo moved on
-  fails closed); every other source resolves afresh and is pinned, so satellite figures may move once. Timetable,
+  keeps its own identity and bytes, so it reruns from the clip cut from them, or fails closed without downloading); every other source resolves afresh and is pinned, so satellite figures may move once. Timetable,
   population and urban heat steps recompute once (their code hash moved) with unchanged values.
 - Existing Mobility Database feeds that saved a dated copy stay on it until "Use the latest copy". New ones save no
   copy id: the pin holds it.

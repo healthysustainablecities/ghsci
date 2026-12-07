@@ -86,7 +86,8 @@ def test_pin_without_json_fails_closed(catalog):
     with pytest.raises(SourcePinUnavailable) as e:
         _call(catalog, {"a": "ka"})
     assert e.value.error_code == "source_pin_unavailable"
-    assert e.value.dataset == "a"
+    # named as the user knows it, as Clear downloads names it
+    assert e.value.dataset == "Transit timetable a"
 
 
 def test_single_part_identity_is_unchanged():
@@ -112,5 +113,5 @@ def test_corrupt_pin_json_fails_closed(catalog):
     with pytest.raises(SourcePinUnavailable) as e:
         _call(catalog, {"a": "ka"})
     assert e.value.error_code == "source_pin_unavailable"
-    assert e.value.dataset == "gtfs"
+    assert e.value.dataset == "Transit timetable a"
     assert isinstance(e.value.__cause__, ValidationError)
