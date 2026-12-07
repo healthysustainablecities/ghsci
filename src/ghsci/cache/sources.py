@@ -19,7 +19,10 @@ from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.cache_catalog import CacheSourceRecord, ProjectSourcePin
 from ghsci.storage.sqlite.connection import close_connection, open_connection
 from ghsci.storage.sqlite.migrations import CONTROL_MIGRATIONS, MigrationRunner
-from ghsci.storage.sqlite.repositories.cache_catalog import SqliteCacheCatalogRepository
+from ghsci.storage.sqlite.repositories.cache_catalog import (
+    SqliteCacheCatalogRepository,
+    backfill_osm_pins,
+)
 
 T = TypeVar("T")
 
@@ -30,6 +33,7 @@ class SourceCatalog:
     def __init__(self, catalog_path: Path) -> None:
         self._connection = open_connection(catalog_path)
         MigrationRunner(self._connection).apply_directory(CONTROL_MIGRATIONS)
+        backfill_osm_pins(self._connection)
         self._repo = SqliteCacheCatalogRepository(self._connection)
 
     def close(self) -> None:
@@ -86,11 +90,15 @@ class SourceCatalog:
         source_key: str,
         identity_sha256: str,
         content_sha256: str | None = None,
+        source_part: str = "",
+        resolved_json: str | None = None,
     ) -> None:
         self._repo.pin_project_source(
             ProjectSourcePin(
                 project_id=project_id,
                 loader_role=loader_role,
+                source_part=source_part,
+                resolved_json=resolved_json,
                 provider=provider,
                 source_key=source_key,
                 identity_sha256=identity_sha256,

@@ -35,6 +35,11 @@ class ProjectSourcePin:
     """SHA-256 of the raw bytes the pinned identity resolved to, when known.
     The identity names an upstream snapshot; this names its bytes, which is what
     finds the snapshot's derived artifacts once the payload left the cache."""
+    source_part: str = ""
+    """Which part of the loader's source this pins: ``""`` for a loader with one
+    source, the feed id for each timetable."""
+    resolved_json: str | None = None
+    """The pinned ``ResolvedSource`` as JSON, handed back to a rerun."""
 
 
 @dataclass(frozen=True)
@@ -87,10 +92,18 @@ class CacheCatalogRepository(Protocol):
     def upsert_source(self, source: CacheSourceRecord) -> None: ...
 
     def get_project_source(
-        self, project_id: str, loader_role: str
+        self, project_id: str, loader_role: str, source_part: str = ""
     ) -> ProjectSourcePin | None: ...
 
+    def list_project_sources(
+        self, project_id: str, loader_role: str
+    ) -> list[ProjectSourcePin]: ...
+
     def pin_project_source(self, pin: ProjectSourcePin) -> None: ...
+
+    def drop_project_source(
+        self, project_id: str, loader_role: str, source_part: str
+    ) -> None: ...
 
     def pinned_content_sha256(
         self, provider: str, identity_sha256: str
