@@ -20,6 +20,7 @@ from ghsci.orchestration import Orchestrator
 from ghsci.settings import ProjectConfig, RegionFromBounds
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_population_source, make_project_config
+from tests._support.control_plane import register_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
@@ -895,6 +896,8 @@ def test_successful_loader_run_prunes_stale_tier2_artifacts(
     finally:
         cache.close()
 
+    # the runner pins every source it reads; a pin belongs to a registered project
+    register_project(catalog_path, project_id)
     global_backend.project_config.save_intent(project_id, _project_config())
     snap = global_backend.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
