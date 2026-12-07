@@ -98,10 +98,12 @@ _GREEN_COVER = "green_cover_pct"
 _GREEN_ACCESS = "pop_pct_access_500m_large_public_green_space_score"
 _HEAT_MOST_VULNERABLE = "pop_pct_urban_heat_guhvi_class_5_most_vulnerable"
 #: Each page family's map, and what it cites: the published method, and the data.
+#: Green's scenes come from Earth Engine or Earth Search by the method of the run
+#: that computed the figures (ADR 0023), so its credit names neither.
 _GREEN_CITATION = (
     "Turner R, Higgs C, Heikinheimo V, et al. Geographical Analysis "
     "2025;57(4):793-808. https://doi.org/10.1111/gean.70023; contains modified "
-    "Copernicus Sentinel data, through Earth Search (Element 84)"
+    "Copernicus Sentinel data"
 )
 _HEAT_CITATION = (
     "Turner R, Higgs C, Sun C, et al. Urban Climate 2025;64:102716. "

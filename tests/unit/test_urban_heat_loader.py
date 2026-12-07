@@ -18,8 +18,8 @@ from shapely.geometry import box
 
 from ghsci._hashing import canonical_digest
 from ghsci.imagery import chelsa, composite, landsat, lcz, sentinel2
+from ghsci.imagery.grid import Grid
 from ghsci.imagery.layers import Layer
-from ghsci.imagery.read import Grid
 from ghsci.loaders._download import DownloadHTTPError
 from ghsci.loaders.builtins import _age_structure, _grdi, _population_countries
 from ghsci.loaders.builtins._layer_roles import HOT_SEASON_RECIPE_VERSION

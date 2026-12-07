@@ -749,9 +749,10 @@ def _shape_osm_chain(
     # threshold to the extraction.
     from ghsci.loaders.builtins.greenness import GreennessLoader
     from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
+    from ghsci.settings.green_space import EARTH_ENGINE_METHODS
 
     green = project_config.green_space
-    legacy_ee = green.method == "legacy_ee"
+    earth_engine = green.method in EARTH_ENGINE_METHODS
     loader_classes.extend([NdviYearLoader, GreennessLoader])
     params_by_role["greenness"] = {
         "ndvi_threshold": green.ndvi_threshold,
@@ -762,13 +763,13 @@ def _shape_osm_chain(
         "method": green.method,
         "year": green.year or imagery_year(project_config.target_year),
         "max_scene_cloud_pct": green.max_scene_cloud_pct,
-        # legacy reads the region only, on the project's metric grid
+        # Earth Engine reads the region only, on the project's metric grid
         "acquisition_region_record_ref": (
-            REGION_SOURCE_RECORD_REF if legacy_ee else acquisition_region_record_ref
+            REGION_SOURCE_RECORD_REF if earth_engine else acquisition_region_record_ref
         ),
         **(
             {"metric_crs": project_config.metric_crs.id}
-            if legacy_ee and project_config.metric_crs is not None
+            if earth_engine and project_config.metric_crs is not None
             else {}
         ),
     }

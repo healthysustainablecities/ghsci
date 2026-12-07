@@ -2,6 +2,8 @@
 
 - **Status:** Accepted — 2026-11-03. Decisions taken 2026-10-17 and 2026-11-02. Nothing is built yet; the delivery
   order is at the end.
+- **Superseded in part:** for green space, by [ADR 0023](0023-green-index-from-earth-engine.md) (decision 1, and the
+  "An Earth Engine path, even optional" and "The replica as the default" rejections). Urban heat is unchanged.
 - **Deciders:** Rossano (owner)
 - **Related:** legacy GHSCI `global-indicators`, branch `earth-engine` @ `9bdbad12`
   (`process/subprocesses/_earth_engine_indicators.py`, `process/configuration/indicators-ee.yml`);
@@ -128,6 +130,10 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
      to the replica on its next run. Urban heat follows once its replica is on `main`; until then it has the
      reviewed method only. This overrides "The replica as the default" under the rejected alternatives, whose
      cost stands: the replica copies legacy's defects into every project that names no method.
+   - *2026-12-07:* for green space, `legacy_ee` is no longer the emulation above: Earth Engine itself evaluates
+     legacy's expression, and `legacy_ee_scl` adds the scene classification as its mask
+     ([ADR 0023](0023-green-index-from-earth-engine.md)). The emulation is removed from green; urban heat's replica is
+     still to come.
 
 4. **Inputs are the latest, and their versions are recorded.**
    - A run fetches the current version of each input. It records that version in the composite's STAC provenance and

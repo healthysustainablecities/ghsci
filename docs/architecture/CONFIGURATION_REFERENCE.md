@@ -102,7 +102,7 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `sample_points` | `SamplePointsConfig` | `SamplePointsConfig()` | Origin sampling along the network (§2.7). Replaces `sources.sample_points_overrides`. |
 | `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer, sample-point snap, access-score thresholds) + `disabled` (variant selection) — see §6. |
 | `poi` | `PoiConfig` | `PoiConfig()` | Per-project POI (destination) taxonomy overlays (§2.7). Replaces `sources.poi_overrides`. |
-| `green_space` | `GreenSpaceConfig` | `GreenSpaceConfig()` | Green space from Sentinel-2 imagery (ADR 0019; Settings › Green space), measured for every project: `method` (`legacy_ee`, the default, the exact replica of legacy's Earth Engine raster, which reads the unbuffered region on a 50 m grid in `metric_crs`; or `reviewed`), `year` (empty: the target year, or the year before while it has not ended), `ndvi_threshold` (0.2) and `max_scene_cloud_pct` (90). |
+| `green_space` | `GreenSpaceConfig` | `GreenSpaceConfig()` | Green space from Sentinel-2 imagery (ADR 0019; Settings › Green space), measured for every project: `method`, who builds the year's NDVI layer (`ndvi_year`): `legacy_ee`, the default, "Legacy (Earth Engine)", legacy's expression with its `QA60` cloud mask, which reads the unbuffered region on a 50 m grid in `metric_crs`; `legacy_ee_scl`, "Legacy, better cloud mask (Earth Engine)", the same with the scene classification as the mask; or `reviewed`, "Open data (no Google)" (ADR 0023; the two Earth Engine choices need the server's credential, `deployment.earth_engine`, §4.10b), `year` (empty: the target year, or the year before while it has not ended), `ndvi_threshold` (0.2) and `max_scene_cloud_pct` (90). |
 | `custom_areas` | `CustomAreasConfig \| None` | `None` | One uploaded file of polygons reported area by area (ADR 0020; Settings › Aggregation, Results by): `path`, `original_filename` (display only), `name_column` (empty: areas are numbered), `report_by_areas` (false: the file's `custom_area` indicators are computed but the results and the report stay by grid; true: the Analysis page opens on the areas and the report's maps colour each area), `layer` (empty: the file's only layer; a file with several needs one named), `where` (a filter on the file's rows, e.g. `kind == 'district'`; empty: every row) and `source_crs` (the coordinate system of a file that states none; empty: `default_source_crs`, then EPSG:4326). Set, `CustomAreasLoader` runs and the `custom_area` indicators are scheduled. The file needs polygons that cover the study region; the Aggregation page previews them with the options the run reads them with. |
 | `urban_heat` | `UrbanHeatConfig` | `UrbanHeatConfig()` | The urban heat vulnerability index (ADR 0019; Settings › Urban heat), measured for every project: `year` (empty: the target year, or the year before while that hot season has not ended), `season` (`chelsa_tasmax`, the hottest four months of the local climate, or `fixed`), `season_start_month` (with `fixed`, 6), `scale_m` (1000), `normalisation` (`min_max`, the published range, or `robust`, the 5th to 95th percentile) and `min_land_share` (0.5: squares under this share of clear land do not set a city's range, and still score). `UrbanHeatLoader` runs for every project and the heat indicators are scheduled; without a deployment's GRDI copy, those that need SHDI and IMR are not. |
 | `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
@@ -409,6 +409,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `geocoding` | `GeocodingSettings` | `GeocodingSettings()` | Nominatim client for `region.kind="place"`. §4.8 |
 | `cache` | `CacheSettings` | `CacheSettings()` | Server-side caching (cachelib; `file`/`memory`) — global kill-switch + per-namespace policy. `dir` derives from `storage.data_dir` unless set. §4.9, and see `CACHING.md`. |
 | `gtfs` | `GtfsSettings` | `GtfsSettings()` | Public-transport (GTFS) service-fetch keys. §4.10 |
+| `earth_engine` | `EarthEngineSettings` | `EarthEngineSettings()` | The Google Earth Engine credential of the green index's two Earth Engine methods. §4.10b |
 | `spatial_serving` | `SpatialServingSettings` | `SpatialServingSettings()` | Build-once PMTiles materialization and analytics snapshots. §4.11 |
 | `reporting` | `ReportingSettings` | `ReportingSettings()` | The PDF reports' map imagery. §4.12 |
 | `privacy` | `PrivacySettings` | `PrivacySettings()` | What the privacy notice says about whoever runs this deployment. §4.12b |
@@ -510,7 +511,7 @@ fails open: a fault degrades to the source. See `CACHING.md`.
 |---|---|---|---|
 | `enabled` | `bool` | `True` | Global kill-switch; `False` disables all caching (debugging). |
 | `dir` | `Path` | `<data_dir>/cache` | Root for `file` backends. **Derived from `storage.data_dir`** unless set explicitly. Must be persistent (not `/tmp`), but is disposable. |
-| `loader_max_bytes` | `int` | `21474836480` (20 GiB) | Startup and periodic physical-byte LRU budget for catalog-managed shared loader payloads such as OSM PBF extracts. Minimum 512 MiB. Does not evict per-project derived artifacts. |
+| `loader_max_bytes` | `int` | `21474836480` (20 GiB) | Startup and periodic physical-byte LRU budget for catalog-managed shared loader payloads such as OSM PBF extracts. Minimum 512 MiB. Does not evict per-project derived artifacts, nor a payload a project pin names (`cache_retained_artifacts`), so the cache can stay above it while pins hold more. |
 | `geocoding` | `CacheNamespacePolicy` | `file`, 7 days | Persisted to disk so a restart serves a previously-resolved boundary without re-hitting Nominatim — whose usage policy *requires* result caching. |
 | `region_preview` | `CacheNamespacePolicy` | `file`, 30 days | Region preview geometry. |
 | `gtfs_check` | `CacheNamespacePolicy` | `file`, 6 hours, `threshold=4096` | One GTFS feed's facts for one study area (stops inside it, dates, modes), from `GET /projects/{id}/gtfs/feeds/…`, a feed's trips per date, from `GET /projects/{id}/gtfs/days`, and an added feed's full check. The catalogue's hosted copies refresh about daily. |
@@ -539,6 +540,16 @@ fails open: a fault degrades to the source. See `CACHING.md`.
 | `mobilitydatabase_refresh_token` | secret `str \| None` | `None` | Optional, free with a Mobility Database account. With it, the public transport settings offer a feed's earlier copy for a study of an earlier year (`GET /projects/{id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets`); without it nothing else changes. Used by the API process only: masked in every dump, the worker transport included, and exchanged at `api.mobilitydatabase.org/v1/tokens` for an access token reused 50 minutes. |
 | `link_secret_keys` | secret `str \| None` | `None` | Key ring for the key a pasted timetable link carries in its query string (`?api_key=…`): `v1:<b64-32>,v2:…`, the TOTP ring's format, the FIRST entry seals and the rest only open. The project keeps the link without its query; the query is sealed (AES-256-GCM, bound to the project, the link and the key version) in the control plane's `project_secret` table and put back only on the request that fetches the file. Without it, a link with a query string is refused when it is added (`gtfs_link_key_unkept`), and one saved with its key before this setting existed stays as it was until it is set (each start names those projects). A ring of its own, not `auth.totp_encryption_keys`, so rotating either leaves the other's secrets alone. To rotate, put a new key first and restart: the start re-seals every kept key, after which the old key can go. Used by the API process only: masked in every dump, the worker transport included. An unreadable ring stops the start. |
 | `link_download_deadline_s` | `float` (> 0) | `600` | How long a pasted link's download may take in all, in a run and on the settings page, however steadily its server sends; each read keeps its own timeout besides. Catalogue feeds are not affected. |
+
+### 4.10b `EarthEngineSettings`
+
+The server's credential for `green_space.method` `legacy_ee` and `legacy_ee_scl` (ADR 0023). Never per user. Both fields are
+needed; with either missing, the green NDVI layer's step fails naming the cause and does not fall back to open data.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `project` | `str \| None` | `None` | The Google Cloud project Earth Engine bills and authorises the requests to. Env: `GHSCI_EARTH_ENGINE__PROJECT`. |
+| `service_account_key_file` | `Path \| None` | `None` | Path to the service account's JSON key, registered for Earth Engine in that project. Only the path is held here, never the key's contents; the key is never logged, stored in a run's details or sent to the browser. Env: `GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE`. |
 
 ### 4.11 `SpatialServingSettings`
 
@@ -1005,6 +1016,8 @@ startup failure rather than a default, and `privacy`, listed in full in §8.2.
 | `GHSCI_GTFS__MOBILITYDATABASE_REFRESH_TOKEN` | `gtfs.mobilitydatabase_refresh_token` |
 | `GHSCI_GTFS__LINK_SECRET_KEYS` | `gtfs.link_secret_keys` — the AEAD key ring of pasted links' keys, `v1:<b64-32>,v2:…`; the FIRST entry seals, the rest only open |
 | `GHSCI_GTFS__LINK_DOWNLOAD_DEADLINE_S` | `gtfs.link_download_deadline_s` |
+| `GHSCI_EARTH_ENGINE__PROJECT` | `earth_engine.project` |
+| `GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE` | `earth_engine.service_account_key_file` |
 | `GHSCI_SPATIAL_SERVING__TIPPECANOE_PATH` | `spatial_serving.tippecanoe_path` |
 | `GHSCI_SPATIAL_SERVING__SNAPSHOTS_ENABLED` | `spatial_serving.snapshots_enabled` |
 | `GHSCI_SPATIAL_SERVING__SNAPSHOT_RETENTION` | `spatial_serving.snapshot_retention` |

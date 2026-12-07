@@ -229,7 +229,14 @@ def test_a_field_s_option_names_follow_the_reader(
     schema = ProjectConfig.model_json_schema()
     spanish = vocabulary.localized_schema(schema, "es")
     ui = spanish["$defs"]["GreenSpaceConfig"]["properties"]["method"]["x-ui"]
-    assert ui == {"advanced": True, "enumNames": ["Reviewed", "Réplica"]}
+    assert ui == {
+        "advanced": True,
+        "enumNames": [
+            "Open data (no Google)",
+            "Réplica",
+            "Legacy, better cloud mask (Earth Engine)",
+        ],
+    }
 
 
 def test_the_schema_s_form_words_follow_the_reader(

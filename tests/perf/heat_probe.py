@@ -34,7 +34,9 @@ import shapely
 from rasterio.warp import transform_bounds
 
 from ghsci.imagery import composite, landsat, planetary, read, sentinel2
+from ghsci.imagery.grid import Grid
 from ghsci.imagery.layers import Layer
+from ghsci.imagery.scl import SCL_EXCLUDED
 from ghsci.imagery.stac import item_crs
 from ghsci.loaders.builtins.hot_season import (
     _SCL_WATER,
@@ -48,7 +50,7 @@ from tests._support import sentinel2 as s2
 from tests.perf.composite_probe import Recorded, _region, _wire_bytes
 
 PAIRS = [("nir", "red"), ("swir16", "nir")]
-MASKED = composite.SCL_EXCLUDED | {_SCL_WATER}
+MASKED = SCL_EXCLUDED | {_SCL_WATER}
 #: The keys of ``squares``: Sentinel-2's two, then Landsat's two and the land share.
 PAIRS_KEYS = ("ndvi_hot", "ndbi")
 SQUARE_KEYS = (*PAIRS_KEYS, "lst_c", "albedo", "heat_land_share")
@@ -89,7 +91,7 @@ def sentinel2_composite(
         reader = sentinel2.index_pass_on_tiles(grid, PAIRS, MASKED, blocks=blocks)
     else:
         crs = collections.Counter(item_crs(i) for i in items).most_common(1)[0][0]
-        grid = read.Grid.covering(crs, transform_bounds("EPSG:4326", crs, *bounds), res)
+        grid = Grid.covering(crs, transform_bounds("EPSG:4326", crs, *bounds), res)
         reader = sentinel2.index_pass(grid, PAIRS, MASKED, blocks=blocks)
     composite.build_composite(
         sentinel2.passes(items),
@@ -114,10 +116,10 @@ def landsat_composite(
     )
 
 
-def lattice_of(region: Any, scale_m: float = 1000.0) -> read.Grid:
+def lattice_of(region: Any, scale_m: float = 1000.0) -> Grid:
     """The loader's squares over ``region``: in its own UTM zone."""
     crs = resolve_metric_crs(region, None)
-    return read.Grid.covering(
+    return Grid.covering(
         crs, transform_bounds("EPSG:4326", crs, *region.bounds), scale_m
     )
 

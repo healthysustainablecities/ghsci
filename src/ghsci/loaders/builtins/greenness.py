@@ -3,8 +3,8 @@
 ADR 0019. The annual Sentinel-2 composite is built and kept by ``NdviYearLoader``
 (``ndvi_year.py``), a layer loader this one names as an upstream. This loader reads
 no scene and builds nothing: it measures the layer's file on the project's features.
-The layer says which method built it; under ``legacy_ee`` the zonal means are
-legacy's own (``ghsci.imagery.legacy_ee.centre_means``).
+The layer says which method built it; under the Earth Engine methods the zonal
+means are legacy's own (``ghsci.imagery.green_ee.centre_means``).
 
 Observations (``reviewed``: coverage-weighted means over valid pixels, exactextract):
 
@@ -125,8 +125,8 @@ class GreennessLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        from ghsci.imagery import legacy_ee
         from ghsci.imagery.layers import Layer
+        from ghsci.settings.green_space import EARTH_ENGINE_METHODS
 
         p = GreennessLoaderParams.model_validate(ctx.params)
         region_result: LoaderRunResult = upstreams["region"]
@@ -134,7 +134,7 @@ class GreennessLoader:
             region_result, p.region_record_ref, loader_name="GreennessLoader"
         )
         layer = Layer.from_upstream(upstreams[NDVI_YEAR], NDVI_YEAR)
-        legacy = layer.meta["method"] == "legacy_ee"
+        legacy = layer.meta["method"] in EARTH_ENGINE_METHODS
         # the year the layer was built for, as lineage has always written it
         year = int(layer.period[0][:4])
         details: dict[str, Any] = {
@@ -151,11 +151,6 @@ class GreennessLoader:
             "resolution_m": layer.meta["grid"]["res"],
             "scene_ids": layer.meta["scene_ids"],
             "scenes_with_clear_pixels": layer.meta["scenes_with_clear_pixels"],
-            **(
-                {"scenes_without_cloud_mask": layer.meta["scenes_without_cloud_mask"]}
-                if legacy
-                else {}
-            ),
         }
 
         spaces = [
@@ -178,7 +173,10 @@ class GreennessLoader:
             else []
         )
         targets = [*spaces, *cells, region, *areas]
-        zonal = legacy_ee.centre_means if legacy else _zonal_means
+        if legacy:
+            from ghsci.imagery.green_ee import centre_means as zonal
+        else:
+            zonal = _zonal_means
         stats = zonal(
             composite,
             [
