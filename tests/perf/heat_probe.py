@@ -70,9 +70,11 @@ def scenes(region: Any, year: int) -> dict[str, Any]:
             {"feature_type_id": str(s2.HOT_SEASON_TYPE_IDS[role]), "year": year},
             upstreams,
         )
-        source = loader._source(loader.PARAMS.model_validate(params), date.today())
-        found[loader.SENSOR] = source.metadata["items"]
-        found["hot_season"] = source.metadata["hot_season"]
+        p = loader.PARAMS.model_validate(params)
+        source = loader._source(p, date.today())
+        found[loader.SENSOR] = loader._items(p, source.metadata["scene_ids"])
+        season = source.metadata["season"]
+        found["hot_season"] = [season["start"], season["end"]]
     return found
 
 

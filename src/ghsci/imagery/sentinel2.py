@@ -98,6 +98,12 @@ def search(
     return sorted(items, key=lambda item: str(item["id"]))
 
 
+def items_by_id(stac_url: str, collection: str, ids: list[str]) -> list[dict[str, Any]]:
+    """The scenes named by ``ids``, in that order; one the catalogue no longer holds
+    is absent."""
+    return stac.by_id(f"{stac_url.rstrip('/')}/search", collection, ids, timeout_s=120)
+
+
 def passes(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     """``items`` by satellite pass (their datatake), in the order each was first met:
     one pass over a place shows up once per tile, and the tiles of a grid overlap."""

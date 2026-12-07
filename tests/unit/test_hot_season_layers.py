@@ -111,12 +111,10 @@ def _moved(setup: dict[str, Any], role: str, period: list[str]) -> ResolvedSourc
         identity_sha256="0" * 64,
         resolved_at=datetime.now(UTC),
         metadata={
-            "hot_season": period,
-            "start_month": 7,
-            "monthly_tasmax": None,
+            "season": {"start": period[0], "end": period[1]},
             # in the order the search gives them
-            "items": sorted(
-                setup["scenes"][COLLECTION[role]], key=lambda item: str(item["id"])
+            "scene_ids": sorted(
+                str(i["id"]) for i in setup["scenes"][COLLECTION[role]]
             ),
         },
     )
@@ -161,13 +159,8 @@ def test_no_scene_still_gives_one_feature(
 
 
 def _source(setup: dict[str, Any], role: str, **params: Any) -> ResolvedSource:
-    loader = s2.hot_season_loaders()[role]
-    resolved = loader.resolve_runtime_params(
-        {"feature_type_id": str(s2.HOT_SEASON_TYPE_IDS[role]), "year": 2025} | params,
-        {"region": setup["upstreams"]["region"]},
-    )
-    return loader.resolve_source_with_context(
-        resolved,
+    return s2.hot_season_loaders()[role].resolve_source_with_context(
+        _runtime(setup, role, **params),
         cache_catalog_path=None,
         cache_enabled=False,
         source_update_mode="use_available",
@@ -175,13 +168,23 @@ def _source(setup: dict[str, Any], role: str, **params: Any) -> ResolvedSource:
     )[""]
 
 
+def _runtime(setup: dict[str, Any], role: str, **params: Any) -> dict[str, Any]:
+    """The loader's parameters as the runner resolves them."""
+    return dict(
+        s2.hot_season_loaders()[role].resolve_runtime_params(
+            {"feature_type_id": str(s2.HOT_SEASON_TYPE_IDS[role]), "year": 2025}
+            | params,
+            {"region": setup["upstreams"]["region"]},
+        )
+    )
+
+
 @pytest.mark.parametrize("role", ROLES)
 def test_the_source_is_the_season_and_the_loaders_own_scenes(
     setup: dict[str, Any], role: str
 ) -> None:
     found = _source(setup, role, **FIXED)
-    assert found.metadata["hot_season"] == ["2025-06-01", "2025-10-01"]
-    assert found.metadata["start_month"] == 6
+    assert found.metadata["season"] == {"start": "2025-06-01", "end": "2025-10-01"}
     assert _source(setup, role, **FIXED).identity_sha256 == found.identity_sha256
     # another window, the same scenes
     moved = _source(setup, role, season="fixed", season_start_month=7)
@@ -231,7 +234,7 @@ def test_the_two_loaders_read_the_climate_once_between_them(
         "fetch_cache_catalog_path": str(tmp_path / "catalog.sqlite"),
     }
     for role in ROLES:
-        assert _source(setup, role, **store).metadata["monthly_tasmax"] == [20.0] * 12
+        assert _runtime(setup, role, **store)["monthly_tasmax"] == [20.0] * 12
     assert len(asked) == 1
     # over the region itself, not the area the composite covers
     assert asked[0].equals(s2.utm_box(0, 400))
@@ -245,7 +248,8 @@ def test_a_fixed_season_reads_no_climate(
         raise AssertionError("the climate was read")
 
     monkeypatch.setattr(chelsa, "monthly_tasmax", unreachable)
-    assert _source(setup, role, **FIXED).metadata["monthly_tasmax"] is None
+    assert _runtime(setup, role, **FIXED).get("monthly_tasmax") is None
+    _source(setup, role, **FIXED)
 
 
 @pytest.mark.parametrize("role", ROLES)
@@ -283,6 +287,127 @@ def test_the_composites_keep_the_keys_they_had_inside_heat(
         for batch in s2.run_hot_season(tmp_path, setup["upstreams"], **FIXED).values()
     )
     assert seen == pins
+
+
+DATASET = {
+    "landsat_hot_season": "Landsat images, hot season",
+    "s2_hot_season": "Sentinel-2 images, hot season",
+}
+
+
+def _freeze_today(monkeypatch: pytest.MonkeyPatch, today: date) -> None:
+    from ghsci.loaders.builtins import hot_season
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> Frozen:
+            return cls(today.year, today.month, today.day, tzinfo=tz)
+
+    monkeypatch.setattr(hot_season, "datetime", Frozen)
+
+
+def _pinned_source(
+    setup: dict[str, Any],
+    role: str,
+    pinned: dict[str, ResolvedSource],
+    **params: Any,
+) -> ResolvedSource:
+    loader = s2.hot_season_loaders()[role]
+    resolved = loader.resolve_runtime_params(
+        {"feature_type_id": str(s2.HOT_SEASON_TYPE_IDS[role]), "year": 2026}
+        | FIXED
+        | params,
+        {"region": setup["upstreams"]["region"]},
+    )
+    return loader.resolve_source_with_context(
+        resolved,
+        cache_catalog_path=None,
+        cache_enabled=False,
+        source_update_mode="use_available",
+        pinned=pinned,
+    )[""]
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_the_season_window_is_pinned(
+    setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    _freeze_today(monkeypatch, date(2026, 9, 1))
+    pin = _pinned_source(setup, role, {})
+    assert pin.metadata["season"] == {"start": "2025-06-01", "end": "2025-10-01"}
+    _freeze_today(monkeypatch, date(2027, 9, 1))  # the 2026 season has ended
+    again = _pinned_source(setup, role, {"": pin})
+    assert again.identity_sha256 == pin.identity_sha256
+    assert again.metadata["season"] == pin.metadata["season"]
+    # without the pin (an update check) the new season is found
+    moved = _pinned_source(setup, role, {})
+    assert moved.metadata["season"] == {"start": "2026-06-01", "end": "2026-10-01"}
+    assert moved.source_key == pin.source_key
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_metadata_holds_no_stac_items(setup: dict[str, Any], role: str) -> None:
+    source = _source(setup, role, **FIXED)
+    assert source.metadata == {
+        "scene_ids": sorted(str(i["id"]) for i in setup["scenes"][COLLECTION[role]]),
+        "season": {"start": "2025-06-01", "end": "2025-10-01"},
+    }
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_a_pinned_rerun_reads_its_scenes_by_id(
+    tmp_path: Path, setup: dict[str, Any], role: str
+) -> None:
+    pin = _source(setup, role, **FIXED)
+    ids = pin.metadata["scene_ids"]
+    setup["scenes"][COLLECTION[role]].append(s2.cloudy_scene(tmp_path))
+    again = _pinned_source(setup, role, {"": pin}, year=2025)
+    assert again.identity_sha256 == pin.identity_sha256
+    context = s2.hot_season_context(tmp_path, role, **FIXED).model_copy(
+        update={"resolved_sources": {"": again}}
+    )
+    batch = s2.hot_season_loaders()[role]().derive(
+        context, {"region": setup["upstreams"]["region"]}
+    )
+    assert _attrs(batch)["scene_ids"] == ids
+    assert setup["bodies"][-1]["ids"] == ids
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_a_withdrawn_scene_is_source_pin_unavailable(
+    setup: dict[str, Any], role: str
+) -> None:
+    from ghsci.loaders.pins import SourcePinUnavailable
+
+    pin = _source(setup, role, **FIXED)
+    setup["scenes"][COLLECTION[role]] = []
+    with pytest.raises(SourcePinUnavailable) as raised:
+        _pinned_source(setup, role, {"": pin}, year=2025)
+    assert raised.value.dataset == DATASET[role]
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_the_selector_names_what_chooses_the_scenes(
+    setup: dict[str, Any], role: str
+) -> None:
+    def key(**params: Any) -> str:
+        return _source(setup, role, **FIXED | params).source_key
+
+    base = key()
+    others = [key(year=2024), key(season_start_month=7)]
+    if role == "s2_hot_season":
+        others.append(key(max_scene_cloud_pct=20.0))
+    assert len({base, *others}) == len(others) + 1
+    loader = s2.hot_season_loaders()[role]
+    params = {"feature_type_id": str(s2.HOT_SEASON_TYPE_IDS[role]), "year": 2025}
+
+    def at(bounds: tuple[float, ...]) -> str:
+        selector = loader.source_selector(
+            params | FIXED | {"acquisition_bounds": bounds}
+        )
+        return str(selector[""])
+
+    assert at((0.0, 0.0, 1.0, 1.0)) != at((0.0, 0.0, 1.0, 2.0))
 
 
 def test_the_loaders_are_optional_and_read_only_the_region() -> None:

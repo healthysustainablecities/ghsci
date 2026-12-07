@@ -113,9 +113,11 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
         "countries_without_product": [],
     }
     assert {b["collections"][0] for b in setup["bodies"]} == set(setup["scenes"])
+    # the season's searches; the rest read the scenes found by id
     assert all(
         b["datetime"] == "2025-06-01T00:00:00Z/2025-10-01T00:00:00Z"
         for b in setup["bodies"]
+        if "ids" not in b
     )
 
 

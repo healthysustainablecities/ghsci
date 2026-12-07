@@ -372,7 +372,12 @@ def _fake_search_by_year(catalogue: dict[str, list[dict[str, Any]]]) -> Any:
     """``httpx.post`` against a STAC API holding ``catalogue``'s scenes per year."""
 
     def search(url: str, *, json: dict[str, Any], timeout: float) -> httpx.Response:
-        items = catalogue[json["datetime"][:4]]
+        # a search by id (a pinned list read again) is answered from every year
+        items = (
+            [i for year in catalogue.values() for i in year]
+            if "ids" in json
+            else catalogue[json["datetime"][:4]]
+        )
         return s2.fake_search(items, [])(url, json=json, timeout=timeout)
 
     return search

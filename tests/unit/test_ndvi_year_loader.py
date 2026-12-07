@@ -27,6 +27,7 @@ from ghsci.imagery.earth_engine_client import EarthEngineUnavailable
 from ghsci.loaders._artifact_cache import required_artifacts_available
 from ghsci.loaders.builtins import ndvi_year
 from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
+from ghsci.loaders.pins import SourcePinUnavailable
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support import sentinel2 as s2
@@ -297,8 +298,9 @@ def test_the_earth_engine_sentinel_points_to_the_composite(
     assert d["outcome"] == "ok" and d["composite_cache"] == "built"
     assert d["collection"] == green_ee.COLLECTION
     assert d["recipe_version"] == green_ee.RECIPE_VERSION
-    # one extent, the region's 1,600 m buffer, for the scene list and the pixels
-    assert fake_ee.bounds == [green_ee.search_bounds(_region(setup), s2.CRS)] * 2
+    # the scene list over the region's 1,600 m buffer; the pixels of those scenes
+    assert fake_ee.bounds == [green_ee.search_bounds(_region(setup), s2.CRS)]
+    assert fake_ee.built_ids == [["S2A_x"]]
 
 
 def test_a_new_earth_engine_scene_rebuilds_and_the_same_list_reuses(
@@ -389,7 +391,7 @@ def test_earth_engine_reads_the_extent_the_runner_resolved(
     bounds = (-15.5, 28.0, -15.3, 28.2)
     ctx = s2.ndvi_year_context(tmp_path, **EE, acquisition_bounds=bounds)
     NdviYearLoader().derive(ctx, {"region": setup["upstreams"]["region"]})
-    assert fake_ee.bounds == [bounds] * 2
+    assert fake_ee.bounds == [bounds]
 
 
 def test_earth_engine_needs_the_runner_to_resolve_the_extent(
@@ -424,7 +426,15 @@ def test_the_earth_engine_source_is_its_scene_list(
 ) -> None:
     fake_ee.ids = ["S2A_x", "S2B_y"]
     source = _resolve("legacy_ee_scl")
-    assert source.source_key == f"{green_ee.COLLECTION}/2025"
+    assert (
+        source.source_key
+        == NdviYearLoader.source_selector(
+            _params(
+                method="legacy_ee_scl",
+                acquisition_bounds=green_ee.search_bounds(s2.utm_box(0, 400), s2.CRS),
+            )
+        )[""]
+    )
     assert source.provider == "earth_engine"
     assert source.metadata == {"scene_ids": ["S2A_x", "S2B_y"]}
     fake_ee.ids = ["S2A_x"]
@@ -456,3 +466,120 @@ def test_the_routes_import_nothing_from_each_other() -> None:
     for these, those in ((open_data, earth_engine), (earth_engine, open_data)):
         for module in these:
             assert not _imports(module) & {m.__name__ for m in those}, module
+
+
+# The source is pinned (docs/superpowers/specs/2026-12-07-unified-source-pins-design.md)
+
+
+def _resolved(
+    setup: dict[str, Any],
+    pinned: dict[str, Any] | None = None,
+    mode: str = "use_available",
+    **params: Any,
+) -> Any:
+    ctx = s2.ndvi_year_context(Path(), region=setup["upstreams"]["region"], **params)
+    return NdviYearLoader.resolve_source_with_context(
+        ctx.params,
+        cache_catalog_path=None,
+        cache_enabled=False,
+        source_update_mode=mode,  # type: ignore[arg-type]
+        pinned=pinned or {},
+    )[""]
+
+
+def _derive_from(
+    setup: dict[str, Any], where: Path, source: Any, **params: Any
+) -> CuratedWriteBatch:
+    region = setup["upstreams"]["region"]
+    ctx = s2.ndvi_year_context(where, region=region, **params)
+    ctx = ctx.model_copy(update={"resolved_sources": {"": source}})
+    return NdviYearLoader().derive(ctx, {"region": region})
+
+
+def test_rerun_reads_the_pinned_scenes_even_when_a_new_one_appears(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    pin = _resolved(setup)
+    setup["items"].append(s2.cloudy_scene(tmp_path))  # published since
+    again = _resolved(setup, {"": pin})
+    assert again.identity_sha256 == pin.identity_sha256
+    assert again.source_key == pin.source_key
+    batch = _derive_from(setup, tmp_path, again)
+    assert _attrs(batch)["scene_ids"] == ["S2A_a", "S2B_b"]
+    # derive read the pinned items by id, not the year's search
+    assert setup["bodies"][-1]["ids"] == ["S2A_a", "S2B_b"]
+
+
+def test_update_check_adds_the_new_scene(setup: dict[str, Any], tmp_path: Path) -> None:
+    pin = _resolved(setup)
+    setup["items"].append(s2.cloudy_scene(tmp_path))
+    moved = _resolved(setup, mode="check_for_updates")
+    assert moved.identity_sha256 != pin.identity_sha256
+    assert moved.metadata["scene_ids"] == ["S2A_a", "S2B_b", "S2C_c"]
+
+
+def test_a_withdrawn_scene_is_source_pin_unavailable(setup: dict[str, Any]) -> None:
+    pin = _resolved(setup)
+    setup["items"].pop()
+    with pytest.raises(SourcePinUnavailable) as raised:
+        _resolved(setup, {"": pin})
+    assert raised.value.dataset == "Sentinel-2 images, year"
+    assert raised.value.error_code == "source_pin_unavailable"
+
+
+def test_metadata_holds_no_stac_items(setup: dict[str, Any]) -> None:
+    source = _resolved(setup)
+    assert source.metadata == {"scene_ids": ["S2A_a", "S2B_b"]}
+    assert len(source.model_dump_json()) < 1000
+
+
+def test_the_selector_names_what_chooses_the_scenes(setup: dict[str, Any]) -> None:
+    def key(**params: Any) -> str:
+        ctx = s2.ndvi_year_context(
+            Path(), region=setup["upstreams"]["region"], **params
+        )
+        (selector,) = NdviYearLoader.source_selector(ctx.params).values()
+        return selector
+
+    base = key()
+    assert _resolved(setup).source_key == base
+    assert key() == base
+    others = [
+        key(year=2024),
+        key(max_scene_cloud_pct=20.0),
+        key(collection="sentinel-2-l2a"),
+        key(**EE),
+        key(**EE | {"method": "legacy_ee_scl"}),
+    ]
+    assert len({base, *others}) == len(others) + 1
+
+
+def test_the_selector_names_the_acquisition_bounds() -> None:
+    def key(bounds: tuple[float, ...]) -> str:
+        params = s2.ndvi_year_context(Path(), acquisition_bounds=bounds).params
+        return NdviYearLoader.source_selector(params)[""]
+
+    assert key((0.0, 0.0, 1.0, 1.0)) != key((0.0, 0.0, 1.0, 2.0))
+
+
+def test_the_earth_engine_pin_is_reused_and_built_from(
+    tmp_path: Path, setup: dict[str, Any], fake_ee: s2.FakeEarthEngine
+) -> None:
+    pin = _resolved(setup, **EE)
+    fake_ee.ids = ["S2A_x", "S2B_y"]  # a scene Earth Engine has since added
+    again = _resolved(setup, {"": pin}, **EE)
+    assert again.identity_sha256 == pin.identity_sha256
+    batch = _derive_from(setup, tmp_path, again, **EE)
+    assert _attrs(batch)["scene_ids"] == ["S2A_x"]
+    # Earth Engine averages exactly the pinned scenes
+    assert fake_ee.built_ids == [["S2A_x"]]
+
+
+def test_a_withdrawn_earth_engine_scene_is_source_pin_unavailable(
+    setup: dict[str, Any], fake_ee: s2.FakeEarthEngine
+) -> None:
+    pin = _resolved(setup, **EE)
+    fake_ee.ids = []
+    with pytest.raises(SourcePinUnavailable) as raised:
+        _resolved(setup, {"": pin}, **EE)
+    assert raised.value.dataset == "Sentinel-2 images, year"

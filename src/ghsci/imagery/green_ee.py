@@ -88,6 +88,18 @@ def scene_ids(year: int, bounds: tuple[float, ...], max_cloud_pct: float) -> lis
     return sorted(ids)
 
 
+def _named(ids: list[str]) -> Any:
+    return ee.ImageCollection(COLLECTION).filter(ee.Filter.inList("PRODUCT_ID", ids))
+
+
+def images_by_product_id(ids: list[str]) -> list[str]:
+    """The ``PRODUCT_ID`` of ``ids`` Earth Engine still holds, sorted."""
+    if not ids:
+        return []
+    earth_engine_client.connect()  # an expression cannot be built before it
+    return sorted(earth_engine_client.info(_named(ids).aggregate_array("PRODUCT_ID")))
+
+
 def _clear(image: Any, mask: Mask) -> Any:
     if mask == "qa60":
         qa = image.select("QA60")
@@ -100,15 +112,14 @@ def _clear(image: Any, mask: Mask) -> Any:
 
 
 def build(
-    year: int,
+    scene_ids: list[str],
     region_metric: BaseGeometry,
     g: Grid,
     mask: Mask,
-    bounds: tuple[float, ...],
-    max_cloud_pct: float,
     dest: Path,
 ) -> None:
-    """Write a 2-band float32 GeoTIFF on ``g``: the mean NDVI and the number of clear
+    """Write a 2-band float32 GeoTIFF on ``g`` from exactly the scenes ``scene_ids``
+    names (``scene_ids`` found them): the mean NDVI and the number of clear
     observations. Band 1 is NaN outside the region and where Earth Engine has no value."""
 
     def ndvi(image: Any) -> Any:
@@ -116,7 +127,7 @@ def build(
         return masked.divide(10000).normalizedDifference(["B8", "B4"])
 
     earth_engine_client.connect()  # an expression cannot be built before it
-    scenes = _scenes(year, bounds, max_cloud_pct).map(ndvi)
+    scenes = _named(scene_ids).map(ndvi)
     image = (
         ee.Image.cat([scenes.mean().unmask(_NO_DATA), scenes.count().unmask(0)])
         .rename(["ndvi", "count"])

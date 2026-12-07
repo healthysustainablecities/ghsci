@@ -28,9 +28,14 @@ the 40 m corner most of those share), and it is cached by its inputs: the grid, 
 recipe and the exact list of scene ids. A new or reprocessed scene therefore
 builds a new composite, and the sentinel records which scenes it used.
 
-The scene list is also the loader's source (``resolve_source_with_context``), asked
-of the STAC API on every apply and in the reuse key. So an identical re-apply writes
-nothing and reads no pixel, and a new scene still re-derives.
+The scene list is also the loader's source (``resolve_source_with_context``) and the
+project's pin: only its ids are kept, and ``derive`` reads the items by id. An
+ordinary run reuses the pinned list (and fails with ``SourcePinUnavailable`` if a
+pinned scene was withdrawn); a new scene reaches the project only through "Check for
+source updates", or a change of what chooses the scenes (``source_selector``: method,
+catalogue, year, extent, cloud limit). So an identical re-apply writes nothing and
+reads no pixel. Earth Engine's route pins its ``PRODUCT_ID`` list the same way and
+builds from exactly those scenes.
 
 The sentinel is written from the ``meta.json`` kept beside the file, so a run that
 finds the composite writes the feature of the run that built it. With no scene there
@@ -65,6 +70,7 @@ from ghsci.loaders.builtins._layer_roles import (
     Sentinel2Search,
 )
 from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.pins import require_held
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
@@ -81,6 +87,8 @@ REVIEWED_RECIPE_VERSION = "3"
 TIF = "ndvi.tif"
 #: In file order: the mean of clear observations, and how many there were.
 BANDS = ["ndvi", "ndvi_count"]
+#: The panel's name for this source in ``SourcePinUnavailable``.
+_DATASET = "Sentinel-2 images, year"
 
 
 class NdviYearLoaderParams(LayerParams, Sentinel2Search):
@@ -111,42 +119,71 @@ class NdviYearExpectations(ExpectationSet):
     """Always the one sentinel, with or without a file."""
 
 
-def _scene_source(p: NdviYearLoaderParams, bbox: tuple[float, ...]) -> ResolvedSource:
-    """The year's scenes over ``bbox``: one search, read by the reuse key (their ids)
-    and by ``derive`` (the items)."""
+def _bounds(p: NdviYearLoaderParams) -> tuple[float, float, float, float]:
+    if p.acquisition_bounds is None:
+        raise ValueError("NdviYearLoader: resolve_runtime_params must run first")
+    return p.acquisition_bounds
+
+
+def _selector(p: NdviYearLoaderParams) -> str:
+    """What chooses the scenes: a pin stands only while it is unchanged."""
+    return tagged_digest(
+        "ndvi_year_source_v1",
+        p.method,
+        p.stac_url,
+        p.collection,
+        p.year,
+        [float(b) for b in _bounds(p)],
+        p.max_scene_cloud_pct,
+    )
+
+
+def _scene_source(p: NdviYearLoaderParams) -> ResolvedSource:
+    """The year's scenes over the acquisition bounds, by id: the reuse key, and what
+    ``derive`` reads (``_items``)."""
     from ghsci.imagery import sentinel2
 
     items = sentinel2.search(
         p.stac_url,
         p.collection,
-        bbox,
+        _bounds(p),
         f"{p.year}-01-01",
         f"{p.year + 1}-01-01",
         p.max_scene_cloud_pct,
     )
+    ids = [str(i["id"]) for i in items]
     return ResolvedSource(
-        source_key=f"{p.collection}/{p.year}",
+        source_key=_selector(p),
         provider="stac",
         source_uri=p.stac_url,
-        identity_sha256=tagged_digest("stac_scenes", [str(i["id"]) for i in items]),
+        identity_sha256=tagged_digest("stac_scenes", ids),
         resolved_at=datetime.now(UTC),
-        metadata={"items": items},
+        metadata={"scene_ids": ids},
     )
 
 
-def _ee_source(p: NdviYearLoaderParams, bounds: tuple[float, ...]) -> ResolvedSource:
-    """The ids of the scenes Earth Engine averages over ``bounds``: the reuse key."""
+def _ee_source(p: NdviYearLoaderParams) -> ResolvedSource:
+    """The ids of the scenes Earth Engine averages over the bounds: the reuse key."""
     from ghsci.imagery import green_ee
 
-    ids = green_ee.scene_ids(p.year, bounds, p.max_scene_cloud_pct)
+    ids = green_ee.scene_ids(p.year, _bounds(p), p.max_scene_cloud_pct)
     return ResolvedSource(
-        source_key=f"{green_ee.COLLECTION}/{p.year}",
+        source_key=_selector(p),
         provider="earth_engine",
         source_uri="earthengine.googleapis.com",
         identity_sha256=tagged_digest("ee_scenes", ids),
         resolved_at=datetime.now(UTC),
         metadata={"scene_ids": ids},
     )
+
+
+def _items(p: NdviYearLoaderParams, ids: list[str]) -> list[dict[str, Any]]:
+    """The STAC items of ``ids``; ``SourcePinUnavailable`` if one is gone."""
+    from ghsci.imagery import sentinel2
+
+    items = sentinel2.items_by_id(p.stac_url, p.collection, ids)
+    require_held(_DATASET, ids, (str(i["id"]) for i in items))
+    return items
 
 
 @source_loader(
@@ -187,8 +224,7 @@ class NdviYearLoader:
 
     @classmethod
     def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
-        p = NdviYearLoaderParams.model_validate(params)
-        return {"": f"{p.collection}/{p.year}"}
+        return {"": _selector(NdviYearLoaderParams.model_validate(params))}
 
     @classmethod
     def resolve_source_with_context(
@@ -200,15 +236,23 @@ class NdviYearLoader:
         source_update_mode: SourceUpdateMode,
         pinned: Mapping[str, ResolvedSource],
     ) -> dict[str, ResolvedSource]:
-        """The scene list, searched whatever ``source_update_mode`` says: reuse
-        skips ``derive``, so a list read only there could never move the key, and
-        a new scene would go unseen."""
+        """The project's pinned scene list (``pinned[""]``), checked to be still
+        served, or a fresh search when there is no pin (a first run, a changed
+        selector, or an update check). A new scene reaches a pinned project only
+        through the update check."""
         p = NdviYearLoaderParams.model_validate(params)
-        if p.acquisition_bounds is None:
-            raise ValueError("NdviYearLoader: resolve_runtime_params must run first")
-        if p.method in EARTH_ENGINE_METHODS:
-            return {"": _ee_source(p, p.acquisition_bounds)}
-        return {"": _scene_source(p, p.acquisition_bounds)}
+        pin = pinned.get("")
+        earth_engine = p.method in EARTH_ENGINE_METHODS
+        if pin is None:
+            return {"": _ee_source(p) if earth_engine else _scene_source(p)}
+        ids: list[str] = list(pin.metadata["scene_ids"])
+        if earth_engine:
+            from ghsci.imagery import green_ee
+
+            require_held(_DATASET, ids, green_ee.images_by_product_id(ids))
+        else:
+            _items(p, ids)
+        return {"": pin}
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -299,8 +343,10 @@ def _open_data(ctx: LoaderContext, p: NdviYearLoaderParams, acquisition: Any) ->
     from ghsci.imagery.read import block_store
 
     # The runner always supplies it; a direct caller resolves it here.
-    source = ctx.resolved_source or _scene_source(p, acquisition.bounds)
-    items: list[dict[str, Any]] = source.metadata["items"]
+    source = ctx.resolved_source or _scene_source(
+        p.model_copy(update={"acquisition_bounds": acquisition.bounds})
+    )
+    items = _items(p, list(source.metadata["scene_ids"]))
 
     def build(grid: Grid, out: Path) -> dict[str, Any]:
         with block_store(ctx) as blocks:
@@ -335,25 +381,18 @@ def _earth_engine(
     from ghsci.roi._geometry import resolve_metric_crs
     from ghsci.spatial.geo import reproject
 
-    # the scene list and the pixels are asked over the one extent
-    # ``resolve_runtime_params`` set
-    bounds = p.acquisition_bounds
-    if bounds is None:
-        raise ValueError("NdviYearLoader: resolve_runtime_params must run first")
+    # the scene list is asked over the extent ``resolve_runtime_params`` set
+    _bounds(p)
     crs = resolve_metric_crs(acquisition, p.metric_crs)
-    source = ctx.resolved_source or _ee_source(p, bounds)
+    source = ctx.resolved_source or _ee_source(p)
+    scene_ids = list(source.metadata["scene_ids"])
     projected = reproject(acquisition, src_crs="EPSG:4326", dst_crs=crs)
 
     def build(grid: Grid, out: Path) -> dict[str, Any]:
         start = time.monotonic()
+        # exactly the listed scenes, so a pinned list builds what it names
         green_ee.build(
-            p.year,
-            projected,
-            grid,
-            green_ee.MASK_OF_METHOD[p.method],
-            bounds,
-            p.max_scene_cloud_pct,
-            out,
+            scene_ids, projected, grid, green_ee.MASK_OF_METHOD[p.method], out
         )
         # Earth Engine averages the scenes itself and does not say which had a
         # clear pixel
@@ -363,7 +402,7 @@ def _earth_engine(
         }
 
     return _Route(
-        scene_ids=list(source.metadata["scene_ids"]),
+        scene_ids=scene_ids,
         details={
             "collection": green_ee.COLLECTION,
             "recipe_version": green_ee.RECIPE_VERSION,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from pydantic import ValidationError
 
@@ -20,6 +20,19 @@ class SourcePinUnavailable(ValueError):
     def __init__(self, dataset: str, detail: str) -> None:
         super().__init__(f"{dataset}: {detail}")
         self.dataset = dataset
+
+
+def require_held(dataset: str, wanted: Iterable[str], held: Iterable[str]) -> None:
+    """Raise ``SourcePinUnavailable`` unless every id of a pinned snapshot is still
+    ``held`` by the service that serves it (a withdrawn scene, say)."""
+    missing = sorted(set(wanted) - set(held))
+    if missing:
+        shown = ", ".join(missing[:3]) + (", ..." if len(missing) > 3 else "")
+        raise SourcePinUnavailable(
+            dataset,
+            f"{len(missing)} pinned item(s) are no longer served ({shown}); "
+            "check for updates to select the current ones",
+        )
 
 
 def pinned_sources_for(
