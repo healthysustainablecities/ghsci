@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid5
@@ -848,6 +849,13 @@ def _shape_osm_chain(
         # scenes' CRS, so they do not move with the project's
         "region_record_ref": REGION_SOURCE_RECORD_REF,
         "acquisition_region_record_ref": acquisition_region_record_ref,
+        # where WorldPop's age structure is kept: the shared download store's
+        # root, the climate store's parent (out of the reuse key, as above)
+        **(
+            {"fetch_cache_dir": str(Path(climate_cache_dir).parent)}
+            if climate_cache_dir is not None
+            else {}
+        ),
     }
 
     # ---- GTFS (only when configured) ------------------------------

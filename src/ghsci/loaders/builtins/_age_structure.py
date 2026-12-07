@@ -21,13 +21,14 @@ from ghsci.loaders.builtins._population_fetch import (
     _valid,
     _window_clip_to_4326,
 )
-from ghsci.loaders.types import LoaderContext
 from ghsci.retrying import RetryPolicy, retry_transient
 
 RELEASE = "R2025A"
+#: The shared download store's folder the files are kept in.
+NAMESPACE = "worldpop_age_structure"
 LAST_YEAR = 2030
 
-_URL = (
+URL = (
     "https://data.worldpop.org/GIS/AgeSex_structures/Global_2015_2030/R2025A/"
     "{year}/{iso3u}/v1/1km_ua/constrained/"
     "{iso3l}_t_{age:02d}_{year}_CN_1km_R2025A_UA_v1.tif"
@@ -53,33 +54,41 @@ def _download(url: str, dest: Path) -> None:
     )
 
 
-def national_files(ctx: LoaderContext, iso3: str, year: int) -> dict[int, Path] | None:
-    """A country's file per age band, or ``None`` when WorldPop publishes none (the
-    Vatican, which every Rome region reaches)."""
+def national_files(
+    iso3: str,
+    year: int,
+    *,
+    base: Path,
+    cache_catalog_path: Path | None,
+    cache_enabled: bool,
+    force: bool,
+) -> dict[int, Path] | None:
+    """A country's file per age band, kept under ``base``, or ``None`` when WorldPop
+    publishes none (the Vatican, which every Rome region reaches). ``force``
+    downloads them again."""
     from ghsci.loaders import _artifact_cache as ac
 
     names = {age: f"{iso3}_{age:02d}_{year}.tif" for group in _GROUPS for age in group}
 
     def build(staging: Path) -> None:
         for age, name in names.items():
-            url = _URL.format(year=year, iso3u=iso3, iso3l=iso3.lower(), age=age)
+            url = URL.format(year=year, iso3u=iso3, iso3l=iso3.lower(), age=age)
             _download(url, staging / name)
 
-    key = ac.fingerprint("worldpop_age_structure", RELEASE, iso3, year)
+    key = ac.fingerprint(NAMESPACE, RELEASE, iso3, year)
     try:
-        cached = ac.get_or_build_cached(
-            ctx,
-            ac.durable_base(ctx, "worldpop_age_structure", tier=1) / key[:16],
-            list(names.values()),
-            build,
+        cached = ac.get_or_build_cached_at(
+            cache_enabled=cache_enabled,
+            cache_catalog_path=cache_catalog_path,
+            landing_dir=base / key[:16],
+            members=list(names.values()),
+            build=build,
             artifact_key=key,
-            artifact_kind="worldpop_age_structure",
+            artifact_kind=NAMESPACE,
             producer="ghsci.loaders.urban_heat",
             producer_version="1",
             input_manifest={"release": RELEASE, "iso3": iso3, "year": year},
-            # the image block store's rule: a repair (``force_refresh`` alone) rebuilds
-            # outputs, and only fresh sources download a country again
-            force=ctx.source_update_mode == "force_redownload",
+            force=force,
         )
     except DownloadHTTPError as exc:
         if exc.status_code != 404:

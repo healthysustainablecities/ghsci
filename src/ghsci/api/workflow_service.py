@@ -121,7 +121,7 @@ def create_workflow_run(
     ):
         if plane.workflow.find_active_workflow(project_id, request.scenario_id or ""):
             raise ActiveWorkflowExistsError(project_id)
-        changed = _remote_osm_source_changed(
+        changed = _sources_changed(
             project_id=project_id, plane=plane, deployment=deployment
         )
         if changed is False:
@@ -210,35 +210,31 @@ def create_workflow_run(
     return WorkflowCreated(workflow=workflow, phases=phases, freshness=freshness)
 
 
-def _remote_osm_source_changed(
-    *, project_id: str, plane: Any, deployment: Any
-) -> bool | None:
-    """Revalidate the project's pinned OSM identity without mutating its data.
+def _sources_changed(*, project_id: str, plane: Any, deployment: Any) -> bool | None:
+    """Ask every loader that can check its upstream cheaply (``source_changed``)
+    whether the project's pins are still what it serves, without mutating data.
 
-    ``None`` means no durable remote pin exists, so normal data preparation is
-    required. The pin is advanced only by a successful loader run.
+    ``True`` if any changed; ``None`` when none could tell (no pin, or no loader
+    with the check), so normal data preparation is required; else ``False``. A
+    pin is advanced only by a successful loader run.
     """
+    import ghsci.loaders.builtins  # noqa: F401 - registers the loaders
+    from ghsci.loaders.registry import loader_registry
 
-    pin = plane.cache_catalog.get_project_source(project_id, "osm")
-    if pin is None or pin.provider != "osm_extract":
-        return None
-    source = plane.cache_catalog.get_source(pin.provider, pin.source_key)
-    if source is None:
-        return None
-    aoi_bbox = source.metadata.get("aoi_bbox")
-    if not isinstance(aoi_bbox, list) or len(aoi_bbox) != 4:
-        return None
-
-    from ghsci.loaders.builtins.osm import OsmLoader
-
-    resolved = OsmLoader.resolve_source_with_context(
-        {
-            "aoi_bbox": aoi_bbox,
-            "osm_extract_source": source.metadata.get("extract_source", "any"),
-        },
-        cache_catalog_path=plane.path,
-        cache_enabled=bool(deployment is not None and deployment.cache.enabled),
-        source_update_mode="check_for_updates",
-        pinned={},
-    )[""]
-    return bool(resolved.identity_sha256 != pin.identity_sha256)
+    answers: list[bool | None] = []
+    for cls, spec in loader_registry.all_specs():
+        check = getattr(cls, "source_changed", None)
+        if not callable(check):
+            continue
+        for pin in plane.cache_catalog.list_project_sources(
+            project_id, spec.integration_role
+        ):
+            answer: bool | None = check(
+                pin,
+                cache_catalog_path=plane.path,
+                cache_enabled=bool(deployment is not None and deployment.cache.enabled),
+            )
+            if answer:
+                return True
+            answers.append(answer)
+    return False if False in answers else None

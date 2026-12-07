@@ -677,6 +677,11 @@ class LoaderRunner:
             for pin in catalog.list_project_sources(project_id, role)
         }
         for part, source in resolved.items():
+            if part == "" and raw_asset is not None:
+                # the stored pin is the whole record: the bytes go in it too
+                source = source.model_copy(
+                    update={"content_sha256": raw_asset.content_sha256}
+                )
             catalog.pin_project_source(
                 project_id=project_id,
                 loader_role=role,
@@ -684,11 +689,7 @@ class LoaderRunner:
                 provider=source.provider,
                 source_key=source.source_key,
                 identity_sha256=source.identity_sha256,
-                content_sha256=(
-                    raw_asset.content_sha256
-                    if part == "" and raw_asset is not None
-                    else source.content_sha256
-                ),
+                content_sha256=source.content_sha256,
                 resolved_json=source.model_dump_json(),
             )
         for part in previous.keys() - (identity.selectors or {}).keys():

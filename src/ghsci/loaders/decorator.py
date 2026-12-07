@@ -203,6 +203,11 @@ def _validate_methods(cls: type, spec: LoaderSpec) -> None:
         "build_filters": (1, {}, False),
         "source_selector": (1, {}, False),
         "source_selector_params": (2, {}, False),
+        "source_changed": (
+            1,
+            {"cache_catalog_path": None, "cache_enabled": True},
+            False,
+        ),
         "resolve_source_with_context": (
             1,
             {

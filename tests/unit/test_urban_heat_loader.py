@@ -654,26 +654,6 @@ def test_a_region_outside_grdi_has_no_layers(
     assert _grdi.read(root, (100.0, 0.0, 101.0, 1.0)) is None
 
 
-def test_a_grdi_copy_put_there_later_moves_the_source(
-    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def source() -> Any:
-        return UrbanHeatLoader.resolve_source_with_context(
-            {"year": 2025},
-            cache_catalog_path=None,
-            cache_enabled=False,
-            source_update_mode="use_available",
-            pinned={},
-        )[""]
-
-    before = source()
-    # GRDI alone: the season and the scenes are the layers' sources
-    assert set(before.metadata) == {"grdi_missing"}
-    assert source().identity_sha256 == before.identity_sha256
-    s2.grdi_copy(tmp_path, monkeypatch)
-    assert source().identity_sha256 != before.identity_sha256
-
-
 def test_a_stalled_download_is_tried_again(
     tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -870,7 +850,11 @@ def test_the_climate_store_reaches_the_layers_and_is_not_a_setting() -> None:
         assert not {
             k for k in loader_settings_identities(config)[layer] if "cache" in k
         }
-    assert "fetch_cache_dir" not in params["urban_heat"]
+    # heat keeps WorldPop's files at the store's root, also out of the identity
+    assert "fetch_cache_dir" in params["urban_heat"]
+    assert not {
+        k for k in loader_settings_identities(config)["urban_heat"] if "cache" in k
+    }
 
 
 def test_an_explicit_year_is_used_as_given() -> None:

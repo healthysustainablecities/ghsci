@@ -83,6 +83,7 @@ from ghsci.loaders.types import (
 )
 from ghsci.performance import current_task_performance, task_performance_phase
 from ghsci.retrying import RetryPolicy, retry_transient
+from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
 
 
 class OsmUpstreamValidator(BaseModel):
@@ -1159,6 +1160,35 @@ class OsmLoader:
         }
 
     @classmethod
+    def source_changed(
+        cls,
+        pin: ProjectSourcePin,
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+    ) -> bool | None:
+        """Whether the provider now serves another extract than the project's
+        pin (its MD5 sidecar or ETag), without touching the project's data.
+        ``None`` for an operator file, or a pin saved without its source."""
+        if pin.provider != "osm_extract" or pin.resolved_json is None:
+            return None
+        pinned = ResolvedSource.model_validate_json(pin.resolved_json)
+        aoi_bbox = pinned.metadata.get("aoi_bbox")
+        if not isinstance(aoi_bbox, list) or len(aoi_bbox) != 4:
+            return None
+        resolved = cls.resolve_source_with_context(
+            {
+                "aoi_bbox": aoi_bbox,
+                "osm_extract_source": pinned.metadata.get("extract_source", "any"),
+            },
+            cache_catalog_path=cache_catalog_path,
+            cache_enabled=cache_enabled,
+            source_update_mode="check_for_updates",
+            pinned={},
+        )[""]
+        return resolved.identity_sha256 != pin.identity_sha256
+
+    @classmethod
     def _resolve_source(
         cls,
         params: dict[str, Any],
@@ -1274,7 +1304,7 @@ class OsmLoader:
         # The runner always supplies this. Direct loader callers (unit-level
         # integrations and extension authors) still get the same one-resolution
         # contract by resolving once at this boundary.
-        if ctx.resolved_source is None:
+        if ctx.resolved_sources.get("") is None:
             ctx = ctx.model_copy(
                 update={
                     "resolved_sources": self.resolve_source_with_context(
@@ -1315,7 +1345,7 @@ class OsmLoader:
         if not src.exists():
             raise FileNotFoundError(f"OsmLoader: source_path {src!s} does not exist")
 
-        resolved = ctx.resolved_source
+        resolved = ctx.resolved_sources.get("")
         if resolved is None or resolved.content_sha256 is None:
             raise RuntimeError("operator OSM source was not resolved before fetch")
         sha256 = resolved.content_sha256
@@ -1359,7 +1389,7 @@ class OsmLoader:
         from ghsci.loaders import _artifact_cache as ac
 
         assert params.aoi_bbox is not None  # noqa: S101 — runtime-checked above
-        resolved = ctx.resolved_source
+        resolved = ctx.resolved_sources.get("")
         if resolved is None or resolved.provider != "osm_extract":
             raise RuntimeError("remote OSM source was not resolved before fetch")
         base_dir = ac.durable_base(ctx, "osm", tier=1)

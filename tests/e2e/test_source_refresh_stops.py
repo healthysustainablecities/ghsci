@@ -88,7 +88,7 @@ def test_after_a_failed_refresh_checking_again_does_not_trust_the_advanced_pin(
     check the remote matches the pin and the preflight would answer "unchanged"
     — about a store the failed run left half rewritten."""
     monkeypatch.setattr(
-        "ghsci.api.workflow_service._remote_osm_source_changed", lambda **_: False
+        "ghsci.api.workflow_service._sources_changed", lambda **_: False
     )
 
     status, body = start_workflow(

@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -259,3 +260,37 @@ def test_a_hook_that_strays_from_its_selector_fails(
     with pytest.raises(LoaderRegistryError, match=f"_Loader.*{part}"):
         _run(env, **params)
     assert _pins(env) == {}
+
+
+def test_a_pin_holds_the_raw_bytes_it_resolved_to(env: dict[str, Any]) -> None:
+    """The stored ``ResolvedSource`` is the whole pin: the raw SHA-256 the step
+    landed (OSM's extract) is in it, not in the row's column alone."""
+    runner = LoaderRunner(
+        project_backend=env["backend"],
+        project_id=env["project_id"],
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        phase_run_id=RunId(uuid4()),
+        scratch_dir=env["tmp_path"] / "scratch",
+        cache_catalog_path=env["catalog_path"],
+    )
+    source = ResolvedSource(
+        source_key="k",
+        provider="fake",
+        source_uri="fake://",
+        identity_sha256="id",
+        resolved_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    runner._pin_source(  # noqa: SLF001
+        SimpleNamespace(resolved_sources={"": source}, selectors={"": "k"}),  # type: ignore[arg-type]
+        SimpleNamespace(integration_role=ROLE),  # type: ignore[arg-type]
+        SimpleNamespace(content_sha256="raw"),
+    )
+    catalog = SourceCatalog(env["catalog_path"])
+    try:
+        (pin,) = catalog.list_project_sources(str(env["project_id"]), ROLE)
+    finally:
+        catalog.close()
+    assert pin.resolved_json is not None
+    assert pin.content_sha256 == "raw"
+    resolved = ResolvedSource.model_validate_json(pin.resolved_json)
+    assert resolved.content_sha256 == "raw"

@@ -295,7 +295,7 @@ class _HotSeasonLayer:
         )
         # The runner always supplies it (on resolved parameters); a direct caller
         # resolves both here.
-        source = ctx.resolved_source
+        source = ctx.resolved_sources.get("")
         if source is None:
             p = cls.PARAMS.model_validate(
                 cls.resolve_runtime_params(ctx.params, upstreams)

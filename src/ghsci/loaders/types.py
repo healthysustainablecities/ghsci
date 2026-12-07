@@ -223,11 +223,6 @@ class LoaderContext(BaseModel):
     # Wall-clock at run start; loaders use this for ``valid_from``.
     started_at: datetime
 
-    @property
-    def resolved_source(self) -> ResolvedSource | None:
-        """The single unnamed part, for loaders with one source."""
-        return self.resolved_sources.get("")
-
 
 class ExpectationSet(BaseModel):
     """Base class for a loader's Standardized-to-Curated validation

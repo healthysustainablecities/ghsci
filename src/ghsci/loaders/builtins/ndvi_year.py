@@ -344,7 +344,7 @@ def _open_data(ctx: LoaderContext, p: NdviYearLoaderParams, acquisition: Any) ->
     from ghsci.imagery.read import block_store
 
     # The runner always supplies it; a direct caller resolves it here.
-    source = ctx.resolved_source or _scene_source(
+    source = ctx.resolved_sources.get("") or _scene_source(
         p.model_copy(update={"acquisition_bounds": acquisition.bounds})
     )
     items = _items(p, list(source.metadata["scene_ids"]))
@@ -385,7 +385,7 @@ def _earth_engine(
     # the scene list is asked over the extent ``resolve_runtime_params`` set
     bounds = _bounds(p)
     crs = resolve_metric_crs(acquisition, p.metric_crs)
-    source = ctx.resolved_source or _ee_source(p)
+    source = ctx.resolved_sources.get("") or _ee_source(p)
     scene_ids = list(source.metadata["scene_ids"])
     projected = reproject(acquisition, src_crs="EPSG:4326", dst_crs=crs)
 
