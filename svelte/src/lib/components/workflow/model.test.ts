@@ -159,7 +159,6 @@ describe('a task row', () => {
 		const row = taskStatus(
 			{
 				status: 'running',
-				isDownload: true,
 				startedAt: at('12:31:03'),
 				download: { bytesDone: 40_000_000, bytesTotal: 625_011_207 }
 			},
@@ -180,7 +179,6 @@ describe('a task row', () => {
 		const row = taskStatus(
 			{
 				status: 'succeeded',
-				isDownload: true,
 				startedAt: at('12:31:04'),
 				completedAt: at('12:32:44'),
 				bytesDownloaded: 625_011_207
@@ -190,11 +188,21 @@ describe('a task row', () => {
 		expect(row).toEqual({ icon: 'done', text: '625 MB · 1m 40s' });
 	});
 
-	it('calls a download that fetched nothing cached', () => {
-		expect(taskStatus({ status: 'succeeded', isDownload: true }, now)).toEqual({
-			icon: 'cached',
-			text: 'Cached'
-		});
+	it('calls any step that found its result already here cached', () => {
+		const cached = { icon: 'cached', text: 'Cached' };
+		expect(taskStatus({ status: 'succeeded', reused: true }, now)).toEqual(cached);
+		// a satellite layer found again takes seconds: still cached, not a time
+		expect(
+			taskStatus(
+				{
+					status: 'succeeded',
+					reused: true,
+					startedAt: at('12:33:30'),
+					completedAt: at('12:33:33')
+				},
+				now
+			)
+		).toEqual(cached);
 	});
 
 	it('gives every other finished step its time', () => {

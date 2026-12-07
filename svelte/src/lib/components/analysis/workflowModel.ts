@@ -59,6 +59,23 @@ export function loaderGroup(nodeRef: string): TaskGroup {
 	return isDownloadStep(nodeRef) || FETCHED_ROLES.includes(loaderRole(nodeRef)) ? 'get' : 'build';
 }
 
+/** Whether a data-preparation step finished without fetching or building
+ *  anything, from the counters every step records: it reused its earlier result
+ *  (`reused_ingestion`) or found its file in the shared cache (`artifact_cache_hit`),
+ *  and built nothing new. A download that fetched nothing found its file too.
+ *  One rule for every source, downloads and satellite layers alike. */
+export function foundAlreadyHere(
+	nodeRef: string,
+	counters: Readonly<Record<string, number>> | null | undefined
+): boolean {
+	const count = (name: string) => counters?.[name] ?? 0;
+	if (count('bytes_downloaded') || count('artifact_cache_built') || count('artifact_cache_forced'))
+		return false;
+	return (
+		isDownloadStep(nodeRef) || count('reused_ingestion') > 0 || count('artifact_cache_hit') > 0
+	);
+}
+
 /** The panel's order, not node_ref order: the API sorts by key, which put the
  *  boundary after the population grid. Unknown roles keep their place at the
  *  end. */
@@ -105,9 +122,9 @@ function taskViews(
 				? { bytesDone: task.download.bytes_done, bytesTotal: task.download.bytes_total ?? null }
 				: null,
 			bytesDownloaded: task.performance_json?.counters?.bytes_downloaded ?? null,
+			reused: !indicator && foundAlreadyHere(task.node_ref, task.performance_json?.counters),
 			group,
 			waitingOn: group === 'build' && pendingSources.has(role) ? sourceName(role) : null,
-			isDownload: !indicator && isDownloadStep(task.node_ref),
 			// Producers before the composites that read them, as Settings orders them.
 			rank: loaders ? loaderRank(task.node_ref) : (entry?.order ?? Number.MAX_SAFE_INTEGER)
 		};
