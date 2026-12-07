@@ -16,6 +16,7 @@ what happens when it answers with a newer file.
 from __future__ import annotations
 
 import hashlib
+import shutil
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -231,10 +232,15 @@ def pinned_project(
 
 
 def _evict_the_extract(project: dict[str, Any]) -> None:
-    """The LRU budget at its smallest: every shared source payload goes."""
-    enforce_shared_cache_budget(
-        project["cache_dir"], project["plane"].cache_catalog, max_bytes=0
-    )
+    """Lose the pinned extract. The size budget never takes it, even at its
+    smallest; it goes another way (a disk replaced, a folder deleted by hand),
+    so the catalog row and the bytes are dropped here directly."""
+    catalog = project["plane"].cache_catalog
+    enforce_shared_cache_budget(project["cache_dir"], catalog, max_bytes=0)
+    assert list(project["cache_dir"].rglob("*.osm.pbf")) != []
+    for artifact in catalog.list_retained_artifacts():
+        shutil.rmtree(Path(artifact.landing_path).parent)
+        catalog.delete_artifact(artifact.artifact_key)
     assert list(project["cache_dir"].rglob("*.osm.pbf")) == []
 
 

@@ -302,10 +302,15 @@ disables loader reuse as well as small server caches; builds fall back to scratc
 A project's source pin (`cache_project_sources`) records the snapshot identity
 (`identity_sha256`: OSM extract id and validator) and, since the run that wrote
 it, the raw SHA-256 of the bytes that identity resolved to (`content_sha256`).
-LRU retention evicts the extract like any other Tier-1 payload and keeps the
-pin. Geofabrik replaces a region's file under one URL every day, so a rerun of a
-pinned project then cannot download its extract again: the URL serves a newer
-one. It reruns from what it derived instead. The OSM loader resolves the pin's
+The LRU byte budget never evicts bytes a pin names (`cache_retained_artifacts`):
+Geofabrik replaces a region's file under one URL every day, so once gone they
+could not be downloaded again. They become ordinary Tier-1 cache when no pin
+names them (the project moved to a newer extract, or was deleted), and they
+still count toward the budget, which can stay above `loader_max_bytes` while
+pins hold more than it. Clearing downloads drops the pins with the files, so
+the next run resolves the current extract. If the pinned extract is lost any
+other way (a disk replaced, a folder deleted by hand), a rerun cannot download
+it again: the URL serves a newer one. It reruns from what it derived instead. The OSM loader resolves the pin's
 raw SHA-256, finds the clipped PBF cut from those bytes in the project's Tier-2
 tree, proves it by the recorded digests (catalog member digest, manifest, the
 raw SHA-256 the manifest names) rather than by path or name, and reads that clip
