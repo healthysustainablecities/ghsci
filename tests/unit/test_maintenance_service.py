@@ -7,7 +7,10 @@ with no bound deployment has no on-disk roots).
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -320,3 +323,84 @@ def test_curated_integrity_audit_and_repair_retire_stale_observations(
         repaired = svc.repair_curated_integrity(backend)
         assert repaired.current_observations_on_retired_features == 0
         assert repaired.choropleth_coverage[0].features_missing_current_value == 1
+
+
+def _plane_with_pins(tmp_path: Path) -> tuple[Any, dict[str, str]]:
+    """A control plane holding two projects and pins that are, or are not, replaced
+    in place by their upstream."""
+    from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
+    from ghsci.storage.sqlite._serde import to_timestamp_text
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+    from ghsci.storage.sqlite.transaction import atomic
+
+    plane = SqliteControlPlane(tmp_path / "global.sqlite")
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    ids = {"a": str(uuid4()), "b": str(uuid4())}
+    for key, project_id in ids.items():
+        with atomic(plane._con):  # noqa: SLF001
+            plane._con.execute(  # noqa: SLF001
+                "INSERT INTO projects (id, codename, name, created_at) "
+                "VALUES (?,?,?,?)",
+                (project_id, key, f"Project {key}", to_timestamp_text(now)),
+            )
+
+    def pin(project: str, role: str, part: str, in_place: bool | None) -> None:
+        resolved = (
+            None
+            if in_place is None
+            else json.dumps({"metadata": {"replaced_in_place": in_place}})
+        )
+        plane.cache_catalog.pin_project_source(
+            ProjectSourcePin(
+                project_id=project,
+                loader_role=role,
+                source_part=part,
+                provider="x",
+                source_key=f"{role}{part}",
+                identity_sha256="i",
+                selected_at=now,
+                resolved_json=resolved,
+            )
+        )
+
+    pin(ids["a"], "osm", "", True)
+    pin(ids["a"], "population", "", False)
+    pin(ids["a"], "gtfs", "feed-1", True)
+    pin(ids["a"], "gtfs", "feed-2", None)
+    pin(ids["a"], "urban_heat", "age_structure/ESP", True)
+    pin(ids["b"], "population", "", False)
+    return plane, ids
+
+
+@pytest.mark.unit
+def test_clear_downloads_keeps_pins(tmp_path: Path, seeded: DeploymentConfig) -> None:
+    plane, ids = _plane_with_pins(tmp_path)
+    try:
+        catalog = plane.cache_catalog
+        before = catalog.list_project_sources(ids["a"], "osm")
+        assert len(before) == 1
+        svc.clear_downloads(seeded, catalog=catalog)
+        assert catalog.list_project_sources(ids["a"], "osm") == before
+        assert catalog.list_project_sources(ids["b"], "population")
+    finally:
+        plane.close()
+
+
+@pytest.mark.unit
+def test_pinned_projects_lists_replaced_in_place_sources_only(tmp_path: Path) -> None:
+    plane, ids = _plane_with_pins(tmp_path)
+    try:
+        listed = svc.pinned_projects(plane.cache_catalog)
+        assert [(p.project_id, p.name, p.datasets) for p in listed] == [
+            (
+                ids["a"],
+                "Project a",
+                [
+                    "Transit timetable feed-1",
+                    "OpenStreetMap extract",
+                    "WorldPop R2025A age structure",
+                ],
+            )
+        ]
+    finally:
+        plane.close()

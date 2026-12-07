@@ -120,6 +120,52 @@ class StorageUsage(BaseModel):
     warnings: list[str] = []
 
 
+class PinnedProject(BaseModel):
+    """A project holding sources that the provider replaces in place, so that
+    once Clear downloads removes its copy, nothing can fetch the same bytes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    name: str
+    datasets: list[str]
+    """What each is called to the user (as in ``SourcePinUnavailable``)."""
+
+
+#: Each pinned source's user-facing name, by loader role (and, for the parts
+#: of one loader, by part). The one place that maps a pin to its name.
+_URBAN_HEAT_DATASETS = {
+    "grdi": "GRDI v1",
+    "lcz": "Global LCZ map v3",
+    "age_structure": "WorldPop R2025A age structure",
+}
+_ROLE_DATASETS = {"osm": "OpenStreetMap extract", "population": "Population"}
+
+
+def _dataset_name(loader_role: str, source_part: str) -> str:
+    if loader_role == "gtfs":
+        return f"Transit timetable {source_part}"
+    if loader_role == "urban_heat":
+        return _URBAN_HEAT_DATASETS.get(source_part.split("/")[0], source_part)
+    return _ROLE_DATASETS.get(loader_role, loader_role)
+
+
+def pinned_projects(catalog: CacheCatalogRepository) -> list[PinnedProject]:
+    """Projects with a source replaced in place upstream, for the Clear
+    downloads warning: what they would lose if the cached copy is cleared and
+    the provider has since replaced the file."""
+    grouped: dict[str, PinnedProject] = {}
+    for pin, name in catalog.list_replaced_in_place_pins():
+        project = grouped.setdefault(
+            pin.project_id,
+            PinnedProject(project_id=pin.project_id, name=name, datasets=[]),
+        )
+        label = _dataset_name(pin.loader_role, pin.source_part)
+        if label not in project.datasets:
+            project.datasets.append(label)
+    return list(grouped.values())
+
+
 class ChoroplethCoverageIssue(BaseModel):
     """One choropleth layer's missing-value count."""
 

@@ -136,6 +136,7 @@ def test_osm_pin_backfills_when_identity_matches(tmp_path: Path) -> None:
         assert (resolved.validator_kind, resolved.validator_value) == ("md5", "0" * 32)
         assert resolved.content_sha256 == "c" * 64
         assert resolved.metadata["extract_id"] == "monaco"
+        assert resolved.metadata["replaced_in_place"] is True
         assert plane.integrity_check() == []
     finally:
         plane.close()

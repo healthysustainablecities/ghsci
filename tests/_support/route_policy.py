@@ -372,6 +372,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("GET", "/api/v1/system/admission", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/system/capacity", RoutePolicy.SYSTEM_ADMIN),
     ("DELETE", "/api/v1/system/cache", RoutePolicy.SYSTEM_ADMIN_RECENT),
+    ("GET", "/api/v1/system/cache/pinned-projects", RoutePolicy.SYSTEM_ADMIN),
     (
         "DELETE",
         "/api/v1/system/indicator-results",

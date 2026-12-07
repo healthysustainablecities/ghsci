@@ -146,6 +146,20 @@ class SqliteCacheCatalogRepository:
         )
         return [self._pin(row) for row in rows]
 
+    def list_replaced_in_place_pins(self) -> list[tuple[ProjectSourcePin, str]]:
+        """Every pin whose upstream replaces the file at the same address (its
+        resolved source says so), with its project's name."""
+        rows = fetch_all(
+            self._con,
+            "SELECT n.name AS project_name, p.project_id, p.loader_role, "
+            "p.source_part, p.provider, p.source_key, p.identity_sha256, "
+            "p.selected_at, p.content_sha256, p.resolved_json "
+            "FROM cache_project_sources p JOIN projects n ON n.id = p.project_id "
+            "WHERE json_extract(p.resolved_json, '$.metadata.replaced_in_place') = 1 "
+            "ORDER BY n.name, p.project_id, p.loader_role, p.source_part",
+        )
+        return [(self._pin(row), row["project_name"]) for row in rows]
+
     def project_owner(self, project_id: str) -> str | None:
         """The project's owner (``projects.owner_id``; none without sign-in)."""
         row = fetch_one(
@@ -617,7 +631,10 @@ class SqliteCacheCatalogRepository:
             )
 
     def forget_payloads_under(self, root: str) -> None:
-        """Drop catalog rows for an explicitly cleared filesystem cache root."""
+        """Drop catalog rows for an explicitly cleared filesystem cache root.
+
+        Project source pins stay: they name what a project was prepared from,
+        and the next run reads that again or fails closed, never moves on."""
 
         normalized = str(root).rstrip("/")
         with atomic(self._con):
@@ -628,11 +645,6 @@ class SqliteCacheCatalogRepository:
                 "= ? || '/')",
                 (normalized, normalized, normalized),
             )
-            # Source selections pin payload validators from this shared cache.
-            # Clearing downloads is an explicit request for a clean acquisition,
-            # so the next ordinary run must resolve upstream again.
-            self._con.execute("DELETE FROM cache_project_sources")
-            self._con.execute("DELETE FROM cache_sources")
 
 
 def backfill_osm_pins(con: sqlite3.Connection) -> int:
@@ -682,9 +694,13 @@ def backfill_osm_pins(con: sqlite3.Connection) -> int:
                 "selector_fingerprint": row["selector_fingerprint"],
                 "resolved_at": row["checked_at"] or row["updated_at"],
                 "metadata": {
-                    key: metadata[key]
-                    for key in ("extract_id", "extract_source", "aoi_bbox")
-                    if key in metadata
+                    **{
+                        key: metadata[key]
+                        for key in ("extract_id", "extract_source", "aoi_bbox")
+                        if key in metadata
+                    },
+                    # Geofabrik replaces each region's file every day
+                    "replaced_in_place": True,
                 },
             }
             con.execute(

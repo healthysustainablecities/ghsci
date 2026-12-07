@@ -1285,6 +1285,8 @@ class OsmLoader:
                 "extract_id": resolution.extract_id,
                 "extract_source": extract_source,
                 "aoi_bbox": [float(value) for value in aoi_bbox],
+                # Geofabrik replaces each region's file every day
+                "replaced_in_place": True,
             },
         )
 

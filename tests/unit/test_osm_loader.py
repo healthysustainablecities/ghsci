@@ -759,6 +759,8 @@ def test_osm_pinned_bytes_refuse_a_validator_that_outlived_its_file(
         pinned={},
     )[""]
     assert resolved.content_sha256 == pinned_sha256
+    # Geofabrik replaces each region's file every day.
+    assert resolved.metadata["replaced_in_place"] is True
     ctx = _make_ctx(tmp_path).model_copy(
         update={"cache_dir": tmp_path / "cache", "resolved_sources": {"": resolved}}
     )

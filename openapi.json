@@ -6958,6 +6958,46 @@
         ]
       }
     },
+    "/api/v1/system/cache/pinned-projects": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Pinned Projects",
+        "description": "Projects holding a source its provider replaces in place, which Clear\ndownloads would leave unrepeatable. Read-only; the router's admin gate\n(deployment admin, so every owner's projects are the admin's to see).",
+        "operationId": "get_pinned_projects",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PinnedProject"
+                  },
+                  "type": "array",
+                  "title": "Response Get Pinned Projects"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/system/cache": {
       "delete": {
         "tags": [
@@ -12277,6 +12317,34 @@
           "per_feed"
         ],
         "title": "Pick"
+      },
+      "PinnedProject": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "datasets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Datasets"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "name",
+          "datasets"
+        ],
+        "title": "PinnedProject",
+        "description": "A project holding sources that the provider replaces in place, so that\nonce Clear downloads removes its copy, nothing can fetch the same bytes."
       },
       "PlaceCandidate": {
         "properties": {

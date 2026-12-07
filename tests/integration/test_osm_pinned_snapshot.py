@@ -493,3 +493,48 @@ def test_the_orchestrators_download_step_hands_prefetch_the_pin(
     assert pin is not None
     assert [r.identity_sha256 for r in landed] == [pin.identity_sha256]
     assert provider.downloads == downloads
+
+
+def _clear_downloads(project: dict[str, Any]) -> None:
+    """The Maintenance "Clear downloads" action, on this test's cache."""
+    from types import SimpleNamespace
+
+    from ghsci.api import maintenance_service
+
+    maintenance_service.clear_downloads(
+        SimpleNamespace(cache=SimpleNamespace(dir=str(project["cache_dir"]))),  # type: ignore[arg-type]
+        catalog=project["plane"].cache_catalog,
+    )
+    assert list(project["cache_dir"].rglob("*.osm.pbf")) == []
+
+
+def test_after_clear_downloads_osm_reruns_from_its_clip_or_fails_closed(
+    pinned_project: dict[str, Any],
+) -> None:
+    """Clearing downloads keeps the pin: the rerun reads the project's kept
+    clip, or, with that gone too, fails; it never moves to a newer extract."""
+    project, provider = pinned_project, pinned_project["provider"]
+    plane = project["plane"]
+    first = project["run"]()["osm"]
+    monday_sha256 = project["monday_sha256"]
+
+    _clear_downloads(project)
+    provider.publish(b"Tuesday's extract")
+
+    pin = plane.cache_catalog.get_project_source(str(project["project_id"]), "osm")
+    assert pin is not None and pin.content_sha256 == monday_sha256
+    second = project["run"]()["osm"]
+    assert provider.downloads == 1
+    assert second.raw_asset.content_sha256 == monday_sha256
+    assert second.ingestion_run_id == first.ingestion_run_id
+
+    # Past the project's retention too: nothing of Monday's is left.
+    prune_stale_project_artifacts(
+        project["artifact_root"],
+        plane.cache_catalog,
+        accessed_before=datetime.now(UTC) + timedelta(hours=1),
+    )
+    with pytest.raises(SourcePinUnavailable) as caught:
+        project["run"]()
+    assert caught.value.error_code == "source_pin_unavailable"
+    assert list(project["cache_dir"].rglob("*.osm.pbf")) == []

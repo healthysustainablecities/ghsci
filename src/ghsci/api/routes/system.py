@@ -32,7 +32,7 @@ from ghsci.api.dependencies import (
     get_deployment,
     get_maintenance_backend,
 )
-from ghsci.api.maintenance_service import StorageUsage
+from ghsci.api.maintenance_service import PinnedProject, StorageUsage
 from ghsci.api.project_db import assert_not_busy
 from ghsci.storage.ids import ProjectId
 
@@ -231,6 +231,22 @@ def get_storage_usage(request: Request) -> StorageUsage:
     ``def`` in Starlette's threadpool; tracked under the separate non-DB
     blocking-I/O audit, not the DB gate."""
     return maintenance_service.storage_usage(get_deployment(request))
+
+
+@router.get(
+    "/cache/pinned-projects",
+    status_code=status.HTTP_200_OK,
+)
+async def get_pinned_projects(request: Request) -> list[PinnedProject]:
+    """Projects holding a source its provider replaces in place, which Clear
+    downloads would leave unrepeatable. Read-only; the router's admin gate
+    (deployment admin, so every owner's projects are the admin's to see)."""
+    plane = get_control_plane(request)
+    if plane is None:
+        return []
+    return await anyio.to_thread.run_sync(
+        maintenance_service.pinned_projects, plane.cache_catalog
+    )
 
 
 @router.delete(
