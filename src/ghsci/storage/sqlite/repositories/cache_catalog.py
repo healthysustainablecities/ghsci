@@ -127,6 +127,18 @@ class SqliteCacheCatalogRepository:
         )
         return [self._pin(row) for row in rows]
 
+    def list_pins_of_source(
+        self, loader_role: str, source_key: str
+    ) -> list[ProjectSourcePin]:
+        """Every project's pin of one source (its selector), whatever part."""
+        rows = fetch_all(
+            self._con,
+            self._PIN_COLUMNS
+            + "WHERE loader_role = ? AND source_key = ? ORDER BY project_id",
+            (loader_role, source_key),
+        )
+        return [self._pin(row) for row in rows]
+
     def pin_project_source(self, pin: ProjectSourcePin) -> None:
         """Upsert the pin of one source part. A pin that does not know its
         bytes or its resolved source keeps the ones already recorded for the

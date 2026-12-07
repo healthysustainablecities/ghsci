@@ -97,7 +97,14 @@ def test_each_feed_has_its_own_pin(tmp_path: Path) -> None:
         assert resolved[part].identity_sha256 == digest
         assert resolved[part].content_sha256 == digest
     assert resolved["link-1"].metadata == {"replaced_in_place": True}
-    assert resolved["a"].metadata == {"replaced_in_place": False}
+    # A catalogue's latest copy is replaced upstream too; only a dataset copy,
+    # which never changes, is not.
+    assert resolved["a"].metadata == {"replaced_in_place": True}
+    dated_zip = tmp_path / "dated.zip"
+    dated_zip.write_bytes(b"PK-dated")
+    copy = {**_mdb("a"), "dataset_id": "a-202301010000"}
+    dated = _resolve({**_params(tmp_path, copy), "fetched_paths": [str(dated_zip)]})
+    assert dated["a-202301010000"].metadata == {"replaced_in_place": False}
 
 
 def _download_all(

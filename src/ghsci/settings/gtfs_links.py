@@ -90,6 +90,9 @@ class FeedSource(NamedTuple):
     uri: str
     """Where it comes from, for people: a link as kept (no key), else
     ``provider:part``."""
+    replaced_in_place: bool
+    """Whether its upstream replaces the file at the same address: a link and
+    a catalogue's latest copy do; a Mobility Database dataset copy never does."""
 
 
 def feed_source(fetch: Mapping[str, Any]) -> FeedSource:
@@ -102,6 +105,7 @@ def feed_source(fetch: Mapping[str, Any]) -> FeedSource:
         part=part,
         selector=tagged_digest("gtfs_feed_v1", provider, feed_id, dataset_id or url),
         uri=str(url) if url else f"{provider}:{part}",
+        replaced_in_place=provider == "url" or dataset_id is None,
     )
 
 

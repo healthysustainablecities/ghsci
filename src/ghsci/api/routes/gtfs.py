@@ -36,6 +36,7 @@ from ghsci.api.dependencies import (
     DbGateDep,
     GtfsLinkKeysDep,
     ProjectConfigRepoDep,
+    get_control_plane,
     get_deployment,
     get_geocoder,
     get_gtfs_link_keys,
@@ -100,7 +101,7 @@ from ghsci.loaders.taxonomies.gtfs_vocab import (
 )
 from ghsci.settings import SourceSelection
 from ghsci.settings.deployment import GtfsSettings
-from ghsci.settings.gtfs_links import split_link, with_query
+from ghsci.settings.gtfs_links import feed_source, split_link, with_query
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId
@@ -616,15 +617,23 @@ async def start_gtfs_download(
             feed_id=body.feed_id,
             dataset_id=body.dataset_id,
             url=url,
-            # A link is always downloaded afresh, so nobody learns from the cache
-            # what someone else fetched.
-            force_refetch=body.provider == "url",
             timeout_s=_READ_TIMEOUT_S,
         )
     except ValueError as exc:
         raise (
             GtfsLinkRefused() if body.provider == "url" else GtfsFeedUnreadable()
         ) from exc
+    # A project's pinned feed is checked from its pinned copy, served from the
+    # cache and held to the pin: a download afresh would replace that copy in the
+    # cache slot the run reads, and the next run would find another file. A link
+    # no project pins is downloaded afresh, so nobody learns from the cache what
+    # someone else fetched; one another project pins (a copied project shares
+    # its slot) is read from the cache, never replaced.
+    pins = await run_in_threadpool(_pins_of, request, spec)
+    own = next((p for p in pins if p.project_id == str(project_id)), None)
+    if spec.provider == "url" and not pins:
+        spec = spec.model_copy(update={"force_refetch": True})
+    pinned_sha256 = None if own is None else own.identity_sha256
     link: str | None = None
     if spec.provider == "url" and spec.url is not None:
         if link_query is None:
@@ -661,8 +670,9 @@ async def start_gtfs_download(
         for key, owned in _DOWNLOAD_OWNERS.items()
         if owned.owner == owner and _DOWNLOADS[key].state != "failed"
     ]
-    # A link is downloaded afresh every time (force_refetch), so it always counts.
-    new_link = link is not None
+    # A link downloaded afresh (force_refetch) counts every time; a pinned one,
+    # read from the cache, is no new link.
+    new_link = link is not None and spec.force_refetch
     if new_link or not any(owned.file_id == file_id for owned in had):
         try:
             _DOWNLOADS_PER_OWNER.record(owner, datetime.now(UTC))
@@ -674,8 +684,22 @@ async def start_gtfs_download(
     _forget_finished()
     _DOWNLOADS[download_id] = GtfsDownload(state="queued")
     _DOWNLOAD_OWNERS[download_id] = _DownloadOwner(owner, project_id, file_id, link)
-    _download_pool().submit(_download, download_id, spec, project, request, link_query)
+    _download_pool().submit(
+        _download, download_id, spec, project, request, link_query, pinned_sha256
+    )
     return {"id": download_id}
+
+
+def _pins_of(request: Request, spec: GtfsFetchSpec) -> list[Any]:
+    """Every project's pin of the feed ``spec`` names (none without a control
+    plane)."""
+    catalog = getattr(get_control_plane(request), "cache_catalog", None)
+    if catalog is None:
+        return []
+    pins: list[Any] = catalog.list_pins_of_source(
+        "gtfs", feed_source(spec.model_dump()).selector
+    )
+    return pins
 
 
 def _check_inputs(project: _Project) -> str:
@@ -753,9 +777,11 @@ def _download(
     project: _Project,
     request: Request,
     link_query: str | None = None,
+    pinned_sha256: str | None = None,
 ) -> None:
     """The download and its check, on a download thread. ``link_query`` is a
-    link's key, put back on its URL by the fetch alone: nothing here logs it."""
+    link's key, put back on its URL by the fetch alone: nothing here logs it.
+    ``pinned_sha256`` is the project's pinned copy, the only one checked."""
     current = _DOWNLOADS[download_id]
 
     def progress(done: int, total: int | None) -> None:
@@ -780,6 +806,7 @@ def _download(
                 deadline_s=gtfs.link_download_deadline_s
                 if spec.provider == "url"
                 else _CATALOGUE_DEADLINE_S,
+                expected_sha256=pinned_sha256,
             )
         current.state = "checking"
         with _FULL_CHECK_SLOT:

@@ -224,4 +224,4 @@ def test_seed_pins_from_config_sha256(tmp_path: Path) -> None:
         resolved = ResolvedSource.model_validate_json(seeded.resolved_json)
         assert resolved.source_key == selectors["a"]
         assert resolved.identity_sha256 == "a" * 64
-        assert resolved.metadata == {"replaced_in_place": False}
+        assert resolved.metadata == {"replaced_in_place": True}  # a latest copy

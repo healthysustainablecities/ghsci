@@ -985,7 +985,7 @@ class GtfsLoader:
                 identity_sha256=digest,
                 content_sha256=digest,
                 resolved_at=now,
-                metadata={"replaced_in_place": spec.provider == "url"},
+                metadata={"replaced_in_place": source.replaced_in_place},
             )
         return resolved
 

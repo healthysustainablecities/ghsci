@@ -99,6 +99,10 @@ class CacheCatalogRepository(Protocol):
         self, project_id: str, loader_role: str
     ) -> list[ProjectSourcePin]: ...
 
+    def list_pins_of_source(
+        self, loader_role: str, source_key: str
+    ) -> list[ProjectSourcePin]: ...
+
     def pin_project_source(self, pin: ProjectSourcePin) -> None: ...
 
     def drop_project_source(

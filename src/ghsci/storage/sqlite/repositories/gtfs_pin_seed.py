@@ -59,7 +59,7 @@ def backfill_gtfs_pins(con: sqlite3.Connection) -> int:
                     "identity_sha256": fetch["sha256"],
                     "content_sha256": fetch["sha256"],
                     "resolved_at": row["created_at"],
-                    "metadata": {"replaced_in_place": fetch["provider"] == "url"},
+                    "metadata": {"replaced_in_place": source.replaced_in_place},
                 }
                 added += con.execute(
                     "INSERT INTO cache_project_sources (project_id, loader_role, "

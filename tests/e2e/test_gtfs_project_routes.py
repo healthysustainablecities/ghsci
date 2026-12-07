@@ -7,6 +7,7 @@ feed from the catalogue, never from the request.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -1038,6 +1039,115 @@ def test_with_a_ring_the_page_is_told_a_link_key_can_be_kept(
 ) -> None:
     candidates = client.get(f"/api/v1/projects/{_milan(client)}/gtfs/candidates")
     assert candidates.json()["link_keys"] is True
+
+
+def _pin_link(
+    client: TestClient, tmp_path: Path, pid: str, link: dict[str, str], sha: str
+) -> Any:
+    """The project's pin of ``link``, in a control plane the app reads."""
+    from ghsci.settings.gtfs_links import feed_source
+    from ghsci.storage.sqlite._serde import to_timestamp_text
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+    from ghsci.storage.sqlite.transaction import atomic
+
+    plane = SqliteControlPlane(tmp_path / "control.sqlite")
+    with atomic(plane._con):  # noqa: SLF001 - the project's control-plane row
+        plane._con.execute(  # noqa: SLF001
+            "INSERT INTO projects (id, codename, name, created_at) VALUES (?,?,?,?)",
+            (pid, pid[:8], "P", to_timestamp_text(datetime.now(UTC))),
+        )
+    source = feed_source(link)
+    from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
+
+    plane.cache_catalog.pin_project_source(
+        ProjectSourcePin(
+            project_id=pid,
+            loader_role="gtfs",
+            source_part=source.part,
+            provider="url",
+            source_key=source.selector,
+            identity_sha256=sha,
+            content_sha256=sha,
+            selected_at=datetime.now(UTC),
+        )
+    )
+    client.app.state.control_plane = plane
+    return plane
+
+
+def test_a_pinned_link_is_checked_from_its_pinned_copy_and_not_counted_again(
+    client: TestClient,
+    downloads: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A project's pinned link is checked from its cached pinned copy, never
+    downloaded afresh over it (the next run would find another copy), and a check
+    again after a change of days counts as no new link."""
+    monkeypatch.setattr(
+        routes, "_LINKS_PER_OWNER", RequestRateLimiter(max_requests=1, window_s=3600)
+    )
+    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    plane = _pin_link(client, tmp_path, pid, link, "a" * 64)
+    try:
+        url = f"/api/v1/projects/{pid}/gtfs/downloads"
+        _poll(client, pid, client.post(url, json=link).json()["id"])
+        draft = client.get(f"/api/v1/projects/{pid}/draft").json()
+        draft["sources"] = {
+            "gtfs": [_entry({"fetch": link, "representative_date": "20230301"})]
+        }
+        assert (
+            client.put(f"/api/v1/projects/{pid}/draft", json=draft).status_code == 200
+        )
+        # The limit is one link an hour, and neither check counted.
+        again = client.post(url, json=link)
+        assert again.status_code == 202, again.text
+        _poll(client, pid, again.json()["id"])
+        assert [s.force_refetch for s in downloads] == [False, False]
+        assert [k.get("expected_sha256") for k in downloads_outcome.kwargs] == [
+            "a" * 64,
+            "a" * 64,
+        ]
+    finally:
+        plane.close()
+
+
+def test_a_link_pinned_by_no_project_is_downloaded_afresh(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    _poll(
+        client,
+        pid,
+        client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=link).json()["id"],
+    )
+    assert [s.force_refetch for s in downloads] == [True]
+    assert downloads_outcome.kwargs[0].get("expected_sha256") is None
+
+
+def test_a_link_another_project_pins_is_not_downloaded_over_its_copy(
+    client: TestClient, downloads: list[Any], tmp_path: Path
+) -> None:
+    """A copied project shares its link's cache slot: a check from the copy reads
+    the cached file and never replaces the copy the other project pinned."""
+    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    plane = _pin_link(client, tmp_path, str(uuid4()), link, "a" * 64)
+    try:
+        url = f"/api/v1/projects/{pid}/gtfs/downloads"
+        _poll(client, pid, client.post(url, json=link).json()["id"])
+        assert [s.force_refetch for s in downloads] == [False]
+        assert downloads_outcome.kwargs[0].get("expected_sha256") is None
+    finally:
+        plane.close()
 
 
 def test_each_new_link_counts_against_the_link_limit(
