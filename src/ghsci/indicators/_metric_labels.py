@@ -90,9 +90,12 @@ BASIS_NOTES: dict[str, str] = {
     # population density, and citywide area or intersection counts), so it must not
     # name either one.
     "direct": "Measured directly for this area, not averaged from smaller ones.",
+    # Urban heat's maps. Its step averages every input over 1 km squares, the scale
+    # of the method it follows, so about a hundred map squares share a value.
+    "per_km_square": "Measured on 1 km squares, the scale of the method: each map square takes the value of the 1 km squares it lies on.",
 }
 """How a figure was formed, keyed by the basis derived from a slug's declared inputs
-(see ``metrics._basis``). Three sentences behind a closed enum — it does not grow
+(see ``metrics._basis``). A few sentences behind a closed enum — it does not grow
 when the catalog does, which is why the basis is derived and only its wording lives
 here. This is what lets the City summary state its method instead of a row count."""
 

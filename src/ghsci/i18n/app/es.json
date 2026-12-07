@@ -155,6 +155,7 @@
 	"basis.per_cell": "Media de los puntos de muestreo de cada celda del mapa.",
 	"basis.per_square": "Media de las celdas del mapa de la ciudad, cada una contada una vez, viva en ella mucha o poca gente.",
 	"basis.direct": "Medido directamente para esta zona, no promediado a partir de zonas más pequeñas.",
+	"basis.per_km_square": "Medido en cuadrados de 1 km, la escala del método: cada celda del mapa toma el valor de los cuadrados de 1 km sobre los que se encuentra.",
 	"layer.region": "Región",
 	"layer.grid_cell": "Población",
 	"layer.open_space": "Espacios abiertos",

@@ -194,6 +194,23 @@ def test_each_published_grain_carries_a_truthful_unit_label() -> None:
 
 
 @pytest.mark.unit
+def test_a_heat_map_says_it_is_measured_on_one_kilometre_squares() -> None:
+    """Urban heat averages every input over 1 km squares (the published scale), and a
+    map square takes the value of the squares it lies on: a hundred cells share one
+    value. "Measured directly for this area" was false of them, and the squares on the
+    map read as a fault."""
+    note = BASIS_NOTES["per_km_square"]
+    seen = 0
+    for metric in published_metrics():
+        for grain in metric.grains:
+            on_squares = metric.topic == "urban_heat" and grain.grain == "grid_cell"
+            seen += on_squares
+            # a whole-city heat figure, and every map of another topic, is formed
+            # as it was
+            assert (grain.basis_note == note) == on_squares, (metric.key, grain.grain)
+    assert seen >= 10
+
+
 def test_every_published_grain_carries_a_derived_basis_note() -> None:
     for metric in published_metrics():
         for grain in metric.grains:

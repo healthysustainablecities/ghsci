@@ -102,12 +102,3 @@ def squares_to_cells(
     profile = lattice.profile(bands.shape[0], "float32", np.nan)
     width = f"min_coverage_frac={_ROUNDING_M / lattice.res}"
     return band_means(bands, profile, geometries, op=f"{op}({width})")
-
-
-def block_means(
-    composite: Path, layers: int, lattice: Grid
-) -> list[npt.NDArray[np.float64]]:
-    """Each of a composite's first ``layers`` bands averaged over the squares of
-    ``lattice``, from its valid pixels."""
-    frame = zonal(composite, lattice.squares(), ["mean"], geometry_crs=lattice.crs)
-    return [band.reshape(lattice.shape) for band in frame.to_numpy(float).T[:layers]]

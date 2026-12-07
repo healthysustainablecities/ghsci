@@ -116,6 +116,11 @@ def _basis(spec: IndicatorSpec) -> str:
         return "per_square"
     if any(e.grouped_by is not None for e in edges):
         return "per_cell"
+    # A heat map is not measured over its own squares: the heat step works on 1 km
+    # squares (``UrbanHeatLoader``), and the scores and the index built on its inputs
+    # keep that scale.
+    if spec.category is Topic.URBAN_HEAT and spec.result_grain == "grid_cell":
+        return "per_km_square"
     return "direct"
 
 

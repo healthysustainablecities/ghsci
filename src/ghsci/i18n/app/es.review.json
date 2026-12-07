@@ -155,6 +155,7 @@
 	"basis.per_cell": "draft",
 	"basis.per_square": "draft",
 	"basis.direct": "draft",
+	"basis.per_km_square": "draft",
 	"layer.region": "draft",
 	"layer.grid_cell": "draft",
 	"layer.open_space": "draft",

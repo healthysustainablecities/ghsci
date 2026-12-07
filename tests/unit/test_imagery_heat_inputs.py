@@ -18,7 +18,7 @@ from ghsci.imagery.composite import build_composite
 from ghsci.imagery.grid import Grid
 from ghsci.imagery.scl import SCL_EXCLUDED
 from ghsci.imagery.sentinel2 import index_pass
-from ghsci.imagery.zonal import block_means, squares_to_cells
+from ghsci.imagery.zonal import squares_to_cells
 from tests._support import sentinel2 as s2
 
 pytestmark = pytest.mark.unit
@@ -303,28 +303,6 @@ def test_a_composite_counts_each_layer_alone(tmp_path: Path) -> None:
     np.testing.assert_allclose(bands[1], [[4, 4]])  # second layer's
     np.testing.assert_allclose(bands[2], [[2, 0]])  # counts
     np.testing.assert_allclose(bands[3], [[2, 2]])
-
-
-def test_a_block_averages_its_valid_pixels(tmp_path: Path) -> None:
-    fine = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, 4, 2)
-    values = np.array([[1, 3, 10, 10], [np.nan, 5, 20, np.nan]], np.float32)
-    path = tmp_path / "c.tif"
-    with rasterio.open(path, "w", **fine.profile(2, "float32", np.nan)) as dst:
-        dst.write(np.stack([values, values * 0]))
-    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 20.0, 2, 1)
-    [block] = block_means(path, 1, lattice)
-    np.testing.assert_allclose(block, [[3, 40 / 3]], rtol=1e-6)
-
-
-def test_a_one_band_file_averages_over_the_lattice_too(tmp_path: Path) -> None:
-    fine = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, 2, 1)
-    with rasterio.open(
-        tmp_path / "c.tif", "w", **fine.profile(1, "float32", np.nan)
-    ) as dst:
-        dst.write(np.array([[1, 3]], np.float32), 1)
-    lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 20.0, 1, 1)
-    [block] = block_means(tmp_path / "c.tif", 1, lattice)
-    assert block[0, 0] == pytest.approx(2.0)
 
 
 def test_a_square_takes_its_commonest_zone_and_the_rank_of_that_zone(
