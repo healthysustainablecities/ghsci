@@ -3,9 +3,9 @@
     heat_probe.py REGION [--year 2025] [--res 40|20|10] [--store DIR] [--out FILE.npz]
 
 ``REGION`` is a city of ``tests/fixtures/legacy_ee`` (``lp``, ``tll``, ...) or a file
-GeoPandas reads. The season and both scene lists are the loader's own
-(``_scene_source``). The composites are built from the loader's parts: at ``--res 40``
-as ``UrbanHeatLoader`` builds them, at ``--res 20`` the same read one stored level finer
+GeoPandas reads. The season and both scene lists are the two hot-season layer loaders'
+own. The composites are built from those loaders' parts: at ``--res 40`` as the layer
+loaders build them, at ``--res 20`` the same read one stored level finer
 (the classification's own pixels), at ``--res 10`` Sentinel-2 as it was built before it
 read the averages (a 10 m grid, short-wave infrared warped). Each is then averaged over
 the 1 km squares, land only, by the loader's own functions.
@@ -34,16 +34,14 @@ import shapely
 from rasterio.warp import transform_bounds
 
 from ghsci.imagery import composite, landsat, planetary, read, sentinel2
+from ghsci.imagery.layers import Layer
 from ghsci.imagery.stac import item_crs
-from ghsci.loaders.builtins.urban_heat import (
+from ghsci.loaders.builtins.hot_season import (
     _SCL_WATER,
-    UrbanHeatLoader,
-    UrbanHeatLoaderParams,
-    _block_mean,
-    _land,
-    _land_means,
-    _scene_source,
+    LandsatHotSeasonLoader,
+    S2HotSeasonLoader,
 )
+from ghsci.loaders.builtins.urban_heat import _block_mean, _land, _land_means
 from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.spatial.geo import reproject_many
 from tests._support import sentinel2 as s2
@@ -57,15 +55,23 @@ SQUARE_KEYS = (*PAIRS_KEYS, "lst_c", "albedo", "heat_land_share")
 
 
 def scenes(region: Any, year: int) -> dict[str, Any]:
-    """The hot season that has ended and its two scene lists, as the loader finds them."""
+    """The hot season that has ended and its two scene lists, as the two layer loaders
+    find them."""
     upstreams = {
         "region": s2.upstream(
             "region", [s2.feature("region", "project_region", region)]
         )
     }
-    params = UrbanHeatLoader.resolve_runtime_params({"year": year}, upstreams)
-    found = _scene_source(UrbanHeatLoaderParams.model_validate(params), date.today())
-    return dict(found.metadata)
+    found: dict[str, Any] = {}
+    for role, loader in s2.hot_season_loaders().items():
+        params = loader.resolve_runtime_params(
+            {"feature_type_id": str(s2.HOT_SEASON_TYPE_IDS[role]), "year": year},
+            upstreams,
+        )
+        source = loader._source(loader.PARAMS.model_validate(params), date.today())
+        found[loader.SENSOR] = source.metadata["items"]
+        found["hot_season"] = source.metadata["hot_season"]
+    return found
 
 
 def sentinel2_composite(
@@ -121,9 +127,15 @@ def squares(region: Any, sentinel2_tif: Path, landsat_tif: Path) -> dict[str, An
     the squares that touch the region."""
     lattice = lattice_of(region)
     crs = lattice.crs
-    land = _land(sentinel2_tif)
-    ndvi, ndbi = _land_means(sentinel2_tif, land, lattice)
-    lst, albedo = _land_means(landsat_tif, land, lattice)
+    sentinel2_layer = Layer(
+        meta={"path": str(sentinel2_tif), "bands": S2HotSeasonLoader.BANDS}
+    )
+    landsat_layer = Layer(
+        meta={"path": str(landsat_tif), "bands": LandsatHotSeasonLoader.BANDS}
+    )
+    land = _land(sentinel2_layer)
+    ndvi, ndbi = _land_means(sentinel2_layer, ("ndvi", "ndbi"), land, lattice)
+    lst, albedo = _land_means(landsat_layer, ("lst_c", "albedo"), land, lattice)
     [outline] = reproject_many([region], src_crs="EPSG:4326", dst_crs=crs)
     touching = shapely.intersects(np.array(lattice.squares(), dtype=object), outline)
     return {

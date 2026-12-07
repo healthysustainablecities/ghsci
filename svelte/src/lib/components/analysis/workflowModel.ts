@@ -5,6 +5,7 @@ import type { TaskGroup, WorkflowPhaseView } from '#lib/components/workflow/mode
 import { topicCard, type Topic } from '#lib/components/indicators/families.js';
 import { activePhase } from '#lib/workflow/phase.js';
 import {
+	LAYER_ROLES,
 	LOADER_ORDER,
 	isDownloadStep,
 	loaderRole,
@@ -52,10 +53,12 @@ function taskLabel(
 type DetailTask = components['schemas']['TaskSummary'];
 
 /** Where a loader step sits: the boundary first (every download needs it), then
- *  the source downloads, then the processing steps. */
+ *  the source downloads, the raster layers, then the processing steps. */
 function loaderGroup(nodeRef: string): TaskGroup {
 	if (isDownloadStep(nodeRef)) return 'sources';
-	return loaderRole(nodeRef) === 'region' ? 'setup' : 'processing';
+	const role = loaderRole(nodeRef);
+	if (role === 'region') return 'setup';
+	return LAYER_ROLES.includes(role) ? 'layers' : 'processing';
 }
 
 /** Run order, not node_ref order: the API sorts by key, which put the

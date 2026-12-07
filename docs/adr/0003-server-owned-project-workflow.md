@@ -608,6 +608,29 @@ Transact. An audit requirement beyond the UI's needs is already served by D16/D1
 A phase whose output cannot be safely re-derived after a crash would justify a
 stronger publication protocol for that phase alone.
 
+## Note, 2026-12-05: a plan change shipped without a version bump
+
+The data-preparation plan gained a loader (`ndvi_year`, the year's NDVI as a layer of
+its own; design `docs/superpowers/specs/2026-12-03-sources-and-indices-design.md`). The
+rule above asks for a `phase_version` bump on such a change. It was deliberately not
+made, as on every earlier change of the loader chain.
+
+- **Why.** The registry holds one implementation version per phase, and at start-up the
+  service checks every unfinished workflow against it (`registry.assert_can_resume`). A
+  bump deployed while a run is in flight would keep the service from starting.
+- **What happens instead.** A run whose data-preparation phase already has its tasks
+  when the deploy happens is refused when that phase is planned again ("replanned task
+  DAG differs", in the server log). The worker exits, the phase ends as failed with the
+  general "worker exited" message, and the user starts the run again. A run whose phase
+  was not yet planned is unaffected.
+- **Rule for now.** Deploy a change of plan with no run in flight.
+
+The same holds for the next change of the same design: the two hot-season layers
+(`landsat_hot_season`, `s2_hot_season`), added to every plan with no bump.
+
+Making a plan change safe across a deploy (a version per workflow, or a start-up check
+that fails the affected run and not the service) is work of its own.
+
 ## References
 
 - Plan: `~/.claude/plans/make-a-plan-to-unified-tarjan.md`

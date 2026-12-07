@@ -89,7 +89,9 @@ The single `derive` step:
 10. **Emit public AOS** — for each AOS whose public area > 0.001 ha, emit one
     `open_space` `FeatureWrite`: a deterministic `uuid5` id keyed by the
     representative member, the full AOS geometry reprojected to EPSG:4326, and
-    `attributes_json = {area_ha: <public area ha>, num_osm_elements: <n>}`.
+    `attributes_json = {area_ha: <public area ha>, num_osm_elements: <n>}`, plus
+    `public_geometry_wkb_hex` (EPSG:4326) only where the public part is smaller
+    than the area: legacy's `geom_public`. It is never a GeoJSON property.
     Return a `CuratedWriteBatch` with the collected features.
 
 Under `osm_model: legacy` the same steps run on what legacy's osm2pgsql import
