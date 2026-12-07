@@ -569,6 +569,7 @@
 	],
 	"gtfs_uploaded": "Uploaded file · {name}",
 	"gtfs_use_latest": "Use the latest copy",
+	"gtfs_use_latest_named": "Use the latest copy of {dataset}",
 	"gtfs_use_own_days": "Use {span} for this timetable",
 	"gtfs_use_these_days": "Use these days",
 	"gtfs_week_of": "A day in the week",

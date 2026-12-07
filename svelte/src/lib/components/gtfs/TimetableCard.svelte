@@ -285,7 +285,14 @@
 					</Button>
 				{/if}
 				{#if fixed}
-					<Button variant="outline" size="sm" onclick={useLatest}>{m.gtfs_use_latest()}</Button>
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={useLatest}
+						aria-label={m.gtfs_use_latest_named({ dataset: m.gtfs_timetable_named({ name }) })}
+					>
+						{m.gtfs_use_latest()}
+					</Button>
 				{/if}
 				{#if servesNone && ownDays}
 					<Button size="sm" onclick={onusedays}>

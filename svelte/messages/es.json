@@ -517,6 +517,7 @@
 	],
 	"gtfs_uploaded": "Archivo subido · {name}",
 	"gtfs_use_latest": "Usar la copia más reciente",
+	"gtfs_use_latest_named": "Usar la copia más reciente del {dataset}",
 	"gtfs_use_own_days": "Usar {span} para este horario",
 	"gtfs_use_these_days": "Usar estos días",
 	"gtfs_week_of": "Un día de la semana",

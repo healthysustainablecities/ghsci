@@ -350,6 +350,7 @@
 	"gtfs_untimed_stops": "draft",
 	"gtfs_uploaded": "draft",
 	"gtfs_use_latest": "draft",
+	"gtfs_use_latest_named": "draft",
 	"gtfs_use_own_days": "draft",
 	"gtfs_use_these_days": "draft",
 	"gtfs_week_of": "draft",

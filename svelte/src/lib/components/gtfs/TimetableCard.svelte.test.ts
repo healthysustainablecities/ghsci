@@ -126,7 +126,7 @@ test('the card never writes which copy the project reads', async () => {
 	await new Promise((r) => setTimeout(r, 300));
 	expect(gtfs()[0].params.fetch).toEqual({ provider: 'mobilitydatabase', feed_id: 'mdb-2666' });
 	expect(screen.getByRole('button', { name: 'Use the newer copy' }).elements()).toHaveLength(0);
-	expect(screen.getByRole('button', { name: 'Use the latest copy' }).elements()).toHaveLength(0);
+	expect(screen.getByRole('button', { name: /^Use the latest copy/ }).elements()).toHaveLength(0);
 });
 
 test('a feed fixed to a dated copy can move to the latest', async () => {
@@ -144,12 +144,13 @@ test('a feed fixed to a dated copy can move to the latest', async () => {
 		)
 		.toBeVisible();
 
-	await screen.getByRole('button', { name: 'Use the latest copy' }).click();
+	// named by its timetable: several cards may each offer it
+	await screen.getByRole('button', { name: 'Use the latest copy of timetable ATM' }).click();
 
 	expect(gtfs()[0].params.fetch).toEqual({ provider: 'mobilitydatabase', feed_id: 'mdb-2666' });
 	await vi.waitFor(() => expect(posted().map((body) => body.dataset_id)).toEqual(['OLD', null]));
 	await expect
-		.element(screen.getByRole('button', { name: 'Use the latest copy' }))
+		.element(screen.getByRole('button', { name: /^Use the latest copy/ }))
 		.not.toBeInTheDocument();
 });
 
