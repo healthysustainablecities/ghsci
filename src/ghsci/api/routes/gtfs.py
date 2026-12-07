@@ -105,6 +105,10 @@ from ghsci.settings.gtfs_links import feed_source, split_link, with_query
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.cache_catalog import (
+    CacheCatalogRepository,
+    ProjectSourcePin,
+)
 from ghsci.storage.sqlite.backend import default_control_db_path
 from ghsci.uploads import user_uploads_root
 
@@ -625,14 +629,19 @@ async def start_gtfs_download(
         ) from exc
     # A project's pinned feed is checked from its pinned copy, served from the
     # cache and held to the pin: a download afresh would replace that copy in the
-    # cache slot the run reads, and the next run would find another file. A link
-    # no project pins is downloaded afresh, so nobody learns from the cache what
-    # someone else fetched; one another project pins (a copied project shares
-    # its slot) is read from the cache, never replaced.
-    pins = await run_in_threadpool(_pins_of, request, spec)
-    own = next((p for p in pins if p.project_id == str(project_id)), None)
-    if spec.provider == "url" and not pins:
+    # cache slot the run reads, and the next run would find another file. So is
+    # a link another project of the same owner pins (a copied project shares its
+    # slot): read from the cache, never replaced. Any other link is downloaded
+    # afresh, so nobody learns from the cache what someone else fetched; when
+    # another owner's project pins it, into a slot of this owner's, beside the
+    # pinned copy and never over it.
+    pins, mine = await run_in_threadpool(_pins_of, request, spec, project_id)
+    own = next((p for p in mine if p.project_id == str(project_id)), None)
+    cache_scope: str | None = None
+    if spec.provider == "url" and not mine:
         spec = spec.model_copy(update={"force_refetch": True})
+        if pins:
+            cache_scope = f"owner:{owner}"
     pinned_sha256 = None if own is None else own.identity_sha256
     link: str | None = None
     if spec.provider == "url" and spec.url is not None:
@@ -685,21 +694,33 @@ async def start_gtfs_download(
     _DOWNLOADS[download_id] = GtfsDownload(state="queued")
     _DOWNLOAD_OWNERS[download_id] = _DownloadOwner(owner, project_id, file_id, link)
     _download_pool().submit(
-        _download, download_id, spec, project, request, link_query, pinned_sha256
+        _download,
+        download_id,
+        spec,
+        project,
+        request,
+        link_query,
+        pinned_sha256,
+        cache_scope,
     )
     return {"id": download_id}
 
 
-def _pins_of(request: Request, spec: GtfsFetchSpec) -> list[Any]:
-    """Every project's pin of the feed ``spec`` names (none without a control
-    plane)."""
-    catalog = getattr(get_control_plane(request), "cache_catalog", None)
-    if catalog is None:
-        return []
-    pins: list[Any] = catalog.list_pins_of_source(
-        "gtfs", feed_source(spec.model_dump()).selector
+def _pins_of(
+    request: Request, spec: GtfsFetchSpec, project_id: UUID
+) -> tuple[list[ProjectSourcePin], list[ProjectSourcePin]]:
+    """Every project's pin of the feed ``spec`` names, and those of projects
+    with ``project_id``'s owner (none without a control plane)."""
+    catalog: CacheCatalogRepository | None = getattr(
+        get_control_plane(request), "cache_catalog", None
     )
-    return pins
+    if catalog is None:
+        return [], []
+    selector = feed_source(spec.model_dump()).selector
+    return (
+        catalog.list_pins_of_source("gtfs", selector),
+        catalog.list_pins_of_source("gtfs", selector, owner_of=str(project_id)),
+    )
 
 
 def _check_inputs(project: _Project) -> str:
@@ -778,10 +799,12 @@ def _download(
     request: Request,
     link_query: str | None = None,
     pinned_sha256: str | None = None,
+    cache_scope: str | None = None,
 ) -> None:
     """The download and its check, on a download thread. ``link_query`` is a
     link's key, put back on its URL by the fetch alone: nothing here logs it.
-    ``pinned_sha256`` is the project's pinned copy, the only one checked."""
+    ``pinned_sha256`` is the project's pinned copy, the only one checked;
+    ``cache_scope`` a cache slot apart from another owner's pinned copy."""
     current = _DOWNLOADS[download_id]
 
     def progress(done: int, total: int | None) -> None:
@@ -807,6 +830,7 @@ def _download(
                 if spec.provider == "url"
                 else _CATALOGUE_DEADLINE_S,
                 expected_sha256=pinned_sha256,
+                cache_scope=cache_scope,
             )
         current.state = "checking"
         with _FULL_CHECK_SLOT:

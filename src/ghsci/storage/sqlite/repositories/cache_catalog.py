@@ -128,14 +128,21 @@ class SqliteCacheCatalogRepository:
         return [self._pin(row) for row in rows]
 
     def list_pins_of_source(
-        self, loader_role: str, source_key: str
+        self, loader_role: str, source_key: str, *, owner_of: str | None = None
     ) -> list[ProjectSourcePin]:
-        """Every project's pin of one source (its selector), whatever part."""
+        """Every project's pin of one source (its selector), whatever part;
+        with ``owner_of``, only those of projects with that project's owner
+        (``projects.owner_id``; no owner, as without sign-in, is one owner)."""
+        where = "WHERE loader_role = ? AND source_key = ? "
+        args: tuple[str, ...] = (loader_role, source_key)
+        if owner_of is not None:
+            where += (
+                "AND project_id IN (SELECT id FROM projects WHERE owner_id IS "
+                "(SELECT owner_id FROM projects WHERE id = ?)) "
+            )
+            args += (owner_of,)
         rows = fetch_all(
-            self._con,
-            self._PIN_COLUMNS
-            + "WHERE loader_role = ? AND source_key = ? ORDER BY project_id",
-            (loader_role, source_key),
+            self._con, self._PIN_COLUMNS + where + "ORDER BY project_id", args
         )
         return [self._pin(row) for row in rows]
 

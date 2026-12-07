@@ -452,6 +452,7 @@ def fetch_feed(
     cache_enabled: bool = True,
     deadline_s: float | None = None,
     expected_sha256: str | None = None,
+    cache_scope: str | None = None,
 ) -> Path:
     """Download the feed described by ``spec`` to an **identity-addressed**
     ``.zip`` (keyed by provider + feed id + download URL — NOT by content: a
@@ -468,6 +469,10 @@ def fetch_feed(
     ``expected_sha256`` is the project's pinned copy: a download or cached copy
     with other bytes is refused (``SourcePinUnavailable``), a download before it
     lands, so the cache never keeps a copy the pin refuses.
+
+    ``cache_scope`` gives the download a cache slot of its own: a link one
+    owner downloads afresh while another owner's project pins the shared slot
+    lands beside that pinned copy, never over it.
     """
     from ghsci.loaders import _artifact_cache as ac
 
@@ -482,7 +487,13 @@ def fetch_feed(
         f"{_safe_name(spec.feed_id)}_"
         f"{hashlib.sha256(spec.feed_id.encode()).hexdigest()[:12]}.zip"
     )
-    key = ac.fingerprint("gtfs_feed", spec.provider, spec.feed_id, url)
+    key = ac.fingerprint(
+        "gtfs_feed",
+        spec.provider,
+        spec.feed_id,
+        url,
+        *([] if cache_scope is None else [cache_scope]),
+    )
     with single_flight(key):
         artifact = ac.get_or_build_cached_at(
             cache_enabled=cache_enabled,

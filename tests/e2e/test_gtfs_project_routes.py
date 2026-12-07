@@ -1041,21 +1041,33 @@ def test_with_a_ring_the_page_is_told_a_link_key_can_be_kept(
     assert candidates.json()["link_keys"] is True
 
 
+def _register(plane: Any, pid: str, owner: str | None) -> None:
+    """A project's control-plane row, with its owner."""
+    from ghsci.storage.sqlite._serde import to_timestamp_text
+    from ghsci.storage.sqlite.transaction import atomic
+
+    with atomic(plane._con):  # noqa: SLF001 - the project's control-plane row
+        plane._con.execute(  # noqa: SLF001
+            "INSERT INTO projects (id, codename, name, created_at, owner_id) "
+            "VALUES (?,?,?,?,?)",
+            (pid, pid[:8], "P", to_timestamp_text(datetime.now(UTC)), owner),
+        )
+
+
 def _pin_link(
-    client: TestClient, tmp_path: Path, pid: str, link: dict[str, str], sha: str
+    client: TestClient,
+    tmp_path: Path,
+    pid: str,
+    link: dict[str, str],
+    sha: str,
+    owner: str | None = None,
 ) -> Any:
     """The project's pin of ``link``, in a control plane the app reads."""
     from ghsci.settings.gtfs_links import feed_source
-    from ghsci.storage.sqlite._serde import to_timestamp_text
     from ghsci.storage.sqlite.backend import SqliteControlPlane
-    from ghsci.storage.sqlite.transaction import atomic
 
     plane = SqliteControlPlane(tmp_path / "control.sqlite")
-    with atomic(plane._con):  # noqa: SLF001 - the project's control-plane row
-        plane._con.execute(  # noqa: SLF001
-            "INSERT INTO projects (id, codename, name, created_at) VALUES (?,?,?,?)",
-            (pid, pid[:8], "P", to_timestamp_text(datetime.now(UTC))),
-        )
+    _register(plane, pid, owner)
     source = feed_source(link)
     from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
 
@@ -1134,8 +1146,9 @@ def test_a_link_pinned_by_no_project_is_downloaded_afresh(
 def test_a_link_another_project_pins_is_not_downloaded_over_its_copy(
     client: TestClient, downloads: list[Any], tmp_path: Path
 ) -> None:
-    """A copied project shares its link's cache slot: a check from the copy reads
-    the cached file and never replaces the copy the other project pinned."""
+    """A copied project of the same owner shares its link's cache slot: a check
+    from the copy reads the cached file and never replaces the copy the other
+    project pinned."""
     link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
     pid = _project(
         client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
@@ -1146,6 +1159,29 @@ def test_a_link_another_project_pins_is_not_downloaded_over_its_copy(
         _poll(client, pid, client.post(url, json=link).json()["id"])
         assert [s.force_refetch for s in downloads] == [False]
         assert downloads_outcome.kwargs[0].get("expected_sha256") is None
+    finally:
+        plane.close()
+
+
+def test_a_link_another_owner_pins_is_downloaded_afresh_beside_its_copy(
+    client: TestClient, downloads: list[Any], tmp_path: Path
+) -> None:
+    """Nobody learns from the cache what someone else fetched: owner B's check of
+    a link owner A's project pins is downloaded afresh (and counts), never served
+    A's copy, and lands in a cache slot of its own, so A's pinned copy stays."""
+    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    plane = _pin_link(client, tmp_path, str(uuid4()), link, "a" * 64, owner="alice")
+    _register(plane, pid, "bob")
+    try:
+        url = f"/api/v1/projects/{pid}/gtfs/downloads"
+        _poll(client, pid, client.post(url, json=link).json()["id"])
+        assert [s.force_refetch for s in downloads] == [True]
+        kwargs = downloads_outcome.kwargs[0]
+        assert kwargs.get("expected_sha256") is None
+        assert kwargs.get("cache_scope") is not None
     finally:
         plane.close()
 

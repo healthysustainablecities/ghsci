@@ -487,6 +487,24 @@ def test_a_url_belongs_to_the_url_provider_only() -> None:
         )
 
 
+def test_a_scoped_download_never_replaces_the_shared_copy(tmp_path: Path) -> None:
+    """A link downloaded afresh for one owner while another owner's project pins
+    the shared copy lands in a slot of its own: the pinned copy stays."""
+    spec = GtfsFetchSpec(
+        provider="url", feed_id="link-1", url="https://feeds.example/city/gtfs.zip"
+    )
+    shared = fetch_feed(spec, tmp_path, transport=_feed_transport(body=b"PK-a"))
+    fresh = fetch_feed(
+        spec.model_copy(update={"force_refetch": True}),
+        tmp_path,
+        transport=_feed_transport(body=b"PK-b"),
+        cache_scope="owner:bob",
+    )
+    assert fresh != shared
+    assert fresh.read_bytes() == b"PK-b"
+    assert shared.read_bytes() == b"PK-a"
+
+
 def test_a_link_is_fetched_from_where_it_points(tmp_path: Path) -> None:
     seen: list[httpx.Request] = []
     spec = GtfsFetchSpec(
