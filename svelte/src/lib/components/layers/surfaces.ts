@@ -32,15 +32,16 @@ export function topSurface(layers: readonly SurfaceLayer[]): string | null {
 	return top?.type_slug ?? null;
 }
 
-/** What hides a visible surface: the slug of the surface drawn in its place, or
- *  `above`, the name of a result drawn over every input layer. `null` when it shows. */
+/** What a visible surface is hidden under, which is what the reader sees in its
+ *  place: `above`, the name of a result drawn over every input layer, while there is
+ *  one; else the slug of the surface drawn instead of it. `null` when it shows. */
 export function coveredBy(
 	layer: SurfaceLayer,
 	layers: readonly SurfaceLayer[],
 	above: string | null
 ): { slug: string } | { name: string } | null {
 	if (!layer.surface || !layer.visible) return null;
+	if (above) return { name: above };
 	const top = topSurface(layers);
-	if (top !== layer.type_slug && top !== null) return { slug: top };
-	return above ? { name: above } : null;
+	return top !== layer.type_slug && top !== null ? { slug: top } : null;
 }

@@ -39,7 +39,8 @@ test('a covered surface says what covers it', () => {
 	// lines are never covered, and a layer that is off has nothing to say
 	expect(coveredBy(streets, all, 'Walkability')).toBeNull();
 	expect(coveredBy(layer('s2_hot_season', { visible: false }), all, null)).toBeNull();
-	// a result drawn over the inputs covers the surface that would show
+	// a result drawn over the inputs is what shows in place of every surface, the
+	// one under another surface included: the note names what the reader sees
 	expect(coveredBy(ndvi, all, 'Walkability')).toEqual({ name: 'Walkability' });
-	expect(coveredBy(population, all, 'Walkability')).toEqual({ slug: 'ndvi_year' });
+	expect(coveredBy(population, all, 'Walkability')).toEqual({ name: 'Walkability' });
 });

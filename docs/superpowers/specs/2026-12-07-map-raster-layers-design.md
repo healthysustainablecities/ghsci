@@ -79,7 +79,9 @@ drawn at their size, not smoothed; the legend shows the classes the map paints.
 - The panel groups by theme, in the order above; Region stays last without a heading.
   A theme with no layer is not shown. Every row is a tick box.
 - Of the visible surfaces only the one ticked last is drawn. The others, and every
-  surface while an indicator is shown above them, say "Covered by …" in their row.
+  surface while an indicator is shown above them, say "Covered by …" in their row,
+  naming what the reader sees in its place: the indicator while one is shown, else
+  the surface on top.
 - A raster layer is drawn from its values on a canvas, classified by the choropleth
   kit with the reader's palette. Its row shows its legend while it is visible, and the
   pointer reads the pixel's value.
