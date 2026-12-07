@@ -175,16 +175,18 @@
 			</div>
 			<div class="flex flex-wrap gap-2">
 				{#if stated}
-					<Button variant="outline" size="sm" onclick={useAutomatic}
-						>{m.gtfs_days_automatic()}</Button
-					>
+					<Button variant="outline" size="sm" onclick={useAutomatic}>
+						{m.gtfs_days_automatic()}
+					</Button>
 				{/if}
 				<Button
 					variant="outline"
 					size="sm"
 					aria-expanded={changing}
-					onclick={() => (changing = !changing)}>{m.gtfs_change()}</Button
+					onclick={() => (changing = !changing)}
 				>
+					{m.gtfs_change()}
+				</Button>
 			</div>
 		</div>
 
@@ -210,9 +212,9 @@
 						</p>
 					{/if}
 				</div>
-				<Button size="sm" disabled={!picked || !!offDay} onclick={applyDays}
-					>{m.gtfs_use_these_days()}</Button
-				>
+				<Button size="sm" disabled={!picked || !!offDay} onclick={applyDays}>
+					{m.gtfs_use_these_days()}
+				</Button>
 			</div>
 		{/if}
 

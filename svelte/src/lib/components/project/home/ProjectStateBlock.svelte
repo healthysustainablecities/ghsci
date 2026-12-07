@@ -143,9 +143,9 @@
 					class="group/stage hover:bg-accent -mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors"
 				>
 					<span class="flex min-w-0 items-center gap-3">
-						<span class="text-muted-foreground w-24 shrink-0 text-xs font-medium"
-							>{stage.label}</span
-						>
+						<span class="text-muted-foreground w-24 shrink-0 text-xs font-medium">
+							{stage.label}
+						</span>
 						<span class="flex min-w-0 items-center gap-1.5">
 							<span
 								data-slot="status-dot"

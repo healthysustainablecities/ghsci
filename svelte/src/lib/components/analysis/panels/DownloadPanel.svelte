@@ -100,15 +100,17 @@
 							rel="noopener"
 							aria-label={msg.report_view_label({ language })}
 							class="hover:bg-accent text-primary shrink-0 rounded px-1.5 py-0.5 text-xs font-medium"
-							>{msg.report_view()}</a
 						>
+							{msg.report_view()}
+						</a>
 						<a
 							href={report.download_url}
 							download
 							aria-label={msg.report_download_label({ language })}
 							class="hover:bg-accent text-muted-foreground hover:text-foreground shrink-0 rounded px-1.5 py-0.5 text-xs"
-							>{msg.report_download()}</a
 						>
+							{msg.report_download()}
+						</a>
 					</li>
 				{/each}
 			</ul>

@@ -118,9 +118,9 @@
 			</p>
 		{/if}
 		<p class="text-muted-foreground text-xs">
-			{#each bandHint as part, i (i)}{#if typeof part === 'string'}{part}{:else}<code
-						>{BAND_SAMPLES[part.slot]}</code
-					>{/if}{/each}
+			{#each bandHint as part, i (i)}{#if typeof part === 'string'}{part}{:else}<code>
+						{BAND_SAMPLES[part.slot]}
+					</code>{/if}{/each}
 		</p>
 	{/if}
 </div>

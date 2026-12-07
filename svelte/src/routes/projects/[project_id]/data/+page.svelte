@@ -221,9 +221,9 @@
 		/>
 
 		<p class="text-muted-foreground text-sm" role="status" aria-live="polite">
-			<span class="text-foreground font-semibold tabular-nums"
-				>{visible.length + visibleDatasets.length}</span
-			>
+			<span class="text-foreground font-semibold tabular-nums">
+				{visible.length + visibleDatasets.length}
+			</span>
 			of {total}
 			{total === 1 ? 'source' : 'sources'}
 		</p>
