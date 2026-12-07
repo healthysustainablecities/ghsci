@@ -178,6 +178,54 @@ def test_the_cache_budget_keeps_the_pinned_worldpop_files(
     assert any(path.suffix == ".tif" for path in kept.rglob("*"))
 
 
+def test_another_projects_update_check_keeps_the_pinned_worldpop_files(
+    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WorldPop republishes; project B's update check downloads the new files
+    into the shared slot. Project A's pin still finds the files it was prepared
+    from, at resolve and when its run reads them."""
+    from ghsci.loaders.builtins import urban_heat
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
+
+    catalog_path = tmp_path / "global.sqlite"
+    params = _params(tmp_path, setup)
+
+    def resolve(
+        pinned: dict[str, ResolvedSource], mode: str
+    ) -> dict[str, ResolvedSource]:
+        return UrbanHeatLoader.resolve_source_with_context(
+            params,
+            cache_catalog_path=catalog_path,
+            cache_enabled=True,
+            source_update_mode=mode,  # type: ignore[arg-type]
+            pinned=pinned,
+        )
+
+    first = resolve({}, "use_available")
+    download = _age_structure._download_worldpop_member
+
+    def republished(url: str, dest: Path, *, timeout_s: float) -> None:
+        download(url, dest, timeout_s=timeout_s)
+        with dest.open("ab") as file:
+            file.write(b"\0")
+
+    monkeypatch.setattr(_age_structure, "_download_worldpop_member", republished)
+    moved = resolve({}, "check_for_updates")
+    part = "age_structure/ITA"
+    assert moved[part].identity_sha256 != first[part].identity_sha256
+    assert resolve(first, "use_available") == first
+    # the run reads the pinned files too
+    files = urban_heat._age_files(
+        UrbanHeatLoaderParams.model_validate(params),
+        tmp_path / "cache" / _age_structure.NAMESPACE,
+        cache_catalog_path=catalog_path,
+        cache_enabled=True,
+        force=False,
+        pinned=first,
+    )
+    assert urban_heat._age_identity(files["ITA"])[0] == first[part].identity_sha256
+
+
 def test_heat_pins_are_named_as_the_data_page_names_them() -> None:
     from ghsci.loaders.builtins import urban_heat
     from ghsci.orchestration.resolver.apply_provisioning import HEAT_DATASETS

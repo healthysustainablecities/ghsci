@@ -54,6 +54,15 @@ def _download(url: str, dest: Path) -> None:
     )
 
 
+def slot(iso3: str, year: int, base: Path) -> tuple[str, Path, dict[int, str]]:
+    """A country's cache key, landing dir under ``base``, and file per age band."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    key = ac.fingerprint(NAMESPACE, RELEASE, iso3, year)
+    names = {age: f"{iso3}_{age:02d}_{year}.tif" for group in _GROUPS for age in group}
+    return key, base / key[:16], names
+
+
 def national_files(
     iso3: str,
     year: int,
@@ -68,19 +77,18 @@ def national_files(
     downloads them again."""
     from ghsci.loaders import _artifact_cache as ac
 
-    names = {age: f"{iso3}_{age:02d}_{year}.tif" for group in _GROUPS for age in group}
+    key, landing, names = slot(iso3, year, base)
 
     def build(staging: Path) -> None:
         for age, name in names.items():
             url = URL.format(year=year, iso3u=iso3, iso3l=iso3.lower(), age=age)
             _download(url, staging / name)
 
-    key = ac.fingerprint(NAMESPACE, RELEASE, iso3, year)
     try:
         cached = ac.get_or_build_cached_at(
             cache_enabled=cache_enabled,
             cache_catalog_path=cache_catalog_path,
-            landing_dir=base / key[:16],
+            landing_dir=landing,
             members=list(names.values()),
             build=build,
             artifact_key=key,

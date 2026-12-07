@@ -77,7 +77,9 @@ review that followed found three pinning schemes.
   population and urban heat steps recompute once (their code hash moved) with unchanged values.
 - Existing Mobility Database feeds that saved a dated copy stay on it until "Use the latest copy". New ones save no
   copy id: the pin holds it.
-- Known limits: the unpinned cross-owner timetable case above; a GDAL/rasterio upgrade that changes population's
+- Known limits: the unpinned cross-owner timetable case above; a timetable or age-structure pin from before this
+  release whose project has not run since has no copy kept by its content, so another project's update check that
+  replaces the shared latest copy first makes it fail as unavailable (a run keeps the copy from then on); a GDAL/rasterio upgrade that changes population's
   clip bytes fails population as unavailable until the update check; a country WorldPop had no product for fails
   closed if WorldPop later publishes one in the same release; CHELSA's bytes are not pinned (a release does not change,
   and the start month is in the selector).

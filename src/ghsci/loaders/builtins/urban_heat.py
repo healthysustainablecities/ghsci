@@ -264,12 +264,34 @@ def _age_files(
     cache_catalog_path: Path | None,
     cache_enabled: bool,
     force: bool,
+    pinned: Mapping[str, ResolvedSource] | None = None,
 ) -> dict[str, dict[int, Path] | None]:
-    """Each country's WorldPop files, ``None`` for one WorldPop publishes none of."""
+    """Each country's WorldPop files, ``None`` for one WorldPop publishes none of.
+    A pinned country's files are read from the copy kept of them, which another
+    project's update check never replaces; any files read are kept so."""
+    from ghsci.loaders import _artifact_cache as ac
+
     if p.age_countries is None:
         raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
-    return {
-        iso3: _age_structure.national_files(
+    files: dict[str, dict[int, Path] | None] = {}
+    for iso3 in p.age_countries:
+        key, landing, names = _age_structure.slot(iso3, _age_year(p.year), base)
+        pin = (pinned or {}).get(_age_part(iso3))
+        root = (
+            None
+            if pin is None or force
+            else ac.kept_copy(
+                cache_enabled=cache_enabled,
+                cache_catalog_path=cache_catalog_path,
+                landing_dir=landing,
+                artifact_key=key,
+                content_id=pin.identity_sha256,
+            )
+        )
+        if root is not None:
+            files[iso3] = {age: root / name for age, name in names.items()}
+            continue
+        bands = files[iso3] = _age_structure.national_files(
             iso3,
             _age_year(p.year),
             base=base,
@@ -277,8 +299,19 @@ def _age_files(
             cache_enabled=cache_enabled,
             force=force,
         )
-        for iso3 in p.age_countries
-    }
+        if bands is not None:
+            ac.keep_copy(
+                cache_enabled=cache_enabled,
+                cache_catalog_path=cache_catalog_path,
+                landing_dir=landing,
+                artifact_key=key,
+                content_id=_age_identity(bands)[0],
+                root=next(iter(bands.values())).parent,
+                members=list(names.values()),
+                artifact_kind=_age_structure.NAMESPACE,
+                producer="ghsci.loaders.urban_heat",
+            )
+    return files
 
 
 def _age_part(iso3: str) -> str:
@@ -319,6 +352,7 @@ def _demography(
         cache_catalog_path=ctx.cache_catalog_path,
         cache_enabled=ctx.cache_enabled,
         force=False,
+        pinned=sources,
     )
     for iso3, country in files.items():
         if _age_identity(country)[0] != sources[_age_part(iso3)].identity_sha256:
@@ -534,6 +568,7 @@ class UrbanHeatLoader:
                 cache_catalog_path=catalog,
                 cache_enabled=cache_enabled,
                 force=source_update_mode != "use_available",
+                pinned=pinned,
             )
             return {
                 _age_part(iso3): _age_source(

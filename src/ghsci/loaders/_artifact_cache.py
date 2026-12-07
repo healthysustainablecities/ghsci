@@ -369,6 +369,75 @@ def get_or_build_cached_at(
     return CacheBuildResult(root_path=root_path, outcome=outcome)
 
 
+def _kept_slot(
+    landing_dir: Path, artifact_key: str, content_id: str
+) -> tuple[str, Path]:
+    key = fingerprint(artifact_key, "kept_copy", content_id)
+    return key, Path(landing_dir).parent / f"kept-{key[:16]}"
+
+
+def keep_copy(
+    *,
+    cache_enabled: bool,
+    cache_catalog_path: Path | None,
+    landing_dir: Path,
+    artifact_key: str,
+    content_id: str,
+    root: Path,
+    members: Sequence[str],
+    artifact_kind: str,
+    producer: str,
+) -> None:
+    """Keep ``members`` of ``root`` (the artifact ``artifact_key`` as it is now)
+    under a key of their content, ``content_id``: a forced refetch replaces the
+    artifact's slot, never this copy, so a project pinned to these bytes still
+    finds them (``kept_copy``). Hard links where the filesystem allows, so it
+    costs no space while the slot holds the same bytes. Nothing without a
+    catalog: no slot is shared then."""
+    if not cache_enabled or cache_catalog_path is None:
+        return
+    key, landing = _kept_slot(landing_dir, artifact_key, content_id)
+
+    def build(staging: Path) -> None:
+        for member in members:
+            try:
+                os.link(root / member, staging / member)
+            except OSError:
+                shutil.copy2(root / member, staging / member)
+
+    get_or_build_cached_at(
+        cache_enabled=cache_enabled,
+        cache_catalog_path=cache_catalog_path,
+        landing_dir=landing,
+        members=members,
+        build=build,
+        artifact_key=key,
+        artifact_kind=artifact_kind,
+        producer=producer,
+        producer_version="1",
+        input_manifest={"copy_of": artifact_key, "content": content_id},
+    )
+
+
+def kept_copy(
+    *,
+    cache_enabled: bool,
+    cache_catalog_path: Path | None,
+    landing_dir: Path,
+    artifact_key: str,
+    content_id: str,
+) -> Path | None:
+    """The root of the copy ``keep_copy`` kept of ``content_id``, if still there."""
+    key, landing = _kept_slot(landing_dir, artifact_key, content_id)
+    found = lookup_cached_at(
+        cache_enabled=cache_enabled,
+        cache_catalog_path=cache_catalog_path,
+        landing_dir=landing,
+        artifact_key=key,
+    )
+    return None if found is None else found.root_path
+
+
 def _count_cache_outcome(outcome: str) -> None:
     from ghsci.performance import current_task_performance
 
@@ -385,6 +454,8 @@ __all__ = [
     "get_or_build",
     "get_or_build_cached",
     "get_or_build_cached_at",
+    "keep_copy",
+    "kept_copy",
     "lookup_cached",
     "lookup_cached_at",
 ]

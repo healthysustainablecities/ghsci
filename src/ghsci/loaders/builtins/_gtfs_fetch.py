@@ -457,7 +457,10 @@ def fetch_feed(
     """Download the feed described by ``spec`` to an **identity-addressed**
     ``.zip`` (keyed by provider + feed id + download URL — NOT by content: a
     feed re-published at the same URL is served from cache until
-    ``force_refetch``) and return its path. With a catalog bound, the zip lands
+    ``force_refetch``) and return its path. Every copy returned is also kept by
+    its content (``keep_copy``), and a pinned read (``expected_sha256``) looks
+    there first, so a forced refetch for one project never takes another
+    project's pinned copy. With a catalog bound, the zip lands
     as a leased, budgeted Tier-1 artifact with the download URL recorded in its
     input manifest; without one, the plain filesystem primitive keeps tests
     working.
@@ -485,13 +488,26 @@ def fetch_feed(
         transport=transport,
         link_query=link_query,
     )
+    feed_name, shared_key, shared_dir = _slot(spec, url, cache_dir, None)
+    if expected_sha256 is not None:
+        # the pinned copy, kept apart from the slot another project's update
+        # check may have moved on (``keep_copy`` below)
+        root = ac.kept_copy(
+            cache_enabled=cache_enabled,
+            cache_catalog_path=cache_catalog_path,
+            landing_dir=shared_dir,
+            artifact_key=shared_key,
+            content_id=expected_sha256,
+        )
+        if root is not None:
+            return root / feed_name
     if cache_scope is not None and expected_sha256 is not None:
         shared = _pinned_shared_copy(
             spec, url, cache_dir, cache_catalog_path, cache_enabled, expected_sha256
         )
         if shared is not None:
             return shared
-    feed_name, key, landing_dir = _slot(spec, url, cache_dir, cache_scope)
+    _, key, landing_dir = _slot(spec, url, cache_dir, cache_scope)
     with single_flight(key):
         artifact = ac.get_or_build_cached_at(
             cache_enabled=cache_enabled,
@@ -520,6 +536,19 @@ def fetch_feed(
         )
     path = artifact.root_path / feed_name
     _check_pin(spec, path, expected_sha256)
+    digest = (artifact.member_sha256 or {}).get(feed_name)
+    if digest is not None:
+        ac.keep_copy(
+            cache_enabled=cache_enabled,
+            cache_catalog_path=cache_catalog_path,
+            landing_dir=shared_dir,
+            artifact_key=shared_key,
+            content_id=digest,
+            root=artifact.root_path,
+            members=[feed_name],
+            artifact_kind="gtfs_feed_zip",
+            producer="ghsci.loaders.gtfs_fetch",
+        )
     return path
 
 

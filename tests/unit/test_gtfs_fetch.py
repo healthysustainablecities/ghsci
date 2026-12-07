@@ -429,6 +429,44 @@ def test_a_cached_copy_is_checked_too(tmp_path: Path) -> None:
     )
 
 
+def test_another_projects_update_check_keeps_the_pinned_copy(tmp_path: Path) -> None:
+    """Project A pins the latest copy; project B's update check fetches a newer
+    one into the same slot. A's next run still reads its pinned bytes."""
+    import hashlib
+
+    catalog = tmp_path / "catalog.sqlite"
+    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl")
+    fetch_feed(
+        spec,
+        tmp_path / "c",
+        transport=_feed_transport(body=b"PK-x"),
+        cache_catalog_path=catalog,
+    )
+    newer = fetch_feed(
+        spec.model_copy(update={"force_refetch": True}),
+        tmp_path / "c",
+        transport=_feed_transport(body=b"PK-y"),
+        cache_catalog_path=catalog,
+    )
+    assert newer.read_bytes() == b"PK-y"
+    pinned = fetch_feed(
+        spec,
+        tmp_path / "c",
+        transport=_feed_transport(body=b"PK-y"),
+        cache_catalog_path=catalog,
+        expected_sha256=hashlib.sha256(b"PK-x").hexdigest(),
+    )
+    assert pinned.read_bytes() == b"PK-x"
+    # an unpinned read gets the latest
+    latest = fetch_feed(
+        spec,
+        tmp_path / "c",
+        transport=_feed_transport(body=b"PK-y"),
+        cache_catalog_path=catalog,
+    )
+    assert latest.read_bytes() == b"PK-y"
+
+
 # --- A pasted link -----------------------------------------------------------------
 
 

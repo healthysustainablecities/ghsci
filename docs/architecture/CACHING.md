@@ -359,7 +359,12 @@ them (the project moved to a newer snapshot, or was deleted), and they still
 count toward the budget, which can stay above `loader_max_bytes` while pins hold
 more than it. A GTFS link's cached copy sits in a slot per owner
 (`link_cache_scope`), so one owner's pin never serves or overwrites another's
-copy. Satellite scenes are not held (the provider keeps them): the pin is their
+copy. A slot holds the latest copy, and an update check replaces it for every
+project reading it; so each timetable zip and each country's age-structure files
+a run reads are also kept under a key of their own content
+(`_artifact_cache.keep_copy`, hard links where the filesystem allows), and a
+pinned read looks there first (`kept_copy`). Another project's update check
+therefore never takes the bytes this project is pinned to. Satellite scenes are not held (the provider keeps them): the pin is their
 ids. Population's pin is on the derived clip bytes; a GDAL/rasterio upgrade that
 changes them is a known limit, recoverable with the update check.
 
