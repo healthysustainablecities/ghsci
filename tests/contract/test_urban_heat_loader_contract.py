@@ -100,15 +100,15 @@ def _derive(
         standardized_dir=tmp_path / "std",
         work_dir=tmp_path / "work",
         artifact_dir=tmp_path / "art",
-        params={
-            "year": 2025,
-            "season": "fixed",
-            "scale_m": 200.0,
-            "metric_crs": s2.CRS,
-        },
+        params={"year": 2025, "scale_m": 200.0, "metric_crs": s2.CRS},
         started_at=datetime.now(UTC),
     )
-    return UrbanHeatLoader().derive(ctx, upstreams)
+    # the two layers heat measures, built by their own loaders
+    layers = s2.run_hot_season(tmp_path, upstreams, season="fixed")
+    return UrbanHeatLoader().derive(
+        ctx,
+        upstreams | {role: s2.layer_upstream(batch) for role, batch in layers.items()},
+    )
 
 
 @pytest.mark.contract

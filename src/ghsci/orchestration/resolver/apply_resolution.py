@@ -118,6 +118,7 @@ def resolve_apply_args(
     staging_dir: Any | None = None,
     population_cache_dir: Any | None = None,
     gtfs_cache_dir: Any | None = None,
+    climate_cache_dir: Any | None = None,
     cache_catalog_path: Any | None = None,
     cache_enabled: bool = True,
     transitland_api_key: str | None = None,
@@ -166,6 +167,7 @@ def resolve_apply_args(
         static_config,
         population_cache_dir=population_cache_dir,
         gtfs_cache_dir=gtfs_cache_dir,
+        climate_cache_dir=climate_cache_dir,
         cache_catalog_path=cache_catalog_path,
         cache_enabled=cache_enabled,
         transitland_api_key=transitland_api_key,
@@ -190,6 +192,9 @@ _SETTINGS_ONLY_IDS = Provisioned(
             "open_space",
             "pt_stop",
             "custom_area",
+            "ndvi_year",
+            "landsat_hot_season",
+            "s2_hot_season",
         )
     },
     sources={},
@@ -268,6 +273,7 @@ def _settings_only_args(project_config: ProjectConfig) -> ResolvedApplyArgs:
         validate_static_apply_config(project_config),
         population_cache_dir="<cache>",
         gtfs_cache_dir="<cache>",
+        climate_cache_dir="<cache>",
         transitland_api_key=None,
         network_builder_backend=None,
     )
@@ -280,6 +286,7 @@ def _shape_apply_args(
     *,
     population_cache_dir: Any | None,
     gtfs_cache_dir: Any | None,
+    climate_cache_dir: Any | None = None,
     cache_catalog_path: Any | None = None,
     cache_enabled: bool = True,
     transitland_api_key: str | None,
@@ -481,6 +488,7 @@ def _shape_apply_args(
         loader_classes=loader_classes,
         params_by_role=params_by_role,
         gtfs_cache_dir=gtfs_cache_dir,
+        climate_cache_dir=climate_cache_dir,
         cache_catalog_path=cache_catalog_path,
         cache_enabled=cache_enabled,
         transitland_api_key=transitland_api_key,
@@ -547,6 +555,7 @@ def _shape_osm_chain(
     loader_classes: list[type],
     params_by_role: dict[str, dict[str, Any]],
     gtfs_cache_dir: Any | None = None,
+    climate_cache_dir: Any | None = None,
     cache_catalog_path: Any | None = None,
     cache_enabled: bool = True,
     transitland_api_key: str | None = None,
@@ -735,17 +744,24 @@ def _shape_osm_chain(
     }
 
     # ---- Green space from imagery (ADR 0019) --------------------------
+    # The year's NDVI is a layer loader of its own; green only measures it. Each
+    # setting goes to the loader that uses it: the scenes' to the layer, the
+    # threshold to the extraction.
     from ghsci.loaders.builtins.greenness import GreennessLoader
+    from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
 
     green = project_config.green_space
     legacy_ee = green.method == "legacy_ee"
-    loader_classes.append(GreennessLoader)
+    loader_classes.extend([NdviYearLoader, GreennessLoader])
     params_by_role["greenness"] = {
+        "ndvi_threshold": green.ndvi_threshold,
+        "region_record_ref": REGION_SOURCE_RECORD_REF,
+    }
+    params_by_role["ndvi_year"] = {
+        "feature_type_id": str(ft["ndvi_year"]),
         "method": green.method,
         "year": green.year or imagery_year(project_config.target_year),
-        "ndvi_threshold": green.ndvi_threshold,
         "max_scene_cloud_pct": green.max_scene_cloud_pct,
-        "region_record_ref": REGION_SOURCE_RECORD_REF,
         # legacy reads the region only, on the project's metric grid
         "acquisition_region_record_ref": (
             REGION_SOURCE_RECORD_REF if legacy_ee else acquisition_region_record_ref
@@ -778,14 +794,50 @@ def _shape_osm_chain(
         }
 
     # ---- Urban heat from imagery (every project; ADR 0019) ------------
+    # The two hot-season composites are layer loaders of their own; heat only
+    # measures them. Each setting goes to the loader that uses it: the season's to
+    # the layers, the scale to the extraction.
+    from ghsci.loaders.builtins.hot_season import (
+        LandsatHotSeasonLoader,
+        S2HotSeasonLoader,
+    )
     from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
 
     heat = project_config.urban_heat
-    loader_classes.append(UrbanHeatLoader)
+    heat_year = heat.year or project_config.target_year
+    loader_classes.extend([LandsatHotSeasonLoader, S2HotSeasonLoader, UrbanHeatLoader])
+    for layer in ("landsat_hot_season", "s2_hot_season"):
+        params_by_role[layer] = {
+            "feature_type_id": str(ft[layer]),
+            "year": heat_year,
+            "season": heat.season,
+            # the months the project fixes: under the climate's season they are not
+            # read, so a change of them moves no layer
+            **(
+                {"season_start_month": heat.season_start_month}
+                if heat.season == "fixed"
+                else {}
+            ),
+            "region_record_ref": REGION_SOURCE_RECORD_REF,
+            "acquisition_region_record_ref": acquisition_region_record_ref,
+            # where the climate's monthly means are kept (how they are read, not what
+            # they are: out of the reuse key); without it they are read on every run
+            **(
+                {
+                    "fetch_cache_dir": str(climate_cache_dir),
+                    "fetch_cache_enabled": bool(cache_enabled),
+                    **(
+                        {"fetch_cache_catalog_path": str(cache_catalog_path)}
+                        if cache_catalog_path is not None
+                        else {}
+                    ),
+                }
+                if climate_cache_dir is not None
+                else {}
+            ),
+        }
     params_by_role["urban_heat"] = {
-        "year": heat.year or project_config.target_year,
-        "season": heat.season,
-        "season_start_month": heat.season_start_month,
+        "year": heat_year,
         "scale_m": heat.scale_m,
         # no metric_crs: the squares sit in the region's own UTM zone, the
         # scenes' CRS, so they do not move with the project's

@@ -433,7 +433,7 @@
           "type": "number"
         },
         "method": {
-          "default": "reviewed",
+          "default": "legacy_ee",
           "description": "Legacy replica repeats GHSCI's Earth Engine figures, known defects included.",
           "enum": [
             "reviewed",
@@ -1733,7 +1733,7 @@
       "$ref": "#/$defs/GreenSpaceConfig",
       "default": {
         "max_scene_cloud_pct": 90.0,
-        "method": "reviewed",
+        "method": "legacy_ee",
         "ndvi_threshold": 0.2,
         "year": null
       },

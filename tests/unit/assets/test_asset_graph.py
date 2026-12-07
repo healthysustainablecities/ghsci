@@ -88,7 +88,10 @@ def test_every_node_of_a_full_project_is_in_the_graph() -> None:
             "sample_points",
             "poi",
             "open_space",
+            "ndvi_year",
             "greenness",
+            "landsat_hot_season",
+            "s2_hot_season",
             "urban_heat",
             "custom_areas",
             "gtfs",
@@ -231,9 +234,9 @@ def test_the_preview_counts_the_indicators_a_run_schedules(
     ("config", "indicators"),
     [
         # every project measures urban heat: its 17 indicators are in each count
-        pytest.param(_project(), 52, id="no-gtfs"),
-        pytest.param(_project(gtfs=True), 55, id="gtfs"),
-        pytest.param(_project(gtfs=True, areas=True), 55, id="areas"),
+        pytest.param(_project(), 53, id="no-gtfs"),
+        pytest.param(_project(gtfs=True), 56, id="gtfs"),
+        pytest.param(_project(gtfs=True, areas=True), 56, id="areas"),
     ],
 )
 def test_a_run_counts_the_indicators_results_will_list(

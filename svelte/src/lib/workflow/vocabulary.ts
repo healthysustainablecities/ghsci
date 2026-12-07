@@ -58,8 +58,11 @@ const STEPS: Record<string, string> = {
 	osm: 'Prepare study area',
 	network: 'Build street network',
 	open_space: 'Extract open space',
-	greenness: 'Extract greenery',
+	ndvi_year: 'NDVI, year (Sentinel-2)',
+	greenness: 'Measure vegetation greenness',
 	custom_areas: 'Load custom areas',
+	landsat_hot_season: 'Surface temperature, hot season (Landsat)',
+	s2_hot_season: 'Vegetation and built-up, hot season (Sentinel-2)',
 	urban_heat: 'Measure urban heat',
 	poi: 'Extract destinations',
 	raster_grid: 'Build population grid',
@@ -74,17 +77,25 @@ const SOURCES: Record<string, string> = {
 	gtfs: 'GTFS'
 };
 
-/** The order a run builds in, so the panel lists steps the way they happen
- *  rather than by node_ref. */
+/** The loaders whose product is a stored raster layer that other steps read: the
+ *  panel lists them apart, between the sources and the processing. */
+export const LAYER_ROLES: readonly string[] = ['ndvi_year', 'landsat_hot_season', 's2_hot_season'];
+
+/** The order the panel lists steps in: what a step reads comes before it. A run
+ *  may build in another order (a layer needs only the boundary, so it can run
+ *  before OpenStreetMap is processed); this is how the steps read, not when. */
 export const LOADER_ORDER = [
 	'region',
 	'osm',
 	'network',
 	'open_space',
+	'ndvi_year',
 	'greenness',
 	'custom_areas',
 	'poi',
 	'raster_grid',
+	'landsat_hot_season',
+	's2_hot_season',
 	'urban_heat',
 	'gtfs',
 	'sample_points'
@@ -262,14 +273,22 @@ const LOADER_NOUNS: Record<string, () => string> = {
 	region: m.map_layer_region,
 	network: m.map_layer_network,
 	open_space: m.map_layer_open_space,
+	ndvi_year: m.layer_ndvi_year,
 	greenness: m.settings_section_green_space,
 	custom_areas: m.settings_section_custom_areas,
+	landsat_hot_season: m.layer_landsat_hot_season,
+	s2_hot_season: m.layer_s2_hot_season,
 	urban_heat: m.urban_heat_label,
 	poi: m.map_layer_poi,
 	raster_grid: m.map_layer_population,
 	gtfs: m.map_layer_pt_stop,
 	sample_points: m.map_layer_sample_point
 };
+
+/** A raster layer by what it holds, as the workflow panel names it. */
+export function layerName(role: string): string {
+	return LOADER_NOUNS[role]?.() ?? sentenceCase(role);
+}
 
 /** What a run would do, in one line: what it updates, then what it only checks
  *  (each of those keeps its result unless what it reads came out different).
