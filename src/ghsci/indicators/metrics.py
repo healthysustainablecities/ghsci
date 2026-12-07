@@ -41,7 +41,7 @@ from ghsci.indicators._metric_labels import (
     Topic,
 )
 from ghsci.indicators.decorator import IndicatorDefinitionError, IndicatorSpec
-from ghsci.indicators.idl import IndicatorResultInput
+from ghsci.indicators.idl import IndicatorResultInput, ObservationInput
 from ghsci.indicators.registry import IndicatorRegistry, indicator_registry
 
 # Finest → coarsest. ``sample_point`` ⊂ ``grid_cell`` ⊂ ``region``.
@@ -118,10 +118,26 @@ def _basis(spec: IndicatorSpec) -> str:
         return "per_cell"
     # A heat map is not measured over its own squares: the heat step works on 1 km
     # squares (``UrbanHeatLoader``), and the scores and the index built on its inputs
-    # keep that scale.
-    if spec.category is Topic.URBAN_HEAT and spec.result_grain == "grid_cell":
+    # keep that scale. All but the satellite layers' own maps, which read the
+    # observation the step measures on each cell's own pixels.
+    if (
+        spec.category is Topic.URBAN_HEAT
+        and spec.result_grain == "grid_cell"
+        and not _on_own_pixels(spec)
+    ):
         return "per_km_square"
     return "direct"
+
+
+#: ``UrbanHeatLoader``'s mark for an observation measured on a cell's own pixels.
+_OWN_PIXELS = "_cell"
+
+
+def _on_own_pixels(spec: IndicatorSpec) -> bool:
+    observed = [i for i in spec.inputs.values() if isinstance(i, ObservationInput)]
+    return bool(observed) and all(
+        i.attribute_key.endswith(_OWN_PIXELS) for i in observed
+    )
 
 
 def metric_families(registry: IndicatorRegistry | None = None) -> list[MetricFamily]:
@@ -272,10 +288,22 @@ def published_metrics() -> list[PublishedMetric]:
 
     published: list[PublishedMetric] = []
     for family in metric_families():
-        grains = [g for g in family.grains if g.grain in PORTAL_GRAINS]
-        if not grains or family.key not in owners:
+        if family.key not in owners:
             continue
         owner = owners[family.key]
+        # One member a grain. A family can hold a second reading at a grain that only
+        # its coarser members are formed from (a heat input on the index's squares,
+        # beside its map on the cell's own pixels): the portal shows the one that
+        # declares the copy.
+        shown: dict[str, MetricGrainMember] = {}
+        for member in family.grains:
+            if member.grain in PORTAL_GRAINS and (
+                member.grain not in shown or member.slug == owner.slug
+            ):
+                shown[member.grain] = member
+        grains = list(shown.values())
+        if not grains:
+            continue
         copy = cast(MetricLabel, owner.publication)
         # A publication needs a category (``IndicatorSpec``): the metric's topic.
         topic = cast(Topic, owner.category)
