@@ -169,6 +169,6 @@ test('the card names a step the way the workflow panel does', async () => {
 		{ ...step(null, 'unknown_error'), task_id: 't2', node_ref: 'OpenStreetMap.osm.download' }
 	]);
 
-	await expect.element(page.getByText('Build street network')).toBeVisible();
+	await expect.element(page.getByText('Street network', { exact: true })).toBeVisible();
 	await expect.element(page.getByText('OpenStreetMap', { exact: true })).toBeVisible();
 });

@@ -392,7 +392,7 @@ test("a phase's own error shows, collapsed, when no task carries one", async () 
 	await expect.element(details.getByText('The run was refused before any step ran.')).toBeVisible();
 });
 
-test('data preparation lists its sources apart from its processing steps', async () => {
+test('data preparation reads as two numbered stages, each with its count', async () => {
 	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [
 			{
@@ -400,19 +400,20 @@ test('data preparation lists its sources apart from its processing steps', async
 				label: 'Prepare data',
 				status: 'running',
 				tasks: [
-					{ key: 'region', label: 'Load boundary', status: 'succeeded', group: 'setup' },
+					{ key: 'region', label: 'Boundary', status: 'succeeded', group: 'get' },
 					{
 						key: 'osm.download',
 						label: 'OpenStreetMap',
 						status: 'running',
-						group: 'sources',
+						group: 'get',
+						isDownload: true,
 						download: { bytesDone: 120_400_000, bytesTotal: 384_857_630 }
 					},
 					{
 						key: 'osm',
-						label: 'Prepare study area',
+						label: 'Map features',
 						status: 'pending',
-						group: 'processing',
+						group: 'build',
 						waitingOn: 'OpenStreetMap'
 					}
 				]
@@ -422,14 +423,50 @@ test('data preparation lists its sources apart from its processing steps', async
 
 	await screen.getByRole('button', { name: 'Details' }).click();
 	const details = screen.getByTestId('workflow-inspector');
-	const sources = details.getByRole('list', { name: 'Prepare data sources' });
-	await expect.element(sources.getByText('120 / 385 MB · 31%')).toBeVisible();
+	const fetched = details.getByRole('list', { name: '1 · Get data' });
+	await expect.element(fetched.getByText('120 / 385 MB · 31%')).toBeVisible();
 	await expect
-		.element(sources.getByRole('progressbar', { name: 'OpenStreetMap download' }))
+		.element(fetched.getByRole('progressbar', { name: 'OpenStreetMap download' }))
 		.toHaveAttribute('aria-valuenow', '31');
-	const processing = details.getByRole('list', { name: 'Prepare data processing' });
-	await expect.element(processing.getByText('Waiting on OpenStreetMap')).toBeVisible();
-	await expect.element(details.getByText('Setup')).toBeVisible();
+	const built = details.getByRole('list', { name: '2 · Build' });
+	await expect.element(built.getByText('Waiting on OpenStreetMap')).toBeVisible();
+	await expect.element(details.getByRole('heading', { name: '1 · Get data' })).toBeVisible();
+	await expect.element(details.getByRole('heading', { name: '2 · Build' })).toBeVisible();
+	await expect.element(details.getByText('1 of 2')).toBeVisible();
+	await expect.element(details.getByText('0 of 1')).toBeVisible();
+});
+
+test('a stopped phase spins nothing: what was running stopped, the rest did not run', async () => {
+	const screen = await render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				key: 'data_preparation',
+				label: 'Prepare data',
+				status: 'failed',
+				tasks: [
+					{ key: 'region', label: 'Boundary', status: 'succeeded', group: 'get' },
+					{
+						key: 'ndvi',
+						label: 'Sentinel-2 images, year',
+						status: 'running',
+						group: 'get',
+						startedAt: new Date(NOW - 3_840_000).toISOString()
+					},
+					{ key: 'osm', label: 'Map features', status: 'pending', group: 'build' },
+					{ key: 'gtfs', label: 'Transit stops', status: 'skipped', group: 'build' }
+				]
+			}
+		]
+	});
+
+	await screen.getByRole('button', { name: 'Details' }).click();
+	const details = screen.getByTestId('workflow-inspector');
+	const fetched = details.getByRole('list', { name: '1 · Get data' });
+	await expect.element(fetched.getByText('Stopped')).toBeVisible();
+	expect(fetched.getByText(/1h/).query()).toBeNull();
+	const built = details.getByRole('list', { name: '2 · Build' });
+	expect(built.getByText('Not run').elements()).toHaveLength(2);
+	expect(details.getByText('Queued').query()).toBeNull();
 });
 
 // London, 9 min 41 s into the run of 16 Oct 2026.
