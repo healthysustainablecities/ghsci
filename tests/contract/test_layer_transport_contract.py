@@ -292,6 +292,68 @@ def test_build_layers_manifest_parity(project_backend: Any) -> None:
     assert [e.type_slug for e in manifest.layers] == ["region", "grid_cell"]
 
 
+def _seed_raster_layer(backend: Any, *, slug: str, facts: dict[str, Any]) -> None:
+    feature_type = _register_type(backend, slug=slug)
+    source = _source(backend, slot=slug, role="custom")
+    write = _write(
+        ftype_id=feature_type,
+        slug=slug,
+        src_id=source,
+        ref=slug,
+        run_id=ingestion_run(backend),
+    )
+    backend.feature.bulk_insert_features(
+        [write.model_copy(update={"attributes_json": facts})]
+    )
+
+
+@pytest.mark.contract
+def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
+    project_backend: Any,
+) -> None:
+    backend = project_backend
+    _seed(backend)
+    project_id = ProjectId(uuid4())
+    _seed_raster_layer(
+        backend,
+        slug="ndvi_year",
+        facts={
+            "path": "/layers/ab/ndvi.tif",
+            "layer_key": "ab" * 32,
+            "bands": ["ndvi"],
+        },
+    )
+    # found no scene: a feature, and nothing to draw
+    _seed_raster_layer(
+        backend,
+        slug="landsat_hot_season",
+        facts={"path": None, "layer_key": None, "reason": "no_scenes"},
+    )
+    manifest = build_layers_manifest(backend, project_id=project_id)
+    by_slug = {entry.type_slug: entry for entry in manifest.layers}
+    assert set(by_slug) == {"region", "grid_cell", "ndvi_year"}
+    ndvi = by_slug["ndvi_year"]
+    assert (ndvi.transport, ndvi.render_as) == ("raster", "raster")
+    assert (ndvi.theme, ndvi.surface, ndvi.value_unit) == ("green_space", True, "ndvi")
+    assert ndvi.default_visible is False
+    # the address names the file, so a rebuilt layer is a new address
+    assert ndvi.raster_url == (
+        f"/api/v1/projects/{project_id}/layers/ndvi_year/raster?v={'ab' * 8}"
+    )
+    assert ndvi.geojson_url is None and ndvi.tile_url_template is None
+    # drawn under the cells, the lines and the points
+    assert [e.type_slug for e in manifest.layers] == [
+        "region",
+        "ndvi_year",
+        "grid_cell",
+    ]
+    assert (by_slug["grid_cell"].theme, by_slug["grid_cell"].surface) == (
+        "population",
+        True,
+    )
+    assert by_slug["region"].theme == "reference" and not by_slug["region"].surface
+
+
 def _seed_sample_point(backend: Any) -> None:
     """One ``sample_point`` — an ``mvt``-transport layer, so its zoom range comes
     from a tile source rather than a GeoJSON fetch."""

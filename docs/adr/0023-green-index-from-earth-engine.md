@@ -1,13 +1,16 @@
-# 22. The green index can come from Earth Engine, which gives legacy's figures exactly
+# 23. The green index can come from Earth Engine, which gives legacy's figures exactly
 
-- **Status:** Accepted — 2026-11-30. Step 1 (the Earth Engine route, default unchanged) is built on branch
-  `feat/green-earth-engine`. Step 2 (the default flip) is planned, owner-decided and not built; it is a separate change.
+- **Status:** Accepted — 2026-11-30. Amended 2026-12-07: `legacy_ee` on Earth Engine is the default in the same
+  change (decision 7), and the route plugs into the `ndvi_year` layer loader of
+  [ADR 0022](0022-raster-layers-are-loaders.md). Built and proven live on the seven reference cities (Consequences).
 - **Deciders:** Rossano (owner)
 - **Supersedes, for green space only:** [ADR 0019](0019-green-space-and-urban-heat-from-open-imagery.md) decision 1
   ("Open sources only; no Earth Engine path") and two of its "Rejected" bullets ("An Earth Engine path, even
   optional" and "The replica as the default"). Urban heat is not changed.
 - **Related:** `docs/superpowers/specs/2026-11-30-green-index-earth-engine-design.md` (the design);
   legacy GHSCI `global-indicators`, branch `earth-engine` @ `9bdbad12` (`lpugs_analysis`);
+  [ADR 0022](0022-raster-layers-are-loaders.md) (the year's NDVI is a layer loader);
+  [`specs/loaders/ndvi_year.md`](../architecture/specs/loaders/ndvi_year.md);
   [`specs/loaders/greenness.md`](../architecture/specs/loaders/greenness.md);
   [`METHODOLOGY_DECISIONS.md`](../architecture/METHODOLOGY_DECISIONS.md).
 
@@ -59,7 +62,8 @@ path and built an open-data imitation of it. The study since then found:
    reads the server credential, initialises once per process, retries transient errors and returns a GeoTIFF for an
    image on a grid; it knows nothing of green or heat. `ghsci.imagery.green_ee` holds green's recipe (both masks), its
    grid, extent and zonal means. The open-data route imports neither and is imported by neither.
-   `GreennessLoader.derive` picks the route by `method` in one place.
+   `NdviYearLoader.derive` (the year's NDVI layer, ADR 0022) picks the route by `method` in one place;
+   `GreennessLoader` only measures the layer, with `green_ee.centre_means` under both Earth Engine methods.
 4. **The source identity is the scene ids Earth Engine returns** for the filtered collection (one small metadata call,
    on every apply). The composite is cached in the tier-2 artifact cache, keyed by recipe version (`ee-1`), method,
    region, grid and those scene ids. An identical re-apply reads nothing; a new or reprocessed scene rebuilds. The
@@ -69,19 +73,14 @@ path and built an open-data imitation of it. The study since then found:
    `GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE`. The key is never logged, never stored in a run's details, never
    sent to the browser. New dependency: `earthengine-api`.
 6. **No silent fallback.** With no credential, Earth Engine unreachable or a request refused (quota, too large,
-   timeout), the greenness step fails with a message naming the cause. The phase succeeds with a warning, an earlier
-   run's observations stay current and the next run tries again. A project computes with the method its settings name.
+   timeout), the NDVI layer's step (`ndvi_year`) fails with a message naming the cause and green space is skipped.
+   The phase succeeds with a warning, an earlier run's observations stay current and the next run tries again. A project computes with the method its settings name.
    No scene or no clear pixel is handled as before.
-7. **Delivery in two steps (owner's decision, 2026-11-30).**
-   1. **The Earth Engine route, default unchanged:** the client, the credential settings, `green_ee`, the three
-      choices, the live tests and the documents. Nothing changes for a project until someone picks an Earth Engine
-      choice.
-   2. **The default flip, once the server has the credential; not built.** The default becomes `legacy_ee`, and every
-      existing project moves to `legacy_ee`, including any that chose `reviewed` on purpose (snapshots store the full
-      config, so `reviewed` cannot be told apart from a deliberate choice). The move rewrites each project's draft
-      once, as a data migration, not as a read-time rule: an old snapshot keeps reading as the `reviewed` it ran.
-      Each project's next apply and run produce new green figures from Earth Engine; earlier results are superseded
-      through the usual result-set rules. The built-in Las Palmas example follows, through example-drift detection.
+7. **`legacy_ee` on Earth Engine is the default, in this change (owner's decision, 2026-12-07).** Main had already
+   made `legacy_ee` the default on 2026-12-01, when it was the open-data imitation; this change keeps that default
+   and makes it Earth Engine. Nothing is migrated: a project that left the method empty gets `legacy_ee`, and one
+   that stored `reviewed` keeps it. The step planned on 2026-11-30, which would have moved every project's draft to
+   `legacy_ee` by a data migration, is not built.
 
 ## Rejected
 
@@ -102,4 +101,5 @@ path and built an open-data imitation of it. The study since then found:
 - **Tests:** unit tests need no network. `tests/integration/test_green_space_earth_engine_live.py` is skipped without
   `GHSCI_EARTH_ENGINE__PROJECT`; it checks, for the 7 reference cities with `legacy_ee` on 2025, the raster against
   `tests/fixtures/legacy_ee/*_lpugs_ndvi50.tif` (more than 99.9 % of pixels within 1e-6) and the same green parks as
-  legacy, and that `legacy_ee_scl` runs and differs. It has not been run yet: it waits for the owner's credential.
+  legacy, and that `legacy_ee_scl` runs and differs. Run on 2026-12-07: in all 7 cities 100 % of pixels within
+  1e-6 of legacy's raster and the same green parks, about 30 s a city; `legacy_ee_scl` runs and differs.

@@ -27,7 +27,7 @@ dependencies = [
     # the previous release after a rollback, and project DBs stay unshredded
     # (verified: `pragma_storage_info` reports GEOMETRY segments). It also sets
     # `geometry_minimum_shredding_size = -1`, which is belt-and-braces.
-    "duckdb==2.0.0",
+    "duckdb==2.0.1",
     "pydantic[email]>=2.13.0",         # M1+ IDL pipeline (everywhere)
     "pydantic-settings>=2.14.0",       # M1 DeploymentConfig
     "python-dotenv>=1.1",              # direct use in auth/env.py (dotenv_values)
@@ -40,7 +40,7 @@ dependencies = [
     # report reproduces its number strings byte for byte (es "99,2 %", "5.700").
     # A newer CLDR can move a separator or a space, so re-pinning is a parity
     # check, not a version bump.
-    "babel==2.18.0",
+    "babel==2.19.0",
     # The report renderer (ghsci.reports.render): Typst, through its Python
     # binding, producing tagged PDF/UA-1 + PDF/A-2a. EXACT pin: a new Typst can
     # move a line break or change the PDF bytes, and its version is part of a

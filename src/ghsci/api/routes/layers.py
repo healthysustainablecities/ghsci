@@ -4,6 +4,8 @@
   counts; data-readiness signal).
 - ``GET /api/v1/projects/{id}/layers/{type_slug}/geojson`` — a GeoJSON
   FeatureCollection for a ``geojson``-transport layer.
+- ``GET /api/v1/projects/{id}/layers/{type_slug}/raster`` — one band's values
+  for a ``raster``-transport layer (a satellite composite).
 
 ``async def`` endpoints: every DuckDB read runs through the app-owned DB
 execution gate (``get_db_gate``), off the event loop and bounded, so a busy
@@ -12,9 +14,11 @@ analysis run can't wedge or starve these reads.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import logging
 import time
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -39,14 +43,17 @@ from ghsci.api.etag import (
     PRIVATE_REVALIDATE,
     etagged_json,
 )
+from ghsci.api.layer_raster import LayerRaster, layer_raster
 from ghsci.api.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM, LayerStyle
 from ghsci.api.layers_service import (
     DEFAULT_FEATURE_CAP,
+    RASTER_KEY_LENGTH,
     LastRun,
     LayersManifestResponse,
     build_layers_manifest,
     feature_collection,
     manifest_cache_miss,
+    raster_file,
 )
 from ghsci.api.map_generation import (
     MapGeneration,
@@ -389,6 +396,54 @@ async def get_layer_geojson(
             if requested is not None and scenario_id is None
             else PRIVATE_REVALIDATE
         ),
+    )
+
+
+@router.get(
+    "/{project_id}/layers/{type_slug}/raster",
+    status_code=status.HTTP_200_OK,
+    response_model=LayerRaster,
+    responses=problem_responses(409),
+)
+async def get_layer_raster(
+    project_id: UUID,
+    type_slug: str,
+    request: Request,
+    version: Annotated[str | None, Query(alias="v", max_length=128)] = None,
+) -> Response:
+    """One band of a raster layer, for drawing: its values, its size and its corners
+    on the map (``layer_raster``). ``v`` is the key of the file the manifest named;
+    while it is still the layer's file the answer can be kept for good."""
+    style = _layer_or_404(type_slug, project_id)
+    if style.raster_band is None or style.value_unit is None:
+        raise NotFoundError(
+            f"layer {type_slug!r} is not a raster",
+            context={"type_slug": type_slug, "project_id": str(project_id)},
+        )
+    ensure_project_readable(request, project_id)
+    band_name, unit, scale = style.raster_band, style.value_unit, style.value_scale
+
+    def _read() -> dict[str, Any] | None:
+        return raster_file(open_project_backend_or_404(request, project_id), type_slug)
+
+    facts = await get_db_gate(request).run(_read, label="layers:raster") or {}
+    path = Path(str(facts.get("path") or ""))
+    bands = list(facts.get("bands") or [])
+    if not path.is_file() or band_name not in bands:
+        raise NotFoundError(
+            f"layer {type_slug!r} has no file to draw",
+            context={"type_slug": type_slug, "project_id": str(project_id)},
+        )
+    band = bands.index(band_name) + 1
+    # the warp is pure computation: off the event loop, and off the database gate
+    raster = await anyio.to_thread.run_sync(
+        functools.partial(layer_raster, path, band, scale=scale, unit=unit)
+    )
+    current = str(facts["layer_key"])[:RASTER_KEY_LENGTH]
+    return etagged_json(
+        raster.model_dump(mode="json"),
+        request,
+        cache_control=PRIVATE_IMMUTABLE if version == current else PRIVATE_REVALIDATE,
     )
 
 

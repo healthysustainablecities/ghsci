@@ -2,7 +2,7 @@
   "alt": "Outline map of the Las Palmas de Gran Canaria urban study region, the area this template analyses.",
   "basemap_attribution": null,
   "bytes": 29017,
-  "code_version": "a0af1e74/0.1.0",
+  "code_version": "bce3cc7d-dirty/0.1.0",
   "headline_indicators": [],
   "height": 420,
   "image": "region.svg",
@@ -10,7 +10,7 @@
   "sources": [
     "package://ghsci.loaders.data/las_palmas_urban_study_region.geojson"
   ],
-  "template_config_hash": "3df13d27b7ee8477676233fa7ef2eaf3a58677e3534330b38fd5742eabbd1849",
+  "template_config_hash": "534af9bfd3132cc2451bbca8be23fa9ae4bf12b8121f9d9a0547ccc0a017248f",
   "template_id": "las-palmas",
   "template_version": "8",
   "width": 640

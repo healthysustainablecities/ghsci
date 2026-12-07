@@ -924,3 +924,97 @@ function stopSampling(page: Page): Promise<number[]> {
 		return sampler.alphas;
 	});
 }
+
+test('the Data page lists a satellite dataset as a source, with what was read', async ({
+	page
+}) => {
+	// Ends on the open card, so the end-of-test audit covers it as well.
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	const read = (layer: string, dataset: string, found: number) => ({
+		layer,
+		dataset,
+		provider: `${dataset} publisher`,
+		attribution: `${dataset} attribution`,
+		license: `${dataset} terms`,
+		source_url: 'https://example.org/dataset',
+		period_from: '2025-05-01',
+		period_to: '2025-08-31',
+		scenes_found: found,
+		ingest: null
+	});
+	await page.route('**/api/v1/projects/*/assets*', (route) =>
+		route.fulfill({
+			json: {
+				items: [],
+				reads: [
+					read('ndvi_year', 'Sentinel-2 L2A', 279),
+					read('landsat_hot_season', 'Landsat Collection 2 Level-2', 54),
+					read('s2_hot_season', 'Sentinel-2 L2A', 120)
+				]
+			}
+		})
+	);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/data`);
+
+	await expect(page.getByText('2 of 2 sources')).toBeVisible();
+	await page.getByRole('button', { name: /Sentinel-2 L2A/ }).click();
+	await expect(page.getByText('NDVI, year')).toBeVisible();
+	await expect(page.getByText('120 scenes')).toBeVisible();
+	await expect(page.getByText(/no file is kept/)).toBeVisible();
+});
+
+test('a satellite layer is drawn from its values, keyed, read and covered', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_satellite);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+	const tool = page.getByRole('button', { name: 'Input layers' });
+	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
+
+	// by theme: the year's NDVI sits with the open spaces
+	await expect(page.getByRole('heading', { name: 'Green space' })).toBeVisible();
+	const ndvi = page.getByRole('checkbox', { name: 'Show NDVI, year' });
+	await expect(ndvi).not.toBeChecked();
+	await ndvi.check();
+	// the result on the map is above every input layer, and the row says so
+	await expect(page.getByTestId('layer-cover-ndvi_year')).toContainText('Covered by');
+
+	// with the result's eye shut the layer shows, with its legend in its row
+	await page
+		.getByTestId('results-legend')
+		.getByRole('button', { name: 'Hide indicator layer' })
+		.click();
+	await expect(page.getByTestId('layer-cover-ndvi_year')).toHaveCount(0);
+	const legend = page.getByTestId('raster-legend-ndvi_year');
+	await expect(legend.getByRole('listitem')).toHaveCount(5);
+	await expect(legend).toContainText('0.20–0.40');
+	// the pointer reads the pixel it is on: the east of the study area is green
+	const box = (await page.locator('.maplibregl-canvas').boundingBox())!;
+	await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+	await page.mouse.move(box.x + box.width * 0.56, box.y + box.height * 0.5);
+	await expect(page.getByTestId('raster-value')).toContainText(/NDVI, year\s*0\.\d\d/);
+
+	// another basemap keeps the layer: the map takes the new style, and the pixel
+	// is still read
+	const idles = await mapIdles(page);
+	const basemap = page.getByRole('button', { name: 'Change basemap style' });
+	await basemap.click();
+	await page.getByRole('menuitemradio', { name: 'Bright' }).click();
+	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
+	await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+	await page.mouse.move(box.x + box.width * 0.56, box.y + box.height * 0.5);
+	await expect(page.getByTestId('raster-value')).toContainText(/NDVI, year/);
+
+	// Population on after it covers it; nothing is switched off
+	await page.getByRole('checkbox', { name: 'Show Population' }).check();
+	await expect(page.getByTestId('layer-cover-ndvi_year')).toContainText('Covered by Population');
+	await expect(ndvi).toBeChecked();
+	await page.getByRole('checkbox', { name: 'Show Population' }).uncheck();
+	await expect(legend).toBeVisible();
+	// (a hidden result's legend is dimmed below the contrast the audit asks: shown
+	// again, as the page was found)
+	await page
+		.getByTestId('results-legend')
+		.getByRole('button', { name: 'Show indicator layer' })
+		.click();
+	await expect(page.getByTestId('layer-cover-ndvi_year')).toContainText('Covered by');
+});

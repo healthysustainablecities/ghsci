@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_PREFS, type MapPrefs } from './paint';
 import {
+	formatRasterValue,
+	rasterScale,
 	CATALOG_BY_SLUG,
 	LAYER_CATALOG,
 	attrLabel,
@@ -40,6 +42,8 @@ const manifestLayer = (
 	type_slug: slug,
 	name: slug,
 	role: 'input',
+	theme: 'population',
+	surface: false,
 	transport: 'geojson',
 	count: 1,
 	render_as: 'fill',
@@ -56,10 +60,37 @@ const manifestLayer = (
 });
 
 describe('LAYER_CATALOG', () => {
-	it('covers the seven known layer slugs', () => {
+	it('covers the known layer slugs: seven of features, three satellite composites', () => {
 		expect(Object.keys(CATALOG_BY_SLUG).sort()).toEqual(
-			['grid_cell', 'network', 'open_space', 'poi', 'pt_stop', 'region', 'sample_point'].sort()
+			[
+				'grid_cell',
+				'network',
+				'open_space',
+				'poi',
+				'pt_stop',
+				'region',
+				'sample_point',
+				'ndvi_year',
+				'landsat_hot_season',
+				's2_hot_season'
+			].sort()
 		);
+	});
+
+	it('rules NDVI the same in every city and the other bands by their own values', () => {
+		const ndvi = rasterScale('ndvi_year', 'ndvi', prefs(), [0.31, 0.32, 0.33]);
+		expect(ndvi?.breaks.map((b) => Number(b.toFixed(6)))).toEqual([0.2, 0.4, 0.6, 0.8]);
+		expect([ndvi?.min, ndvi?.max]).toEqual([0, 1]);
+		const heat = rasterScale('landsat_hot_season', 'celsius', prefs(), [20, 25, 30, 35, 40]);
+		expect([heat?.min, heat?.max]).toEqual([20, 40]);
+		// a band with no value has nothing to key, fixed ruler or not
+		expect(rasterScale('s2_hot_season', 'index', prefs(), [])).toBeNull();
+		expect(rasterScale('ndvi_year', 'ndvi', prefs(), [])).toBeNull();
+	});
+
+	it('says a value in its unit', () => {
+		expect(formatRasterValue(0.4239, 'ndvi')).toBe('0.42');
+		expect(formatRasterValue(31.46, 'celsius')).toBe('31.5 °C');
 	});
 
 	it('presents grid_cell as Population while keeping the stable slug', () => {

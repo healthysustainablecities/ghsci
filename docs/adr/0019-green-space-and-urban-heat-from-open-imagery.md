@@ -2,7 +2,7 @@
 
 - **Status:** Accepted — 2026-11-03. Decisions taken 2026-10-17 and 2026-11-02. Nothing is built yet; the delivery
   order is at the end.
-- **Superseded in part:** for green space, by [ADR 0022](0022-green-index-from-earth-engine.md) (decision 1, and the
+- **Superseded in part:** for green space, by [ADR 0023](0023-green-index-from-earth-engine.md) (decision 1, and the
   "An Earth Engine path, even optional" and "The replica as the default" rejections). Urban heat is unchanged.
 - **Deciders:** Rossano (owner)
 - **Related:** legacy GHSCI `global-indicators`, branch `earth-engine` @ `9bdbad12`
@@ -75,7 +75,8 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
 
 2. **Pixels become observations at ingest.**
    - Two loaders, `GreennessLoader` (role `greenness`) and `UrbanHeatLoader` (role `urban_heat`), compute zonal
-     statistics and write `curated.observation` rows. Indicators read them through `ObservationInput`, as today. The
+     statistics and write `curated.observation` rows. Since [ADR 0022](0022-raster-layers-are-loaders.md) the
+     composites they measure are built by loaders of their own (`ndvi_year`, `s2_hot_season`, `landsat_hot_season`). Indicators read them through `ObservationInput`, as today. The
      planner still refuses `AssetInput`.
    - They share one package, `ghsci.imagery`: STAC search (the report basemap's, moved), windowed reads, block-wise
      compositing, exactextract zonal statistics, and provenance.
@@ -90,7 +91,7 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
 
 3. **Two method profiles per family.** A setting in the family's section (`green_space.method`, `urban_heat.method`)
    chooses between them.
-   - **`reviewed` (default):** legacy's method where legacy is right, with each defect fixed and listed in the
+   - **`reviewed` (the default until 2026-12-01, see below):** legacy's method where legacy is right, with each defect fixed and listed in the
      deviation register:
      - SCL cloud mask; the buffered extent; 40 m pixels with coverage-weighted means; the published annual-mean NDVI ≥ 0.2;
        - *2026-11-16:* 40 m, not 10 m. It is the stored average legacy read, a sixteenth of the pixels, and each tile
@@ -123,7 +124,16 @@ Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen and Djibouti. It then re
    - **Not tied to `ProjectConfig.methodology`.** `legacy_v4_16` describes `main` @ `08f9614e`, which has neither
      family. It is also the project default, so binding the replica to it would switch legacy's defects on by
      default.
-   - **"Restore default settings" returns both families to `reviewed`.**
+   - **"Restore default settings" returns both families to the default.**
+   - *2026-12-01, the owner's decision:* for now ghsci is to give legacy's figures, so the default of
+     `green_space.method` is `legacy_ee`; `reviewed` is the setting to choose. A project that names no method moves
+     to the replica on its next run. Urban heat follows once its replica is on `main`; until then it has the
+     reviewed method only. This overrides "The replica as the default" under the rejected alternatives, whose
+     cost stands: the replica copies legacy's defects into every project that names no method.
+   - *2026-12-07:* for green space, `legacy_ee` is no longer the emulation above: Earth Engine itself evaluates
+     legacy's expression, and `legacy_ee_scl` adds the scene classification as its mask
+     ([ADR 0023](0023-green-index-from-earth-engine.md)). The emulation is removed from green; urban heat's replica is
+     still to come.
 
 4. **Inputs are the latest, and their versions are recorded.**
    - A run fetches the current version of each input. It records that version in the composite's STAC provenance and

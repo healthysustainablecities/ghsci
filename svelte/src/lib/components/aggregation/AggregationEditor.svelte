@@ -280,8 +280,10 @@
 			<p class="text-muted-foreground text-sm">
 				{before}<a
 					class="underline underline-offset-2"
-					href={settingsHref(projectStore.id, 'region')}>{m.settings_section_region()}</a
-				>{after}
+					href={settingsHref(projectStore.id, 'region')}
+				>
+					{m.settings_section_region()}
+				</a>{after}
 			</p>
 		{/if}
 

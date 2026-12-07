@@ -81,6 +81,7 @@ GET    /api/v1/projects/{project_id}/gtfs/downloads/{download_id}  # where it st
 GET    /api/v1/projects/{project_id}/snapshots        # (+ /{snapshot_id})
 GET    /api/v1/projects/{project_id}/runs
 GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
+GET    /api/v1/projects/{project_id}/layers/{type_slug}/raster  # one band of a satellite layer, as values
 GET    /api/v1/projects/{project_id}/attribution      # the published figures' data credits (the map's attribution)
 POST   /api/v1/projects/{project_id}/workflow-runs    # the one analysis command → 202
 GET    /api/v1/projects/{project_id}/workflow-state   # per-phase progress poll
@@ -915,7 +916,7 @@ A tile addressed by the current `v` is `Cache-Control: private, max-age=31536000
 
 ### Indicator catalog browse — **planned (not yet routed)**
 
-The indicator registry is fully built (219 slugs), but no indicator-catalog *browse*
+The indicator registry is fully built (221 slugs), but no indicator-catalog *browse*
 HTTP route is wired yet; these are the target surface (see the Catalog status note below).
 
 | Method | Path | Owner doc | Status |

@@ -14,7 +14,6 @@ import pytest
 import rasterio
 
 from ghsci.imagery import earth_engine_client, green_ee
-from ghsci.loaders.builtins.greenness import GreennessLoader
 from tests._support import sentinel2 as s2
 
 pytestmark = [
@@ -54,10 +53,9 @@ def _run(city: str, tmp_path: Path, method: str) -> tuple[set[int], Path]:
         "open_space": s2.upstream("open_space", features),
         "raster_grid": s2.upstream("raster_grid", []),
     }
-    context = s2.context(
-        tmp_path, method=method, metric_crs=f"EPSG:{manifest['srid']}", year=2025
+    _, batch = s2.run_green_with_layer(
+        tmp_path, upstreams, method=method, metric_crs=f"EPSG:{manifest['srid']}"
     )
-    batch = GreennessLoader().derive(context, upstreams)
     green = {
         int(spaces[o.feature_id])
         for o in batch.observations

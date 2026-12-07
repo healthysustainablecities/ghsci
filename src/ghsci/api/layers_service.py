@@ -25,7 +25,9 @@ from ghsci.api.layer_registry import (
     MAX_TILE_ZOOM,
     LayerRole,
     LayerStyle,
+    LayerTheme,
     TransportHint,
+    ValueUnit,
 )
 from ghsci.spatial.pmtiles import PYRAMID_LAYERS, PYRAMID_NATIVE_Z
 from ghsci.storage.ids import ProjectId, ScenarioId
@@ -74,6 +76,9 @@ class LayerManifestEntry(BaseModel):
     role: LayerRole = "input"
     """Grouping vocabulary for the layer panel (input / reference / result) — see
     ``LayerStyle.role``. Ordering is still ``z_index``."""
+    theme: LayerTheme
+    surface: bool = False
+    """The layer paints the whole city (see ``LayerStyle.surface``)."""
     transport: TransportHint
     count: int
     render_as: str
@@ -123,6 +128,10 @@ class LayerManifestEntry(BaseModel):
     geojson_url: str | None = None
     tile_url_template: str | None = None
     pmtiles_url: str | None = None
+    raster_url: str | None = None
+    """For a ``raster`` layer: where one band's values are served. It names the
+    layer's file, so the answer can be kept for good."""
+    value_unit: ValueUnit | None = None
 
 
 class LastRun(BaseModel):
@@ -353,6 +362,25 @@ def _tile_maxzoom(tiles_available: bool, archive: dict[str, Any] | None) -> int 
     return int(maxzoom) if isinstance(maxzoom, int) else None
 
 
+#: How much of a layer file's key its address carries.
+RASTER_KEY_LENGTH = 16
+
+
+def raster_file(project_backend: ProjectBackend, slug: str) -> dict[str, Any] | None:
+    """What a raster layer's feature says of its file, or ``None`` when the layer
+    was never built or found no scene."""
+    rows = project_backend.feature.list_current_features(
+        feature_type_slug=slug, limit=1
+    )
+    facts = rows[0].attributes_json if rows else {}
+    return facts if facts.get("path") and facts.get("layer_key") else None
+
+
+def _raster_key(project_backend: ProjectBackend, slug: str) -> str | None:
+    facts = raster_file(project_backend, slug)
+    return str(facts["layer_key"])[:RASTER_KEY_LENGTH] if facts else None
+
+
 def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
     """Static hint, with a count-based promotion from geojson → mvt."""
     if style.transport_hint == "geojson" and count > GEOJSON_MAX_FEATURES:
@@ -420,6 +448,12 @@ def build_layers_manifest(
             )
             if rows:
                 count = int(rows[0].attributes_json.get("n_edges") or count)
+        raster_key: str | None = None
+        if style.raster_band is not None:
+            # A layer that found no scene has a feature and no file: nothing to draw.
+            raster_key = _raster_key(project_backend, slug)
+            if raster_key is None:
+                continue
         transport = resolve_transport(style, count)
         # An archive is advertised whenever one was BUILT, independently of
         # ``transport``. The two answer different questions: ``transport`` is how the
@@ -443,6 +477,8 @@ def build_layers_manifest(
                 type_slug=slug,
                 name=style.name,
                 role=style.role,
+                theme=style.theme,
+                surface=style.surface,
                 transport=transport,
                 count=count,
                 render_as=style.render_as,
@@ -481,6 +517,10 @@ def build_layers_manifest(
                     if archive is not None
                     else None
                 ),
+                raster_url=(
+                    f"{base}/raster?v={raster_key}" if raster_key is not None else None
+                ),
+                value_unit=style.value_unit,
             )
         )
     layers.sort(key=lambda entry: entry.z_index)
@@ -526,6 +566,8 @@ __all__ = [
     "build_layers_manifest",
     "feature_collection",
     "manifest_cache_miss",
+    "RASTER_KEY_LENGTH",
+    "raster_file",
     "resolve_transport",
     "tile_coverage_matches",
 ]

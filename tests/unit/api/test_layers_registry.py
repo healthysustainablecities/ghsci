@@ -22,7 +22,12 @@ _KNOWN_SLUGS = {
     "open_space",
     "pt_stop",
     "population",
+    # the satellite composites, each a feature type of its own (ADR 0022)
+    "ndvi_year",
+    "landsat_hot_season",
+    "s2_hot_season",
 }
+_RASTERS = {"ndvi_year", "landsat_hot_season", "s2_hot_season"}
 
 
 @pytest.mark.unit
@@ -46,9 +51,42 @@ def test_grid_cell_is_presented_as_population_layer() -> None:
 
 @pytest.mark.unit
 def test_all_layers_are_visible_at_every_zoom_by_default() -> None:
-    defaults = [slug for slug, style in LAYER_REGISTRY.items() if style.default_visible]
-    assert defaults == list(LAYER_REGISTRY)
+    """All but the satellite composites: each paints the whole city, as Population
+    does, so they wait to be chosen (the owner's call, 2026-12-07)."""
+    defaults = {slug for slug, style in LAYER_REGISTRY.items() if style.default_visible}
+    assert defaults == set(LAYER_REGISTRY) - _RASTERS
     assert {style.minzoom for style in LAYER_REGISTRY.values()} == {0}
+
+
+@pytest.mark.unit
+def test_the_satellite_layers_are_rasters_of_one_named_band() -> None:
+    from ghsci.loaders.builtins import hot_season, ndvi_year
+
+    bands = {
+        "ndvi_year": ndvi_year.BANDS,
+        "landsat_hot_season": hot_season.LandsatHotSeasonLoader.BANDS,
+        "s2_hot_season": hot_season.S2HotSeasonLoader.BANDS,
+    }
+    for slug in _RASTERS:
+        style = LAYER_REGISTRY[slug]
+        assert (style.transport_hint, style.render_as) == ("raster", "raster")
+        assert style.surface and not style.scenario_aware
+        # a band the loader writes, or the route has nothing to draw
+        assert style.raster_band in bands[slug]
+        assert style.value_unit is not None and style.value_scale > 1
+    rasters = {s for s, style in LAYER_REGISTRY.items() if style.raster_band}
+    assert rasters == _RASTERS
+
+
+@pytest.mark.unit
+def test_surfaces_are_the_layers_that_paint_the_whole_city() -> None:
+    surfaces = {slug for slug, style in LAYER_REGISTRY.items() if style.surface}
+    assert surfaces == {"grid_cell"} | _RASTERS
+    # under every line and point, so those stay readable on top
+    others = [s.z_index for s in LAYER_REGISTRY.values() if not s.surface]
+    assert max(LAYER_REGISTRY[s].z_index for s in surfaces) < min(
+        z for z in others if z > LAYER_REGISTRY["region"].z_index
+    )
 
 
 @pytest.mark.unit
@@ -74,6 +112,7 @@ def test_resolve_transport_promotes_geojson_to_mvt_over_threshold() -> None:
 def test_resolve_transport_mvt_hint_never_demoted() -> None:
     mvt_style = LayerStyle(
         name="Sample points",
+        theme="streets",
         render_as="circle",
         color="#b07aa1",
         z_index=70,

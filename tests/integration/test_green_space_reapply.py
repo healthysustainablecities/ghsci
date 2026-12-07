@@ -6,6 +6,7 @@ change of its settings or its scenes moves no other loader's reuse key.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,13 +25,14 @@ from ghsci.loaders.builtins.greenness import (
     OBSERVATION_SCOPES,
     GreennessLoader,
 )
+from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.resolver.apply_provisioning import Provisioned, provision_apply
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.input_generation import observation_term
+from ghsci.storage.input_generation import feature_term, observation_term
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
 from tests._support import sentinel2 as s2
@@ -95,9 +97,12 @@ def _apply(
     scratch: str,
     *,
     expect: str = "succeeded",
+    cache_catalog_path: Path | None = None,
+    extra_loaders: tuple[type, ...] = (),
 ) -> Provisioned:
     """A data preparation of ``config``: provision, then run the plan's loaders."""
     global_backend, project_backend, project_id = backends
+    extra_roles = [c.__loader_spec__.integration_role for c in extra_loaders]  # type: ignore[attr-defined]
     global_backend.project_config.save_intent(project_id, config)
     snapshot = global_backend.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
@@ -119,18 +124,26 @@ def _apply(
         config_snapshot_id=snapshot.id,
         scratch_dir=tmp_path / scratch,
         code_version="test",
+        # durable, as every real run has it: a layer kept in a run's scratch
+        # would move with each run, and its sentinel with it
+        artifact_dir=tmp_path / "art",
+        cache_catalog_path=cache_catalog_path,
         loader_classes=[
             RegionLoader,
             RasterGridLoader,
             park_loader,
+            NdviYearLoader,
             GreennessLoader,
+            *extra_loaders,
         ],
         indicator_slugs=[],
         sources={
             "region": src["region"],
             "raster_grid": src["raster_grid"],
             "open_space": src["open_space"],
+            "ndvi_year": src["ndvi_year"],
             "greenness": src["greenness"],
+            **{role: src["greenness"] for role in extra_roles},
         },
         params_by_role={
             "region": {
@@ -146,16 +159,43 @@ def _apply(
                 "validate_as_cog": False,
             },
             "open_space": {"feature_type_id": str(ft["open_space"])},
-            "greenness": {"year": config.green_space.year or 2025},
+            "ndvi_year": {
+                "year": config.green_space.year or 2025,
+                "feature_type_id": str(ft["ndvi_year"]),
+            },
+            "greenness": {},
         },
     ).run()
     assert run.status == expect
+    _RUNS.append(run)
     return provisioned
 
 
+#: Each ``_apply``'s run, for the tests that read its tasks.
+_RUNS: list[Any] = []
+
+
+def _task_outcomes(global_backend: Any) -> dict[str, tuple[str, str | None]]:
+    """The last run's loader tasks: status and error, by role."""
+    return {
+        task.node_ref.split(".")[1]: (task.status, task.error)
+        for task in global_backend.task.list_for_run(_RUNS[-1].id)
+        if task.kind == "loader_step"
+    }
+
+
+def _layer_path(project_backend: Any) -> Path:
+    (attributes,) = project_backend._con.execute(
+        "SELECT f.attributes_json FROM curated.feature f JOIN curated.feature_type t "
+        "ON t.id = f.feature_type_id "
+        "WHERE f.is_current = TRUE AND t.type_slug = 'ndvi_year'"
+    ).fetchone()
+    return Path(json.loads(attributes)["path"])
+
+
 def _current_rows(project_backend: Any) -> dict[str, list[str]]:
-    """The ids of what is current: features, then observations by whether
-    ``GreennessLoader`` wrote them."""
+    """The ids of what is current: features (the NDVI layer's own apart), then
+    observations by whether ``GreennessLoader`` wrote them."""
     con = project_backend._con
 
     def ids(sql: str) -> list[str]:
@@ -164,7 +204,16 @@ def _current_rows(project_backend: Any) -> dict[str, list[str]]:
     keys = ", ".join(f"'{key}'" for key in OBSERVATION_KEYS)
     current = "FROM curated.observation WHERE is_current = TRUE AND attribute_key"
     return {
-        "features": ids("SELECT id FROM curated.feature WHERE is_current = TRUE"),
+        "features": ids(
+            "SELECT f.id FROM curated.feature f JOIN curated.feature_type t "
+            "ON t.id = f.feature_type_id "
+            "WHERE f.is_current = TRUE AND t.type_slug <> 'ndvi_year'"
+        ),
+        "layer": ids(
+            "SELECT f.id FROM curated.feature f JOIN curated.feature_type t "
+            "ON t.id = f.feature_type_id "
+            "WHERE f.is_current = TRUE AND t.type_slug = 'ndvi_year'"
+        ),
         "green": ids(f"SELECT id {current} IN ({keys})"),
         "other": ids(f"SELECT id {current} NOT IN ({keys})"),
     }
@@ -233,7 +282,7 @@ def test_a_green_rederive_of_identical_rows_moves_no_generation(
 
     _apply(backends, park_loader, tmp_path, _CONFIG, "again")
 
-    assert len(applies) == 4
+    assert len(applies) == 5  # region, grid, park, the layer, green
     assert _current_rows(project_backend) == rows
     assert _generations(project_backend) == generations
 
@@ -258,10 +307,13 @@ def test_a_new_scene_rebuilds_what_reuse_would_otherwise_keep(
     catalogue[:] = scenes
     _apply(backends, park_loader, tmp_path, _CONFIG, "new-scene")
 
-    assert len(applies) == 1 and applies[0].observations
-    assert applies[0].details_json["scene_ids"] == ["S2A_a", "S2B_b"]
+    # the layer first, then green on it
+    assert [bool(a.features) for a in applies] == [True, False]
+    assert applies[1].observations
+    assert applies[1].details_json["scene_ids"] == ["S2A_a", "S2B_b"]
     after = _current_rows(project_backend)
     assert after["green"] and after["green"] != before["green"]
+    assert after["layer"] != before["layer"]
     assert after["features"] == before["features"]
     assert after["other"] == before["other"]
 
@@ -344,8 +396,16 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
         slugs = resolve_indicator_run_args(_CONFIG, project_backend).indicator_slugs
         return {"green_cover_pct", "grid_green_cover_pct"} & set(slugs)
 
+    # the layer's run, then green's: a year with no scene has no file to measure,
+    # one with no clear pixel has a file that shows none
+    outcomes = ["no_scenes"] * 2 if outcome == "no_scenes" else ["ok", outcome]
+
+    def _kept(backend: Any) -> dict[str, list[str]]:
+        """Current rows but the layer's sentinel, which each year replaces."""
+        return {k: v for k, v in _current_rows(backend).items() if k != "layer"}
+
     provisioned = _apply(backends, park_loader, tmp_path, _CONFIG, "good")
-    built = _current_rows(project_backend)
+    built = _kept(project_backend)
     scopes = project_backend.observation.list_current_observation_scopes(
         source_id=provisioned.sources["greenness"]
     )
@@ -359,12 +419,12 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     # The year finds nothing, and the run says so: nothing of the other year stays
     # current, and what read those rows sees them move.
     _apply(backends, park_loader, tmp_path, _YEAR_2024, "nothing")
-    assert [a.details_json["outcome"] for a in applies] == [outcome]
-    assert _current_rows(project_backend) == {**built, "green": []}
+    assert [a.details_json["outcome"] for a in applies] == outcomes
+    assert _kept(project_backend) == {**built, "green": []}
     empty = _generations(project_backend)
     assert {g[:2] for g in set(empty) - set(generations)} == {
         observation_term(*scope) for scope in written
-    }
+    } | {feature_term("ndvi_year")}  # and the layer's sentinel, another year's now
     assert planned() == set()
 
     # The same again: nothing left to retire, so it is reused as any other run.
@@ -376,7 +436,7 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     # Back to the good year: its run is reused, but the store moved on, so the
     # loader writes the observations again.
     _apply(backends, park_loader, tmp_path, _CONFIG, "good-again")
-    assert len(applies) == 1 and applies[0].observations
+    assert len(applies) == 2 and applies[1].observations
     assert len(_current_rows(project_backend)["green"]) == len(built["green"])
     assert planned() == {"green_cover_pct", "grid_green_cover_pct"}
 
@@ -384,14 +444,115 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     # manifest's record of the empty scopes can show the store moved on.
     applies.clear()
     _apply(backends, park_loader, tmp_path, _YEAR_2024, "nothing-again")
-    assert [a.details_json["outcome"] for a in applies] == [outcome]
-    assert _current_rows(project_backend) == {**built, "green": []}
+    assert [a.details_json["outcome"] for a in applies] == outcomes
+    assert _kept(project_backend) == {**built, "green": []}
     assert planned() == set()
 
     # The scenes come: the same year writes them.
     applies.clear()
     catalogue["2024"] = scenes
     _apply(backends, park_loader, tmp_path, _YEAR_2024, "scenes-came")
-    assert len(applies) == 1 and applies[0].observations
+    assert len(applies) == 2 and applies[1].observations
     assert len(_current_rows(project_backend)["green"]) == len(built["green"])
     assert planned() == {"green_cover_pct", "grid_green_cover_pct"}
+
+
+@pytest.mark.integration
+def test_an_outage_skips_green_and_does_not_retire_it(
+    backends: tuple[Any, Any, ProjectId],
+    park_loader: type,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The layer fails, green is skipped and never runs without it: so "no layer"
+    cannot be read as "no scene", which would retire every green observation. Both
+    are optional, so the run is partial, not failed."""
+    global_backend, project_backend, _ = backends
+    monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
+    _apply(backends, park_loader, tmp_path, _CONFIG, "good")
+    rows = _current_rows(project_backend)
+
+    monkeypatch.setattr(httpx, "post", _unreachable)
+    _apply(backends, park_loader, tmp_path, _CONFIG, "outage", expect="partial_success")
+
+    outcomes = _task_outcomes(global_backend)
+    assert outcomes["ndvi_year"][0] == "failed"
+    assert outcomes["greenness"] == ("skipped", "upstream task failed: ['ndvi_year']")
+    assert {outcomes[role][0] for role in ("region", "raster_grid", "open_space")} == {
+        "succeeded"
+    }
+    assert _current_rows(project_backend) == rows
+
+
+@pytest.mark.integration
+def test_a_removed_layer_file_is_rebuilt_and_green_runs_again(
+    backends: tuple[Any, Any, ProjectId],
+    park_loader: type,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the cache catalog bound, as every real run has it, a rebuild lands in a
+    new folder: the sentinel's path moves, green runs again on the new file, and
+    its identical values are not rewritten."""
+    _, project_backend, _ = backends
+    catalog = tmp_path / "cache.sqlite"
+    monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
+    _apply(backends, park_loader, tmp_path, _CONFIG, "one", cache_catalog_path=catalog)
+    before, rows = _layer_path(project_backend), _current_rows(project_backend)
+    before.unlink()
+    applies = _count_applies(project_backend, monkeypatch)
+
+    _apply(backends, park_loader, tmp_path, _CONFIG, "two", cache_catalog_path=catalog)
+
+    after = _layer_path(project_backend)
+    assert after.is_file() and after != before
+    # the layer wrote its new sentinel, and green ran on it
+    assert [bool(a.features) for a in applies] == [True, False]
+    assert applies[1].observations
+    now = _current_rows(project_backend)
+    assert now["layer"] != rows["layer"]
+    assert now["green"] == rows["green"] and now["other"] == rows["other"]
+
+
+@pytest.mark.integration
+def test_two_loaders_naming_one_layer_build_it_once(
+    backends: tuple[Any, Any, ProjectId],
+    park_loader: type,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sharing a layer is naming the same upstream: nothing else is needed."""
+    from ghsci.imagery import composite
+    from ghsci.imagery.layers import Layer
+
+    seen: list[str | None] = []
+
+    @source_loader(
+        provider="derived",
+        integration_role="greenness_twin",
+        upstream_loaders=["region", "ndvi_year"],
+        transformation_steps=["derive"],
+        standardized_contract="raster_v1",
+        required=False,
+    )
+    class Twin:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            seen.append(Layer.from_upstream(upstreams["ndvi_year"], "ndvi_year").key)
+            return CuratedWriteBatch()
+
+    builds: list[int] = []
+    build = composite.build_composite
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        builds.append(1)
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(composite, "build_composite", counted)
+    monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
+    _apply(backends, park_loader, tmp_path, _CONFIG, "on", extra_loaders=(Twin,))
+
+    assert builds == [1]
+    assert len(seen) == 1 and seen[0] is not None
+    assert _current_rows(backends[1])["green"]

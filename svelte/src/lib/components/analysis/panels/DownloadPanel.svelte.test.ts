@@ -25,6 +25,7 @@ const workspace = {
 	reports: { status: 'absent', items: [] } as AnalysisWorkspace['reports'],
 	updateReport: () => {},
 	runActive: false,
+	surfaceAbove: null,
 	pendingPhases: [] as readonly string[]
 } satisfies AnalysisWorkspace;
 

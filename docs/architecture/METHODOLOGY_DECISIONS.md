@@ -2243,8 +2243,9 @@ again, though the digest would still guard a later edit.
 
 ## Green space is the annual mean NDVI of every clear Sentinel-2 observation, masked by scene classification
 
-**What we do.** For every project, `GreennessLoader` builds the year's NDVI composite and writes it onto the project's
-open spaces, grid cells and region (ADR 0019, `docs/architecture/specs/loaders/greenness.md`):
+**What we do.** For every project, `NdviYearLoader` builds the year's NDVI composite and keeps it as a layer, and
+`GreennessLoader` measures it on the project's open spaces, grid cells and region (ADR 0019,
+`docs/architecture/specs/loaders/ndvi_year.md` and `greenness.md`):
 - every Sentinel-2 L2A scene of the year (Earth Search `sentinel-2-c1-l2a`) under 90 % tile cloud, over the buffered
   acquisition region;
 - a pixel is 40 m: near infrared and red are read as the average of the 16 pixels of 10 m under it, which Earth Search
@@ -2298,8 +2299,8 @@ by its brightness, and water is dark, so such a pixel reads 0.10 above the mean 
 in its land pixels, which read 0.016 higher. Why legacy sits below both was not measured. Against 10 m, Las Palmas's
 34 parks read 0.025 lower on average at 40 m, and two change their green flag.
 
-**The alternative.** Reproduce legacy's mask, extent and 50 m grid exactly. That is the `legacy_ee` profile, on Earth Engine and
-an opt-in setting (below), for anyone who needs legacy's own figures. A median or a growing-season composite is also defensible;
+**The alternative.** Reproduce legacy's mask, extent and 50 m grid exactly. That is the `legacy_ee` profile (below), on
+Earth Engine and the default since 2026-12-07. A median or a growing-season composite is also defensible;
 the published method is the annual mean. A finer pixel resolves a small park better and is still built when
 `resolution_m` asks for 10 or 20, but 20 m is further from legacy's figures in every city above, and a first run at
 10 m downloads nine times as much (Turin 2025: 4,561 MB against 518 MB).
@@ -2322,21 +2323,23 @@ another mask (s2cloudless, Cloud Score+) classifies public green space better ag
 
 ## Green space can reproduce legacy's Earth Engine figures exactly, defects included
 
-**What we do.** `green_space.method` has three values (ADR 0022). `reviewed`, the default today, is the open-data pipeline
-of the entry above. `legacy_ee` asks Google Earth Engine to evaluate legacy's own expression for the project's year
-(`COPERNICUS/S2_SR_HARMONIZED`, scene cloud under `max_scene_cloud_pct`, `QA60` bits 10 and 11 masked, NDVI per scene,
-mean) on legacy's 50 m grid in the project's metric CRS (`ghsci.imagery.green_ee`,
-`docs/architecture/specs/loaders/greenness.md`). Legacy's scene search uses the bounds of the region's 1,600 m buffer;
-the pixels are the unbuffered region's, and the mean of each open space uses the pixels whose centre is inside it.
-`legacy_ee_scl` is the same with the scene classification as the cloud mask, the set the open-data route uses. Both need
-the server's Earth Engine credential. A run without it, or with Earth Engine refusing, fails naming the cause and does
-not fall back to `reviewed`.
+**What we do.** `green_space.method` has three values (ADR 0023); each chooses who builds the year's NDVI layer
+(`ndvi_year`, `docs/architecture/specs/loaders/ndvi_year.md`), and `GreennessLoader` only measures it. `legacy_ee`, the
+default since 2026-12-07 (the owner's decision: ghsci gives legacy's figures), asks Google Earth Engine to evaluate
+legacy's own expression for the project's year (`COPERNICUS/S2_SR_HARMONIZED`, scene cloud under
+`max_scene_cloud_pct`, `QA60` bits 10 and 11 masked, NDVI per scene, mean) on legacy's 50 m grid in the project's metric
+CRS (`ghsci.imagery.green_ee`). Legacy's scene search uses the bounds of the region's 1,600 m buffer; the pixels are the
+unbuffered region's, and the mean of each open space uses the pixels whose centre is inside it. `legacy_ee_scl` is the
+same with the scene classification as the cloud mask, the set the open-data route uses. `reviewed`, the open-data
+pipeline of the entry above, was the default before and is now the setting to choose. The two Earth Engine methods
+need the server's Earth Engine credential; a run without it, or with Earth Engine refusing, fails the NDVI layer's step
+naming the cause and does not fall back to `reviewed`. Until 2026-12-07 `legacy_ee` was an imitation of Earth Engine
+from open data (`QA60` rebuilt from `MSK_CLASSI` in the public Sentinel-2 bucket); it is removed.
 
-**Why.** Earth Engine is the only route that gives legacy's numbers exactly, and it is the least code. It supersedes
-ADR 0019's decision that there is no Earth Engine path, for green only. It is a choice, not the default, until the
-server has the credential; the default then becomes `legacy_ee` (ADR 0022 step 2, not built). `legacy_ee` copies
-legacy's defects: its `QA60` mask does nothing for imagery from 2022-01-25 to 2024-02-27 (the entry above has the
-effect), which is why `legacy_ee_scl` exists.
+**Why.** It is the only way to continue a legacy series or to compare with its published figures, and Earth Engine is
+the only route that gives legacy's numbers exactly, with the least code. It supersedes ADR 0019's decision that there is
+no Earth Engine path, for green only. `legacy_ee` copies legacy's defects: its `QA60` mask does nothing for imagery from
+2022-01-25 to 2024-02-27 (the entry above has the effect), which is why `legacy_ee_scl` exists.
 
 **The alternative.** An Earth Engine planet-wide file queried locally is not exact (UTM 40 m: RMSE 0.0009 Las Palmas,
 0.029 Olomouc; latitude/longitude: 2 parks swapped in Las Palmas) and would take weeks to months of Earth Engine time and
@@ -2348,7 +2351,9 @@ from 41° S to 59° N. Earth Engine asked for legacy's composite on the city's o
 pixel for pixel in all seven, and again for Las Palmas 2025 on 2026-11-30; a city's request takes 8-49 s.
 `tests/fixtures/legacy_ee` keeps legacy's runs, and `tests/unit/test_legacy_ee_fixtures.py` holds the grid, the extent,
 each park's mean and the green share to them. `tests/integration/test_green_space_earth_engine_live.py` asks Earth
-Engine for the seven cities and requires the raster and the green parks to match them; it has not been run yet.
+Engine for the seven cities and requires the raster and the green parks to match them. Run on 2026-12-07 on 2025:
+in all seven, every pixel within 1e-6 of legacy's raster and the same green parks, about 30 s a city; `legacy_ee_scl`
+runs and differs.
 
 **What would change our mind.** Earth Engine changing `QA60` or its pyramids for past scenes, which would move legacy's
 own results and the fixtures would be re-run.
@@ -2373,6 +2378,12 @@ section's one setting, so the green share and the green spaces cannot disagree o
 the setting. Or measure the NDVI over the whole open space instead of its public part (decision D6 of the green space
 study kept the stored geometry, the open space as `OpenSpaceLoader` makes it, and measures the gap later).
 
+*2026-12-03.* The gap is measured and closed for `legacy_ee`: of 818 public open spaces of at least 1 ha in
+the seven reference cities, 2 have a public part smaller than the whole (one in Copenhagen, one in Wellington) and
+no park changes side. The open-space loader now keeps that part where it is smaller (`public_geometry_wkb_hex`)
+and `legacy_ee` measures the park on it, as legacy does (`geom_public`); so does `legacy_ee_scl` since 2026-12-07.
+`reviewed` still measures the whole area.
+
 **Evidence.** With legacy's mask, extent and grid emulated, the same NDVI gives legacy's LPUGS sets and its access
 figure exactly in seven cities (the parity study, 2026-11-02). `tests/unit/test_green_space_indicators.py` pins the
 1 ha test under the three methodologies and the scheduling without green space.
@@ -2385,7 +2396,8 @@ not a change to this one.
 
 **What we do.** For every project, `UrbanHeatLoader` writes the
 satellite and population inputs of the heat vulnerability index onto the project's grid cells (ADR 0019,
-`docs/architecture/specs/loaders/urban_heat.md`):
+`docs/architecture/specs/loaders/urban_heat.md`). The two satellite composites are layers, each built by a loader of
+its own (`landsat_hot_season.md`, `s2_hot_season.md` beside it), which find the season:
 - the hot season is the four consecutive months with the highest CHELSA V2.1 1981-2010 maximum air temperature over the
   region, on the last such season that has ended, or four months the project fixes;
 - land surface temperature and albedo come from every Tier 1 Landsat 8 and 9 scene of the season, on pixels clear of

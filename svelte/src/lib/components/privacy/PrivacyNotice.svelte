@@ -217,8 +217,9 @@
 				{rightsBefore}<a
 					href="/preferences/account"
 					class="underline underline-offset-4 hover:no-underline"
-					>{m.privacy_rights_preferences_link()}</a
-				>{rightsAfter}
+				>
+					{m.privacy_rights_preferences_link()}
+				</a>{rightsAfter}
 			</p>
 		{/if}
 		<dl class="space-y-3">

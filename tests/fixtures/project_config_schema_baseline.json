@@ -433,7 +433,7 @@
           "type": "number"
         },
         "method": {
-          "default": "reviewed",
+          "default": "legacy_ee",
           "description": "The two Earth Engine choices need the server's Earth Engine credential. Legacy\n(Earth Engine) reproduces legacy's known defects, including no cloud masking for\nimagery from 2022-01-25 to 2024-02-27.",
           "enum": [
             "reviewed",
@@ -1735,7 +1735,7 @@
       "$ref": "#/$defs/GreenSpaceConfig",
       "default": {
         "max_scene_cloud_pct": 90.0,
-        "method": "reviewed",
+        "method": "legacy_ee",
         "ndvi_threshold": 0.2,
         "year": null
       },

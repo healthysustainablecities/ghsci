@@ -5800,7 +5800,7 @@
           "assets"
         ],
         "summary": "List Assets",
-        "description": "The project's file-asset inventory, newest-first; ``zone`` filters to\none medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
+        "description": "The project's file-asset inventory, newest-first, and the satellite scenes\nit read (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
         "operationId": "list_assets",
         "security": [
           {
@@ -6251,6 +6251,100 @@
           },
           "410": {
             "$ref": "#/components/responses/Gone"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/layers/{type_slug}/raster": {
+      "get": {
+        "tags": [
+          "layers"
+        ],
+        "summary": "Get Layer Raster",
+        "description": "One band of a raster layer, for drawing: its values, its size and its corners\non the map (``layer_raster``). ``v`` is the key of the file the manifest named;\nwhile it is still the layer's file the answer can be kept for good.",
+        "operationId": "get_layer_raster",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "type_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Type Slug"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayerRaster"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -8040,6 +8134,14 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "reads": {
+            "items": {
+              "$ref": "#/components/schemas/AssetRead"
+            },
+            "type": "array",
+            "title": "Reads",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -8048,6 +8150,88 @@
           "items"
         ],
         "title": "AssetListResponse"
+      },
+      "AssetRead": {
+        "properties": {
+          "layer": {
+            "type": "string",
+            "title": "Layer"
+          },
+          "dataset": {
+            "type": "string",
+            "title": "Dataset"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "attribution": {
+            "type": "string",
+            "title": "Attribution"
+          },
+          "license": {
+            "type": "string",
+            "title": "License"
+          },
+          "source_url": {
+            "type": "string",
+            "maxLength": 2083,
+            "minLength": 1,
+            "format": "uri",
+            "title": "Source Url"
+          },
+          "period_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period From"
+          },
+          "period_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period To"
+          },
+          "scenes_found": {
+            "type": "integer",
+            "title": "Scenes Found"
+          },
+          "ingest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetIngest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "layer",
+          "dataset",
+          "provider",
+          "attribution",
+          "license",
+          "source_url",
+          "scenes_found"
+        ],
+        "title": "AssetRead",
+        "description": "Scenes of a satellite dataset read for one layer.\n\nA scene is read by window from its provider: no file is kept, so the file\ninventory says nothing of it. The layer's one feature says what was read."
       },
       "AssetSource": {
         "properties": {
@@ -11470,6 +11654,23 @@
             "title": "Role",
             "default": "input"
           },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "population",
+              "streets",
+              "destinations",
+              "green_space",
+              "urban_heat",
+              "reference"
+            ],
+            "title": "Theme"
+          },
+          "surface": {
+            "type": "boolean",
+            "title": "Surface",
+            "default": false
+          },
           "transport": {
             "type": "string",
             "enum": [
@@ -11597,6 +11798,33 @@
               }
             ],
             "title": "Pmtiles Url"
+          },
+          "raster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raster Url"
+          },
+          "value_unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ndvi",
+                  "celsius",
+                  "index"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Unit"
           }
         },
         "additionalProperties": false,
@@ -11604,6 +11832,7 @@
         "required": [
           "type_slug",
           "name",
+          "theme",
           "transport",
           "count",
           "render_as",
@@ -11615,6 +11844,71 @@
           "scenario_aware"
         ],
         "title": "LayerManifestEntry"
+      },
+      "LayerRaster": {
+        "properties": {
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "bounds": {
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Bounds"
+          },
+          "scale": {
+            "type": "integer",
+            "title": "Scale"
+          },
+          "nodata": {
+            "type": "integer",
+            "title": "Nodata",
+            "default": -32768
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "ndvi",
+              "celsius",
+              "index"
+            ],
+            "title": "Unit"
+          },
+          "values": {
+            "type": "string",
+            "title": "Values"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "width",
+          "height",
+          "bounds",
+          "scale",
+          "unit",
+          "values"
+        ],
+        "title": "LayerRaster"
       },
       "LayersManifestResponse": {
         "properties": {

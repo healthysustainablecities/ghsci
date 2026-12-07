@@ -11,9 +11,10 @@
 	// invariant is also what keeps a single map mounted, since every map holds a
 	// WebGL context and a browser allows a page only a handful.
 	import { Check, Copy, ExternalLink } from '@lucide/svelte';
+	import * as m from '#lib/paraglide/messages.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
-	import { projectAssetsQuery, type AssetItem } from '#lib/api/assets.js';
+	import { projectAssetsQuery, type AssetItem, type AssetRead } from '#lib/api/assets.js';
 	import { projectPath } from '#lib/nav/paths.js';
 	import {
 		cn,
@@ -25,7 +26,7 @@
 	} from '#lib/utils.js';
 	import { isValidBbox } from '#lib/components/map/mapCamera.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
-	import type { Condition } from '#lib/workflow/vocabulary.js';
+	import { layerName, type Condition } from '#lib/workflow/vocabulary.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
@@ -91,9 +92,35 @@
 		return built.sort((a, b) => rankIn(ROLE_ORDER, a.role) - rankIn(ROLE_ORDER, b.role));
 	});
 
+	/** A satellite dataset and what was read from it. A scene is read by window
+	 *  from the provider, so there is no file to list: the reads are the card. */
+	type DatasetGroup = { key: string; title: string; reads: AssetRead[]; scenes: number };
+	const datasets = $derived.by<DatasetGroup[]>(() => {
+		const built: DatasetGroup[] = [];
+		for (const read of assets.data?.reads ?? []) {
+			let group = built.find((g) => g.title === read.dataset);
+			if (!group) {
+				group = { key: `dataset:${read.dataset}`, title: read.dataset, reads: [], scenes: 0 };
+				built.push(group);
+			}
+			group.reads.push(read);
+			group.scenes += read.scenes_found;
+		}
+		return built;
+	});
+	const total = $derived(groups.length + datasets.length);
+
 	let search = $state('');
+	const query = $derived(search.trim().toLowerCase());
+	const visibleDatasets = $derived(
+		datasets.filter((group) =>
+			[group.title, ...group.reads.flatMap((r) => [r.provider, r.license, layerName(r.layer)])]
+				.join(' ')
+				.toLowerCase()
+				.includes(query)
+		)
+	);
 	const visible = $derived.by(() => {
-		const query = search.trim().toLowerCase();
 		if (!query) return groups;
 		return groups.filter((group) =>
 			[
@@ -177,7 +204,7 @@
 			title="Could not load the data inventory."
 			description={problemMessage(assets.error, '')}
 		/>
-	{:else if groups.length === 0}
+	{:else if total === 0}
 		<InlineMessage
 			variant="info"
 			title="Nothing ingested yet."
@@ -194,16 +221,18 @@
 		/>
 
 		<p class="text-muted-foreground text-sm" role="status" aria-live="polite">
-			<span class="text-foreground font-semibold tabular-nums">{visible.length}</span>
-			of {groups.length}
-			{groups.length === 1 ? 'source' : 'sources'}
+			<span class="text-foreground font-semibold tabular-nums">
+				{visible.length + visibleDatasets.length}
+			</span>
+			of {total}
+			{total === 1 ? 'source' : 'sources'}
 		</p>
 
 		<!-- Announced once for the whole page: a per-button live region would make
 			 every card a landmark for a transient confirmation. -->
 		<p class="sr-only" role="status" aria-live="polite">{copiedKey ? 'Copied' : ''}</p>
 
-		{#if visible.length === 0}
+		{#if visible.length + visibleDatasets.length === 0}
 			<InlineMessage variant="info" title="No source matches that search." />
 		{/if}
 
@@ -479,6 +508,90 @@
 									</li>
 								{/each}
 							</ul>
+						</div>
+					</div>
+				</FamilyCard>
+			{/each}
+
+			{#each visibleDatasets as group (group.key)}
+				{@const open = openKey === group.key}
+				{@const first = group.reads[0]}
+				<FamilyCard collapsed={!open} onToggle={() => (openKey = open ? null : group.key)}>
+					{#snippet header()}
+						<div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+							<h2 class="min-w-0 truncate font-semibold leading-tight">{group.title}</h2>
+						</div>
+						<div class="text-muted-foreground shrink-0 text-right text-xs">
+							<div class="text-foreground text-sm font-medium tabular-nums">
+								{m.data_read_scenes({ count: group.scenes })}
+							</div>
+							{m.data_read_layers({ count: group.reads.length })}
+						</div>
+					{/snippet}
+
+					<div class="flex flex-col gap-5 p-4">
+						<dl class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+							<div class="min-w-0">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
+									{m.data_read_provider()}
+								</dt>
+								<dd class="mt-0.5 text-sm">{first.provider}</dd>
+							</div>
+							<div class="min-w-0">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
+									{m.data_read_license()}
+								</dt>
+								<dd class="mt-0.5 text-sm">{first.license}</dd>
+							</div>
+							<div class="min-w-0">
+								<dt class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
+									{m.data_read_attribution()}
+								</dt>
+								<dd class="mt-0.5 text-sm">{first.attribution}</dd>
+							</div>
+						</dl>
+
+						<div class="flex flex-col gap-1">
+							<h3 class="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
+								{m.data_read_for()}
+							</h3>
+							<ul class="space-y-1">
+								{#each group.reads as read (read.layer)}
+									<li class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
+										<span class="min-w-0 font-medium">{layerName(read.layer)}</span>
+										<span class="text-muted-foreground text-xs tabular-nums">
+											{formatCalendarDate(read.period_from)} – {formatCalendarDate(read.period_to)}
+										</span>
+										<span class="text-muted-foreground text-xs tabular-nums">
+											{#if read.scenes_found === 0}
+												{m.data_read_no_scene()}
+											{:else}
+												{m.data_read_scenes({ count: read.scenes_found })}
+											{/if}
+										</span>
+										{#if read.ingest?.completed_at}
+											<span class="text-muted-foreground text-xs tabular-nums">
+												{m.data_read_when({ when: formatDateTime(read.ingest.completed_at) })}
+											</span>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+							<p class="text-muted-foreground text-xs">
+								{m.data_read_note()}
+							</p>
+						</div>
+
+						<div class="flex flex-wrap gap-4 text-xs">
+							<a
+								href={first.source_url}
+								target="_blank"
+								rel="noreferrer"
+								class="text-foreground inline-flex items-center gap-1 underline underline-offset-2"
+							>
+								{m.data_read_dataset()}
+								<ExternalLink class="size-3" />
+							</a>
 						</div>
 					</div>
 				</FamilyCard>

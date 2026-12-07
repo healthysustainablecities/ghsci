@@ -238,9 +238,9 @@
 							{#each recoveryCodes as recovery (recovery)}
 								{@const groups = recovery.split('-')}
 								<li>
-									{#each groups as group, i (i)}<span class="inline-block"
-											>{group}{i < groups.length - 1 ? '-' : ''}</span
-										>{/each}
+									{#each groups as group, i (i)}<span class="inline-block">
+											{group}{i < groups.length - 1 ? '-' : ''}
+										</span>{/each}
 								</li>
 							{/each}
 						</ol>

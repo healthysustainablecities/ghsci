@@ -221,9 +221,9 @@
 												/>
 												{@render taskIcon(summary.icon)}
 												<span class="min-w-0 flex-1 truncate font-medium">{block.title}</span>
-												<span class="text-muted-foreground shrink-0 tabular-nums"
-													>{summary.text}</span
-												>
+												<span class="text-muted-foreground shrink-0 tabular-nums">
+													{summary.text}
+												</span>
 											</button>
 											{#if open}
 												<ul

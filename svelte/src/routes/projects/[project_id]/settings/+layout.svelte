@@ -143,8 +143,10 @@
 												: readinessSection?.status === 'optional'
 													? 'text-muted-foreground'
 													: 'bg-attention/15 text-attention-foreground'
-										)}>{statusLabel}</span
+										)}
 									>
+										{statusLabel}
+									</span>
 								{/if}
 							</a>
 						</li>

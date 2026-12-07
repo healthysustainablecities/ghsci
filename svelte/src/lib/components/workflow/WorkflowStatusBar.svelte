@@ -191,8 +191,9 @@
 			{restHeadline}
 		</span>
 		{#if showAffected}
-			<span class="text-muted-foreground min-w-0 truncate text-sm" title={affected}>{affected}</span
-			>
+			<span class="text-muted-foreground min-w-0 truncate text-sm" title={affected}>
+				{affected}
+			</span>
 		{/if}
 	{/if}
 {/snippet}
@@ -361,8 +362,10 @@
 							class={cn(
 								'shrink-0 tabular-nums',
 								cell.condition === 'busy' ? 'text-busy-foreground' : 'text-muted-foreground'
-							)}>· {cell.meta}</span
+							)}
 						>
+							· {cell.meta}
+						</span>
 					{/if}
 				</li>
 			{/each}

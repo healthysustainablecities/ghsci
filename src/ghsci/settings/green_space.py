@@ -1,8 +1,8 @@
 """The green-space section: the annual Sentinel-2 NDVI behind large public green
 space (ADR 0019).
 
-Every project measures it. The resolver wires the region refs and the imagery year
-into ``GreennessLoader``.
+Every project measures it. The resolver wires the region refs, the method and the
+imagery year into ``NdviYearLoader``, and the threshold into ``GreennessLoader``.
 """
 
 from __future__ import annotations
@@ -13,6 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 _CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
+#: The methods whose NDVI layer Earth Engine computes (``ghsci.imagery.green_ee``).
+EARTH_ENGINE_METHODS = frozenset({"legacy_ee", "legacy_ee_scl"})
+
 
 class GreenSpaceConfig(BaseModel):
     """Green space from Sentinel-2 imagery."""
@@ -21,8 +24,9 @@ class GreenSpaceConfig(BaseModel):
 
     # ``reviewed`` is the open-data pipeline; the other two run legacy's expression on
     # Earth Engine (``ghsci.imagery.green_ee``), with QA60 or SCL as the cloud mask.
+    # ``legacy_ee`` is the default: ghsci gives legacy's figures (ADR 0023).
     method: Literal["reviewed", "legacy_ee", "legacy_ee_scl"] = Field(
-        default="reviewed",
+        default="legacy_ee",
         title="Method",
         json_schema_extra={
             "x-ui": {
