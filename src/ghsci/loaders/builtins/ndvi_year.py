@@ -83,8 +83,9 @@ BANDS = ["ndvi", "ndvi_count"]
 
 
 class NdviYearLoaderParams(LayerParams, Sentinel2Search):
-    method: Literal["reviewed", "legacy_ee", "legacy_ee_scl"] = "reviewed"
-    """Who builds the composite: the open-data pipeline, or Earth Engine (ADR 0023)."""
+    method: Literal["reviewed", "legacy_ee", "legacy_ee_scl"]
+    """Who builds the composite: the open-data pipeline, or Earth Engine (ADR 0023).
+    No default: ``GreenSpaceConfig.method`` holds it."""
 
     metric_crs: str | None = None
     """Earth Engine: the CRS of the 50 m grid (empty: the local UTM zone)."""
@@ -327,9 +328,12 @@ def _earth_engine(
     from ghsci.roi._geometry import resolve_metric_crs
     from ghsci.spatial.geo import reproject
 
+    # the scene list and the pixels are asked over the one extent
+    # ``resolve_runtime_params`` set
+    bounds = p.acquisition_bounds
+    if bounds is None:
+        raise ValueError("NdviYearLoader: resolve_runtime_params must run first")
     crs = resolve_metric_crs(acquisition, p.metric_crs)
-    # the scene list and the pixels are asked over the same extent
-    bounds = green_ee.search_bounds(acquisition, crs)
     source = ctx.resolved_source or _ee_source(p, bounds)
     projected = reproject(acquisition, src_crs="EPSG:4326", dst_crs=crs)
 

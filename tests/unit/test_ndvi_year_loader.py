@@ -49,9 +49,10 @@ def fake_ee(monkeypatch: pytest.MonkeyPatch) -> s2.FakeEarthEngine:
 def _derive(
     setup: dict[str, Any], ctx: LoaderContext | Path, **params: Any
 ) -> CuratedWriteBatch:
+    region = setup["upstreams"]["region"]
     if isinstance(ctx, Path):
-        ctx = s2.ndvi_year_context(ctx, **params)
-    return NdviYearLoader().derive(ctx, {"region": setup["upstreams"]["region"]})
+        ctx = s2.ndvi_year_context(ctx, region=region, **params)
+    return NdviYearLoader().derive(ctx, {"region": region})
 
 
 def _attrs(batch: CuratedWriteBatch) -> dict[str, Any]:
@@ -303,7 +304,8 @@ def test_the_earth_engine_sentinel_points_to_the_composite(
 def test_a_new_earth_engine_scene_rebuilds_and_the_same_list_reuses(
     tmp_path: Path, setup: dict[str, Any], fake_ee: s2.FakeEarthEngine
 ) -> None:
-    ctx = s2.ndvi_year_context(tmp_path, **EE)
+    region = setup["upstreams"]["region"]
+    ctx = s2.ndvi_year_context(tmp_path, region=region, **EE)
     first, again = _derive(setup, ctx), _derive(setup, ctx)
     fake_ee.ids = ["S2A_x", "S2B_y"]
     changed = _derive(setup, ctx)
@@ -379,6 +381,31 @@ def test_the_earth_engine_search_covers_the_regions_buffer(
     assert params["acquisition_bounds"] == green_ee.search_bounds(
         _region(setup), s2.CRS
     )
+
+
+def test_earth_engine_reads_the_extent_the_runner_resolved(
+    tmp_path: Path, setup: dict[str, Any], fake_ee: s2.FakeEarthEngine
+) -> None:
+    bounds = (-15.5, 28.0, -15.3, 28.2)
+    ctx = s2.ndvi_year_context(tmp_path, **EE, acquisition_bounds=bounds)
+    NdviYearLoader().derive(ctx, {"region": setup["upstreams"]["region"]})
+    assert fake_ee.bounds == [bounds] * 2
+
+
+def test_earth_engine_needs_the_runner_to_resolve_the_extent(
+    tmp_path: Path, setup: dict[str, Any], fake_ee: s2.FakeEarthEngine
+) -> None:
+    ctx = s2.ndvi_year_context(tmp_path, **EE)
+    with pytest.raises(ValueError, match="resolve_runtime_params"):
+        NdviYearLoader().derive(ctx, {"region": setup["upstreams"]["region"]})
+
+
+def test_the_method_is_always_given() -> None:
+    """The settings hold its default; the loader has none of its own to drift."""
+    params = s2.ndvi_year_context(Path()).params
+    params.pop("method", None)
+    with pytest.raises(ValidationError, match="method"):
+        ndvi_year.NdviYearLoaderParams.model_validate(params)
 
 
 def _resolve(method: str) -> Any:

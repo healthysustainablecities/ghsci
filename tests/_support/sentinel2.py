@@ -650,7 +650,9 @@ def run_green_with_layer(
 
     own, of_layer = split(params, GreennessLoaderParams, NdviYearLoaderParams)
     layer = NdviYearLoader().derive(
-        ndvi_year_context(tmp_path, cache_dir=cache_dir, **of_layer),
+        ndvi_year_context(
+            tmp_path, cache_dir=cache_dir, region=upstreams["region"], **of_layer
+        ),
         {"region": upstreams["region"]},
     )
     green = GreennessLoader().derive(
@@ -762,16 +764,25 @@ def ndvi_year_context(
     *,
     cache_dir: Path | None = None,
     cache_catalog_path: Path | None = None,
+    region: LoaderRunResult | None = None,
     **params: Any,
 ) -> LoaderContext:
-    """``context`` for ``NdviYearLoader``: its feature type is a parameter."""
-    return context(
+    """``context`` for ``NdviYearLoader``: its feature type is a parameter, and the
+    method the synthetic scenes are served for (``reviewed``) unless given. With
+    ``region``, the parameters are resolved on it, as the runner resolves them."""
+    from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
+
+    ctx = context(
         tmp_path,
         cache_dir=cache_dir,
         cache_catalog_path=cache_catalog_path,
         feature_type_id=str(NDVI_YEAR_TYPE_ID),
-        **params,
+        **{"method": "reviewed"} | params,
     )
+    if region is None:
+        return ctx
+    resolved = NdviYearLoader.resolve_runtime_params(ctx.params, {"region": region})
+    return ctx.model_copy(update={"params": resolved})
 
 
 def layer_upstream(batch: CuratedWriteBatch) -> LoaderRunResult:
@@ -792,7 +803,8 @@ def run_ndvi_year(
 ) -> LoaderRunResult:
     from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
 
-    batch = NdviYearLoader().derive(ndvi_year_context(tmp_path, **params), upstreams)
+    ctx = ndvi_year_context(tmp_path, region=upstreams["region"], **params)
+    batch = NdviYearLoader().derive(ctx, upstreams)
     return layer_upstream(batch)
 
 
