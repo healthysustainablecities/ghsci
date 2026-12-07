@@ -107,6 +107,11 @@ class SourceCatalog:
             )
         )
 
+    def list_project_sources(
+        self, project_id: str, loader_role: str
+    ) -> list[ProjectSourcePin]:
+        return self._repo.list_project_sources(project_id, loader_role)
+
     def pinned_content_sha256(
         self, *, provider: str, identity_sha256: str
     ) -> str | None:

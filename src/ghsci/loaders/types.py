@@ -7,6 +7,7 @@ these typed values; the loader DAG runner consumes them.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -303,8 +304,16 @@ class KeyParamsHook(Protocol):
     def __call__(self, params: dict[str, Any]) -> dict[str, Any]: ...
 
 
+class SourceSelectorHook(Protocol):
+    """Name the source parts a step reads: ``{part: source_key}``. A step with one
+    source uses the single part ``""``."""
+
+    def __call__(self, params: dict[str, Any]) -> dict[str, str]: ...
+
+
 class ResolveSourceHook(Protocol):
-    """Select an immutable upstream identity before opening the ingestion run."""
+    """Select an immutable upstream identity per part before opening the ingestion
+    run. ``pinned`` holds the parts to reuse as they are; resolve the rest."""
 
     def __call__(
         self,
@@ -313,7 +322,8 @@ class ResolveSourceHook(Protocol):
         cache_catalog_path: Path | None,
         cache_enabled: bool,
         source_update_mode: SourceUpdateMode,
-    ) -> ResolvedSource: ...
+        pinned: Mapping[str, ResolvedSource],
+    ) -> dict[str, ResolvedSource]: ...
 
 
 class ExternalFileReportsHook(Protocol):
@@ -359,5 +369,6 @@ __all__ = [
     "ResolveRuntimeParamsHook",
     "ResolveSourceHook",
     "SourceFingerprintHook",
+    "SourceSelectorHook",
     "StandardizedAsset",
 ]

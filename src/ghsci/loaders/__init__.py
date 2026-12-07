@@ -35,6 +35,7 @@ This module is the public surface; internal organization:
 from ghsci.loaders import builtins as _builtins  # noqa: E402, F401
 from ghsci.loaders.dag import topological_order, upstream_roles
 from ghsci.loaders.decorator import LoaderSpec, source_loader
+from ghsci.loaders.pins import SourcePinUnavailable, pinned_sources_for, step_identity
 from ghsci.loaders.registry import LoaderRegistry, loader_registry
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.runner import LoaderRunner
@@ -55,9 +56,12 @@ __all__ = [
     "LoaderRunner",
     "LoaderSpec",
     "RawAsset",
+    "SourcePinUnavailable",
     "StandardizedAsset",
     "loader_registry",
+    "pinned_sources_for",
     "source_loader",
+    "step_identity",
     "topological_order",
     "upstream_roles",
 ]
