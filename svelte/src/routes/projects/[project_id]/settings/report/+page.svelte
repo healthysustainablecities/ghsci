@@ -178,8 +178,10 @@
 				onclick={() => {
 					reporting()[which] = null;
 					removals[which] += 1;
-				}}>{m.report_settings_photo_remove()}</Button
+				}}
 			>
+				{m.report_settings_photo_remove()}
+			</Button>
 		{/if}
 	</div>
 {/snippet}
@@ -232,8 +234,10 @@
 				onclick={() => {
 					delete reporting().boundary_layers?.[kind];
 					removals[kind] += 1;
-				}}>{m.report_settings_layer_remove()}</Button
+				}}
 			>
+				{m.report_settings_layer_remove()}
+			</Button>
 		{/if}
 	</div>
 {/snippet}
@@ -251,9 +255,9 @@
 				onCheckedChange={(on) => (reporting().templates = on ? ['spatial'] : [])}
 			/>
 			<div class="space-y-1">
-				<Label id="report-enabled-label" for="report-enabled" class="text-sm font-semibold"
-					>{m.report_settings_make()}</Label
-				>
+				<Label id="report-enabled-label" for="report-enabled" class="text-sm font-semibold">
+					{m.report_settings_make()}
+				</Label>
 				{@render hint('report-enabled-hint', m.report_settings_make_hint())}
 			</div>
 		</div>
@@ -295,8 +299,10 @@
 								variant={tag === editingTag ? 'default' : 'outline'}
 								size="sm"
 								aria-pressed={tag === editingTag}
-								onclick={() => (editing = tag)}>{languageName(tag)}</Button
+								onclick={() => (editing = tag)}
 							>
+								{languageName(tag)}
+							</Button>
 						{/each}
 					</div>
 				{/if}

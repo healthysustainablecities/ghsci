@@ -35,9 +35,9 @@
 		<span class="font-semibold">{group.label}</span>
 		<span class="text-muted-foreground text-xs tabular-nums">{group.rows.length}</span>
 		{#if customised > 0}
-			<span class="text-primary ml-auto text-xs font-medium"
-				>{m.indicator_family_customised({ count: customised })}</span
-			>
+			<span class="text-primary ml-auto text-xs font-medium">
+				{m.indicator_family_customised({ count: customised })}
+			</span>
 		{/if}
 	{/snippet}
 

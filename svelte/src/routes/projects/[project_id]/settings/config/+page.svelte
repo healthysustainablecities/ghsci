@@ -211,9 +211,9 @@
 						<!-- `g.href` is RELATIVE by contract (readiness.ts) — the consumer scopes
 						 it. Raw, the browser resolved it against this page and produced
 						 /projects/{id}/settings/settings/region. -->
-						<a href={projectPath(projectStore.id, g.href)} class="text-primary hover:underline"
-							>{m.config_fix()}</a
-						>
+						<a href={projectPath(projectStore.id, g.href)} class="text-primary hover:underline">
+							{m.config_fix()}
+						</a>
 					</li>
 				{/each}
 			</ul>
