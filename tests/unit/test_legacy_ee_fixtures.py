@@ -1,10 +1,10 @@
-"""The ``legacy_ee`` profile against the seven reference runs (ADR 0019, decision 5).
+"""The Earth Engine route's grid and zonal means against the seven reference runs
+(ADR 0019, decision 5).
 
 ``tests/fixtures/legacy_ee`` holds what legacy's Earth Engine module wrote in seven
 cities (``MANIFEST.json``), and ``<city>_inputs.gpkg`` what it read. Everything after the
 composite is checked here on legacy's own 50 m raster: the grid, the extent, each park's
-mean NDVI and which parks are green. The composite itself needs the scenes, so it is
-``tests/integration/test_green_space_replica_live.py``.
+mean NDVI and which parks are green. The composite itself needs Earth Engine.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 import rasterio
 
-from ghsci.imagery import legacy_ee
+from ghsci.imagery import green_ee
 from ghsci.spatial.geo import reproject
 
 pytestmark = pytest.mark.unit
@@ -56,17 +56,17 @@ def city(request: pytest.FixtureRequest, tmp_path_factory: Any) -> dict[str, Any
 
 def test_the_grid_and_extent_are_legacys(city: dict[str, Any]) -> None:
     projected = reproject(city["region"], src_crs="EPSG:4326", dst_crs=city["crs"])
-    grid = legacy_ee.grid(projected, city["crs"])
+    grid = green_ee.grid(projected, city["crs"])
     assert grid.transform == city["transform"]
     assert grid.shape == city["reference"].shape
     np.testing.assert_array_equal(
-        legacy_ee.inside(projected, grid), city["reference"] != NODATA
+        green_ee.inside(projected, grid), city["reference"] != NODATA
     )
 
 
 def test_the_green_parks_and_their_means_are_legacys(city: dict[str, Any]) -> None:
     parks = city["parks"]
-    stats = legacy_ee.centre_means(
+    stats = green_ee.centre_means(
         city["composite"], list(parks.to_crs(4326).geometry), 0.2
     )
     means = dict(zip(parks.aos_id, stats["ndvi"], strict=True))
@@ -77,7 +77,7 @@ def test_the_green_parks_and_their_means_are_legacys(city: dict[str, Any]) -> No
 
 
 def test_the_green_share_is_legacys(city: dict[str, Any]) -> None:
-    stats = legacy_ee.centre_means(city["composite"], [city["region"]], 0.2)
+    stats = green_ee.centre_means(city["composite"], [city["region"]], 0.2)
     valid = city["reference"][city["reference"] != NODATA]
     assert stats["green"][0] == pytest.approx(np.mean(valid >= 0.2), abs=1e-12)
     assert stats["valid"][0] == 1.0

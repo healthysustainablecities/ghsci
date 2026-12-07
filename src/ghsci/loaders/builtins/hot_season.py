@@ -420,7 +420,8 @@ class S2HotSeasonLoader(_HotSeasonLayer):
         cls, items: list[dict[str, Any]], grid: Any, out: Path, blocks: Any
     ) -> int:
         from ghsci.imagery import sentinel2
-        from ghsci.imagery.composite import SCL_EXCLUDED, build_composite
+        from ghsci.imagery.composite import build_composite
+        from ghsci.imagery.scl import SCL_EXCLUDED
 
         return build_composite(
             sentinel2.passes(items),

@@ -319,6 +319,19 @@ def _observation_inputs(keys: set[str]) -> set[tuple[str, str]]:
 
 
 @pytest.mark.contract
+def test_greens_credit_is_true_whichever_service_gave_the_scenes(
+    project_backend: tuple[Any, ProjectId],
+) -> None:
+    """The row is written once, and a project can move between Earth Engine and
+    Earth Search, so its credit names neither."""
+    backend, _ = project_backend
+    with backend.unit_of_work():
+        provision_apply(make_project_config(), backend)
+    (row,) = [r for r in backend.source_catalog.list() if r.slot_name == "greenness"]
+    assert row.attribution == "Contains modified Copernicus Sentinel data"
+
+
+@pytest.mark.contract
 def test_retiring_green_observations_takes_its_indicators_out_of_the_run(
     project_backend: tuple[Any, ProjectId],
 ) -> None:

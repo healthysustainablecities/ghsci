@@ -20,8 +20,8 @@ from rasterio.windows import Window
 from ghsci.imagery import read as reading
 from ghsci.imagery import sentinel2
 from ghsci.imagery.composite import build_composite
+from ghsci.imagery.grid import Grid
 from ghsci.imagery.read import (
-    Grid,
     common_grid,
     pixels_from,
     read_band,

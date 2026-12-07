@@ -16,13 +16,14 @@ from rasterio.transform import from_origin
 from ghsci._abort import IndicatorAbortedError, bind_abort_check
 from ghsci.imagery import composite
 from ghsci.imagery.composite import (
-    SCL_EXCLUDED,
     MeanComposite,
     build_composite,
     clear_pixels,
     normalised_difference,
 )
-from ghsci.imagery.read import Grid, read_band, read_onto
+from ghsci.imagery.grid import Grid
+from ghsci.imagery.read import read_band, read_onto
+from ghsci.imagery.scl import SCL_EXCLUDED
 from ghsci.imagery.sentinel2 import index_pass, passes
 from tests._support import sentinel2 as s2
 

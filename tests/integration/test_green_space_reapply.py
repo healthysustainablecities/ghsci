@@ -160,6 +160,7 @@ def _apply(
             },
             "open_space": {"feature_type_id": str(ft["open_space"])},
             "ndvi_year": {
+                "method": "reviewed",  # the synthetic scenes are served by STAC
                 "year": config.green_space.year or 2025,
                 "feature_type_id": str(ft["ndvi_year"]),
             },

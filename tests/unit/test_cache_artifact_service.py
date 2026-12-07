@@ -893,16 +893,23 @@ def test_a_pin_names_its_bytes_and_retains_the_payload_holding_them(
         assert stored is not None and stored.content_sha256 is None
         assert plane.cache_catalog.list_retained_artifacts() == []
 
-        # The pin outlives the payload: eviction drops the artifact, never
-        # the record of the bytes a project needs.
+        # The size budget never takes bytes a pin names: the provider replaces
+        # the file under the same URL, so they could not be fetched again.
         pin(project, "monday", raw_sha256)
+        result = enforce_shared_cache_budget(
+            tmp_path / "cache", plane.cache_catalog, max_bytes=0
+        )
+        assert result.artifacts_removed == 0
+        assert plane.cache_catalog.get_artifact("e" * 64) is not None
+        assert (extract.root_path / "monaco-latest.osm.pbf").is_file()
+
+        # Once no pin names them, they are ordinary cache again.
+        pin(project, "tuesday", None)
+        pin(other, "tuesday", None)
         enforce_shared_cache_budget(
             tmp_path / "cache", plane.cache_catalog, max_bytes=0
         )
         assert plane.cache_catalog.get_artifact("e" * 64) is None
-        assert plane.cache_catalog.list_retained_artifacts() == []
-        stored = plane.cache_catalog.get_project_source(project, "osm")
-        assert stored is not None and stored.content_sha256 == raw_sha256
     finally:
         plane.close()
         sources.close()

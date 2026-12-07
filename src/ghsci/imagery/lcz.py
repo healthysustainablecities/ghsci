@@ -13,7 +13,8 @@ from rasterio.transform import array_bounds
 from rasterio.warp import transform_bounds
 from shapely.geometry import box
 
-from ghsci.imagery.read import Grid, read_with_retry
+from ghsci.imagery.grid import Grid
+from ghsci.imagery.read import read_with_retry
 from ghsci.imagery.zonal import squares_to_cells, zonal
 
 #: Demuzere et al. (2022), Earth System Science Data 14:3835, CC BY 4.0

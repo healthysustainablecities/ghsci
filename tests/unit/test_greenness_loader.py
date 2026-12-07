@@ -12,7 +12,7 @@ import rasterio
 import shapely.wkb
 from rasterio.features import geometry_mask
 
-from ghsci.imagery import composite, legacy_ee, sentinel2
+from ghsci.imagery import composite, green_ee, sentinel2
 from ghsci.loaders.builtins.greenness import (
     OBSERVATION_SCOPES,
     GreennessLoader,
@@ -72,15 +72,15 @@ def test_no_scene_writes_no_observation(tmp_path: Path, setup: dict[str, Any]) -
 METHODS = {
     "reviewed": (_zonal_means, {}),
     "legacy_ee": (
-        legacy_ee.centre_means,
+        green_ee.centre_means,
         {"method": "legacy_ee", "metric_crs": s2.CRS},
     ),
 }
 
 
 @pytest.fixture
-def bucket(monkeypatch: pytest.MonkeyPatch) -> None:
-    s2.legacy_bucket(monkeypatch)
+def fake_ee(monkeypatch: pytest.MonkeyPatch) -> s2.FakeEarthEngine:
+    return s2.fake_earth_engine(monkeypatch)
 
 
 def _with_areas(
@@ -102,7 +102,7 @@ def _composite(tmp_path: Path) -> Path:
 
 @pytest.mark.parametrize("method", list(METHODS))
 def test_greenness_measures_each_custom_area(
-    tmp_path: Path, setup: dict[str, Any], bucket: None, method: str
+    tmp_path: Path, setup: dict[str, Any], fake_ee: s2.FakeEarthEngine, method: str
 ) -> None:
     zonal, params = METHODS[method]
     # one inside the green half, one across both, one overlapping the other two
@@ -125,7 +125,7 @@ def test_greenness_measures_each_custom_area(
 
 @pytest.mark.parametrize("method", list(METHODS))
 def test_legacy_measures_a_park_on_its_public_part(
-    tmp_path: Path, setup: dict[str, Any], bucket: None, method: str
+    tmp_path: Path, setup: dict[str, Any], fake_ee: s2.FakeEarthEngine, method: str
 ) -> None:
     """Legacy's ``NDVI_mean`` is over ``geom_public``; the reviewed method keeps the
     whole park (register, "Large public green space is...")."""
@@ -167,7 +167,7 @@ TILING = {
 
 @pytest.mark.parametrize("method", list(METHODS))
 def test_tiling_areas_green_adds_up(
-    tmp_path: Path, setup: dict[str, Any], bucket: None, method: str
+    tmp_path: Path, setup: dict[str, Any], fake_ee: s2.FakeEarthEngine, method: str
 ) -> None:
     """Edges on the pixel edges of the method's grid (40 m, or legacy's 50 m), so
     every pixel is wholly in one area: the areas' green pixels add up to the
@@ -261,7 +261,7 @@ def test_a_clear_open_space_keeps_a_cloudy_region_ok(
 def test_greenness_reads_no_scene_and_builds_nothing(
     tmp_path: Path,
     setup: dict[str, Any],
-    bucket: None,
+    fake_ee: s2.FakeEarthEngine,
     method: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -277,7 +277,8 @@ def test_greenness_reads_no_scene_and_builds_nothing(
     monkeypatch.setattr(httpx, "get", boom)
     monkeypatch.setattr(sentinel2, "search", boom)
     monkeypatch.setattr(sentinel2, "index_pass_on_tiles", boom)
-    monkeypatch.setattr(legacy_ee, "scene_reader", boom)
+    monkeypatch.setattr(green_ee, "scene_ids", boom)
+    monkeypatch.setattr(green_ee, "build", boom)
     monkeypatch.setattr(composite, "build_composite", boom)
     batch = GreennessLoader().derive(
         s2.green_context(tmp_path), setup["upstreams"] | {"ndvi_year": layer}
@@ -314,17 +315,6 @@ def test_scenes_with_no_clear_pixel_retire_the_observations(
     assert batch.retired_observation_scopes == list(OBSERVATION_SCOPES)
 
 
-def test_green_names_the_scenes_the_layer_had_no_cloud_mask_for(
-    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(httpx, "get", s2.fake_bucket({}))
-    batch = s2.run_green(
-        tmp_path, setup["upstreams"], method="legacy_ee", metric_crs=s2.CRS
-    )
-    assert batch.details_json["scenes_without_cloud_mask"] == ["S2A_a", "S2B_b"]
-    assert batch.details_json["outcome"] == "no_clear_pixel"
-
-
 def test_a_parameter_no_loader_takes_is_refused(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
@@ -336,10 +326,11 @@ def test_a_parameter_no_loader_takes_is_refused(
 
 def test_how_the_composite_is_built_is_not_greens_code() -> None:
     """As for heat: an edit to the layer loader re-keys the layer, not green. (Legacy's
-    zonal rule lives beside legacy's reader, so that module is green's too.)"""
+    zonal rule lives beside the Earth Engine build in ``green_ee``, so that module is
+    green's too.)"""
     from ghsci.loaders._ingestion import loader_code_files
     from ghsci.loaders.builtins.greenness import GreennessLoader
 
     names = {path.name for path in loader_code_files(GreennessLoader)}
-    assert "_layer_roles.py" in names
-    assert not names & {"ndvi_year.py", "sentinel2.py"}
+    assert {"_layer_roles.py", "green_ee.py"} <= names
+    assert not names & {"ndvi_year.py", "sentinel2.py", "composite.py"}

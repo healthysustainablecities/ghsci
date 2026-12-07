@@ -61,9 +61,11 @@ pytestmark = [
 @pytest.fixture(autouse=True)
 def _no_remote_imagery(monkeypatch: pytest.MonkeyPatch) -> None:
     """Green space and urban heat run for every project and read public services. Here
-    both catalogues find no scene, the climate is a fixed one, the zone map has no zone
-    and WorldPop has no file for the country: neither loader downloads anything."""
+    every catalogue, Earth Engine's too (the template's green method), finds no scene,
+    the climate is a fixed one, the zone map has no zone and WorldPop has no file for
+    the country: neither loader downloads anything."""
     monkeypatch.setattr("ghsci.imagery.sentinel2.search", lambda *_: [])
+    monkeypatch.setattr("ghsci.imagery.green_ee.scene_ids", lambda *_: [])
     monkeypatch.setattr("ghsci.imagery.landsat.search", lambda *_: [])
     monkeypatch.setattr(
         "ghsci.imagery.chelsa.monthly_tasmax",

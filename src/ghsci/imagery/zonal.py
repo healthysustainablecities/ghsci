@@ -12,7 +12,7 @@ import pandas as pd
 import rasterio
 from rasterio.io import MemoryFile
 
-from ghsci.imagery.read import Grid
+from ghsci.imagery.grid import Grid
 
 #: A cell's overlap with a square thinner than this is rounding, not overlap: stored in
 #: EPSG:4326, a cell comes back up to 1.3 mm off (EPSG:5635). Counted, it would decide a
