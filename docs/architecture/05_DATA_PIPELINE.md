@@ -28,7 +28,7 @@ The data pipeline converts validated project intent and raw sources into canonic
 - **Network-derived metrics are computed by accessibility *indicators*, not a loader.** `direct` producer indicators (`sp_distance_<dest>_m`, `sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density`) read `FeatureInput(network/sample_point/destination)` + `ObservationInput(population_total)` and run the Dijkstra in-kernel at compute time; the Family-1 `sp_access_<x>_score` slugs are `composite` consumers reading those producers.
 - **OpenLineage events** at run-level by default; per-`ingestion_run` events are a reserved v1.x slice (not yet implemented). When built, `run.runId = ingestion_run.id` and a `parentRun` facet points at the run-level event.
 
-**v1 builtin loader set:** `RegionLoader`, `RasterGridLoader` (general-purpose raster→cells; default population pipeline), `OsmLoader`, `NetworkLoader`, `SamplePointLoader`, `GtfsLoader`, `OpenSpaceLoader`, `PoiLoader`, `GreennessLoader`, `CustomAreasLoader`.
+**v1 builtin loader set:** `RegionLoader`, `RasterGridLoader` (general-purpose raster→cells; default population pipeline), `OsmLoader`, `NetworkLoader`, `SamplePointLoader`, `GtfsLoader`, `OpenSpaceLoader`, `PoiLoader`, `NdviYearLoader` (a layer loader: it keeps the year's NDVI raster and emits one feature that points to it), `GreennessLoader` (measures that layer), `CustomAreasLoader`, `LandsatHotSeasonLoader` and `S2HotSeasonLoader` (layer loaders: the hot season's two composites), `UrbanHeatLoader` (measures those two layers).
 
 Each builtin loader has a per-component **specification document** under
 [`specs/loaders/`](specs/loaders/) (`<integration_role>.md`). This doc is
@@ -167,6 +167,14 @@ their `storage_uri` (staged upload copies are TTL-cleaned), which is
 accepted — the name/sha256/size/license record is the deliverable, not the
 bytes. Standardized/serving/report-zone registration remains a target-design
 follow-up.
+
+Satellite scenes are read by window from their provider and no file is kept,
+so they have no row in this inventory. The same route lists them as `reads`:
+one per layer loader with a current feature (dataset, provider, licence, the
+period read and the scenes found), built from that feature, its ingestion run
+and the table that names each layer's dataset; nothing is stored for it. The
+Data page groups the reads by dataset, one card each. The composite a layer
+builds from the scenes is a processed product and is not listed.
 
 Raw-zone rows also carry the STAC-aligned footprint keys (`crs`, `bbox`,
 `gsd`, `resolution`) on `metadata_json` where the loader can read them —

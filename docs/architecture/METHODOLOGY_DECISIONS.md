@@ -2243,8 +2243,9 @@ again, though the digest would still guard a later edit.
 
 ## Green space is the annual mean NDVI of every clear Sentinel-2 observation, masked by scene classification
 
-**What we do.** For every project, `GreennessLoader` builds the year's NDVI composite and writes it onto the project's
-open spaces, grid cells and region (ADR 0019, `docs/architecture/specs/loaders/greenness.md`):
+**What we do.** For every project, `NdviYearLoader` builds the year's NDVI composite and keeps it as a layer, and
+`GreennessLoader` measures it on the project's open spaces, grid cells and region (ADR 0019,
+`docs/architecture/specs/loaders/ndvi_year.md` and `greenness.md`):
 - every Sentinel-2 L2A scene of the year (Earth Search `sentinel-2-c1-l2a`) under 90 % tile cloud, over the buffered
   acquisition region;
 - a pixel is 40 m: near infrared and red are read as the average of the 16 pixels of 10 m under it, which Earth Search
@@ -2323,7 +2324,7 @@ another mask (s2cloudless, Cloud Score+) classifies public green space better ag
 
 **What we do.** `green_space.method` is `legacy_ee` by default since 2026-12-01 (the owner's decision: for now ghsci
 gives legacy's figures); it was `reviewed` before, which is now the setting to choose. `legacy_ee` builds legacy's own 50 m raster without Earth
-Engine (`ghsci.imagery.legacy_ee`, `docs/architecture/specs/loaders/greenness.md`): legacy's `QA60` mask rebuilt from
+Engine (`ghsci.imagery.legacy_ee`, `docs/architecture/specs/loaders/ndvi_year.md`): legacy's `QA60` mask rebuilt from
 `MSK_CLASSI` in the public Sentinel-2 bucket, and not applied from 2022-01-25 to 2024-02-27, where `QA60` is empty; the
 40 m pyramid level sampled at 50 m in the project's metric CRS; reflectance clamped at 0; the unbuffered region; the
 unweighted mean of the pixels whose centre is inside each open space.
@@ -2363,6 +2364,11 @@ section's one setting, so the green share and the green spaces cannot disagree o
 the setting. Or measure the NDVI over the whole open space instead of its public part (decision D6 of the green space
 study kept the stored geometry, the open space as `OpenSpaceLoader` makes it, and measures the gap later).
 
+*2026-12-03.* The gap is measured and closed for `legacy_ee`: of 818 public open spaces of at least 1 ha in
+the seven reference cities, 2 have a public part smaller than the whole (one in Copenhagen, one in Wellington) and
+no park changes side. The open-space loader now keeps that part where it is smaller (`public_geometry_wkb_hex`)
+and `legacy_ee` measures the park on it, as legacy does (`geom_public`). `reviewed` still measures the whole area.
+
 **Evidence.** With legacy's mask, extent and grid emulated, the same NDVI gives legacy's LPUGS sets and its access
 figure exactly in seven cities (the parity study, 2026-11-02). `tests/unit/test_green_space_indicators.py` pins the
 1 ha test under the three methodologies and the scheduling without green space.
@@ -2375,7 +2381,8 @@ not a change to this one.
 
 **What we do.** For every project, `UrbanHeatLoader` writes the
 satellite and population inputs of the heat vulnerability index onto the project's grid cells (ADR 0019,
-`docs/architecture/specs/loaders/urban_heat.md`):
+`docs/architecture/specs/loaders/urban_heat.md`). The two satellite composites are layers, each built by a loader of
+its own (`landsat_hot_season.md`, `s2_hot_season.md` beside it), which find the season:
 - the hot season is the four consecutive months with the highest CHELSA V2.1 1981-2010 maximum air temperature over the
   region, on the last such season that has ended, or four months the project fixes;
 - land surface temperature and albedo come from every Tier 1 Landsat 8 and 9 scene of the season, on pixels clear of

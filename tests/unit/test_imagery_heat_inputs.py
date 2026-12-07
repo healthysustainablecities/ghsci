@@ -474,3 +474,80 @@ def test_a_cell_on_a_square_with_no_value_keeps_none(res: float) -> None:
     np.testing.assert_allclose(
         found[:, 0].reshape(lattice.shape), values, rtol=0, atol=1e-6
     )
+
+
+def test_the_season_is_one_function() -> None:
+    today = date(2026, 1, 1)
+    # the months the project fixes
+    assert chelsa.hot_season(6, None, 2025, today) == ("2025-06-01", "2025-10-01", 6)
+    # the climate's, whatever the project's start month says
+    austral = [25.0, 24, 18, 14, 10, 8, 7, 8, 10, 14, 20, 24]
+    assert chelsa.hot_season(6, austral, 2025, today) == (
+        "2024-11-01",
+        "2025-03-01",
+        11,
+    )
+
+
+def _counted(monkeypatch: pytest.MonkeyPatch, means: list[float]) -> list[object]:
+    """``chelsa.monthly_tasmax`` replaced by ``means``; the regions it was asked for."""
+    asked: list[object] = []
+    monkeypatch.setattr(
+        chelsa, "monthly_tasmax", lambda region: asked.append(region) or list(means)
+    )
+    return asked
+
+
+def _kept(tmp_path: Path, region: object, **more: object) -> list[float]:
+    store: dict[str, object] = {
+        "cache_dir": tmp_path / "climate",
+        "catalog_path": tmp_path / "catalog.sqlite",
+        "cache_enabled": True,
+    }
+    return chelsa.kept_monthly_tasmax(region, **(store | more))  # type: ignore[arg-type]
+
+
+def test_kept_means_are_read_once_per_region(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    means = [float(m) for m in range(12)]
+    asked = _counted(monkeypatch, means)
+    region = box(0, 0, 1, 1)
+    assert _kept(tmp_path, region) == means
+    assert _kept(tmp_path, region) == means
+    assert len(asked) == 1
+    # another region is another entry
+    _kept(tmp_path, box(0, 0, 2, 1))
+    assert len(asked) == 2
+
+
+def test_without_a_store_or_with_the_cache_off_the_means_are_read_every_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _counted(monkeypatch, [1.0] * 12)
+    region = box(0, 0, 1, 1)
+    for _ in range(2):
+        _kept(tmp_path, region, cache_dir=None, catalog_path=None)
+    assert len(asked) == 2
+    for _ in range(2):
+        _kept(tmp_path, region, cache_enabled=False)
+    assert len(asked) == 4
+    # and nothing is written to the shared store with the cache off
+    assert not (tmp_path / "climate").exists()
+
+
+@pytest.mark.parametrize("damaged", ["[1.0, NaN]", "[1.0]", "not json"])
+def test_a_damaged_kept_file_is_read_again_from_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damaged: str
+) -> None:
+    """Without a catalog nothing else would notice it, and no update mode reads the
+    climate again: the file would stop the layers for good."""
+    asked = _counted(monkeypatch, [1.0] * 12)
+    region = box(0, 0, 1, 1)
+    _kept(tmp_path, region, catalog_path=None)
+    (kept,) = (tmp_path / "climate").rglob("tasmax.json")
+    kept.write_text(damaged)
+    assert _kept(tmp_path, region, catalog_path=None) == [1.0] * 12
+    assert len(asked) == 2
+    assert _kept(tmp_path, region, catalog_path=None) == [1.0] * 12
+    assert len(asked) == 2

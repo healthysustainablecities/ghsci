@@ -5,14 +5,14 @@ integration_role: urban_heat
 provider: derived
 standardized_contract: raster_v1
 transformation_steps: [derive]
-upstream_loaders: [raster_grid, region]
+upstream_loaders: [landsat_hot_season, raster_grid, region, s2_hot_season]
 optional_upstream_loaders: []
 produces_feature_types: []
 produces_relationship_kinds: []
 produces_observation_keys: [albedo, cdr, heat_land_share, hot_season_end, hot_season_start, imr, lcz_rank, lst_c, ndbi, ndvi_hot, pop_density, popv_pct, shdi]
 parameters_model: UrbanHeatLoaderParams
 parameters_fields:
-  [acquisition_bounds, acquisition_region_record_ref, max_scene_cloud_pct, metric_crs, monthly_tasmax, region_record_ref, scale_m, season, season_start_month, sentinel2_collection, sentinel2_stac_url, year]
+  [acquisition_region_record_ref, metric_crs, region_record_ref, scale_m, year]
 expectation_set: UrbanHeatExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -22,19 +22,23 @@ expectation_fields:
 
 ## 1. Purpose
 
-`UrbanHeatLoader` builds the satellite, land and population inputs of the urban heat
+`UrbanHeatLoader` measures the satellite, land and population inputs of the urban heat
 vulnerability index (GUHVI) and writes them as observations on the project's grid cells and
 region, in the reviewed profile of [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md).
 The index comes next.
 
+It searches no scene and builds no composite: the two hot-season rasters are layers, each
+built by a loader of its own, [`LandsatHotSeasonLoader`](landsat_hot_season.md) and
+[`S2HotSeasonLoader`](s2_hot_season.md), which this loader names as upstreams and reads
+through `ghsci.imagery.layers.Layer`. The season is theirs too.
+
 ## 2. Identity
 
 - **Integration role** — `urban_heat`
-- **Provider** — `derived` (reads CHELSA and the scene catalogues over HTTP before the reuse
-  key, and satellite scenes, the zone map and the age structure during `derive`; no download
-  task), and GRDI from a copy the deployment keeps
+- **Provider** — `derived` (reads the zone map and the age structure over HTTP during
+  `derive`; no download task), and GRDI from a copy the deployment keeps
 - **Standardized contract** — `raster_v1`
-- **Required upstreams** — `region`, `raster_grid`
+- **Required upstreams** — `region`, `raster_grid`, `landsat_hot_season`, `s2_hot_season`
 - **Optional upstreams** — none
 - **Produces** — no features or relationships; observations `lst_c` (°C), `albedo`,
   `ndvi_hot`, `ndbi`, `pop_density` (people per km²), `lcz_rank` (1 to 17), `popv_pct` (percent)
@@ -43,9 +47,11 @@ The index comes next.
   `hot_season_end` (text, ISO dates; the end is the day after the season) on the region
 - **Runs when** — always; the data source is registered with the `custom` role, as the
   other derived chain links
-- **Fails how** — optional (`required=False`): a catalogue, climate or image outage fails this
-  step only. The phase succeeds with a warning, earlier observations stay current, and the next
-  run tries again
+- **Fails how** — optional (`required=False`). A catalogue, climate or image outage fails a
+  layer loader, and this step is skipped: it never runs without its layers, so a missing layer
+  is not read as a season with no scene. An outage of the zone map or the age structure fails
+  this step. Either way the phase succeeds with a warning, earlier observations stay current,
+  and the next run tries again
 
 ## 3. Configuration parameters
 
@@ -54,75 +60,42 @@ The index comes next.
 
 | Field | Type | Default | Required when | Semantics |
 | ----- | ---- | ------- | ------------- | --------- |
-| `year` | `int` (2017-2100) | — | always | The season's year. Resolver: `urban_heat.year`, else the project's target year. The last season that has ended is used. |
-| `season` | `chelsa_tasmax` \| `fixed` | `chelsa_tasmax` | — | How the hot season is found. |
-| `season_start_month` | `int` (1-12) | `6` | `fixed` | The first of the season's four months. |
+| `year` | `int` (2017-2100) | — | always | The year of the age structure. Resolver: `urban_heat.year`, else the project's target year. The season is the layers', and can be an earlier year's. |
 | `scale_m` | `float` > 0 | `1000` | — | Side of the squares each layer is averaged over (published 1 km). |
 | `metric_crs` | `str` \| `None` | `None` | — | The CRS of those squares, or the region's own UTM zone. The resolver does not set it: in the region's UTM zone the squares are in the scenes' CRS and do not move with the project's. |
-| `region_record_ref` | `str` | `project_region` | — | The unbuffered region: the extent of the season, and where it is written. |
-| `acquisition_region_record_ref` | `str` | `project_region` | — | The region the composites cover; the resolver passes the buffered region when a buffer is set. |
-| `acquisition_bounds` | 4 `float`s \| `None` | `None` | — | That region's bounds (EPSG:4326), injected by `resolve_runtime_params` for the scene searches. Not a setting. |
-| `monthly_tasmax` | 12 `float`s \| `None` | `None` | — | The region's CHELSA monthly means, injected by `resolve_runtime_params` under `chelsa_tasmax`. Not a setting. |
-| `sentinel2_stac_url` | `str` | Earth Search v1 | — | The STAC API serving the Sentinel-2 scenes. |
-| `sentinel2_collection` | `str` | `sentinel-2-c1-l2a` | — | The Sentinel-2 L2A collection. |
-| `max_scene_cloud_pct` | `float` (0-100) | `90` | — | Sentinel-2 scenes at or above this `eo:cloud_cover` are skipped. Not a setting. |
+| `region_record_ref` | `str` | `project_region` | — | The unbuffered region: where the season is written. |
+| `acquisition_region_record_ref` | `str` | `project_region` | — | The region the layers cover, over which the squares, the age structure and the deprivation index are read; the resolver passes the buffered region when a buffer is set. |
+
+The season (`urban_heat.season`, `season_start_month`) and the Sentinel-2 catalogue are the
+layer loaders' parameters.
 
 ## 4. Behavior
 
-On every apply, before the reuse key is composed, the loader finds the season, searches both
-scene catalogues (steps 1-2, then the searches of steps 3 and 4) and looks for the deployment's
-GRDI files. The season, the scene ids and which GRDI files are missing are the loader's source:
-`source_update_mode` does not pin them, and they are in the reuse key. So an identical re-apply
-writes nothing and reads no pixel, and a new or withdrawn scene, a season that has since ended,
-or a GRDI copy put there later runs `derive` again.
+On every apply, before the reuse key is composed, the loader looks for the deployment's GRDI
+files. Which are missing is the loader's source: `source_update_mode` does not pin it, and it is
+in the reuse key, so a copy put there later runs `derive` again. A new or withdrawn scene, or a
+season that has since ended, re-keys a layer loader, whose rewritten feature re-keys this one.
 
-1. Find the hot season. `chelsa_tasmax` reads CHELSA V2.1's twelve 1981-2010 monthly `tasmax`
-   files over the region, takes each month's coverage-weighted mean, a border pixel counting by
-   the share of it inside (`ghsci.imagery.zonal`), and starts the season at the first of the four
-   consecutive months with the highest mean, running into January where it must
-   (`ghsci.imagery.chelsa`). `fixed` starts at `season_start_month`.
-2. Take the season of `year`, or the last one that has ended by that apply: a season under way
-   would be a different composite.
+The single `derive` step:
 
-The single `derive` step, reading the items those searches found:
-
-3. Landsat: every Tier 1 `L2SP` Landsat 8 and 9 scene of the season over the acquisition polygon's
-   bounds, from Planetary Computer's `landsat-c2-l2` with an anonymous token per storage account.
-   The grid is 30 m, in the CRS most scenes carry, on the pixels most of them have
-   (`ghsci.imagery.landsat.covering_grid`). Each scene is read on its own pixels, a block at a
-   time through the shared image block store (`CACHING.md`), the quality band first: a block with
-   no clear pixel is not downloaded. A scene of the next UTM zone is moved onto the grid in
-   memory, each grid pixel taking the scene pixel that holds its centre. Nothing is warped
-   remotely. A pixel counts where `QA_PIXEL` bits 0-4
-   and 7 (fill, dilated cloud, cirrus, cloud, shadow, water) and `QA_RADSAT` are clear and the
-   thermal band has a value. Land surface temperature is the thermal band in °C. Albedo is
-   `(0.356 blue + 0.130 red + 0.373 nir + 0.085 swir1 + 0.072 swir2 - 0.0018) / 1.016` on surface
-   reflectance. Each layer is the mean over the season.
-4. Sentinel-2: every scene of the season under `max_scene_cloud_pct`, read as the green index
-   reads it (`ghsci.imagery.sentinel2.index_pass_on_tiles`, `greenness.md`): on a 40 m grid in the
-   CRS most scenes carry, on the corner most of them share, from the 40 m average each band's
-   file keeps (`nir`, `red` and `swir16`) and the classification at its own 20 m. A file whose
-   smaller copies are not declared averages fails the step, naming the file. A pixel counts where
-   every classification pixel under it is not in `SCL_EXCLUDED` or water (6). NDVI is
-   `(nir - red) / (nir + red)` and NDBI `(swir16 - nir) / (swir16 + nir)`, from reflectance by each
-   asset's scale and offset. Scenes of one satellite pass (`s2:datatake_id`) are one observation:
-   where their tiles overlap, a pixel comes from the tile that sees most of the grid clear, so
-   `details_json.sentinel2_scenes_with_clear_pixels` counts passes. Each layer is the mean over
-   the season. Every block goes through the shared image block store: the `nir`, `red` and
-   classification blocks are the ones the green index keeps, so whichever of the two loaders
-   runs second downloads none of them, and nor does a second project on the city or a repair.
-5. Cache each composite (Tier 2) under a key of the recipe version, the sensor, the grid and the
-   scene-id list. Each is a required artifact of the output manifest, so a reused run keeps it
-   from the pruning at the end of the run. A repair (`force_refresh`) builds it again from the
-   block store, with no download.
+1. Read the two layers from their upstreams' features: the file, its bands, the season it was
+   built for (`period`), how the season was found, and its scenes.
+2. The two layers must carry the same season. They find it each for itself, so they differ only
+   when a run crosses midnight UTC on the day after a season ends, between the two; the loader
+   then stops (`ValueError`), and the next run agrees.
+3. The season is written on the region (`hot_season_start`, `hot_season_end`) and in the lineage
+   of every observation.
+4. A layer with no scene has no file: its keys are not written (step 13), and with no Sentinel-2
+   file the Landsat layers keep every pixel (step 7).
+5. The layers' files are theirs to keep: this loader declares only the zone map's clip.
 6. Average each layer over the squares of a `scale_m` lattice on multiples of `scale_m` in
    `metric_crs` (the region's own UTM zone), from its valid pixels, each pixel counting by the
    share of it in the square (`ghsci.imagery.zonal`): 40 m and 30 m pixels do not nest in the
-   squares, and a composite can be in the next UTM zone.
+   squares, and a layer can be in the next UTM zone.
 7. `heat_land_share`: the share of each square's pixels that are land, a cell taking it as it takes
    the layers (step 9). A pixel is land if Sentinel-2 read it clear and not water at least a tenth as
    often as the region's most-seen pixels (the top 5 %, a pass counting once), and only land pixels
-   enter steps 5 and 6.
+   enter step 6.
    Scene masks are not enough: under thin cloud a sea pixel can pass as clear land, and with its
    other scenes masked as water that one reading is its whole season (Tallinn: -24 °C). Landsat's
    count cannot say which pixels are land, because its temperature has fixed gaps over dry land
@@ -165,14 +138,14 @@ The single `derive` step, reading the items those searches found:
     value in any cell is not written, and what an earlier run wrote for it is retired
     (`retired_observation_scopes`): these rows sit on features other loaders keep, so nothing else
     would.
-    `details_json`: the season and how it was found, each sensor's
-    scene ids and cache outcome, the metric CRS, the scale, the size of the Sentinel-2 pixels read
+    `details_json`: the season and how it was found, each layer's scene ids and how many
+    gave a clear pixel (all four copied from the layers' features), the metric CRS, the scale, the size of the Sentinel-2 pixels read
     (`sentinel2_resolution_m`), the zone map's version and cache outcome,
     WorldPop's release, year and countries, GRDI's version and missing files, and `keys_written`.
 
 ## 5. Validation & expectations
 
-`UrbanHeatExpectations.expected_min_observations = 0`: a sensor with no scene, a region no
+`UrbanHeatExpectations.expected_min_observations = 0`: a layer with no scene, a region no
 WorldPop country reaches, or a deployment without its GRDI copy writes none of those keys, and the
 indicators that need them are not scheduled.
 
@@ -180,16 +153,13 @@ indicators that need them are not scheduled.
 
 - The region refs are absent from the upstream region loader's results (`ValueError` from
   `_upstreams.region_feature`).
-- A CHELSA read or a STAC search fails, on an otherwise identical re-apply too; or a token
-  request (`httpx.HTTPError`) or a scene read fails after its retries
-  (`rasterio.errors.RasterioIOError`, `ghsci.imagery.read.READ_RETRY`). Each fails this step
-  only (see "Fails how").
+- An upstream does not carry exactly one layer feature, or the two layers carry different
+  seasons (`ValueError`).
 - A read of the zone map fails after its retries (`rasterio.errors.RasterioIOError`), or a WorldPop
   download fails with anything but a 404 (`DownloadHTTPError`), or returns something that is not a
   WGS84 GeoTIFF (`ValueError`).
 - A file in the GRDI copy is not GRDI v1's: its sha256 differs (`ValueError`).
 - `metric_crs` is not metric or does not cover the region (`resolve_metric_crs`).
-- An abort request stops a composite between scenes (`raise_if_aborted`).
 
 ## 7. Status & roadmap
 

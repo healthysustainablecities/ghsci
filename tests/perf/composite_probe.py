@@ -34,7 +34,6 @@ from rasterio.warp import transform_bounds
 
 from ghsci.imagery import composite, read, sentinel2
 from ghsci.imagery.stac import gdal_env, item_crs
-from ghsci.loaders.builtins.greenness import GreennessLoader
 from tests._support import sentinel2 as s2
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "legacy_ee"
@@ -125,10 +124,13 @@ def green(region: Any, res: float, year: int) -> dict[str, Any]:
             "open_space": s2.upstream("open_space", []),
             "raster_grid": s2.upstream("raster_grid", []),
         }
-        context = s2.context(
-            folder / "run", cache_dir=folder / "cache", resolution_m=res, year=year
+        batch = s2.run_green(
+            folder / "run",
+            upstreams,
+            cache_dir=folder / "cache",
+            resolution_m=res,
+            year=year,
         )
-        batch = GreennessLoader().derive(context, upstreams)
         sha256, grid = _digest(next(folder.rglob("ndvi.tif")))
         # what the blocks take on disk, where they are kept as pixels
         kept = sum(f.stat().st_size for f in folder.rglob("blocks.sqlite*"))
