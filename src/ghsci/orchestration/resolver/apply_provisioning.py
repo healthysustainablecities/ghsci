@@ -56,6 +56,16 @@ _SENTINEL2 = Dataset(
     provider="ESA Copernicus, through Earth Search (Element 84)",
     url="https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a",
 )
+#: The year's NDVI when Earth Engine built it (ADR 0023): its sentinel's ``method``
+#: says which copy of the scenes was read.
+EARTH_ENGINE_SENTINEL2 = Dataset(
+    title="Sentinel-2 L2A (harmonized)",
+    attribution=_SENTINEL2.attribution,
+    licence=_SENTINEL2.licence,
+    provider="ESA Copernicus, through Google Earth Engine",
+    url="https://developers.google.com/earth-engine/datasets/catalog/"
+    "COPERNICUS_S2_SR_HARMONIZED",
+)
 _LANDSAT = Dataset(
     title="Landsat Collection 2 Level-2",
     attribution="Landsat 8-9 courtesy of the U.S. Geological Survey",
@@ -399,8 +409,9 @@ def provision_apply(
         preset_id=None,
         citation={
             "title": "Sentinel-2 L2A annual NDVI",
-            "attribution": "Contains modified Copernicus Sentinel data, "
-            "through Earth Search (Element 84)",
+            # written once, and the scenes come from Earth Engine or Earth Search
+            # by the project's method (ADR 0023): true of both
+            "attribution": _SENTINEL2.attribution,
             "license": "Copernicus Sentinel data terms",
             "citations": [],
         },
@@ -484,4 +495,10 @@ def provision_apply(
     return Provisioned(feature_type_ids=ft, sources=src)
 
 
-__all__ = ["LAYER_DATASETS", "Dataset", "Provisioned", "provision_apply"]
+__all__ = [
+    "EARTH_ENGINE_SENTINEL2",
+    "LAYER_DATASETS",
+    "Dataset",
+    "Provisioned",
+    "provision_apply",
+]

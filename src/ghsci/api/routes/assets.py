@@ -41,7 +41,11 @@ from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.loaders.builtins._population_dataset_registry import (
     population_certification,
 )
-from ghsci.orchestration.resolver.apply_provisioning import LAYER_DATASETS
+from ghsci.orchestration.resolver.apply_provisioning import (
+    EARTH_ENGINE_SENTINEL2,
+    LAYER_DATASETS,
+)
+from ghsci.settings.green_space import EARTH_ENGINE_METHODS
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow, FileAssetZone
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow, IngestionStatus
@@ -398,7 +402,11 @@ def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
     reads: list[AssetRead] = []
     for feature in features:
         facts = feature.attributes_json
-        dataset = LAYER_DATASETS[feature.type_slug]
+        dataset = (
+            EARTH_ENGINE_SENTINEL2
+            if facts.get("method") in EARTH_ENGINE_METHODS
+            else LAYER_DATASETS[feature.type_slug]
+        )
         start, end = facts.get("period") or (None, None)
         run = runs.get(feature.ingestion_run_id)
         reads.append(

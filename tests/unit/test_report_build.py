@@ -489,6 +489,9 @@ def test_the_green_and_heat_pages_are_the_projects_own(tmp_path: Path) -> None:
     )
     assert "Urban Climate" in context.citations.imagery
     assert "Geographical Analysis" in context.citations.imagery
+    # green's scenes come from Earth Engine or Earth Search: the credit fits both
+    green, heat = context.citations.imagery.split("; Turner R, Higgs C, Sun C")
+    assert green.endswith("contains modified Copernicus Sentinel data")
 
 
 def test_a_project_without_them_cites_no_imagery(tmp_path: Path) -> None:

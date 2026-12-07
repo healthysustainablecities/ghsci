@@ -135,3 +135,21 @@ def test_every_layer_role_names_its_dataset() -> None:
     assert set(LAYER_DATASETS) == {NDVI_YEAR, LANDSAT_HOT_SEASON, S2_HOT_SEASON}
     for dataset in LAYER_DATASETS.values():
         assert dataset.url.startswith("https://")
+
+
+@pytest.mark.parametrize("method", ["legacy_ee", "legacy_ee_scl"])
+def test_a_layer_earth_engine_built_names_earth_engine(method: str) -> None:
+    (read,) = asset_reads(_Backend({"ndvi_year": YEAR | {"method": method}}))
+    assert read.dataset == "Sentinel-2 L2A (harmonized)"
+    assert read.provider == "ESA Copernicus, through Google Earth Engine"
+    assert str(read.source_url) == (
+        "https://developers.google.com/earth-engine/datasets/catalog/"
+        "COPERNICUS_S2_SR_HARMONIZED"
+    )
+    assert read.attribution == "Contains modified Copernicus Sentinel data"
+
+
+def test_a_layer_built_from_open_data_names_earth_search() -> None:
+    (read,) = asset_reads(_Backend({"ndvi_year": YEAR | {"method": "reviewed"}}))
+    assert read.provider == LAYER_DATASETS["ndvi_year"].provider
+    assert "Earth Search" in read.provider
