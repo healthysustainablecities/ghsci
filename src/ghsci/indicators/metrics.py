@@ -108,7 +108,7 @@ def _basis(spec: IndicatorSpec) -> str:
     Derived, not declared: a weighted aggregate edge means people were the weight,
     a plain grouped edge means the finer features were averaged evenly (the map
     squares of a city, or the sample points of a map square), and neither means the
-    quantity was measured over the feature itself. Four outcomes behind a closed
+    quantity was measured over the feature itself. Five outcomes behind a closed
     enum, so the wording table does not grow when the catalog does."""
     edges = [i for i in spec.inputs.values() if isinstance(i, IndicatorResultInput)]
     if any(e.aggregation == "weighted_mean" for e in edges):
@@ -117,9 +117,9 @@ def _basis(spec: IndicatorSpec) -> str:
         return "per_square"
     if any(e.grouped_by is not None for e in edges):
         return "per_cell"
-    # A heat map is not measured over its own squares: the heat step works on 1 km
-    # squares (``UrbanHeatLoader``), and the scores and the index built on its inputs
-    # keep that scale. All but the satellite layers' own maps, which read the
+    # A heat map is not measured over its own squares: the heat step works at its own
+    # scale (``UrbanHeatLoader``'s ``scale_m`` squares, and sources of about 1 km), and
+    # the scores and the index built on its inputs keep it. All but the satellite layers' own maps, which read the
     # observation the step measures on each cell's own pixels.
     if (
         spec.category is Topic.URBAN_HEAT

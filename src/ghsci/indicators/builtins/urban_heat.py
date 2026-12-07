@@ -410,8 +410,8 @@ def _build_raw(spec: HeatInput) -> tuple[dict[str, Any], KernelBody]:
         name=spec.name,
         description=(
             f"The {spec.key!r} observation of ``UrbanHeatLoader`` on each grid cell, "
-            "one input of the urban heat vulnerability index, on the squares the "
-            "index is defined on."
+            "one input of the urban heat vulnerability index"
+            + (", on the squares of the index." if spec.own_pixels else ".")
         ),
     )
 

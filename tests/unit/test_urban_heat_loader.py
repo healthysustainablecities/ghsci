@@ -148,11 +148,11 @@ def test_a_cell_keeps_what_the_satellite_saw_in_it_beside_its_squares_value(
     } <= set(batch.details_json["keys_written"])
 
 
-def test_the_squares_values_do_not_move_when_the_cells_get_their_own(
+def test_with_squares_the_size_of_the_cells_the_two_values_agree(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
-    """What the index reads is what it read: with squares the size of the cells the
-    two are the same number, as before."""
+    """Same pixels, same land rule: only the area averaged over differs. That the
+    squares' values did not move is held by ``value_pins.json``."""
     batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     v = _values(batch)
     for cell in (setup["west"], setup["east"]):
@@ -548,6 +548,10 @@ def test_a_land_share_reaches_the_cells_and_a_scene_free_season_has_none(
     batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     assert ("grid_cell", "heat_land_share") in batch.retired_observation_scopes
     assert "lst_c" in batch.details_json["keys_written"]
+    # with Landsat alone the surface temperature is still the scenes' own
+    v, lst = _values(batch), s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
+    for key in ("lst_c", "lst_c_cell"):
+        assert v[setup["west"], key] == pytest.approx(lst, abs=1e-3)
 
 
 def test_each_age_band_of_the_country_is_read(

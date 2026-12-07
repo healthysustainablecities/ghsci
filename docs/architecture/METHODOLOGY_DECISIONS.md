@@ -2469,7 +2469,8 @@ value would give a precision the index does not have. So the scale of the index 
 (scores, index, class, city means) are compared on the squares as before. The PDF report's surface temperature map
 keeps the squares.
 
-**What the map says.** A map on the squares carries the note "Measured on 1 km squares, the scale of the method"
+**What the map says.** Every other heat map carries the note "Measured at the scale of the heat method, 1 km unless
+the project sets another"
 (`BASIS_NOTES["per_km_square"]`); the four own-pixel maps do not. The city figure beside an own-pixel map is the
 population-weighted mean of the squares' value, so the two can differ slightly: one metric, two grains.
 

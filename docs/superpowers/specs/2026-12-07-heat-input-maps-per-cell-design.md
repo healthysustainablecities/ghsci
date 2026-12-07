@@ -35,12 +35,13 @@ Not a goal: a finer index. Not allowed: any computed figure reading the finer va
   read it.
 - Portal (`indicators/metrics.py`): a family shows one member per grain, the publication owner first. Heat maps on
   the squares carry the basis note `per_km_square`.
-- No setting, no migration, no frontend change. Heat is measured again once per project.
+- No setting, no migration, no frontend change. Heat is measured again once per project; until that run the four
+  input maps of an existing project are empty (their figures and every other heat map stay).
 
 ## Held by tests
 
-- `test_the_squares_values_do_not_move_when_the_cells_get_their_own` and the value pins: the twenty old
-  observations are identical.
+- The value pins (`tests/fixtures/imagery/value_pins.json`): the twenty old observations are identical.
+  `test_with_squares_the_size_of_the_cells_the_two_values_agree`: same pixels, same land rule.
 - `test_only_the_input_maps_read_what_a_cell_saw_itself`: nothing computed reads `_cell`.
 - `test_a_satellite_input_is_mapped_on_the_cells_own_pixels`, `test_what_is_measured_on_the_squares_says_so`.
 
