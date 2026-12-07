@@ -63,9 +63,9 @@
 	<div class="max-w-2xl space-y-6">
 		<div class="bg-card text-card-foreground space-y-6 rounded-xl border p-6 shadow-sm">
 			<div class="space-y-2">
-				<Label for="project-name" class="text-sm font-semibold tracking-wide"
-					>{m.general_name_label()}</Label
-				>
+				<Label for="project-name" class="text-sm font-semibold tracking-wide">
+					{m.general_name_label()}
+				</Label>
 				<Input
 					id="project-name"
 					type="text"
@@ -78,9 +78,9 @@
 
 			<div class="grid gap-4 sm:grid-cols-2">
 				<div class="space-y-2">
-					<Label for="project-country" class="text-sm font-semibold tracking-wide"
-						>{m.general_country_label()}</Label
-					>
+					<Label for="project-country" class="text-sm font-semibold tracking-wide">
+						{m.general_country_label()}
+					</Label>
 					<CountryCodeCombobox
 						id="project-country"
 						bind:value={countryCode}
@@ -102,9 +102,9 @@
 				</div>
 
 				<div class="space-y-2">
-					<Label for="project-year" class="text-sm font-semibold tracking-wide"
-						>{m.general_year_label()}</Label
-					>
+					<Label for="project-year" class="text-sm font-semibold tracking-wide">
+						{m.general_year_label()}
+					</Label>
 					<Input
 						id="project-year"
 						type="number"
@@ -119,9 +119,9 @@
 			</div>
 
 			<div class="space-y-2">
-				<Label for="project-description" class="text-sm font-semibold tracking-wide"
-					>{m.general_description_label()}</Label
-				>
+				<Label for="project-description" class="text-sm font-semibold tracking-wide">
+					{m.general_description_label()}
+				</Label>
 				<Textarea
 					id="project-description"
 					bind:value={projectStore.config.description}

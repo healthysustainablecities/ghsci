@@ -183,9 +183,9 @@
 				description={m.tokens_created_description()}
 			>
 				<div class="flex flex-wrap items-center gap-2">
-					<code class="bg-muted min-w-0 flex-1 rounded px-2 py-1.5 font-mono text-xs break-all"
-						>{created.token}</code
-					>
+					<code class="bg-muted min-w-0 flex-1 rounded px-2 py-1.5 font-mono text-xs break-all">
+						{created.token}
+					</code>
 					<Button variant="outline" size="sm" onclick={copy}>
 						<Copy class="size-4" aria-hidden="true" />
 						{m.tokens_copy()}

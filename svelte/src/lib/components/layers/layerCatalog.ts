@@ -12,6 +12,7 @@ import { choroplethFillPaint, circlePaint, fillPaint, linePaint } from './paint'
 import { paletteRamp } from './palettes';
 import {
 	choroplethScale,
+	fixedScaleFor,
 	type Classification,
 	type ChoroplethScale
 } from '#lib/choropleth/index.js';
@@ -27,6 +28,7 @@ import type { FilterSpecification } from 'maplibre-gl';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { fmt, tooltipTitle, type TooltipDescriptor } from '#lib/components/map/tooltip.js';
 import * as m from '#lib/paraglide/messages.js';
+import { formatNumber } from '#lib/utils.js';
 import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 
 /** The resolved display cutoff for a choropleth layer: show cells whose value is
@@ -221,6 +223,38 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		color: '#b07aa1',
 		size: 4,
 		opacity: 0.85
+	},
+	// The satellite composites, one band each (`transport: 'raster'`). They fill the
+	// city as a choropleth does, so they take its near-opaque fill.
+	{
+		slug: 'ndvi_year',
+		get name() {
+			return m.layer_ndvi_year();
+		},
+		renderAs: 'fill',
+		color: '#16a34a',
+		size: 1,
+		opacity: 0.85
+	},
+	{
+		slug: 'landsat_hot_season',
+		get name() {
+			return m.layer_landsat_hot_season();
+		},
+		renderAs: 'fill',
+		color: '#dc2626',
+		size: 1,
+		opacity: 0.85
+	},
+	{
+		slug: 's2_hot_season',
+		get name() {
+			return m.map_layer_built_up();
+		},
+		renderAs: 'fill',
+		color: '#78716c',
+		size: 1,
+		opacity: 0.85
 	}
 ];
 
@@ -387,6 +421,31 @@ export function buildChoroplethScale(
 	if (values.length === 0) return null;
 	const cls = resolveClassification(layer.type_slug, prefs);
 	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes));
+}
+
+/** The scale a raster layer is painted and keyed with: the unit's fixed ruler when
+ *  it has one (NDVI), else the reader's classification of the band's own values.
+ *  `null` for a band with no value at all. */
+export function rasterScale(
+	slug: string,
+	unit: string | null | undefined,
+	prefs: MapPrefs,
+	values: number[]
+): ChoroplethScale | null {
+	if (values.length === 0) return null;
+	const fixed = fixedScaleFor(unit);
+	const cls = fixed?.classification ?? resolveClassification(slug, prefs);
+	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes), fixed?.domain);
+}
+
+/** A raster's value as the legend and the pointer say it. */
+export function formatRasterValue(value: number, unit: string | null | undefined): string {
+	const digits = unit === 'celsius' ? 1 : 2;
+	const text = formatNumber(value, {
+		minimumFractionDigits: digits,
+		maximumFractionDigits: digits
+	});
+	return unit === 'celsius' ? m.raster_unit_celsius({ value: text }) : text;
 }
 
 export function layerPaint(

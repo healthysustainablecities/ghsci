@@ -106,9 +106,9 @@
 
 				{#if sn.pedestrian_sample_model === 'network'}
 					<div class="space-y-2">
-						<Label for="sn-interval" class="text-sm font-semibold tracking-wide"
-							>{m.network_spacing()}</Label
-						>
+						<Label for="sn-interval" class="text-sm font-semibold tracking-wide">
+							{m.network_spacing()}
+						</Label>
 						<Input
 							id="sn-interval"
 							type="number"
@@ -179,9 +179,9 @@
 		</label>
 
 		<div class="space-y-2">
-			<Label for="sn-threshold" class="text-sm font-semibold tracking-wide"
-				>{m.network_connection_threshold()}</Label
-			>
+			<Label for="sn-threshold" class="text-sm font-semibold tracking-wide">
+				{m.network_connection_threshold()}
+			</Label>
 			<Input
 				id="sn-threshold"
 				type="number"
@@ -209,8 +209,9 @@
 
 				<div class="flex items-center justify-between gap-3">
 					<div>
-						<span id="{uid}-consolidate" class="text-sm font-medium">{m.network_consolidate()}</span
-						>
+						<span id="{uid}-consolidate" class="text-sm font-medium">
+							{m.network_consolidate()}
+						</span>
 						<p class="text-xs text-muted-foreground">
 							{m.network_consolidate_hint()}
 						</p>
@@ -225,9 +226,9 @@
 
 				{#if sn.intersection_count_tolerance_m !== null}
 					<div class="space-y-2">
-						<Label for="sn-int-tolerance" class="text-sm font-semibold tracking-wide"
-							>{m.network_tolerance()}</Label
-						>
+						<Label for="sn-int-tolerance" class="text-sm font-semibold tracking-wide">
+							{m.network_tolerance()}
+						</Label>
 						<Input
 							id="sn-int-tolerance"
 							type="number"
@@ -253,7 +254,9 @@
 	<p class="text-xs text-muted-foreground">
 		{projectBefore}<a
 			class="underline underline-offset-2"
-			href={settingsHref(projectStore.id, 'region')}>{m.settings_section_region()}</a
-		>{projectAfter}
+			href={settingsHref(projectStore.id, 'region')}
+		>
+			{m.settings_section_region()}
+		</a>{projectAfter}
 	</p>
 </div>

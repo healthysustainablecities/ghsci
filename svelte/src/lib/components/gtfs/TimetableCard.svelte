@@ -301,8 +301,9 @@
 						})
 					: m.gtfs_copy_of({ date: formatDate(facts.retrieved_at) })} ·
 				{#if licence?.startsWith('http')}
-					<a class="underline" href={licence} target="_blank" rel="noreferrer">{m.gtfs_licence()}</a
-					>
+					<a class="underline" href={licence} target="_blank" rel="noreferrer">
+						{m.gtfs_licence()}
+					</a>
 				{:else}
 					{m.gtfs_licence_not_stated()}
 				{/if}
@@ -319,9 +320,9 @@
 					<Button variant="outline" size="sm" onclick={repin}>{m.gtfs_use_newer()}</Button>
 				{/if}
 				{#if failed}
-					<Button variant="outline" size="sm" onclick={() => void start()}
-						>{m.gtfs_try_again()}</Button
-					>
+					<Button variant="outline" size="sm" onclick={() => void start()}>
+						{m.gtfs_try_again()}
+					</Button>
 				{/if}
 				{#if newer && !failed}
 					<Button variant="outline" size="sm" onclick={useNewer}>{m.gtfs_use_newer()}</Button>

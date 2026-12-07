@@ -13,8 +13,8 @@ Transport is resolved per layer at manifest time:
   ``GEOJSON_MAX_FEATURES`` is promoted to ``mvt`` (logged),
 - ``mvt`` / ``raster`` hints are always honored.
 
-Slice 1 registers the GeoJSON spine (region, grid_cell); later slices extend
-this with the point/network (MVT) and population (raster) layers.
+The ``raster`` transport is the three satellite composites (ADR 0022): the
+manifest gives the address of one band's values and the frontend colours them.
 """
 
 from __future__ import annotations
@@ -40,6 +40,14 @@ MAX_TILE_ZOOM = 22
 
 
 LayerRole = Literal["result", "input", "reference"]
+#: What a layer is about: the layer panel's groups, in this order. ``reference`` is
+#: the boundary, listed last without a heading.
+LayerTheme = Literal[
+    "population", "streets", "destinations", "green_space", "urban_heat", "reference"
+]
+#: What a raster layer's values measure; the frontend picks the ruler and the
+#: number of decimals from it.
+ValueUnit = Literal["ndvi", "celsius", "index"]
 
 
 class LayerStyle(BaseModel):
@@ -56,6 +64,10 @@ class LayerStyle(BaseModel):
     only. Indicator surfaces are joined client-side onto grid_cell/sample_point
     geometry and never enter this registry, so nothing is ``result`` here yet — the
     value is declared because the frontend panel groups over the same vocabulary."""
+    theme: LayerTheme
+    surface: bool = False
+    """The layer paints the whole city, so of two that are on only one can be seen;
+    the panel says which covers which. Lines, points and outlines are not surfaces."""
     render_as: RenderAs
     color: str
     z_index: int
@@ -70,6 +82,12 @@ class LayerStyle(BaseModel):
     instead of a flat fill. The geojson serve path joins this attribute onto each
     feature's ``properties`` so the frontend can build a data-driven ramp + a
     matching legend. ``None`` ⇒ flat single-colour fill (the default)."""
+    raster_band: str | None = None
+    """For a ``raster`` layer: the band of the layer's file that is drawn, by the
+    name the layer's feature lists it under (``bands``)."""
+    value_unit: ValueUnit | None = None
+    value_scale: int = 1
+    """A raster's values travel as 16-bit integers: the value times this."""
 
 
 # Paint order via ``z_index``: polygons low, points/lines high so dense point
@@ -77,6 +95,7 @@ class LayerStyle(BaseModel):
 LAYER_REGISTRY: dict[str, LayerStyle] = {
     "region": LayerStyle(
         name="Region",
+        theme="reference",
         role="reference",
         render_as="line",
         color="#0ea5e9",
@@ -89,6 +108,8 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     # Explore panel.
     "grid_cell": LayerStyle(
         name="Population",
+        theme="population",
+        surface=True,
         render_as="fill",
         color="#6366f1",
         z_index=20,
@@ -107,6 +128,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     ),
     "open_space": LayerStyle(
         name="Open spaces",
+        theme="green_space",
         render_as="fill",
         color="#22c55e",
         z_index=30,
@@ -115,6 +137,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     ),
     "pt_stop": LayerStyle(
         name="Transit stops",
+        theme="destinations",
         render_as="circle",
         color="#f59e0b",
         z_index=50,
@@ -124,6 +147,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     ),
     "poi": LayerStyle(
         name="Points of interest",
+        theme="destinations",
         render_as="circle",
         color="#e15759",
         z_index=60,
@@ -136,6 +160,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     # DuckDB MVT path's network branch. baseline-only (a single on-disk artifact).
     "network": LayerStyle(
         name="Street network",
+        theme="streets",
         render_as="line",
         color="#737373",
         z_index=40,
@@ -147,11 +172,53 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     # vector tiles; rendered as raw circles.
     "sample_point": LayerStyle(
         name="Sample points",
+        theme="streets",
         render_as="circle",
         color="#b07aa1",
         z_index=70,
         transport_hint="mvt",
         default_visible=True,
+    ),
+    # The satellite composites, one band each. Drawn under every vector layer, and
+    # off when the map first opens: each paints the whole city, as Population does.
+    "ndvi_year": LayerStyle(
+        name="NDVI, year",
+        theme="green_space",
+        surface=True,
+        render_as="raster",
+        color="#16a34a",
+        z_index=12,
+        transport_hint="raster",
+        scenario_aware=False,
+        raster_band="ndvi",
+        value_unit="ndvi",
+        value_scale=10_000,
+    ),
+    "landsat_hot_season": LayerStyle(
+        name="Surface temperature, hot season",
+        theme="urban_heat",
+        surface=True,
+        render_as="raster",
+        color="#dc2626",
+        z_index=13,
+        transport_hint="raster",
+        scenario_aware=False,
+        raster_band="lst_c",
+        value_unit="celsius",
+        value_scale=100,
+    ),
+    "s2_hot_season": LayerStyle(
+        name="Built-up, hot season",
+        theme="urban_heat",
+        surface=True,
+        render_as="raster",
+        color="#78716c",
+        z_index=14,
+        transport_hint="raster",
+        scenario_aware=False,
+        raster_band="ndbi",
+        value_unit="index",
+        value_scale=10_000,
     ),
 }
 
@@ -161,6 +228,8 @@ __all__ = [
     "MAX_TILE_ZOOM",
     "LAYER_REGISTRY",
     "LayerStyle",
+    "LayerTheme",
     "RenderAs",
     "TransportHint",
+    "ValueUnit",
 ]

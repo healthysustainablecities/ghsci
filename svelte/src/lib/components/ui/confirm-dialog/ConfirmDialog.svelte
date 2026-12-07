@@ -55,8 +55,9 @@
 		{#if requireText != null}
 			<div class="space-y-2">
 				<p class="text-muted-foreground text-sm">
-					{typeBefore}<span class="text-foreground font-mono font-semibold">{requireText}</span
-					>{typeAfter}
+					{typeBefore}<span class="text-foreground font-mono font-semibold">
+						{requireText}
+					</span>{typeAfter}
 				</p>
 				<Input bind:value={typed} placeholder={requireText} autocomplete="off" />
 			</div>

@@ -17,8 +17,8 @@
 			<div class="text-sm font-medium">{m.map_reset_title()}</div>
 			<p class="text-muted-foreground text-sm">{m.map_reset_description()}</p>
 		</div>
-		<Button variant="outline" size="sm" onclick={() => prefsStore.reset()}
-			>{m.map_reset_all()}</Button
-		>
+		<Button variant="outline" size="sm" onclick={() => prefsStore.reset()}>
+			{m.map_reset_all()}
+		</Button>
 	</section>
 </ConfigSection>

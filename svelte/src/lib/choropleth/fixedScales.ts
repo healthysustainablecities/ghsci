@@ -40,7 +40,11 @@ const FIXED_SCALES: Record<string, FixedScale> = {
 	// Per-cell access scores (binary 0/100 or the soft-threshold sigmoid) share
 	// the percent ruler deliberately: same domain, same 5 classes, so maps stay
 	// comparable across projects and scoring modes.
-	score_0_100: { domain: [0, 100], classification: { method: 'equal', classes: 5 } }
+	score_0_100: { domain: [0, 100], classification: { method: 'equal', classes: 5 } },
+	// The vegetation index of a satellite layer. Its breaks fall on 0.2, the line the
+	// app itself draws for "green", and bare ground or water below 0 joins the lowest
+	// class: what matters on this map is how green, not how far below none.
+	ndvi: { domain: [0, 1], classification: { method: 'equal', classes: 5 } }
 };
 
 /** Whether a unit counts things in a cell. Its values are whole numbers, and on a

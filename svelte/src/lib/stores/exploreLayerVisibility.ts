@@ -26,6 +26,24 @@ export function loadLayerVisibility(projectId: string): Record<string, boolean> 
 	return readBlob()[projectId] ?? {};
 }
 
+// Which whole-city layer is drawn when several are on (`layers/surfaces.ts`): the
+// one switched on last. A second key, so the visibility blobs already saved stay
+// as they are.
+const TOP_KEY = 'ghsci_explore_top_surface_v1';
+
+/** The surface a project last had on top, by `type_slug`; null when none is saved. */
+export function loadTopSurface(projectId: string): string | null {
+	return readJson<Record<string, string>>(TOP_KEY, {})[projectId] ?? null;
+}
+
+export function saveTopSurface(projectId: string, slug: string | null): void {
+	if (!projectId) return;
+	const blob = readJson<Record<string, string>>(TOP_KEY, {});
+	if (slug) blob[projectId] = slug;
+	else delete blob[projectId];
+	writeJson(TOP_KEY, blob);
+}
+
 /** Persist a project's full visibility map, merged into the per-project blob. */
 export function saveLayerVisibility(projectId: string, map: Record<string, boolean>): void {
 	if (!projectId) return;

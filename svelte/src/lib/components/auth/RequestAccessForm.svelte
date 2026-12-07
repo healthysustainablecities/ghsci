@@ -68,9 +68,9 @@
 			/>
 		</div>
 		<div class="space-y-2">
-			<Label for="request-note"
-				>Anything we should know? <span class="text-muted-foreground">(optional)</span></Label
-			>
+			<Label for="request-note">
+				Anything we should know? <span class="text-muted-foreground">(optional)</span>
+			</Label>
 			<Textarea
 				id="request-note"
 				bind:value={note}
@@ -90,9 +90,9 @@
 		</div>
 
 		<p class="text-muted-foreground text-xs">
-			{noticeBefore}<a href="/privacy" class="text-foreground underline underline-offset-4"
-				>{m.privacy_notice_link()}</a
-			>{noticeAfter}
+			{noticeBefore}<a href="/privacy" class="text-foreground underline underline-offset-4">
+				{m.privacy_notice_link()}
+			</a>{noticeAfter}
 		</p>
 
 		{#if error}

@@ -218,6 +218,10 @@
 		get layers() {
 			return layerState.layers;
 		},
+		get surfaceAbove() {
+			if (areaFrame) return areaFrame.measure.label;
+			return frame && results.indicatorVisible ? paintedLabel : null;
+		},
 		get reports() {
 			const reports = projectWorkspace.data?.reports;
 			// The workflow state can lead the workspace by a poll.

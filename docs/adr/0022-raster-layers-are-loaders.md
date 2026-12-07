@@ -4,8 +4,10 @@
   the year's NDVI and the two hot-season composites. Stage 3 (2026-12-07) lists on the
   Data page the datasets the scenes come from, not the composites: a composite is a
   processed product and that page is the inventory of what was downloaded
-  (`docs/superpowers/specs/2026-12-07-data-page-remote-reads-design.md`). The map (stage 4)
-  is not built.
+  (`docs/superpowers/specs/2026-12-07-data-page-remote-reads-design.md`). Stage 4
+  (2026-12-07) draws one band of each composite on the Analysis map from its values, and
+  groups the layer panel by theme
+  (`docs/superpowers/specs/2026-12-07-map-raster-layers-design.md`).
 - **Deciders:** Rossano (owner)
 - **Related:** [ADR 0019](0019-green-space-and-urban-heat-from-open-imagery.md) (green space
   and urban heat from open imagery), which this revises in one point;

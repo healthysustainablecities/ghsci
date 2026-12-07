@@ -101,9 +101,9 @@
 				value={themeStore.mode}
 				onValueChange={(v) => themeStore.setMode(v as ThemeMode)}
 			>
-				<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1.5 text-xs"
-					>{m.theme_title()}</DropdownMenu.GroupHeading
-				>
+				<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1.5 text-xs">
+					{m.theme_title()}
+				</DropdownMenu.GroupHeading>
 				{#each THEMES as theme (theme.value)}
 					{@const Icon = theme.icon}
 					<DropdownMenu.RadioItem

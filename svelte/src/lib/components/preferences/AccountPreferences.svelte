@@ -111,9 +111,9 @@
 				<InlineMessage variant="error" title={downloadError} />
 			{/if}
 			<p class="text-muted-foreground text-xs">
-				{noticeBefore}<a href="/privacy" class="text-foreground underline underline-offset-4"
-					>{m.privacy_notice_link()}</a
-				>{noticeAfter}
+				{noticeBefore}<a href="/privacy" class="text-foreground underline underline-offset-4">
+					{m.privacy_notice_link()}
+				</a>{noticeAfter}
 			</p>
 		</PreferenceSection>
 
