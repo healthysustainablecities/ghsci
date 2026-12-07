@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.cache.sources import SourceCatalog
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders import CuratedWriteBatch, LoaderContext, LoaderRunner, source_loader
+from ghsci.loaders.registry import LoaderRegistryError
 from ghsci.loaders.types import ResolvedSource
 from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
@@ -38,6 +39,9 @@ class _Params(BaseModel):
     b_key: str = "b1"
     parts: list[str] = ["a", "b"]
     fail: bool = False
+    # Misbehaving hooks: an extra part, or part "a" stored under another key.
+    resolve_extra: bool = False
+    resolve_wrong_key: bool = False
 
 
 class _Fake:
@@ -75,6 +79,13 @@ class _Fake:
                 pinned: Mapping[str, ResolvedSource],
             ) -> dict[str, ResolvedSource]:
                 fake.pinned_seen.append(dict(pinned))
+                p = _Params.model_validate(params)
+                selectors = cls.source_selector(params)
+                if p.resolve_extra:
+                    selectors["c"] = "kc"
+                    fake.upstream["c"] = "c-v1"
+                if p.resolve_wrong_key:
+                    selectors["a"] = "not-ka"
                 return {
                     part: pinned.get(part)
                     or ResolvedSource(
@@ -84,7 +95,7 @@ class _Fake:
                         identity_sha256=fake.upstream[part],
                         resolved_at=datetime(2026, 1, 1, tzinfo=UTC),
                     )
-                    for part, key in cls.source_selector(params).items()
+                    for part, key in selectors.items()
                 }
 
             def derive(
@@ -234,3 +245,17 @@ def test_a_removed_part_loses_its_pin(env: dict[str, Any]) -> None:
     _run(env, parts=["a"])
 
     assert _pins(env) == {"a": "a-v1"}
+
+
+@pytest.mark.parametrize(
+    ("params", "part"),
+    [({"resolve_extra": True}, "'c'"), ({"resolve_wrong_key": True}, "'a'")],
+)
+def test_a_hook_that_strays_from_its_selector_fails(
+    env: dict[str, Any], params: dict[str, Any], part: str
+) -> None:
+    """Pins are found by selector and stored by source_key: a mismatch would
+    make every rerun resolve again, silently."""
+    with pytest.raises(LoaderRegistryError, match=f"_Loader.*{part}"):
+        _run(env, **params)
+    assert _pins(env) == {}

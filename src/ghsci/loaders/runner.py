@@ -890,6 +890,17 @@ class LoaderRunner:
                     mode=self._source_update_mode,
                 ),
             )
+            # Pins are found by selector and stored by source_key: a stray part
+            # or key would make every rerun resolve again, silently.
+            for part in resolved_sources.keys() | selectors.keys():
+                got = resolved_sources.get(part)
+                if got is None or got.source_key != selectors.get(part):
+                    raise LoaderRegistryError(
+                        f"{cls.__name__}.resolve_source_with_context: part "
+                        f"{part!r} does not match source_selector "
+                        f"(selector {selectors.get(part)!r}, resolved "
+                        f"{None if got is None else got.source_key!r})"
+                    )
             source_content_sha256 = step_identity(resolved_sources)
         else:
             source_content_sha256 = (
