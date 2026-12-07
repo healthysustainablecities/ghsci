@@ -202,6 +202,7 @@ def _validate_methods(cls: type, spec: LoaderSpec) -> None:
         "external_file_reports": (1, {}, False),
         "build_filters": (1, {}, False),
         "source_selector": (1, {}, False),
+        "source_selector_params": (2, {}, False),
         "resolve_source_with_context": (
             1,
             {

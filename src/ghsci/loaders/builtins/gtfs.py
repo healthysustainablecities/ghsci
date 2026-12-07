@@ -788,9 +788,13 @@ class GtfsLoader:
     """Stops inside the study area with no departure time on any trip, so left out
     (counted over every feed this loader computed; see ``_untimed_stops_in``)."""
 
-    source_selector_needs_runtime_params = False
-    """Its sources are named by the configured feeds alone: the orchestrator
-    finds their pins without ``resolve_runtime_params``, which downloads them."""
+    @staticmethod
+    def source_selector_params(
+        params: dict[str, Any], upstreams: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Its sources are named by the configured feeds alone: the orchestrator
+        finds their pins without ``resolve_runtime_params``, which downloads them."""
+        return params
 
     _feeds_read: dict[str, tuple[str | None, tuple[str, str] | None]] | None = None
     """The feeds ``_load_and_compute`` has read, by the SHA-256 of their bytes, with

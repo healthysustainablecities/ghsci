@@ -1073,14 +1073,16 @@ class Orchestrator:
         select = getattr(cls, "source_selector", None)
         if not callable(select) or self._cache_catalog_path is None:
             return {}
-        # A loader whose sources its configured params name (GTFS) says so:
-        # its runtime params would download the very sources being pinned.
+        # A loader whose sources can be named without downloading them says how
+        # (``source_selector_params``); its runtime params would download the
+        # very sources being pinned.
+        prepare = getattr(cls, "source_selector_params", None)
         merged = (
-            cls.resolve_runtime_params(  # type: ignore[attr-defined]
+            prepare(params, upstreams)
+            if callable(prepare)
+            else cls.resolve_runtime_params(  # type: ignore[attr-defined]
                 params, upstreams, force_refresh=self._force_refresh
             )
-            if getattr(cls, "source_selector_needs_runtime_params", True)
-            else params
         )
         try:
             selectors = select(merged)

@@ -715,55 +715,53 @@ def test_pixel_ids_are_raster_global_not_window_local(tmp_path: Path) -> None:
     assert full_attrs["col"] == partial_attrs["col"]
 
 
-# ---- Codex finding #2: source_fingerprint --------------------------
+# ---- Codex finding #2: the source part names the bytes ---
 
 
 @pytest.mark.unit
-def test_source_fingerprint_changes_when_raster_bytes_change(
+def test_source_selector_changes_when_raster_bytes_change(
     tmp_path: Path,
 ) -> None:
-    """Same source_path, different bytes → distinct fingerprint.
+    """Same source_path, different bytes → distinct source.
     Catches the regression where re-applies could reuse a stale
     ingestion_run after the raster file is overwritten in place
     (Codex M10.6.4 finding #2)."""
     src_tif = tmp_path / "ras.tif"
     _make_synthetic_raster(src_tif, pixels=np.array([[1.0, 2.0]], dtype="float32"))
-    fp1 = RasterGridLoader.source_fingerprint({"source_path": str(src_tif)})
+    fp1 = RasterGridLoader.source_selector({"source_path": str(src_tif)})
     # Overwrite with different bytes.
     _make_synthetic_raster(src_tif, pixels=np.array([[10.0, 20.0]], dtype="float32"))
-    fp2 = RasterGridLoader.source_fingerprint({"source_path": str(src_tif)})
+    fp2 = RasterGridLoader.source_selector({"source_path": str(src_tif)})
     assert fp1 != fp2, (
-        "fingerprint did not change after raster bytes were rewritten — "
+        "source did not change after raster bytes were rewritten — "
         "deterministic-replay broken; idempotency key would reuse stale run"
     )
-    # Same path + same bytes → same fingerprint (re-runs identical).
-    fp3 = RasterGridLoader.source_fingerprint({"source_path": str(src_tif)})
+    # Same path + same bytes → same source (re-runs identical).
+    fp3 = RasterGridLoader.source_selector({"source_path": str(src_tif)})
     assert fp2 == fp3
 
 
 @pytest.mark.unit
-def test_source_fingerprint_missing_file_raises(tmp_path: Path) -> None:
+def test_source_selector_missing_file_raises(tmp_path: Path) -> None:
     """No silent passthrough on a missing source — fail loud."""
     with pytest.raises(FileNotFoundError):
-        RasterGridLoader.source_fingerprint(
-            {"source_path": str(tmp_path / "absent.tif")}
-        )
+        RasterGridLoader.source_selector({"source_path": str(tmp_path / "absent.tif")})
 
 
 @pytest.mark.unit
-def test_source_fingerprint_missing_param_raises() -> None:
+def test_source_selector_missing_param_raises() -> None:
     with pytest.raises(KeyError, match="source_path"):
-        RasterGridLoader.source_fingerprint({})
+        RasterGridLoader.source_selector({})
 
 
 @pytest.mark.unit
-def test_source_fingerprint_directory_rejected(tmp_path: Path) -> None:
+def test_source_selector_directory_rejected(tmp_path: Path) -> None:
     """Multi-tile inputs aren't supported (GhsPopLoader's territory).
-    Fail loud rather than silently fingerprinting nothing."""
+    Fail loud rather than silently naming nothing."""
     d = tmp_path / "tiles"
     d.mkdir()
     with pytest.raises(ValueError, match="multi-tile"):
-        RasterGridLoader.source_fingerprint({"source_path": str(d)})
+        RasterGridLoader.source_selector({"source_path": str(d)})
 
 
 # ---- Codex finding #4: validate_as_cog -----------------------------

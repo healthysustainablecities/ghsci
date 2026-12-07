@@ -19,19 +19,24 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ghsci._hashing import sha256_file
+from ghsci._hashing import sha256_file, tagged_digest
+from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._grid_registry import get_grid, registered_grids
 from ghsci.loaders.builtins._population_dataset_registry import (
     get_population_dataset,
 )
-from ghsci.loaders.builtins._population_fetch import PopulationFetchSpec
+from ghsci.loaders.builtins._population_fetch import (
+    PopulationFetchSpec,
+    resolve_fetch_product,
+)
 from ghsci.loaders.builtins._raster_grid_canonical import (
     certification_mismatch,
     emit_canonical_grid_columnar,
@@ -107,6 +112,12 @@ class RasterGridLoaderParams(BaseModel):
     fetch_country_alpha2: str | None = None
     """Resolver-injected: project ISO 3166-1 alpha-2 country code, used to
     select WorldPop's per-country raster."""
+
+    fetch_request: dict[str, Any] | None = None
+    """Injected by ``source_selector_params``: the area (``bbox``), country and
+    neighbouring countries a fetch asks for, from the resolved region. It names
+    the source before it is downloaded; the reuse key leaves it out (the file is
+    the source part)."""
 
     fetch_resolved: dict[str, Any] | None = None
     """Injected by ``resolve_runtime_params`` after a fetch: the product the request
@@ -654,13 +665,20 @@ class RasterGridLoader:
     ) -> None:
         """Warm the population fetch cache ahead of this loader's serial slot.
 
-        Runs the same ``resolve_runtime_params`` download path the loader will
-        run (its cache dir travels in ``params['fetch_cache_dir']``, so the
-        orchestrator-level cache args are unused here); ``single_flight``
-        inside the fetcher makes a concurrent loader call join this download
-        instead of re-issuing it. No-op for uploads or missing fetch specs.
+        Downloads the file the loader will read, held to the project's pin: a
+        refetch that serves other bytes is refused here, by name, before it
+        lands in the cache (``single_flight`` inside the fetcher makes a
+        concurrent loader call join this download instead of re-issuing it).
+        No-op for uploads or missing fetch specs.
         """
-        cls.resolve_runtime_params(params, upstreams, force_refresh=force_refresh)
+        planned = cls.source_selector_params(params, upstreams)
+        if planned.get("fetch_request"):
+            pin = (pinned or {}).get("")
+            cls._download(
+                planned,
+                force_refresh=force_refresh,
+                expected_sha256=None if pin is None else pin.identity_sha256,
+            )
 
     @staticmethod
     def _fetch_area(
@@ -700,30 +718,19 @@ class RasterGridLoader:
             return 1.5 * float(params["grid_size_m"])
         return 0.0
 
-    @staticmethod
-    def resolve_runtime_params(
-        params: dict[str, Any],
-        upstreams: dict[str, Any],
-        *,
-        force_refresh: bool = False,
+    @classmethod
+    def source_selector_params(
+        cls, params: dict[str, Any], upstreams: dict[str, Any]
     ) -> dict[str, Any]:
-        """Mode B: when no ``source_path`` is configured but a ``fetch`` spec
-        is, download the population raster for the resolved region's AOI into
-        the fetch cache and inject ``source_path`` — so fingerprint, COG check
-        and ``derive`` then run exactly as for an uploaded file.
+        """The params that name the source, without downloading it: a ``fetch``
+        gains its ``fetch_request`` (the area and countries it asks for, from the
+        resolved region), which is what ``source_selector`` keys on, so the
+        project's pin is found before anything is fetched.
 
-        No-op when ``source_path`` is already set (Mode A / upload). Runs after
-        the region upstream resolves and before ``source_fingerprint``,
-        mirroring OsmLoader's ``aoi_bbox`` injection. Fetched files are plain
-        clipped GeoTIFFs, so COG validation is disabled for them.
-
-        ``force_refresh`` (the per-apply 'refresh sources' intent) drives the
-        fetch spec's ``force_refetch`` so a refresh re-downloads the raster
-        (the population cache otherwise reuses it across applies).
-        """
+        An explicit ``source_path`` (an upload) wins over a preset's fetch spec;
+        leaving the spec in params would let the manifest claim the file had
+        been downloaded."""
         if params.get("source_path"):
-            # An explicit file wins over a preset's fetch spec; leaving the spec in
-            # params would let the manifest claim the file had been downloaded.
             return {k: v for k, v in params.items() if k != "fetch"}
         fetch = params.get("fetch")
         if not fetch:
@@ -732,18 +739,7 @@ class RasterGridLoader:
             # raise its own clear error downstream.
             return params
 
-        from pathlib import Path
-
         from ghsci.loaders.builtins._population_countries import countries_reaching
-        from ghsci.loaders.builtins._population_fetch import (
-            _FETCH_DATASET_IDS,
-            PopulationFetchSpec,
-            fetch_population_raster,
-            resolve_fetch_product,
-            worldpop_countries,
-        )
-
-        _FETCH_DATASET_ID_SET = frozenset(_FETCH_DATASET_IDS.values())
         from ghsci.loaders.builtins._upstreams import (
             region_aoi_country_alpha2,
             region_aoi_polygon,
@@ -755,6 +751,7 @@ class RasterGridLoader:
                 "RasterGridLoader fetch requires 'fetch_cache_dir' (injected by "
                 "the resolver from DeploymentConfig.cache.dir); none provided."
             )
+
         region = upstreams.get("region")
         if region is None:
             raise ValueError(
@@ -774,18 +771,15 @@ class RasterGridLoader:
             region,
             prefer_buffered=params.get("region_record_ref")
             == "project_region_buffered",
-            margin_m=RasterGridLoader._fetch_margin_m(params),
+            margin_m=cls._fetch_margin_m(params),
         )
         if aoi is None:
             raise ValueError(
                 "RasterGridLoader population fetch could not derive an AOI bbox "
                 "from the resolved region."
             )
-        bbox, reach_m = RasterGridLoader._fetch_area(params, aoi)
+        bbox, reach_m = cls._fetch_area(params, aoi)
         spec = PopulationFetchSpec.model_validate(fetch)
-        if force_refresh:
-            # A 'refresh sources' apply bypasses the population cache too.
-            spec = spec.model_copy(update={"force_refetch": True})
         country_alpha2 = params.get("fetch_country_alpha2")
         if country_alpha2 is None and spec.provider == "worldpop":
             country_alpha2 = region_aoi_country_alpha2(region, prefer_buffered=False)
@@ -794,17 +788,78 @@ class RasterGridLoader:
         also_countries: list[str] = []
         if spec.provider == "worldpop":
             also_countries = countries_reaching(aoi, reach_m=reach_m)
+        return {
+            **params,
+            "fetch_request": {
+                "bbox": list(bbox),
+                "country_alpha2": country_alpha2,
+                "also_countries": also_countries,
+            },
+        }
+
+    @classmethod
+    def resolve_runtime_params(
+        cls,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        """Mode B: when no ``source_path`` is configured but a ``fetch`` spec
+        is, download the population raster for the resolved region's AOI into
+        the fetch cache and inject ``source_path`` — so the source hook, COG
+        check and ``derive`` then run exactly as for an uploaded file.
+
+        No-op when ``source_path`` is already set (Mode A / upload). Runs after
+        the region upstream resolves and before the runner resolves the source,
+        mirroring OsmLoader's ``aoi_bbox`` injection. Fetched files are plain
+        clipped GeoTIFFs, so COG validation is disabled for them.
+
+        ``force_refresh`` (the per-apply 'refresh sources' intent) drives the
+        fetch spec's ``force_refetch`` so a refresh re-downloads the raster
+        (the population cache otherwise reuses it across applies).
+        """
+        planned = cls.source_selector_params(params, upstreams)
+        if not planned.get("fetch_request"):
+            return planned
+        return cls._download(planned, force_refresh=force_refresh)
+
+    @staticmethod
+    def _download(
+        params: dict[str, Any],
+        *,
+        force_refresh: bool,
+        expected_sha256: str | None = None,
+    ) -> dict[str, Any]:
+        """Fetch the file ``params['fetch_request']`` asks for and inject its
+        path; with ``expected_sha256`` (the pin) only that copy is kept."""
+        from ghsci.loaders.builtins._population_fetch import (
+            _FETCH_DATASET_IDS,
+            fetch_population_raster,
+            worldpop_countries,
+        )
+
+        _FETCH_DATASET_ID_SET = frozenset(_FETCH_DATASET_IDS.values())
+        cache_dir = params["fetch_cache_dir"]
+        request = params["fetch_request"]
+        spec = PopulationFetchSpec.model_validate(params["fetch"])
+        if force_refresh:
+            # A 'refresh sources' apply bypasses the population cache too.
+            spec = spec.model_copy(update={"force_refetch": True})
+        country_alpha2 = request["country_alpha2"]
+        also_countries = list(request["also_countries"])
         catalog_path = params.get("fetch_cache_catalog_path")
         report: dict[str, Any] = {}
         local_path = fetch_population_raster(
             spec,
-            bbox,
+            tuple(request["bbox"]),
             country_alpha2,
             Path(cache_dir),
             also_countries=also_countries,
             cache_catalog_path=Path(catalog_path) if catalog_path else None,
             cache_enabled=bool(params.get("fetch_cache_enabled", True)),
             report=report,
+            expected_sha256=expected_sha256,
         )
         product = resolve_fetch_product(spec)
         if spec.provider == "worldpop":
@@ -833,53 +888,127 @@ class RasterGridLoader:
         }
 
     @staticmethod
-    def source_fingerprint(params: dict[str, Any]) -> str:
-        """SHA-256 fingerprint of the raster bytes — extends the
-        ingestion idempotency key with content identity so that
-        re-applies cannot reuse a stale ingestion_run when the
-        underlying raster file's bytes changed at the same path.
+    def key_params(params: dict[str, Any]) -> dict[str, Any]:
+        """What of ``params`` the reuse key reads: not the fetch request, which
+        only names the source (its file is the source part)."""
+        return {k: v for k, v in params.items() if k != "fetch_request"}
 
-        **Contract**: external-content loaders MUST return a non-
-        ``None`` hash; missing files raise ``FileNotFoundError``
-        so the apply fails loud rather than silently rewriting
-        canonical rows under the prior run's lineage.
-
-        Single-file only. A future extension can add deterministic tile-set
-        fingerprinting for mosaics.
-        """
-        from pathlib import Path as _Path
-
+    @staticmethod
+    def _source_file(params: dict[str, Any]) -> Path:
+        """The raster file the run reads (downloaded or uploaded): it must exist
+        and be one file."""
         source_path = params.get("source_path")
         if not source_path:
-            # For a ``fetch`` source, ``resolve_runtime_params`` injects
-            # ``source_path`` before this runs; reaching here with no path means
-            # the hook didn't run (a wiring bug). Fail loud rather than fall back
-            # to a params-only idempotency key.
             raise KeyError(
-                "RasterGridLoader.source_fingerprint: no 'source_path' in params "
-                "— for a fetch source, resolve_runtime_params must run first to "
-                "download + inject the local path; for an upload, source_path is "
-                "required. The runner needs a content fingerprint to gate "
-                "ingestion-run reuse safely."
+                "RasterGridLoader: no 'source_path' in params — for a fetch source, "
+                "resolve_runtime_params must run first to download + inject the "
+                "local path; for an upload, source_path is required. The runner "
+                "needs the file's content to gate ingestion-run reuse safely."
             )
-        src = _Path(source_path)
+        src = Path(source_path)
         if not src.exists():
             raise FileNotFoundError(
-                f"RasterGridLoader.source_fingerprint: source_path {src!s} "
-                "does not exist; cannot compute the content fingerprint "
-                "that gates safe ingestion-run reuse. Fix the path or "
-                "remove the prior succeeded ingestion_run before retrying."
+                f"RasterGridLoader: source_path {src!s} does not exist; cannot "
+                "compute the content identity that gates safe ingestion-run "
+                "reuse. Fix the path or remove the prior succeeded "
+                "ingestion_run before retrying."
             )
         if not src.is_file():
             raise ValueError(
-                f"RasterGridLoader.source_fingerprint: source_path {src!s} "
-                "is not a file; multi-tile rasters are not yet supported "
-                "by RasterGridLoader; provide a single GeoTIFF or build a "
-                "mosaic/VRT before ingestion."
+                f"RasterGridLoader: source_path {src!s} is not a file; multi-tile "
+                "rasters are not yet supported by RasterGridLoader; provide a "
+                "single GeoTIFF or build a mosaic/VRT before ingestion."
             )
-        # Stream-hash (shared helper) to support large rasters without
-        # loading the whole file into memory.
-        return sha256_file(src)
+        return src
+
+    @classmethod
+    def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
+        """The one source part: a fetch is named by what it asks for (the
+        product and the area, from ``fetch_request``), so its pin is found
+        before it is downloaded; an upload by its bytes (it is staged under a
+        new name on every apply)."""
+        if params.get("fetch"):
+            request = params.get("fetch_request")
+            if not request:
+                raise ValueError(
+                    "RasterGridLoader: the fetch request is not planned yet "
+                    "(source_selector_params runs first)"
+                )
+            from ghsci.loaders.builtins._population_fetch import bbox_key
+
+            product = resolve_fetch_product(
+                PopulationFetchSpec.model_validate(params["fetch"])
+            )
+            return {
+                "": tagged_digest(
+                    "population_fetch_v1",
+                    product["dataset_id"],
+                    str(product["year"]),
+                    bbox_key(tuple(request["bbox"])),
+                    str(request["country_alpha2"]),
+                    ",".join(request["also_countries"]),
+                )
+            }
+        return {"": tagged_digest("upload", sha256_file(cls._source_file(params)))}
+
+    @classmethod
+    def resolve_source_with_context(
+        cls,
+        params: dict[str, Any],
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+        source_update_mode: SourceUpdateMode,
+        pinned: Mapping[str, ResolvedSource],
+    ) -> dict[str, ResolvedSource]:
+        """The file the run reads, as ``resolve_runtime_params`` left it: its
+        SHA-256 is its identity (and what keeps it in the cache). A pinned file
+        must still be the pinned copy; one that is not (the service moved after
+        the copy left the cache) fails by name (``SourcePinUnavailable``), and
+        the pin stays. A new copy reaches a pinned project only through the
+        update check."""
+        from ghsci.loaders.pins import SourcePinUnavailable
+
+        selector = cls.source_selector(params)[""]
+        digest = sha256_file(cls._source_file(params))
+        pin = pinned.get("")
+        if pin is not None:
+            if pin.identity_sha256 != digest:
+                raise SourcePinUnavailable(
+                    "Population",
+                    "the copy this project was prepared from is no longer "
+                    f"served (SHA-256 {pin.identity_sha256}, now {digest})",
+                )
+            return {"": pin}
+        provider, url, dataset_id = "upload", None, params.get("dataset_id")
+        if params.get("fetch"):
+            from ghsci.loaders.builtins._population_fetch import product_url
+
+            request = params["fetch_request"]
+            spec = PopulationFetchSpec.model_validate(params["fetch"])
+            provider = spec.provider
+            url = product_url(
+                spec,
+                tuple(request["bbox"]),
+                request["country_alpha2"],
+                request["also_countries"],
+            )
+            dataset_id = resolve_fetch_product(spec)["dataset_id"]
+        return {
+            "": ResolvedSource(
+                source_key=selector,
+                provider=provider,
+                source_uri=url or "upload",
+                identity_sha256=digest,
+                content_sha256=digest,
+                resolved_at=datetime.now(UTC),
+                metadata={
+                    "dataset_id": dataset_id,
+                    "url": url,
+                    "replaced_in_place": False,
+                },
+            )
+        }
 
     @staticmethod
     def external_file_reports(params: dict[str, Any]) -> list[ExternalFileReport]:
