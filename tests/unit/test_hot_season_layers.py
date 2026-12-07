@@ -132,7 +132,9 @@ def test_a_window_that_moves_with_the_same_scenes_builds_nothing(
     first = loader.derive(context, upstreams)
     period = ["2025-07-01", "2025-11-01"]
     later = loader.derive(
-        context.model_copy(update={"resolved_source": _moved(setup, role, period)}),
+        context.model_copy(
+            update={"resolved_sources": {"": _moved(setup, role, period)}}
+        ),
         upstreams,
     )
     assert later.details_json["composite_cache"] == "hit"
@@ -169,7 +171,8 @@ def _source(setup: dict[str, Any], role: str, **params: Any) -> ResolvedSource:
         cache_catalog_path=None,
         cache_enabled=False,
         source_update_mode="use_available",
-    )
+        pinned={},
+    )[""]
 
 
 @pytest.mark.parametrize("role", ROLES)
@@ -199,6 +202,7 @@ def test_the_source_needs_the_runtime_parameters(role: str) -> None:
             cache_catalog_path=None,
             cache_enabled=False,
             source_update_mode="use_available",
+            pinned={},
         )
 
 

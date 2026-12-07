@@ -198,9 +198,9 @@ class LoaderContext(BaseModel):
     # fingerprint. Threaded from the runner so provenance does not re-read the file.
     source_content_sha256: str | None = None
 
-    # Fetch consumes this exact selection and never resolves mutable source
-    # metadata a second time during the same attempt.
-    resolved_source: ResolvedSource | None = None
+    # Fetch consumes this exact selection, per source part, and never resolves
+    # mutable source metadata a second time during the same attempt.
+    resolved_sources: dict[str, ResolvedSource] = {}
 
     # Per-loader input fingerprint = the runner's idempotency material
     # (params + upstream ingestion ids + source content). The default
@@ -222,6 +222,11 @@ class LoaderContext(BaseModel):
 
     # Wall-clock at run start; loaders use this for ``valid_from``.
     started_at: datetime
+
+    @property
+    def resolved_source(self) -> ResolvedSource | None:
+        """The single unnamed part, for loaders with one source."""
+        return self.resolved_sources.get("")
 
 
 class ExpectationSet(BaseModel):

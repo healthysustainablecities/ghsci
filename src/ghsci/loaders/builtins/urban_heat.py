@@ -60,6 +60,7 @@ wrote stays current, and the next run tries again.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -319,6 +320,10 @@ class UrbanHeatLoader:
     and the region (see the module docstring)."""
 
     @classmethod
+    def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
+        return {"": f"urban_heat/{UrbanHeatLoaderParams.model_validate(params).year}"}
+
+    @classmethod
     def resolve_source_with_context(
         cls,
         params: dict[str, Any],
@@ -326,11 +331,12 @@ class UrbanHeatLoader:
         cache_catalog_path: Path | None,
         cache_enabled: bool,
         source_update_mode: SourceUpdateMode,
-    ) -> ResolvedSource:
+        pinned: Mapping[str, ResolvedSource],
+    ) -> dict[str, ResolvedSource]:
         """Whether this deployment holds GRDI, read whatever ``source_update_mode``
         says: reuse skips ``derive``, so a copy put there later would go unseen."""
         p = UrbanHeatLoaderParams.model_validate(params)
-        return _grdi_source(p.year)
+        return {"": _grdi_source(p.year)}
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]

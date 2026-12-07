@@ -239,5 +239,6 @@ def _remote_osm_source_changed(
         cache_catalog_path=plane.path,
         cache_enabled=bool(deployment is not None and deployment.cache.enabled),
         source_update_mode="check_for_updates",
-    )
+        pinned={},
+    )[""]
     return bool(resolved.identity_sha256 != pin.identity_sha256)

@@ -35,15 +35,17 @@ def test_remote_osm_preflight_compares_against_successful_project_pin(
     monkeypatch: pytest.MonkeyPatch, resolved_identity: str, changed: bool
 ) -> None:
     def resolve(params, **kwargs):
-        return ResolvedSource(
-            source_key="selector",
-            provider="osm_extract",
-            source_uri="https://example.test/extract.osm.pbf",
-            identity_sha256=resolved_identity,
-            validator_value="validator",
-            resolved_at=datetime.now(UTC),
-            metadata={"extract_id": "extract"},
-        )
+        return {
+            "": ResolvedSource(
+                source_key="selector",
+                provider="osm_extract",
+                source_uri="https://example.test/extract.osm.pbf",
+                identity_sha256=resolved_identity,
+                validator_value="validator",
+                resolved_at=datetime.now(UTC),
+                metadata={"extract_id": "extract"},
+            )
+        }
 
     monkeypatch.setattr(OsmLoader, "resolve_source_with_context", resolve)
     plane = SimpleNamespace(

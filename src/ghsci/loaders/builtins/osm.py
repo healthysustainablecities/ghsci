@@ -38,6 +38,7 @@ import logging
 import math
 import shutil
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -1083,7 +1084,8 @@ class OsmLoader:
             cache_catalog_path=cache_catalog_path,
             cache_enabled=cache_enabled,
             source_update_mode="use_available",
-        )
+            pinned={},
+        )[""]
         if resolved.provider != "osm_extract":
             return
         validated = OsmLoaderParams.model_validate(merged)
@@ -1115,6 +1117,27 @@ class OsmLoader:
         )
 
     @classmethod
+    def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
+        """The one OSM source: an operator file by path, else the extract that
+        covers the AOI from the chosen provider."""
+        source_path = params.get("source_path")
+        if source_path is not None:
+            return {"": tagged_digest("osm_local", str(Path(source_path).resolve()))}
+        aoi_bbox = params.get("aoi_bbox")
+        if aoi_bbox is None:
+            raise ValueError(
+                "OsmLoader.resolve_source: Mode B (auto-fetch) requires "
+                "params.aoi_bbox. Set source_path or aoi_bbox."
+            )
+        return {
+            "": tagged_digest(
+                "osm_extract_selector_v1",
+                [float(value) for value in aoi_bbox],
+                str(params.get("osm_extract_source", "Geofabrik")),
+            )
+        }
+
+    @classmethod
     def resolve_source_with_context(
         cls,
         params: dict[str, Any],
@@ -1122,9 +1145,28 @@ class OsmLoader:
         cache_catalog_path: Path | None,
         cache_enabled: bool,
         source_update_mode: SourceUpdateMode,
-    ) -> ResolvedSource:
+        pinned: Mapping[str, ResolvedSource],
+    ) -> dict[str, ResolvedSource]:
         """Select one immutable OSM source for fingerprinting and fetching."""
+        return {
+            "": cls._resolve_source(
+                params,
+                cache_catalog_path=cache_catalog_path,
+                cache_enabled=cache_enabled,
+                source_update_mode=source_update_mode,
+            )
+        }
 
+    @classmethod
+    def _resolve_source(
+        cls,
+        params: dict[str, Any],
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+        source_update_mode: SourceUpdateMode,
+    ) -> ResolvedSource:
+        selector = cls.source_selector(params)[""]
         source_path = params.get("source_path")
         if source_path is not None:
             path = Path(source_path)
@@ -1134,7 +1176,7 @@ class OsmLoader:
                 )
             content_sha256 = sha256_file(path)
             return ResolvedSource(
-                source_key=tagged_digest("osm_local", str(path.resolve())),
+                source_key=selector,
                 provider="operator",
                 source_uri=str(path.resolve()),
                 identity_sha256=content_sha256,
@@ -1142,12 +1184,7 @@ class OsmLoader:
                 resolved_at=datetime.now(UTC),
                 metadata={"fetch_mode": "operator"},
             )
-        aoi_bbox = params.get("aoi_bbox")
-        if aoi_bbox is None:
-            raise ValueError(
-                "OsmLoader.resolve_source: Mode B (auto-fetch) requires "
-                "params.aoi_bbox. Set source_path or aoi_bbox."
-            )
+        aoi_bbox = params["aoi_bbox"]
         extract_source = str(params.get("osm_extract_source", "Geofabrik"))
         resolution = _resolve_auto_extract_for_policy(
             aoi_bbox,
@@ -1156,11 +1193,6 @@ class OsmLoader:
             cache_catalog_path=cache_catalog_path,
             cache_enabled=cache_enabled,
             source_update_mode=source_update_mode,
-        )
-        selector = tagged_digest(
-            "osm_extract_selector_v1",
-            [float(value) for value in aoi_bbox],
-            extract_source,
         )
         identity_sha256 = tagged_digest(
             "osm_extract",
@@ -1214,11 +1246,12 @@ class OsmLoader:
         if ctx.resolved_source is None:
             ctx = ctx.model_copy(
                 update={
-                    "resolved_source": self.resolve_source_with_context(
+                    "resolved_sources": self.resolve_source_with_context(
                         ctx.params,
                         cache_catalog_path=ctx.cache_catalog_path,
                         cache_enabled=ctx.cache_enabled,
                         source_update_mode=ctx.source_update_mode,
+                        pinned={},
                     )
                 }
             )

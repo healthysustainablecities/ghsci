@@ -155,7 +155,7 @@ def test_prefetch_source_lands_resolved_extract_under_cache_dir(
     monkeypatch.setattr(
         OsmLoader,
         "resolve_source_with_context",
-        classmethod(lambda cls, params, **kwargs: fake_resolve(params, **kwargs)),
+        classmethod(lambda cls, params, **kwargs: {"": fake_resolve(params, **kwargs)}),
     )
     monkeypatch.setattr(osm_module, "_land_osm_extract", fake_land)
 
@@ -185,7 +185,7 @@ def test_prefetch_leaves_a_pinned_extract_that_left_the_cache_to_the_loader(
     monkeypatch.setattr(
         OsmLoader,
         "resolve_source_with_context",
-        classmethod(lambda cls, params, **kwargs: resolved),
+        classmethod(lambda cls, params, **kwargs: {"": resolved}),
     )
     monkeypatch.setattr(
         "httpx.stream", lambda method, url, **kwargs: _FakeStream(calls, url)

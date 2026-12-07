@@ -45,6 +45,7 @@ wrote stays current, and the next run tries again.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, ClassVar, Literal
@@ -215,6 +216,10 @@ class _HotSeasonLayer:
         return params | resolved
 
     @classmethod
+    def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
+        return {"": f"{cls.TYPE}/{cls.PARAMS.model_validate(params).year}"}
+
+    @classmethod
     def resolve_source_with_context(
         cls,
         params: dict[str, Any],
@@ -222,11 +227,14 @@ class _HotSeasonLayer:
         cache_catalog_path: Path | None,
         cache_enabled: bool,
         source_update_mode: SourceUpdateMode,
-    ) -> ResolvedSource:
+        pinned: Mapping[str, ResolvedSource],
+    ) -> dict[str, ResolvedSource]:
         """The season and its scenes, searched whatever ``source_update_mode`` says:
         reuse skips ``derive``, so a list read only there could never move the key,
         and a new scene would go unseen."""
-        return cls._source(cls.PARAMS.model_validate(params), datetime.now(UTC).date())
+        return {
+            "": cls._source(cls.PARAMS.model_validate(params), datetime.now(UTC).date())
+        }
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]

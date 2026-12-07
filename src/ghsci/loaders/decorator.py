@@ -183,6 +183,13 @@ def _validate_methods(cls: type, spec: LoaderSpec) -> None:
     present = [callable(getattr(cls, name, None)) for name in required]
     if not (any(present) if spec.provider == "derived" else all(present)):
         raise LoaderDefinitionError(f"{cls.__name__} must implement {required!r}")
+    if hasattr(cls, "resolve_source_with_context") and not hasattr(
+        cls, "source_selector"
+    ):
+        raise LoaderDefinitionError(
+            f"{cls.__name__} resolves its source, so it must name it: "
+            "implement 'source_selector'"
+        )
     calls: dict[str, tuple[int, dict[str, Any], bool]] = {
         "derive": (2, {}, True),
         "derive_columnar": (2, {}, True),
@@ -194,12 +201,14 @@ def _validate_methods(cls: type, spec: LoaderSpec) -> None:
         "key_params": (1, {}, False),
         "external_file_reports": (1, {}, False),
         "build_filters": (1, {}, False),
+        "source_selector": (1, {}, False),
         "resolve_source_with_context": (
             1,
             {
                 "cache_catalog_path": None,
                 "cache_enabled": True,
                 "source_update_mode": "use_available",
+                "pinned": {},
             },
             False,
         ),

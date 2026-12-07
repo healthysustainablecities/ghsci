@@ -661,7 +661,8 @@ def test_a_grdi_copy_put_there_later_moves_the_source(
             cache_catalog_path=None,
             cache_enabled=False,
             source_update_mode="use_available",
-        )
+            pinned={},
+        )[""]
 
     before = source()
     # GRDI alone: the season and the scenes are the layers' sources

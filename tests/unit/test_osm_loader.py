@@ -79,6 +79,7 @@ def test_osm_source_resolution_no_source_path_no_aoi_raises() -> None:
             cache_catalog_path=None,
             cache_enabled=False,
             source_update_mode="use_available",
+            pinned={},
         )
 
 
@@ -93,13 +94,14 @@ def test_osm_source_resolution_streams_and_matches_sha256(tmp_path: Path) -> Non
         "cache_catalog_path": None,
         "cache_enabled": False,
         "source_update_mode": "use_available",
+        "pinned": {},
     }
-    fp1 = OsmLoader.resolve_source_with_context(
-        {"source_path": str(pbf)}, **kwargs
-    ).identity_sha256
+    fp1 = OsmLoader.resolve_source_with_context({"source_path": str(pbf)}, **kwargs)[
+        ""
+    ].identity_sha256
     fp1_again = OsmLoader.resolve_source_with_context(
         {"source_path": str(pbf)}, **kwargs
-    ).identity_sha256
+    )[""].identity_sha256
     assert fp1 == fp1_again
     assert len(fp1) == 64  # sha256 hex
 
@@ -420,13 +422,14 @@ def test_osm_source_resolution_mode_b_uses_extract_id_and_typed_md5(
         "cache_catalog_path": None,
         "cache_enabled": False,
         "source_update_mode": "use_available",
+        "pinned": {},
     }
     fp1 = OsmLoader.resolve_source_with_context(
         {"aoi_bbox": (7.41, 43.72, 7.43, 43.74)}, **kwargs
-    ).identity_sha256
+    )[""].identity_sha256
     fp2 = OsmLoader.resolve_source_with_context(
         {"aoi_bbox": (7.41, 43.72, 7.43, 43.74)}, **kwargs
-    ).identity_sha256
+    )[""].identity_sha256
     assert fp1 == fp2
     assert len(fp1) == 64  # sha256 hex
 
@@ -437,7 +440,7 @@ def test_osm_source_resolution_mode_b_uses_extract_id_and_typed_md5(
     monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve_changed)
     fp3 = OsmLoader.resolve_source_with_context(
         {"aoi_bbox": (7.41, 43.72, 7.43, 43.74)}, **kwargs
-    ).identity_sha256
+    )[""].identity_sha256
     assert fp3 != fp1
 
 
@@ -451,6 +454,7 @@ def test_osm_source_resolution_mode_b_requires_aoi_bbox() -> None:
             cache_catalog_path=None,
             cache_enabled=False,
             source_update_mode="use_available",
+            pinned={},
         )
 
 
@@ -750,10 +754,11 @@ def test_osm_pinned_bytes_refuse_a_validator_that_outlived_its_file(
         cache_catalog_path=tmp_path / "global.sqlite",
         cache_enabled=True,
         source_update_mode="use_available",
-    )
+        pinned={},
+    )[""]
     assert resolved.content_sha256 == pinned_sha256
     ctx = _make_ctx(tmp_path).model_copy(
-        update={"cache_dir": tmp_path / "cache", "resolved_source": resolved}
+        update={"cache_dir": tmp_path / "cache", "resolved_sources": {"": resolved}}
     )
     ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
 

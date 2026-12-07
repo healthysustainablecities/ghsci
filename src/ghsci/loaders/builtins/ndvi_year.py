@@ -45,6 +45,7 @@ stays current, and the next run tries again.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -160,6 +161,11 @@ class NdviYearLoader:
         return params | {"acquisition_bounds": acquisition.bounds}
 
     @classmethod
+    def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
+        p = NdviYearLoaderParams.model_validate(params)
+        return {"": f"{p.collection}/{p.year}"}
+
+    @classmethod
     def resolve_source_with_context(
         cls,
         params: dict[str, Any],
@@ -167,14 +173,15 @@ class NdviYearLoader:
         cache_catalog_path: Path | None,
         cache_enabled: bool,
         source_update_mode: SourceUpdateMode,
-    ) -> ResolvedSource:
+        pinned: Mapping[str, ResolvedSource],
+    ) -> dict[str, ResolvedSource]:
         """The scene list, searched whatever ``source_update_mode`` says: reuse
         skips ``derive``, so a list read only there could never move the key, and
         a new scene would go unseen."""
         p = NdviYearLoaderParams.model_validate(params)
         if p.acquisition_bounds is None:
             raise ValueError("NdviYearLoader: resolve_runtime_params must run first")
-        return _scene_source(p, p.acquisition_bounds)
+        return {"": _scene_source(p, p.acquisition_bounds)}
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
