@@ -169,7 +169,7 @@ export function taskStatus(
 			if (!task.isDownload) return { icon: 'done', text: duration ?? 'Completed' };
 			// A download step that fetched nothing found its file already here.
 			const bytes = task.bytesDownloaded || task.download?.bytesTotal || task.download?.bytesDone;
-			if (!bytes) return { icon: 'cached', text: 'Already downloaded' };
+			if (!bytes) return { icon: 'cached', text: 'Cached' };
 			return { icon: 'done', text: [megabytes(bytes), duration].filter(Boolean).join(' · ') };
 		}
 		case 'failed':
