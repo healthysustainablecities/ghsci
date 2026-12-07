@@ -1,8 +1,11 @@
 # 22. A raster an index reads is a loader of its own
 
 - **Status:** Accepted — 2026-12-05 (design approved by the owner). Stages 1 and 2 built:
-  the year's NDVI and the two hot-season composites. The Data page and the map (stages 3
-  and 4) are not built.
+  the year's NDVI and the two hot-season composites. Stage 3 (2026-12-07) lists on the
+  Data page the datasets the scenes come from, not the composites: a composite is a
+  processed product and that page is the inventory of what was downloaded
+  (`docs/superpowers/specs/2026-12-07-data-page-remote-reads-design.md`). The map (stage 4)
+  is not built.
 - **Deciders:** Rossano (owner)
 - **Related:** [ADR 0019](0019-green-space-and-urban-heat-from-open-imagery.md) (green space
   and urban heat from open imagery), which this revises in one point;

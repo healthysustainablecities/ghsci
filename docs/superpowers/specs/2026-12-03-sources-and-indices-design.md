@@ -286,7 +286,9 @@ Processing
   proposed as separate work. The reviews showed what it takes: source rows are never
   rewritten and are written at the start of a run, so a changed citation is a second
   row, and the credits and the report read rows by slot.
-- **Data page.** A "Layers" block, read from the project's current sentinel features of
+- **Data page.** *Replaced on 2026-12-07 by the owner's ruling: the page lists the
+  datasets the scenes come from, not the composites
+  (`2026-12-07-data-page-remote-reads-design.md`). As first written:* A "Layers" block, read from the project's current sentinel features of
   the layer types: name, period, scenes used, size, and the indices that name it as
   upstream. It is an addition to the assets route; the file recorder is not changed,
   and the size comes from the sentinel, not from the file system.
