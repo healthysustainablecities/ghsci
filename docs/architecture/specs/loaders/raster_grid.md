@@ -238,7 +238,9 @@ changes at the same path gets a fresh `ingestion_run` rather than silently
 rewriting canonical rows under stale lineage. The project pins the file: a
 refetch that serves other bytes is refused by name (`SourcePinUnavailable`,
 dataset `Population`) before it lands in the cache; a new copy reaches a pinned
-project only through the update check.
+project only through the update check. The pin is on the derived clip bytes (the
+fetch revision is part of the selector), so a library upgrade that changes them
+needs "Check for source updates".
 
 `external_file_reports` (optional runner hook) reports the raster at
 `source_path` for the raw-zone `catalog.file_asset` inventory; the runner

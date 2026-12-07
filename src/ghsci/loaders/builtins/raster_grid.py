@@ -934,7 +934,10 @@ class RasterGridLoader:
                     "RasterGridLoader: the fetch request is not planned yet "
                     "(source_selector_params runs first)"
                 )
-            from ghsci.loaders.builtins._population_fetch import bbox_key
+            from ghsci.loaders.builtins._population_fetch import (
+                bbox_key,
+                fetch_revision,
+            )
 
             product = resolve_fetch_product(
                 PopulationFetchSpec.model_validate(params["fetch"])
@@ -942,6 +945,7 @@ class RasterGridLoader:
             return {
                 "": tagged_digest(
                     "population_fetch_v1",
+                    str(fetch_revision(product["provider"])),
                     product["dataset_id"],
                     str(product["year"]),
                     bbox_key(tuple(request["bbox"])),

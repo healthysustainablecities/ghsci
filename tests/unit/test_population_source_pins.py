@@ -134,3 +134,27 @@ def test_refetched_population_must_match_its_pin(
     with pytest.raises(SourcePinUnavailable) as loader:
         _resolve(other, pinned)
     assert loader.value.dataset == "Population"
+
+
+def test_a_fetch_revision_bump_is_a_new_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pin is on the clip's bytes, which a revision of the fetch can change: a
+    bump names another source (resolved fresh, pinned anew), never a pinned file
+    that no longer matches."""
+    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", _fake_ghsl_tile())
+    params = RasterGridLoader.resolve_runtime_params(
+        _fetch_params(tmp_path / "cache"), _region()
+    )
+    before = RasterGridLoader.source_selector(params)
+    pinned = _resolve(params)
+    monkeypatch.setattr(pf, "_FETCH_REVISION", {**pf._FETCH_REVISION, "ghsl": 99})
+    after = RasterGridLoader.source_selector(params)
+    assert after != before
+    # A pin is found by selector: the old one is not this source's.
+    assert pinned[""].source_key != after[""]
+    Path(params["source_path"]).write_bytes(b"rebuilt by the new revision")
+    assert (
+        _resolve(params)[""].identity_sha256
+        == hashlib.sha256(b"rebuilt by the new revision").hexdigest()
+    )
