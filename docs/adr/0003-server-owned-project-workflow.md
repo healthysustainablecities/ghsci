@@ -511,8 +511,18 @@ the terminal error state. A phase reaches `succeeded` only from `published` or
 | `blocked` / `pending` / `ready` | `skipped` | A required dependency failed |
 | `running` | `cancelling` | Cancellation |
 | `cancelling` | `cancelled` | Attempt terminal |
+| `running` / `waiting_retry` / `cancelling` | `failed` | Its phase ended `failed` or `unavailable` (2026-12-07) |
+| `pending` / `blocked` / `ready` | `skipped` | Its phase ended `failed` or `unavailable` (2026-12-07) |
+| any non-terminal | `cancelled` | Its phase ended `cancelled` (2026-12-07) |
 
 Terminal: `succeeded`, `failed`, `skipped`, `cancelled`.
+
+The last three rows are one rule, applied where a phase is completed
+(`complete_phase`), in its transaction: a phase that ends short settles the tasks
+it had not finished. Several paths end a phase short (a worker that died, a
+relaunch that ran out of attempts or raised, a launch that raised, a restart that
+found it mid-cancel) and only the first settled tasks, so a task could read
+`running` for good under a `failed` phase.
 
 ### Task attempt
 
@@ -523,7 +533,8 @@ Terminal: `succeeded`, `failed`, `skipped`, `cancelled`.
 | `running` | `succeeded` / `failed` | Reported with a matching `execution_token` |
 | `starting` / `running` | `interrupted` | Owned by an earlier `process_boot_id` |
 | `running` | `timed_out` | Timeout policy fired |
-| `starting` / `running` | `cancelled` | Cancellation |
+| `starting` / `running` | `cancelled` | Cancellation, or its phase ended `cancelled` |
+| `starting` / `running` | `interrupted` | Its phase ended `failed` or `unavailable` |
 
 Terminal: `succeeded`, `failed`, `interrupted`, `timed_out`, `cancelled`. A
 completion event whose `execution_token` is not current is **rejected**, not

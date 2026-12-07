@@ -940,6 +940,52 @@ def test_a_cancelled_phase_cancels_what_it_had_not_finished(
     }
 
 
+def test_stopping_a_phase_keeps_what_a_step_already_said_and_spares_its_siblings(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    workflow = _workflow(plane, project)
+    phase = _phase(plane, workflow.id)
+    sibling = _phase(plane, workflow.id, key="indicator_computation", position=200)
+    plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint="fp")
+    retrying, blocked = _tasks(plane, phase.id, ["osm", "network"], edges=[(1, 0)])
+    (other,) = _tasks(plane, sibling.id, ["walkability"])
+    plane.workflow.promote_ready_tasks(phase.id)
+    plane.workflow.claim_task(
+        retrying.id, attempt_id=str(uuid4()), token="t", boot_id="boot", now=NOW
+    )
+    plane.workflow.complete_task(
+        retrying.id,
+        status="waiting_retry",
+        token="t",
+        now=NOW,
+        error="the catalogue timed out",
+        next_attempt_at=NOW + timedelta(minutes=5),
+    )
+
+    assert plane.workflow.complete_phase(phase.id, status="failed", now=NOW)
+
+    kept = plane.workflow.get_task(retrying.id)
+    # why it was waiting says more than that its phase stopped
+    assert kept is not None and (kept.status, kept.error) == (
+        "failed",
+        "the catalogue timed out",
+    )
+    # a step behind another one never began
+    assert _statuses(plane, phase.id)["network"] == "skipped"
+    # another phase's steps are not this phase's to settle
+    untouched = plane.workflow.get_task(other.id)
+    assert untouched is not None and untouched.status == "pending"
+
+
+def test_a_cancelled_phase_closes_its_open_attempts_as_cancelled(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    phase_id, (_, running, _, _) = _left_mid_flight(plane, project)
+    assert plane.workflow.complete_phase(phase_id, status="cancelled", now=NOW)
+    attempt = plane.workflow.get_current_attempt(running)
+    assert attempt is not None and attempt.status == "cancelled"
+
+
 def test_a_phase_that_succeeds_or_was_already_settled_touches_no_step(
     plane: SqliteControlPlane, project: str
 ) -> None:

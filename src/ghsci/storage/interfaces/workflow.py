@@ -408,8 +408,9 @@ class WorkflowRepository(Protocol):
         A verdict that ends the phase short (``failed``, ``cancelled``,
         ``unavailable``) settles its unfinished tasks in the same transaction: one
         that had begun is ``failed``, one that had not is ``skipped``, and under
-        ``cancelled`` both are ``cancelled``. No task stays ``running`` or waiting
-        under a stopped phase, whichever path stopped it.
+        ``cancelled`` both are ``cancelled``; their open attempts are closed. So a
+        phase is not left stopped over a task that reads as running or waiting,
+        whichever path stopped it.
         """
         ...
 

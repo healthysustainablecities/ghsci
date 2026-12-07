@@ -561,13 +561,24 @@ class WorkerHandle:
                 "run state"
             )
         now = datetime.now(UTC)
-        # Settle the worker's in-flight tasks (worker-specific); the shared run-end
-        # pair (complete_run → clear cancellation) is delegated below.
+        # Settle the worker's unfinished tasks; the shared run-end pair
+        # (complete_run → clear cancellation) is delegated below. The verdicts are
+        # the ones a stopped phase gives its tasks (``complete_phase``): what was
+        # running did not finish, and carries the reason the worker stopped, which
+        # only this path knows; what never started did not run. A step that never
+        # started used to be failed with it, and a crash then listed every later
+        # step as a failed one, burying the step that was cut.
+        unstarted: Literal["cancelled", "skipped"] = (
+            "cancelled" if cancelled else "skipped"
+        )
         try:
             for task in self._backend.task.list_for_run(self.run_id):
                 if task.status in _NON_TERMINAL_TASK:
                     self._backend.task.complete_task(
-                        task.id, status=status, completed_at=now, error=err
+                        task.id,
+                        status=status if task.status == "running" else unstarted,
+                        completed_at=now,
+                        error=err,
                     )
         except Exception:
             _log.exception(

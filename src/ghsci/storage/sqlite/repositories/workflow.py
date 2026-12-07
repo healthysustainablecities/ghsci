@@ -492,16 +492,18 @@ class SqliteWorkflowRepository:
 
         A step that had begun did not finish (``failed``); one that had not begun
         did not run (``skipped``); under a cancelled phase both are ``cancelled``.
-        Their open attempts are closed, so a late answer from one is refused as
-        any answer for a settled step is.
+        Their open attempts are closed (``cancelled`` with the phase, else
+        ``interrupted``), so a late answer from one is refused as any answer for a
+        settled step is. It settles what the phase holds at this moment: an
+        executor that outlives the verdict is its launcher's to stop.
         """
         phase = to_uuid_text(phase_run_id)
         at = to_timestamp_text(now)
         self._con.execute(
-            "UPDATE task_attempts SET status = 'interrupted', completed_at = ? "
+            "UPDATE task_attempts SET status = ?, completed_at = ? "
             "WHERE status IN ('starting', 'running') AND task_run_id IN ("
             "  SELECT id FROM task_runs WHERE phase_run_id = ?)",
-            (at, phase),
+            ("cancelled" if cancelled else "interrupted", at, phase),
         )
         for begun, settled, reason in (
             (True, "failed", "the phase stopped before this step finished"),
