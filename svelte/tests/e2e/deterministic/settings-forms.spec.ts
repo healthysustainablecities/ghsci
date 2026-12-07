@@ -51,7 +51,7 @@ test('green space shows its defaults and every edit reaches the draft', async ({
 	await expect(page.getByLabel('Greenness threshold')).toHaveValue('0.2');
 	await expect(page.getByLabel('Maximum cloud cover')).toHaveValue('90');
 	await expect(page.getByLabel('Imagery year')).toHaveValue('');
-	await expect(page.getByRole('combobox', { name: 'Method' })).toContainText('Reviewed');
+	await expect(page.getByRole('combobox', { name: 'Method' })).toContainText('Legacy replica');
 	await expectNoViolations(page, 'green space, advanced settings open');
 
 	await page.getByLabel('Greenness threshold').fill('0.25');
@@ -60,8 +60,8 @@ test('green space shows its defaults and every edit reaches the draft', async ({
 		max_scene_cloud_pct: 90
 	});
 	await page.getByRole('combobox', { name: 'Method' }).click();
-	await page.getByRole('option', { name: 'Legacy replica' }).click();
-	await expect.poll(last).toMatchObject({ method: 'legacy_ee' });
+	await page.getByRole('option', { name: 'Reviewed' }).click();
+	await expect.poll(last).toMatchObject({ method: 'reviewed' });
 });
 
 test('the open-space threshold reaches the draft, and its value is labelled', async ({ page }) => {

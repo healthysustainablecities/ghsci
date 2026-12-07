@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+	LAYER_ROLES,
+	LOADER_ORDER,
 	PHASES,
 	REASONS,
 	affectedLine,
@@ -259,5 +261,44 @@ describe('affectedLine', () => {
 
 	it('is empty when nothing is named', () => {
 		expect(affectedLine([])).toBe('');
+	});
+});
+
+describe('raster layers', () => {
+	it("names the year's NDVI as a layer and green space as what measures it", () => {
+		expect(loaderStepName('derived.ndvi_year.derive')).toBe('NDVI, year (Sentinel-2)');
+		expect(loaderStepName('derived.greenness.derive')).toBe('Measure vegetation greenness');
+	});
+
+	it('builds a layer just before the step that reads it', () => {
+		expect(LAYER_ROLES).toContain('ndvi_year');
+		expect(LOADER_ORDER.indexOf('ndvi_year')).toBe(LOADER_ORDER.indexOf('greenness') - 1);
+	});
+
+	it('names the two hot-season layers and builds them before urban heat', () => {
+		expect(loaderStepName('derived.s2_hot_season.derive')).toBe(
+			'Vegetation and built-up, hot season (Sentinel-2)'
+		);
+		expect(loaderStepName('derived.landsat_hot_season.derive')).toBe(
+			'Surface temperature, hot season (Landsat)'
+		);
+		for (const role of ['s2_hot_season', 'landsat_hot_season']) {
+			expect(LAYER_ROLES).toContain(role);
+			expect(LOADER_ORDER.indexOf(role)).toBeGreaterThan(-1);
+			expect(LOADER_ORDER.indexOf(role)).toBeLessThan(LOADER_ORDER.indexOf('urban_heat'));
+		}
+		const line = affectedLine([
+			{ node: 'loader:s2_hot_season', kind: 'loader', status: 'will_update', reason_codes: [] },
+			{ node: 'loader:landsat_hot_season', kind: 'loader', status: 'will_update', reason_codes: [] }
+		]);
+		expect(line).toContain('Vegetation and built-up, hot season');
+		expect(line).toContain('Surface temperature, hot season');
+	});
+
+	it('names the layer in what a run would update', () => {
+		const line = affectedLine([
+			{ node: 'loader:ndvi_year', kind: 'loader', status: 'will_update', reason_codes: [] }
+		]);
+		expect(line).toContain('NDVI, year');
 	});
 });

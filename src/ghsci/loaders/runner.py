@@ -823,7 +823,7 @@ class LoaderRunner:
         inaccessible. Loaders without external content simply don't declare
         the method. ``resolve_source_with_context`` supersedes it for loaders
         that select their source once per attempt and read what they selected
-        (OSM's pinned extract, greenness's scene list).
+        (OSM's pinned extract, a layer loader's scene list).
 
         The returned ``input_fingerprint`` (params + upstream identity +
         source content) is also the Tier-2 artifact cache key — computed

@@ -15,6 +15,7 @@ import shapely.geometry as sg
 from ghsci.loaders.builtins._open_space_def import LEGACY
 from ghsci.loaders.builtins.open_space import (
     _OS,
+    PUBLIC_GEOMETRY_KEY,
     OpenSpaceLoader,
     _area_ha,
     _cluster_public_aos,
@@ -27,6 +28,7 @@ from ghsci.loaders.builtins.open_space import (
     _is_included,
     _is_public_by_tags,
     _is_water_feature,
+    _public_part,
     _roundness,
 )
 
@@ -248,6 +250,29 @@ def test_cluster_dissolves_touching_public_parks_into_one_aos() -> None:
     assert len(aos) == 2
     sizes = sorted(len(a.members) for a in aos)
     assert sizes == [1, 2]
+
+
+def test_a_park_with_a_school_plot_inside_keeps_its_public_part() -> None:
+    """Legacy's ``geom_public``: where legacy measures the park's NDVI."""
+    park = _os(sg.box(0, 0, 400, 400), {"leisure": "park"}, idx=0)
+    plot = _os(
+        sg.box(100, 100, 200, 200), {"leisure": "park", "amenity": "school"}, idx=1
+    )
+    spaces = [park, plot]
+    _flag_morphology(spaces, D)
+    _flag_acceptable_linear(spaces, D)
+    _flag_within_public(spaces)
+    (aos,) = _cluster_public_aos(spaces, D)
+    assert len(aos.members) == 2
+    assert aos.public_geom.equals(park.geom)
+    # the plot lies inside the park, so the public part is the whole area: no key
+    assert _public_part(aos, sg.box(0, 0, 400, 400), "EPSG:32628") == {}
+    # an area whose public members cover less than the whole does carry it
+    wider = sg.box(0, 0, 500, 400)
+    kept = _public_part(aos, wider, "EPSG:32628")
+    assert list(kept) == [PUBLIC_GEOMETRY_KEY]
+    back = shapely.from_wkb(bytes.fromhex(kept[PUBLIC_GEOMETRY_KEY]))
+    assert back.area < 1e-3  # degrees: stored in EPSG:4326 like the feature
 
 
 def test_tiny_public_area_below_threshold_not_emitted() -> None:

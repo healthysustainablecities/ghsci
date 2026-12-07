@@ -23,7 +23,11 @@ from typing import Any
 
 import duckdb
 
-from ghsci.storage._geojson import enrich_geojson, scenario_geojson
+from ghsci.storage._geojson import (
+    drawable_properties,
+    enrich_geojson,
+    scenario_geojson,
+)
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
@@ -827,7 +831,7 @@ class DuckdbFeatureRepository:
                         type_slug=r[1],
                         geometry=json.loads(geom_json),
                         name=r[3],
-                        properties=base_props,
+                        properties=drawable_properties(base_props),
                     )
                 )
             return enriched(out)

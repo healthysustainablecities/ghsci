@@ -335,6 +335,34 @@
 	],
 	"custom_areas_where": "Only the rows where",
 	"custom_areas_where_hint": "A condition on the file's columns, such as type == 'district'.",
+	"data_read_attribution": "Attribution",
+	"data_read_dataset": "Dataset",
+	"data_read_for": "Read for",
+	"data_read_layers": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} layer",
+				"countPlural=other": "{count} layers"
+			}
+		}
+	],
+	"data_read_license": "License",
+	"data_read_no_scene": "No scene found",
+	"data_read_note": "Scenes are read from the provider as they are needed: no file is kept.",
+	"data_read_provider": "Provider",
+	"data_read_scenes": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} scene",
+				"countPlural=other": "{count} scenes"
+			}
+		}
+	],
+	"data_read_when": "read {when}",
 	"date_choose": "Choose date",
 	"date_field_day": "dd",
 	"date_field_month": "mm",
@@ -631,6 +659,9 @@
 	"language_saved_account": "Saved to your account, so it follows you to other devices.",
 	"language_saved_browser": "Saved in this browser.",
 	"language_title": "Language",
+	"layer_landsat_hot_season": "Surface temperature, hot season",
+	"layer_ndvi_year": "NDVI, year",
+	"layer_s2_hot_season": "Vegetation and built-up, hot season",
 	"legend_about": "About {label}",
 	"legend_city_reference": "Whole city: {value}",
 	"legend_classes_hide": "Hide classes",
