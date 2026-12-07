@@ -2,13 +2,13 @@
 
 A composite never holds a scene longer than it takes to add it: each scene adds its
 usable pixels to a running sum and count, and the mean is read at the end. That is the
-published LPUGS composite (the annual mean NDVI of every clear observation), and it keeps
-memory at 12 bytes per output pixel whatever the number of scenes.
+published LPUGS composite (the annual mean NDVI of every clear observation), and it
+keeps memory at 12 bytes per output pixel whatever the number of scenes.
 
 Sentinel-2 L2A scene classification (SCL) decides which pixels are usable. The
 reviewed default masks the classes ``SCL_EXCLUDED`` (ADR 0019): no data (0),
 saturated or defective (1), cloud shadow (3), cloud of medium (8) or high (9)
-probability, and thin cirrus (10). Legacy's QA60 mask is ``ghsci.imagery.legacy_ee``'s.
+probability, and thin cirrus (10).
 """
 
 from __future__ import annotations
@@ -24,12 +24,10 @@ import numpy.typing as npt
 import rasterio
 
 from ghsci._abort import raise_if_aborted
+from ghsci.imagery.scl import SCL_EXCLUDED
 
 if TYPE_CHECKING:
-    from ghsci.imagery.read import Grid
-
-#: SCL classes that are not a clear observation of the ground.
-SCL_EXCLUDED: frozenset[int] = frozenset({0, 1, 3, 8, 9, 10})
+    from ghsci.imagery.grid import Grid
 
 #: Passes read at once unless a caller has measured more.
 DEFAULT_READS = 6
@@ -135,13 +133,11 @@ def build_composite[T](
     out: Path,
     *,
     layers: int = 1,
-    extent: npt.NDArray[np.bool_] | None = None,
     reads: int = DEFAULT_READS,
 ) -> int:
-    """The mean of each of ``scene``'s layers over ``items``, within ``extent`` when
-    given, as a GeoTIFF at ``out``: a band per layer, then each layer's observation
-    count. Up to ``reads`` items are read at once. Returns how many added a usable
-    pixel."""
+    """The mean of each of ``scene``'s layers over ``items``, as a GeoTIFF at ``out``:
+    a band per layer, then each layer's observation count. Up to ``reads`` items are
+    read at once. Returns how many added a usable pixel."""
 
     composites = [MeanComposite(grid.shape) for _ in range(layers)]
 
@@ -178,9 +174,6 @@ def build_composite[T](
             raise
     means = [composite.mean() for composite in composites]
     counts = [composite.count.astype(np.float32) for composite in composites]
-    if extent is not None:
-        means = [np.where(extent, mean, np.nan) for mean in means]
-        counts = [np.where(extent, count, 0) for count in counts]
     with rasterio.open(out, "w", **grid.profile(2 * layers, "float32", np.nan)) as dst:
         dst.write(np.stack(means + counts))
     return max(composite.scenes_used for composite in composites)

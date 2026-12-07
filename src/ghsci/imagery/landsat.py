@@ -21,7 +21,8 @@ import numpy.typing as npt
 
 from ghsci.imagery import planetary, stac
 from ghsci.imagery.composite import Layers
-from ghsci.imagery.read import Grid, Lattice, common_grid, read_window, tile_window
+from ghsci.imagery.grid import Grid
+from ghsci.imagery.read import Lattice, common_grid, read_window, tile_window
 
 if TYPE_CHECKING:
     from ghsci.caching import Cache

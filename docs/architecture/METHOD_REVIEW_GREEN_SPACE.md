@@ -208,8 +208,8 @@ judged by.
 of 818 public open spaces of at least 1 ha in the seven cities, 2 have a public part
 smaller than the whole (one in Copenhagen, one in Wellington), and no park changes side.
 Closed on 2026-12-03: the open-space loader keeps the public polygon where it is smaller,
-and the `legacy_ee` recipe measures the park on it. It is part of that recipe, not a new
-switch. `reviewed` still measures the whole park.
+and both Earth Engine recipes (`legacy_ee`, `legacy_ee_scl`) measure the park on it. It is
+part of those recipes, not a new switch. `reviewed` still measures the whole park.
 
 ## Suggested order
 

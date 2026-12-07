@@ -118,7 +118,10 @@ Its Landsat scenes are read on their own 30 m pixels through the store too (`lan
 the quality band whole, the other seven files where it shows a clear pixel. A second project on a
 city, a rebuilt composite or a repair (`force_refresh`) downloads no image block; a repair also
 leaves WorldPop's age files and the climate zone clip where they are, which only `force_redownload`
-fetches again. Green's `legacy_ee` does not use the store.
+fetches again. Green's two Earth Engine methods (`legacy_ee`, `legacy_ee_scl`) do not use the store: Earth Engine returns
+the finished raster, which goes into the durable artifact cache below under a key of the recipe version (`ee-1`), the
+method, the region, the grid and the scene ids Earth Engine returns for the year. A new or reprocessed scene changes the
+key; an identical re-apply reads nothing.
 
 Urban heat's first runs through it (2026-11-17, the hot season of 2025, `tests/perf/heat_probe.py`,
 imagery only):

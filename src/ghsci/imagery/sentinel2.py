@@ -16,14 +16,13 @@ from rasterio.windows import Window
 
 from ghsci.imagery import stac
 from ghsci.imagery.composite import (
-    SCL_EXCLUDED,
     Layers,
     clear_pixels,
     normalised_difference,
     reflectance,
 )
+from ghsci.imagery.grid import Grid
 from ghsci.imagery.read import (
-    Grid,
     Lattice,
     common_grid,
     read_band,
@@ -31,6 +30,7 @@ from ghsci.imagery.read import (
     read_window,
     tile_window,
 )
+from ghsci.imagery.scl import SCL_EXCLUDED
 
 if TYPE_CHECKING:
     from ghsci.caching import Cache

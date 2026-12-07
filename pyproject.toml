@@ -121,6 +121,8 @@ dependencies = [
     # numerical stack quiet and reproducible until those upstreams migrate.
     "numpy>=2.3.0,<2.6",
     "pandas>=2.3.0",                   # everywhere tabular
+    # green index: Earth Engine builds the yearly NDVI average (ADR 0023)
+    "earthengine-api>=1.7.53",
 
     # NOTE no plotting dependency. matplotlib was declared here for M12 report
     # figures and removed again: reports are not built (there is no reports
@@ -655,5 +657,7 @@ module = [
     # authlib ships no py.typed. Used only for the OAuth protocol pieces
     # (auth/oauth.py); joserfc, which it pulls in for JWT work, IS typed.
     "authlib.*",
+    # httplib2 (earthengine-api's transport) ships no py.typed; only its error base is used.
+    "httplib2.*",
 ]
 ignore_missing_imports = true
