@@ -8,6 +8,7 @@ import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
+import { decodeRaster } from '#lib/components/layers/raster.js';
 
 // These mirror the backend response models 1:1, so source them from the generated
 // OpenAPI client (`components['schemas']`) rather than re-declaring them — that way
@@ -65,6 +66,32 @@ export function layerGeojsonQuery(
 				})
 			) as GeoJSON.FeatureCollection
 	}));
+}
+
+/** One band of a raster layer, whole (`LayerManifestEntry.raster_url`, which names
+ *  the layer's file: another file is another address, so this never goes stale). */
+export function layerRasterQuery(url: () => string | null) {
+	return createQuery(() => {
+		const address = url();
+		const parsed = address ? new URL(address, 'http://local') : null;
+		const [, project_id, , type_slug] = parsed?.pathname.split('/').slice(3) ?? [];
+		return {
+			queryKey: ['layer-raster', address],
+			enabled: browser && !!address,
+			staleTime: Infinity,
+			// Decoded once per answer, for the picture, the legend and the pointer.
+			select: decodeRaster,
+			queryFn: async () =>
+				unwrap(
+					await api.GET('/api/v1/projects/{project_id}/layers/{type_slug}/raster', {
+						params: {
+							path: { project_id, type_slug },
+							query: { v: parsed?.searchParams.get('v') ?? undefined }
+						}
+					})
+				)
+		};
+	});
 }
 
 /** Terminal run statuses — once reached, polling stops. */

@@ -148,6 +148,7 @@ def _materialized_blob(pid: ProjectId, version: str) -> dict[str, Any]:
             LayerManifestEntry(
                 type_slug="grid_cell",
                 name="Population",
+                theme="population",
                 transport="geojson",
                 count=42,
                 render_as="fill",
