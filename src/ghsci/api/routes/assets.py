@@ -1,5 +1,6 @@
 """``GET /api/v1/projects/{project_id}/assets`` — the project's file-asset
-inventory (the "Data" page).
+inventory (the "Data" page), and the satellite scenes it read, of which no
+file is kept (``reads``; see :func:`asset_reads`).
 
 Lists ``catalog.file_asset`` rows (newest-first), each joined with its
 ``catalog.data_source`` citation block so the UI can show provenance
@@ -19,7 +20,7 @@ source block is subject to the allocation-manifest precedence rule below.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import PurePath
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -202,9 +203,10 @@ class AssetRead(BaseModel):
     source_url: HttpUrl
     period_from: date | None = None
     period_to: date | None = None
+    """The last day read (the layer stores the day after it)."""
     scenes_found: int
-    scenes_used: int
-    """Scenes that had a clear pixel over the region."""
+    """Images the catalogue gave for the region and the period: one per tile of a
+    satellite pass."""
     ingest: AssetIngest | None = None
 
 
@@ -387,7 +389,6 @@ def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
     ]
     if not features:
         return []
-    sources = {source.id: source for source in project_backend.source_catalog.list()}
     runs = {
         run.id: run
         for run in project_backend.ingestion_run.list_by_ids(
@@ -398,23 +399,19 @@ def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
     for feature in features:
         facts = feature.attributes_json
         dataset = LAYER_DATASETS[feature.type_slug]
-        # what was credited when the layer was read, which the table may since
-        # have reworded
-        source = sources.get(feature.source_id)
-        period = facts.get("period") or [None, None]
+        start, end = facts.get("period") or (None, None)
         run = runs.get(feature.ingestion_run_id)
         reads.append(
             AssetRead(
                 layer=feature.type_slug,
-                dataset=source.title if source else dataset.title,
+                dataset=dataset.title,
                 provider=dataset.provider,
-                attribution=source.attribution if source else dataset.attribution,
-                license=source.license if source else dataset.licence,
+                attribution=dataset.attribution,
+                license=dataset.licence,
                 source_url=HttpUrl(dataset.url),
-                period_from=period[0],
-                period_to=period[1],
+                period_from=start,
+                period_to=date.fromisoformat(end) - timedelta(days=1) if end else None,
                 scenes_found=facts.get("scenes_found", 0),
-                scenes_used=facts.get("scenes_with_clear_pixels", 0),
                 ingest=(
                     AssetIngest.model_validate(run, from_attributes=True)
                     if run is not None
@@ -436,8 +433,8 @@ async def list_assets(
     request: Request,
     zone: Annotated[FileAssetZone | None, Query()] = None,
 ) -> Response:
-    """The project's file-asset inventory, newest-first, and the satellite
-    scenes it read (``reads``); ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the
+    """The project's file-asset inventory, newest-first, and the satellite scenes
+    it read (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the
     project DB."""
 
     def _build() -> AssetListResponse:

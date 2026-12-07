@@ -366,8 +366,8 @@ def test_assets_listing_gives_the_satellite_scenes_read_with_the_raw_files(
         assert read["layer"] == "ndvi_year"
         assert read["dataset"] == "Sentinel-2 L2A"
         assert read["provider"] != "derived"
-        assert (read["period_from"], read["period_to"]) == ("2025-01-01", "2026-01-01")
-        assert (read["scenes_found"], read["scenes_used"]) == (279, 270)
+        assert (read["period_from"], read["period_to"]) == ("2025-01-01", "2025-12-31")
+        assert read["scenes_found"] == 279
         # the run is not found: the page shows the read without it
         assert read["ingest"] is None
     served = client.get(f"/api/v1/projects/{pid}/assets", params={"zone": "serving"})

@@ -2165,8 +2165,8 @@ export interface paths {
         };
         /**
          * List Assets
-         * @description The project's file-asset inventory, newest-first, and the satellite
-         *     scenes it read (``reads``); ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the
+         * @description The project's file-asset inventory, newest-first, and the satellite scenes
+         *     it read (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the
          *     project DB.
          */
         get: operations["list_assets"];
@@ -2929,8 +2929,6 @@ export interface components {
             period_to?: string | null;
             /** Scenes Found */
             scenes_found: number;
-            /** Scenes Used */
-            scenes_used: number;
             ingest?: components["schemas"]["AssetIngest"] | null;
         };
         /**

@@ -566,7 +566,7 @@
 											{#if read.scenes_found === 0}
 												{m.data_read_no_scene()}
 											{:else}
-												{m.data_read_used({ used: read.scenes_used, found: read.scenes_found })}
+												{m.data_read_scenes({ count: read.scenes_found })}
 											{/if}
 										</span>
 										{#if read.ingest?.completed_at}

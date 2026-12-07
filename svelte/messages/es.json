@@ -312,7 +312,7 @@
 	],
 	"data_read_license": "Licencia",
 	"data_read_no_scene": "No se encontró ninguna escena",
-	"data_read_note": "Escenas con algún píxel despejado sobre la región, de las encontradas. Se leen del proveedor a medida que se necesitan: no se guarda ningún archivo.",
+	"data_read_note": "Las escenas se leen del proveedor a medida que se necesitan: no se guarda ningún archivo.",
 	"data_read_provider": "Proveedor",
 	"data_read_scenes": [
 		{
@@ -324,8 +324,7 @@
 			}
 		}
 	],
-	"data_read_used": "{used} de {found} escenas",
-	"data_read_when": "leído el {when}",
+	"data_read_when": "leídas el {when}",
 	"date_choose": "Elegir la fecha",
 	"date_field_day": "dd",
 	"date_field_month": "mm",

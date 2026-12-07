@@ -13,7 +13,7 @@ export type AssetItem = components['schemas']['AssetItem'];
 export type AssetRead = components['schemas']['AssetRead'];
 type AssetList = components['schemas']['AssetListResponse'];
 
-/** The raw-zone inventory. 409s (`pipeline_running`) while a run holds the
+/** The raw-zone inventory and the scenes read. 409s (`pipeline_running`) while a run holds the
  *  project DB; invalidate `['project-assets', id]` after a build. */
 export function projectAssetsQuery(projectId: () => string) {
 	return createQuery(() => ({

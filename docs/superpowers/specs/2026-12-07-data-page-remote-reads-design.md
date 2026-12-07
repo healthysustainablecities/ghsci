@@ -36,8 +36,8 @@ What belongs here is the dataset the scenes come from.
 
 1. **A list of remote reads beside the files, grouped by dataset on the page.** The
    assets response gains `reads`: one entry per layer loader that has a current
-   feature, built from that feature (period, scenes), its source row (title,
-   attribution, licence) and the run that wrote it. Chosen: nothing new is stored, no
+   feature, built from that feature (period, scenes), the table that names each
+   layer's dataset and the run that wrote it. Chosen: nothing new is stored, no
    loader changes, so no project reruns anything.
 2. **Record each read as a file-asset row with no file.** A file-asset row needs a
    storage address, a format and a checksum; a read by window has none, so every
@@ -53,19 +53,20 @@ What belongs here is the dataset the scenes come from.
   current feature:
   - `layer`: the layer's role (`ndvi_year`, `s2_hot_season`, `landsat_hot_season`);
     the page names it with the messages the workflow panel uses.
-  - `dataset`, `attribution`, `license`: from the layer's source row.
-  - `provider`, `source_url`: the publisher and the catalogue page of the dataset,
-    from the one table that already names each layer's dataset
-    (`apply_provisioning`). The source row's own provider is "derived", which is true
-    of the loader and wrong for this card.
-  - `period`, `scenes_found`, `scenes_used` (scenes with a clear pixel): from the
-    feature.
+  - `dataset`, `attribution`, `license`, `provider`, `source_url`: from the one table
+    that already names each layer's dataset (`apply_provisioning`), which is also what
+    the layer's source row is written from. The source row's own provider is
+    "derived", which is true of the loader and wrong for this card.
+  - `period` and `scenes_found`, from the feature. The period's end is given as the
+    last day read; the feature stores the day after. The number of scenes with a clear
+    pixel is not shown: for Sentinel-2 the layer counts those by satellite pass and
+    the scenes found by tile, so the two do not make a ratio (found in review).
   - `ingest`: the run that wrote the feature, as for a file.
 - **Frontend** (Data page): reads are grouped by `dataset` into cards that join the
   source list after the file sources. A card's header has the dataset's name and, in
   place of a size, the number of scenes. Open, it shows provider, licence, the link to
-  the dataset, one "Read for" line per read (composite name, period, scenes used of
-  found, when), and the sentence that scenes are read from the provider and no file is
+  the dataset, one "Read for" line per read (composite name, period, scenes found,
+  when), and the sentence that scenes are read from the provider and no file is
   kept. Search covers the dataset, the provider and the composite names. The count
   line counts these cards as sources.
 - A layer that found no scene still gives a read, with zero scenes: it says why an
@@ -75,6 +76,6 @@ What belongs here is the dataset the scenes come from.
 
 - Route: a project with the three layer features gives three reads with the facts
   above; none without the features; none under a non-raw zone; a no-scene feature
-  gives zero scenes.
+  gives zero scenes; the period ends on the last day read.
 - Page: two cards from three reads, the "Read for" lines, the no-file sentence, search.
 - Integration: after a real synthetic run the route's reads match the run's scenes.

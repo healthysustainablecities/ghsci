@@ -189,7 +189,7 @@ test('empty inventory points to the Analysis workflow and offers no search', asy
 	expect(screen.getByRole('textbox', { name: /search sources/i }).query()).toBeNull();
 });
 
-const read = (layer: string, dataset: string, found: number, used: number, from: string) => ({
+const read = (layer: string, dataset: string, found: number, from: string) => ({
 	layer,
 	dataset,
 	provider: `${dataset} publisher`,
@@ -197,15 +197,14 @@ const read = (layer: string, dataset: string, found: number, used: number, from:
 	license: `${dataset} terms`,
 	source_url: `https://example.org/${layer}`,
 	period_from: from,
-	period_to: '2025-09-01',
+	period_to: '2025-08-31',
 	scenes_found: found,
-	scenes_used: used,
 	ingest: sampleItem.ingest
 });
 const reads = [
-	read('ndvi_year', 'Sentinel-2 L2A', 279, 270, '2025-01-01'),
-	read('landsat_hot_season', 'Landsat Collection 2 Level-2', 54, 50, '2025-05-01'),
-	read('s2_hot_season', 'Sentinel-2 L2A', 120, 118, '2025-05-01')
+	read('ndvi_year', 'Sentinel-2 L2A', 279, '2025-01-01'),
+	read('landsat_hot_season', 'Landsat Collection 2 Level-2', 54, '2025-05-01'),
+	read('s2_hot_season', 'Sentinel-2 L2A', 120, '2025-05-01')
 ];
 
 test('a satellite dataset is one source, whatever the number of layers read from it', async () => {
@@ -220,9 +219,11 @@ test('a satellite dataset is one source, whatever the number of layers read from
 	await expect.element(screen.getByText('Sentinel-2 L2A publisher')).toBeInTheDocument();
 	await expect.element(screen.getByText('Sentinel-2 L2A terms')).toBeInTheDocument();
 	await expect.element(screen.getByText('NDVI, year')).toBeInTheDocument();
-	await expect.element(screen.getByText('270 of 279 scenes')).toBeInTheDocument();
+	await expect.element(screen.getByText('279 scenes')).toBeInTheDocument();
+	// the last day read, not the day after it
+	await expect.element(screen.getByText(/Aug 31, 2025/).first()).toBeInTheDocument();
 	await expect.element(screen.getByText('Vegetation and built-up, hot season')).toBeInTheDocument();
-	await expect.element(screen.getByText('118 of 120 scenes')).toBeInTheDocument();
+	await expect.element(screen.getByText('120 scenes')).toBeInTheDocument();
 	await expect.element(screen.getByText(/no file is kept/i)).toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('link', { name: /Dataset/ }))
@@ -249,7 +250,7 @@ test('a project that only read scenes still has an inventory', async () => {
 
 test('a layer that found no scene says so', async () => {
 	get.mockResolvedValue({
-		data: { items: [], reads: [read('landsat_hot_season', 'Landsat', 0, 0, '2025-05-01')] },
+		data: { items: [], reads: [read('landsat_hot_season', 'Landsat', 0, '2025-05-01')] },
 		error: undefined
 	});
 	const screen = await render(Harness, { client: new QueryClient() });

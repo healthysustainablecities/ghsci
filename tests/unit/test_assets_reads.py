@@ -22,20 +22,12 @@ NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 
 
 class _Backend:
-    """The three repositories the reads are built from."""
+    """The two repositories the reads are built from."""
 
     def __init__(self, layers: dict[str, dict[str, Any] | None]) -> None:
         self._features: dict[str, list[Any]] = {}
-        sources, runs = [], []
+        runs = []
         for slug, attributes in layers.items():
-            source = SimpleNamespace(
-                id=uuid4(),
-                slot_name=slug,
-                title=LAYER_DATASETS[slug].title,
-                attribution=LAYER_DATASETS[slug].attribution,
-                license=LAYER_DATASETS[slug].licence,
-            )
-            sources.append(source)
             if attributes is None:
                 continue
             run = SimpleNamespace(
@@ -50,7 +42,7 @@ class _Backend:
             self._features[slug] = [
                 SimpleNamespace(
                     type_slug=slug,
-                    source_id=source.id,
+                    source_id=uuid4(),
                     ingestion_run_id=run.id,
                     attributes_json=attributes,
                 )
@@ -60,7 +52,6 @@ class _Backend:
                 feature_type_slug, []
             )
         )
-        self.source_catalog = SimpleNamespace(list=lambda: sources)
         self.ingestion_run = SimpleNamespace(
             list_by_ids=lambda ids: [r for r in runs if r.id in ids]
         )
@@ -104,12 +95,13 @@ def test_each_layer_with_a_feature_is_one_read_of_its_dataset() -> None:
     # the publisher, not the loader's "derived"
     assert year.provider == LAYER_DATASETS["ndvi_year"].provider != "derived"
     assert str(year.source_url) == LAYER_DATASETS["ndvi_year"].url
-    assert (year.period_from, year.period_to) == (date(2025, 1, 1), date(2026, 1, 1))
-    assert (year.scenes_found, year.scenes_used) == (279, 270)
+    # the layer stores the day after the last one; the page shows the last
+    assert (year.period_from, year.period_to) == (date(2025, 1, 1), date(2025, 12, 31))
+    assert year.scenes_found == 279
     assert year.ingest is not None and year.ingest.status == "succeeded"
     landsat = reads["landsat_hot_season"]
     assert landsat.dataset == "Landsat Collection 2 Level-2"
-    assert (landsat.scenes_found, landsat.scenes_used) == (54, 50)
+    assert landsat.scenes_found == 54
 
 
 def test_a_layer_never_built_is_no_read() -> None:
@@ -129,8 +121,8 @@ def test_a_layer_that_found_no_scene_is_a_read_of_nothing() -> None:
         "reason": "no_scenes",
     }
     (read,) = asset_reads(_Backend({"landsat_hot_season": nothing}))
-    assert (read.scenes_found, read.scenes_used) == (0, 0)
-    assert read.period_from == date(2025, 5, 1)
+    assert read.scenes_found == 0
+    assert (read.period_from, read.period_to) == (date(2025, 5, 1), date(2025, 8, 31))
 
 
 def test_every_layer_role_names_its_dataset() -> None:

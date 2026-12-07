@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -253,8 +253,8 @@ def test_the_data_page_lists_the_scenes_each_layer_read(
         layer, read = _layer(project_backend, slug), reads[slug]
         assert read.dataset == dataset
         assert read.scenes_found == len(layer["scene_ids"]) >= 1
-        assert read.scenes_used == layer["scenes_with_clear_pixels"]
-        assert [str(read.period_from), str(read.period_to)] == layer["period"]
+        start, end = (date.fromisoformat(day) for day in layer["period"])
+        assert (read.period_from, read.period_to) == (start, end - timedelta(days=1))
         assert read.ingest is not None and read.ingest.status == "succeeded"
 
 

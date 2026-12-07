@@ -5800,7 +5800,7 @@
           "assets"
         ],
         "summary": "List Assets",
-        "description": "The project's file-asset inventory, newest-first, and the satellite\nscenes it read (``reads``); ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
+        "description": "The project's file-asset inventory, newest-first, and the satellite scenes\nit read (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
         "operationId": "list_assets",
         "security": [
           {
@@ -8114,10 +8114,6 @@
             "type": "integer",
             "title": "Scenes Found"
           },
-          "scenes_used": {
-            "type": "integer",
-            "title": "Scenes Used"
-          },
           "ingest": {
             "anyOf": [
               {
@@ -8138,8 +8134,7 @@
           "attribution",
           "license",
           "source_url",
-          "scenes_found",
-          "scenes_used"
+          "scenes_found"
         ],
         "title": "AssetRead",
         "description": "Scenes of a satellite dataset read for one layer.\n\nA scene is read by window from its provider: no file is kept, so the file\ninventory says nothing of it. The layer's one feature says what was read."

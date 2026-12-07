@@ -350,7 +350,7 @@
 	],
 	"data_read_license": "License",
 	"data_read_no_scene": "No scene found",
-	"data_read_note": "Scenes with a clear pixel over the region, of those found. They are read from the provider as they are needed: no file is kept.",
+	"data_read_note": "Scenes are read from the provider as they are needed: no file is kept.",
 	"data_read_provider": "Provider",
 	"data_read_scenes": [
 		{
@@ -362,7 +362,6 @@
 			}
 		}
 	],
-	"data_read_used": "{used} of {found} scenes",
 	"data_read_when": "read {when}",
 	"date_choose": "Choose date",
 	"date_field_day": "dd",
