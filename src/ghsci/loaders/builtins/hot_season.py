@@ -26,11 +26,14 @@ blocks are the green index's, and a second project, a repair or a rebuilt compos
 downloads none.
 
 A composite is cached by its grid and exact list of scene ids, so a new or reprocessed
-scene builds a new one. The season and the scene list are also each loader's source
-(``resolve_source_with_context``), asked for on every apply and in the reuse key. So an
-identical re-apply writes nothing and reads no pixel, and a new scene, or a season that
-has since ended, still re-derives. The window is not in the file's key: two windows
-that find the same scenes share one file, and each run's feature carries its own period.
+scene builds a new one. The season's window and the scene ids are also each loader's
+source (``resolve_source_with_context``) and the project's pin; ``derive`` reads the
+items by id. An ordinary run reuses the pinned window and scenes (and fails with
+``SourcePinUnavailable`` if a pinned scene was withdrawn): a new scene, or a season
+that has since ended, reaches the project only through "Check for source updates", or
+a change of what chooses them (``source_selector``). So an identical re-apply writes
+nothing and reads no pixel. The window is not in the file's key: two windows that find
+the same scenes share one file, and each run's feature carries its own period.
 
 The feature is written from the ``meta.json`` kept beside the file, so a run that finds
 the composite writes the feature of the run that built it. With no scene there is no
@@ -45,6 +48,7 @@ wrote stays current, and the next run tries again.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, ClassVar, Literal
@@ -63,6 +67,7 @@ from ghsci.loaders.builtins._layer_roles import (
     Sentinel2Search,
 )
 from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.pins import require_held
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
@@ -125,6 +130,8 @@ class _HotSeasonLayer:
     SENSOR: ClassVar[str]
     #: In file order: the two means, then how many clear readings each had.
     BANDS: ClassVar[list[str]]
+    #: The panel's name for this source in ``SourcePinUnavailable``.
+    DATASET: ClassVar[str]
 
     @classmethod
     def tif(cls) -> str:
@@ -154,30 +161,63 @@ class _HotSeasonLayer:
         raise NotImplementedError
 
     @classmethod
-    def _source(cls, p: Any, today: date) -> ResolvedSource:
-        """The season that has ended by ``today`` and this sensor's scenes of it."""
+    def _by_id(cls, p: Any, ids: list[str]) -> list[dict[str, Any]]:
+        """The scenes ``ids`` names, in that order; a withdrawn one is absent."""
+        raise NotImplementedError
+
+    @classmethod
+    def _items(cls, p: Any, ids: list[str]) -> list[dict[str, Any]]:
+        """The STAC items of ``ids``; ``SourcePinUnavailable`` if one is gone."""
+        items = cls._by_id(p, ids)
+        require_held(cls.DATASET, ids, (str(i["id"]) for i in items))
+        return items
+
+    @classmethod
+    def _selector(cls, p: Any) -> str:
+        """What chooses the season and the scenes, the date aside: a pin stands only
+        while it is unchanged. The window itself is pinned (it moves with today)."""
         from ghsci.imagery import chelsa
 
         if p.acquisition_bounds is None:
             raise ValueError(f"{cls.__name__}: resolve_runtime_params must run first")
-        start, end, start_month = chelsa.hot_season(
+        start_month = (
+            p.season_start_month
+            if p.monthly_tasmax is None
+            else chelsa.hottest_start_month(p.monthly_tasmax)
+        )
+        return tagged_digest(
+            "hot_season_source_v1",
+            cls.TYPE,
+            cls._catalogue(p),
+            p.model_dump(include={"collection", "max_scene_cloud_pct"}),
+            p.year,
+            start_month,
+            [float(b) for b in p.acquisition_bounds],
+        )
+
+    @classmethod
+    def _source(
+        cls, p: Any, today: date, pin: ResolvedSource | None = None
+    ) -> ResolvedSource:
+        """The pinned season and scenes, checked to be still served; with no pin,
+        the season that has ended by ``today`` and this sensor's scenes of it."""
+        from ghsci.imagery import chelsa
+
+        selector = cls._selector(p)
+        if pin is not None:
+            cls._items(p, list(pin.metadata["scene_ids"]))
+            return pin
+        start, end, _ = chelsa.hot_season(
             p.season_start_month, p.monthly_tasmax, p.year, today
         )
-        items = cls._search(p, start, end)
+        ids = [str(i["id"]) for i in cls._search(p, start, end)]
         return ResolvedSource(
-            source_key=f"{cls.TYPE}/{p.year}",
+            source_key=selector,
             provider="stac",
             source_uri=cls._catalogue(p),
-            identity_sha256=tagged_digest(
-                "hot_season_scenes", [start, end], [str(i["id"]) for i in items]
-            ),
+            identity_sha256=tagged_digest("hot_season_scenes", [start, end], ids),
             resolved_at=datetime.now(UTC),
-            metadata={
-                "hot_season": [start, end],
-                "start_month": start_month,
-                "monthly_tasmax": p.monthly_tasmax,
-                "items": items,
-            },
+            metadata={"scene_ids": ids, "season": {"start": start, "end": end}},
         )
 
     @classmethod
@@ -215,6 +255,10 @@ class _HotSeasonLayer:
         return params | resolved
 
     @classmethod
+    def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
+        return {"": cls._selector(cls.PARAMS.model_validate(params))}
+
+    @classmethod
     def resolve_source_with_context(
         cls,
         params: dict[str, Any],
@@ -222,11 +266,19 @@ class _HotSeasonLayer:
         cache_catalog_path: Path | None,
         cache_enabled: bool,
         source_update_mode: SourceUpdateMode,
-    ) -> ResolvedSource:
-        """The season and its scenes, searched whatever ``source_update_mode`` says:
-        reuse skips ``derive``, so a list read only there could never move the key,
-        and a new scene would go unseen."""
-        return cls._source(cls.PARAMS.model_validate(params), datetime.now(UTC).date())
+        pinned: Mapping[str, ResolvedSource],
+    ) -> dict[str, ResolvedSource]:
+        """The project's pinned season and scenes (``pinned[""]``), or a fresh
+        search when there is no pin (a first run, a changed selector, or an update
+        check). A new season or scene reaches a pinned project only through the
+        update check."""
+        return {
+            "": cls._source(
+                cls.PARAMS.model_validate(params),
+                datetime.now(UTC).date(),
+                pinned.get(""),
+            )
+        }
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -241,16 +293,18 @@ class _HotSeasonLayer:
             p.acquisition_region_record_ref,
             loader_name=cls.__name__,
         )
-        # The runner always supplies it; a direct caller resolves it here.
-        source = ctx.resolved_source or cls._source(
-            cls.PARAMS.model_validate(
+        # The runner always supplies it (on resolved parameters); a direct caller
+        # resolves both here.
+        source = ctx.resolved_sources.get("")
+        if source is None:
+            p = cls.PARAMS.model_validate(
                 cls.resolve_runtime_params(ctx.params, upstreams)
-            ),
-            ctx.started_at.date(),
-        )
-        period: list[str] = source.metadata["hot_season"]
-        items: list[dict[str, Any]] = source.metadata["items"]
-        scene_ids = [str(i["id"]) for i in items]
+            )
+            source = cls._source(p, ctx.started_at.date())
+        season: dict[str, str] = source.metadata["season"]
+        period = [season["start"], season["end"]]
+        scene_ids: list[str] = list(source.metadata["scene_ids"])
+        items = cls._items(p, scene_ids)
         details: dict[str, Any] = {
             "recipe_version": HOT_SEASON_RECIPE_VERSION,
             "season": p.season,
@@ -263,8 +317,8 @@ class _HotSeasonLayer:
             "period": period,
             "season": {
                 "rule": p.season,
-                "start_month": source.metadata["start_month"],
-                "monthly_tasmax": source.metadata["monthly_tasmax"],
+                "start_month": date.fromisoformat(season["start"]).month,
+                "monthly_tasmax": p.monthly_tasmax,
             },
             "scenes_found": len(items),
         }
@@ -336,6 +390,7 @@ class LandsatHotSeasonLoader(_HotSeasonLayer):
 
     TYPE = LANDSAT_HOT_SEASON
     SENSOR = "landsat"
+    DATASET = "Landsat images, hot season"
     BANDS: ClassVar[list[str]] = ["lst_c", "albedo", "lst_c_count", "albedo_count"]
 
     @classmethod
@@ -349,6 +404,12 @@ class LandsatHotSeasonLoader(_HotSeasonLayer):
         from ghsci.imagery import landsat
 
         return landsat.search(p.acquisition_bounds, start, end)
+
+    @classmethod
+    def _by_id(cls, p: Any, ids: list[str]) -> list[dict[str, Any]]:
+        from ghsci.imagery import landsat
+
+        return landsat.items_by_id(ids)
 
     @classmethod
     def _grid(
@@ -388,6 +449,7 @@ class S2HotSeasonLoader(_HotSeasonLayer):
     PARAMS = S2HotSeasonParams
     TYPE = S2_HOT_SEASON
     SENSOR = "sentinel2"
+    DATASET = "Sentinel-2 images, hot season"
     BANDS: ClassVar[list[str]] = ["ndvi", "ndbi", "ndvi_count", "ndbi_count"]
 
     @classmethod
@@ -406,6 +468,12 @@ class S2HotSeasonLoader(_HotSeasonLayer):
             end,
             p.max_scene_cloud_pct,
         )
+
+    @classmethod
+    def _by_id(cls, p: Any, ids: list[str]) -> list[dict[str, Any]]:
+        from ghsci.imagery import sentinel2
+
+        return sentinel2.items_by_id(p.stac_url, p.collection, ids)
 
     @classmethod
     def _grid(

@@ -260,11 +260,14 @@ def fake_search(
     others: dict[str, list[dict[str, Any]]] | None = None,
 ) -> Any:
     """``httpx.post`` against a STAC API that answers ``items`` in one page, or the
-    ``others`` of the collection asked for."""
+    ``others`` of the collection asked for; a search by ``ids`` answers those it
+    holds."""
 
     def search(url: str, *, json: dict[str, Any], timeout: float) -> httpx.Response:
         bodies.append(json)
         found = (others or {}).get(json["collections"][0], items)
+        if "ids" in json:
+            found = [item for item in found if item["id"] in json["ids"]]
         return httpx.Response(
             200,
             json={"features": found, "links": []},
@@ -538,6 +541,7 @@ class FakeEarthEngine:
         self.builds = 0
         self.masks: list[str] = []
         self.bounds: list[tuple[float, ...]] = []
+        self.built_ids: list[list[str]] = []
 
     def scene_ids(
         self, year: int, bounds: tuple[float, ...], max_cloud_pct: float
@@ -545,14 +549,20 @@ class FakeEarthEngine:
         self.bounds.append(bounds)
         return list(self.ids)
 
+    def images_by_product_id(
+        self, year: int, bounds: tuple[float, ...], ids: list[str]
+    ) -> list[str]:
+        self.bounds.append(bounds)
+        return [i for i in ids if i in self.ids]
+
     def build(
         self,
         year: int,
+        bounds: tuple[float, ...],
+        scene_ids: list[str],
         region_metric: Any,
         g: Any,
         mask: str,
-        bounds: tuple[float, ...],
-        max_cloud_pct: float,
         dest: Path,
     ) -> None:
         from ghsci.imagery import green_ee
@@ -560,6 +570,7 @@ class FakeEarthEngine:
         self.builds += 1
         self.masks.append(mask)
         self.bounds.append(bounds)
+        self.built_ids.append(list(scene_ids))
         centres = g.west + (np.arange(g.width) + 0.5) * g.res
         west = np.broadcast_to(centres < WEST + 200, g.shape)
         ndvi = np.where(west, 2 / 3, 1 / 6)
@@ -575,6 +586,7 @@ def fake_earth_engine(monkeypatch: Any) -> FakeEarthEngine:
 
     fake = FakeEarthEngine()
     monkeypatch.setattr(green_ee, "scene_ids", fake.scene_ids)
+    monkeypatch.setattr(green_ee, "images_by_product_id", fake.images_by_product_id)
     monkeypatch.setattr(green_ee, "build", fake.build)
     return fake
 

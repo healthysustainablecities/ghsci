@@ -1,11 +1,12 @@
 <script lang="ts">
 	// One of the project's timetables. A catalogue feed is downloaded and checked
-	// on the server when it is added (the card shows the progress); once ready,
-	// the card pins the exact copy (its SHA-256, and its dataset when confirmed)
-	// so a re-run reads the same file. Opening the page again asks for the same
-	// download, which the server answers from its caches; so does a change of the
-	// saved days, hours or area (`checkedFor`), whose check is then run again.
-	// A pinned file that has changed since (a link's) can be pinned again.
+	// on the server when it is added (the card shows the progress). Which copy a
+	// re-run reads is the project's source pin (the runner keeps it), never the
+	// card's: the card writes no copy into the settings. Opening the page again
+	// asks for the same download, which the server answers from its caches; so
+	// does a change of the saved days, hours or area (`checkedFor`), whose check
+	// is then run again. A pinned copy that is gone moves on only through "Check
+	// for source updates".
 	import X from '@lucide/svelte/icons/x';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -18,8 +19,7 @@
 		formatPicked,
 		formatSpan,
 		modeList,
-		startDownload,
-		type QuickCheck
+		startDownload
 	} from '#lib/api/gtfs.js';
 	import { gtfsDownloadQuery } from '#lib/api/queries.js';
 	import { problemOf, statusOf } from '#lib/api/submit.js';
@@ -31,7 +31,6 @@
 		id,
 		feed,
 		projectId,
-		latest = null,
 		ownDays = null,
 		analysed = [],
 		checkedFor = '',
@@ -42,8 +41,6 @@
 		id: string;
 		feed: GtfsSource;
 		projectId: string;
-		/** The catalogue's current copy (the row's quick check), for "newer copy". */
-		latest?: QuickCheck | null;
 		/** Days of its own, offered when it has no service on the shared ones. */
 		ownDays?: { representative_date: string; date_range?: readonly string[] | null } | null;
 		/** The days of the week the hours count (Monday to Friday, or one day). */
@@ -68,11 +65,11 @@
 	let downloadId = $state<string | null>(null);
 	let starting = $state(false);
 	let startError = $state<unknown>(null);
-	// The latest ask wins: an answer to an earlier one (for inputs changed since,
-	// or the copy before "Use the newer copy") is dropped when it comes late.
+	// The latest ask wins: an answer to an earlier one (for inputs changed since)
+	// is dropped when it comes late.
 	let asked = 0;
 
-	// `spec`: the copy to download, which "Use the newer copy" gives before the
+	// `spec`: the copy to download, which "Use the latest copy" gives before the
 	// prop that carries it has changed.
 	async function start(spec: GtfsFetch | undefined = fetchSpec): Promise<void> {
 		if (!spec || (spec.provider !== 'mobilitydatabase' && spec.provider !== 'url')) return;
@@ -86,8 +83,7 @@
 					? {
 							provider: 'url',
 							feed_id: spec.feed_id,
-							url: spec.url ?? null,
-							sha256: spec.sha256 ?? null
+							url: spec.url ?? null
 						}
 					: {
 							provider: 'mobilitydatabase',
@@ -131,40 +127,11 @@
 		}
 	});
 
-	// Pin the copy that was checked, once; never the facts of another copy.
-	$effect(() => {
-		if (!facts || !fetchSpec || fetchSpec.sha256) return;
-		if (fetchSpec.dataset_id && facts.dataset_id && facts.dataset_id !== fetchSpec.dataset_id)
-			return;
-		onchange({
-			...feed,
-			params: {
-				...feed.params,
-				fetch: {
-					...fetchSpec,
-					sha256: facts.sha256,
-					dataset_id: fetchSpec.dataset_id ?? facts.dataset_id ?? undefined
-				}
-			},
-			metadata: { ...feed.metadata, retrieved_at: facts.retrieved_at }
-		});
-	});
-
-	const differs = $derived(!!facts && !!fetchSpec?.sha256 && fetchSpec.sha256 !== facts.sha256);
-	// Offered only to a copy pinned as the latest: the copy of the study year
-	// ("Use the {year} copy") is the one the study measures.
-	const newer = $derived(
-		fetchSpec?.pinned_for !== 'study_year' &&
-			((!!latest?.dataset_id &&
-				!!fetchSpec?.dataset_id &&
-				latest.dataset_id !== fetchSpec.dataset_id) ||
-				differs)
-	);
 	const failed = $derived(stage === 'failed' || startError != null);
 	const problem = $derived(download.data?.problem ?? problemOf(startError)?.code ?? null);
-	// The pinned file changed (a link whose file was replaced): it can be pinned
-	// again, to the file as it is now.
-	const changed = $derived(failed && problem === 'gtfs_feed_changed');
+	// The project's copy is gone from its provider: downloading again cannot bring
+	// it back, only the run menu's source update check moves on.
+	const gone = $derived(failed && problem === 'source_pin_unavailable');
 	const percent = $derived(
 		download.data?.total_bytes
 			? Math.round((100 * download.data.done_bytes) / download.data.total_bytes)
@@ -179,33 +146,24 @@
 	const pastService = $derived(!!facts && outsideService(facts));
 	const licence = $derived(feed.metadata.license);
 
+	// A catalogue feed whose settings name one dated copy (added before the runner
+	// kept which copy): the update check never moves it, so it can be let go.
+	const fixed = $derived(fetchSpec?.provider === 'mobilitydatabase' && !!fetchSpec.dataset_id);
+
+	function useLatest(): void {
+		if (!fetchSpec) return;
+		const next: GtfsFetch = { provider: fetchSpec.provider, feed_id: fetchSpec.feed_id };
+		onchange({ ...feed, params: { ...feed.params, fetch: next } });
+		downloadId = null;
+		void start(next);
+	}
+
 	function hostOf(url: string): string {
 		try {
 			return new URL(url).hostname;
 		} catch {
 			return url;
 		}
-	}
-
-	function useNewer(): void {
-		if (!fetchSpec) return;
-		// The same feed (and link), unpinned, at the catalogue's current copy.
-		const next: GtfsFetch = { provider: fetchSpec.provider, feed_id: fetchSpec.feed_id };
-		if (fetchSpec.url) next.url = fetchSpec.url;
-		if (latest?.dataset_id) next.dataset_id = latest.dataset_id;
-		onchange({ ...feed, params: { ...feed.params, fetch: next } });
-		downloadId = null;
-		void start(next);
-	}
-
-	function repin(): void {
-		if (!fetchSpec) return;
-		// The same feed, link and copy, without the hash of the file that was there.
-		const next: GtfsFetch = { ...fetchSpec };
-		delete next.sha256;
-		onchange({ ...feed, params: { ...feed.params, fetch: next } });
-		downloadId = null;
-		void start(next);
 	}
 </script>
 
@@ -234,15 +192,20 @@
 					? m.gtfs_uploaded({ name: feed.metadata.short_name ?? name })
 					: m.gtfs_from_transitland()}
 			</p>
+		{:else if gone}
+			<div class="text-destructive text-sm" role="alert">
+				<p class="font-medium">{m.source_pin_unavailable_title()}</p>
+				<p>
+					{m.source_pin_unavailable_message({ dataset: m.gtfs_timetable_named({ name }) })}
+				</p>
+			</div>
 		{:else if failed}
 			<p class="text-destructive text-sm" role="alert">
-				{problem === 'gtfs_feed_changed'
-					? m.gtfs_download_changed()
-					: problem === 'gtfs_link_refused'
-						? m.gtfs_link_refused()
-						: problem === 'gtfs_service_day_invalid'
-							? m.gtfs_days_invalid()
-							: m.gtfs_download_failed()}
+				{problem === 'gtfs_link_refused'
+					? m.gtfs_link_refused()
+					: problem === 'gtfs_service_day_invalid'
+						? m.gtfs_days_invalid()
+						: m.gtfs_download_failed()}
 			</p>
 		{:else if stage === 'downloading'}
 			<Progress
@@ -290,9 +253,6 @@
 					})}
 				</p>
 			{/if}
-			{#if newer}
-				<p class="text-sm">{m.gtfs_newer_copy()}</p>
-			{/if}
 			<p class="text-muted-foreground text-xs">
 				{linked && fetchSpec?.url
 					? m.gtfs_copy_from({
@@ -313,19 +273,26 @@
 				<Spinner class="size-3.5" aria-hidden="true" />{m.gtfs_checking_download()}
 			</p>
 		{/if}
+		{#if fixed}
+			<p class="text-muted-foreground text-sm">{m.gtfs_fixed_copy()}</p>
+		{/if}
 
-		{#if failed || newer || (servesNone && ownDays)}
+		{#if (failed && !gone) || (servesNone && ownDays) || fixed}
 			<div class="mt-1 flex flex-wrap gap-2">
-				{#if changed}
-					<Button variant="outline" size="sm" onclick={repin}>{m.gtfs_use_newer()}</Button>
-				{/if}
-				{#if failed}
+				{#if failed && !gone}
 					<Button variant="outline" size="sm" onclick={() => void start()}>
 						{m.gtfs_try_again()}
 					</Button>
 				{/if}
-				{#if newer && !failed}
-					<Button variant="outline" size="sm" onclick={useNewer}>{m.gtfs_use_newer()}</Button>
+				{#if fixed}
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={useLatest}
+						aria-label={m.gtfs_use_latest_named({ dataset: m.gtfs_timetable_named({ name }) })}
+					>
+						{m.gtfs_use_latest()}
+					</Button>
 				{/if}
 				{#if servesNone && ownDays}
 					<Button size="sm" onclick={onusedays}>

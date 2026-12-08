@@ -36,6 +36,7 @@ from ghsci.api.dependencies import (
     DbGateDep,
     GtfsLinkKeysDep,
     ProjectConfigRepoDep,
+    get_control_plane,
     get_deployment,
     get_geocoder,
     get_gtfs_link_keys,
@@ -89,6 +90,7 @@ from ghsci.loaders.builtins._gtfs_fetch import (
     check_feed_members,
     check_feed_zip,
     is_zip_of_feeds,
+    link_cache_scope,
 )
 from ghsci.loaders.builtins._mdb_api import Dataset
 from ghsci.loaders.builtins.gtfs import GtfsLoaderParams
@@ -100,10 +102,14 @@ from ghsci.loaders.taxonomies.gtfs_vocab import (
 )
 from ghsci.settings import SourceSelection
 from ghsci.settings.deployment import GtfsSettings
-from ghsci.settings.gtfs_links import split_link, with_query
+from ghsci.settings.gtfs_links import feed_source, split_link, with_query
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.cache_catalog import (
+    CacheCatalogRepository,
+    ProjectSourcePin,
+)
 from ghsci.storage.sqlite.backend import default_control_db_path
 from ghsci.uploads import user_uploads_root
 
@@ -572,10 +578,6 @@ class GtfsDownloadBody(BaseModel):
     url: str | None = None
     """A pasted link (``provider="url"``): as the project keeps it, and the
     project's kept key is put back; or as pasted, with its key in it."""
-    sha256: str | None = None
-    """The copy that was added. Without it a link is always downloaded afresh, so
-    nobody learns from the cache what someone else fetched; with it the cached
-    copy serves, checked against it."""
 
 
 class GtfsDownloadStarted(BaseModel):
@@ -620,14 +622,28 @@ async def start_gtfs_download(
             feed_id=body.feed_id,
             dataset_id=body.dataset_id,
             url=url,
-            sha256=body.sha256,
-            force_refetch=body.provider == "url" and body.sha256 is None,
             timeout_s=_READ_TIMEOUT_S,
         )
     except ValueError as exc:
         raise (
             GtfsLinkRefused() if body.provider == "url" else GtfsFeedUnreadable()
         ) from exc
+    # A project's pinned feed is checked from its pinned copy, served from the
+    # cache and held to the pin: a download afresh would replace that copy in the
+    # cache slot the run reads, and the next run would find another file. So is
+    # a link another project of the same owner pins (a copied project shares its
+    # slot): read from the cache, never replaced. Any other link is downloaded
+    # afresh, so nobody learns from the cache what someone else fetched. A link
+    # another owner's project pins is this owner's slot's, as for the run
+    # (``GtfsLoader._download_fetched``): never that owner's copy, never over it.
+    pins, mine = await run_in_threadpool(_pins_of, request, spec, project_id)
+    own = next((p for p in mine if p.project_id == str(project_id)), None)
+    cache_scope: str | None = None
+    if spec.provider == "url" and not mine:
+        spec = spec.model_copy(update={"force_refetch": True})
+    if spec.provider == "url" and len(pins) > len(mine):
+        cache_scope = link_cache_scope(request_owner_id(request))
+    pinned_sha256 = None if own is None else own.identity_sha256
     link: str | None = None
     if spec.provider == "url" and spec.url is not None:
         if link_query is None:
@@ -640,7 +656,7 @@ async def start_gtfs_download(
         link = hashlib.sha256(with_query(spec.url, link_query).encode()).hexdigest()
     file_id = hashlib.sha256(
         f"{owner}|{project_id}|{spec.provider}|{spec.feed_id}|{spec.dataset_id}|"
-        f"{link or spec.url}|{spec.sha256}".encode()
+        f"{link or spec.url}".encode()
     ).hexdigest()[:32]
     project = await _project(project_id, request, repo, gate)
     # The check depends on the project's days, hours and filters too: once they
@@ -664,12 +680,9 @@ async def start_gtfs_download(
         for key, owned in _DOWNLOAD_OWNERS.items()
         if owned.owner == owner and _DOWNLOADS[key].state != "failed"
     ]
-    # A link not pinned is downloaded every time (force_refetch), so it always
-    # counts; a pinned one counts once per link, whatever pin it claims (a pin
-    # that is not the file's is refused only once the file is downloaded).
-    new_link = link is not None and (
-        spec.force_refetch or not any(owned.link == link for owned in had)
-    )
+    # A link downloaded afresh (force_refetch) counts every time; a pinned one,
+    # read from the cache, is no new link.
+    new_link = link is not None and spec.force_refetch
     if new_link or not any(owned.file_id == file_id for owned in had):
         try:
             _DOWNLOADS_PER_OWNER.record(owner, datetime.now(UTC))
@@ -681,8 +694,34 @@ async def start_gtfs_download(
     _forget_finished()
     _DOWNLOADS[download_id] = GtfsDownload(state="queued")
     _DOWNLOAD_OWNERS[download_id] = _DownloadOwner(owner, project_id, file_id, link)
-    _download_pool().submit(_download, download_id, spec, project, request, link_query)
+    _download_pool().submit(
+        _download,
+        download_id,
+        spec,
+        project,
+        request,
+        link_query,
+        pinned_sha256,
+        cache_scope,
+    )
     return {"id": download_id}
+
+
+def _pins_of(
+    request: Request, spec: GtfsFetchSpec, project_id: UUID
+) -> tuple[list[ProjectSourcePin], list[ProjectSourcePin]]:
+    """Every project's pin of the feed ``spec`` names, and those of projects
+    with ``project_id``'s owner (none without a control plane)."""
+    catalog: CacheCatalogRepository | None = getattr(
+        get_control_plane(request), "cache_catalog", None
+    )
+    if catalog is None:
+        return [], []
+    selector = feed_source(spec.model_dump()).selector
+    return (
+        catalog.list_pins_of_source("gtfs", selector),
+        catalog.list_pins_of_source("gtfs", selector, owner_of=str(project_id)),
+    )
 
 
 def _check_inputs(project: _Project) -> str:
@@ -760,9 +799,13 @@ def _download(
     project: _Project,
     request: Request,
     link_query: str | None = None,
+    pinned_sha256: str | None = None,
+    cache_scope: str | None = None,
 ) -> None:
     """The download and its check, on a download thread. ``link_query`` is a
-    link's key, put back on its URL by the fetch alone: nothing here logs it."""
+    link's key, put back on its URL by the fetch alone: nothing here logs it.
+    ``pinned_sha256`` is the project's pinned copy, the only one checked;
+    ``cache_scope`` a cache slot apart from another owner's pinned copy."""
     current = _DOWNLOADS[download_id]
 
     def progress(done: int, total: int | None) -> None:
@@ -787,6 +830,8 @@ def _download(
                 deadline_s=gtfs.link_download_deadline_s
                 if spec.provider == "url"
                 else _CATALOGUE_DEADLINE_S,
+                expected_sha256=pinned_sha256,
+                cache_scope=cache_scope,
             )
         current.state = "checking"
         with _FULL_CHECK_SLOT:
@@ -819,11 +864,6 @@ def _checked(
     with path.open("rb") as fh:
         sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
     mine = feed_profile(path, project.around, project.routes)
-    # The added copy's days: what the days route reads for a pinned timetable.
-    cache.set(
-        _days_key(sha256, project.around, project.routes),
-        _iso_days(mine),
-    )
     stated = days_of_entries(project.entries, project.around.year)
     own = _own_days(spec, project.entries)
     if own is not None:
@@ -928,7 +968,7 @@ def _profiles(
     link_queries: dict[str, str],
 ) -> list[dict[date, int] | None]:
     """Each timetable's trips per date, four read at once (a catalogue feed or a
-    link, with range requests, or a pinned one's added copy); ``None`` for one that
+    link, with range requests); ``None`` for one that
     cannot be read here: without a key (Transitland), not in time, not at all, or
     with calendars too large to read with range requests. Each fails on its own.
     A link is read with its key (``link_queries``) put back."""
@@ -941,10 +981,6 @@ def _profiles(
             path = _checked_source_path(str(entry["source_path"]), request)
             return _iso_days(feed_profile(Path(path), around, routes))
         fetch = entry.get("fetch") or {}
-        if fetch.get("sha256") and (
-            pinned := cache.get(_days_key(fetch["sha256"], around, routes))
-        ):
-            return dict(pinned)
         spec = GtfsFetchSpec.model_validate(
             {k: fetch.get(k) for k in ("provider", "feed_id", "dataset_id", "url")}
         )
@@ -997,12 +1033,6 @@ def _profiles(
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         return list(pool.map(one, entries))
-
-
-def _days_key(sha256: str, around: date, routes: RouteFilter) -> str:
-    return hashlib.sha256(
-        f"days|sha256|{sha256}|{around}|{routes.key()}".encode()
-    ).hexdigest()
 
 
 __all__ = ["project_router"]

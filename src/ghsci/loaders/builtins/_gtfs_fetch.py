@@ -77,6 +77,9 @@ _MAX_FEED_UNZIPPED_BYTES = 16 * 2**30
 _MAX_MEMBER_RATIO = 100
 
 
+_RETIRED_KEYS = frozenset({"download_url", "sha256", "pinned_for"})
+
+
 class GtfsFetchSpec(BaseModel):
     """One feed's auto-fetch intent. Lives in a ``sources.gtfs[i].params.fetch``;
     carries everything the loader needs to download at apply (no re-discovery)."""
@@ -90,22 +93,14 @@ class GtfsFetchSpec(BaseModel):
     server, so no character may change the path."""
     url: str | None = Field(default=None, max_length=2048)
     """A link to a GTFS zip (``provider="url"`` only): https, no credentials, and
-    fetched from the public internet only. Applying needs ``sha256``: a linked
-    file is always pinned to the copy that was added. The project keeps it without
+    fetched from the public internet only. The project keeps it without
     its query string, which may hold its key: that is kept apart
     (``ghsci.launch.gtfs_link_keys``) and given back as ``link_query`` to fetch."""
     dataset_id: str | None = None
     """One Mobility Database copy of the feed (``{feed_id}-{YYYYMMDDHHMM}``). It
-    never changes, so a re-run reads the same file. ``None``: the latest copy."""
-    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    """The SHA-256 of the file that was added. A download or cached copy that
-    differs is refused (``GtfsFeedChanged``), never used."""
-    pinned_for: Literal["latest", "study_year"] = "latest"
-    """Why this copy is pinned: ``latest``, the catalogue's current copy when it
-    was added (the settings page offers a newer one once the catalogue has it);
-    ``study_year``, the copy that runs in the project's target year (*Use the
-    {year} copy*), which is never offered a newer one. Not part of the feed's
-    identity: it changes no file that is read."""
+    never changes, so a re-run reads the same file. ``None``: the latest copy.
+    Which copy of a latest feed or a link a project reads is its pin's to say
+    (the runner keeps it), not the settings'."""
     force_refetch: bool = False
     timeout_s: float = 600.0
 
@@ -138,17 +133,18 @@ class GtfsFetchSpec(BaseModel):
                 f"dataset_id {self.dataset_id!r} is not a Mobility Database copy of "
                 f"{self.feed_id!r}"
             )
-        if self.pinned_for == "study_year" and self.dataset_id is None:
-            raise ValueError("A copy pinned for the study year names its dataset_id.")
         return self
 
     @model_validator(mode="before")
     @classmethod
-    def _drop_client_url(cls, data: Any) -> Any:
+    def _drop_retired_keys(cls, data: Any) -> Any:
         # Configs saved before the server resolved URLs itself carry the URL the
         # selector saw. It is never fetched; dropping it keeps them loadable.
+        # ``sha256`` and ``pinned_for`` are deprecated: which copy a project reads
+        # is the runner's pin now. Accepted and ignored for one release, so older
+        # drafts and snapshots still load.
         if isinstance(data, dict):
-            return {k: v for k, v in data.items() if k != "download_url"}
+            return {k: v for k, v in data.items() if k not in _RETIRED_KEYS}
         return data
 
 
@@ -455,11 +451,16 @@ def fetch_feed(
     cache_catalog_path: Path | None = None,
     cache_enabled: bool = True,
     deadline_s: float | None = None,
+    expected_sha256: str | None = None,
+    cache_scope: str | None = None,
 ) -> Path:
     """Download the feed described by ``spec`` to an **identity-addressed**
     ``.zip`` (keyed by provider + feed id + download URL — NOT by content: a
     feed re-published at the same URL is served from cache until
-    ``force_refetch``) and return its path. With a catalog bound, the zip lands
+    ``force_refetch``) and return its path. Every copy returned is also kept by
+    its content (``keep_copy``), and a pinned read (``expected_sha256``) looks
+    there first, so a forced refetch for one project never takes another
+    project's pinned copy. With a catalog bound, the zip lands
     as a leased, budgeted Tier-1 artifact with the download URL recorded in its
     input manifest; without one, the plain filesystem primitive keeps tests
     working.
@@ -467,6 +468,16 @@ def fetch_feed(
     ``link_query`` is a link's kept query string (its key), put back on the URL
     for this request only: the cache key is a digest of the URL, and the
     manifest records it without its query.
+
+    ``expected_sha256`` is the project's pinned copy: a download or cached copy
+    with other bytes is refused (``SourcePinUnavailable``), a download before it
+    lands, so the cache never keeps a copy the pin refuses.
+
+    ``cache_scope`` is one owner's cache slot (``link_cache_scope``), for a link
+    another owner's project pins: read and written there, beside that owner's
+    copy in the shared slot and never over it. A pinned copy is still read from
+    the shared slot when that holds the pin (it was pinned there before another
+    owner pinned the link), never downloaded again.
     """
     from ghsci.loaders import _artifact_cache as ac
 
@@ -477,16 +488,31 @@ def fetch_feed(
         transport=transport,
         link_query=link_query,
     )
-    feed_name = (
-        f"{_safe_name(spec.feed_id)}_"
-        f"{hashlib.sha256(spec.feed_id.encode()).hexdigest()[:12]}.zip"
-    )
-    key = ac.fingerprint("gtfs_feed", spec.provider, spec.feed_id, url)
+    feed_name, shared_key, shared_dir = _slot(spec, url, cache_dir, None)
+    if expected_sha256 is not None:
+        # the pinned copy, kept apart from the slot another project's update
+        # check may have moved on (``keep_copy`` below)
+        root = ac.kept_copy(
+            cache_enabled=cache_enabled,
+            cache_catalog_path=cache_catalog_path,
+            landing_dir=shared_dir,
+            artifact_key=shared_key,
+            content_id=expected_sha256,
+        )
+        if root is not None:
+            return root / feed_name
+    if cache_scope is not None and expected_sha256 is not None:
+        shared = _pinned_shared_copy(
+            spec, url, cache_dir, cache_catalog_path, cache_enabled, expected_sha256
+        )
+        if shared is not None:
+            return shared
+    _, key, landing_dir = _slot(spec, url, cache_dir, cache_scope)
     with single_flight(key):
         artifact = ac.get_or_build_cached_at(
             cache_enabled=cache_enabled,
             cache_catalog_path=cache_catalog_path,
-            landing_dir=Path(cache_dir) / spec.provider / key,
+            landing_dir=landing_dir,
             members=[feed_name],
             build=lambda staging: _download_feed_member(
                 spec,
@@ -495,6 +521,7 @@ def fetch_feed(
                 api_key=api_key,
                 transport=transport,
                 deadline_s=deadline_s,
+                expected_sha256=expected_sha256,
             ),
             artifact_key=key,
             artifact_kind="gtfs_feed_zip",
@@ -508,25 +535,86 @@ def fetch_feed(
             force=spec.force_refetch,
         )
     path = artifact.root_path / feed_name
-    _check_sha256(spec, path)
+    _check_pin(spec, path, expected_sha256)
+    digest = (artifact.member_sha256 or {}).get(feed_name)
+    if digest is not None:
+        ac.keep_copy(
+            cache_enabled=cache_enabled,
+            cache_catalog_path=cache_catalog_path,
+            landing_dir=shared_dir,
+            artifact_key=shared_key,
+            content_id=digest,
+            root=artifact.root_path,
+            members=[feed_name],
+            artifact_kind="gtfs_feed_zip",
+            producer="ghsci.loaders.gtfs_fetch",
+        )
     return path
 
 
-class GtfsFeedChanged(ValueError):
-    """The feed's file is not the one that was added (its SHA-256 differs)."""
+def _slot(
+    spec: GtfsFetchSpec, url: str, cache_dir: Path, cache_scope: str | None
+) -> tuple[str, str, Path]:
+    """The feed's member name, cache key and landing dir."""
+    from ghsci.loaders import _artifact_cache as ac
 
-    error_code = "gtfs_feed_changed"
+    feed_name = (
+        f"{_safe_name(spec.feed_id)}_"
+        f"{hashlib.sha256(spec.feed_id.encode()).hexdigest()[:12]}.zip"
+    )
+    key = ac.fingerprint(
+        "gtfs_feed",
+        spec.provider,
+        spec.feed_id,
+        url,
+        *([] if cache_scope is None else [cache_scope]),
+    )
+    return feed_name, key, Path(cache_dir) / spec.provider / key
 
 
-def _check_sha256(spec: GtfsFetchSpec, path: Path) -> None:
-    if spec.sha256 is None:
+def link_cache_scope(owner_id: str | None) -> str:
+    """The cache slot of one owner's copy of a link (``fetch_feed``'s
+    ``cache_scope``); no owner, as without sign-in, is one owner."""
+    return f"owner:{owner_id or '-'}"
+
+
+def _pinned_shared_copy(
+    spec: GtfsFetchSpec,
+    url: str,
+    cache_dir: Path,
+    cache_catalog_path: Path | None,
+    cache_enabled: bool,
+    expected_sha256: str,
+) -> Path | None:
+    """The shared slot's cached copy when it is the pinned one; never downloads."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    feed_name, key, landing_dir = _slot(spec, url, cache_dir, None)
+    cached = ac.lookup_cached_at(
+        cache_enabled=cache_enabled,
+        cache_catalog_path=cache_catalog_path,
+        landing_dir=landing_dir,
+        artifact_key=key,
+    )
+    digests = {} if cached is None else cached.member_sha256 or {}
+    if cached is None or digests.get(feed_name) != expected_sha256:
+        return None
+    return cached.root_path / feed_name
+
+
+def _check_pin(spec: GtfsFetchSpec, path: Path, expected_sha256: str | None) -> None:
+    """Refuse a copy of a pinned feed that is not the pinned one."""
+    if expected_sha256 is None:
         return
+    from ghsci.loaders.pins import SourcePinUnavailable
+
     with path.open("rb") as fh:
         found = hashlib.file_digest(fh, "sha256").hexdigest()
-    if found != spec.sha256:
-        raise GtfsFeedChanged(
-            f"The timetable {spec.feed_id} is not the copy that was added: it has "
-            "changed since. Use the newer copy in the public transport settings."
+    if found != expected_sha256:
+        raise SourcePinUnavailable(
+            f"Transit timetable {spec.feed_id}",
+            "the copy this project was prepared from is no longer served "
+            f"(SHA-256 {expected_sha256}, now {found})",
         )
 
 
@@ -538,6 +626,7 @@ def _download_feed_member(
     api_key: str | None,
     transport: Any,
     deadline_s: float | None = None,
+    expected_sha256: str | None = None,
 ) -> None:
     """Catalog `build` body: bool swallowed (a feed 404 is an error here).
 
@@ -559,7 +648,7 @@ def _download_feed_member(
         deadline_s=deadline_s,
     )
     # Before it lands in the cache: a pinned feed's other copy is never kept.
-    _check_sha256(spec, dest)
+    _check_pin(spec, dest, expected_sha256)
 
 
 def download_url_for(

@@ -70,6 +70,12 @@ def search(bbox: tuple[float, ...], start: str, end: str) -> list[dict[str, Any]
     return sorted(kept, key=lambda item: str(item["id"]))
 
 
+def items_by_id(ids: list[str]) -> list[dict[str, Any]]:
+    """The scenes named by ``ids``, in that order; one the catalogue no longer holds
+    is absent."""
+    return stac.by_id(f"{planetary.STAC_URL}/search", COLLECTION, ids, timeout_s=120)
+
+
 def lattice(item: dict[str, Any]) -> Lattice:
     """A scene's pixels: its CRS, its top-left corner (west, north), and its height and
     width, as the item says them. Every file of a scene shares them."""

@@ -283,49 +283,105 @@ Workflow requests carry an explicit `source_update_mode`:
 
 | Mode | Meaning |
 |---|---|
-| `use_available` | Recompute from the source snapshot already pinned in the catalog. No OSM metadata request and no payload download on a healthy hit. This is the normal Run again / single-phase behavior. |
-| `check_for_updates` | Revalidate upstream identity. OSM checks the selected extract's small MD5/HTTP validator and downloads only when it changed. Providers without reliable validators (currently GTFS/population) fetch a candidate and let its content hash decide whether downstream work changed. |
-| `force_redownload` | Ignore healthy payload hits and rebuild every affected artifact. Reserved for recovery/diagnostics rather than the normal UI path. |
+| `use_available` | Recompute from the source snapshots the project's pins name. No metadata request, no search and no payload download on a healthy hit. This is the normal Run again / single-phase behavior. |
+| `check_for_updates` | Resolve every source afresh and move the pins whose snapshot changed ("Check for source updates", the run button's menu item). OSM checks the selected extract's small MD5/HTTP validator and downloads only when it changed; satellite loaders search again; timetables, population and urban heat's files download a candidate and let the content hash decide whether downstream work changed. This is the only way a pinned source moves. |
+| `force_redownload` | As `check_for_updates` for resolution, and also ignores healthy payload hits and rebuilds every affected artifact. Reserved for recovery/diagnostics rather than the normal UI path. |
 
 Recomputation is a separate `recompute_policy` (`if_changed` or `always`). Source
 policy is operational and is not part of project configuration.
 
-The OSM source selector is the AOI plus provider preference. The catalog records
-the chosen extract id, URL and upstream validator. Therefore daily Geofabrik
-publication timestamps do not cause a normal recomputation to contact the
-network or create another 500+ MB cache entry. A deliberate update check changes
-the artifact key only if the upstream validator changes.
+### Source pins: one rule for every source
 
-Clearing downloads through `DELETE /api/v1/system/cache` removes Tier-1 files
-and their source/catalog rows together. The global `cache.enabled=false` switch
-disables loader reuse as well as small server caches; builds fall back to scratch.
+A project is prepared from exact snapshots of its sources, and a rerun reads the
+same ones until the owner moves them ([ADR 0024](adr/0024-source-pins.md)). The
+record is `cache_project_sources`, one row per `(project, loader role,
+source_part)`:
 
-### Pinned snapshots outlive their extract
+- `source_part` names one source of a loader: `""` when it has one (OSM, the
+  year's NDVI, a hot-season layer, the population raster), one per timetable
+  (`dataset_id or feed_id`, or `upload:{i}`), and for urban heat `grdi`, `lcz`
+  and `age_structure/<ISO3>`;
+- `source_key` is the loader's **selector**: a digest of the settings that choose
+  the source (region, year, dataset, provider, ...), computed with no network. A
+  pin applies only while its selector equals the current one, so changing the
+  region, the year or the dataset resolves afresh with no update check;
+- `resolved_json` is the pinned `ResolvedSource` (identity, `content_sha256`
+  when the bytes are known, the metadata needed to rebuild the source, such as
+  scene ids or a season window), and `content_sha256` feeds the retained view.
 
-A project's source pin (`cache_project_sources`) records the snapshot identity
-(`identity_sha256`: OSM extract id and validator) and, since the run that wrote
-it, the raw SHA-256 of the bytes that identity resolved to (`content_sha256`).
+**Pins are not cache.** The runner writes them after every step that succeeded
+or was reused, whether the cache is on or off, for every loader with a source;
+a failed step never moves one. Loaders only describe their sources (selector,
+resolve with an optional pin) and never touch the table. The orchestrator's
+prefetch and the runner share one rule (`pinned_sources_for`), so a download
+never fetches a newer snapshot than the loader would accept.
+
+| Mode | What a pin does |
+|---|---|
+| `use_available` | The loader is handed the pin and must rebuild the same identity from it (fetch the pinned scenes by id, the pinned feed copy, the pinned extract) or raise `SourcePinUnavailable`. |
+| `check_for_updates`, `force_redownload` | Every source resolves afresh and the runner moves the pins that changed; the step records `source_pin_moved` and its Details row says "Updated". |
+
+`SourcePinUnavailable` (`error_code = "source_pin_unavailable"`, with the
+dataset's name) is the one failure when a pinned snapshot is gone; the run
+screen sends the user to "Check for source updates", where the results change.
+The project's freshness probe asks each loader's optional `source_changed(pin)`
+(OSM keeps its MD5/ETag check); loaders without it report unknown and are moved
+only by the explicit action.
+
+The OSM selector is the AOI plus provider preference. The catalog records the
+chosen extract id, URL and upstream validator, and the project's pin, not the
+shared `cache_sources` memo, says which extract it reads, so another project's
+update check never moves it. Daily Geofabrik publication timestamps therefore do
+not cause a normal recomputation to contact the network or create another 500+
+MB cache entry.
+
+`cache_sources` is only the cross-project memo of the latest resolution (a
+resolver cache). Clearing downloads through `DELETE /api/v1/system/cache`
+removes Tier-1 files, their catalog rows and that memo, and **keeps every pin**:
+clearing frees disk and never changes which snapshot a project reads. Sources
+that can be downloaded again give the same bytes; one whose upstream was replaced
+in place (OSM extracts, timetable links and latest copies, WorldPop;
+`metadata.replaced_in_place`) fails as `source_pin_unavailable` until the update
+check. The maintenance dialog lists those projects (`GET` on the system router's
+pinned-projects route, deployment admin only). The memo has to go because a new
+project's first resolve must not trust an old resolution whose bytes are gone.
+The global `cache.enabled=false` switch disables loader reuse as well as small
+server caches; builds fall back to scratch, and pins are still written.
+
+### Pinned snapshots outlive their upstream
+
 The LRU byte budget never evicts bytes a pin names (`cache_retained_artifacts`):
-Geofabrik replaces a region's file under one URL every day, so once gone they
-could not be downloaded again. They become ordinary Tier-1 cache when no pin
-names them (the project moved to a newer extract, or was deleted), and they
-still count toward the budget, which can stay above `loader_max_bytes` while
-pins hold more than it. Clearing downloads drops the pins with the files, so
-the next run resolves the current extract. If the pinned extract is lost any
-other way (a disk replaced, a folder deleted by hand), a rerun cannot download
-it again: the URL serves a newer one. It reruns from what it derived instead. The OSM loader resolves the pin's
+Geofabrik replaces a region's file under one URL every day, WorldPop and
+timetable links republish in place, so once gone they could not be downloaded
+again. Pinned payloads (OSM extracts, timetable zips, a country's age-structure
+files) become ordinary Tier-1 cache when no pin names
+them (the project moved to a newer snapshot, or was deleted), and they still
+count toward the budget, which can stay above `loader_max_bytes` while pins hold
+more than it. A GTFS link's cached copy sits in a slot per owner
+(`link_cache_scope`), so one owner's pin never serves or overwrites another's
+copy. A slot holds the latest copy, and an update check replaces it for every
+project reading it; so each timetable zip and each country's age-structure files
+a run reads are also kept under a key of their own content
+(`_artifact_cache.keep_copy`, hard links where the filesystem allows), and a
+pinned read looks there first (`kept_copy`). Another project's update check
+therefore never takes the bytes this project is pinned to. Satellite scenes are not held (the provider keeps them): the pin is their
+ids. Population's pin is on the derived clip bytes; a GDAL/rasterio upgrade that
+changes them is a known limit, recoverable with the update check.
+
+If the pinned extract is lost any other way (a disk replaced, a folder deleted by
+hand), a rerun cannot download it again: the URL serves a newer one. OSM reruns
+from what it derived instead. Its loader resolves the pin's
 raw SHA-256, finds the clipped PBF cut from those bytes in the project's Tier-2
 tree, proves it by the recorded digests (catalog member digest, manifest, the
 raw SHA-256 the manifest names) rather than by path or name, and reads that clip
 and the GeoParquet parsed from it. The project reads exactly the bytes it read
 before, with no download. With nothing of the extract left (an extract too
 small to be clipped, a region that changed, or a clip past the project's own
-retention), the run fails as `osm_newer_extract_available` and asks for a source
-update check, which moves the project to the newer extract on purpose. A
-download for a pinned identity accepts only the pinned bytes, so the newer file
-never lands under the old key; an MD5 mismatch the sidecar does not explain is
-reported as damage in transit, which a rerun can fix. An unpinned
-source resolves and downloads exactly as before.
+retention), the run fails as `source_pin_unavailable`. A download for a pinned
+identity accepts only the pinned bytes, so the newer file never lands under the
+old key; an MD5 mismatch the sidecar does not explain is reported as damage in
+transit, which a rerun can fix. An unpinned source resolves and downloads
+exactly as before.
 
 **Retained payloads.** The view `cache_retained_artifacts` lists the cached
 artifacts holding bytes some pin names (`CacheCatalogRepository.list_retained_artifacts`).

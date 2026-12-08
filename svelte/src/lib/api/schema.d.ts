@@ -2446,6 +2446,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/cache/pinned-projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Pinned Projects
+         * @description Projects holding a source its provider replaces in place, which Clear
+         *     downloads would leave unrepeatable. Read-only; the router's admin gate
+         *     (deployment admin, so every owner's projects are the admin's to see).
+         */
+        get: operations["get_pinned_projects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/cache": {
         parameters: {
             query?: never;
@@ -3791,6 +3813,8 @@ export interface components {
             technical_summary: string;
             /** From Run Root */
             from_run_root: boolean;
+            /** Dataset */
+            dataset?: string | null;
         };
         /**
          * FeedDates
@@ -3909,8 +3933,6 @@ export interface components {
             dataset_id?: string | null;
             /** Url */
             url?: string | null;
-            /** Sha256 */
-            sha256?: string | null;
         };
         /** GtfsDownloadStarted */
         GtfsDownloadStarted: {
@@ -4469,6 +4491,19 @@ export interface components {
             shared: components["schemas"]["FeedDates"] | null;
             /** Per Feed */
             per_feed: (components["schemas"]["FeedDates"] | null)[] | null;
+        };
+        /**
+         * PinnedProject
+         * @description A project holding sources that the provider replaces in place, so that
+         *     once Clear downloads removes its copy, nothing can fetch the same bytes.
+         */
+        PinnedProject: {
+            /** Project Id */
+            project_id: string;
+            /** Name */
+            name: string;
+            /** Datasets */
+            datasets: string[];
         };
         /**
          * PlaceCandidate
@@ -9529,6 +9564,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorageUsage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_pinned_projects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PinnedProject"][];
                 };
             };
             401: components["responses"]["Unauthorized"];

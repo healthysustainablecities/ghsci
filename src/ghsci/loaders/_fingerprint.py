@@ -67,23 +67,37 @@ def sha256_files(
     "missing content" sentinel, so the apply fails loud rather than reusing a
     stale ingestion_run under the wrong lineage.
     """
-    members: list[str] = []
-    for path in paths:
-        p = Path(path)
-        if reject_symlinks and p.is_symlink():
-            raise ValueError(
-                f"{error_prefix}: {p!s} is a symlink; pass the regular-file "
-                "target directly so the idempotency key tracks the bytes the "
-                "operator intended."
-            )
-        if not p.exists():
-            raise FileNotFoundError(f"{error_prefix}: {p!s} not found")
-        if not p.is_file():
-            raise ValueError(f"{error_prefix}: {p!s} is not a file")
-        digest = hashlib.sha256()
-        stream_file_into(digest, p)
-        members.append(digest.hexdigest())
+    members = [
+        sha256_file_checked(
+            path, reject_symlinks=reject_symlinks, error_prefix=error_prefix
+        )
+        for path in paths
+    ]
     return tagged_digest("file_set_v2", separator.hex(), members)
+
+
+def sha256_file_checked(
+    path: str | Path,
+    *,
+    reject_symlinks: bool = True,
+    error_prefix: str = "source_fingerprint",
+) -> str:
+    """The SHA-256 of one regular file's bytes, validated as ``sha256_files``
+    validates each of its paths."""
+    p = Path(path)
+    if reject_symlinks and p.is_symlink():
+        raise ValueError(
+            f"{error_prefix}: {p!s} is a symlink; pass the regular-file "
+            "target directly so the idempotency key tracks the bytes the "
+            "operator intended."
+        )
+    if not p.exists():
+        raise FileNotFoundError(f"{error_prefix}: {p!s} not found")
+    if not p.is_file():
+        raise ValueError(f"{error_prefix}: {p!s} is not a file")
+    digest = hashlib.sha256()
+    stream_file_into(digest, p)
+    return digest.hexdigest()
 
 
 def sha256_files_or_constant(

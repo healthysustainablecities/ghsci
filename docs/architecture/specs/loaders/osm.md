@@ -89,9 +89,14 @@ Three transformation steps, executed in order.
    206 `Content-Range`; an ignored Range response safely restarts the file.
    a mismatch raises inside the staging build, so a corrupt PBF never lands
    as a cache hit. Cache-disabled runs land in per-run scratch without reuse.
-   **Pinned snapshots.** A successful run pins the project to its extract: the
+   **Pinned snapshots** ([ADR 0024](../../../adr/0024-source-pins.md)). The loader's one source part (`""`) has the selector the AOI bbox plus the extract provider (or an operator file's path), so a new region re-resolves without an update check. The pin is `replaced_in_place`: the provider overwrites the extract daily. A successful run pins the project to its extract: the
    pin (`cache_project_sources`) records the extract identity and the raw
-   SHA-256 of the bytes it resolved to. Resolution reads that SHA-256 back for
+   SHA-256 of the bytes it resolved to, and its `ResolvedSource` as JSON. On an
+   ordinary rerun (`use_available`) the project's own pin is the extract it
+   reads: the loader rebuilds the URL and validator from it and never resolves
+   again, so another project's update check, which moves the shared
+   `cache_sources` selection, never moves this one. The source prefetch is
+   handed the same pin. Resolution reads that SHA-256 back for
    the identity (`ResolvedSource.content_sha256`), and a download for a pinned
    identity must reproduce those bytes: anything else the URL serves is refused
    before it lands. Geofabrik replaces each region's file under the same URL
@@ -193,8 +198,8 @@ on top of the four inherited gates.
   upstream and the sidecar, read again, does not name the MD5 that arrived
   (damaged in transit — the staging dir is torn down and the operator reruns
   the apply).
-- `NewerOsmExtractAvailable` (a `ValueError`, `error_code`
-  `osm_newer_extract_available`, the run diagnosis's `error_subtype`) — the
+- `SourcePinUnavailable` (a `ValueError` from `ghsci.loaders.pins`, `error_code`
+  `source_pin_unavailable`, `dataset` "OpenStreetMap extract") — the
   extract the source is pinned to is no longer cached, nothing of it is left to
   rerun from, and the URL now serves a newer one: the downloaded MD5 is the one
   the sidecar names now, or the bytes are not the pinned SHA-256. Rerunning

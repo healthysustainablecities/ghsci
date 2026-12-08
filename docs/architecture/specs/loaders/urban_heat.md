@@ -12,7 +12,15 @@ produces_relationship_kinds: []
 produces_observation_keys: [albedo, albedo_cell, cdr, heat_land_share, hot_season_end, hot_season_start, imr, lcz_rank, lst_c, lst_c_cell, ndbi, ndbi_cell, ndvi_hot, ndvi_hot_cell, pop_density, popv_pct, shdi]
 parameters_model: UrbanHeatLoaderParams
 parameters_fields:
-  [acquisition_region_record_ref, metric_crs, region_record_ref, scale_m, year]
+  [
+    acquisition_region_record_ref,
+    age_countries,
+    fetch_cache_dir,
+    metric_crs,
+    region_record_ref,
+    scale_m,
+    year,
+  ]
 expectation_set: UrbanHeatExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -35,8 +43,9 @@ through `ghsci.imagery.layers.Layer`. The season is theirs too.
 ## 2. Identity
 
 - **Integration role** — `urban_heat`
-- **Provider** — `derived` (reads the zone map and the age structure over HTTP during
-  `derive`; no download task), and GRDI from a copy the deployment keeps
+- **Provider** — `derived` (downloads the age structure when it resolves its sources and
+  reads the zone map over HTTP during `derive`; no download task), and GRDI from a copy the
+  deployment keeps
 - **Standardized contract** — `raster_v1`
 - **Required upstreams** — `region`, `raster_grid`, `landsat_hot_season`, `s2_hot_season`
 - **Optional upstreams** — none
@@ -66,16 +75,37 @@ through `ghsci.imagery.layers.Layer`. The season is theirs too.
 | `metric_crs` | `str` \| `None` | `None` | — | The CRS of those squares, or the region's own UTM zone. The resolver does not set it: in the region's UTM zone the squares are in the scenes' CRS and do not move with the project's. |
 | `region_record_ref` | `str` | `project_region` | — | The unbuffered region: where the season is written. |
 | `acquisition_region_record_ref` | `str` | `project_region` | — | The region the layers cover, over which the squares, the age structure and the deprivation index are read; the resolver passes the buffered region when a buffer is set. |
+| `age_countries` | `list[str]` \| `None` | `None` | — | Injected by `resolve_runtime_params`: the countries the acquisition region reaches, which choose WorldPop's files. |
+| `fetch_cache_dir` | `str` \| `None` | `None` | — | Injected by the resolver: the shared download store's root, where WorldPop's files are kept. Out of the reuse key. Without it the files are checked in a temporary folder and `derive` downloads them again. |
 
 The season (`urban_heat.season`, `season_start_month`) and the Sentinel-2 catalogue are the
 layer loaders' parameters.
 
 ## 4. Behavior
 
-On every apply, before the reuse key is composed, the loader looks for the deployment's GRDI
-files. Which are missing is the loader's source: `source_update_mode` does not pin it, and it is
-in the reuse key, so a copy put there later runs `derive` again. A new or withdrawn scene, or a
-season that has since ended, re-keys a layer loader, whose rewritten feature re-keys this one.
+On every apply, before the reuse key is composed, the loader resolves its three sources, one
+part each (`source_selector`), which the runner pins for the project:
+
+- `grdi`: the deployment's GRDI copy, by its files' SHA-256, or `tagged_digest("grdi_absent",
+  year)` when it has none. A pin of no copy stays so when an operator adds one later: the
+  project gets it through "Check for source updates". A pinned copy that is gone fails with
+  `source_pin_unavailable` ("GRDI v1").
+- `lcz`: the zone map, a published Zenodo file that never changes: its address and version name
+  it, and nothing is read to resolve it.
+- `age_structure/<ISO3>`, one part per country in `age_countries`: that country's WorldPop files
+  for the year, downloaded into the shared store (or found kept there) and named by their
+  SHA-256. The pin's `content_sha256` is the first age band's SHA-256, a member of the country's
+  cached artifact, so `cache_retained_artifacts` keeps the whole artifact out of the cache
+  budget; `metadata.replaced_in_place` is true (WorldPop republishes at the same address). A
+  pinned country WorldPop now serves other bytes of fails with `source_pin_unavailable`
+  ("WorldPop R2025A age structure"); an update check downloads them again. The selector names
+  the release, the year, the country and the URL template, so a change of any is a new source
+  rather than a failure. With the cache off the files are checked in a temporary folder and
+  downloaded again by `derive`.
+
+The season and its scenes are the layers' pins: a new or withdrawn scene, or a season that has
+since ended, reaches a layer loader only through the update check, and its rewritten feature
+re-keys this one. This loader reads no climate.
 
 The single `derive` step:
 

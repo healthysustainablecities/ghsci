@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 
+from ghsci._hashing import tagged_digest
 from ghsci.storage.interfaces.cache_catalog import (
     CacheArtifactMember,
     CacheArtifactRecord,
@@ -84,55 +85,134 @@ class SqliteCacheCatalogRepository:
                 ),
             )
 
-    def get_project_source(
-        self, project_id: str, loader_role: str
-    ) -> ProjectSourcePin | None:
-        row = fetch_one(
-            self._con,
-            "SELECT project_id, loader_role, provider, source_key, "
-            "identity_sha256, selected_at, content_sha256 FROM cache_project_sources "
-            "WHERE project_id = ? AND loader_role = ?",
-            (project_id, loader_role),
-        )
-        if row is None:
-            return None
+    _PIN_COLUMNS = (
+        "SELECT project_id, loader_role, source_part, provider, source_key, "
+        "identity_sha256, selected_at, content_sha256, resolved_json "
+        "FROM cache_project_sources "
+    )
+
+    @staticmethod
+    def _pin(row: sqlite3.Row) -> ProjectSourcePin:
         return ProjectSourcePin(
             project_id=row["project_id"],
             loader_role=row["loader_role"],
+            source_part=row["source_part"],
             provider=row["provider"],
             source_key=row["source_key"],
             identity_sha256=row["identity_sha256"],
             selected_at=require_timestamp(row["selected_at"], column="selected_at"),
             content_sha256=row["content_sha256"],
+            resolved_json=row["resolved_json"],
         )
 
+    def get_project_source(
+        self, project_id: str, loader_role: str, source_part: str = ""
+    ) -> ProjectSourcePin | None:
+        row = fetch_one(
+            self._con,
+            self._PIN_COLUMNS
+            + "WHERE project_id = ? AND loader_role = ? AND source_part = ?",
+            (project_id, loader_role, source_part),
+        )
+        return None if row is None else self._pin(row)
+
+    def list_project_sources(
+        self, project_id: str, loader_role: str
+    ) -> list[ProjectSourcePin]:
+        rows = fetch_all(
+            self._con,
+            self._PIN_COLUMNS
+            + "WHERE project_id = ? AND loader_role = ? ORDER BY source_part",
+            (project_id, loader_role),
+        )
+        return [self._pin(row) for row in rows]
+
+    def list_pins_of_source(
+        self, loader_role: str, source_key: str, *, owner_of: str | None = None
+    ) -> list[ProjectSourcePin]:
+        """Every project's pin of one source (its selector), whatever part;
+        with ``owner_of``, only those of projects with that project's owner
+        (``projects.owner_id``; no owner, as without sign-in, is one owner)."""
+        where = "WHERE loader_role = ? AND source_key = ? "
+        args: tuple[str, ...] = (loader_role, source_key)
+        if owner_of is not None:
+            where += (
+                "AND project_id IN (SELECT id FROM projects WHERE owner_id IS "
+                "(SELECT owner_id FROM projects WHERE id = ?)) "
+            )
+            args += (owner_of,)
+        rows = fetch_all(
+            self._con, self._PIN_COLUMNS + where + "ORDER BY project_id", args
+        )
+        return [self._pin(row) for row in rows]
+
+    def list_replaced_in_place_pins(self) -> list[tuple[ProjectSourcePin, str]]:
+        """Every pin whose upstream replaces the file at the same address (its
+        resolved source says so), with its project's name."""
+        rows = fetch_all(
+            self._con,
+            "SELECT n.name AS project_name, p.project_id, p.loader_role, "
+            "p.source_part, p.provider, p.source_key, p.identity_sha256, "
+            "p.selected_at, p.content_sha256, p.resolved_json "
+            "FROM cache_project_sources p JOIN projects n ON n.id = p.project_id "
+            "WHERE json_extract(p.resolved_json, '$.metadata.replaced_in_place') = 1 "
+            "ORDER BY n.name, p.project_id, p.loader_role, p.source_part",
+        )
+        return [(self._pin(row), row["project_name"]) for row in rows]
+
+    def project_owner(self, project_id: str) -> str | None:
+        """The project's owner (``projects.owner_id``; none without sign-in)."""
+        row = fetch_one(
+            self._con, "SELECT owner_id FROM projects WHERE id = ?", (project_id,)
+        )
+        return None if row is None else row[0]
+
     def pin_project_source(self, pin: ProjectSourcePin) -> None:
-        """Upsert the project's pin. A pin that does not know its bytes keeps
-        the ones already recorded for the same identity, and drops them for
-        another: they belong to that identity alone."""
+        """Upsert the pin of one source part. A pin that does not know its
+        bytes or its resolved source keeps the ones already recorded for the
+        same identity, and drops them for another: they belong to that
+        identity alone."""
         with atomic(self._con):
             self._con.execute(
                 "INSERT INTO cache_project_sources "
-                "(project_id, loader_role, provider, source_key, identity_sha256, "
-                "selected_at, content_sha256) VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(project_id, loader_role) DO UPDATE SET "
+                "(project_id, loader_role, source_part, provider, source_key, "
+                "identity_sha256, selected_at, content_sha256, resolved_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(project_id, loader_role, source_part) DO UPDATE SET "
                 "provider=excluded.provider, source_key=excluded.source_key, "
                 "content_sha256=CASE "
                 "WHEN excluded.content_sha256 IS NOT NULL "
                 "THEN excluded.content_sha256 "
                 "WHEN excluded.identity_sha256 = cache_project_sources.identity_sha256 "
                 "THEN cache_project_sources.content_sha256 END, "
+                "resolved_json=CASE "
+                "WHEN excluded.resolved_json IS NOT NULL "
+                "THEN excluded.resolved_json "
+                "WHEN excluded.identity_sha256 = cache_project_sources.identity_sha256 "
+                "THEN cache_project_sources.resolved_json END, "
                 "identity_sha256=excluded.identity_sha256, "
                 "selected_at=excluded.selected_at",
                 (
                     pin.project_id,
                     pin.loader_role,
+                    pin.source_part,
                     pin.provider,
                     pin.source_key,
                     pin.identity_sha256,
                     to_timestamp_text(pin.selected_at),
                     pin.content_sha256,
+                    pin.resolved_json,
                 ),
+            )
+
+    def drop_project_source(
+        self, project_id: str, loader_role: str, source_part: str
+    ) -> None:
+        with atomic(self._con):
+            self._con.execute(
+                "DELETE FROM cache_project_sources "
+                "WHERE project_id = ? AND loader_role = ? AND source_part = ?",
+                (project_id, loader_role, source_part),
             )
 
     def pinned_content_sha256(self, provider: str, identity_sha256: str) -> str | None:
@@ -551,7 +631,10 @@ class SqliteCacheCatalogRepository:
             )
 
     def forget_payloads_under(self, root: str) -> None:
-        """Drop catalog rows for an explicitly cleared filesystem cache root."""
+        """Drop catalog rows for an explicitly cleared filesystem cache root.
+
+        Project source pins stay: they name what a project was prepared from,
+        and the next run reads that again or fails closed, never moves on."""
 
         normalized = str(root).rstrip("/")
         with atomic(self._con):
@@ -562,11 +645,86 @@ class SqliteCacheCatalogRepository:
                 "= ? || '/')",
                 (normalized, normalized, normalized),
             )
-            # Source selections pin payload validators from this shared cache.
-            # Clearing downloads is an explicit request for a clean acquisition,
-            # so the next ordinary run must resolve upstream again.
-            self._con.execute("DELETE FROM cache_project_sources")
+            # The shared "latest" selection is a memo for a project's first
+            # run, and its payload is gone: a project with no pin must
+            # resolve afresh, not be held to a copy nobody has. Pins carry
+            # their own resolved source, so none of them reads this memo.
             self._con.execute("DELETE FROM cache_sources")
 
 
-__all__ = ["SqliteCacheCatalogRepository"]
+def backfill_osm_pins(con: sqlite3.Connection) -> int:
+    """Give OSM pins written before 0013 their resolved source.
+
+    Built from the pin's ``cache_sources`` row the way ``OsmLoader`` resolves
+    it. A row another project's update check moved on names a newer extract,
+    and pinning that would be the silent move pins exist to prevent: such a pin
+    keeps its own identity and bytes (``content_sha256``) with no validator, so
+    the loader reruns from the clip cut from those bytes, or fails closed
+    (``source_pin_unavailable``) without downloading. Idempotent: only OSM pins
+    still without ``resolved_json`` are read, and one is written only while it
+    still is so, on the identity read. Returns how many were filled.
+    """
+    filled = 0
+    with atomic(con):
+        rows = fetch_all(
+            con,
+            "SELECT p.project_id, p.loader_role, p.source_part, p.source_key, "
+            "p.identity_sha256, p.content_sha256, s.source_uri, "
+            "s.selector_fingerprint, s.upstream_validator, s.checked_at, "
+            "s.updated_at, s.metadata_json "
+            "FROM cache_project_sources p JOIN cache_sources s "
+            "ON s.provider = p.provider AND s.source_key = p.source_key "
+            "WHERE p.provider = 'osm_extract' AND p.resolved_json IS NULL",
+        )
+        for row in rows:
+            metadata = from_json_text(row["metadata_json"])
+            extract_id = metadata.get("extract_id")
+            if extract_id is None:
+                continue
+            kind = metadata.get("validator_kind")
+            value = row["upstream_validator"]
+            if row["identity_sha256"] != tagged_digest(
+                "osm_extract", extract_id, kind, value
+            ):
+                # the row's validator is a newer extract's, not this pin's
+                kind = value = None
+            # The fields of ``ghsci.loaders.types.ResolvedSource``, written
+            # as JSON here: the cache imports this module, and the cache may
+            # not import the loaders (import-linter). A read validates it.
+            resolved = {
+                "source_key": row["source_key"],
+                "provider": "osm_extract",
+                "source_uri": row["source_uri"],
+                "identity_sha256": row["identity_sha256"],
+                "validator_kind": kind,
+                "validator_value": value,
+                "content_sha256": row["content_sha256"],
+                "expected_size": None,
+                "selector_fingerprint": row["selector_fingerprint"],
+                "resolved_at": row["checked_at"] or row["updated_at"],
+                "metadata": {
+                    **{
+                        key: metadata[key]
+                        for key in ("extract_id", "extract_source", "aoi_bbox")
+                        if key in metadata
+                    },
+                    # Geofabrik replaces each region's file every day
+                    "replaced_in_place": True,
+                },
+            }
+            filled += con.execute(
+                "UPDATE cache_project_sources SET resolved_json = ? "
+                "WHERE project_id = ? AND loader_role = ? AND source_part = ? "
+                "AND resolved_json IS NULL AND identity_sha256 = ?",
+                (
+                    to_json_text(resolved),
+                    row["project_id"],
+                    row["loader_role"],
+                    row["source_part"],
+                    row["identity_sha256"],
+                ),
+            ).rowcount
+    return filled
+
+
+__all__ = ["SqliteCacheCatalogRepository", "backfill_osm_pins"]

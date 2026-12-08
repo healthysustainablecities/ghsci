@@ -33,6 +33,18 @@ def search(url: str, body: dict[str, Any], timeout_s: float) -> list[dict[str, A
     return items
 
 
+def by_id(
+    url: str, collection: str, ids: list[str], timeout_s: float
+) -> list[dict[str, Any]]:
+    """The items of ``collection`` named by ``ids``, in that order; an id the API no
+    longer holds is absent."""
+    if not ids:
+        return []
+    body = {"collections": [collection], "ids": ids, "limit": 200}
+    found = {str(item["id"]): item for item in search(url, body, timeout_s)}
+    return [found[i] for i in ids if i in found]
+
+
 def item_crs(item: dict[str, Any]) -> str:
     """The CRS of an item's pixels."""
     props = item["properties"]

@@ -205,6 +205,14 @@ describe('a task row', () => {
 		).toEqual(cached);
 	});
 
+	it('says Updated for a step whose pin moved', () => {
+		// before the Cached rule: the step found its new copy in the cache
+		expect(taskStatus({ status: 'succeeded', reused: true, pinMoved: true }, now)).toEqual({
+			icon: 'done',
+			text: 'Updated'
+		});
+	});
+
 	it('gives every other finished step its time', () => {
 		const row = taskStatus(
 			{ status: 'succeeded', startedAt: at('12:33:09'), completedAt: at('12:33:34') },

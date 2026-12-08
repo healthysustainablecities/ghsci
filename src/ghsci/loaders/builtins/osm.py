@@ -38,6 +38,7 @@ import logging
 import math
 import shutil
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -70,6 +71,7 @@ from ghsci.loaders.builtins.osm_network_extract import (
 )
 from ghsci.loaders.crs import crs_equals
 from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.pins import SourcePinUnavailable, dataset_name
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -81,6 +83,7 @@ from ghsci.loaders.types import (
 )
 from ghsci.performance import current_task_performance, task_performance_phase
 from ghsci.retrying import RetryPolicy, retry_transient
+from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
 
 
 class OsmUpstreamValidator(BaseModel):
@@ -117,22 +120,12 @@ _OSM_DOWNLOAD_RETRY_POLICY = RetryPolicy(
 )
 
 
+#: The panel's name for this source in ``SourcePinUnavailable``.
+_OSM_DATASET = dataset_name("osm", "")
+
+
 class _TransientOsmDownloadError(RuntimeError):
     """Retryable transport/server failure while streaming an OSM extract."""
-
-
-class NewerOsmExtractAvailable(ValueError):
-    """The provider now serves a newer extract than the one the source is pinned to.
-
-    Geofabrik publishes each region under one URL and replaces the file daily.
-    A pin names one of those files by its validator; once that file has left
-    the cache, the URL can only deliver its successor, which this refuses to
-    use in its place. The project reruns from the clipped PBF cut from the
-    pinned bytes while that is still kept, and otherwise needs a source update
-    check, which moves it to the newer extract on purpose.
-    """
-
-    error_code = "osm_newer_extract_available"
 
 
 def _md5_of_file(path: Path) -> str:
@@ -229,7 +222,14 @@ def _land_osm_extract(
         "etag",
         "last_modified",
     }:
-        raise RuntimeError("resolved remote OSM source has no validator")
+        # Only a pin from before 0013 whose resolver row had moved on is
+        # without one (``backfill_osm_pins``): its bytes are known, not where
+        # to fetch them, and the clip cut from them is gone too.
+        raise SourcePinUnavailable(
+            _OSM_DATASET,
+            f"the extract this project was prepared from ({extract_id!r}) is no "
+            "longer kept, nor its clip; check for updates to select the current one",
+        )
     file_name = _extract_file_name(resolved)
     has_md5 = validator_kind == "md5"
 
@@ -317,13 +317,14 @@ def _land_osm_extract(
                     url, timeout_seconds=sidecar_timeout_seconds
                 )
                 if current_md5 == actual_md5:
-                    raise NewerOsmExtractAvailable(
-                        f"OsmLoader: {url} now serves a newer extract (MD5 "
+                    raise SourcePinUnavailable(
+                        _OSM_DATASET,
+                        f"{url} now serves a newer extract (MD5 "
                         f"{actual_md5}) than the one this source is pinned to "
                         f"(MD5 {validator_value}, extract_id={extract_id!r}), and "
                         "the pinned one is no longer cached. Check for source "
                         "updates to prepare the project from the newer extract; "
-                        "its results will change."
+                        "its results will change.",
                     )
                 raise ValueError(
                     f"OsmLoader: downloaded PBF {dest!s} MD5 {actual_md5} "
@@ -335,12 +336,13 @@ def _land_osm_extract(
             # The validator matched and the bytes did not: an ETag or
             # Last-Modified that outlived its file. Refused before it lands,
             # where it would stand in for the pinned bytes under their key.
-            raise NewerOsmExtractAvailable(
-                f"OsmLoader: {url} served other bytes than the extract this "
+            raise SourcePinUnavailable(
+                _OSM_DATASET,
+                f"{url} served other bytes than the extract this "
                 f"source is pinned to (SHA-256 {pinned_sha256}, "
                 f"extract_id={extract_id!r}), and the pinned one is no longer "
                 "cached. Check for source updates to prepare the project from "
-                "the newer extract; its results will change."
+                "the newer extract; its results will change.",
             )
 
     def _timed_download(staging: Path) -> None:
@@ -1059,6 +1061,7 @@ class OsmLoader:
         cache_dir: Path | None,
         cache_catalog_path: Path | None,
         cache_enabled: bool,
+        pinned: Mapping[str, ResolvedSource],
         force_refresh: bool = False,
     ) -> None:
         """Warm the Tier-1 extract cache ahead of this loader's serial slot.
@@ -1070,6 +1073,9 @@ class OsmLoader:
         in-flight download instead of re-issuing it. No-op for operator
         uploads, unresolved bboxes, or scratch-only (no durable cache) runs —
         a per-run scratch landing cannot be warmed for another context.
+
+        ``pinned`` is the project's pin, decided as the runner decides it, so
+        this never lands a newer extract than the loader will accept.
         """
         if not cache_enabled or cache_dir is None:
             return
@@ -1083,7 +1089,8 @@ class OsmLoader:
             cache_catalog_path=cache_catalog_path,
             cache_enabled=cache_enabled,
             source_update_mode="use_available",
-        )
+            pinned=pinned,
+        )[""]
         if resolved.provider != "osm_extract":
             return
         validated = OsmLoaderParams.model_validate(merged)
@@ -1115,6 +1122,27 @@ class OsmLoader:
         )
 
     @classmethod
+    def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
+        """The one OSM source: an operator file by path, else the extract that
+        covers the AOI from the chosen provider."""
+        source_path = params.get("source_path")
+        if source_path is not None:
+            return {"": tagged_digest("osm_local", str(Path(source_path).resolve()))}
+        aoi_bbox = params.get("aoi_bbox")
+        if aoi_bbox is None:
+            raise ValueError(
+                "OsmLoader.resolve_source: Mode B (auto-fetch) requires "
+                "params.aoi_bbox. Set source_path or aoi_bbox."
+            )
+        return {
+            "": tagged_digest(
+                "osm_extract_selector_v1",
+                [float(value) for value in aoi_bbox],
+                str(params.get("osm_extract_source", "Geofabrik")),
+            )
+        }
+
+    @classmethod
     def resolve_source_with_context(
         cls,
         params: dict[str, Any],
@@ -1122,9 +1150,62 @@ class OsmLoader:
         cache_catalog_path: Path | None,
         cache_enabled: bool,
         source_update_mode: SourceUpdateMode,
-    ) -> ResolvedSource:
-        """Select one immutable OSM source for fingerprinting and fetching."""
+        pinned: Mapping[str, ResolvedSource],
+    ) -> dict[str, ResolvedSource]:
+        """Select one immutable OSM source for fingerprinting and fetching.
 
+        A project's own pin (``pinned[""]``) is the extract it reads: never
+        re-resolved, and never moved by another project's update check."""
+        return {
+            "": cls._resolve_source(
+                params,
+                cache_catalog_path=cache_catalog_path,
+                cache_enabled=cache_enabled,
+                source_update_mode=source_update_mode,
+                pin=pinned.get(""),
+            )
+        }
+
+    @classmethod
+    def source_changed(
+        cls,
+        pin: ProjectSourcePin,
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+    ) -> bool | None:
+        """Whether the provider now serves another extract than the project's
+        pin (its MD5 sidecar or ETag), without touching the project's data.
+        ``None`` for an operator file, or a pin saved without its source."""
+        if pin.provider != "osm_extract" or pin.resolved_json is None:
+            return None
+        pinned = ResolvedSource.model_validate_json(pin.resolved_json)
+        aoi_bbox = pinned.metadata.get("aoi_bbox")
+        if not isinstance(aoi_bbox, list) or len(aoi_bbox) != 4:
+            return None
+        resolved = cls.resolve_source_with_context(
+            {
+                "aoi_bbox": aoi_bbox,
+                "osm_extract_source": pinned.metadata.get("extract_source", "any"),
+            },
+            cache_catalog_path=cache_catalog_path,
+            cache_enabled=cache_enabled,
+            source_update_mode="check_for_updates",
+            pinned={},
+        )[""]
+        return resolved.identity_sha256 != pin.identity_sha256
+
+    @classmethod
+    def _resolve_source(
+        cls,
+        params: dict[str, Any],
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+        source_update_mode: SourceUpdateMode,
+        pin: ResolvedSource | None,
+    ) -> ResolvedSource:
+        selector = cls.source_selector(params)[""]
         source_path = params.get("source_path")
         if source_path is not None:
             path = Path(source_path)
@@ -1134,7 +1215,7 @@ class OsmLoader:
                 )
             content_sha256 = sha256_file(path)
             return ResolvedSource(
-                source_key=tagged_digest("osm_local", str(path.resolve())),
+                source_key=selector,
                 provider="operator",
                 source_uri=str(path.resolve()),
                 identity_sha256=content_sha256,
@@ -1142,12 +1223,48 @@ class OsmLoader:
                 resolved_at=datetime.now(UTC),
                 metadata={"fetch_mode": "operator"},
             )
-        aoi_bbox = params.get("aoi_bbox")
-        if aoi_bbox is None:
-            raise ValueError(
-                "OsmLoader.resolve_source: Mode B (auto-fetch) requires "
-                "params.aoi_bbox. Set source_path or aoi_bbox."
+        resolved = (
+            pin
+            if pin is not None and pin.provider == "osm_extract"
+            else cls._resolve_extract(
+                params,
+                selector,
+                cache_catalog_path=cache_catalog_path,
+                cache_enabled=cache_enabled,
+                source_update_mode=source_update_mode,
             )
+        )
+        # A snapshot a project was prepared from is known by its bytes as well
+        # as its validator: that is what finds the clip cut from it once the
+        # extract has left the cache, and what a re-download must reproduce.
+        if (
+            resolved.content_sha256 is None
+            and cache_enabled
+            and cache_catalog_path is not None
+        ):
+            resolved = resolved.model_copy(
+                update={
+                    "content_sha256": source_catalog_for(
+                        str(cache_catalog_path.resolve())
+                    ).pinned_content_sha256(
+                        provider="osm_extract",
+                        identity_sha256=resolved.identity_sha256,
+                    )
+                }
+            )
+        return resolved
+
+    @staticmethod
+    def _resolve_extract(
+        params: dict[str, Any],
+        selector: str,
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+        source_update_mode: SourceUpdateMode,
+    ) -> ResolvedSource:
+        """The extract covering the AOI, chosen afresh (no pin to reuse)."""
+        aoi_bbox = params["aoi_bbox"]
         extract_source = str(params.get("osm_extract_source", "Geofabrik"))
         resolution = _resolve_auto_extract_for_policy(
             aoi_bbox,
@@ -1157,33 +1274,16 @@ class OsmLoader:
             cache_enabled=cache_enabled,
             source_update_mode=source_update_mode,
         )
-        selector = tagged_digest(
-            "osm_extract_selector_v1",
-            [float(value) for value in aoi_bbox],
-            extract_source,
-        )
-        identity_sha256 = tagged_digest(
-            "osm_extract",
-            resolution.extract_id,
-            resolution.validator.kind,
-            resolution.validator.value,
-        )
-        # A snapshot a project was prepared from is known by its bytes as well
-        # as its validator: that is what finds the clip cut from it once the
-        # extract has left the cache, and what a re-download must reproduce.
-        pinned_sha256: str | None = None
-        if cache_enabled and cache_catalog_path is not None:
-            pinned_sha256 = source_catalog_for(
-                str(cache_catalog_path.resolve())
-            ).pinned_content_sha256(
-                provider="osm_extract", identity_sha256=identity_sha256
-            )
         return ResolvedSource(
             source_key=selector,
             provider="osm_extract",
             source_uri=resolution.url,
-            identity_sha256=identity_sha256,
-            content_sha256=pinned_sha256,
+            identity_sha256=tagged_digest(
+                "osm_extract",
+                resolution.extract_id,
+                resolution.validator.kind,
+                resolution.validator.value,
+            ),
             validator_kind=resolution.validator.kind,
             validator_value=resolution.validator.value,
             selector_fingerprint=selector,
@@ -1192,6 +1292,8 @@ class OsmLoader:
                 "extract_id": resolution.extract_id,
                 "extract_source": extract_source,
                 "aoi_bbox": [float(value) for value in aoi_bbox],
+                # Geofabrik replaces each region's file every day
+                "replaced_in_place": True,
             },
         )
 
@@ -1211,14 +1313,15 @@ class OsmLoader:
         # The runner always supplies this. Direct loader callers (unit-level
         # integrations and extension authors) still get the same one-resolution
         # contract by resolving once at this boundary.
-        if ctx.resolved_source is None:
+        if ctx.resolved_sources.get("") is None:
             ctx = ctx.model_copy(
                 update={
-                    "resolved_source": self.resolve_source_with_context(
+                    "resolved_sources": self.resolve_source_with_context(
                         ctx.params,
                         cache_catalog_path=ctx.cache_catalog_path,
                         cache_enabled=ctx.cache_enabled,
                         source_update_mode=ctx.source_update_mode,
+                        pinned={},
                     )
                 }
             )
@@ -1251,7 +1354,7 @@ class OsmLoader:
         if not src.exists():
             raise FileNotFoundError(f"OsmLoader: source_path {src!s} does not exist")
 
-        resolved = ctx.resolved_source
+        resolved = ctx.resolved_sources.get("")
         if resolved is None or resolved.content_sha256 is None:
             raise RuntimeError("operator OSM source was not resolved before fetch")
         sha256 = resolved.content_sha256
@@ -1295,7 +1398,7 @@ class OsmLoader:
         from ghsci.loaders import _artifact_cache as ac
 
         assert params.aoi_bbox is not None  # noqa: S101 — runtime-checked above
-        resolved = ctx.resolved_source
+        resolved = ctx.resolved_sources.get("")
         if resolved is None or resolved.provider != "osm_extract":
             raise RuntimeError("remote OSM source was not resolved before fetch")
         base_dir = ac.durable_base(ctx, "osm", tier=1)
@@ -1652,7 +1755,6 @@ class OsmLoader:
 
 
 __all__ = [
-    "NewerOsmExtractAvailable",
     "OsmExpectations",
     "OsmLoader",
     "OsmLoaderParams",

@@ -49,8 +49,6 @@ export const queryKeys = {
 	gtfsCheck: (projectId: string, region: unknown, feedId: string) =>
 		['gtfs-check', projectId, region, feedId] as const,
 	gtfsDays: (projectId: string, draft: unknown) => ['gtfs-days', projectId, draft] as const,
-	gtfsDatasets: (projectId: string, feedId: string) =>
-		['gtfs-datasets', projectId, feedId] as const,
 	gtfsDownload: (projectId: string, downloadId: string | null) =>
 		['gtfs-download', projectId, downloadId] as const,
 	// Place candidates are a property of the query, not of the project, so this

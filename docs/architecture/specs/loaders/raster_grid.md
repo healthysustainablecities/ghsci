@@ -12,7 +12,7 @@ produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: RasterGridLoaderParams
 parameters_fields:
-  [active_grid_name, analysis_planar_fraction, analysis_region_record_ref, attribute_key, band, dataset_id, exact_cell_bounds, feature_type_id, fetch, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_country_alpha2, fetch_resolved, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, nodata_policy, pixel_inclusion, planar_cell_area, region_record_ref, resample_crs, resample_m, round_value, source_path, stac_metadata, threshold, unit, validate_as_cog, value_semantics]
+  [active_grid_name, analysis_planar_fraction, analysis_region_record_ref, attribute_key, band, dataset_id, exact_cell_bounds, feature_type_id, fetch, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_country_alpha2, fetch_request, fetch_resolved, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, nodata_policy, pixel_inclusion, planar_cell_area, region_record_ref, resample_crs, resample_m, round_value, source_path, stac_metadata, threshold, unit, validate_as_cog, value_semantics]
 expectation_set: RasterGridExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -52,6 +52,7 @@ governed denominator surface.
 | `fetch_cache_catalog_path` | `str \| None` | `None` | no | Resolver-injected shared Tier-1 artifact-catalog (SQLite) path: Mode-B downloads land as leased, budgeted artifacts via `get_or_build_cached_at` (same discipline as the OSM extract — WorldPop country file + AOI clip as two artifacts; GHSL tiles are discarded staging intermediates of the clip artifact). `None` falls back to the plain filesystem primitive. |
 | `fetch_cache_enabled` | `bool` | `True` | no | Resolver-injected mirror of `DeploymentConfig.cache.enabled` for the Mode-B fetch path, which runs before `LoaderContext` exists. |
 | `fetch_country_alpha2` | `str \| None` | `None` | — | Resolver-injected project ISO 3166-1 alpha-2 country code; WorldPop selects its per-country raster by this. |
+| `fetch_request` | `dict \| None` | `None` | — | Injected by `source_selector_params` for a fetch: the area (`bbox`), country and neighbouring countries it asks for, from the resolved region. It names the source before anything is downloaded (the pin is found from it); the reuse key leaves it out. |
 | `fetch_resolved` | `dict \| None` | `None` | — | Injected by `resolve_runtime_params` after a fetch: the product the request resolved to (provider, variant, the vintage actually fetched, release, certified `dataset_id`, projection flag). Provenance records this rather than the request, and the loader identity follows it. |
 | `feature_type_id` | `str` | — | always | The pre-registered `feature_type.id` for `grid_cell`. |
 | `region_record_ref` | `str` | `project_region` | — | `source_record_ref` of the upstream region feature whose polygon clips the raster. |
@@ -95,13 +96,13 @@ Metric and canonical allocation reject raster-pixel-only inclusion and rounding 
 **Mode A (upload) / Mode B (auto-fetch).** When `source_path` is set the loader
 reads that local file (Mode A). When only `fetch` is set, the
 `resolve_runtime_params` hook (run by the loader runner after the `region`
-upstream resolves and before `source_fingerprint`) derives the fetch area from the
+upstream resolves and before the source is resolved) derives the fetch area from the
 region the grid is built over (the buffered acquisition region when there is a
 buffer) and from the grid itself, so that every cell touching the region is covered
 (`POPULATION_SOURCES.md`, item 5), downloads the population raster for that area via
 `_population_fetch.fetch_population_raster` into the fetch cache, and injects the
 local clipped path into `source_path` (forcing `validate_as_cog=False`). The rest
-of the pipeline — fingerprint (hashes the now-local clip), COG check, `derive` —
+of the pipeline — the source part (hashes the now-local clip), COG check, `derive` —
 is identical to Mode A. WorldPop downloads the whole per-country GeoTIFF once
 (the server ignores HTTP Range requests) and windows the AOI locally; both the
 country file and the AOI clip are content-addressed in the cache so re-applies
@@ -229,10 +230,17 @@ its covered part. A buffer cell the raster covers follows `nodata_policy` like a
 other: buffer cells enter no regional total, but the neighbourhood densities of the
 sample points near the boundary reach them.
 
-`source_fingerprint` stream-hashes the raster bytes with SHA-256 so the
-runner's ingestion idempotency key tracks content identity — a re-apply
-after the file changes at the same path gets a fresh `ingestion_run`
-rather than silently rewriting canonical rows under stale lineage.
+The file is the loader's one source part (`source_selector` /
+`resolve_source_with_context`): a fetch is keyed by the product and area it asks
+for, an upload by its bytes, and the identity is the file's SHA-256, so the
+runner's ingestion idempotency key tracks content — a re-apply after the file
+changes at the same path gets a fresh `ingestion_run` rather than silently
+rewriting canonical rows under stale lineage. The project pins the file: a
+refetch that serves other bytes is refused by name (`SourcePinUnavailable`,
+dataset `Population`) before it lands in the cache; a new copy reaches a pinned
+project only through the update check. The pin is on the derived clip bytes (the
+fetch revision is part of the selector), so a library upgrade that changes them
+needs "Check for source updates".
 
 `external_file_reports` (optional runner hook) reports the raster at
 `source_path` for the raw-zone `catalog.file_asset` inventory; the runner
@@ -270,7 +278,7 @@ was built but landed entirely outside the analysis region.
 
 ## 6. Error conditions
 
-`source_fingerprint` raises `FileNotFoundError` when `source_path` does
+`source_selector` raises `FileNotFoundError` when `source_path` does
 not exist (loud-fail rather than reusing a stale ingestion run), `KeyError`
 when `params` omits `source_path`, and `ValueError` when `source_path`
 points at something that is not a single file. `derive` raises
@@ -294,7 +302,7 @@ return HTTP 200 raises `RuntimeError`. The loader itself raises for a count rast
 holding values below zero (an untagged NoData sentinel would be summed) and for a
 `raster_pixels` region that extends past the raster. The resolver does not reject a
 WorldPop fetch when `project.country` is unset: the study area may carry the country.
-In fetch mode `source_fingerprint` hashes the downloaded local clip (which
+In fetch mode the source part hashes the downloaded local clip (which
 `resolve_runtime_params` has already injected into `source_path`).
 
 ## 7. Choosing a grid strategy

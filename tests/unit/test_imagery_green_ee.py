@@ -79,7 +79,7 @@ def test_build_keeps_the_region_and_both_bands(
 ) -> None:
     monkeypatch.setattr(earth_engine_client, "geotiff", _fake_geotiff(0.5, 7))
     g = green_ee.grid(REGION_METRIC, CRS)
-    green_ee.build(2025, REGION_METRIC, g, "qa60", BOUNDS, 90.0, tmp_path / "n.tif")
+    green_ee.build(2025, BOUNDS, ["a"], REGION_METRIC, g, "qa60", tmp_path / "n.tif")
     with rasterio.open(tmp_path / "n.tif") as src:
         ndvi, count = src.read(1), src.read(2)
     inside = green_ee.inside(REGION_METRIC, g)
@@ -92,7 +92,7 @@ def _built(
 ) -> tuple[Any, Any, Any]:
     monkeypatch.setattr(earth_engine_client, "geotiff", _fake_geotiff(0.5, 3, **holes))
     g = green_ee.grid(REGION_METRIC, CRS)
-    green_ee.build(2025, REGION_METRIC, g, "scl", BOUNDS, 90.0, tmp_path / "n.tif")
+    green_ee.build(2025, BOUNDS, ["a"], REGION_METRIC, g, "scl", tmp_path / "n.tif")
     with rasterio.open(tmp_path / "n.tif") as src:
         return green_ee.inside(REGION_METRIC, g), src.read(1), src.read(2)
 
@@ -122,6 +122,45 @@ def test_a_negative_count_is_zero(
 def test_scene_ids_are_sorted_product_ids(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(earth_engine_client, "info", lambda obj: ["b", "a"])
     assert green_ee.scene_ids(2025, BOUNDS, 90.0) == ["a", "b"]
+
+
+def test_images_by_product_id_asks_for_those_ids_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(earth_engine_client, "info", lambda obj: ["b"])
+    assert green_ee.images_by_product_id(2025, BOUNDS, ["a", "b"]) == ["b"]
+    green_ee.ee.Filter.inList.assert_called_with("PRODUCT_ID", ["a", "b"])  # type: ignore[attr-defined]
+    assert green_ee.images_by_product_id(2025, BOUNDS, []) == []
+
+
+def _narrowed_before_the_id_filter() -> None:
+    """The collection was cut to the year and the bounds before ``inList``: on the
+    whole collection an id filter is a scan of every Sentinel-2 scene."""
+    ee = green_ee.ee
+    ee.ImageCollection.assert_called_once_with(green_ee.COLLECTION)  # type: ignore[attr-defined]
+    ee.Geometry.Rectangle.assert_called_once_with(list(BOUNDS))  # type: ignore[attr-defined]
+    bounded = ee.ImageCollection.return_value.filterBounds  # type: ignore[attr-defined]
+    bounded.assert_called_once_with(ee.Geometry.Rectangle.return_value)  # type: ignore[attr-defined]
+    dated = bounded.return_value.filterDate
+    dated.assert_called_once_with("2025-01-01", "2026-01-01")
+    dated.return_value.filter.assert_called_once_with(ee.Filter.inList.return_value)  # type: ignore[attr-defined]
+
+
+def test_the_id_lookup_is_narrowed_to_the_year_and_bounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(earth_engine_client, "info", lambda obj: ["a"])
+    green_ee.images_by_product_id(2025, BOUNDS, ["a"])
+    _narrowed_before_the_id_filter()
+
+
+def test_the_build_is_narrowed_to_the_year_and_bounds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(earth_engine_client, "geotiff", _fake_geotiff(0.5, 7))
+    g = green_ee.grid(REGION_METRIC, CRS)
+    green_ee.build(2025, BOUNDS, ["a"], REGION_METRIC, g, "qa60", tmp_path / "n.tif")
+    _narrowed_before_the_id_filter()
 
 
 def test_no_metric_crs_uses_the_local_utm_zone() -> None:

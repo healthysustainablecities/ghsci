@@ -114,9 +114,11 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
         "countries_without_product": [],
     }
     assert {b["collections"][0] for b in setup["bodies"]} == set(setup["scenes"])
+    # the season's searches; the rest read the scenes found by id
     assert all(
         b["datetime"] == "2025-06-01T00:00:00Z/2025-10-01T00:00:00Z"
         for b in setup["bodies"]
+        if "ids" not in b
     )
 
 
@@ -701,25 +703,6 @@ def test_a_region_outside_grdi_has_no_layers(
     assert _grdi.read(root, (100.0, 0.0, 101.0, 1.0)) is None
 
 
-def test_a_grdi_copy_put_there_later_moves_the_source(
-    tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def source() -> Any:
-        return UrbanHeatLoader.resolve_source_with_context(
-            {"year": 2025},
-            cache_catalog_path=None,
-            cache_enabled=False,
-            source_update_mode="use_available",
-        )
-
-    before = source()
-    # GRDI alone: the season and the scenes are the layers' sources
-    assert set(before.metadata) == {"grdi_missing"}
-    assert source().identity_sha256 == before.identity_sha256
-    s2.grdi_copy(tmp_path, monkeypatch)
-    assert source().identity_sha256 != before.identity_sha256
-
-
 def test_a_stalled_download_is_tried_again(
     tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -827,8 +810,15 @@ def test_layers_of_different_seasons_stop_heat(
     upstreams["landsat_hot_season"].applied["features"] = [
         sentinel.model_copy(update={"attributes_json": moved})
     ]
-    with pytest.raises(ValueError, match="different seasons.*Run again"):
+    # pinned apart (a Green space setting moved one, or an update check reached
+    # one layer only): running again would fail the same way, so the failure
+    # offers the update check, which moves both to one season
+    from ghsci.loaders.pins import SourcePinUnavailable
+
+    with pytest.raises(SourcePinUnavailable, match="different seasons") as raised:
         UrbanHeatLoader().derive(s2.context(tmp_path, scale_m=200.0), upstreams)
+    assert raised.value.error_code == "source_pin_unavailable"
+    assert raised.value.dataset == "hot season"
 
 
 def test_every_project_plans_the_loader() -> None:
@@ -916,7 +906,11 @@ def test_the_climate_store_reaches_the_layers_and_is_not_a_setting() -> None:
         assert not {
             k for k in loader_settings_identities(config)[layer] if "cache" in k
         }
-    assert "fetch_cache_dir" not in params["urban_heat"]
+    # heat keeps WorldPop's files at the store's root, also out of the identity
+    assert "fetch_cache_dir" in params["urban_heat"]
+    assert not {
+        k for k in loader_settings_identities(config)["urban_heat"] if "cache" in k
+    }
 
 
 def test_an_explicit_year_is_used_as_given() -> None:

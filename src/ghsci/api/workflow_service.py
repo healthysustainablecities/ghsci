@@ -33,7 +33,7 @@ neither should know both.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -121,8 +121,16 @@ def create_workflow_run(
     ):
         if plane.workflow.find_active_workflow(project_id, request.scenario_id or ""):
             raise ActiveWorkflowExistsError(project_id)
-        changed = _remote_osm_source_changed(
-            project_id=project_id, plane=plane, deployment=deployment
+        from ghsci.orchestration.resolver.apply_resolution import (
+            planned_loader_classes,
+        )
+
+        changed = _sources_changed(
+            project_id=project_id,
+            plane=plane,
+            deployment=deployment,
+            # the project's own loaders: a heavy one registers only when planned
+            loader_classes=planned_loader_classes(config),
         )
         if changed is False:
             # A read/revalidation command whose answer is "nothing to do"
@@ -210,34 +218,42 @@ def create_workflow_run(
     return WorkflowCreated(workflow=workflow, phases=phases, freshness=freshness)
 
 
-def _remote_osm_source_changed(
-    *, project_id: str, plane: Any, deployment: Any
+def _sources_changed(
+    *,
+    project_id: str,
+    plane: Any,
+    deployment: Any,
+    loader_classes: Iterable[type],
 ) -> bool | None:
-    """Revalidate the project's pinned OSM identity without mutating its data.
+    """Ask each of the project's loaders that can check its upstream cheaply
+    (``source_changed``) whether the project's pins are still what it serves,
+    without mutating data.
 
-    ``None`` means no durable remote pin exists, so normal data preparation is
-    required. The pin is advanced only by a successful loader run.
+    ``True`` if any changed; ``False`` only when every pinned source answered
+    unchanged; otherwise ``None`` (no pin, or a source with no check), so the
+    update run itself resolves them. A pin is advanced only by a successful
+    loader run.
     """
-
-    pin = plane.cache_catalog.get_project_source(project_id, "osm")
-    if pin is None or pin.provider != "osm_extract":
-        return None
-    source = plane.cache_catalog.get_source(pin.provider, pin.source_key)
-    if source is None:
-        return None
-    aoi_bbox = source.metadata.get("aoi_bbox")
-    if not isinstance(aoi_bbox, list) or len(aoi_bbox) != 4:
-        return None
-
-    from ghsci.loaders.builtins.osm import OsmLoader
-
-    resolved = OsmLoader.resolve_source_with_context(
-        {
-            "aoi_bbox": aoi_bbox,
-            "osm_extract_source": source.metadata.get("extract_source", "any"),
-        },
-        cache_catalog_path=plane.path,
-        cache_enabled=bool(deployment is not None and deployment.cache.enabled),
-        source_update_mode="check_for_updates",
-    )
-    return bool(resolved.identity_sha256 != pin.identity_sha256)
+    answers: list[bool | None] = []
+    for cls in loader_classes:
+        # a pinned source with no cheap check is unknown: the update run checks it
+        check = getattr(cls, "source_changed", None)
+        for pin in plane.cache_catalog.list_project_sources(
+            project_id,
+            cls.__loader_spec__.integration_role,  # type: ignore[attr-defined]
+        ):
+            answer: bool | None = (
+                check(
+                    pin,
+                    cache_catalog_path=plane.path,
+                    cache_enabled=bool(
+                        deployment is not None and deployment.cache.enabled
+                    ),
+                )
+                if callable(check)
+                else None
+            )
+            if answer:
+                return True
+            answers.append(answer)
+    return False if answers and None not in answers else None

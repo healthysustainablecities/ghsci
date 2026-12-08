@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.errors import MaintenanceCleanupError, MaintenanceSafetyError
 from ghsci.api.layer_registry import LAYER_REGISTRY
+from ghsci.loaders.pins import dataset_name
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
@@ -118,6 +119,34 @@ class StorageUsage(BaseModel):
     """``None`` when configured roots overlap (a sum would double-count); see
     ``warnings``."""
     warnings: list[str] = []
+
+
+class PinnedProject(BaseModel):
+    """A project holding sources that the provider replaces in place, so that
+    once Clear downloads removes its copy, nothing can fetch the same bytes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    name: str
+    datasets: list[str]
+    """What each is called to the user (as in ``SourcePinUnavailable``)."""
+
+
+def pinned_projects(catalog: CacheCatalogRepository) -> list[PinnedProject]:
+    """Projects with a source replaced in place upstream, for the Clear
+    downloads warning: what they would lose if the cached copy is cleared and
+    the provider has since replaced the file."""
+    grouped: dict[str, PinnedProject] = {}
+    for pin, name in catalog.list_replaced_in_place_pins():
+        project = grouped.setdefault(
+            pin.project_id,
+            PinnedProject(project_id=pin.project_id, name=name, datasets=[]),
+        )
+        label = dataset_name(pin.loader_role, pin.source_part)
+        if label not in project.datasets:
+            project.datasets.append(label)
+    return list(grouped.values())
 
 
 class ChoroplethCoverageIssue(BaseModel):

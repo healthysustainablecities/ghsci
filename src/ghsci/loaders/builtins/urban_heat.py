@@ -7,8 +7,9 @@ loader of its own for the region's hot season (``ghsci.loaders.builtins.hot_seas
 - ``s2_hot_season``: NDVI and NDBI, on 40 m pixels, water masked as well as cloud.
 
 It searches no scene and builds no composite. The season is the one the two layers were
-built for; if they differ (a run that crossed the day after a season ended) the loader
-stops, and the next run agrees.
+built for. Each layer pins its own, so they can differ (a Green space setting moved one
+layer's, or an update check reached one layer only); the loader then fails as
+``SourcePinUnavailable``, whose remedy, the update check, moves both to one season.
 
 Scene masks miss water: under thin cloud a sea pixel can pass as clear land, and with
 every other scene of it masked as water, that one reading is its whole season. So a pixel
@@ -48,8 +49,13 @@ deployment without its GRDI copy writes none of those keys, retires what an earl
 wrote for them, and records why in the run's details, and the indicators that need them
 are not scheduled.
 
-Whether the deployment holds GRDI is the loader's source
-(``resolve_source_with_context``), in its reuse key: a copy put there later is seen.
+The loader's own inputs are its sources (``resolve_source_with_context``), one part
+each, and the project's pins: the GRDI copy (its files' SHA-256, or that the deployment
+has none), the zone map (a published Zenodo file, which never changes) and WorldPop's
+files, a part per country the region reaches (their SHA-256). An ordinary run reads what
+is pinned, and fails with ``SourcePinUnavailable`` if that is gone: a GRDI copy put
+there later, or a file WorldPop replaced, reaches the project only through "Check for
+source updates". The season and its scenes are the layers' pins; heat reads no climate.
 
 The loader is optional, because a run of every project reads public services. If a
 layer loader failed, this step is skipped; if the zone map or the age structure cannot
@@ -60,6 +66,8 @@ wrote stays current, and the next run tries again.
 from __future__ import annotations
 
 import logging
+import tempfile
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -67,7 +75,7 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci._hashing import canonical_digest, tagged_digest
+from ghsci._hashing import canonical_digest, sha256_file, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.imagery.layers import Layer
 from ghsci.loaders.builtins import _age_structure, _grdi, _upstreams
@@ -79,6 +87,7 @@ from ghsci.loaders.builtins._layer_roles import (
     S2_HOT_SEASON,
 )
 from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.pins import URBAN_HEAT_DATASETS, SourcePinUnavailable
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -125,6 +134,10 @@ OBSERVATION_KEYS = (*_CELL_KEYS, *_SEASON_KEYS)
 _LAND_SEEN_SHARE = 0.1
 _MOST_SEEN_PERCENTILE = 95
 
+#: The source parts, and the names the Data page credits them by.
+_GRDI, _LCZ, _AGE = "grdi", "lcz", "age_structure"
+_DATASETS = URBAN_HEAT_DATASETS
+
 
 class UrbanHeatLoaderParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -145,6 +158,15 @@ class UrbanHeatLoaderParams(BaseModel):
     acquisition_region_record_ref: str = "project_region"
     """The region the layers cover (the buffered one when a buffer is set): the
     squares, the age structure and the deprivation index are read over it."""
+
+    age_countries: list[str] | None = None
+    """Injected by ``resolve_runtime_params``: the countries the acquisition region
+    reaches, whose age structure is read."""
+
+    fetch_cache_dir: str | None = None
+    """Injected by the resolver: the shared download store's root, where WorldPop's
+    files are kept (how they are read, not what: out of the reuse key). Without it
+    the source is checked in a temporary folder and ``derive`` downloads again."""
 
 
 class UrbanHeatExpectations(ExpectationSet):
@@ -247,27 +269,117 @@ def _measured(
     return squares, [cells[:, column] for column in range(len(pixels))]
 
 
+def _age_year(year: int) -> int:
+    return min(year, _age_structure.LAST_YEAR)
+
+
+def _age_files(
+    p: UrbanHeatLoaderParams,
+    base: Path,
+    *,
+    cache_catalog_path: Path | None,
+    cache_enabled: bool,
+    force: bool,
+    pinned: Mapping[str, ResolvedSource] | None = None,
+) -> dict[str, dict[int, Path] | None]:
+    """Each country's WorldPop files, ``None`` for one WorldPop publishes none of.
+    A pinned country's files are read from the copy kept of them, which another
+    project's update check never replaces; any files read are kept so."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    if p.age_countries is None:
+        raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
+    files: dict[str, dict[int, Path] | None] = {}
+    for iso3 in p.age_countries:
+        key, landing, names = _age_structure.slot(iso3, _age_year(p.year), base)
+        pin = (pinned or {}).get(_age_part(iso3))
+        root = (
+            None
+            if pin is None or force
+            else ac.kept_copy(
+                cache_enabled=cache_enabled,
+                cache_catalog_path=cache_catalog_path,
+                landing_dir=landing,
+                artifact_key=key,
+                content_id=pin.identity_sha256,
+            )
+        )
+        if root is not None:
+            files[iso3] = {age: root / name for age, name in names.items()}
+            continue
+        bands = files[iso3] = _age_structure.national_files(
+            iso3,
+            _age_year(p.year),
+            base=base,
+            cache_catalog_path=cache_catalog_path,
+            cache_enabled=cache_enabled,
+            force=force,
+        )
+        if bands is not None:
+            ac.keep_copy(
+                cache_enabled=cache_enabled,
+                cache_catalog_path=cache_catalog_path,
+                landing_dir=landing,
+                artifact_key=key,
+                content_id=_age_identity(bands)[0],
+                root=next(iter(bands.values())).parent,
+                members=list(names.values()),
+                artifact_kind=_age_structure.NAMESPACE,
+                producer="ghsci.loaders.urban_heat",
+            )
+    return files
+
+
+def _age_part(iso3: str) -> str:
+    """A country's source part: each is pinned, kept and moved on its own."""
+    return f"{_AGE}/{iso3}"
+
+
+def _age_identity(bands: dict[int, Path] | None) -> tuple[str, str | None]:
+    """A country's identity, the SHA-256 of each age band's file (or that WorldPop
+    publishes none), and the first band's SHA-256: one member of the country's
+    cached artifact, which is how a pin keeps the whole artifact out of the cache
+    budget (``cache_retained_artifacts``)."""
+    if bands is None:
+        return tagged_digest("worldpop_age_structure_none"), None
+    digests = {age: sha256_file(path) for age, path in bands.items()}
+    return tagged_digest("worldpop_age_structure", digests), digests[min(digests)]
+
+
 def _demography(
     ctx: LoaderContext,
-    year: int,
+    p: UrbanHeatLoaderParams,
+    sources: Mapping[str, ResolvedSource],
     acquisition: Any,
     geometries: list[Any],
     details: dict[str, Any],
 ) -> dict[str, tuple[str, np.ndarray]]:
-    """``popv_pct`` and ``cdr`` per cell, and in ``details`` the countries they read.
-    None without a country WorldPop publishes."""
+    """``popv_pct`` and ``cdr`` per cell from the files ``sources`` resolved, and in
+    ``details`` the countries they read. None without a country WorldPop
+    publishes."""
     from ghsci.imagery.zonal import band_means
-    from ghsci.loaders.builtins._population_countries import countries_reaching
+    from ghsci.loaders import _artifact_cache as ac
 
-    year = min(year, _age_structure.LAST_YEAR)
-    files = {
-        iso3: _age_structure.national_files(ctx, iso3, year)
-        for iso3 in countries_reaching(acquisition)
-    }
+    # the files resolved, as kept: a cache hit, or (cache off, or no store to
+    # resolve them in) downloaded once more, and checked to be the same
+    files = _age_files(
+        p,
+        ac.durable_base(ctx, _age_structure.NAMESPACE, tier=1),
+        cache_catalog_path=ctx.cache_catalog_path,
+        cache_enabled=ctx.cache_enabled,
+        force=False,
+        pinned=sources,
+    )
+    for iso3, country in files.items():
+        if _age_identity(country)[0] != sources[_age_part(iso3)].identity_sha256:
+            raise SourcePinUnavailable(
+                _DATASETS[_AGE],
+                f"{iso3}: the files read are not the ones this run resolved",
+            )
     published = {iso3: found for iso3, found in files.items() if found is not None}
     details["worldpop"] = {
         "release": _age_structure.RELEASE,
-        "year": year,
+        "year": _age_year(p.year),
         "countries": list(published),
         "countries_without_product": [i for i in files if i not in published],
     }
@@ -308,17 +420,85 @@ def _deprivation(
     }
 
 
-def _grdi_source(year: int) -> ResolvedSource:
-    """Whether this deployment holds GRDI: read by the reuse key, so that a copy put
-    there later is seen, and by ``derive``."""
+def _grdi_source(
+    selector: str, year: int, pin: ResolvedSource | None
+) -> ResolvedSource:
+    """The deployment's GRDI copy, by its files' SHA-256 (``_grdi.read`` checks the
+    bytes against them), or that it has none. A pin of no copy stays so when one is
+    put there later; a pinned copy that is gone fails by name."""
     missing = _grdi.missing_files(_grdi.directory())
+    absent = tagged_digest("grdi_absent", year)
+    current = (
+        absent
+        if missing
+        else tagged_digest("grdi", _grdi.VERSION, [d for _, d in _grdi.LAYERS.values()])
+    )
+    if pin is not None:
+        if pin.identity_sha256 not in (absent, current):
+            raise SourcePinUnavailable(
+                _DATASETS[_GRDI],
+                "the copy this project was prepared from is no longer on this "
+                f"deployment (missing: {', '.join(missing) or 'none, but it differs'})",
+            )
+        return pin
     return ResolvedSource(
-        source_key=f"urban_heat/{year}",
+        source_key=selector,
         provider="local",
         source_uri=str(_grdi.directory()),
-        identity_sha256=tagged_digest("grdi", missing),
+        identity_sha256=current,
         resolved_at=datetime.now(UTC),
-        metadata={"grdi_missing": missing},
+        metadata={"missing_files": missing},
+    )
+
+
+def _lcz_source(selector: str) -> ResolvedSource:
+    """The zone map: a published Zenodo file never changes, so its address names its
+    bytes, and nothing is read to resolve it."""
+    from ghsci.imagery import lcz
+
+    return ResolvedSource(
+        source_key=selector,
+        provider="zenodo",
+        source_uri=lcz.URL,
+        identity_sha256=tagged_digest("lcz_map", lcz.URL, lcz.VERSION),
+        resolved_at=datetime.now(UTC),
+        metadata={"version": lcz.VERSION},
+    )
+
+
+def _age_source(
+    selector: str,
+    p: UrbanHeatLoaderParams,
+    iso3: str,
+    pin: ResolvedSource | None,
+    bands: dict[int, Path] | None,
+) -> ResolvedSource:
+    """A country's WorldPop files, by their SHA-256. A pinned country that WorldPop
+    now serves other bytes of fails by name."""
+    identity, content = _age_identity(bands)
+    if pin is not None:
+        if pin.identity_sha256 != identity:
+            raise SourcePinUnavailable(
+                _DATASETS[_AGE],
+                f"{iso3}: the files this project was prepared from are no longer "
+                "served as they were",
+            )
+        return pin
+    return ResolvedSource(
+        source_key=selector,
+        provider="worldpop",
+        source_uri=_age_structure.URL,
+        identity_sha256=identity,
+        content_sha256=content,
+        resolved_at=datetime.now(UTC),
+        metadata={
+            "release": _age_structure.RELEASE,
+            "year": _age_year(p.year),
+            "iso3": iso3,
+            "published": bands is not None,
+            # WorldPop republishes a file at the same address
+            "replaced_in_place": True,
+        },
     )
 
 
@@ -338,6 +518,50 @@ class UrbanHeatLoader:
     and the region (see the module docstring)."""
 
     @classmethod
+    def resolve_runtime_params(
+        cls,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        """The countries the acquisition region reaches: they choose WorldPop's
+        files, so the selector names them. Nothing is downloaded here."""
+        from ghsci.loaders.builtins._population_countries import countries_reaching
+
+        p = UrbanHeatLoaderParams.model_validate(params)
+        acquisition = _upstreams.region_polygon(
+            upstreams["region"],
+            p.acquisition_region_record_ref,
+            loader_name="UrbanHeatLoader",
+        )
+        return params | {"age_countries": countries_reaching(acquisition)}
+
+    @classmethod
+    def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
+        """What chooses each input's files, with the revision of how they are
+        fetched."""
+        from ghsci.imagery import lcz
+
+        p = UrbanHeatLoaderParams.model_validate(params)
+        if p.age_countries is None:
+            raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
+        return {
+            _GRDI: tagged_digest("urban_heat_grdi_v1", _grdi.VERSION, p.year),
+            _LCZ: tagged_digest("urban_heat_lcz_v1", lcz.URL, lcz.VERSION),
+            **{
+                _age_part(iso3): tagged_digest(
+                    "urban_heat_age_structure_v1",
+                    _age_structure.URL,
+                    _age_structure.RELEASE,
+                    _age_year(p.year),
+                    iso3,
+                )
+                for iso3 in p.age_countries
+            },
+        }
+
+    @classmethod
     def resolve_source_with_context(
         cls,
         params: dict[str, Any],
@@ -345,11 +569,48 @@ class UrbanHeatLoader:
         cache_catalog_path: Path | None,
         cache_enabled: bool,
         source_update_mode: SourceUpdateMode,
-    ) -> ResolvedSource:
-        """Whether this deployment holds GRDI, read whatever ``source_update_mode``
-        says: reuse skips ``derive``, so a copy put there later would go unseen."""
+        pinned: Mapping[str, ResolvedSource],
+    ) -> dict[str, ResolvedSource]:
+        """The pinned inputs, checked to be still there as they were, or (no pin,
+        or an update check) the ones there now: reuse skips ``derive``, so what it
+        reads is decided here. An update check downloads WorldPop's files again."""
         p = UrbanHeatLoaderParams.model_validate(params)
-        return _grdi_source(p.year)
+        selectors = cls.source_selector(params)
+
+        def ages(base: Path, catalog: Path | None) -> dict[str, ResolvedSource]:
+            files = _age_files(
+                p,
+                base,
+                cache_catalog_path=catalog,
+                cache_enabled=cache_enabled,
+                force=source_update_mode != "use_available",
+                pinned=pinned,
+            )
+            return {
+                _age_part(iso3): _age_source(
+                    selectors[_age_part(iso3)],
+                    p,
+                    iso3,
+                    pinned.get(_age_part(iso3)),
+                    bands,
+                )
+                for iso3, bands in files.items()
+            }
+
+        if p.fetch_cache_dir is None or not cache_enabled:
+            # nowhere to keep them (the cache off writes nothing to the shared
+            # store): checked here, and downloaded again by derive
+            with tempfile.TemporaryDirectory() as tmp:
+                age_sources = ages(Path(tmp), None)
+        else:
+            age_sources = ages(
+                Path(p.fetch_cache_dir) / _age_structure.NAMESPACE, cache_catalog_path
+            )
+        return {
+            _GRDI: _grdi_source(selectors[_GRDI], p.year, pinned.get(_GRDI)),
+            _LCZ: pinned.get(_LCZ) or _lcz_source(selectors[_LCZ]),
+            **age_sources,
+        }
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -362,7 +623,26 @@ class UrbanHeatLoader:
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.roi._geometry import resolve_metric_crs
 
-        p = UrbanHeatLoaderParams.model_validate(ctx.params)
+        params, sources = ctx.params, ctx.resolved_sources
+        if not sources:
+            # the runner always resolves them; a direct caller does so here
+            params = self.resolve_runtime_params(
+                params
+                | {
+                    "fetch_cache_dir": str(
+                        ac.durable_base(ctx, _age_structure.NAMESPACE, tier=1).parent
+                    )
+                },
+                upstreams,
+            )
+            sources = self.resolve_source_with_context(
+                params,
+                cache_catalog_path=ctx.cache_catalog_path,
+                cache_enabled=ctx.cache_enabled,
+                source_update_mode=ctx.source_update_mode,
+                pinned={},
+            )
+        p = UrbanHeatLoaderParams.model_validate(params)
         region_result: LoaderRunResult = upstreams["region"]
         region = _upstreams.region_feature(
             region_result, p.region_record_ref, loader_name="UrbanHeatLoader"
@@ -375,14 +655,17 @@ class UrbanHeatLoader:
         landsat = Layer.from_upstream(upstreams[LANDSAT_HOT_SEASON], LANDSAT_HOT_SEASON)
         sentinel2 = Layer.from_upstream(upstreams[S2_HOT_SEASON], S2_HOT_SEASON)
         if landsat.period != sentinel2.period:
-            raise ValueError(
-                "UrbanHeatLoader: the two hot-season layers were built for different "
-                f"seasons ({landsat.period} and {sentinel2.period}): a season ended "
-                "between them. Run again."
+            # Each layer pins its own season: a setting that chooses one layer's
+            # (Green space's cloud limit), or an update check that reached one
+            # layer only, leaves them apart, and every rerun reads the same two
+            # pins. The update check resolves both from one day, legacy's rule.
+            raise SourcePinUnavailable(
+                "hot season",
+                "the two hot-season layers were built for different seasons "
+                f"({landsat.period} and {sentinel2.period}); check for source "
+                "updates to bring both to the latest season",
             )
         start, end = sentinel2.period
-        # The runner always supplies it; a direct caller resolves it here.
-        source = ctx.resolved_source or _grdi_source(p.year)
         details: dict[str, Any] = {
             "recipe_version": HOT_SEASON_RECIPE_VERSION,
             "season": sentinel2.meta["season"]["rule"],
@@ -490,9 +773,9 @@ class UrbanHeatLoader:
         ranks = lcz.heat_rank(zones.root_path / "lcz.tif", lattice)
         columns[_LCZ_KEY] = ("rank", lcz.cell_rank(ranks, lattice, geometries))
 
-        columns |= _demography(ctx, p.year, acquisition, geometries, details)
+        columns |= _demography(ctx, p, sources, acquisition, geometries, details)
         columns |= _deprivation(
-            source.metadata["grdi_missing"], acquisition, geometries, details
+            sources[_GRDI].metadata["missing_files"], acquisition, geometries, details
         )
 
         def obs(feature: Any, attribute: str, **value: Any) -> ObservationWrite:

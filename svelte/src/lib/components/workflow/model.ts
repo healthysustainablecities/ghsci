@@ -62,6 +62,9 @@ export type WorkflowTaskView = {
 	/** Done without fetching or building anything: its result was already here.
 	 *  The same for every source, a download or a satellite layer. */
 	reused?: boolean;
+	/** "Check for source updates" moved the step's source to a newer snapshot
+	 *  (the runner's `source_pin_moved` counter). */
+	pinMoved?: boolean;
 };
 
 /** Data preparation reads as two stages, as a run does in a pipeline tool: what is
@@ -134,6 +137,7 @@ export function taskStatus(
 		bytesDownloaded?: number | null;
 		attempt?: number;
 		reused?: boolean;
+		pinMoved?: boolean;
 	} & Timed,
 	now: number,
 	/** The step's phase has stopped (`phaseHalted`): nothing in it runs or will. */
@@ -166,6 +170,8 @@ export function taskStatus(
 				? { icon: 'waiting', text: `Waiting on ${task.waitingOn}` }
 				: { icon: 'queued', text: 'Queued' };
 		case 'succeeded': {
+			// Before Cached: a moved source may be found in the cache, but it is new here.
+			if (task.pinMoved) return { icon: 'done', text: 'Updated' };
 			const bytes = task.bytesDownloaded || task.download?.bytesTotal || task.download?.bytesDone;
 			if (!bytes && task.reused) return { icon: 'cached', text: 'Cached' };
 			return {

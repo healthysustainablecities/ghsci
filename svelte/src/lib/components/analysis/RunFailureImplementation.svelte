@@ -24,13 +24,15 @@
 	import { loaderStepName, sentenceCase } from '#lib/workflow/vocabulary.js';
 	import { settingsHref } from '#lib/nav/paths.js';
 	import { emailReportUrl } from '#lib/beta/report.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		projectId,
 		runId,
 		fallbackError = null,
 		onRebuild,
-		rebuilding = false
+		rebuilding = false,
+		onCheckForUpdates
 	}: {
 		projectId: string;
 		/** The failed run to explain, or null when there is nothing to explain. */
@@ -40,6 +42,8 @@
 		/** Destructive: deletes built data + run history, then rebuilds. */
 		onRebuild: () => void;
 		rebuilding?: boolean;
+		/** The run menu's "Check for source updates", for a source that is gone. */
+		onCheckForUpdates: () => void;
 	} = $props();
 
 	// Not polled — a run with diagnostics is terminal.
@@ -136,6 +140,10 @@
 			>
 				{settingsLink.label}
 			</a>
+		{:else if primaryPresentation.action === 'update'}
+			<Button size="sm" variant="outline" onclick={onCheckForUpdates}>
+				{m.run_failure_check_for_updates()}
+			</Button>
 		{:else if primaryPresentation.action === 'operator'}
 			<span class="text-muted-foreground text-xs">
 				Contact your GHSCI operator with the details below.

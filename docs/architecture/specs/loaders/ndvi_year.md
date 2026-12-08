@@ -79,10 +79,16 @@ from the `green_space` section.
 On every apply, before the reuse key is composed, the loader searches for the year's
 scenes over `acquisition_bounds` below `max_scene_cloud_pct`, sorted by scene id
 (`resolve_source_with_context`): the STAC API, every page, under `reviewed`; Earth Engine's
-`PRODUCT_ID`s under the Earth Engine methods. The list is the loader's
-source: `source_update_mode` does not pin it, and its ids are in the reuse key. So an
-identical re-apply writes nothing and reads no pixel, and a new or withdrawn scene runs
-`derive` again.
+`PRODUCT_ID`s under the Earth Engine methods. The list is the loader's one source part
+(`""`) and the project's pin ([ADR 0024](../../../adr/0024-source-pins.md)): its
+selector is the method, the STAC address, the collection, the year, the acquisition bounds
+and the cloud cap, so a change of any is a new source and searches afresh. While the pin
+stands, an ordinary rerun (`use_available`) does not search: it asks the provider for the
+pinned scenes by id (STAC `ids=`; Earth Engine filtered by `PRODUCT_ID`) and, if one is gone,
+fails as `source_pin_unavailable` ("Sentinel-2 scenes"). A scene published after the pin
+reaches the project only through "Check for source updates", which searches again and moves
+the pin if the list changed. The ids are in the reuse key, so an identical re-apply writes
+nothing and reads no pixel, and a new or withdrawn scene runs `derive` again.
 
 The single `derive` step, reading what that search found (steps 3 and 4 as `reviewed`
 builds; the Earth Engine methods below):

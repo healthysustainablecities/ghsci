@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid5
@@ -173,6 +174,7 @@ def resolve_apply_args(
         transitland_api_key=transitland_api_key,
         gtfs_link_queries=gtfs_link_queries,
         gtfs_link_deadline_s=gtfs_link_deadline_s,
+        gtfs_link_project_id=str(project_backend.project_id),
         network_builder_backend=network_builder_backend,
         legacy_fold_engine=legacy_fold_engine,
     )
@@ -292,6 +294,7 @@ def _shape_apply_args(
     transitland_api_key: str | None,
     gtfs_link_queries: Mapping[str, str] | None = None,
     gtfs_link_deadline_s: float | None = None,
+    gtfs_link_project_id: str | None = None,
     network_builder_backend: str | None,
     legacy_fold_engine: LegacyFoldEngine = "oracle",
 ) -> ResolvedApplyArgs:
@@ -494,6 +497,7 @@ def _shape_apply_args(
         transitland_api_key=transitland_api_key,
         gtfs_link_queries=gtfs_link_queries,
         gtfs_link_deadline_s=gtfs_link_deadline_s,
+        gtfs_link_project_id=gtfs_link_project_id,
         network_builder_backend=network_builder_backend,
         legacy_fold_engine=legacy_fold_engine,
     )
@@ -561,6 +565,7 @@ def _shape_osm_chain(
     transitland_api_key: str | None = None,
     gtfs_link_queries: Mapping[str, str] | None = None,
     gtfs_link_deadline_s: float | None = None,
+    gtfs_link_project_id: str | None = None,
     network_builder_backend: str | None = None,
     legacy_fold_engine: LegacyFoldEngine = "oracle",
 ) -> None:
@@ -844,6 +849,13 @@ def _shape_osm_chain(
         # scenes' CRS, so they do not move with the project's
         "region_record_ref": REGION_SOURCE_RECORD_REF,
         "acquisition_region_record_ref": acquisition_region_record_ref,
+        # where WorldPop's age structure is kept: the shared download store's
+        # root, the climate store's parent (out of the reuse key, as above)
+        **(
+            {"fetch_cache_dir": str(Path(climate_cache_dir).parent)}
+            if climate_cache_dir is not None
+            else {}
+        ),
     }
 
     # ---- GTFS (only when configured) ------------------------------
@@ -911,6 +923,9 @@ def _shape_osm_chain(
         ]
         if links and gtfs_link_deadline_s is not None:
             gtfs_params["fetch_link_deadline_s"] = gtfs_link_deadline_s
+        # Whose copy of a link the run reads (another owner's never).
+        if links and gtfs_link_project_id is not None:
+            gtfs_params["link_project_id"] = gtfs_link_project_id
         link_queries = {
             feed_id: query
             for feed_id in links

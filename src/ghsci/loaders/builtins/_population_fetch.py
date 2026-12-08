@@ -45,13 +45,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._abort import raise_if_aborted
-from ghsci._hashing import tagged_digest
+from ghsci._hashing import sha256_file, tagged_digest
 from ghsci.loaders._download import (
     DownloadHTTPError,
     atomic_write,
     download_to_file,
     single_flight,
 )
+from ghsci.loaders.pins import SourcePinUnavailable
 
 # ---------------------------------------------------------------------------
 # Spec.
@@ -515,6 +516,7 @@ def _fetch_worldpop(
     cache_catalog_path: Path | None,
     cache_enabled: bool,
     report: dict[str, Any] | None = None,
+    expected_sha256: str | None = None,
 ) -> Path:
     """Download the national rasters ``iso3s`` (the project's own country first) and
     clip the region out of them. WorldPop does not publish every product for every
@@ -586,8 +588,12 @@ def _fetch_worldpop(
             cache_catalog_path=cache_catalog_path,
             landing_dir=cache_dir / "clip" / clip_key,
             members=[clip_name],
-            build=lambda staging: _window_clip_to_4326(
-                src_paths, bbox, staging / clip_name
+            build=_held_to_pin(
+                lambda staging: _window_clip_to_4326(
+                    src_paths, bbox, staging / clip_name
+                ),
+                clip_name,
+                expected_sha256,
             ),
             artifact_key=clip_key,
             artifact_kind="population_clip",
@@ -805,6 +811,7 @@ def _fetch_ghsl(
     *,
     cache_catalog_path: Path | None,
     cache_enabled: bool,
+    expected_sha256: str | None = None,
 ) -> Path:
     """GHSL GHS-POP 100 m World Mollweide: select the covering tile(s), download
     + unzip them, mosaic + clip to the AOI -> local ESRI:54009 GeoTIFF. One
@@ -860,7 +867,7 @@ def _fetch_ghsl(
             cache_catalog_path=cache_catalog_path,
             landing_dir=cache_dir / "clip" / clip_key,
             members=[clip_name],
-            build=_build,
+            build=_held_to_pin(_build, clip_name, expected_sha256),
             artifact_key=clip_key,
             artifact_kind="population_clip",
             producer="ghsci.loaders.population_fetch",
@@ -887,6 +894,7 @@ def fetch_population_raster(
     cache_catalog_path: Path | None = None,
     cache_enabled: bool = True,
     report: dict[str, Any] | None = None,
+    expected_sha256: str | None = None,
 ) -> Path:
     """Resolve the population ``fetch`` spec to a local GeoTIFF clipped to
     ``bbox_4326``, in the product's own CRS (see the module docstring). Routes by
@@ -894,6 +902,8 @@ def fetch_population_raster(
     WorldPop is one raster per country: ``also_countries`` (ISO alpha-3) are the other
     countries the region reaches, whose rasters are mosaicked in without resampling;
     ``report`` receives which were read and which have no published raster.
+    ``expected_sha256`` is the pinned copy: a clip built with other bytes is refused
+    (``SourcePinUnavailable``) before it lands in the cache.
     With a catalog bound the bytes land as leased,
     budgeted Tier-1 artifacts (see module docstring); without one the plain
     filesystem primitive keeps tests and cache-disabled runs working."""
@@ -906,6 +916,7 @@ def fetch_population_raster(
             cache_catalog_path=cache_catalog_path,
             cache_enabled=cache_enabled,
             report=report,
+            expected_sha256=expected_sha256,
         )
     return _fetch_ghsl(
         spec,
@@ -913,7 +924,45 @@ def fetch_population_raster(
         cache_dir,
         cache_catalog_path=cache_catalog_path,
         cache_enabled=cache_enabled,
+        expected_sha256=expected_sha256,
     )
+
+
+def _held_to_pin(
+    build: Callable[[Path], None], name: str, expected_sha256: str | None
+) -> Callable[[Path], None]:
+    """``build`` that refuses to publish a file other than the pinned copy."""
+    if expected_sha256 is None:
+        return build
+
+    def held(staging: Path) -> None:
+        build(staging)
+        got = sha256_file(staging / name)
+        if got != expected_sha256:
+            raise SourcePinUnavailable(
+                "Population",
+                "the copy this project was prepared from is no longer served "
+                f"(SHA-256 {expected_sha256}, now {got}); check for updates "
+                "to select the current one",
+            )
+
+    return held
+
+
+def product_url(
+    spec: PopulationFetchSpec,
+    bbox: tuple[float, float, float, float],
+    country_alpha2: str | None,
+    also_countries: Sequence[str] = (),
+) -> str:
+    """Where the product's data is served: the project's own country's file
+    (WorldPop) or the first covering tile (GHSL)."""
+    product = resolve_fetch_product(spec)
+    if spec.provider == "worldpop":
+        iso3 = worldpop_countries(country_alpha2, also_countries)[0]
+        return worldpop_url(spec.variant, iso3, int(product["year"]))
+    row, col = ghsl_tiles_for_bbox(bbox)[0]
+    return ghsl_tile_url(int(product["year"]), row, col)
 
 
 __all__ = [
@@ -927,6 +976,7 @@ __all__ = [
     "ghsl_tile_url",
     "ghsl_tiles_for_bbox",
     "nearest_ghsl_epoch",
+    "product_url",
     "worldpop_countries",
     "worldpop_url",
 ]

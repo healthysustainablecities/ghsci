@@ -51,6 +51,7 @@ from ghsci.loaders.filters import (
     ThresholdFilter,
     apply_filters,
 )
+from ghsci.loaders.pins import pinned_sources_for, step_identity
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
 from ghsci.loaders.result import LazyApplied, LoaderRunResult
 from ghsci.loaders.types import (
@@ -58,9 +59,11 @@ from ghsci.loaders.types import (
     CuratedWriteBatch,
     DeriveHook,
     LoaderContext,
+    ResolvedSource,
     ResolveRuntimeParamsHook,
     ResolveSourceHook,
     SourceFingerprintHook,
+    SourceSelectorHook,
 )
 from ghsci.performance import current_task_performance
 from ghsci.storage.ids import (
@@ -147,7 +150,9 @@ class _ComposedIdentity:
     """One loader invocation's full input identity (see ``_compose_identity``)."""
 
     upstream_identities: list[str]
-    resolved_source: Any | None
+    # Per source part, for a loader that resolves its source; else ``None``.
+    selectors: dict[str, str] | None
+    resolved_sources: dict[str, ResolvedSource] | None
     source_content_sha256: str | None
     input_fingerprint: str
 
@@ -342,7 +347,6 @@ class LoaderRunner:
             results=results,
             record_span=_record_span,
         )
-        resolved_source = identity.resolved_source
         source_content_sha256 = identity.source_content_sha256
         input_fingerprint = identity.input_fingerprint
 
@@ -366,7 +370,7 @@ class LoaderRunner:
             params=params,
             input_fingerprint=input_fingerprint,
             source_content_sha256=source_content_sha256,
-            resolved_source=resolved_source,
+            resolved_sources=identity.resolved_sources,
         )
         if reused and self._requires_artifact_repair(ingestion_run.id):
             # Only damaged declared outputs require bypassing file-cache hits.
@@ -423,7 +427,7 @@ class LoaderRunner:
         # A source becomes the project's durable pin only after its complete
         # loader transaction succeeded. A failed download or validation must
         # leave the last usable source selected.
-        self._pin_source(resolved_source, spec, raw_asset)
+        self._pin_source(identity, spec, raw_asset)
 
         # Post-persist bookkeeping (asset inventory, ingestion completion,
         # source pin) — attributed so top-level phases sum to task wall time.
@@ -653,34 +657,51 @@ class LoaderRunner:
                     exc.add_note("recording the ingestion_run failure also failed")
 
     def _pin_source(
-        self, resolved_source: Any, spec: LoaderSpec, raw_asset: Any | None
+        self, identity: _ComposedIdentity, spec: LoaderSpec, raw_asset: Any | None
     ) -> None:
-        """Record the project's durable source pin after a successful (or
-        successfully reused) loader pass. Idempotent upsert.
+        """Record the project's durable pin of every source part after a
+        successful (or successfully reused) loader pass, and drop the pins of
+        parts the step no longer reads. Pins are provenance, not cache: they
+        need only the control plane.
 
-        The pin also records the raw SHA-256 the identity resolved to: once
-        the extract has left the cache, those bytes are how a rerun finds the
-        clipped PBF that was cut from them (``OsmLoader.fetch_raw``)."""
-        if (
-            resolved_source is not None
-            and resolved_source.provider == "osm_extract"
-            and self._cache_enabled
-            and self._cache_catalog_path is not None
-        ):
-            source_catalog_for(
-                str(self._cache_catalog_path.resolve())
-            ).pin_project_source(
-                project_id=str(self._project_id),
-                loader_role=spec.integration_role,
-                provider=resolved_source.provider,
-                source_key=resolved_source.source_key,
-                identity_sha256=resolved_source.identity_sha256,
-                content_sha256=(
-                    raw_asset.content_sha256
-                    if raw_asset is not None
-                    else resolved_source.content_sha256
-                ),
+        Part ``""`` also records the raw SHA-256 the identity resolved to: once
+        an OSM extract has left the cache, those bytes are how a rerun finds
+        the clipped PBF that was cut from them (``OsmLoader.fetch_raw``)."""
+        resolved = identity.resolved_sources
+        if resolved is None or self._cache_catalog_path is None:
+            return
+        catalog = source_catalog_for(str(self._cache_catalog_path.resolve()))
+        project_id, role = str(self._project_id), spec.integration_role
+        previous = {
+            pin.source_part: pin.identity_sha256
+            for pin in catalog.list_project_sources(project_id, role)
+        }
+        for part, source in resolved.items():
+            if part == "" and raw_asset is not None:
+                # the stored pin is the whole record: the bytes go in it too
+                source = source.model_copy(
+                    update={"content_sha256": raw_asset.content_sha256}
+                )
+            catalog.pin_project_source(
+                project_id=project_id,
+                loader_role=role,
+                source_part=part,
+                provider=source.provider,
+                source_key=source.source_key,
+                identity_sha256=source.identity_sha256,
+                content_sha256=source.content_sha256,
+                resolved_json=source.model_dump_json(),
             )
+        for part in previous.keys() - (identity.selectors or {}).keys():
+            catalog.drop_project_source(project_id, role, part)
+        moved = sum(
+            1
+            for part, source in resolved.items()
+            if part in previous and previous[part] != source.identity_sha256
+        )
+        recorder = current_task_performance()
+        if moved and recorder is not None:
+            recorder.increment("source_pin_moved", moved)
 
     def _write_output_manifest(
         self,
@@ -823,7 +844,10 @@ class LoaderRunner:
         inaccessible. Loaders without external content simply don't declare
         the method. ``resolve_source_with_context`` supersedes it for loaders
         that select their source once per attempt and read what they selected
-        (OSM's pinned extract, a layer loader's scene list).
+        (OSM's pinned extract, a layer loader's scene list): such a loader names
+        its source parts (``source_selector``), is handed the parts pinned for
+        them (:func:`pinned_sources_for`), and the step's identity is
+        :func:`step_identity` of what it resolved.
 
         The returned ``input_fingerprint`` (params + upstream identity +
         source content) is also the Tier-2 artifact cache key — computed
@@ -843,16 +867,42 @@ class LoaderRunner:
         fingerprint_fn: SourceFingerprintHook | None = getattr(
             cls, "source_fingerprint", None
         )
-        resolved_source = None
+        selectors: dict[str, str] | None = None
+        resolved_sources: dict[str, ResolvedSource] | None = None
         source_content_sha256: str | None
         if callable(resolve_source):
-            resolved_source = resolve_source(
+            # The decorator guarantees it alongside ``resolve_source_with_context``.
+            select: SourceSelectorHook = cls.source_selector  # type: ignore[attr-defined]
+            selectors = select(params)
+            resolved_sources = resolve_source(
                 params,
                 cache_catalog_path=self._cache_catalog_path,
                 cache_enabled=self._cache_enabled,
                 source_update_mode=self._source_update_mode,
+                pinned=pinned_sources_for(
+                    catalog=(
+                        None
+                        if self._cache_catalog_path is None
+                        else source_catalog_for(str(self._cache_catalog_path.resolve()))
+                    ),
+                    project_id=str(self._project_id),
+                    loader_role=spec.integration_role,
+                    selectors=selectors,
+                    mode=self._source_update_mode,
+                ),
             )
-            source_content_sha256 = resolved_source.identity_sha256
+            # Pins are found by selector and stored by source_key: a stray part
+            # or key would make every rerun resolve again, silently.
+            for part in resolved_sources.keys() | selectors.keys():
+                got = resolved_sources.get(part)
+                if got is None or got.source_key != selectors.get(part):
+                    raise LoaderRegistryError(
+                        f"{cls.__name__}.resolve_source_with_context: part "
+                        f"{part!r} does not match source_selector "
+                        f"(selector {selectors.get(part)!r}, resolved "
+                        f"{None if got is None else got.source_key!r})"
+                    )
+            source_content_sha256 = step_identity(resolved_sources)
         else:
             source_content_sha256 = (
                 fingerprint_fn(params) if callable(fingerprint_fn) else None
@@ -868,7 +918,8 @@ class LoaderRunner:
 
         return _ComposedIdentity(
             upstream_identities=upstream_identities,
-            resolved_source=resolved_source,
+            selectors=selectors,
+            resolved_sources=resolved_sources,
             source_content_sha256=source_content_sha256,
             input_fingerprint=ingestion_idempotency_key(
                 project_id=self._project_id,
@@ -937,7 +988,7 @@ class LoaderRunner:
                 if recorder is not None:
                     recorder.increment("reused_ingestion")
                     recorder.increment("rehydrated_noop")
-                self._pin_source(identity.resolved_source, spec, rehydrated.raw_asset)
+                self._pin_source(identity, spec, rehydrated.raw_asset)
                 self._ingestion.record_reuse(ingestion_run.id)
                 record_span("rehydrate_reuse")
                 return (
@@ -1327,7 +1378,7 @@ class LoaderRunner:
         params: dict[str, Any],
         input_fingerprint: str | None = None,
         source_content_sha256: str | None = None,
-        resolved_source: Any | None = None,
+        resolved_sources: dict[str, ResolvedSource] | None = None,
     ) -> LoaderContext:
         role_dir = self._scratch_dir / spec.integration_role
         artifact_dir: Path | None = None
@@ -1350,7 +1401,7 @@ class LoaderRunner:
             cache_enabled=self._cache_enabled,
             input_fingerprint=input_fingerprint,
             source_content_sha256=source_content_sha256,
-            resolved_source=resolved_source,
+            resolved_sources=resolved_sources or {},
             force_refresh=self._force_refresh,
             source_update_mode=self._source_update_mode,
             params=dict(params),

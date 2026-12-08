@@ -73,6 +73,8 @@ _EXECUTION_ONLY_PARAMS = frozenset(
         "fetch_cache_enabled",
         "fetch_country_alpha2",
         "fetch_link_deadline_s",
+        # Whose cache slot a link is read from: its bytes are the pin's.
+        "link_project_id",
         # How long the OSM download and its checksum request may take: they read
         # the same bytes, which are in ``source_content_sha256``, however fast.
         "fetch_timeout_seconds",

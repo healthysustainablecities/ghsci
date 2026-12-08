@@ -7,7 +7,7 @@ feed from the catalogue, never from the request.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -21,7 +21,6 @@ from ghsci.auth.ratelimit import RequestRateLimiter
 from ghsci.loaders._download import PublicFetchRefused
 from ghsci.loaders.builtins import _gtfs_fetch
 from ghsci.loaders.builtins._gtfs_check import QuickCheck
-from ghsci.loaders.builtins._gtfs_days import RouteFilter
 from ghsci.settings import DeploymentConfig
 from tests._support.duckdb_backend import duckdb_backend
 
@@ -394,14 +393,14 @@ def test_a_feed_is_downloaded_and_checked_in_the_background(
 def test_a_failed_download_names_its_problem_and_can_be_tried_again(
     client: TestClient, downloads: list[Any]
 ) -> None:
-    downloads_outcome.value = _gtfs_fetch.GtfsFeedChanged("changed")
+    downloads_outcome.value = _gtfs_fetch.GtfsFeedRefused("too large")
     pid = _milan(client)
     body = {"provider": "mobilitydatabase", "feed_id": "mdb-2666"}
     download_id = client.post(
         f"/api/v1/projects/{pid}/gtfs/downloads", json=body
     ).json()["id"]
     done = _poll(client, pid, download_id)
-    assert (done["state"], done["problem"]) == ("failed", "gtfs_feed_changed")
+    assert (done["state"], done["problem"]) == ("failed", "gtfs_feed_unreadable")
     downloads_outcome.value = None
     client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=body)
     assert _poll(client, pid, download_id)["state"] == "ready"
@@ -501,26 +500,6 @@ def test_a_link_that_is_not_plain_https_is_refused_at_once(
     assert downloads == []
 
 
-def test_a_new_link_is_always_downloaded_and_a_pinned_one_may_come_from_the_cache(
-    client: TestClient, downloads: list[Any]
-) -> None:
-    pid = _milan(client)
-    url = f"/api/v1/projects/{pid}/gtfs/downloads"
-    link = {
-        "provider": "url",
-        "feed_id": "link-1",
-        "url": "https://feeds.example/g.zip",
-    }
-    first = client.post(url, json=link).json()["id"]
-    _poll(client, pid, first)
-    pinned = client.post(url, json={**link, "sha256": "a" * 64}).json()["id"]
-    _poll(client, pid, pinned)
-    assert [(s.url, s.force_refetch) for s in downloads] == [
-        ("https://feeds.example/g.zip", True),
-        ("https://feeds.example/g.zip", False),
-    ]
-
-
 def test_a_link_to_a_private_address_fails_with_its_code(
     client: TestClient, downloads: list[Any]
 ) -> None:
@@ -596,54 +575,6 @@ def test_one_unreadable_timetable_leaves_the_others_days(
     resp = client.get(f"/api/v1/projects/{pid}/gtfs/days")
     assert resp.status_code == 200, resp.text
     assert resp.json()["pick"]["shared"]["representative_date"] == "20260914"
-
-
-def test_a_pinned_timetable_is_read_from_the_copy_that_was_added(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Once added, a timetable's days are the added copy's (kept by its SHA-256),
-    never a newer file at the same address."""
-    from ghsci.caching import get_cache
-
-    monkeypatch.setattr(
-        _gtfs_fetch, "download_url_for", lambda spec, **_: f"https://h/{spec.feed_id}"
-    )
-
-    def never(url: str, **_: Any) -> Any:
-        raise AssertionError("a pinned timetable was read from its address")
-
-    monkeypatch.setattr(routes, "RangeFile", never)
-    sha = "b" * 64
-    get_cache("gtfs_check", client.app.state.deployment).set(
-        # Milan's anchor in 2026; legacy's ten modes, legacy_v4_16's.
-        routes._days_key(
-            sha,
-            date(2026, 5, 5),
-            RouteFilter.of(
-                route_types=None,
-                agency_ids=None,
-                headway_model="legacy",
-                extended_route_types="as_is",
-            ),
-        ),
-        {f"2026-09-{d:02d}": 2 for d in range(14, 19)},
-    )
-    pid = _milan_with(
-        client,
-        {
-            "fetch": {
-                "provider": "url",
-                "feed_id": "link-1",
-                "url": "https://h/g.zip",
-                "sha256": sha,
-            }
-        },
-        # Stated: no longer the default (ADR 0021).
-        methodology="legacy_v4_16",
-        aggregation={"method": "legacy_grid"},
-    )
-    body = client.get(f"/api/v1/projects/{pid}/gtfs/days").json()
-    assert body["pick"]["shared"]["representative_date"] == "20260914"
 
 
 def test_a_check_that_cannot_parse_the_feed_is_unreadable_not_a_server_error(
@@ -1110,12 +1041,156 @@ def test_with_a_ring_the_page_is_told_a_link_key_can_be_kept(
     assert candidates.json()["link_keys"] is True
 
 
-def test_a_made_up_pin_does_not_lift_the_link_limit(
+def _register(plane: Any, pid: str, owner: str | None) -> None:
+    """A project's control-plane row, with its owner."""
+    from ghsci.storage.sqlite._serde import to_timestamp_text
+    from ghsci.storage.sqlite.transaction import atomic
+
+    with atomic(plane._con):  # noqa: SLF001 - the project's control-plane row
+        plane._con.execute(  # noqa: SLF001
+            "INSERT INTO projects (id, codename, name, created_at, owner_id) "
+            "VALUES (?,?,?,?,?)",
+            (pid, pid[:8], "P", to_timestamp_text(datetime.now(UTC)), owner),
+        )
+
+
+def _pin_link(
+    client: TestClient,
+    tmp_path: Path,
+    pid: str,
+    link: dict[str, str],
+    sha: str,
+    owner: str | None = None,
+) -> Any:
+    """The project's pin of ``link``, in a control plane the app reads."""
+    from ghsci.settings.gtfs_links import feed_source
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+
+    plane = SqliteControlPlane(tmp_path / "control.sqlite")
+    _register(plane, pid, owner)
+    source = feed_source(link)
+    from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
+
+    plane.cache_catalog.pin_project_source(
+        ProjectSourcePin(
+            project_id=pid,
+            loader_role="gtfs",
+            source_part=source.part,
+            provider="url",
+            source_key=source.selector,
+            identity_sha256=sha,
+            content_sha256=sha,
+            selected_at=datetime.now(UTC),
+        )
+    )
+    client.app.state.control_plane = plane
+    return plane
+
+
+def test_a_pinned_link_is_checked_from_its_pinned_copy_and_not_counted_again(
+    client: TestClient,
+    downloads: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A project's pinned link is checked from its cached pinned copy, never
+    downloaded afresh over it (the next run would find another copy), and a check
+    again after a change of days counts as no new link."""
+    monkeypatch.setattr(
+        routes, "_LINKS_PER_OWNER", RequestRateLimiter(max_requests=1, window_s=3600)
+    )
+    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    plane = _pin_link(client, tmp_path, pid, link, "a" * 64)
+    try:
+        url = f"/api/v1/projects/{pid}/gtfs/downloads"
+        _poll(client, pid, client.post(url, json=link).json()["id"])
+        draft = client.get(f"/api/v1/projects/{pid}/draft").json()
+        draft["sources"] = {
+            "gtfs": [_entry({"fetch": link, "representative_date": "20230301"})]
+        }
+        assert (
+            client.put(f"/api/v1/projects/{pid}/draft", json=draft).status_code == 200
+        )
+        # The limit is one link an hour, and neither check counted.
+        again = client.post(url, json=link)
+        assert again.status_code == 202, again.text
+        _poll(client, pid, again.json()["id"])
+        assert [s.force_refetch for s in downloads] == [False, False]
+        assert [k.get("expected_sha256") for k in downloads_outcome.kwargs] == [
+            "a" * 64,
+            "a" * 64,
+        ]
+    finally:
+        plane.close()
+
+
+def test_a_link_pinned_by_no_project_is_downloaded_afresh(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    _poll(
+        client,
+        pid,
+        client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=link).json()["id"],
+    )
+    assert [s.force_refetch for s in downloads] == [True]
+    assert downloads_outcome.kwargs[0].get("expected_sha256") is None
+
+
+def test_a_link_another_project_pins_is_not_downloaded_over_its_copy(
+    client: TestClient, downloads: list[Any], tmp_path: Path
+) -> None:
+    """A copied project of the same owner shares its link's cache slot: a check
+    from the copy reads the cached file and never replaces the copy the other
+    project pinned."""
+    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    plane = _pin_link(client, tmp_path, str(uuid4()), link, "a" * 64)
+    try:
+        url = f"/api/v1/projects/{pid}/gtfs/downloads"
+        _poll(client, pid, client.post(url, json=link).json()["id"])
+        assert [s.force_refetch for s in downloads] == [False]
+        assert downloads_outcome.kwargs[0].get("expected_sha256") is None
+    finally:
+        plane.close()
+
+
+def test_a_link_another_owner_pins_is_downloaded_afresh_beside_its_copy(
+    client: TestClient, downloads: list[Any], tmp_path: Path
+) -> None:
+    """Nobody learns from the cache what someone else fetched: owner B's check of
+    a link owner A's project pins is downloaded afresh (and counts), never served
+    A's copy, and lands in a cache slot of its own, so A's pinned copy stays."""
+    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    plane = _pin_link(client, tmp_path, str(uuid4()), link, "a" * 64, owner="alice")
+    _register(plane, pid, "bob")
+    try:
+        url = f"/api/v1/projects/{pid}/gtfs/downloads"
+        _poll(client, pid, client.post(url, json=link).json()["id"])
+        assert [s.force_refetch for s in downloads] == [True]
+        kwargs = downloads_outcome.kwargs[0]
+        assert kwargs.get("expected_sha256") is None
+        assert kwargs.get("cache_scope") is not None
+    finally:
+        plane.close()
+
+
+def test_each_new_link_counts_against_the_link_limit(
     client: TestClient, downloads: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A new link counts against the 10 an hour whatever ``sha256`` it claims: a
-    pin that is not the file's used to make every link count as a mere download
-    (30 an hour), and the fetch still went out."""
+    """A new link counts against the 10 an hour; a ``sha256`` no longer rides in
+    the request (which copy is read is the run's pin)."""
     monkeypatch.setattr(
         routes, "_LINKS_PER_OWNER", RequestRateLimiter(max_requests=1, window_s=3600)
     )
@@ -1126,36 +1201,10 @@ def test_a_made_up_pin_does_not_lift_the_link_limit(
             "provider": "url",
             "feed_id": f"link-{i}",
             "url": f"https://f.example/{i}.zip",
-            "sha256": f"{i}" * 64,
         }
         assert client.post(url, json=link).status_code == expected
-
-
-def test_a_pinned_link_already_downloaded_is_not_counted_again(
-    client: TestClient, downloads: list[Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Checked again after a change of days, from the same file: not a new link."""
-    monkeypatch.setattr(
-        routes, "_LINKS_PER_OWNER", RequestRateLimiter(max_requests=1, window_s=3600)
-    )
-    link = {
-        "provider": "url",
-        "feed_id": "link-1",
-        "url": "https://f.example/g.zip",
-        "sha256": "a" * 64,
-    }
-    pid = _project(
-        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
-    )
-    url = f"/api/v1/projects/{pid}/gtfs/downloads"
-    _poll(client, pid, client.post(url, json=link).json()["id"])
-    draft = client.get(f"/api/v1/projects/{pid}/draft").json()
-    draft["sources"] = {
-        "gtfs": [_entry({"fetch": link, "representative_date": "20230301"})]
-    }
-    assert client.put(f"/api/v1/projects/{pid}/draft", json=draft).status_code == 200
-    again = client.post(url, json=link)
-    assert again.status_code == 202, again.text
+    pinned = {**link, "feed_id": "link-3", "sha256": "a" * 64}
+    assert client.post(url, json=pinned).status_code == 400
 
 
 def test_the_days_of_a_keyed_link_are_read_with_its_key(

@@ -56,9 +56,9 @@ import re
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
 import shapely.geometry
@@ -66,6 +66,8 @@ import shapely.wkb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from shapely.geometry.base import BaseGeometry
 
+from ghsci.cache.sources import SourceCatalog, source_catalog_for
+from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
@@ -96,15 +98,44 @@ from ghsci.loaders.types import (
     ExpectationSet,
     ExternalFileReport,
     LoaderContext,
+    ResolvedSource,
 )
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
+
+if TYPE_CHECKING:
+    from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec
 
 _LOG = logging.getLogger("ghsci.loaders.gtfs")
 
 # ---------------------------------------------------------------------
 # Loader params + expectations.
 # ---------------------------------------------------------------------
+
+
+def _owner_slot(
+    catalog: SourceCatalog,
+    project_id: str,
+    selector: str,
+    pinned_sha256: str | None,
+    *,
+    find_pin: bool,
+) -> tuple[str | None, str | None]:
+    """The cache slot of this owner's copy of a link and the copy it pins:
+    no slot of its own (the shared one) unless another owner's project pins the
+    link. ``find_pin`` (the loader, which is not given the pins) reads this
+    project's pin from the catalog."""
+    from ghsci.loaders.builtins._gtfs_fetch import link_cache_scope
+
+    every = catalog.list_pins_of_source("gtfs", selector)
+    mine = catalog.list_pins_of_source("gtfs", selector, owner_of=project_id)
+    if len(every) == len(mine):
+        return None, pinned_sha256
+    if find_pin:
+        pinned_sha256 = next(
+            (p.identity_sha256 for p in mine if p.project_id == project_id), None
+        )
+    return link_cache_scope(catalog.project_owner(project_id)), pinned_sha256
 
 
 class GtfsLoaderParams(BaseModel):
@@ -122,7 +153,7 @@ class GtfsLoaderParams(BaseModel):
     via stop_id namespacing — NOT spatial proximity matching. May be
     empty when every feed is fetched (see ``fetch_feeds``);
     ``resolve_runtime_params`` downloads those and appends their local
-    paths here before ``source_fingerprint`` runs."""
+    paths here before the runner names their sources."""
 
     fetch_feeds: list[dict[str, Any]] = []
     """Mode B: per-feed ``GtfsFetchSpec`` dicts (provider + feed_id +
@@ -133,6 +164,21 @@ class GtfsLoaderParams(BaseModel):
     """Transitland API key — injected by the resolver from
     ``DeploymentConfig.gtfs.transitland_api_key`` (the single config source).
     Required only to fetch Transitland feeds (Mobility Database needs none)."""
+
+    fetched_paths: list[str] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """The downloads of ``fetch_feeds``, in their order, as appended to
+    ``feed_paths`` by ``resolve_runtime_params``: which copy of each feed is
+    read, for its pin (``resolve_source_with_context``)."""
+
+    link_project_id: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """The project whose run reads the links: whose owner's copy of a link it
+    is (``_owner_slot``). Injected by the resolver when a feed is a link. Which
+    slot a link is read from, not which copy (the pin's to say):
+    ``_EXECUTION_ONLY_PARAMS``."""
 
     link_queries: dict[str, str] | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -507,12 +553,32 @@ class GtfsSameFeedTwice(ValueError):
     error_code = "gtfs_service_day_invalid"
 
 
-_FETCH_IDENTITY = frozenset(
-    {"provider", "feed_id", "dataset_id", "url", "sha256", "download_url"}
-)
-"""The keys of a configured ``GtfsFetchSpec`` that say which feed and copy;
-the rest (force_refetch, timeout_s) are the server's to set, and ``pinned_for``
-(why the copy is pinned) is the settings page's: it reads no other file."""
+_FETCH_IDENTITY = frozenset({"provider", "feed_id", "dataset_id", "url"})
+"""The keys of a configured ``GtfsFetchSpec`` that say which feed; the rest
+(force_refetch, timeout_s) are the server's to set. Which copy of a feed a
+project reads is its pin (``resolve_source_with_context``)."""
+
+
+def _fetch_specs(params: Mapping[str, Any]) -> list[GtfsFetchSpec]:
+    """Each configured ``fetch_feeds`` entry as the feed it names."""
+    from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec
+
+    return [
+        GtfsFetchSpec.model_validate(
+            {k: v for k, v in entry.items() if k in _FETCH_IDENTITY}
+        )
+        for entry in params.get("fetch_feeds") or []
+    ]
+
+
+def _feed_sha256(path: str) -> str:
+    from ghsci.loaders._fingerprint import sha256_file_checked
+
+    # A symlink could be swapped to point at another file mid-life, and the
+    # identity over its target's bytes would silently shift lineage.
+    return sha256_file_checked(
+        path, reject_symlinks=True, error_prefix="GtfsLoader: feed"
+    )
 
 
 class GtfsNoStopsInArea(ValueError):
@@ -722,6 +788,14 @@ class GtfsLoader:
     """Stops inside the study area with no departure time on any trip, so left out
     (counted over every feed this loader computed; see ``_untimed_stops_in``)."""
 
+    @staticmethod
+    def source_selector_params(
+        params: dict[str, Any], upstreams: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Its sources are named by the configured feeds alone: the orchestrator
+        finds their pins without ``resolve_runtime_params``, which downloads them."""
+        return params
+
     _feeds_read: dict[str, tuple[str | None, tuple[str, str] | None]] | None = None
     """The feeds ``_load_and_compute`` has read, by the SHA-256 of their bytes, with
     the days each was read on: a feed is read once, whether it is a file of its own
@@ -736,17 +810,23 @@ class GtfsLoader:
         cache_dir: Path | None = None,
         cache_catalog_path: Path | None = None,
         cache_enabled: bool = True,
+        pinned: Mapping[str, ResolvedSource] | None = None,
         force_refresh: bool = False,
     ) -> None:
         """Warm the GTFS feed cache ahead of this loader's serial slot.
 
-        Runs the same ``resolve_runtime_params`` download path the loader will
-        run (its cache dir travels in ``params['fetch_cache_dir']``, so the
-        orchestrator-level cache args are unused here); ``single_flight``
-        inside ``fetch_feed`` makes a concurrent loader call join this
-        download instead of re-issuing it. No-op without ``fetch_feeds``.
+        Runs the loader's own download (its cache dir travels in
+        ``params['fetch_cache_dir']``, so the orchestrator-level cache args are
+        unused here), held to the project's pins: a feed whose pinned copy is
+        gone fails here, by name, and its newer copy is never kept. The loader
+        then finds each copy in the cache. ``single_flight`` inside
+        ``fetch_feed`` makes a concurrent loader call join this download
+        instead of re-issuing it. No-op without ``fetch_feeds``.
         """
-        cls.resolve_runtime_params(params, upstreams, force_refresh=force_refresh)
+        if params.get("fetch_feeds"):
+            cls._download_fetched(
+                params, force_refresh=force_refresh, pinned=pinned or {}
+            )
 
     @classmethod
     def resolve_runtime_params(
@@ -758,10 +838,11 @@ class GtfsLoader:
     ) -> dict[str, Any]:
         """Mode B: download every ``fetch_feeds`` entry (a pre-selected aggregator
         feed) into ``fetch_cache_dir`` and append its local path to ``feed_paths``,
-        so ``source_fingerprint`` + ``derive`` then run exactly as for uploads.
+        so the source hook + ``derive`` then run exactly as for uploads.
 
         No-op when there are no ``fetch_feeds``. Runs after the region upstream
-        resolves and before ``source_fingerprint`` (mirroring RasterGridLoader).
+        resolves and before the runner resolves the sources, which holds each
+        downloaded copy to its pin (``resolve_source_with_context``).
         The Transitland API key is read from the environment, never from params,
         so it stays out of the idempotency key + lineage. ``force_refresh`` (the
         'refresh sources' apply intent) re-downloads instead of reusing the cache.
@@ -774,15 +855,26 @@ class GtfsLoader:
 
     @classmethod
     def _download_fetched(
-        cls, params: dict[str, Any], *, force_refresh: bool
+        cls,
+        params: dict[str, Any],
+        *,
+        force_refresh: bool,
+        pinned: Mapping[str, ResolvedSource] | None = None,
     ) -> dict[str, Any]:
-        from ghsci.loaders.builtins._gtfs_fetch import (
-            GtfsFetchSpec,
-            fetch_feed,
-            fetch_key,
-        )
+        """Download every fetched feed; with ``pinned``, each pinned feed's copy
+        only (the prefetch).
 
-        fetch_feeds = params["fetch_feeds"]
+        A link another owner's project pins is read from this owner's slot of
+        the cache (``link_cache_scope``), never from or over the other owner's
+        copy: a link this project pins is read from the shared slot when that
+        holds the pin, else from this owner's slot, held to the pin; one this
+        project has not pinned from this owner's slot. With no other owner (one
+        user, or no sign-in) every project reads the shared slot, as before."""
+        from ghsci.loaders.builtins._gtfs_fetch import fetch_feed, fetch_key
+        from ghsci.settings.gtfs_links import feed_source
+
+        prefetch = pinned is not None
+        pinned = pinned or {}
 
         cache_dir = params.get("fetch_cache_dir")
         if not cache_dir:
@@ -798,45 +890,49 @@ class GtfsLoader:
         link_queries = params.get("link_queries") or {}
         link_deadline_s = params.get("fetch_link_deadline_s")
         catalog_path = params.get("fetch_cache_catalog_path")
+        project_id = params.get("link_project_id")
+        cache_enabled = bool(params.get("fetch_cache_enabled", True))
         downloaded: list[str] = []
         feed_dates = dict(params.get("feed_dates") or {})
-        for entry in fetch_feeds:
-            # Only the feed's identity comes from the config: rebuilding the
-            # shared cross-project copy (force_refetch) is the apply's refresh
-            # intent alone, and the read timeout is the server's.
-            spec = GtfsFetchSpec.model_validate(
-                {k: v for k, v in entry.items() if k in _FETCH_IDENTITY}
-            )
-            if spec.provider == "url" and spec.sha256 is None:
-                raise ValueError(
-                    "A timetable from a link must be pinned to the copy that was "
-                    "added (its sha256): add it again from the public transport "
-                    "settings."
-                )
+        # Only the feed's identity comes from the config: rebuilding the shared
+        # cross-project copy (force_refetch) is the apply's refresh intent alone,
+        # and the read timeout is the server's.
+        for spec in _fetch_specs(params):
+            source = feed_source(spec.model_dump())
+            pin = pinned.get(source.part)
+            expected = None if pin is None else pin.identity_sha256
             if force_refresh:
                 spec = spec.model_copy(update={"force_refetch": True})
             linked = spec.provider == "url"
-            downloaded.append(
-                str(
-                    fetch_feed(
-                        spec,
-                        Path(cache_dir),
-                        api_key=api_key,
-                        link_query=link_queries.get(spec.feed_id) if linked else None,
-                        cache_catalog_path=(
-                            Path(catalog_path) if catalog_path else None
-                        ),
-                        cache_enabled=bool(params.get("fetch_cache_enabled", True)),
-                        deadline_s=link_deadline_s if linked else None,
-                    )
+            link_query = link_queries.get(spec.feed_id) if linked else None
+            scope: str | None = None
+            if linked and project_id and catalog_path:
+                scope, expected = _owner_slot(
+                    source_catalog_for(catalog_path),
+                    project_id,
+                    source.selector,
+                    expected,
+                    find_pin=not prefetch and not force_refresh,
                 )
+            path = fetch_feed(
+                spec,
+                Path(cache_dir),
+                api_key=api_key,
+                link_query=link_query,
+                cache_catalog_path=Path(catalog_path) if catalog_path else None,
+                cache_enabled=cache_enabled,
+                deadline_s=link_deadline_s if linked else None,
+                expected_sha256=expected,
+                cache_scope=scope,
             )
+            downloaded.append(str(path))
             key = fetch_key(spec)
             if key in feed_dates:
                 feed_dates[downloaded[-1]] = feed_dates.pop(key)
         return {
             **params,
             "feed_paths": [*(params.get("feed_paths") or []), *downloaded],
+            "fetched_paths": downloaded,
             **({"feed_dates": feed_dates} if feed_dates else {}),
         }
 
@@ -845,11 +941,11 @@ class GtfsLoader:
         """What of ``params`` the reuse key reads (``KeyParamsHook``).
 
         An upload is staged under a new random name on every apply; its bytes
-        are in ``source_fingerprint``, feed by feed in order, so the key takes
-        the feeds' positions, not their paths (and their own days by position).
-        A fetched feed is the copy ``_FETCH_IDENTITY`` names, which is all of its
-        spec the fetch reads: how long a download may take, whether to rebuild
-        the shared copy and why the copy is pinned read no other file."""
+        are its source part (``upload:{i}``), so the key takes the feeds'
+        positions, not their paths (and their own days by position). A fetched
+        feed is the feed ``_FETCH_IDENTITY`` names, and its bytes its source
+        part: how long a download may take and whether to rebuild the shared
+        copy read no other file."""
         kept = dict(params)
         paths = kept.get("feed_paths")
         if isinstance(paths, list):
@@ -860,6 +956,7 @@ class GtfsLoader:
                     position.get(path, path): days
                     for path, days in kept["feed_dates"].items()
                 }
+        kept.pop("fetched_paths", None)  # the downloads' places: in feed_paths
         if isinstance(kept.get("fetch_feeds"), list):
             kept["fetch_feeds"] = [
                 {k: v for k, v in entry.items() if k in _FETCH_IDENTITY}
@@ -868,35 +965,92 @@ class GtfsLoader:
         return kept
 
     @classmethod
-    def source_fingerprint(cls, params: dict[str, Any]) -> str:
-        """SHA-256 over the bytes of every feed in ``feed_paths`` — the
-        runner's idempotency key composes this with params + upstream
-        ingestion_run_ids. Without it, the monthly GTFS feed update at
-        the same path would reuse a stale ``succeeded`` ingestion_run
-        and the old headways would stay in the catalog under wrong
-        lineage. The order of feed_paths matters (the resolver passes
-        them in operator-config order); reordering produces a
-        different fingerprint, which is the correct behavior because
-        per-feed namespacing of stop_ids depends on entry order."""
-        from ghsci.loaders._fingerprint import sha256_files
+    def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
+        """One source part per feed: each fetched feed by its copy or feed id
+        (``feed_source``), keyed by what is configured alone, so its pin is
+        found before anything is downloaded; each upload by its place in the
+        list (it is staged under a new name on every apply), keyed by its
+        bytes."""
+        from ghsci.settings.gtfs_links import feed_source
 
-        feed_paths = params.get("feed_paths") or []
-        if not feed_paths:
-            raise ValueError(
-                "GtfsLoader.source_fingerprint: feed_paths is empty — "
-                "GtfsLoaderParams._at_least_one_feed should have rejected "
-                "this at param-parse time",
+        parts = {
+            f"upload:{i}": _feed_sha256(path)
+            for i, path in enumerate(cls._uploads(params))
+        }
+        for spec in _fetch_specs(params):
+            source = feed_source(spec.model_dump())
+            parts[source.part] = source.selector
+        return parts
+
+    @classmethod
+    def resolve_source_with_context(
+        cls,
+        params: dict[str, Any],
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+        source_update_mode: SourceUpdateMode,
+        pinned: Mapping[str, ResolvedSource],
+    ) -> dict[str, ResolvedSource]:
+        """Each feed's copy, as ``resolve_runtime_params`` downloaded it: its
+        SHA-256 is its identity. A pinned feed must still be its pinned copy;
+        one that is not (its upstream moved after its copy left the cache)
+        fails alone, by name (``SourcePinUnavailable``), and every pin stays,
+        as the runner moves pins only after a step succeeds. A new copy reaches
+        a pinned project only through the update check."""
+        from ghsci.loaders.pins import SourcePinUnavailable
+        from ghsci.settings.gtfs_links import feed_source
+
+        now = datetime.now(UTC)
+        resolved: dict[str, ResolvedSource] = {}
+        for i, path in enumerate(cls._uploads(params)):
+            digest = _feed_sha256(path)
+            resolved[f"upload:{i}"] = ResolvedSource(
+                source_key=digest,
+                provider="upload",
+                source_uri=f"upload:{i}",
+                identity_sha256=digest,
+                content_sha256=digest,
+                resolved_at=now,
+                metadata={"replaced_in_place": False},
             )
-        # Reject symlinks: the resolver does NOT stage GTFS feeds through the
-        # uploads sandbox (no stage_source_file call), so a symlink here could
-        # be swapped to point at a different file mid-life and the fingerprint
-        # over the target's bytes would silently shift lineage. ``sha256_files``
-        # writes a ``b"|"`` separator after each feed, so entry order matters.
-        return sha256_files(
-            feed_paths,
-            reject_symlinks=True,
-            error_prefix="GtfsLoader.source_fingerprint: feed",
-        )
+        specs = _fetch_specs(params)
+        fetched = list(params.get("fetched_paths") or [])
+        if len(fetched) != len(specs):
+            raise ValueError(
+                "GtfsLoader.resolve_source_with_context: the fetched feeds are not "
+                "downloaded yet (resolve_runtime_params runs first)"
+            )
+        for spec, path in zip(specs, fetched, strict=True):
+            source = feed_source(spec.model_dump())
+            digest = _feed_sha256(path)
+            pin = pinned.get(source.part)
+            if pin is not None:
+                if pin.identity_sha256 != digest:
+                    raise SourcePinUnavailable(
+                        f"Transit timetable {spec.feed_id}",
+                        "the copy this project was prepared from is no longer "
+                        f"served (SHA-256 {pin.identity_sha256}, now {digest})",
+                    )
+                resolved[source.part] = pin
+                continue
+            resolved[source.part] = ResolvedSource(
+                source_key=source.selector,
+                provider=spec.provider,
+                source_uri=source.uri,
+                identity_sha256=digest,
+                content_sha256=digest,
+                resolved_at=now,
+                metadata={"replaced_in_place": source.replaced_in_place},
+            )
+        return resolved
+
+    @staticmethod
+    def _uploads(params: Mapping[str, Any]) -> list[str]:
+        """The uploaded feeds: ``feed_paths`` less the downloads appended to it
+        (``fetched_paths``)."""
+        paths = list(params.get("feed_paths") or [])
+        return paths[: len(paths) - len(params.get("fetched_paths") or [])]
 
     @classmethod
     def external_file_reports(cls, params: dict[str, Any]) -> list[ExternalFileReport]:
@@ -919,7 +1073,7 @@ class GtfsLoader:
 
         # Tier-2 artifact cache for the expensive gtfs-kit parse + headway
         # compute. The whole stop-record set is determined by the runner's input
-        # fingerprint (feed bytes via ``source_fingerprint`` + stats params +
+        # fingerprint (feed bytes via their source parts + stats params +
         # region identity), so one cache entry keyed by it skips re-parsing every
         # feed on a rebuild; a changed feed / param / region → new fingerprint →
         # recompute. ``force_refresh`` recomputes regardless.

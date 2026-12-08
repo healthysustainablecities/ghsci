@@ -518,7 +518,7 @@ def test_custom_areas_reads_the_grids_raster_without_fetching(
 
     monkeypatch.setattr(_population_fetch, "fetch_population_raster", refuse)
     monkeypatch.setattr(RasterGridLoader, "resolve_runtime_params", refuse)
-    monkeypatch.setattr(RasterGridLoader, "source_fingerprint", refuse)
+    monkeypatch.setattr(RasterGridLoader, "resolve_source_with_context", refuse)
 
     data = np.zeros((10, 10))
     data[:, :5] = 20.0

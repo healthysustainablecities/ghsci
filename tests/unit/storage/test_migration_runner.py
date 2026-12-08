@@ -162,6 +162,13 @@ _REVIEWED_EXEMPTIONS = frozenset(
         # workflow/phase/task rows already hold. Decided 2026-10-08 (Rossano).
         # Control plane only: Postgres never had the table.
         "control_sqlite/0008_drop_workflow_events.sql",
+        # Rebuilds `cache_project_sources` to drop its foreign key to
+        # `cache_sources` and key pins by source part: SQLite drops a foreign
+        # key only by rebuilding the table. Every row is copied before the old
+        # table is dropped and renamed over, and the view reading it is
+        # recreated verbatim, so no pin is lost. Unified source pins design,
+        # 2026-12-07; the rebuild approved by the owner.
+        "control_sqlite/0013_unified_source_pins.sql",
         # UPDATEs `ingestion_run.parameters_json` to remove only
         # `transitland_api_key`: a deployment credential the GTFS loader's
         # params used to carry into every stored run. Every other key and value

@@ -65,7 +65,7 @@ path and built an open-data imitation of it. The study since then found:
    `NdviYearLoader.derive` (the year's NDVI layer, ADR 0022) picks the route by `method` in one place;
    `GreennessLoader` only measures the layer, with `green_ee.centre_means` under both Earth Engine methods.
 4. **The source identity is the scene ids Earth Engine returns** for the filtered collection (one small metadata call,
-   on every apply). The composite is cached in the tier-2 artifact cache, keyed by recipe version (`ee-1`), method,
+   on a first run and on "Check for source updates"; an ordinary rerun asks for the pinned ids instead, [ADR 0024](0024-source-pins.md)). The composite is cached in the tier-2 artifact cache, keyed by recipe version (`ee-1`), method,
    region, grid and those scene ids. An identical re-apply reads nothing; a new or reprocessed scene rebuilds. The
    run's details record the method, collection and scene count; the layer's feature (from the composite's
    `meta.json`) records the scene ids and the request time.

@@ -87,8 +87,15 @@ Before the reuse key is composed, on every apply:
    `year`, or the last such season that has ended by today (UTC). It then searches the
    STAC API for that window's scenes over the acquisition bounds under
    `max_scene_cloud_pct`, sorted by scene id. The window and the scene ids are the
-   loader's source and in its reuse key: an identical re-apply writes nothing and reads
-   no pixel; a new or withdrawn scene, or a season that has since ended, runs `derive`.
+   loader's source (part `""`) and in its reuse key: an identical re-apply writes nothing
+   and reads no pixel. The project pins the window and the ids
+   ([ADR 0024](../../../adr/0024-source-pins.md)); the pin's selector holds the sensor's
+   catalogue, the year, the cloud cap, the acquisition bounds and the season's **start
+   month** (the one CHELSA gave, or `season_start_month`), but not the window, which moves
+   with today's date. An ordinary rerun asks the catalogue for the pinned ids and fails as
+   `source_pin_unavailable` if one is gone; a new or withdrawn scene, or a season that has
+   since ended, reaches the project only through "Check for source updates", and then runs
+   `derive` again. CHELSA is pinned here, by the month it gave, not by urban heat.
 
 The single `derive` step:
 

@@ -32,6 +32,7 @@ from ghsci.orchestration.resolver.apply_provisioning import provision_apply
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support import sentinel2 as s2
+from tests._support.control_plane import register_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import write_population_raster
 
@@ -357,8 +358,9 @@ def test_a_removed_layer_file_is_rebuilt_and_heat_runs_again(
     """With the cache catalog bound, as every real run has it, a rebuild lands in a
     new folder: the layer's path moves, heat runs again on the new file, and its
     identical values are not rewritten. The other layer is left alone."""
-    _, project_backend, _ = backends
+    _, project_backend, project_id = backends
     catalog = tmp_path / "cache.sqlite"
+    register_project(catalog, project_id)
     _online(tmp_path, monkeypatch)
     _apply(backends, tmp_path, "one", cache_catalog_path=catalog)
     before = {slug: _layer(project_backend, slug) for slug in _LAYERS}

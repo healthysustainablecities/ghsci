@@ -9,6 +9,7 @@ rewritten.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -88,7 +89,7 @@ def test_after_a_failed_refresh_checking_again_does_not_trust_the_advanced_pin(
     check the remote matches the pin and the preflight would answer "unchanged"
     — about a store the failed run left half rewritten."""
     monkeypatch.setattr(
-        "ghsci.api.workflow_service._remote_osm_source_changed", lambda **_: False
+        "ghsci.api.workflow_service._sources_changed", lambda **_: False
     )
 
     status, body = start_workflow(
@@ -99,3 +100,57 @@ def test_after_a_failed_refresh_checking_again_does_not_trust_the_advanced_pin(
 
     assert status == 202, body
     wait_for_workflow(workflow_client, body["workflow_run_id"])
+
+
+@pytest.mark.parametrize(
+    ("roles", "plans_a_run"), [(["osm"], False), (["osm", "urban_heat"], True)]
+)
+def test_an_update_check_runs_when_a_pinned_source_cannot_answer(
+    workflow_client: TestClient,
+    tmp_path: Path,
+    stub_apply_chain: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    roles: list[str],
+    plans_a_run: bool,
+) -> None:
+    """OSM unchanged is "nothing to do" only when every pinned source said so: a
+    source with no cheap check (urban heat's GRDI, a timetable, WorldPop) is
+    checked by the update run itself."""
+    from ghsci.loaders.builtins.osm import OsmLoader
+    from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
+    from ghsci.storage.sqlite.repositories.cache_catalog import (
+        SqliteCacheCatalogRepository,
+    )
+
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
+
+    def pins(self: Any, project_id: str, role: str) -> list[ProjectSourcePin]:
+        if project_id != pid or role not in roles:
+            return []
+        return [
+            ProjectSourcePin(
+                project_id=pid,
+                loader_role=role,
+                provider="stub",
+                source_key="selector",
+                identity_sha256="pinned",
+                selected_at=datetime.now(UTC),
+            )
+        ]
+
+    monkeypatch.setattr(SqliteCacheCatalogRepository, "list_project_sources", pins)
+    monkeypatch.setattr(OsmLoader, "source_changed", lambda pin, **_: False)
+
+    status, body = start_workflow(
+        workflow_client,
+        pid,
+        **{**_REFRESH, "source_update_mode": "check_for_updates"},
+    )
+
+    if plans_a_run:
+        assert status == 202, body
+        wait_for_workflow(workflow_client, body["workflow_run_id"])
+    else:
+        assert (status, body["status"]) == (200, "nothing_to_do"), body

@@ -334,6 +334,7 @@
 					fallbackError={null}
 					onRebuild={workflow.rebuild}
 					rebuilding={workflow.rebuilding}
+					onCheckForUpdates={workflow.checkForSourceUpdates}
 				/>
 			{/if}
 		</WorkflowInspector>

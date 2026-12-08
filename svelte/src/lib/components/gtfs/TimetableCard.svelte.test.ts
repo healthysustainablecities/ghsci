@@ -60,7 +60,6 @@ const ready = (feed: Record<string, unknown>) => ({
 type Answer = { data?: unknown; error?: unknown; response?: { status: number } };
 /** The download each id answers, by the id the POST gave. */
 let downloads: Record<string, () => Promise<Answer>>;
-let latest: Record<string, unknown> | undefined;
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] });
@@ -68,7 +67,6 @@ beforeEach(() => {
 	get.mockReset();
 	post.mockReset();
 	downloads = {};
-	latest = undefined;
 	get.mockImplementation(
 		async (path: string, options: { params: { path: Record<string, string> } }) => {
 			if (path.endsWith('/uploads/profiles'))
@@ -76,7 +74,6 @@ beforeEach(() => {
 			if (path.endsWith('/gtfs/candidates'))
 				return { data: { area_bbox: null, feeds: [], wide: [] } };
 			if (path.endsWith('/gtfs/days')) return { data: DAYS };
-			if (path.endsWith('/feeds/mobilitydatabase/{feed_id}')) return { data: latest };
 			if (path.endsWith('/gtfs/downloads/{download_id}'))
 				return (
 					downloads[options.params.path.download_id] ??
@@ -118,43 +115,71 @@ async function mount() {
 const posted = () =>
 	post.mock.calls.filter(([path]) => path === DOWNLOADS).map(([, options]) => options.body);
 
-test('the newer copy is downloaded and pinned with its own hash', async () => {
+test('the card never writes which copy the project reads', async () => {
+	// A latest feed: its copy is the source pin's, kept by the runner.
 	projectStore.config.sources.gtfs = [
-		timetable({
-			provider: 'mobilitydatabase',
-			feed_id: 'mdb-2666',
-			dataset_id: 'OLD',
-			sha256: 'a'.repeat(64)
-		})
+		timetable({ provider: 'mobilitydatabase', feed_id: 'mdb-2666' })
 	];
-	latest = { dataset_id: 'NEW', service: null, stops_in_area: 40, modes: [3] };
-	downloads[id('OLD')] = async () => ready(facts());
-	downloads[id('NEW')] = async () => ready(facts({ dataset_id: 'NEW', sha256: 'b'.repeat(64) }));
-	const screen = await mount();
-	await expect.element(screen.getByText('Ready')).toBeVisible();
-
-	await screen.getByRole('button', { name: 'Use the newer copy' }).click();
-	await vi.waitFor(() =>
-		expect(gtfs()[0].params.fetch).toEqual({
-			provider: 'mobilitydatabase',
-			feed_id: 'mdb-2666',
-			dataset_id: 'NEW',
-			sha256: 'b'.repeat(64)
-		})
-	);
-	expect(posted().map((body) => body.dataset_id)).toEqual(['OLD', 'NEW']);
-});
-
-test('the facts of another copy are never pinned', async () => {
-	projectStore.config.sources.gtfs = [
-		timetable({ provider: 'mobilitydatabase', feed_id: 'mdb-2666', dataset_id: 'NEW' })
-	];
-	// The download answers with the facts of the copy pinned before.
-	downloads[id('NEW')] = async () => ready(facts({ dataset_id: 'OLD' }));
+	downloads[id('x')] = async () => ready(facts({ dataset_id: 'NEW' }));
 	const screen = await mount();
 	await expect.element(screen.getByText('Ready')).toBeVisible();
 	await new Promise((r) => setTimeout(r, 300));
-	expect(gtfs()[0].params.fetch?.sha256).toBeUndefined();
+	expect(gtfs()[0].params.fetch).toEqual({ provider: 'mobilitydatabase', feed_id: 'mdb-2666' });
+	expect(screen.getByRole('button', { name: 'Use the newer copy' }).elements()).toHaveLength(0);
+	expect(screen.getByRole('button', { name: /^Use the latest copy/ }).elements()).toHaveLength(0);
+});
+
+test('a feed fixed to a dated copy can move to the latest', async () => {
+	// Added before the runner kept the copy: its settings name one dated copy.
+	projectStore.config.sources.gtfs = [
+		timetable({ provider: 'mobilitydatabase', feed_id: 'mdb-2666', dataset_id: 'OLD' })
+	];
+	downloads[id('OLD')] = async () => ready(facts());
+	downloads[id('x')] = async () => ready(facts({ dataset_id: 'NEW' }));
+	const screen = await mount();
+	await expect.element(screen.getByText('Ready')).toBeVisible();
+	await expect
+		.element(
+			screen.getByText(/fixed to one dated copy, so Check for source updates never moves it/)
+		)
+		.toBeVisible();
+
+	// named by its timetable: several cards may each offer it
+	await screen.getByRole('button', { name: 'Use the latest copy of timetable ATM' }).click();
+
+	expect(gtfs()[0].params.fetch).toEqual({ provider: 'mobilitydatabase', feed_id: 'mdb-2666' });
+	await vi.waitFor(() => expect(posted().map((body) => body.dataset_id)).toEqual(['OLD', null]));
+	await expect
+		.element(screen.getByRole('button', { name: /^Use the latest copy/ }))
+		.not.toBeInTheDocument();
+});
+
+test('a pinned copy that is gone asks for a source update check', async () => {
+	projectStore.config.sources.gtfs = [
+		timetable({ provider: 'url', feed_id: 'link-1', url: 'https://opendata.example/gtfs.zip' })
+	];
+	downloads[id('x')] = async () => ({
+		data: {
+			state: 'failed',
+			done_bytes: 0,
+			total_bytes: null,
+			feed: null,
+			problem: 'source_pin_unavailable'
+		}
+	});
+	const screen = await mount();
+	await expect
+		.element(screen.getByText('A source this project was prepared from is gone'))
+		.toBeVisible();
+	await expect
+		.element(
+			screen.getByText(
+				"The timetable ATM this project was prepared from is no longer available. Choose Check for source updates in the run button's menu to move to the current one; results will change."
+			)
+		)
+		.toBeVisible();
+	// Downloading again finds the same missing copy.
+	expect(screen.getByRole('button', { name: 'Try again' }).elements()).toHaveLength(0);
 });
 
 test('Try again reads the download anew, so the card moves on', async () => {
@@ -228,8 +253,7 @@ test('stops without times and days past the timetable are said on the card', asy
 		.toBeVisible();
 });
 
-// Plan GTFS-3: b (two copies of one feed), c (a study year's copy), f (checks
-// answered out of order), g (a link whose file changed).
+// Plan GTFS-3: b (two copies of one feed), f (checks answered out of order).
 
 function named(title: string, fetch: NonNullable<GtfsSource['params']['fetch']>): GtfsSource {
 	return { ...timetable(fetch), metadata: { ...timetable(fetch).metadata, title } };
@@ -237,18 +261,8 @@ function named(title: string, fetch: NonNullable<GtfsSource['params']['fetch']>)
 
 test('two copies of one feed are two cards; removing one leaves the other its check', async () => {
 	projectStore.config.sources.gtfs = [
-		named('ATM 2023', {
-			provider: 'mobilitydatabase',
-			feed_id: 'mdb-2666',
-			dataset_id: 'Y2023',
-			sha256: 'a'.repeat(64)
-		}),
-		named('ATM 2026', {
-			provider: 'mobilitydatabase',
-			feed_id: 'mdb-2666',
-			dataset_id: 'Y2026',
-			sha256: 'b'.repeat(64)
-		})
+		named('ATM 2023', { provider: 'mobilitydatabase', feed_id: 'mdb-2666', dataset_id: 'Y2023' }),
+		named('ATM 2026', { provider: 'mobilitydatabase', feed_id: 'mdb-2666', dataset_id: 'Y2026' })
 	];
 	downloads[id('Y2023')] = async () =>
 		ready(facts({ dataset_id: 'Y2023', served_stops_in_area: 111 }));
@@ -266,38 +280,6 @@ test('two copies of one feed are two cards; removing one leaves the other its ch
 	expect(screen.getByText(/111 stops in your area/).elements()).toHaveLength(0);
 	await new Promise((r) => setTimeout(r, 300));
 	expect(kept.getByText(/222 stops in your area/).elements()).toHaveLength(1);
-});
-
-test('a copy pinned for the study year is never offered the newer copy', async () => {
-	projectStore.config.target_year = 2023;
-	projectStore.config.sources.gtfs = [
-		named('ATM', {
-			provider: 'mobilitydatabase',
-			feed_id: 'mdb-2666',
-			dataset_id: 'OLD',
-			sha256: 'a'.repeat(64)
-		}),
-		// Added with "Use the 2023 copy".
-		named('Trenord', {
-			provider: 'mobilitydatabase',
-			feed_id: 'mdb-855',
-			dataset_id: 'Y2023',
-			sha256: 'b'.repeat(64),
-			pinned_for: 'study_year'
-		})
-	];
-	latest = { dataset_id: 'NEW', service: null, stops_in_area: 40, modes: [3] };
-	downloads[id('OLD')] = async () => ready(facts());
-	downloads[id('Y2023')] = async () =>
-		ready(facts({ dataset_id: 'Y2023', sha256: 'b'.repeat(64) }));
-	const screen = await mount();
-	const atm = screen.getByRole('article', { name: 'ATM' });
-	const year = screen.getByRole('article', { name: 'Trenord' });
-	// The latest copy was read: the copy pinned as the latest is offered it.
-	await expect.element(atm.getByRole('button', { name: 'Use the newer copy' })).toBeVisible();
-	await expect.element(year.getByText('Ready')).toBeVisible();
-	expect(year.getByText('A newer copy is available.').elements()).toHaveLength(0);
-	expect(year.getByRole('button', { name: 'Use the newer copy' }).elements()).toHaveLength(0);
 });
 
 test('a slow check never replaces the check of newer inputs', async () => {
@@ -336,49 +318,9 @@ test('a slow check never replaces the check of newer inputs', async () => {
 	expect(screen.getByText(/111 stops in your area/).elements()).toHaveLength(0);
 });
 
-test('a link whose file changed can be pinned to the file as it is now', async () => {
-	const url = 'https://opendata.example/parma/gtfs.zip';
-	projectStore.config.sources.gtfs = [
-		timetable({ provider: 'url', feed_id: 'link-1', url, sha256: 'a'.repeat(64) })
-	];
-	post.mockImplementation(async (path: string, options: { body: Record<string, unknown> }) =>
-		path.endsWith('/gtfs/downloads')
-			? { data: { id: id(options.body.sha256 ? 'PINNED' : 'AFRESH') } }
-			: { data: undefined }
-	);
-	downloads[id('PINNED')] = async () => ({
-		data: {
-			state: 'failed',
-			done_bytes: 0,
-			total_bytes: null,
-			feed: null,
-			problem: 'gtfs_feed_changed'
-		}
-	});
-	downloads[id('AFRESH')] = async () => ready(facts({ dataset_id: null, sha256: 'b'.repeat(64) }));
-	const screen = await mount();
-	await expect
-		.element(screen.getByText('This timetable changed since it was added.'))
-		.toBeVisible();
-
-	await screen.getByRole('button', { name: 'Use the newer copy' }).click();
-	await expect.element(screen.getByText('Ready')).toBeVisible();
-	await vi.waitFor(() =>
-		expect(gtfs()[0].params.fetch).toEqual({
-			provider: 'url',
-			feed_id: 'link-1',
-			url,
-			sha256: 'b'.repeat(64)
-		})
-	);
-	expect(posted().at(-1)).toEqual({ provider: 'url', feed_id: 'link-1', url, sha256: null });
-});
-
 test('a link already listed is not added twice', async () => {
 	const url = 'https://opendata.example/parma/gtfs.zip';
-	projectStore.config.sources.gtfs = [
-		timetable({ provider: 'url', feed_id: 'link-1', url, sha256: 'a'.repeat(64) })
-	];
+	projectStore.config.sources.gtfs = [timetable({ provider: 'url', feed_id: 'link-1', url })];
 	downloads[id('x')] = async () => ready(facts());
 	const screen = await mount();
 	await screen.getByRole('button', { name: 'Add another timetable' }).click();

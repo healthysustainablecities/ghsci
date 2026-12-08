@@ -31,6 +31,7 @@
 	let pageError = $state<string | null>(null);
 	let notice = $state<string | null>(null);
 	let busy = $state(false);
+	let listing = $state(false);
 	let confirmOpen = $state(false);
 	let pending = $state<PendingAction | null>(null);
 
@@ -72,11 +73,37 @@
 		}
 	}
 
-	function clearDownloads() {
+	/** How many projects the Clear downloads warning names before "and N more". */
+	const LISTED_PROJECTS = 5;
+
+	function namesOf(projects: { name: string }[]): string {
+		const shown = projects.slice(0, LISTED_PROJECTS).map((project) => project.name);
+		const more = projects.length - shown.length;
+		return more > 0 ? `${shown.join(', ')} and ${more} more` : shown.join(', ');
+	}
+
+	async function clearDownloads() {
+		// Projects reading a source its provider replaces in place may not
+		// download the same copy again: they move on only through the update check.
+		// The dialog opens whatever the list does: it only warns. While the list
+		// loads, the button stays focusable (aria-disabled), so focus stays on it.
+		if (listing) return;
+		listing = true;
+		let stuck: string;
+		try {
+			const { data: pinned, error } = await api.GET('/api/v1/system/cache/pinned-projects');
+			if (error) throw error;
+			stuck = pinned?.length
+				? ` These projects may need Check for source updates before they can run again: ${namesOf(pinned)}.`
+				: '';
+		} catch {
+			stuck = ' The projects that may need Check for source updates could not be listed.';
+		} finally {
+			listing = false;
+		}
 		ask({
 			title: 'Clear downloaded sources?',
-			description:
-				'Removes cached OSM extracts, population rasters, GTFS and geocoding downloads shared by all projects. The next analysis that needs them downloads fresh data. This cannot be undone.',
+			description: `Removes cached OSM extracts, population rasters, GTFS and geocoding downloads shared by all projects. The next analysis that needs them downloads them again. This cannot be undone.${stuck}`,
 			confirmLabel: 'Clear downloads',
 			run: async () => {
 				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/cache'));
@@ -215,8 +242,9 @@
 			<Button
 				variant="outline"
 				size="sm"
-				onclick={clearDownloads}
+				onclick={() => void clearDownloads()}
 				disabled={busy || downloadsBytes === 0}
+				aria-disabled={listing}
 			>
 				<Trash2 class="size-4" aria-hidden="true" /> Clear
 			</Button>
