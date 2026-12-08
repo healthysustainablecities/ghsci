@@ -29,7 +29,7 @@ from ghsci.loaders.builtins.urban_heat import (
     _block_mean,
     _density,
     _land,
-    _land_means,
+    _land_pixels,
 )
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.orchestration.resolver.apply_resolution import (
@@ -93,7 +93,8 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
     assert v[east, "cdr"] is None
     assert v[region, "hot_season_start"] == "2025-06-01"
     assert v[region, "hot_season_end"] == "2025-10-01"
-    assert len(batch.observations) == 2 + 2 * 9
+    # nine keys on the squares' scale, and the four satellite ones on the cell's own
+    assert len(batch.observations) == 2 + 2 * (9 + 4)
     assert batch.retired_observation_scopes == [
         ("grid_cell", "shdi"),
         ("grid_cell", "imr"),
@@ -119,6 +120,46 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
         for b in setup["bodies"]
         if "ids" not in b
     )
+
+
+def test_a_cell_keeps_what_the_satellite_saw_in_it_beside_its_squares_value(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """The index is defined on the method's squares, and reads the square's value. A
+    map of an input is for looking: with one square over both cells, the square's
+    value is one number, and each cell still shows its own land."""
+    one_square = FIXED | {"scale_m": 400.0}
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **one_square)
+    v, west, east = _values(batch), setup["west"], setup["east"]
+    # the squares' value: the same on both cells, between the two
+    assert v[west, "ndvi_hot"] == pytest.approx(v[east, "ndvi_hot"], abs=1e-6)
+    assert 1 / 6 < v[west, "ndvi_hot"] < 2 / 3
+    # the cells' own
+    assert v[west, "ndvi_hot_cell"] == pytest.approx(2 / 3, abs=1e-3)
+    assert v[east, "ndvi_hot_cell"] == pytest.approx(1 / 6, abs=1e-3)
+    assert v[west, "ndbi_cell"] == pytest.approx(-1 / 4, abs=1e-3)
+    assert v[east, "ndbi_cell"] == pytest.approx(1 / 10, abs=1e-3)
+    lst = s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
+    assert v[west, "lst_c_cell"] == pytest.approx(lst, abs=1e-3)
+    assert v[west, "albedo_cell"] == pytest.approx(0.198, abs=0.001)
+    assert {
+        "lst_c_cell",
+        "albedo_cell",
+        "ndvi_hot_cell",
+        "ndbi_cell",
+    } <= set(batch.details_json["keys_written"])
+
+
+def test_with_squares_the_size_of_the_cells_the_two_values_agree(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """Same pixels, same land rule: only the area averaged over differs. That the
+    squares' values did not move is held by ``value_pins.json``."""
+    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
+    v = _values(batch)
+    for cell in (setup["west"], setup["east"]):
+        for key in ("lst_c", "albedo", "ndvi_hot", "ndbi"):
+            assert v[cell, f"{key}_cell"] == pytest.approx(v[cell, key], abs=1e-3)
 
 
 def test_each_composite_sits_on_its_scenes_own_pixels(
@@ -321,6 +362,8 @@ def test_a_sensor_with_no_scene_writes_none_of_its_keys(
     assert written == {
         "ndvi_hot",
         "ndbi",
+        "ndvi_hot_cell",
+        "ndbi_cell",
         "pop_density",
         "heat_land_share",
         "lcz_rank",
@@ -334,12 +377,15 @@ def test_a_sensor_with_no_scene_writes_none_of_its_keys(
         "ndbi",
         "pop_density",
         "heat_land_share",
+        "ndvi_hot_cell",
+        "ndbi_cell",
         "lcz_rank",
         "popv_pct",
         "cdr",
     ]
     retired = {key for _, key in batch.retired_observation_scopes}
-    assert {"lst_c", "albedo"} <= retired
+    # on the squares and on the cells' own pixels alike
+    assert {"lst_c", "albedo", "lst_c_cell", "albedo_cell"} <= retired
 
 
 def test_a_gap_in_landsat_is_still_land(tmp_path: Path, setup: dict[str, Any]) -> None:
@@ -437,9 +483,8 @@ def test_a_cold_reading_at_sea_stays_out_of_the_layer(tmp_path: Path) -> None:
     layer = _composite(tmp_path / "s.tif", values, readings)
     land = _land(layer)
     lattice = Grid(s2.CRS, s2.WEST, s2.NORTH, 20.0, 1, 1)
-    assert _land_means(layer, ("ndvi", "ndbi"), land, lattice)[0][0, 0] == (
-        pytest.approx(30.0)
-    )
+    ndvi, _ = _land_pixels(layer, ("ndvi", "ndbi"), land)
+    assert _block_mean(ndvi, layer.profile, lattice)[0, 0] == pytest.approx(30.0)
     assert _block_mean(*land, lattice)[0, 0] == pytest.approx(0.5)
 
 
@@ -505,6 +550,10 @@ def test_a_land_share_reaches_the_cells_and_a_scene_free_season_has_none(
     batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
     assert ("grid_cell", "heat_land_share") in batch.retired_observation_scopes
     assert "lst_c" in batch.details_json["keys_written"]
+    # with Landsat alone the surface temperature is still the scenes' own
+    v, lst = _values(batch), s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
+    for key in ("lst_c", "lst_c_cell"):
+        assert v[setup["west"], key] == pytest.approx(lst, abs=1e-3)
 
 
 def test_each_age_band_of_the_country_is_read(

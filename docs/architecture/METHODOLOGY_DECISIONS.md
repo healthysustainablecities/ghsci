@@ -2447,6 +2447,36 @@ same files.
 **What would change our mind.** Evidence that the surface-temperature season predicts heat health outcomes better than
 the air-temperature one.
 
+## The four satellite inputs of heat are mapped on each cell's own pixels; the index stays at 1 km
+
+**What we do.** `UrbanHeatLoader` writes each satellite layer twice on a grid cell: the value of the 1 km squares it
+lies on (`lst_c`, `albedo`, `ndvi_hot`, `ndbi`), and the coverage-weighted mean of the layer's own land pixels inside the
+cell (`lst_c_cell`, `albedo_cell`, `ndvi_hot_cell`, `ndbi_cell`). The map of each of the four inputs shows the second
+(`urban_heat_<input>_cell`). Everything computed reads the first: the three scores, the index, its class, and every
+city figure, the four inputs' own included. The other six inputs (zone, people, age, deprivation) have one value, on
+the squares or on their source's pixels, as before.
+
+**Why.** On a 100 m grid the squares' value drew blocks of ten by ten cells with one colour, which reads as an error
+in a map of vegetation or temperature whose source has 30 m and 40 m pixels (owner's ruling, 2026-12-07: leave the
+input layers at their own grain, publish the index at the method's). The index is defined at 1 km (ADR 0019): its
+population, age and deprivation inputs are 1 km products, and scoring a 30 m temperature against a 1 km deprivation
+value would give a precision the index does not have. So the scale of the index does not move, and
+`test_only_the_input_maps_read_what_a_cell_saw_itself` holds that nothing computed reads a cell's own pixels.
+
+**Where we leave legacy.** Legacy samples every band, the four satellite inputs included, on its 1 km analysis grid
+(`_earth_engine_indicators.py`, `raster_to_vector_by_grid` at `guhvi_scale`, 100 m only for a region too small for
+1 km squares). Its input maps are the squares. Ours are finer for these four maps only; the numbers legacy publishes
+(scores, index, class, city means) are compared on the squares as before. The PDF report's surface temperature map
+keeps the squares.
+
+**What the map says.** Every other heat map carries the note "Measured at the scale of the heat method, 1 km unless
+the project sets another"
+(`BASIS_NOTES["per_km_square"]`); the four own-pixel maps do not. The city figure beside an own-pixel map is the
+population-weighted mean of the squares' value, so the two can differ slightly: one metric, two grains.
+
+**What would change our mind.** A published version of the index at a finer scale with inputs to match, or evidence
+that readers take the finer input maps for the scale of the index.
+
 ## Heat reads the 40 m averages each file keeps, and each sensor on its own pixels
 
 **What we do.** The default heat method reads Sentinel-2 as the green index does (`sentinel2.index_pass_on_tiles`): red,

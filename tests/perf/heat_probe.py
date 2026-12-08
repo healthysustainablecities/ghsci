@@ -43,7 +43,7 @@ from ghsci.loaders.builtins.hot_season import (
     LandsatHotSeasonLoader,
     S2HotSeasonLoader,
 )
-from ghsci.loaders.builtins.urban_heat import _block_mean, _land, _land_means
+from ghsci.loaders.builtins.urban_heat import _block_mean, _land, _land_pixels
 from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.spatial.geo import reproject_many
 from tests._support import sentinel2 as s2
@@ -138,8 +138,14 @@ def squares(region: Any, sentinel2_tif: Path, landsat_tif: Path) -> dict[str, An
         meta={"path": str(landsat_tif), "bands": LandsatHotSeasonLoader.BANDS}
     )
     land = _land(sentinel2_layer)
-    ndvi, ndbi = _land_means(sentinel2_layer, ("ndvi", "ndbi"), land, lattice)
-    lst, albedo = _land_means(landsat_layer, ("lst_c", "albedo"), land, lattice)
+    ndvi, ndbi = (
+        _block_mean(band, sentinel2_layer.profile, lattice)
+        for band in _land_pixels(sentinel2_layer, ("ndvi", "ndbi"), land)
+    )
+    lst, albedo = (
+        _block_mean(band, landsat_layer.profile, lattice)
+        for band in _land_pixels(landsat_layer, ("lst_c", "albedo"), land)
+    )
     [outline] = reproject_many([region], src_crs="EPSG:4326", dst_crs=crs)
     touching = shapely.intersects(np.array(lattice.squares(), dtype=object), outline)
     return {

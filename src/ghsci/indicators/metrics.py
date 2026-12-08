@@ -41,8 +41,9 @@ from ghsci.indicators._metric_labels import (
     Topic,
 )
 from ghsci.indicators.decorator import IndicatorDefinitionError, IndicatorSpec
-from ghsci.indicators.idl import IndicatorResultInput
+from ghsci.indicators.idl import IndicatorResultInput, ObservationInput
 from ghsci.indicators.registry import IndicatorRegistry, indicator_registry
+from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
 
 # Finest → coarsest. ``sample_point`` ⊂ ``grid_cell`` ⊂ ``region``.
 _GRAIN_ORDER = {"sample_point": 0, "grid_cell": 1, "region": 2}
@@ -107,7 +108,7 @@ def _basis(spec: IndicatorSpec) -> str:
     Derived, not declared: a weighted aggregate edge means people were the weight,
     a plain grouped edge means the finer features were averaged evenly (the map
     squares of a city, or the sample points of a map square), and neither means the
-    quantity was measured over the feature itself. Four outcomes behind a closed
+    quantity was measured over the feature itself. Five outcomes behind a closed
     enum, so the wording table does not grow when the catalog does."""
     edges = [i for i in spec.inputs.values() if isinstance(i, IndicatorResultInput)]
     if any(e.aggregation == "weighted_mean" for e in edges):
@@ -116,7 +117,24 @@ def _basis(spec: IndicatorSpec) -> str:
         return "per_square"
     if any(e.grouped_by is not None for e in edges):
         return "per_cell"
+    # A heat map is not measured over its own squares: the heat step works at its own
+    # scale (``UrbanHeatLoader``'s ``scale_m`` squares, and sources of about 1 km), and
+    # the scores and the index built on its inputs keep it. All but the satellite layers' own maps, which read the
+    # observation the step measures on each cell's own pixels.
+    if (
+        spec.category is Topic.URBAN_HEAT
+        and spec.result_grain == "grid_cell"
+        and not _on_own_pixels(spec)
+    ):
+        return "per_km_square"
     return "direct"
+
+
+def _on_own_pixels(spec: IndicatorSpec) -> bool:
+    observed = [i for i in spec.inputs.values() if isinstance(i, ObservationInput)]
+    return bool(observed) and all(
+        i.attribute_key.endswith(OWN_PIXELS) for i in observed
+    )
 
 
 def metric_families(registry: IndicatorRegistry | None = None) -> list[MetricFamily]:
@@ -267,10 +285,22 @@ def published_metrics() -> list[PublishedMetric]:
 
     published: list[PublishedMetric] = []
     for family in metric_families():
-        grains = [g for g in family.grains if g.grain in PORTAL_GRAINS]
-        if not grains or family.key not in owners:
+        if family.key not in owners:
             continue
         owner = owners[family.key]
+        # One member a grain. A family can hold a second reading at a grain that only
+        # its coarser members are formed from (a heat input on the index's squares,
+        # beside its map on the cell's own pixels): the portal shows the one that
+        # declares the copy.
+        shown: dict[str, MetricGrainMember] = {}
+        for member in family.grains:
+            if member.grain in PORTAL_GRAINS and (
+                member.grain not in shown or member.slug == owner.slug
+            ):
+                shown[member.grain] = member
+        grains = list(shown.values())
+        if not grains:
+            continue
         copy = cast(MetricLabel, owner.publication)
         # A publication needs a category (``IndicatorSpec``): the metric's topic.
         topic = cast(Topic, owner.category)

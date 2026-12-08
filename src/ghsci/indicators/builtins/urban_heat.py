@@ -32,6 +32,7 @@ from ghsci.indicators.idl import (
     IndicatorResultInput,
     ObservationInput,
 )
+from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
 
 Pillar = Literal["exposure", "sensitivity", "adaptive_capability"]
 
@@ -61,11 +62,21 @@ class HeatInput:
     """Scores on 0 to 100 as it stands, not on the city's range."""
     nobody_is_zero: bool = False
     """A cell with no value has nobody in it, so it scores 0."""
+    own_pixels: bool = False
+    """A satellite layer, finer than the squares the index is defined on: its
+    published map is the cell's own pixels (``own_slug``), while the index, the city
+    figure and the custom areas' go on reading the squares' value, under ``slug``.
+    Both are one metric (``slug`` is its family)."""
+
+    @property
+    def own_slug(self) -> str:
+        return f"{self.slug}{OWN_PIXELS}"
 
 
 HEAT_INPUTS = (
     HeatInput(
         key="lst_c",
+        own_pixels=True,
         slug="urban_heat_land_surface_temp_c",
         name="Grid cell land surface temperature",
         unit="celsius",
@@ -78,6 +89,7 @@ HEAT_INPUTS = (
     ),
     HeatInput(
         key="albedo",
+        own_pixels=True,
         slug="urban_heat_land_surface_albedo",
         name="Grid cell land surface albedo",
         unit="fraction",
@@ -91,6 +103,7 @@ HEAT_INPUTS = (
     ),
     HeatInput(
         key="ndvi_hot",
+        own_pixels=True,
         slug="urban_heat_ndvi",
         name="Grid cell hot-season NDVI",
         unit="index",
@@ -106,6 +119,7 @@ HEAT_INPUTS = (
     ),
     HeatInput(
         key="ndbi",
+        own_pixels=True,
         slug="urban_heat_ndbi",
         name="Grid cell hot-season NDBI",
         unit="index",
@@ -361,15 +375,11 @@ def _raw_kernel(key: str) -> KernelBody:
     return kernel
 
 
-def _build_raw(spec: HeatInput) -> tuple[dict[str, Any], KernelBody]:
+def _observed(
+    spec: HeatInput, key: str, **spec_fields: Any
+) -> tuple[dict[str, Any], KernelBody]:
+    """One observation of ``UrbanHeatLoader`` on each grid cell, as it was written."""
     return dict(
-        publication=spec.publication,
-        slug=spec.slug,
-        name=spec.name,
-        description=(
-            f"The {spec.key!r} observation of ``UrbanHeatLoader`` on each grid cell, "
-            "one input of the urban heat vulnerability index."
-        ),
         category=Topic.URBAN_HEAT,
         version="1",
         computation_kind="direct",
@@ -381,12 +391,49 @@ def _build_raw(spec: HeatInput) -> tuple[dict[str, Any], KernelBody]:
         aggregation_method="weighted_mean",
         inputs={
             "value": ObservationInput(
-                attribute_key=spec.key,
+                attribute_key=key,
                 feature_type_slug="grid_cell",
                 projection="values",
             ),
         },
-    ), _raw_kernel(spec.key)
+        **spec_fields,
+    ), _raw_kernel(key)
+
+
+def _build_raw(spec: HeatInput) -> tuple[dict[str, Any], KernelBody]:
+    return _observed(
+        spec,
+        spec.key,
+        # a satellite layer is published on the cell's own pixels (``_build_own``)
+        publication=None if spec.own_pixels else spec.publication,
+        slug=spec.slug,
+        name=spec.name,
+        description=(
+            f"The {spec.key!r} observation of ``UrbanHeatLoader`` on each grid cell, "
+            "one input of the urban heat vulnerability index"
+            + (", on the squares of the index." if spec.own_pixels else ".")
+        ),
+    )
+
+
+def _build_own(spec: HeatInput) -> tuple[dict[str, Any], KernelBody]:
+    """The map of a satellite input: what the layer shows in each cell itself. The
+    index does not read it; the squares' value (``_build_raw``) is the method's."""
+    key = f"{spec.key}{OWN_PIXELS}"
+    return _observed(
+        spec,
+        key,
+        publication=spec.publication,
+        slug=spec.own_slug,
+        # one metric with the squares' value: this is its map, that its city figure
+        metric_family=spec.slug,
+        name=f"{spec.name}, on the cell's own pixels",
+        description=(
+            f"The {key!r} observation of ``UrbanHeatLoader``: the layer's land "
+            "pixels averaged over each grid cell itself. For looking at the input; "
+            f"the index reads {spec.slug!r}, on its squares."
+        ),
+    )
 
 
 def _build_index(index: HeatIndex) -> tuple[dict[str, Any], KernelBody]:
@@ -432,6 +479,9 @@ def _build_index(index: HeatIndex) -> tuple[dict[str, Any], KernelBody]:
 
 
 _RAW = register_from_table(HEAT_INPUTS, _build_raw, module=__name__)
+_OWN = register_from_table(
+    [spec for spec in HEAT_INPUTS if spec.own_pixels], _build_own, module=__name__
+)
 _SUB_INDICES = register_from_table(HEAT_SUB_INDICES, _build_index, module=__name__)
 
 
