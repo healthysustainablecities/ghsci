@@ -2,7 +2,7 @@ import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { paraglideVitePlugin } from '@inlang/paraglide-js';
-import { playwright } from '@vitest/browser-playwright';
+import { PlaywrightBrowserProvider, playwright } from '@vitest/browser-playwright';
 import devtoolsJson from 'vite-plugin-devtools-json';
 import { defineConfig } from 'vitest/config';
 import { readFileSync } from 'node:fs';
@@ -29,6 +29,35 @@ if (uiLanguages.map((l) => l.tag).join() !== catalogueLocales.join()) {
 		`languages.json (${uiLanguages.map((l) => l.tag)}) and project.inlang locales (${catalogueLocales}) must list the same languages in the same order`
 	);
 }
+
+// Vitest's Playwright provider finds the test file's iframe by NAME before every
+// click, keyboard press and selection (`page.frame('vitest-iframe')`). Every file's
+// iframe has that name, and Playwright's Node side learns that the previous file's
+// iframe went away only when it gets round to the browser's event. On a loaded box
+// (the CI runners share theirs) the lookup returns that removed frame and the
+// click fails with "Frame was detached", or finds none and fails with "Cannot find
+// vitest-iframe", in whichever file happened to click first.
+// vitest-dev/vitest#11876 and #11928, open and unfixed up to 5.2.0-beta.1.
+// Asking the page for the iframe ELEMENT and then its frame goes through the
+// browser, which knows only the live one: the fix those issues propose.
+// Drop this class once the provider resolves the frame that way itself.
+class PlaywrightProvider extends PlaywrightBrowserProvider {
+	override getCommandsContext(sessionId: string) {
+		const context = super.getCommandsContext(sessionId);
+		context.frame = async () => {
+			const iframe = await context.page.locator('iframe[data-vitest="true"]').elementHandle();
+			try {
+				const frame = await iframe.contentFrame();
+				if (!frame) throw new Error('The test iframe has no frame.');
+				return frame;
+			} finally {
+				await iframe.dispose();
+			}
+		};
+		return context;
+	}
+}
+const playwrightProvider = playwright();
 
 export default defineConfig({
 	define: { __UI_LANGUAGES__: JSON.stringify(uiLanguages) },
@@ -178,7 +207,11 @@ export default defineConfig({
 					name: 'client',
 					browser: {
 						enabled: true,
-						provider: playwright(),
+						provider: {
+							...playwrightProvider,
+							providerFactory: (project) =>
+								new PlaywrightProvider(project, playwrightProvider.options)
+						},
 						instances: [{ browser: 'chromium', headless: true }],
 						// Vitest 5 made string locators match exactly. The suite was written
 						// for substring matching, and an exact match quietly weakens every
