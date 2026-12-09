@@ -272,11 +272,22 @@ def test_the_counter_is_boundary_exclusive_and_copes_with_no_points() -> None:
     assert cell_intersection_counts(np.empty((0, 2)), polygons).tolist() == [0, 0]
 
 
-def test_the_four_columns_are_registered_in_the_families_of_their_city_figures() -> (
-    None
-):
+def test_three_columns_are_registered_in_the_families_of_their_city_figures() -> None:
+    """The cell's area is the fourth column but not the map reading of the city's
+    area (the study-area polygon): it stays out of that family, unpublished."""
+    area = indicator_registry.get_spec("grid_area_sqkm")
+    assert (
+        area.result_grain,
+        area.metric_family,
+        area.aggregation_method,
+        area.unit,
+    ) == (
+        "grid_cell",
+        None,
+        "sum",
+        "km2",
+    )
     expected = {
-        "grid_area_sqkm": ("region_area_sqkm", "sum", "km2"),
         "grid_population": ("region_population", "sum", "people"),
         "grid_intersection_count": ("intersection_count", "sum", "count"),
         "grid_intersections_per_sqkm": (

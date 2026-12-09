@@ -233,23 +233,27 @@ def test_the_preview_counts_the_indicators_a_run_schedules(
 @pytest.mark.parametrize(
     ("config", "indicators"),
     [
-        # every project measures urban heat: its 17 indicators are in each count
-        pytest.param(_project(), 53, id="no-gtfs"),
-        pytest.param(_project(gtfs=True), 56, id="gtfs"),
-        pytest.param(_project(gtfs=True, areas=True), 56, id="areas"),
+        # mapped indicators; every project measures urban heat, its 17 are in each
+        pytest.param(_project(), 52, id="no-gtfs"),
+        pytest.param(_project(gtfs=True), 55, id="gtfs"),
+        pytest.param(_project(gtfs=True, areas=True), 55, id="areas"),
     ],
 )
-def test_a_run_counts_the_indicators_results_will_list(
+def test_a_run_counts_every_indicator_it_shows_somewhere(
     config: ProjectConfig, indicators: int
 ) -> None:
-    """Custom areas add outputs, not indicators. The list is the picker's rule
-    (``upcomingTopics``): a metric whose map grain the run schedules."""
+    """Custom areas add outputs, not indicators. The run counts every published
+    metric it schedules; Analysis lists the ones with a map grain (the picker's
+    rule, ``upcomingTopics``), and each of the rest has a whole-city figure the
+    Overview and Compare show. Today that is City area alone."""
     slugs = planned_indicator_slugs(config)
-    listed = {
-        metric.key
+    counted = set(indicator_outputs(slugs))
+    grains = {
+        metric.key: {g.grain for g in metric.grains if g.slug in slugs}
         for metric in published_metrics()
-        for grain in metric.grains
-        if grain.grain == "grid_cell" and grain.slug in slugs
     }
-    assert set(indicator_outputs(slugs)) == listed
+    listed = {key for key in counted if "grid_cell" in grains[key]}
+    city_only = counted - listed
+    assert all("region" in grains[key] for key in city_only)
+    assert city_only == {"region_area_sqkm"}
     assert len(listed) == indicators

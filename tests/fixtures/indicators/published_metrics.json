@@ -1146,13 +1146,6 @@
     "topic_label": "City profile",
     "grains": [
       {
-        "grain": "grid_cell",
-        "slug": "grid_area_sqkm",
-        "label": "Map grid",
-        "unit_label": "km\u00b2",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
-      },
-      {
         "grain": "region",
         "slug": "region_area_sqkm",
         "label": "Whole city",
