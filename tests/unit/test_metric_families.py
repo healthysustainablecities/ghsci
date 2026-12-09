@@ -82,10 +82,17 @@ def test_the_population_grid_columns_join_their_region_figures() -> None:
     """Legacy keeps area, population, intersection count and intersection density on
     each grid cell as well as on the city (S3.6). The grid slug joins the region
     slug's family by the explicit tag, so the picker shows one metric with a map grid
-    and a whole-city figure and no new editorial copy is needed."""
+    and a whole-city figure and no new editorial copy is needed. Area is the
+    exception: a cell's area is the grid's own geometry, not the map reading of the
+    study area's, so it is a family of its own and City area has no map."""
     families = _by_key()
+    assert [(m.grain, m.slug) for m in families["region_area_sqkm"].grains] == [
+        ("region", "region_area_sqkm")
+    ]
+    assert [(m.grain, m.slug) for m in families["grid_area_sqkm"].grains] == [
+        ("grid_cell", "grid_area_sqkm")
+    ]
     for key, grid_slug in {
-        "region_area_sqkm": "grid_area_sqkm",
         "region_population": "grid_population",
         "intersection_count": "grid_intersection_count",
         "intersections_per_sqkm": "grid_intersections_per_sqkm",

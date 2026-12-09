@@ -48,7 +48,7 @@
 
 # --- stage 1: build the SPA --------------------------------------------------
 # Node and node_modules stay in this stage; only the static output is copied out.
-FROM node:24-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS web
+FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS web
 
 WORKDIR /build
 # .npmrc first: it sets ignore-scripts, which only applies if it is there when
@@ -62,7 +62,7 @@ RUN npm run build
 # --- stage 2: install Python dependencies ------------------------------------
 # Separate stage so pip's build artifacts and caches never reach the final
 # image — only the finished venv is copied.
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS pydeps
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS pydeps
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 PATH="/opt/venv/bin:$PATH"
 
@@ -112,7 +112,7 @@ RUN find /opt/venv -type d -name tests -prune -exec rm -rf {} + \
 
 
 # --- stage 3: runtime --------------------------------------------------------
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS runtime
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
 
 LABEL org.opencontainers.image.title="GHSCI" \
       org.opencontainers.image.description="Global Healthy and Sustainable City Indicators" \
