@@ -31,15 +31,23 @@ def test_output_of_names_a_registered_slug_that_is_no_output_itself() -> None:
             assert specs[spec.output_of].output_of is None, slug
 
 
-def test_the_count_is_the_list_results_offers() -> None:
-    """A new published metric with no map either declares ``output_of`` or gets a
-    place in Results: the count must not promise what the list does not hold."""
-    mapped = {
-        metric.key
-        for metric in published_metrics()
-        if any(grain.grain == "grid_cell" for grain in metric.grains)
+def test_every_counted_indicator_is_shown_somewhere() -> None:
+    """The count must not promise what no surface shows. A counted indicator is a
+    published metric (one declaring ``output_of`` counts as its parent); Analysis
+    lists those with a map grain, and the rest need a whole-city figure for the
+    Overview and Compare."""
+    metrics = {metric.key: metric for metric in published_metrics()}
+    counted = set(indicator_outputs(_specs()))
+    assert counted <= set(metrics)
+    for key in counted:
+        grains = {grain.grain for grain in metrics[key].grains}
+        assert grains & {"grid_cell", "region"}, key
+    city_only = {
+        key
+        for key in counted
+        if all(grain.grain != "grid_cell" for grain in metrics[key].grains)
     }
-    assert set(indicator_outputs(_specs())) == mapped
+    assert city_only == {"region_area_sqkm"}
 
 
 def test_an_indicator_holds_every_way_of_reading_it() -> None:

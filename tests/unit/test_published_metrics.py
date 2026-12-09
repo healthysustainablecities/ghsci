@@ -107,32 +107,31 @@ def test_label_table_matches_published_families_exactly() -> None:
 
 
 @pytest.mark.unit
-def test_only_families_without_a_portal_grain_are_unpublished() -> None:
+def test_a_family_is_published_iff_it_has_a_portal_grain_and_copy() -> None:
     """Asserts the RULE, not the roster.
 
-    Every family the projection drops must be one that has no member at a portal
-    grain. Stated this way the distance producers fall out on their own, and a
-    future indicator is published or not without anyone editing a list."""
+    Publication needs both a member at a portal grain and a publication
+    declaration; a family missing either is dropped. Stated this way the distance
+    producers and the grid's own cell area fall out on their own, and a future
+    indicator is published or not without anyone editing a list."""
     published = {m.key for m in published_metrics()}
+    declared = set(metric_publications())
     for family in metric_families():
         grains = {g.grain for g in family.grains}
-        if family.key in published:
-            assert grains & set(PORTAL_GRAINS), (
-                f"{family.key} is published but has no portal grain: {sorted(grains)}"
-            )
-        else:
-            assert not (grains & set(PORTAL_GRAINS)), (
-                f"{family.key} has a portal grain {sorted(grains)} but was dropped"
-            )
+        has_portal_grain = bool(grains & set(PORTAL_GRAINS))
+        assert (family.key in published) == (
+            has_portal_grain and family.key in declared
+        ), f"{family.key}: grains {sorted(grains)}, declared={family.key in declared}"
 
 
 @pytest.mark.unit
-def test_distance_producers_are_the_only_thing_dropped() -> None:
+def test_distance_producers_and_cell_area_are_the_only_things_dropped() -> None:
     """The rule's observable consequence today — a canary on the rule's *effect*.
 
     Distances are compute intermediates: the reference tool never persists or
-    reports one. If this list ever changes, the publication rule has started
-    swallowing something users can see."""
+    reports one. The grid cell's area is the densities' denominator, the grid's
+    own geometry rather than a reading of the place. If this list ever changes,
+    the publication rule has started swallowing something users can see."""
     published = {m.key for m in published_metrics()}
     dropped = sorted(
         f.key
@@ -141,6 +140,7 @@ def test_distance_producers_are_the_only_thing_dropped() -> None:
         if f.key not in published and f.grains[0].grain != "custom_area"
     )
     assert dropped == [
+        "grid_area_sqkm",
         "sp_distance_convenience_m",
         "sp_distance_fresh_food_market_m",
         "sp_distance_large_public_green_space_m",
@@ -353,3 +353,16 @@ def test_summaries_are_one_short_sentence() -> None:
         )
         assert copy.label == copy.label.strip()
         assert not copy.label.endswith("."), f"{key} label is a sentence, not a title"
+
+
+@pytest.mark.unit
+def test_city_area_is_a_city_figure_with_no_map() -> None:
+    """The grid cell's area is the grid's own geometry, near-constant across cells:
+    the densities' denominator, not the map reading of the city's area. City area
+    stays a whole-city figure; the map picker, which paints ``grid_cell`` members,
+    never offers it."""
+    (city_area,) = [m for m in published_metrics() if m.key == "region_area_sqkm"]
+    assert [g.slug for g in city_area.grains] == ["region_area_sqkm"]
+    assert all(
+        g.slug != "grid_area_sqkm" for m in published_metrics() for g in m.grains
+    )

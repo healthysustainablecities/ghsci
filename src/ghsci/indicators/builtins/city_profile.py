@@ -118,10 +118,12 @@ def _grid_area_method(ctx: IndicatorContext) -> str:
     description=(
         "Area of each grid cell in km²: the cell's own area, planar in the grid's "
         "CRS under a methodology whose ``cell_area`` asks (legacy ``area_sqkm``), "
-        "geodesic otherwise. The grid-grain twin of ``region_area_sqkm``."
+        "geodesic otherwise: the denominator of the grid-grain densities. Not the "
+        "map reading of ``region_area_sqkm`` (the study-area polygon's area), so "
+        "outside its family: a cell's area is the grid's own geometry, near-constant "
+        "across cells, and a map of it says nothing about the place."
     ),
     category=Topic.CITY_PROFILE,
-    metric_family="region_area_sqkm",
     version="1",
     computation_kind="direct",
     result_grain="grid_cell",
