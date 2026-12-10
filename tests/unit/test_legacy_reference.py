@@ -19,8 +19,8 @@ pytestmark = pytest.mark.unit
 def _legacy_as_index(code: str, drop_first: int = 0) -> tuple[Points, Index]:
     """Legacy's own cells of ``code`` as the replica's result would hold them: every
     layer on the cells of ``guhvi_guhvi``, less its first ``drop_first`` cells."""
-    crs = lr.REFERENCE_CITIES[code].crs
-    path = lr.REFERENCE_DIR / f"{code}_R-A.gpkg"
+    crs = lr.reference_cities()[code].crs
+    path = lr.reference_dir() / f"{code}_R-A.gpkg"
     base = gpd.read_file(path, layer="guhvi_guhvi").to_crs(crs).iloc[drop_first:]
     centres = base.geometry.centroid
     keys = lr.cell_keys(centres.x, centres.y)
@@ -50,9 +50,17 @@ def _legacy_as_index(code: str, drop_first: int = 0) -> tuple[Points, Index]:
 
 
 def test_the_seven_cities_are_listed_with_legacys_season() -> None:
-    assert set(lr.REFERENCE_CITIES) == {"lp", "olo", "wlg", "tll", "sdq", "cph", "jib"}
-    assert lr.REFERENCE_CITIES["lp"].hot_season == ("2025-05-01", "2025-09-01")
-    assert lr.REFERENCE_CITIES["lp"].crs == "EPSG:5635"
+    assert set(lr.reference_cities()) == {
+        "lp",
+        "olo",
+        "wlg",
+        "tll",
+        "sdq",
+        "cph",
+        "jib",
+    }
+    assert lr.reference_cities()["lp"].hot_season == ("2025-05-01", "2025-09-01")
+    assert lr.reference_cities()["lp"].crs == "EPSG:5635"
 
 
 def test_legacy_against_itself_passes_every_outcome() -> None:
@@ -88,10 +96,12 @@ def test_unmatched_cells_are_counted_not_dropped() -> None:
 def test_green_against_itself_agrees_on_every_park() -> None:
     legacy = set(
         gpd.read_file(
-            lr.REFERENCE_DIR / "lp_R-A.gpkg", layer="large_public_urban_green_space"
+            lr.reference_dir() / "lp_R-A.gpkg", layer="large_public_urban_green_space"
         ).aos_id
     )
-    found = lr.compare_green("lp", legacy, lr.REFERENCE_DIR / "lp_R-A_lpugs_ndvi50.tif")
+    found = lr.compare_green(
+        "lp", legacy, lr.reference_dir() / "lp_R-A_lpugs_ndvi50.tif"
+    )
     assert found["parks_ours_only"] == found["parks_legacy_only"] == []
     assert found["parks_both"] == sorted(legacy)
     assert found["pixel_rmse"] == 0.0
@@ -108,3 +118,17 @@ def test_a_city_without_reference_says_so(tmp_path: Path) -> None:
     assert lr.has_reference("lp")
     assert not lr.has_reference("xyz")
     assert not lr.has_reference("lp", reference_dir=tmp_path)
+
+
+def test_reference_dir_follows_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "MANIFEST.json").write_text(
+        '{"cities": {"xx": {"name": "X", "srid": 3857,'
+        ' "hot_season": ["2025-06-01", "2025-10-01"]}}}'
+    )
+    monkeypatch.setenv("GHSCI_LEGACY_REFERENCE_DIR", str(tmp_path))
+    assert lr.reference_dir() == tmp_path
+    assert set(lr.reference_cities()) == {"xx"}
+    monkeypatch.delenv("GHSCI_LEGACY_REFERENCE_DIR")
+    assert "lp" in lr.reference_cities()

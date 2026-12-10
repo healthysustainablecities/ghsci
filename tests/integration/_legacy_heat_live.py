@@ -24,10 +24,10 @@ from ghsci.imagery.ee_emulation import Points
 from tests._support import sentinel2 as s2
 
 PARITY = os.environ.get("GHSCI_PARITY_DIR", "")
-FIXTURES = lr.REFERENCE_DIR
+FIXTURES = lr.reference_dir()
 STAC = "https://earth-search.aws.element84.com/v1"
 #: Legacy's project CRS in each reference city.
-CITIES = {code: city.crs for code, city in lr.REFERENCE_CITIES.items()}
+CITIES = {code: city.crs for code, city in lr.reference_cities().items()}
 #: Legacy's buffer around the study region.
 BUFFER_M = 1600.0
 AGE_YEAR = 2025

@@ -12,6 +12,7 @@ notebooks in ``testing/`` share it.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -29,8 +30,8 @@ if TYPE_CHECKING:
     from ghsci.imagery.ee_emulation import Points
     from ghsci.imagery.legacy_heat_index import Index
 
-#: Legacy's reference runs, in the repository.
-REFERENCE_DIR = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "legacy_ee"
+#: Legacy's reference runs in the source checkout; an installed package has none.
+_SOURCE_DIR = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "legacy_ee"
 #: Legacy's own layer and raw column per input (``compare_all_x.py``, ``TABLES``).
 TABLES = {
     "lst": ("guhvi_lst", "lst"),
@@ -64,6 +65,16 @@ class ReferenceCity:
     hot_season: tuple[str, str]
 
 
+def reference_dir() -> Path:
+    """Legacy's reference runs: ``GHSCI_LEGACY_REFERENCE_DIR``, else the checkout's."""
+    return Path(os.environ.get("GHSCI_LEGACY_REFERENCE_DIR") or _SOURCE_DIR)
+
+
+def _dir(given: Path | None) -> Path:
+    return reference_dir() if given is None else given
+
+
+@cache
 def _cities(reference_dir: Path) -> dict[str, ReferenceCity]:
     manifest = json.loads((reference_dir / "MANIFEST.json").read_text())
     return {
@@ -77,30 +88,31 @@ def _cities(reference_dir: Path) -> dict[str, ReferenceCity]:
     }
 
 
-#: The seven reference cities, by code.
-REFERENCE_CITIES = _cities(REFERENCE_DIR)
+def reference_cities(given: Path | None = None) -> dict[str, ReferenceCity]:
+    """The reference cities, by code, from ``MANIFEST.json``."""
+    return _cities(_dir(given))
 
 
-def has_reference(code: str, *, reference_dir: Path = REFERENCE_DIR) -> bool:
+def has_reference(code: str, *, reference_dir: Path | None = None) -> bool:
     """Whether legacy's run of ``code`` is in ``reference_dir``."""
-    return (reference_dir / f"{code}_R-A.gpkg").is_file()
+    return (_dir(reference_dir) / f"{code}_R-A.gpkg").is_file()
 
 
-def reference_region(code: str, *, reference_dir: Path = REFERENCE_DIR) -> Any:
+def reference_region(code: str, *, reference_dir: Path | None = None) -> Any:
     """Legacy's study region of ``code``, in EPSG:4326."""
     import geopandas as gpd
 
-    frame = gpd.read_file(reference_dir / f"{code}_inputs.gpkg", layer="region")
+    frame = gpd.read_file(_dir(reference_dir) / f"{code}_inputs.gpkg", layer="region")
     return frame.to_crs(4326).geometry.union_all()
 
 
 def reference_parks(
-    code: str, *, reference_dir: Path = REFERENCE_DIR
+    code: str, *, reference_dir: Path | None = None
 ) -> gpd.GeoDataFrame:
     """Legacy's public open spaces of ``code`` (``aos_id``), in EPSG:4326."""
     import geopandas as gpd
 
-    frame = gpd.read_file(reference_dir / f"{code}_inputs.gpkg", layer="parks")
+    frame = gpd.read_file(_dir(reference_dir) / f"{code}_inputs.gpkg", layer="parks")
     return frame.to_crs(4326)
 
 
@@ -127,11 +139,13 @@ def legacy_cells(
     layer: str,
     columns: dict[str, str],
     *,
-    reference_dir: Path = REFERENCE_DIR,
+    reference_dir: Path | None = None,
 ) -> pd.DataFrame:
     """A layer of legacy's own run: ``columns`` renamed, and each cell's key."""
     frame = _layer(
-        reference_dir / f"{code}_R-A.gpkg", layer, REFERENCE_CITIES[code].crs
+        _dir(reference_dir) / f"{code}_R-A.gpkg",
+        layer,
+        reference_cities(reference_dir)[code].crs,
     )
     centres = frame.geometry.centroid
     out = pd.DataFrame(frame[list(columns)].rename(columns=columns))
@@ -181,7 +195,7 @@ def _continuous(
 
 
 def compare_heat(
-    code: str, cells: Points, index: Index, *, reference_dir: Path = REFERENCE_DIR
+    code: str, cells: Points, index: Index, *, reference_dir: Path | None = None
 ) -> dict[str, Any]:
     """Every outcome of the study's cell comparison (``compare_all_x.py``), and the
     membership of the most vulnerable class (``class5_membership.py``), of the
@@ -279,7 +293,7 @@ def compare_green(
     green_aos_ids: set[int],
     ndvi: Path,
     *,
-    reference_dir: Path = REFERENCE_DIR,
+    reference_dir: Path | None = None,
 ) -> dict[str, Any]:
     """The replica's green parks (``green_aos_ids``) and annual NDVI raster (``ndvi``,
     on legacy's 50 m grid) against legacy's run of ``code``."""
@@ -288,10 +302,11 @@ def compare_green(
 
     legacy = set(
         gpd.read_file(
-            reference_dir / f"{code}_R-A.gpkg", layer="large_public_urban_green_space"
+            _dir(reference_dir) / f"{code}_R-A.gpkg",
+            layer="large_public_urban_green_space",
         ).aos_id
     )
-    with rasterio.open(reference_dir / f"{code}_R-A_lpugs_ndvi50.tif") as src:
+    with rasterio.open(_dir(reference_dir) / f"{code}_R-A_lpugs_ndvi50.tif") as src:
         reference = src.read(1).astype(float)
     with rasterio.open(ndvi) as src:
         ours = src.read(1).astype(float)
@@ -315,8 +330,6 @@ def compare_green(
 __all__ = [
     "BAND",
     "MARGINS_RAW",
-    "REFERENCE_CITIES",
-    "REFERENCE_DIR",
     "TABLES",
     "ReferenceCity",
     "cell_keys",
@@ -325,6 +338,8 @@ __all__ = [
     "compare_heat",
     "has_reference",
     "legacy_cells",
+    "reference_cities",
+    "reference_dir",
     "reference_parks",
     "reference_region",
 ]
