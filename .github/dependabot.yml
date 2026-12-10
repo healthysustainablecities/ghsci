@@ -37,6 +37,11 @@ updates:
       # `npm ci` with ERESOLVE. Lift this when the theme accepts 4.
       - dependency-name: "tailwind-variants"
         versions: [">=4"]
+      # svelte-maplibre-gl (2.3.0) peers maplibre-gl <6.19.0: 6.19 dropped the
+      # Camera `transform` its `move` handler reads, so every pan throws. Lift
+      # this when svelte-maplibre-gl accepts 6.19.
+      - dependency-name: "maplibre-gl"
+        versions: [">=6.19.0"]
 
   # Backend (Python) — pyproject.toml and uv.lock at the repo root, one grouped
   # PR. The uv ecosystem, not pip: pip's PRs edited exported lockfiles and never
