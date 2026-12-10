@@ -49,12 +49,16 @@ def test_reviewed_selector_digest_is_unchanged() -> None:
 # --- legacy -----------------------------------------------------------------------------
 
 
-def _region() -> Any:
+def _region(buffer_m: float = 1600) -> Any:
     return s2.upstream(
         "region",
         [
             s2.feature("region", "project_region", s2.utm_box(0, 400)),
-            s2.feature("region", "project_region_buffered", s2.utm_box(-1600, 2000)),
+            s2.feature(
+                "region",
+                "project_region_buffered",
+                s2.utm_box(-buffer_m, 400 + buffer_m),
+            ),
         ],
     )
 
@@ -78,11 +82,15 @@ def _params(role: str, method: str = "legacy_open", **extra: Any) -> dict[str, A
 
 
 def _resolved(
-    role: str, method: str = "legacy_open", season: Any = None, **extra: Any
+    role: str,
+    method: str = "legacy_open",
+    season: Any = None,
+    region: Any = None,
+    **extra: Any,
 ) -> dict[str, Any]:
     return LOADERS[role].resolve_runtime_params(
         _params(role, method, **extra),
-        {"region": _region(), "heat_season": season or _season()},
+        {"region": region or _region(), "heat_season": season or _season()},
     )
 
 
@@ -216,6 +224,7 @@ def _run(
     role: str,
     resolved: dict[str, Any],
     pin: ResolvedSource | None = None,
+    region: Any = None,
 ) -> tuple[Any, ResolvedSource]:
     loader = LOADERS[role]
     source = loader.resolve_source_with_context(
@@ -227,7 +236,7 @@ def _run(
     )[""]
     ctx = s2.context(tmp_path, **resolved)
     ctx = ctx.model_copy(update={"resolved_sources": {"": source}})
-    upstreams = {"region": _region(), "heat_season": _season()}
+    upstreams = {"region": region or _region(), "heat_season": _season()}
     return loader().derive(ctx, upstreams), source
 
 
@@ -319,3 +328,44 @@ def test_a_withdrawn_pinned_scene_stops_the_legacy_route(
     monkeypatch.setattr(sentinel2, "items_by_id", lambda *a: [])
     with pytest.raises(SourcePinUnavailable):
         _run(tmp_path, role, resolved, pin)
+
+
+def test_another_buffer_is_another_file(
+    tmp_path: Path, open_data: dict[str, list[Any]]
+) -> None:
+    """The same scenes and window over a moved buffer: legacy's grids moved, so the
+    file is another one."""
+    role = "s2_hot_season"
+    first, _ = _run(tmp_path, role, _resolved(role))
+    wider = _region(3200)
+    moved, _ = _run(tmp_path, role, _resolved(role, region=wider), region=wider)
+    key = [b.features[0].attributes_json["layer_key"] for b in (first, moved)]
+    assert key[0] != key[1]
+
+
+def test_usgs_scenes_are_part_of_the_pin(
+    tmp_path: Path, open_data: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With an account the albedo reads USGS's scenes: one more listed is another
+    pin, so an update check brings it in."""
+    role = "landsat_hot_season"
+    monkeypatch.setattr(UsgsSettings, "credentials", lambda self: ("u", "t"))
+    resolved = _resolved(role)
+
+    def identity(listed: list[str]) -> str:
+        monkeypatch.setattr(
+            landsat, "listed_by_usgs", lambda *a: [{"id": i} for i in listed]
+        )
+        return (
+            LOADERS[role]
+            .resolve_source_with_context(
+                resolved,
+                cache_catalog_path=None,
+                cache_enabled=True,
+                source_update_mode="use_available",
+                pinned={},
+            )[""]
+            .identity_sha256
+        )
+
+    assert identity(["LC08_U1"]) != identity(["LC08_U1", "LC08_U2"])

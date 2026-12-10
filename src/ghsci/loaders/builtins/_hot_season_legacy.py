@@ -123,6 +123,17 @@ def _held(cls: Any, p: Any, ids: dict[str, list[str]]) -> None:
     cls._items(p, ids[cls.SENSOR])
 
 
+def _usgs(p: Any, metadata: dict[str, Any]) -> dict[str, list[str]]:
+    """The USGS scenes the albedo reads, when it reads them (an account is set): part
+    of the pin and of the file, so a scene USGS adds or withdraws moves both."""
+    if p.albedo_source != "toa" or "usgs_listed_ids" not in metadata:
+        return {}
+    return {
+        "usgs_listed": list(metadata["usgs_listed_ids"]),
+        "usgs_missing_from_planetary": list(metadata["missing_from_planetary"]),
+    }
+
+
 def source(cls: Any, p: Any, pin: ResolvedSource | None) -> ResolvedSource:
     """The pinned scenes, checked to be still served; with no pin, the season's."""
     from ghsci.imagery import heat_ee, landsat
@@ -148,12 +159,15 @@ def source(cls: Any, p: Any, pin: ResolvedSource | None) -> ResolvedSource:
             )
             metadata["usgs_listed_ids"] = [str(i["id"]) for i in listed]
         ids = {cls.SENSOR: [str(i["id"]) for i in found]}
+    usgs = _usgs(p, metadata)
     metadata |= {"scene_ids": ids, "albedo_source": p.albedo_source}
     return ResolvedSource(
         source_key=selector(cls, p),
         provider="earth_engine" if p.method == "legacy_ee" else "stac",
         source_uri=_EARTH_ENGINE if p.method == "legacy_ee" else cls._catalogue(p),
-        identity_sha256=tagged_digest("hot_season_legacy_scenes", [start, end], ids),
+        identity_sha256=tagged_digest(
+            "hot_season_legacy_scenes", [start, end], ids | usgs
+        ),
         resolved_at=datetime.now(UTC),
         metadata=metadata,
     )
@@ -229,8 +243,10 @@ def derive(
             "metric_crs": p.metric_crs,
             "scale_m": p.legacy_scale_m,
             "window": list(p.window),
-            "scenes": ids,
+            "scenes": ids | _usgs(p, src.metadata),
             "albedo_source": p.albedo_source,
+            # legacy's grids follow the region and its buffer
+            "grid": {name: dict(g.__dict__) for name, g in grids.items()},
         }
     )
     bands = [b for k in heat_ee.BANDS[_LAYER[cls.SENSOR]] for b in (k, f"{k}_mask")]
