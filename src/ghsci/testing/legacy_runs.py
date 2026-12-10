@@ -9,12 +9,13 @@ hot-season composites under heat's legacy method; population is not read (slice 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from typing import TYPE_CHECKING, Any, Literal
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import numpy as np
 import pandas as pd
@@ -22,6 +23,7 @@ import pandas as pd
 from ghsci.imagery import legacy_reference
 
 if TYPE_CHECKING:
+    from ghsci.loaders.builtins._urban_heat_legacy import LegacyRun
     from ghsci.loaders.result import LoaderRunResult
 
 #: Legacy's buffer around the region, in metres.
@@ -37,12 +39,36 @@ _LAYERS = {"lst": "landsat_hot_season", "albedo": "landsat_hot_season"} | {
 
 
 @dataclass(frozen=True)
+class Place:
+    """Where a run goes: a name (it keys the run's project), the region in EPSG:4326,
+    the CRS legacy's cells are in, and the year whose season is read."""
+
+    name: str
+    region: Any
+    metric_crs: str
+    year: int
+
+
+def place(city: str) -> Place:
+    """A reference city as a ``Place``: its region, CRS and season's year."""
+    reference = legacy_reference.reference_cities()[city]
+    return Place(
+        name=city,
+        region=legacy_reference.reference_region(city),
+        metric_crs=reference.crs,
+        year=int(reference.hot_season[0][:4]),
+    )
+
+
+@dataclass(frozen=True)
 class LayerRun:
     results: dict[str, LoaderRunResult]
     #: Wall time per loader, in run order.
     seconds: dict[str, float]
     #: Whether the runner reused the loader's previous run in this folder.
     reused: dict[str, bool]
+    #: The project the run is kept under in its folder.
+    project_id: str = ""
 
 
 def window(run: LayerRun) -> tuple[str, str]:
@@ -61,6 +87,39 @@ def run_layers(
 ) -> LayerRun:
     """The region, legacy's season and its two composites of ``city`` under
     ``method``, on the project ``folder`` keeps for them."""
+    return _run(city, method, folder, cache_dir=cache_dir, index=False)
+
+
+def run_heat(
+    target: str | Place,
+    method: Literal["legacy_open", "legacy_ee"],
+    folder: Path,
+    *,
+    cache_dir: Path | None = None,
+    population_path: Path | None = None,
+) -> LayerRun:
+    """``run_layers``, then population on the grid and legacy's index (``urban_heat``
+    under ``method``). ``target`` is a reference city's code or any ``Place``;
+    ``population_path`` replaces the GHS-POP preset with a raster of one's own."""
+    return _run(
+        target,
+        method,
+        folder,
+        cache_dir=cache_dir,
+        index=True,
+        population_path=population_path,
+    )
+
+
+def _run(
+    target: str | Place,
+    method: Literal["legacy_open", "legacy_ee"],
+    folder: Path,
+    *,
+    cache_dir: Path | None,
+    index: bool,
+    population_path: Path | None = None,
+) -> LayerRun:
     from ghsci.indicators import indicator_registry
     from ghsci.loaders import LoaderRunner, loader_registry
     from ghsci.loaders.builtins.heat_season import HeatSeasonLoader
@@ -68,9 +127,11 @@ def run_layers(
         LandsatHotSeasonLoader,
         S2HotSeasonLoader,
     )
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
     from ghsci.loaders.builtins.region import RegionLoader
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
     from ghsci.orchestration import resolve_apply_args
-    from ghsci.settings import SourceSelection
+    from ghsci.settings import DatasetMetadata, SourceSelection
     from ghsci.settings.deployment import DeploymentConfig
     from ghsci.settings.project_config import CRSReference
     from ghsci.settings.region import RegionFromWKT
@@ -79,7 +140,7 @@ def run_layers(
     from ghsci.storage.sqlite.backend import SqliteControlPlane
     from ghsci.testing import make_osm_source, make_project_config
 
-    reference = legacy_reference.reference_cities()[city]
+    where = place(target) if isinstance(target, str) else target
     folder.mkdir(parents=True, exist_ok=True)
     catalog = folder / "sources.sqlite"
     deployment = DeploymentConfig.model_validate(
@@ -93,19 +154,39 @@ def run_layers(
     )
     backend = DuckdbBackend(deployment)
     try:
-        pid = ProjectId(uuid5(NAMESPACE_URL, f"ghsci-legacy/{city}/{method}"))
+        pid = ProjectId(uuid5(NAMESPACE_URL, f"ghsci-legacy/{where.name}/{method}"))
         pb = backend.open_project_backend(pid)
         pb.indicator_catalog.sync(indicator_registry.to_manifest())
         config = make_project_config(
-            name=f"legacy-{city}",
-            codename=f"legacy-{city}",
-            region=RegionFromWKT(wkt=legacy_reference.reference_region(city).wkt),
+            name=f"legacy-{where.name}",
+            codename=f"legacy-{where.name}",
+            region=RegionFromWKT(wkt=where.region.wkt),
             buffer_m=BUFFER_M,
-            population=SourceSelection(
-                loader="raster_grid_loader", preset=POPULATION, params={}
+            population=(
+                SourceSelection(
+                    loader="raster_grid_loader", preset=POPULATION, params={}
+                )
+                if population_path is None
+                else SourceSelection(
+                    loader="raster_grid_loader",
+                    preset=None,
+                    metadata=DatasetMetadata(
+                        title="population",
+                        attribution="own raster",
+                        license="unknown",
+                        citations=["a population raster of ones own"],
+                    ),
+                    params={
+                        "source_path": str(population_path),
+                        "value_semantics": "count",
+                        "nodata_policy": "zero",
+                        "dataset_id": "custom:"
+                        + hashlib.sha256(population_path.read_bytes()).hexdigest(),
+                    },
+                )
             ),
             osm=make_osm_source(),
-            metric_crs=CRSReference(id=reference.crs),
+            metric_crs=CRSReference(id=where.metric_crs),
         )
         # the control-plane row the source pins refer to: the app's apply writes it
         plane = SqliteControlPlane(catalog)
@@ -139,16 +220,16 @@ def run_layers(
                 "license": "public domain",
             },
         ).id
-        legacy = {"method": method, "metric_crs": reference.crs}
+        legacy = {"method": method, "metric_crs": where.metric_crs}
         params = dict(args.params_by_role)
         params["heat_season"] = legacy | {
             "feature_type_id": str(season_type.id),
-            "year": int(reference.hot_season[0][:4]),
+            "year": where.year,
             "fetch_cache_dir": str(cache / "modis"),
             "fetch_cache_catalog_path": str(catalog),
             "fetch_cache_enabled": True,
         }
-        for role in ("landsat_hot_season", "s2_hot_season"):
+        for role in ("landsat_hot_season", "s2_hot_season", "urban_heat"):
             params[role] = params[role] | legacy
         runner = LoaderRunner(
             project_backend=pb,
@@ -163,12 +244,15 @@ def run_layers(
         )
         results: dict[str, LoaderRunResult] = {}
         seconds: dict[str, float] = {}
-        for cls in (
+        chain: list[type] = [
             RegionLoader,
             HeatSeasonLoader,
             LandsatHotSeasonLoader,
             S2HotSeasonLoader,
-        ):
+        ]
+        if index:
+            chain += [RasterGridLoader, UrbanHeatLoader]
+        for cls in chain:
             started = time.perf_counter()
             results = runner.run_one(
                 cls, results=results, sources=sources, params_by_role=params
@@ -177,7 +261,12 @@ def run_layers(
             seconds[role] = time.perf_counter() - started
     finally:
         backend.close()
-    return LayerRun(results=results, seconds=seconds, reused=_reused(folder, results))
+    return LayerRun(
+        results=results,
+        seconds=seconds,
+        reused=_reused(folder, results),
+        project_id=str(pid),
+    )
 
 
 def _reused(folder: Path, results: dict[str, LoaderRunResult]) -> dict[str, bool]:
@@ -219,4 +308,67 @@ def layer_values(run: LayerRun, city: str) -> pd.DataFrame:
     return out
 
 
-__all__ = ["BUFFER_M", "POPULATION", "LayerRun", "layer_values", "run_layers", "window"]
+def legacy_cells(run: LayerRun, folder: Path) -> LegacyRun:
+    """Legacy's inputs and index on its own grids, for ``run``'s ``urban_heat``: the
+    loader's arithmetic again on the inputs its pins name, nothing written."""
+    from datetime import UTC, datetime
+
+    from ghsci.cache.sources import source_catalog_for
+    from ghsci.loaders.builtins import _urban_heat_legacy
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader, UrbanHeatLoaderParams
+    from ghsci.loaders.pins import pinned_sources_for
+    from ghsci.loaders.types import LoaderContext
+    from ghsci.storage.ids import ConfigSnapshotId, DataSourceId, ProjectId
+
+    result = run.results["urban_heat"]
+    catalog = folder / "sources.sqlite"
+    sources = pinned_sources_for(
+        catalog=source_catalog_for(str(catalog.resolve())),
+        project_id=run.project_id,
+        loader_role="urban_heat",
+        selectors=UrbanHeatLoader.source_selector(result.params),
+        mode="use_available",
+    )
+    scratch = folder / "scratch" / "legacy_cells"
+    ctx = LoaderContext(
+        project_id=ProjectId(UUID(run.project_id)),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=result.ingestion_run_id,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        raw_dir=scratch / "raw",
+        standardized_dir=scratch / "standardized",
+        work_dir=scratch / "work",
+        cache_dir=folder / "cache",
+        cache_catalog_path=catalog,
+        resolved_sources=sources,
+        params=dict(result.params),
+        started_at=datetime.now(UTC),
+    )
+    return _urban_heat_legacy.legacy_run(
+        ctx,
+        UrbanHeatLoaderParams.model_validate(result.params),
+        run.results,
+        sources,
+        {},
+    )
+
+
+def index_outcomes(run: LayerRun, folder: Path, city: str) -> dict[str, Any]:
+    """The study's comparison of ``run``'s index with legacy's run of ``city``."""
+    legacy = legacy_cells(run, folder)
+    return legacy_reference.compare_heat(city, legacy.grids["cells"], legacy.index)
+
+
+__all__ = [
+    "BUFFER_M",
+    "POPULATION",
+    "LayerRun",
+    "Place",
+    "index_outcomes",
+    "layer_values",
+    "legacy_cells",
+    "place",
+    "run_heat",
+    "run_layers",
+    "window",
+]

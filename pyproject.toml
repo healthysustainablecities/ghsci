@@ -301,6 +301,8 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+# The testing notebooks report what they find: printing is their output.
+"testing/*.ipynb" = ["T20"]
 # Tests may use prints during debugging. The security rules they trip are
 # fixtures: test passwords and keys, seeded random data, /tmp paths in asserted
 # strings, a bare `git`, a server bound to every interface on purpose, SQL built
