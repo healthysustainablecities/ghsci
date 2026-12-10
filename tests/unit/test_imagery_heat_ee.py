@@ -173,3 +173,121 @@ def test_export_marks_no_value_as_nan(
         ndvi, mask = src.read(1), src.read(2)
     assert np.isnan(ndvi[0, 1]) and mask[0, 1] == 0.0
     assert ndvi[0, 0] == 0.5 and mask[0, 0] == 1.0
+
+
+IDS = {
+    "landsat_lst": ["l"],
+    "landsat_toa": ["t"],
+    "sentinel2": ["s"],
+    "lcz": ["lcz_1"],
+    "worldpop": ["ESP_2020"],
+}
+
+
+def _fake_inputs_geotiff(
+    image: Any, crs: str, transform: Any, width: int, height: int, dest: Path
+) -> None:
+    values = np.ones((10, height, width))
+    with rasterio.open(
+        dest,
+        "w",
+        driver="GTiff",
+        width=width,
+        height=height,
+        count=10,
+        dtype="float64",
+        crs=crs,
+        transform=rasterio.Affine(*transform),
+    ) as dst:
+        dst.write(values)
+
+
+def _inputs(ee: MagicMock, monkeypatch: pytest.MonkeyPatch, dest: Path) -> list[str]:
+    monkeypatch.setattr(earth_engine_client, "geotiff", _fake_inputs_geotiff)
+    ee.reset_mock()
+    return heat_ee.inputs(IDS, _grids(), dest)
+
+
+def test_inputs_export_unclipped_masks(
+    ee: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bands = _inputs(ee, monkeypatch, tmp_path)
+    assert bands == [
+        b for k in ("lcz", "popv", "cdr", "shdi", "imr") for b in (k, f"{k}_mask")
+    ]
+    sent = str(ee.mock_calls)
+    assert ".clip(" not in sent
+    assert ".mask()" in sent
+    assert sorted(p.name for p in tmp_path.glob("*.tif")) == [
+        "cells.tif",
+        "lattice.tif",
+    ]
+
+
+def test_popv_masks_zero(
+    ee: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _inputs(ee, monkeypatch, tmp_path)
+    assert ".neq(0)" in str(ee.mock_calls)
+
+
+def test_inputs_read_only_pinned_images(
+    ee: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _inputs(ee, monkeypatch, tmp_path)
+    pinned = [c.args for c in ee.Filter.inList.call_args_list]
+    assert ("system:index", ["lcz_1"]) in pinned
+    assert ("system:index", ["ESP_2020"]) in pinned
+    called = [c.args[0] for c in ee.ImageCollection.call_args_list]
+    assert heat_ee.LCZ in called and heat_ee.WORLDPOP in called
+
+
+def test_ranges_are_one_info_call(
+    ee: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keys = ("lst", "lsa", "ndvi", "ndbi", "lcz", "popv")
+    reply: dict[str, float | None] = {
+        f"{k}_{end}": v for k in keys for end, v in (("min", 1.0), ("max", 2.0))
+    }
+    reply["popv_min"] = reply["popv_max"] = None
+    reply["lcz_max"] = 1.0  # one value: nothing can be scored on it
+    asked = _answers(monkeypatch, reply)
+    found = heat_ee.ranges(
+        ("2025-05-01", "2025-09-01"), heat_ee.geometries(REGION, BUFFERED), IDS, 1000.0
+    )
+    assert len(asked) == 1
+    assert set(found) == set(keys)
+    assert found["lst"] == (1.0, 2.0)
+    assert found["popv"] is None
+    assert found["lcz"] is None
+
+
+def test_asset_versions_are_update_times(
+    ee: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        earth_engine_client,
+        "asset",
+        lambda asset: {"updateTime": f"t:{asset.split('/')[-1]}"},
+    )
+    assert heat_ee.asset_versions() == {
+        "shdi": "t:SHDI",
+        "imr": "t:IMR",
+        "coastlines": "t:OpenStreetMap_GlobalCoastlines",
+    }
+
+
+def test_collection_ids_sorted(ee: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = _answers(monkeypatch, ["b", "a"])
+    g = heat_ee.geometries(REGION, BUFFERED)
+    assert heat_ee.collection_ids("worldpop", g) == ["a", "b"]
+    assert len(asked) == 1
+    ee.ImageCollection.assert_called_with(heat_ee.WORLDPOP)
+
+
+def test_water_is_one_call(ee: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    polygons = {"type": "FeatureCollection", "features": []}
+    asked = _answers(monkeypatch, polygons)
+    assert heat_ee.water(heat_ee.geometries(REGION, BUFFERED)) == polygons
+    assert len(asked) == 1
+    ee.FeatureCollection.assert_called_with(heat_ee.ASSETS["coastlines"])

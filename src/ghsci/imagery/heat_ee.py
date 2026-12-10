@@ -16,6 +16,10 @@ Legacy (``global-indicators`` branch ``earth-engine`` @ ``9bdbad12``,
   cloud mask, restricted to the pinned scenes. They are exported **unclipped**: the
   value of each band and its mask (Earth Engine's ``mask()``, taken before legacy's
   clip to the region), on both of legacy's output grids.
+- **Heat's own inputs** (``legacy:1474-1669``): the climate zone rank, WorldPop's two
+  age rates and the two deprivation assets, exported unclipped as the layers are; the
+  coastline polygons for the land share; and the inputs' ranges (``legacy:1676-1923``)
+  in one request.
 """
 
 from __future__ import annotations
@@ -43,6 +47,17 @@ COLLECTIONS: dict[Sensor, str] = {
     "sentinel2": "COPERNICUS/S2_SR_HARMONIZED",
 }
 MODIS = "MODIS/061/MOD11A1"
+#: Heat's own inputs (``legacy:976``, ``1477``, ``1503``, ``1658-1659``). The
+#: ``GUHVI`` assets are a third party's.
+_GUHVI = "projects/ee-global-indicators/assets/GUHVI"
+ASSETS = {
+    "shdi": f"{_GUHVI}/SHDI",
+    "imr": f"{_GUHVI}/IMR",
+    "coastlines": f"{_GUHVI}/OpenStreetMap_GlobalCoastlines",
+}
+LCZ = "RUB/RUBCLIM/LCZ/global_lcz_map/latest"
+WORLDPOP = "WorldPop/GP/100m/pop_age_sex_cons_unadj"
+InputCollection = Literal["lcz", "worldpop"]
 #: The sensors each layer is built from, and the bands it holds (values, in order).
 SENSORS: dict[SensorLayer, tuple[Sensor, ...]] = {
     "landsat": ("landsat_lst", "landsat_toa"),
@@ -240,16 +255,25 @@ def build(
     """``layer``'s season on each of ``grids``, as ``dest/<grid>.tif``: each band's
     value (NaN where Earth Engine has none) then its mask, float64, as
     ``legacy_heat.write_grids`` writes them. Returns the bands' names."""
-    names = BANDS[layer]
+    return _export(
+        dict(zip(BANDS[layer], _means(layer, window, g, ids), strict=True)),
+        grids,
+        dest,
+    )
+
+
+def _export(images: dict[str, Any], grids: dict[str, Grid], dest: Path) -> list[str]:
+    """Each of ``images`` (unclipped) on each grid as ``dest/<grid>.tif``: its value,
+    NaN where Earth Engine has none, then its mask, float64."""
     stack = []
-    for name, mean in zip(names, _means(layer, window, g, ids), strict=True):
-        value = mean.rename(name)
+    for name, image in images.items():
+        value = image.rename(name)
         stack += [
             value.unmask(_NO_DATA).toDouble(),
             value.mask().rename(f"{name}_mask").unmask(0).toDouble(),
         ]
     image = ee.Image.cat(stack)
-    bands = [band for name in names for band in (name, f"{name}_mask")]
+    bands = [band for name in images for band in (name, f"{name}_mask")]
     for grid_name, grid in grids.items():
         out = dest / f"{grid_name}.tif"
         earth_engine_client.geotiff(
@@ -267,9 +291,156 @@ def build(
     return bands
 
 
+def asset_versions() -> dict[str, str]:
+    """When each of ``ASSETS`` was last updated, Earth Engine's ``updateTime``: their
+    pin (an asset keeps its id when it is replaced)."""
+    return {
+        key: str(earth_engine_client.asset(asset)["updateTime"])
+        for key, asset in ASSETS.items()
+    }
+
+
+def _images(name: InputCollection) -> Any:
+    return ee.ImageCollection(LCZ if name == "lcz" else WORLDPOP)
+
+
+def collection_ids(name: InputCollection, g: Geometries) -> list[str]:
+    """The ids of ``name``'s images over the search box, sorted: the pin of a
+    collection legacy mosaics."""
+    found = _images(name).filterBounds(g.search).aggregate_array(_ID)
+    return sorted(earth_engine_client.info(found))
+
+
+def _pinned(name: InputCollection, ids: list[str]) -> Any:
+    return _images(name).filter(ee.Filter.inList(_ID, ids))
+
+
+def _lcz(ids: list[str]) -> Any:
+    """``legacy:1477-1483``, ``1840-1870``: the zone map's mosaic, as heat ranks."""
+    from ghsci.imagery import lcz
+
+    order = [int(lcz.RANK[zone]) for zone in range(1, 18)]
+    return (
+        _pinned("lcz", ids)
+        .mosaic()
+        .select("LCZ_Filter")
+        .remap(list(range(1, 18)), order)
+    )
+
+
+def _sum(image: Any, bands: list[str]) -> Any:
+    return image.select(bands).reduce(ee.Reducer.sum())
+
+
+def _popv(image: Any) -> Any:
+    """``legacy:1512-1545``: people under 5 or 65 and over, per 100 people."""
+    ages = [f"{s}_{a}" for s in "MF" for a in (0, 1, 65, 70, 75, 80)]
+    return _sum(image, ages).divide(image.select("population")).multiply(100)
+
+
+def _cdr(image: Any) -> Any:
+    """``legacy:1564-1628``: children (under 15) per 100 people aged 15 to 64."""
+    total = image.select("population")
+    children = [f"{s}_{a}" for s in "MF" for a in (0, 1, 5, 10)]
+    working = [f"{s}_{a}" for s in "MF" for a in range(15, 65, 5)]
+    return (
+        _sum(image, children)
+        .divide(total)
+        .divide(_sum(image, working).divide(total))
+        .multiply(100)
+    )
+
+
+def _nonzero(image: Any) -> Any:
+    """``legacy:1553-1557``, ``1646-1650``: a value of 0 counts as none."""
+    return image.updateMask(image.neq(0))
+
+
+def _ages(ids: list[str]) -> tuple[Any, Any]:
+    """``legacy:1503-1650``: each WorldPop image's two rates, mosaicked, 0 masked."""
+    images = _pinned("worldpop", ids)
+    popv = images.map(lambda image: _popv(image).rename("v")).mosaic()
+    cdr = images.map(lambda image: _cdr(image).rename("v")).mosaic()
+    return _nonzero(popv), _nonzero(cdr)
+
+
+def inputs(ids: dict[str, list[str]], grids: dict[str, Grid], dest: Path) -> list[str]:
+    """Heat's own inputs (``lcz``, ``popv``, ``cdr``, ``shdi``, ``imr``) from the
+    pinned images (``ids["lcz"]``, ``ids["worldpop"]``), unclipped, on each of
+    ``grids`` as ``build`` writes a layer."""
+    popv, cdr = _ages(ids["worldpop"])
+    return _export(
+        {
+            "lcz": _lcz(ids["lcz"]),
+            "popv": popv,
+            "cdr": cdr,
+            "shdi": ee.Image(ASSETS["shdi"]),
+            "imr": ee.Image(ASSETS["imr"]),
+        },
+        grids,
+        dest,
+    )
+
+
+def water(g: Geometries) -> dict[str, Any]:
+    """``legacy:976-981``: the coastline polygons over the simplified region, as
+    GeoJSON, in one request."""
+    found = ee.FeatureCollection(ASSETS["coastlines"]).filterBounds(g.simplified)
+    return dict(earth_engine_client.info(found))
+
+
+def ranges(
+    window: tuple[str, str],
+    g: Geometries,
+    ids: dict[str, list[str]],
+    scale_m: float,
+) -> dict[str, tuple[float, float] | None]:
+    """``legacy:1676-1923``: each input's smallest and largest value over the
+    simplified region at ``scale_m``, each clipped to the region first, in one
+    request; albedo after legacy's inversion and NDVI after its sign flip, so the
+    pair is in scoring space. ``None`` for an input with no pixel or one value.
+    Population is not here: it is the project's, ranged locally.
+
+    Legacy reduces each band alone; all here are composites, whose default
+    projection is the same, so one multi-band reduction reads the same pixels."""
+    from ghsci.imagery.legacy_heat_index import scorable
+
+    lst, albedo = _means("landsat", window, g, ids)
+    ndvi, ndbi = _means("sentinel2", window, g, ids)
+    popv, _ = _ages(ids["worldpop"])
+    images = {
+        "lst": lst,
+        "lsa": ee.Image(1).subtract(albedo),
+        "ndvi": ndvi.multiply(-1),
+        "ndbi": ndbi,
+        "lcz": _lcz(ids["lcz"]),
+        "popv": popv,
+    }
+    stack = ee.Image.cat(
+        [image.clip(g.region).rename(key) for key, image in images.items()]
+    )
+    found = earth_engine_client.info(
+        stack.reduceRegion(
+            reducer=ee.Reducer.minMax(), geometry=g.simplified, scale=scale_m
+        )
+    )
+    return {
+        key: scorable(found.get(f"{key}_min"), found.get(f"{key}_max"))
+        for key in images
+    }
+
+
 __all__ = [
+    "ASSETS",
     "BANDS",
     "COLLECTIONS",
+    "LCZ",
+    "WORLDPOP",
+    "asset_versions",
+    "collection_ids",
+    "inputs",
+    "ranges",
+    "water",
     "Geometries",
     "RECIPE_VERSION",
     "SENSORS",

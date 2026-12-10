@@ -116,6 +116,12 @@ def info(obj: Any) -> Any:
     return _request(obj.getInfo)
 
 
+def asset(asset_id: str) -> dict[str, Any]:
+    """``ee.data.getAsset(asset_id)`` on the connected session: an asset's metadata."""
+    connect()
+    return dict(_request(lambda: ee.data.getAsset(asset_id)))
+
+
 def geotiff(
     image: Any,
     crs: str,

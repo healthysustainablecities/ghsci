@@ -114,7 +114,14 @@ def input_range(
     chosen = values[counted & (layer[1] > 0) & np.isfinite(values)]
     if not chosen.size:
         return None
-    low, high = float(chosen.min()), float(chosen.max())
+    return scorable(float(chosen.min()), float(chosen.max()))
+
+
+def scorable(low: float | None, high: float | None) -> Range | None:
+    """``(low, high)``, or ``None`` when either is missing or they are one value up to
+    rounding: nothing can be scored on it."""
+    if low is None or high is None:
+        return None
     one_value = high - low <= _ROUNDING * max(abs(low), abs(high))
     return None if one_value else (low, high)
 
@@ -288,5 +295,6 @@ __all__ = [
     "input_range",
     "masked_mean",
     "score",
+    "scorable",
     "weighted_quantile",
 ]
