@@ -10,10 +10,12 @@ different days can differ at a coast that was edited in between.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 
 import httpx
 
+from ghsci._hashing import sha256_file, tagged_digest
 from ghsci.loaders._download import download_to_file
 from ghsci.loaders.types import LoaderContext
 from ghsci.retrying import RetryPolicy, retry_transient
@@ -67,4 +69,21 @@ def water_polygons(ctx: LoaderContext) -> tuple[str, str]:
     return (
         f"/vsizip/{cached.root_path / _ZIP}/{_SHAPEFILE}",
         (cached.root_path / _DAY).read_text(),
+    )
+
+
+@cache
+def _digest(zip_path: Path, size: int, mtime_ns: int) -> str:
+    del size, mtime_ns  # in the key: a file downloaded again is hashed again
+    return sha256_file(zip_path)
+
+
+def water_identity(ctx: LoaderContext) -> tuple[str, str]:
+    """``water_polygons``' path and the identity a pin holds: the day of the download
+    and the SHA-256 of the kept zip, hashed once per process per file."""
+    path, day = water_polygons(ctx)
+    zip_path = Path(path.removeprefix("/vsizip/").split(f"/{_SHAPEFILE}")[0])
+    stat = zip_path.stat()
+    return path, tagged_digest(
+        _KIND, day, _digest(zip_path, stat.st_size, stat.st_mtime_ns)
     )

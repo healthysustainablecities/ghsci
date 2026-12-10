@@ -68,3 +68,18 @@ def test_the_water_polygons_come_with_their_day(
     assert files.water_polygons(_context(tmp_path))[1] == "2026-11-18"
     monkeypatch.setattr(files, "_today", lambda: "2026-12-01")
     assert files.water_polygons(_context(tmp_path))[1] == "2026-11-18"
+
+
+def test_water_identity_names_the_download(
+    tmp_path: Path, downloads: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pin: the same kept bytes give the same identity; bytes downloaded again
+    (other bytes, same day) give another."""
+    monkeypatch.setattr(files, "_today", lambda: "2026-11-18")
+    path, first = files.water_identity(_context(tmp_path))
+    assert path == files.water_polygons(_context(tmp_path))[0]
+    assert files.water_identity(_context(tmp_path))[1] == first
+    files.water_polygons(
+        _context(tmp_path).model_copy(update={"source_update_mode": "force_redownload"})
+    )
+    assert files.water_identity(_context(tmp_path))[1] != first
