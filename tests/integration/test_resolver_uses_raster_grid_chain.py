@@ -1526,3 +1526,17 @@ def test_gtfs_window_knobs_that_mean_the_same_thing_do_not_block_apply() -> None
     assert _comparable_knob("date_range", ["20230405", "20230605"]) != _comparable_knob(
         "date_range", ["20230405", "20230606"]
     )
+
+
+@pytest.mark.integration
+def test_heat_season_type_is_provisioned_but_not_run(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """Heat's legacy routes need the season's feature type; until they can be chosen,
+    no project runs the loader."""
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    args = resolve_apply_args(_project_config(raster), pb)
+    assert pb.feature_type.get_by_slug("heat_season").type_slug == "heat_season"
+    assert "heat_season" not in args.sources

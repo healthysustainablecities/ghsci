@@ -225,3 +225,24 @@ def test_without_a_folder_nothing_is_kept(monkeypatch: pytest.MonkeyPatch) -> No
     modis.kept(None, REGION, REGION, CRS, 2025)
     modis.kept(None, REGION, REGION, CRS, 2025)
     assert reads == [2025, 2025]
+
+
+def test_a_month_is_read_at_the_given_scale(tmp_path: Path) -> None:
+    """Legacy reduces at its grid's scale: a 100 m region's mean counts the 100 m
+    pixels inside it, where 1 km has none and takes every pixel."""
+    narrow = box(400_000, 3_100_000, 400_400, 3_101_000)
+    items = _year(tmp_path, m5=(15000, 16000))
+    at_1km = modis.monthly_day_max(items, REGION, narrow, CRS)
+    at_100m = modis.monthly_day_max(items, REGION, narrow, CRS, scale_m=100.0)
+    assert at_1km[4] == pytest.approx(np.mean([300 - 273.15, 320 - 273.15]))
+    assert at_100m[4] == pytest.approx(300 - 273.15)
+
+
+def test_another_scale_is_another_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = _counted(monkeypatch)
+    modis.kept(tmp_path, REGION, REGION, CRS, 2025)
+    modis.kept(tmp_path, REGION, REGION, CRS, 2025, scale_m=100.0)
+    modis.kept(tmp_path, REGION, REGION, CRS, 2025, scale_m=100.0)
+    assert reads == [2025, 2025]

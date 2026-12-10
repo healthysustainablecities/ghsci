@@ -77,15 +77,17 @@ def monthly_day_max(
     simplified: Any,
     crs: str,
     *,
+    scale_m: float = _PIXEL_M,
     reads: int = 12,
     check: Callable[[], None] | None = None,
 ) -> list[float]:
-    """January to December, in °C: each 1 km pixel's hottest day of the month over all
-    ``items``, averaged over the pixels whose centre is inside ``simplified``, or over
-    every pixel when none is. ``region`` and ``simplified`` are in ``crs``; ``check``
+    """January to December, in °C: each pixel's hottest day of the month over all
+    ``items``, read on a grid of ``scale_m`` (legacy reduces at its grid's scale: 1 km,
+    or 100 m for a small region), averaged over the pixels whose centre is inside
+    ``simplified``, or over every pixel when none is. ``region`` and ``simplified`` are in ``crs``; ``check``
     is called before each read and may raise to stop. A month with no value over the
     region raises ``ValueError``."""
-    grid = Grid.covering(crs, region.bounds, _PIXEL_M)
+    grid = Grid.covering(crs, region.bounds, scale_m)
     x = grid.west + (np.arange(grid.width) + 0.5) * grid.res
     y = grid.north - (np.arange(grid.height) + 0.5) * grid.res
     inside = shapely.contains_xy(simplified, *np.meshgrid(x, y))
@@ -119,20 +121,26 @@ def kept(
     crs: str,
     year: int,
     *,
+    scale_m: float = _PIXEL_M,
     refresh: bool = False,
     check: Callable[[], None] | None = None,
 ) -> list[float]:
-    """``monthly_day_max`` for ``year``, read once per region and year: kept as a file
+    """``monthly_day_max`` for ``year`` at ``scale_m``, read once per region, year and
+    scale: kept as a file
     under ``folder``, and read again only on ``refresh``. The five years are past, so a
     kept season does not expire. With no ``folder`` nothing is kept."""
     path = None
     if folder is not None:
-        digest = tagged_digest("modis_season", COLLECTION, year, region.wkb_hex, crs)
+        digest = tagged_digest(
+            "modis_season", COLLECTION, year, region.wkb_hex, crs, scale_m
+        )
         path = folder / "modis_season" / f"{digest}.json"
         if path.is_file() and not refresh:
             return [float(value) for value in json.loads(path.read_text())]
     bbox = reproject(region, src_crs=crs, dst_crs="EPSG:4326").bounds
-    monthly = monthly_day_max(search(bbox, year), region, simplified, crs, check=check)
+    monthly = monthly_day_max(
+        search(bbox, year), region, simplified, crs, scale_m=scale_m, check=check
+    )
     if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         staged = path.with_suffix(f".{os.getpid()}.tmp")

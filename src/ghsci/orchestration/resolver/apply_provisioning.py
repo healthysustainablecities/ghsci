@@ -352,6 +352,11 @@ def provision_apply(
         ft[slug] = backend.feature_type.upsert_feature_type(
             type_slug=slug, name=name, geometry_family="polygon"
         ).id
+    # Heat's hot season (legacy routes): one feature, no file. Not a layer of the Data
+    # page: its loader runs only when heat's method is a legacy one.
+    ft["heat_season"] = backend.feature_type.upsert_feature_type(
+        type_slug="heat_season", name="Heat season", geometry_family="polygon"
+    ).id
 
     # Layer A walkability benchmark: the 25-city reference that
     # all_cities_walkability requires (and sp_walkability_index reads under

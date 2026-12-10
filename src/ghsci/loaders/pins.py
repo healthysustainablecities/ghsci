@@ -19,7 +19,11 @@ URBAN_HEAT_DATASETS = {
     "lcz": "Global map of local climate zones",
     "age_structure": "WorldPop age structure",
 }
-_ROLE_DATASETS = {"osm": "OpenStreetMap extract", "population": "Population"}
+_ROLE_DATASETS = {
+    "osm": "OpenStreetMap extract",
+    "population": "Population",
+    "heat_season": "MODIS land surface temperature",
+}
 
 
 def dataset_name(loader_role: str, source_part: str) -> str:
