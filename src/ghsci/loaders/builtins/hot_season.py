@@ -330,7 +330,7 @@ class _HotSeasonLayer:
                 type_slug=cls.TYPE,
                 geometry=acquisition,
                 cached=cached,
-                tif=cls.tif(),
+                tifs=(cls.tif(),),
                 run=run | more,
                 details=details | {"outcome": outcome},
             )
@@ -359,7 +359,7 @@ class _HotSeasonLayer:
             ctx,
             namespace=cls.TYPE,
             key=key,
-            tif=cls.tif(),
+            tifs=(cls.tif(),),
             bands=cls.BANDS,
             grid=dict(grid.__dict__),
             scene_ids=scene_ids,

@@ -56,7 +56,7 @@ def _build(ctx: LoaderContext, calls: list[int] | None = None) -> Any:
         ctx,
         namespace="x",
         key=KEY,
-        tif="x.tif",
+        tifs=("x.tif",),
         bands=["ndvi", "ndvi_count"],
         grid=GRID,
         scene_ids=["a", "b"],
@@ -75,7 +75,7 @@ def _batch(ctx: LoaderContext, *, built: bool = True, **run: Any) -> CuratedWrit
         type_slug="x_type",
         geometry=s2.utm_box(0, 400),
         cached=_build(ctx) if built else None,
-        tif="x.tif",
+        tifs=("x.tif",),
         run={"period": ["2025-01-01", "2026-01-01"]} | run,
         details={"outcome": "ok"},
     )
@@ -165,7 +165,7 @@ def test_a_fact_json_cannot_hold_stops_before_the_build(tmp_path: Path) -> None:
             s2.context(tmp_path),
             namespace="x_layer",
             key=KEY,
-            tif="x.tif",
+            tifs=("x.tif",),
             bands=["ndvi", "ndvi_count"],
             grid=GRID | {"width": np.int64(4)},
             scene_ids=[],
@@ -185,3 +185,81 @@ def test_a_layer_says_where_its_pixels_are_and_what_it_stands_for(
     assert layer.period == ["2025-01-01", "2026-01-01"]
     assert (layer.profile["width"], layer.profile["height"]) == (4, 4)
     assert layer.profile["crs"].to_string() == s2.CRS
+
+
+def test_one_file_layers_are_unchanged(tmp_path: Path) -> None:
+    # the attributes feed downstream reuse keys: a new key recomputes every project
+    attrs = _sentinel(s2.context(tmp_path)).attributes_json
+    assert sorted(attrs) == [
+        "bands",
+        "grid",
+        "layer_key",
+        "path",
+        "period",
+        "scene_ids",
+        "scenes_with_clear_pixels",
+        "size_bytes",
+    ]
+    assert Path(attrs["path"]).name == "x.tif"
+
+
+def _two_grids(staging: Path) -> dict[str, Any]:
+    for name in ("cells", "lattice"):
+        with rasterio.open(
+            staging / f"{name}.tif",
+            "w",
+            driver="GTiff",
+            width=2,
+            height=2,
+            count=1,
+            dtype="float64",
+            crs=s2.CRS,
+            transform=from_origin(0, 80, 40, 40),
+        ) as dst:
+            dst.write(np.full((2, 2), 1.0), 1)
+    return {}
+
+
+def test_a_layer_holds_several_files(tmp_path: Path) -> None:
+    ctx = s2.context(tmp_path)
+    tifs = ("cells.tif", "lattice.tif")
+    cached = layers.build_layer(
+        ctx,
+        namespace="x",
+        key=KEY,
+        tifs=tifs,
+        bands=["lst"],
+        grid={"cells": GRID, "lattice": GRID},
+        scene_ids=[],
+        build=_two_grids,
+        artifact_kind="test_layer",
+        producer="tests",
+        producer_version="1",
+        input_manifest={},
+    )
+    assert all((cached.root_path / t).exists() for t in tifs)
+    batch = layers.layer_batch(
+        ctx,
+        feature_type_id=TYPE_ID,
+        type_slug="x_type",
+        geometry=s2.utm_box(0, 400),
+        cached=cached,
+        tifs=tifs,
+        run={},
+        details={},
+    )
+    (artifact,) = batch.required_artifacts
+    assert sorted(m.member_name for m in artifact.members) == [
+        "cells.tif",
+        "lattice.tif",
+        "meta.json",
+    ]
+    (sentinel,) = batch.features
+    layer = Layer(meta=sentinel.attributes_json)
+    assert layer.path == cached.root_path / "cells.tif"
+    assert layer.file("lattice") == cached.root_path / "lattice.tif"
+    assert "paths" not in sentinel.attributes_json
+    meta = json.loads((cached.root_path / "meta.json").read_text())
+    assert meta["size_bytes"] == sum(
+        (cached.root_path / t).stat().st_size for t in tifs
+    )

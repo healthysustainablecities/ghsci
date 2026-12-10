@@ -6,9 +6,12 @@ one small "sentinel" feature that points to the file and repeats those facts, an
 loader that needs the layer names the layer loader as an upstream and reads it back
 through :class:`Layer`.
 
-``NetworkLoader`` keeps its own code for this: it holds several files, and filters what
-of its ``meta.json`` reaches the feature. A raster layer is one file whose facts all go
-on the feature, which is what this module writes once for every layer loader.
+``NetworkLoader`` keeps its own code for this: it filters what of its ``meta.json``
+reaches the feature. A raster layer's facts all go on the feature, which is what this
+module writes once for every layer loader. A layer is usually one file; one on several
+grids (heat's legacy routes: legacy's cells and lattice) keeps a file per grid side by
+side, and the sentinel names only the first: the others are found beside it
+(:meth:`Layer.file`), so a one-file layer's feature is the same as before.
 
 The sentinel is written from ``meta.json``, so a run that finds the file writes the same
 feature as the run that built it: storage recognises an identical feature and nothing
@@ -49,7 +52,7 @@ def build_layer(
     *,
     namespace: str,
     key: str,
-    tif: str,
+    tifs: tuple[str, ...],
     bands: list[str],
     grid: dict[str, Any],
     scene_ids: list[str],
@@ -59,12 +62,12 @@ def build_layer(
     producer_version: str,
     input_manifest: dict[str, Any],
 ) -> ac.CacheBuildResult:
-    """``tif`` under ``key`` in the loader's durable store, built once.
+    """``tifs`` under ``key`` in the loader's durable store, built once.
 
     ``bands`` (in file order), ``grid`` and ``scene_ids`` are known before the build;
-    ``build`` writes the file into the folder it is given and returns what only a build
-    knows. All of it goes into ``meta.json`` beside the file, with the key and the
-    file's size.
+    ``build`` writes every file into the folder it is given and returns what only a
+    build knows. All of it goes into ``meta.json`` beside the files, with the key and
+    the files' size.
     """
     meta = {"bands": bands, "grid": grid, "layer_key": key, "scene_ids": scene_ids}
     # before the build, not after it: a fact JSON cannot hold would otherwise cost a
@@ -73,7 +76,7 @@ def build_layer(
 
     def with_meta(staging: Path) -> None:
         facts = build(staging)
-        size = (staging / tif).stat().st_size
+        size = sum((staging / tif).stat().st_size for tif in tifs)
         (staging / META_NAME).write_text(
             json.dumps(meta | facts | {"size_bytes": size}, indent=2)
         )
@@ -81,7 +84,7 @@ def build_layer(
     return ac.get_or_build_cached(
         ctx,
         ac.durable_base(ctx, namespace, tier=2) / key[:16],
-        [tif, META_NAME],
+        [*tifs, META_NAME],
         with_meta,
         artifact_key=key,
         artifact_kind=artifact_kind,
@@ -110,7 +113,7 @@ def layer_batch(
     type_slug: str,
     geometry: BaseGeometry,
     cached: ac.CacheBuildResult | None,
-    tif: str,
+    tifs: tuple[str, ...],
     run: dict[str, Any],
     details: dict[str, Any],
 ) -> CuratedWriteBatch:
@@ -120,7 +123,7 @@ def layer_batch(
     stored: dict[str, Any] = {}
     if cached is not None:
         stored = json.loads((cached.root_path / META_NAME).read_text())
-        stored["path"] = str(cached.root_path / tif)
+        stored["path"] = str(cached.root_path / tifs[0])
     sentinel = FeatureWrite(
         id=feature_id_for(feature_type_id, ctx.source_id, type_slug),
         feature_type_id=feature_type_id,
@@ -138,7 +141,7 @@ def layer_batch(
         details_json=details,
         # a reused run never opens them: declared, they survive the run's pruning
         required_artifacts=(
-            [ac.required_artifact(cached, [tif, META_NAME])]
+            [ac.required_artifact(cached, [*tifs, META_NAME])]
             if cached is not None
             else []
         ),
@@ -194,6 +197,10 @@ class Layer:
 
         with rasterio.open(self._file()) as src:
             return np.asarray(src.read(self.meta["bands"].index(name) + 1))
+
+    def file(self, name: str) -> Path:
+        """The layer's file ``name`` (``name.tif``), beside the first one."""
+        return self._file().parent / f"{name}.tif"
 
     def count(self, name: str) -> np.ndarray:
         """Clear observations per pixel behind ``name``."""
