@@ -112,7 +112,8 @@ def images_by_product_id(
     return sorted(earth_engine_client.info(named.aggregate_array("PRODUCT_ID")))
 
 
-def _clear(image: Any, mask: Mask) -> Any:
+def clear(image: Any, mask: Mask) -> Any:
+    """Where ``image`` is clear under ``mask`` (heat's legacy routes use ``qa60``)."""
     if mask == "qa60":
         qa = image.select("QA60")
         return qa.bitwiseAnd(1 << 10).eq(0).And(qa.bitwiseAnd(1 << 11).eq(0))
@@ -137,7 +138,7 @@ def build(
     observations. Band 1 is NaN outside the region and where Earth Engine has no value."""
 
     def ndvi(image: Any) -> Any:
-        masked = image.updateMask(_clear(image, mask))
+        masked = image.updateMask(clear(image, mask))
         return masked.divide(10000).normalizedDifference(["B8", "B4"])
 
     earth_engine_client.connect()  # an expression cannot be built before it
