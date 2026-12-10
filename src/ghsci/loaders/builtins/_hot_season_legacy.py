@@ -291,6 +291,8 @@ def derive(
             "period": list(p.window),
             "method": p.method,
             "scenes_found": len(scene_ids),
+            # the index pins Earth Engine's ranges on these same images
+            "scene_ids_by_collection": ids,
         },
         details={
             "outcome": "ok",

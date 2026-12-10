@@ -8,6 +8,8 @@ heat's grids, so they are no stored layers: the heat loader gathers them here.
 - ``legacy_open``: Zenodo's zone map through Earth Engine's mode pyramid, WorldPop's
   age structure (the project's countries), the operator's GRDI copy and OpenStreetMap's
   water polygons (``ghsci.imagery.legacy_heat_inputs``).
+- ``legacy_ee``: legacy's Earth Engine recipes (``ghsci.imagery.heat_ee``), exported
+  unclipped onto the same grids; the inputs' ranges from Earth Engine in one request.
 
 Each returns :class:`Inputs`. An input the run cannot read is absent from ``layers``,
 never filled with NaN: the index leaves it out (``legacy_heat_index.index``).
@@ -15,6 +17,7 @@ never filled with NaN: the index leaves it out (``legacy_heat_index.index``).
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -80,4 +83,41 @@ def open_inputs(
     )
 
 
-__all__ = ["Inputs", "open_inputs"]
+def ee_inputs(
+    g: Any,
+    ids: dict[str, list[str]],
+    points: dict[str, Points],
+    region_m: Any,
+    dest: Path,
+    *,
+    window: tuple[str, str],
+    scale_m: float,
+) -> Inputs:
+    """``legacy_ee``'s inputs: Earth Engine's exports on legacy's grids (``points``),
+    the land share from legacy's coastline polygons (written to ``dest``) and the
+    inputs' ranges from Earth Engine. ``g`` are ``heat_ee.geometries``; ``ids`` the
+    pinned images of the composites' collections and of ``lcz`` and ``worldpop``."""
+    from ghsci.imagery import heat_ee, legacy_heat
+
+    grids = {name: legacy_heat.raster_grid(p) for name, p in points.items()}
+    bands = heat_ee.inputs(ids, grids, dest)
+    layers = legacy_heat.read_files(bands, {n: dest / f"{n}.tif" for n in grids})
+    water = dest / "water.geojson"
+    water.write_text(json.dumps(heat_ee.water(g)))
+    land = legacy_heat_inputs.land_share(
+        water, points["cells"], region_m, simplified(region_m)
+    )
+    return Inputs(
+        layers=layers,
+        land=land,
+        ranges=heat_ee.ranges(window, g, ids, scale_m),
+        details={
+            "lcz": "earth_engine",
+            "ages": "worldpop_gp_100m",
+            "grdi": True,
+            "land_share": "guhvi_coastlines",
+        },
+    )
+
+
+__all__ = ["Inputs", "ee_inputs", "open_inputs"]

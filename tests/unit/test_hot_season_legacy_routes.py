@@ -307,6 +307,20 @@ def test_ee_route_builds_from_pinned_ids(
         )
     ]
     assert batch.features[0].attributes_json["method"] == "legacy_ee"
+    assert batch.features[0].attributes_json["scene_ids_by_collection"] == {
+        "landsat_lst": ["landsat_lst_1"],
+        "landsat_toa": ["landsat_toa_1"],
+    }
+
+
+def test_layer_names_its_collections(
+    tmp_path: Path, open_data: dict[str, list[Any]]
+) -> None:
+    role = "s2_hot_season"
+    batch, source = _run(tmp_path, role, _resolved(role))
+    attrs = batch.features[0].attributes_json
+    assert attrs["scene_ids_by_collection"] == source.metadata["scene_ids"]
+    assert list(attrs["scene_ids_by_collection"]) == ["sentinel2"]
 
 
 def _metric() -> tuple[Any, Any]:

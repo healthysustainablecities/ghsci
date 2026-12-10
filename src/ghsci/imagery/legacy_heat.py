@@ -582,13 +582,17 @@ def read_grids(
     layer: LayerFile, grids: tuple[str, ...] = ("cells", "lattice")
 ) -> dict[str, dict[str, Layer]]:
     """What :func:`write_grids` wrote, back from the stored ``layer``."""
+    return read_files(list(layer.meta["bands"]), {n: layer.file(n) for n in grids})
+
+
+def read_files(bands: list[str], files: dict[str, Path]) -> dict[str, dict[str, Layer]]:
+    """What :func:`write_grids` wrote as ``bands``, from each grid's file."""
     import rasterio
 
-    bands = list(layer.meta["bands"])
     keys = [band for band in bands if not band.endswith("_mask")]
     found: dict[str, dict[str, Layer]] = {key: {} for key in keys}
-    for name in grids:
-        with rasterio.open(layer.file(name)) as src:
+    for name, path in files.items():
+        with rasterio.open(path) as src:
             for key in keys:
                 found[key][name] = (
                     src.read(bands.index(key) + 1).astype(np.float64),
@@ -604,6 +608,7 @@ __all__ = [
     "grids",
     "imagery",
     "landsat_season",
+    "read_files",
     "read_grids",
     "sentinel2_season",
     "write_grids",

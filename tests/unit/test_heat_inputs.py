@@ -99,6 +99,76 @@ def test_open_inputs_gather_every_input(tmp_path: Path) -> None:
     }
 
 
+RANGES = {"lst": (20.0, 40.0), "lcz": (1.0, 17.0), "popv": None}
+
+
+def _half_water(cell: Any) -> dict[str, Any]:
+    west, south, east, north = cell.bounds
+    half = reproject(
+        box(west, south, (west + east) / 2, north), src_crs=CRS, dst_crs="EPSG:4326"
+    )
+    return {
+        "type": "FeatureCollection",
+        "features": [{"type": "Feature", "properties": {}, "geometry": mapping(half)}],
+    }
+
+
+@pytest.fixture
+def earth_engine(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    from ghsci.imagery import heat_ee
+
+    grids = _grids()
+    squares = grids["cells"].squares()
+    row, col = np.argwhere(shapely.within(squares, REGION))[0]
+
+    def inputs(ids: Any, raster_grids: Any, dest: Path) -> list[str]:
+        assert set(raster_grids) == {"cells", "lattice"}
+        keys = ("lcz", "popv", "cdr", "shdi", "imr")
+        return legacy_heat.write_grids(
+            {k: _constant(grids, 3.0) for k in keys}, grids, dest
+        )
+
+    monkeypatch.setattr(heat_ee, "inputs", inputs)
+    monkeypatch.setattr(heat_ee, "water", lambda g: _half_water(squares[row, col]))
+    monkeypatch.setattr(heat_ee, "ranges", lambda window, g, ids, scale: RANGES)
+    return {"grids": grids, "cell": (row, col)}
+
+
+def _ee_inputs(earth_engine: dict[str, Any], tmp_path: Path) -> Any:
+    return heat_inputs.ee_inputs(
+        "g",
+        {"lcz": ["a"], "worldpop": ["b"]},
+        earth_engine["grids"],
+        REGION,
+        tmp_path,
+        window=("2025-05-01", "2025-09-01"),
+        scale_m=1000.0,
+    )
+
+
+def test_ee_inputs_take_ranges_from_earth_engine(
+    earth_engine: dict[str, Any], tmp_path: Path
+) -> None:
+    found = _ee_inputs(earth_engine, tmp_path)
+    assert found.ranges == RANGES
+    assert set(found.layers) == {"lcz", "popv", "cdr", "shdi", "imr"}
+    values, mask = found.layers["imr"]["lattice"]
+    assert np.all(values == 3.0) and np.all(mask == 1.0)
+    assert found.details == {
+        "lcz": "earth_engine",
+        "ages": "worldpop_gp_100m",
+        "grdi": True,
+        "land_share": "guhvi_coastlines",
+    }
+
+
+def test_ee_land_share_uses_the_coastlines(
+    earth_engine: dict[str, Any], tmp_path: Path
+) -> None:
+    found = _ee_inputs(earth_engine, tmp_path)
+    assert found.land[earth_engine["cell"]] == pytest.approx(50.0, abs=1e-6)
+
+
 @pytest.mark.usefixtures("stubbed")
 def test_missing_inputs_are_left_out(tmp_path: Path) -> None:
     found = heat_inputs.open_inputs(
