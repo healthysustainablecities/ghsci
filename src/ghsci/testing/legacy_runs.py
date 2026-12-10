@@ -190,13 +190,14 @@ def _reused(folder: Path, results: dict[str, LoaderRunResult]) -> dict[str, bool
 
 
 def layer_values(run: LayerRun, city: str) -> pd.DataFrame:
-    """Ours and legacy's ``lst``, ``albedo``, ``ndvi`` and ``ndbi`` on legacy's cells,
-    a row per cell either side has; a cell one side lacks is NaN there."""
+    """Ours and legacy's ``lst``, ``albedo``, ``ndvi`` and ``ndbi`` on legacy's cells
+    (those of its index, every cell touching the region), a row each; a value one side
+    lacks is NaN there. Our layers also cover the buffer, which legacy keeps no row of."""
     import rasterio
 
     from ghsci.imagery.layers import Layer
 
-    out: pd.DataFrame | None = None
+    out = legacy_reference.legacy_cells(city, "guhvi_guhvi", {})[["key"]]
     for name, role in _LAYERS.items():
         layer = Layer.from_upstream(run.results[role], role)
         bands = list(layer.meta["bands"])
@@ -213,9 +214,8 @@ def layer_values(run: LayerRun, city: str) -> pd.DataFrame:
         )
         table, column = legacy_reference.TABLES[_TABLES[name]]
         legacy = legacy_reference.legacy_cells(city, table, {column: f"{name}_legacy"})
-        both = legacy[["key", f"{name}_legacy"]].merge(ours, on="key", how="outer")
-        out = both if out is None else out.merge(both, on="key", how="outer")
-    assert out is not None
+        out = out.merge(legacy[["key", f"{name}_legacy"]], on="key", how="left")
+        out = out.merge(ours, on="key", how="left")
     return out
 
 
