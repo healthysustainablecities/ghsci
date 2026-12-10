@@ -488,6 +488,7 @@ def landsat_scene(
     north: float = NORTH,
     crs: str = CRS,
     size: int = LANDSAT_SIZE,
+    platform: str = "landsat-9",
 ) -> dict[str, Any]:
     """A Landsat scene of the square, by default clear, one temperature and one
     reflectance everywhere; its grid on the item, as Planetary Computer gives it."""
@@ -503,9 +504,11 @@ def landsat_scene(
             for band in ("blue", "red", "nir08", "swir16", "swir22")
         },
     }
+    scene = f"LC0{platform[-1]}_{category}"
     return {
-        "id": f"LC09_{category}",
+        "id": scene,
         "properties": {
+            "platform": platform,
             "proj:code": crs,
             "proj:transform": [30, 0, west, 0, -30, north],
             "proj:shape": [size, size],
@@ -515,7 +518,7 @@ def landsat_scene(
         "assets": {
             band: {
                 "href": _tif(
-                    tmp / f"{category}_{band}.tif",
+                    tmp / f"{scene}_{band}.tif",
                     pixels.astype(np.uint16),
                     30,
                     west=west,
