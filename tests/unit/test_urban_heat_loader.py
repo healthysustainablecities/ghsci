@@ -25,6 +25,7 @@ from ghsci.loaders.builtins import _age_structure, _grdi, _population_countries
 from ghsci.loaders.builtins._layer_roles import HOT_SEASON_RECIPE_VERSION
 from ghsci.loaders.builtins.hot_season import S2HotSeasonLoader
 from ghsci.loaders.builtins.urban_heat import (
+    LEGACY_RESULT_KEYS,
     UrbanHeatLoader,
     _block_mean,
     _density,
@@ -95,9 +96,9 @@ def test_the_inputs_reach_the_cells_and_the_season_the_region(
     assert v[region, "hot_season_end"] == "2025-10-01"
     # nine keys on the squares' scale, and the four satellite ones on the cell's own
     assert len(batch.observations) == 2 + 2 * (9 + 4)
+    # and legacy's results, which only the legacy methods write
     assert batch.retired_observation_scopes == [
-        ("grid_cell", "shdi"),
-        ("grid_cell", "imr"),
+        ("grid_cell", key) for key in ("shdi", "imr", *LEGACY_RESULT_KEYS.values())
     ]
 
     details = batch.details_json

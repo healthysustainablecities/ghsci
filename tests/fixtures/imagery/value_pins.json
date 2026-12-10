@@ -439,6 +439,26 @@
    [
     "grid_cell",
     "imr"
+   ],
+   [
+    "grid_cell",
+    "legacy_exposure_index"
+   ],
+   [
+    "grid_cell",
+    "legacy_sensitivity_index"
+   ],
+   [
+    "grid_cell",
+    "legacy_adaptive_capability_index"
+   ],
+   [
+    "grid_cell",
+    "legacy_guhvi"
+   ],
+   [
+    "grid_cell",
+    "legacy_guhvi_class"
    ]
   ]
  }

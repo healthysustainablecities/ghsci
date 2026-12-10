@@ -12,7 +12,7 @@ import shapely
 from rasterio.transform import from_origin
 
 from ghsci.imagery.ee_emulation import Points
-from ghsci.imagery.legacy_heat import DEGREE_KM
+from ghsci.imagery.legacy_grid import DEGREE_KM
 from ghsci.loaders.builtins import _heat_population as population
 from ghsci.spatial.geo import reproject_coordinates, reproject_many
 

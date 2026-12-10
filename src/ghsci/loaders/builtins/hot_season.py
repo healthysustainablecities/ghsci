@@ -65,6 +65,7 @@ from ghsci.loaders.builtins._layer_roles import (
     HOT_SEASON_SENTINEL2_RES_M,
     LANDSAT_HOT_SEASON,
     S2_HOT_SEASON,
+    HeatMethod,
     LayerParams,
     Sentinel2Search,
 )
@@ -81,10 +82,6 @@ _LOG = logging.getLogger(__name__)
 
 #: Scene classification 6: water is masked here, not only cloud.
 _SCL_WATER = 6
-
-
-#: ``reviewed`` is this module's composite; the others are legacy's (ADR 0025).
-HeatMethod = Literal["reviewed", "legacy_open", "legacy_ee"]
 
 
 class HotSeasonParams(LayerParams):

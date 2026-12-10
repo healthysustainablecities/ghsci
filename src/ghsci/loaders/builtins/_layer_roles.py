@@ -8,7 +8,7 @@ came out different.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -21,6 +21,9 @@ LANDSAT_HOT_SEASON = "landsat_hot_season"
 S2_HOT_SEASON = "s2_hot_season"
 #: Legacy's hot season, which the composites read under heat's legacy methods.
 HEAT_SEASON = "heat_season"
+#: Heat's methods: ``reviewed`` is the published profile; the others are legacy's
+#: (ADR 0025). The composites and the index loader share it.
+HeatMethod = Literal["reviewed", "legacy_open", "legacy_ee"]
 
 #: Moves every cached hot-season composite when the way one is built changes, and the
 #: climate-zone clip ``UrbanHeatLoader`` keeps beside them.

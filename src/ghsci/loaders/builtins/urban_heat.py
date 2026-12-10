@@ -78,14 +78,17 @@ from pydantic import BaseModel, ConfigDict, Field
 from ghsci._hashing import canonical_digest, sha256_file, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.imagery.layers import Layer
-from ghsci.loaders.builtins import _age_structure, _grdi, _upstreams
+from ghsci.loaders.builtins import _age_structure, _grdi, _upstreams, _urban_heat_legacy
 from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
 from ghsci.loaders.builtins._layer_roles import (
+    HEAT_SEASON,
     HOT_SEASON_RECIPE_VERSION,
     HOT_SEASON_SENTINEL2_RES_M,
     LANDSAT_HOT_SEASON,
     S2_HOT_SEASON,
+    HeatMethod,
 )
+from ghsci.loaders.builtins._urban_heat_legacy import LEGACY_RESULT_KEYS
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.pins import URBAN_HEAT_DATASETS, SourcePinUnavailable
 from ghsci.loaders.result import LoaderRunResult
@@ -125,7 +128,23 @@ _CELL_KEYS = (
     _DEPENDENCY_KEY,
     *_grdi.LAYERS,
 )
-OBSERVATION_KEYS = (*_CELL_KEYS, *_SEASON_KEYS)
+_RESULT_KEYS = tuple(LEGACY_RESULT_KEYS.values())
+OBSERVATION_KEYS = (*_CELL_KEYS, *_RESULT_KEYS, *_SEASON_KEYS)
+#: Legacy's inputs (``legacy_heat_index.INPUTS`` keys, and the land share) and the
+#: observation and unit each is written as: the reviewed method's keys.
+_LEGACY_INPUTS = {
+    "lst": ("lst_c", "degC"),
+    "lsa": ("albedo", "fraction"),
+    "ndvi": ("ndvi_hot", "NDVI"),
+    "ndbi": ("ndbi", "NDBI"),
+    "lcz": (_LCZ_KEY, "rank"),
+    "popd": (_DENSITY_KEY, "people/km2"),
+    "popv": (_VULNERABLE_KEY, "percent_0_100"),
+    "cdr": (_DEPENDENCY_KEY, "percent"),
+    "shdi": ("shdi", "score_0_100"),
+    "imr": ("imr", "score_0_100"),
+    "land": (_LAND_SHARE_KEY, "fraction"),
+}
 
 #: Land is seen at least this share of how often the region's most-seen pixels are, the
 #: top 5 % of them, a pass counting once: at most 1.5 times a typical pixel. Over seven
@@ -168,10 +187,52 @@ class UrbanHeatLoaderParams(BaseModel):
     files are kept (how they are read, not what: out of the reuse key). Without it
     the source is checked in a temporary folder and ``derive`` downloads again."""
 
+    method: HeatMethod = "reviewed"
+    """``reviewed`` (the published profile), or legacy's index on legacy's grids:
+    ``legacy_open`` (open data) or ``legacy_ee`` (Earth Engine). Not a setting yet."""
+
+    window: tuple[str, str] | None = None
+    """Injected under a legacy method: ``heat_season``'s window."""
+
+    legacy_scale_m: float | None = None
+    """Injected under a legacy method: legacy's grid side, ``heat_season``'s."""
+
+    region_wkt: str | None = None
+    """Injected under a legacy method: the unbuffered region (EPSG:4326)."""
+
+    buffered_wkt: str | None = None
+    """Injected under a legacy method: the acquisition region (EPSG:4326)."""
+
+    buffer_m: float | None = None
+    """Injected under a legacy method: the region's buffer (metres), 0 without one."""
+
 
 class UrbanHeatExpectations(ExpectationSet):
     expected_min_observations: int = 0
     """``0``: a season with no clear scene and no population writes none."""
+
+
+def _cells(grid_result: LoaderRunResult) -> list[Any]:
+    return [
+        f for f in grid_result.applied.get("features", []) if f.type_slug == "grid_cell"
+    ]
+
+
+def _population(grid_result: LoaderRunResult, cells: list[Any]) -> np.ndarray:
+    """Each cell's ``population_total``, 0 without one."""
+    population = {
+        o.feature_id: float(o.value_numeric)
+        for o in grid_result.applied.get("observations", [])
+        if o.attribute_key == "population_total" and o.value_numeric is not None
+    }
+    return np.array([population.get(cell.id, 0.0) for cell in cells])
+
+
+def _people(grid_result: LoaderRunResult) -> tuple[np.ndarray, list[Any]]:
+    """The project's cells' people and geometries (EPSG:4326), in the grid's order."""
+    cells = _cells(grid_result)
+    geometries = [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in cells]
+    return _population(grid_result, cells), geometries
 
 
 def _density(
@@ -186,11 +247,6 @@ def _density(
 
     density = np.zeros(lattice.width * lattice.height)
     if cells:
-        population = {
-            o.feature_id: float(o.value_numeric)
-            for o in grid_result.applied.get("observations", [])
-            if o.attribute_key == "population_total" and o.value_numeric is not None
-        }
         metric = reproject_many(geometries, src_crs="EPSG:4326", dst_crs=lattice.crs)
         squares = np.array(lattice.squares(), dtype=object)
         square_at, cell_at = shapely.STRtree(metric).query(
@@ -201,7 +257,7 @@ def _density(
             / shapely.area(metric[cell_at]),
             1.0,
         )
-        people = np.array([population.get(cell.id, 0.0) for cell in cells])
+        people = _population(grid_result, cells)
         np.add.at(density, square_at, people[cell_at] * share)
     return np.asarray(density.reshape(lattice.shape) / (lattice.res / 1000) ** 2)
 
@@ -346,18 +402,16 @@ def _age_identity(bands: dict[int, Path] | None) -> tuple[str, str | None]:
     return tagged_digest("worldpop_age_structure", digests), digests[min(digests)]
 
 
-def _demography(
+def _age_bands(
     ctx: LoaderContext,
     p: UrbanHeatLoaderParams,
     sources: Mapping[str, ResolvedSource],
     acquisition: Any,
-    geometries: list[Any],
     details: dict[str, Any],
-) -> dict[str, tuple[str, np.ndarray]]:
-    """``popv_pct`` and ``cdr`` per cell from the files ``sources`` resolved, and in
-    ``details`` the countries they read. None without a country WorldPop
-    publishes."""
-    from ghsci.imagery.zonal import band_means
+) -> tuple[np.ndarray, dict[str, Any]] | None:
+    """WorldPop's four age groups over ``acquisition`` from the files ``sources``
+    resolved, and their profile; in ``details`` the countries they read. None
+    without a country WorldPop publishes."""
     from ghsci.loaders import _artifact_cache as ac
 
     # the files resolved, as kept: a cache hit, or (cache off, or no store to
@@ -385,10 +439,27 @@ def _demography(
     }
     if not published:
         _LOG.warning("urban_heat: no WorldPop age structure reaches the region")
+        return None
+    return _age_structure.age_groups(list(published.values()), acquisition.bounds)
+
+
+def _demography(
+    ctx: LoaderContext,
+    p: UrbanHeatLoaderParams,
+    sources: Mapping[str, ResolvedSource],
+    acquisition: Any,
+    geometries: list[Any],
+    details: dict[str, Any],
+) -> dict[str, tuple[str, np.ndarray]]:
+    """``popv_pct`` and ``cdr`` per cell from the files ``sources`` resolved, and in
+    ``details`` the countries they read. None without a country WorldPop
+    publishes."""
+    from ghsci.imagery.zonal import band_means
+
+    ages = _age_bands(ctx, p, sources, acquisition, details)
+    if ages is None:
         return {}
-    bands, profile = _age_structure.age_groups(
-        list(published.values()), acquisition.bounds
-    )
+    bands, profile = ages
     vulnerable, dependency = _age_structure.rates(
         band_means(bands, profile, geometries)
     )
@@ -506,6 +577,7 @@ def _age_source(
     provider="derived",
     integration_role="urban_heat",
     upstream_loaders=["region", "raster_grid", LANDSAT_HOT_SEASON, S2_HOT_SEASON],
+    optional_upstream_loaders=[HEAT_SEASON],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
     produces_observation_keys=list(OBSERVATION_KEYS),
@@ -535,7 +607,10 @@ class UrbanHeatLoader:
             p.acquisition_region_record_ref,
             loader_name="UrbanHeatLoader",
         )
-        return params | {"age_countries": countries_reaching(acquisition)}
+        params = params | {"age_countries": countries_reaching(acquisition)}
+        if p.method == "reviewed":
+            return params
+        return _urban_heat_legacy.runtime(p, params, upstreams)
 
     @classmethod
     def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
@@ -544,6 +619,8 @@ class UrbanHeatLoader:
         from ghsci.imagery import lcz
 
         p = UrbanHeatLoaderParams.model_validate(params)
+        if p.method != "reviewed":
+            return _urban_heat_legacy.selectors(p)
         if p.age_countries is None:
             raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
         return {
@@ -575,6 +652,8 @@ class UrbanHeatLoader:
         or an update check) the ones there now: reuse skips ``derive``, so what it
         reads is decided here. An update check downloads WorldPop's files again."""
         p = UrbanHeatLoaderParams.model_validate(params)
+        if p.method == "legacy_ee":
+            return _urban_heat_legacy.ee_sources(p, pinned)
         selectors = cls.source_selector(params)
 
         def ages(base: Path, catalog: Path | None) -> dict[str, ResolvedSource]:
@@ -606,11 +685,20 @@ class UrbanHeatLoader:
             age_sources = ages(
                 Path(p.fetch_cache_dir) / _age_structure.NAMESPACE, cache_catalog_path
             )
-        return {
+        found = {
             _GRDI: _grdi_source(selectors[_GRDI], p.year, pinned.get(_GRDI)),
             _LCZ: pinned.get(_LCZ) or _lcz_source(selectors[_LCZ]),
             **age_sources,
         }
+        if p.method == "legacy_open":
+            found["water"] = _urban_heat_legacy.water_source(
+                p,
+                pinned.get("water"),
+                cache_catalog_path=cache_catalog_path,
+                cache_enabled=cache_enabled,
+                force=source_update_mode != "use_available",
+            )
+        return found
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -652,6 +740,11 @@ class UrbanHeatLoader:
             p.acquisition_region_record_ref,
             loader_name="UrbanHeatLoader",
         )
+        if p.method != "reviewed":
+            details: dict[str, Any] = {}
+            columns = _urban_heat_legacy.derive(ctx, p, upstreams, sources, details)
+            window = details["hot_season"]
+            return _batch(ctx, region, upstreams, columns, details, window)
         landsat = Layer.from_upstream(upstreams[LANDSAT_HOT_SEASON], LANDSAT_HOT_SEASON)
         sentinel2 = Layer.from_upstream(upstreams[S2_HOT_SEASON], S2_HOT_SEASON)
         if landsat.period != sentinel2.period:
@@ -666,7 +759,7 @@ class UrbanHeatLoader:
                 "updates to bring both to the latest season",
             )
         start, end = sentinel2.period
-        details: dict[str, Any] = {
+        details = {
             "recipe_version": HOT_SEASON_RECIPE_VERSION,
             "season": sentinel2.meta["season"]["rule"],
             "hot_season": [start, end],
@@ -687,11 +780,7 @@ class UrbanHeatLoader:
             "sentinel2_resolution_m": HOT_SEASON_SENTINEL2_RES_M,
         }
 
-        cells = [
-            f
-            for f in upstreams["raster_grid"].applied.get("features", [])
-            if f.type_slug == "grid_cell"
-        ]
+        cells = _cells(upstreams["raster_grid"])
         geometries = [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in cells]
         density = _density(upstreams["raster_grid"], cells, geometries, lattice)
         empty = np.full(lattice.shape, np.nan)
@@ -777,49 +866,67 @@ class UrbanHeatLoader:
         columns |= _deprivation(
             sources[_GRDI].metadata["missing_files"], acquisition, geometries, details
         )
+        batch = _batch(ctx, region, upstreams, columns, details, [start, end])
+        # a reused run never opens it: declared, it survives the run's pruning
+        batch.required_artifacts.append(ac.required_artifact(zones, ["lcz.tif"]))
+        return batch
 
-        def obs(feature: Any, attribute: str, **value: Any) -> ObservationWrite:
-            return ObservationWrite(
-                feature_id=feature.id,
-                source_id=ctx.source_id,
-                ingestion_run_id=ctx.ingestion_run_id,
-                attribute_key=attribute,
-                valid_from=ctx.started_at,
-                lineage_json={"hot_season": details["hot_season"]},
-                **value,
-            )
 
-        out = [
-            obs(region, key, value_type="text", value_text=day)
-            for key, day in zip(_SEASON_KEYS, (start, end), strict=True)
-        ]
-        written = []
-        for key, (unit, values) in columns.items():
-            if not np.isfinite(values).any():
-                continue
-            written.append(key)
-            out += [
-                obs(
-                    cell,
-                    key,
-                    value_type="numeric",
-                    value_numeric=float(value) if np.isfinite(value) else None,
-                    quality_flag="ok" if np.isfinite(value) else "null",
-                    unit=unit,
-                )
-                for cell, value in zip(cells, values, strict=True)
-            ]
-        # these rows sit on features other loaders keep: an unwritten key would otherwise
-        # stay current from an earlier run, and keep its indicators scheduled
-        return CuratedWriteBatch(
-            observations=out,
-            retired_observation_scopes=[
-                ("grid_cell", key) for key in _CELL_KEYS if key not in written
-            ],
-            details_json=details | {"keys_written": written},
-            # a reused run never opens it: declared, it survives the run's pruning
-            required_artifacts=[ac.required_artifact(zones, ["lcz.tif"])],
+def _batch(
+    ctx: LoaderContext,
+    region: Any,
+    upstreams: dict[str, Any],
+    columns: dict[str, tuple[str, np.ndarray]],
+    details: dict[str, Any],
+    season: list[str],
+) -> CuratedWriteBatch:
+    """The season on the region and each column (its unit and per-cell values, in
+    the raster grid's order) on the cells; every cell key not written retired."""
+    cells = _cells(upstreams["raster_grid"])
+
+    def obs(feature: Any, attribute: str, **value: Any) -> ObservationWrite:
+        return ObservationWrite(
+            feature_id=feature.id,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+            attribute_key=attribute,
+            valid_from=ctx.started_at,
+            lineage_json={"hot_season": season},
+            **value,
         )
+
+    out = [
+        obs(region, key, value_type="text", value_text=day)
+        for key, day in zip(_SEASON_KEYS, season, strict=True)
+    ]
+    written = []
+    for key, (unit, values) in columns.items():
+        if not np.isfinite(values).any():
+            continue
+        written.append(key)
+        out += [
+            obs(
+                cell,
+                key,
+                value_type="numeric",
+                value_numeric=float(value) if np.isfinite(value) else None,
+                quality_flag="ok" if np.isfinite(value) else "null",
+                unit=unit,
+            )
+            for cell, value in zip(cells, values, strict=True)
+        ]
+    # these rows sit on features other loaders keep: an unwritten key would otherwise
+    # stay current from an earlier run, and keep its indicators scheduled; each
+    # method's keys the other does not write go the same way
+    return CuratedWriteBatch(
+        observations=out,
+        retired_observation_scopes=[
+            ("grid_cell", key)
+            for key in (*_CELL_KEYS, *_RESULT_KEYS)
+            if key not in written
+        ],
+        details_json=details | {"keys_written": written},
+    )
 
 
 __all__ = [

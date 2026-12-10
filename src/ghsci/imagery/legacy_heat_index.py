@@ -173,7 +173,7 @@ def index(
     ranges: Mapping[str, Range] | None = None,
 ) -> Index:
     """Legacy's index from ``layers[key][grid]``, for the keys of ``INPUTS`` the run
-    has. ``grids`` are legacy's (``legacy_heat.grids``); ``region`` and ``buffer`` are
+    has. ``grids`` are legacy's (``legacy_grid.grids``); ``region`` and ``buffer`` are
     in the cells' CRS; ``land`` is the cells' land share, 0 to 100.
 
     An input absent from ``layers``, or with no range, is left out of its sub-index.

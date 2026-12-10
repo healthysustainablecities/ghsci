@@ -5,7 +5,7 @@
 The scenes are legacy's: Landsat 8 alone, Level-2 temperature and top-of-atmosphere
 albedo (from USGS with an account, else surface reflectance), and Sentinel-2 under 90 %
 cloud with the QA60 mask. The layer is written on legacy's two grids, ``cells.tif`` and
-``lattice.tif``, each band with its mask (``ghsci.imagery.legacy_heat.write_grids``).
+``lattice.tif``, each band with its mask (``ghsci.imagery.legacy_grid.write_grids``).
 
 - ``legacy_open``: Planetary Computer's Landsat 8 and Earth Search's Sentinel-2, read
   as Earth Engine reads them (``ghsci.imagery.legacy_heat``); the Landsat 8 scenes
@@ -220,18 +220,18 @@ def derive(
     cls: Any, ctx: LoaderContext, p: Any, upstreams: dict[str, Any], src: ResolvedSource
 ) -> CuratedWriteBatch:
     """The layer on legacy's two grids, built once per pin."""
-    from ghsci.imagery import heat_ee, layers, legacy_heat
+    from ghsci.imagery import heat_ee, layers, legacy_grid
     from ghsci.imagery.read import block_store
     from ghsci.spatial.geo import reproject
 
     region, buffered = _regions(p)
-    points = legacy_heat.grids(
+    points = legacy_grid.grids(
         reproject(region, src_crs="EPSG:4326", dst_crs=p.metric_crs),
         reproject(buffered, src_crs="EPSG:4326", dst_crs=p.metric_crs),
         p.metric_crs,
         p.legacy_scale_m,
     )
-    grids = {name: legacy_heat.raster_grid(pts) for name, pts in points.items()}
+    grids = {name: legacy_grid.raster_grid(pts) for name, pts in points.items()}
     ids: dict[str, list[str]] = src.metadata["scene_ids"]
     scene_ids = sorted(i for sensor in ids.values() for i in sensor)
     earth_engine = p.method == "legacy_ee"
@@ -258,7 +258,7 @@ def derive(
             return {}
         with block_store(ctx) as blocks:
             season, found = _open_layers(cls, p, src, points, blocks)
-        legacy_heat.write_grids(season, points, staging)
+        legacy_grid.write_grids(season, points, staging)
         return {"found": found}
 
     cached = layers.build_layer(

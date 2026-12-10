@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from shapely.geometry import box
 
-from ghsci.imagery import legacy_heat
+from ghsci.imagery import legacy_grid
 from ghsci.imagery.ee_emulation import Layer, Points
 from ghsci.imagery.legacy_heat_index import (
     INPUTS,
@@ -28,7 +28,7 @@ CRS = "EPSG:32628"
 #: Four whole 1 km cells; the buffer adds a ring of cells that do not touch the region.
 REGION = box(458_000, 3_110_000, 460_000, 3_112_000)
 BUFFER = REGION.buffer(500)
-GRIDS = legacy_heat.grids(REGION, BUFFER, CRS)
+GRIDS = legacy_grid.grids(REGION, BUFFER, CRS)
 CELLS = GRIDS["cells"]
 INSIDE = covered(CELLS, REGION) > 0
 LAND = np.full(CELLS.x.shape, 100.0)

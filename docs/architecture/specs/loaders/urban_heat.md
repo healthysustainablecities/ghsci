@@ -6,19 +6,25 @@ provider: derived
 standardized_contract: raster_v1
 transformation_steps: [derive]
 upstream_loaders: [landsat_hot_season, raster_grid, region, s2_hot_season]
-optional_upstream_loaders: []
+optional_upstream_loaders: [heat_season]
 produces_feature_types: []
 produces_relationship_kinds: []
-produces_observation_keys: [albedo, albedo_cell, cdr, heat_land_share, hot_season_end, hot_season_start, imr, lcz_rank, lst_c, lst_c_cell, ndbi, ndbi_cell, ndvi_hot, ndvi_hot_cell, pop_density, popv_pct, shdi]
+produces_observation_keys: [albedo, albedo_cell, cdr, heat_land_share, hot_season_end, hot_season_start, imr, lcz_rank, legacy_adaptive_capability_index, legacy_exposure_index, legacy_guhvi, legacy_guhvi_class, legacy_sensitivity_index, lst_c, lst_c_cell, ndbi, ndbi_cell, ndvi_hot, ndvi_hot_cell, pop_density, popv_pct, shdi]
 parameters_model: UrbanHeatLoaderParams
 parameters_fields:
   [
     acquisition_region_record_ref,
     age_countries,
+    buffer_m,
+    buffered_wkt,
     fetch_cache_dir,
+    legacy_scale_m,
+    method,
     metric_crs,
     region_record_ref,
+    region_wkt,
     scale_m,
+    window,
     year,
   ]
 expectation_set: UrbanHeatExpectations
@@ -48,7 +54,7 @@ through `ghsci.imagery.layers.Layer`. The season is theirs too.
   deployment keeps
 - **Standardized contract** — `raster_v1`
 - **Required upstreams** — `region`, `raster_grid`, `landsat_hot_season`, `s2_hot_season`
-- **Optional upstreams** — none
+- **Optional upstreams** — `heat_season` (read under the legacy methods only)
 - **Produces** — no features or relationships; observations `lst_c` (°C), `albedo`,
   `ndvi_hot`, `ndbi`, `pop_density` (people per km²), `lcz_rank` (1 to 17), `popv_pct` (percent)
   `cdr` (children per 100 people aged 15 to 64), `shdi` and `imr` (0 to 100, higher meaning
@@ -80,6 +86,16 @@ through `ghsci.imagery.layers.Layer`. The season is theirs too.
 
 The season (`urban_heat.season`, `season_start_month`) and the Sentinel-2 catalogue are the
 layer loaders' parameters.
+
+Not set by the resolver yet (heat's legacy methods, ADR 0025):
+
+| Field | Type | Default | Semantics |
+| ----- | ---- | ------- | --------- |
+| `method` | `reviewed` \| `legacy_open` \| `legacy_ee` | `reviewed` | `reviewed` is the published profile; the others run legacy's index (see "Legacy methods"). |
+| `window` | `[str, str]` \| `None` | `None` | Injected under a legacy method: `heat_season`'s window. |
+| `legacy_scale_m` | `float` \| `None` | `None` | Injected under a legacy method: legacy's grid side, `heat_season`'s. |
+| `region_wkt`, `buffered_wkt` | `str` \| `None` | `None` | Injected under a legacy method: the region and the acquisition region (EPSG:4326). |
+| `buffer_m` | `float` \| `None` | `None` | Injected under a legacy method: the region's buffer, from the buffered region feature (0 without one). |
 
 ## 4. Behavior
 
@@ -178,6 +194,45 @@ The single `derive` step:
     gave a clear pixel (all four copied from the layers' features), the metric CRS, the scale, the size of the Sentinel-2 pixels read
     (`sentinel2_resolution_m`), the zone map's version and cache outcome,
     WorldPop's release, year and countries, GRDI's version and missing files, and `keys_written`.
+
+Each method retires the keys it does not write, the other method's included: `reviewed`
+retires legacy's five results, a legacy method the own-pixel keys.
+
+### Legacy methods
+
+Under `legacy_open` or `legacy_ee` (not selectable before the release) the loader reads
+`heat_season` (its optional upstream; without it, or without `metric_crs`,
+`resolve_runtime_params` raises `ValueError` naming it) and runs legacy's index on
+legacy's two grids (`ghsci.imagery.legacy_grid`) at `heat_season`'s scale:
+
+- the four satellite layers from the composites' `cells.tif` and `lattice.tif`; a
+  composite built for another season or other grids is refused (`ValueError` naming it);
+- population density from `raster_grid`, as under `reviewed`;
+- the climate zone rank, the vulnerable share, the child dependency ratio, SHDI, IMR and
+  each cell's land share from `ghsci.imagery.heat_inputs`: under `legacy_open` Zenodo's
+  zone map, WorldPop R2025A, the operator's GRDI copy and OpenStreetMap's water polygons;
+  under `legacy_ee` legacy's Earth Engine recipes (`RUB/RUBCLIM/LCZ`, `WorldPop/GP/100m`,
+  the `GUHVI` SHDI, IMR and coastline assets), whose ranges (all inputs but population)
+  come from Earth Engine in one request;
+- `legacy_heat_index.index` turns them into scores, the three sub-indices, the index and
+  its quintile classes. A project cell takes the coverage-weighted mean of the legacy
+  cells it touches; the class and the zone rank the one covering most of it.
+
+It writes the inputs under `reviewed`'s keys (no own-pixel keys) and legacy's results as
+`legacy_exposure_index`, `legacy_sensitivity_index`, `legacy_adaptive_capability_index`,
+`legacy_guhvi` and `legacy_guhvi_class`. Without SHDI and IMR legacy has no adaptive
+capability, index or class: those keys are retired and `details_json.no_index` says why.
+`details_json` also holds the method, CRS, scale, window, the inputs read, the
+composites' scene ids per collection, the ranges, the quintiles and
+`not_checked_against_legacy` (why the run is outside what was measured against legacy,
+or `null`).
+
+Pins: every part's selector holds the method and scale (`urban_heat_*_legacy_v1`). Under
+`legacy_open`: `grdi`, `lcz`, `age_structure/<ISO3>` as under `reviewed`, and `water`
+(the kept download's day and SHA-256). Under `legacy_ee`: `heat_assets` (the assets'
+`updateTime`), `lcz` and `age_structure` (the image ids over the buffer's bounds). A
+pinned part reads nothing when resolved; `derive` checks it is still served and fails
+with `SourcePinUnavailable` naming the dataset when it is not.
 
 ## 5. Validation & expectations
 

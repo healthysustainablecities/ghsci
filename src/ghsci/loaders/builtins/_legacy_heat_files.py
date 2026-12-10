@@ -25,7 +25,7 @@ WATER_URL = "https://osmdata.openstreetmap.de/download/water-polygons-split-4326
 _ZIP = "water-polygons-split-4326.zip"
 _SHAPEFILE = "water-polygons-split-4326/water_polygons.shp"
 _DAY = "downloaded_on.txt"
-_KIND = "osm_water_polygons"
+KIND = "osm_water_polygons"
 _TIMEOUT_S = 120.0
 _RETRY = RetryPolicy(max_attempts=5, initial_delay_seconds=5.0)
 
@@ -38,6 +38,21 @@ def water_polygons(ctx: LoaderContext) -> tuple[str, str]:
     """The water polygons as a path GDAL reads from inside the kept zip, and the day
     (ISO) they were downloaded. Downloaded when absent, and again only when the
     operator asks for fresh sources: a repair rebuilds outputs, not this."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    return water_polygons_at(
+        ac.durable_base(ctx, KIND, tier=1),
+        cache_enabled=ctx.cache_enabled,
+        cache_catalog_path=ctx.cache_catalog_path,
+        force=ctx.source_update_mode == "force_redownload",
+    )
+
+
+def water_polygons_at(
+    base: Path, *, cache_enabled: bool, cache_catalog_path: Path | None, force: bool
+) -> tuple[str, str]:
+    """``water_polygons`` kept under ``base``, the shared download store's folder for
+    them: what resolving a source reads, with no run's context."""
     from ghsci.loaders import _artifact_cache as ac
 
     def build(staging: Path) -> None:
@@ -53,18 +68,19 @@ def water_polygons(ctx: LoaderContext) -> tuple[str, str]:
         )
         (staging / _DAY).write_text(_today())
 
-    key = ac.fingerprint(_KIND, WATER_URL)
-    cached = ac.get_or_build_cached(
-        ctx,
-        ac.durable_base(ctx, _KIND, tier=1) / key[:16],
-        [_ZIP, _DAY],
-        build,
+    key = ac.fingerprint(KIND, WATER_URL)
+    cached = ac.get_or_build_cached_at(
+        cache_enabled=cache_enabled,
+        cache_catalog_path=cache_catalog_path,
+        landing_dir=base / key[:16],
+        members=[_ZIP, _DAY],
+        build=build,
         artifact_key=key,
-        artifact_kind=_KIND,
+        artifact_kind=KIND,
         producer="ghsci.loaders.urban_heat",
         producer_version="1",
         input_manifest={"url": WATER_URL},
-        force=ctx.source_update_mode == "force_redownload",
+        force=force,
     )
     return (
         f"/vsizip/{cached.root_path / _ZIP}/{_SHAPEFILE}",
@@ -81,9 +97,13 @@ def _digest(zip_path: Path, size: int, mtime_ns: int) -> str:
 def water_identity(ctx: LoaderContext) -> tuple[str, str]:
     """``water_polygons``' path and the identity a pin holds: the day of the download
     and the SHA-256 of the kept zip, hashed once per process per file."""
-    path, day = water_polygons(ctx)
+    return identity_of(*water_polygons(ctx))
+
+
+def identity_of(path: str, day: str) -> tuple[str, str]:
+    """``path`` (as ``water_polygons`` gives it) and its identity."""
     zip_path = Path(path.removeprefix("/vsizip/").split(f"/{_SHAPEFILE}")[0])
     stat = zip_path.stat()
     return path, tagged_digest(
-        _KIND, day, _digest(zip_path, stat.st_size, stat.st_mtime_ns)
+        KIND, day, _digest(zip_path, stat.st_size, stat.st_mtime_ns)
     )

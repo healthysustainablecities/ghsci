@@ -254,7 +254,7 @@ def build(
 ) -> list[str]:
     """``layer``'s season on each of ``grids``, as ``dest/<grid>.tif``: each band's
     value (NaN where Earth Engine has none) then its mask, float64, as
-    ``legacy_heat.write_grids`` writes them. Returns the bands' names."""
+    ``legacy_grid.write_grids`` writes them. Returns the bands' names."""
     return _export(
         dict(zip(BANDS[layer], _means(layer, window, g, ids), strict=True)),
         grids,

@@ -97,11 +97,11 @@ def ee_inputs(
     the land share from legacy's coastline polygons (written to ``dest``) and the
     inputs' ranges from Earth Engine. ``g`` are ``heat_ee.geometries``; ``ids`` the
     pinned images of the composites' collections and of ``lcz`` and ``worldpop``."""
-    from ghsci.imagery import heat_ee, legacy_heat
+    from ghsci.imagery import heat_ee, legacy_grid
 
-    grids = {name: legacy_heat.raster_grid(p) for name, p in points.items()}
+    grids = {name: legacy_grid.raster_grid(p) for name, p in points.items()}
     bands = heat_ee.inputs(ids, grids, dest)
-    layers = legacy_heat.read_files(bands, {n: dest / f"{n}.tif" for n in grids})
+    layers = legacy_grid.read_files(bands, {n: dest / f"{n}.tif" for n in grids})
     water = dest / "water.geojson"
     water.write_text(json.dumps(heat_ee.water(g)))
     land = legacy_heat_inputs.land_share(

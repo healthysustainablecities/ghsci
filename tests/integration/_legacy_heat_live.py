@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ghsci.imagery import landsat, legacy_heat, read, sentinel2
+from ghsci.imagery import landsat, legacy_grid, legacy_heat, read, sentinel2
 from ghsci.imagery import legacy_reference as lr
 from ghsci.imagery.ee_emulation import Points
 from tests._support import sentinel2 as s2
@@ -89,7 +89,7 @@ def city_setup(city: str) -> dict[str, Any]:
         "buffer_bbox": tuple(float(v) for v in in_degrees.total_bounds),
         "lon": float(frame.to_crs(4326).geometry.union_all().centroid.x),
         "bbox": tuple(float(v) for v in frame.to_crs(4326).total_bounds),
-        "grids": legacy_heat.grids(region, buffer, crs),
+        "grids": legacy_grid.grids(region, buffer, crs),
         "season": tuple(
             str(reference[column].iloc[0])[:10]
             for column in ("hottest_start_date", "hottest_end_date")

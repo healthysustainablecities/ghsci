@@ -114,7 +114,7 @@ class HeatSeasonLoader:
         force_refresh: bool = False,
     ) -> dict[str, Any]:
         """The region, its buffer and legacy's scale, which the selector needs."""
-        from ghsci.imagery import legacy_heat
+        from ghsci.imagery import legacy_grid
         from ghsci.spatial.geo import reproject
 
         p = cls.PARAMS.model_validate(params)
@@ -130,7 +130,7 @@ class HeatSeasonLoader:
         return params | {
             "region_wkt": region.wkt,
             "buffered_wkt": buffered.wkt,
-            "scale_m": legacy_heat.scale_m(metric),
+            "scale_m": legacy_grid.scale_m(metric),
         }
 
     @classmethod

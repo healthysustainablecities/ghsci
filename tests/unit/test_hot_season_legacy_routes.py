@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from ghsci.imagery import heat_ee, landsat, legacy_heat, sentinel2
+from ghsci.imagery import heat_ee, landsat, legacy_grid, legacy_heat, sentinel2
 from ghsci.imagery.layers import Layer
 from ghsci.loaders.builtins.hot_season import LandsatHotSeasonLoader, S2HotSeasonLoader
 from ghsci.loaders.types import ResolvedSource
@@ -259,7 +259,7 @@ def test_open_route_writes_two_grids(
     assert set(layer.meta["grid"]) == {"cells", "lattice"}
     assert layer.path is not None and layer.path.name == "cells.tif"
     assert layer.file("lattice").exists()
-    assert legacy_heat.read_grids(layer)[bands[0]]["cells"][0][0, 0] == 1.5
+    assert legacy_grid.read_grids(layer)[bands[0]]["cells"][0][0, 0] == 1.5
     assert len(open_data["search"]) == 1 and source.metadata["season"] == {
         "start": WINDOW[0],
         "end": WINDOW[1],
@@ -289,8 +289,8 @@ def test_ee_route_builds_from_pinned_ids(
 
     def build(layer: str, window: Any, g: Any, ids: Any, grids: Any, dest: Path) -> Any:
         built.append((layer, tuple(window), ids))
-        points = {n: legacy_heat.grids(*_metric(), s2.CRS, 100.0)[n] for n in grids}
-        return legacy_heat.write_grids(
+        points = {n: legacy_grid.grids(*_metric(), s2.CRS, 100.0)[n] for n in grids}
+        return legacy_grid.write_grids(
             _layers(heat_ee.BANDS[layer], points), points, dest
         )
 

@@ -1,0 +1,470 @@
+"""The heat loader under heat's legacy methods (``legacy_open``, ``legacy_ee``, ADR 0019):
+legacy's inputs on legacy's two grids, its arithmetic, and its results on the project's
+cells.
+
+The season and the four satellite layers are ``heat_season``'s and the two composites'
+(``_hot_season_legacy``), read from their files on legacy's grids; the loader refuses
+composites built for another season or grid. Heat's other inputs come from
+``ghsci.imagery.heat_inputs`` per route; population from the project's own layer
+(``_heat_population``). ``ghsci.imagery.legacy_heat_index`` turns them into scores,
+sub-indices, the index and its classes. A project cell then takes the coverage-weighted
+mean of the legacy cells it touches, and for the class and the climate zone the one
+covering most of it.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from shapely import wkt
+
+from ghsci.loaders.builtins._layer_roles import LANDSAT_HOT_SEASON, S2_HOT_SEASON
+from ghsci.loaders.pins import URBAN_HEAT_DATASETS, SourcePinUnavailable, require_held
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from ghsci.imagery.ee_emulation import Layer, Points
+    from ghsci.imagery.heat_inputs import Inputs
+    from ghsci.imagery.layers import Layer as LayerFile
+    from ghsci.imagery.legacy_heat_index import Index
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
+    from ghsci.loaders.types import LoaderContext, ResolvedSource
+
+#: Legacy's own results, by its name for them: the observation the loader writes. The
+#: index kernels publish these at the release.
+LEGACY_RESULT_KEYS = {
+    "hei": "legacy_exposure_index",
+    "hsi": "legacy_sensitivity_index",
+    "aci": "legacy_adaptive_capability_index",
+    "guhvi": "legacy_guhvi",
+    "guhvi_class": "legacy_guhvi_class",
+}
+_RESULT_UNITS = {"guhvi_class": "index"}
+#: Taken to a project cell as the value covering most of it, not as a mean.
+_BY_MAJORITY = ("lcz", "guhvi_class")
+_COMPOSITES = (LANDSAT_HOT_SEASON, S2_HOT_SEASON)
+_NO_INDEX = (
+    "no deprivation (shdi, imr) for the region: legacy writes no adaptive "
+    "capability, index or class without it"
+)
+
+
+def runtime(
+    p: UrbanHeatLoaderParams, params: dict[str, Any], upstreams: dict[str, Any]
+) -> dict[str, Any]:
+    """``heat_season``'s window and scale, the region and its buffer: refused without
+    ``heat_season`` or a metric CRS, as the composites refuse."""
+    from ghsci.loaders.builtins import _upstreams
+    from ghsci.loaders.builtins._layer_roles import HEAT_SEASON, scale_of, window_of
+
+    if HEAT_SEASON not in upstreams:
+        raise ValueError(
+            f"urban_heat under {p.method} needs {HEAT_SEASON}'s window; "
+            f"{HEAT_SEASON} did not run"
+        )
+    if p.metric_crs is None:
+        raise ValueError(f"urban_heat under {p.method} needs metric_crs")
+    region = _upstreams.region_polygon(
+        upstreams["region"], p.region_record_ref, loader_name="UrbanHeatLoader"
+    )
+    buffered = _upstreams.region_feature(
+        upstreams["region"],
+        p.acquisition_region_record_ref,
+        loader_name="UrbanHeatLoader",
+    )
+    season = upstreams[HEAT_SEASON]
+    return params | {
+        "window": window_of(season),
+        "legacy_scale_m": scale_of(season),
+        "region_wkt": region.wkt,
+        "buffered_wkt": _upstreams.decode_wkb_hex(buffered.geometry_wkb_hex).wkt,
+        "buffer_m": float((buffered.attributes_json or {}).get("buffer_m", 0.0)),
+    }
+
+
+def selectors(p: UrbanHeatLoaderParams) -> dict[str, str]:
+    """What chooses heat's own inputs under a legacy method: each holds the method
+    and legacy's scale. Under ``legacy_ee`` the collections are named by what they
+    hold over the buffer's bounds."""
+    from ghsci._hashing import tagged_digest
+    from ghsci.imagery import lcz
+    from ghsci.loaders.builtins import _age_structure, _grdi
+    from ghsci.loaders.builtins._legacy_heat_files import WATER_URL
+
+    how = (p.method, p.legacy_scale_m)
+    if p.method == "legacy_ee":
+        from ghsci.imagery import heat_ee
+
+        bounds = [float(b) for b in _regions(p)[1].bounds]
+        return {
+            "heat_assets": tagged_digest(
+                "urban_heat_heat_assets_legacy_v1", sorted(heat_ee.ASSETS.items()), *how
+            ),
+            "lcz": tagged_digest("urban_heat_lcz_legacy_v1", heat_ee.LCZ, bounds, *how),
+            "age_structure": tagged_digest(
+                "urban_heat_age_structure_legacy_v1", heat_ee.WORLDPOP, bounds, *how
+            ),
+        }
+    if p.age_countries is None:
+        raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
+    year = min(p.year, _age_structure.LAST_YEAR)
+    return {
+        "grdi": tagged_digest("urban_heat_grdi_legacy_v1", _grdi.VERSION, p.year, *how),
+        "lcz": tagged_digest("urban_heat_lcz_legacy_v1", lcz.URL, lcz.VERSION, *how),
+        **{
+            f"age_structure/{iso3}": tagged_digest(
+                "urban_heat_age_structure_legacy_v1",
+                _age_structure.URL,
+                _age_structure.RELEASE,
+                year,
+                iso3,
+                *how,
+            )
+            for iso3 in p.age_countries
+        },
+        "water": tagged_digest("urban_heat_water_legacy_v1", WATER_URL, *how),
+    }
+
+
+def _resolved(
+    key: str, uri: str, identity: str, provider: str, **metadata: Any
+) -> ResolvedSource:
+    from datetime import UTC, datetime
+
+    from ghsci.loaders.types import ResolvedSource
+
+    return ResolvedSource(
+        source_key=key,
+        provider=provider,
+        source_uri=uri,
+        identity_sha256=identity,
+        resolved_at=datetime.now(UTC),
+        metadata=metadata,
+    )
+
+
+def ee_sources(
+    p: UrbanHeatLoaderParams, pinned: Mapping[str, ResolvedSource]
+) -> dict[str, ResolvedSource]:
+    """``legacy_ee``'s pins: the assets' update times and each collection's image ids.
+    A pinned part reads nothing; ``derive`` checks it is still served."""
+    from ghsci._hashing import tagged_digest
+    from ghsci.imagery import heat_ee
+
+    keys = selectors(p)
+    found = {part: pin for part, pin in pinned.items() if part in keys}
+    if set(found) == set(keys):
+        return found
+    g = heat_ee.geometries(*_regions(p))
+    if "heat_assets" not in found:
+        versions = heat_ee.asset_versions()
+        found["heat_assets"] = _resolved(
+            keys["heat_assets"],
+            "earthengine.googleapis.com",
+            tagged_digest("guhvi_assets", versions),
+            "earth_engine",
+            versions=versions,
+        )
+    for part, name in (("lcz", "lcz"), ("age_structure", "worldpop")):
+        if part not in found:
+            ids = heat_ee.collection_ids(name, g)  # type: ignore[arg-type]
+            found[part] = _resolved(
+                keys[part],
+                heat_ee.LCZ if name == "lcz" else heat_ee.WORLDPOP,
+                tagged_digest(f"{name}_images", ids),
+                "earth_engine",
+                ids=ids,
+            )
+    return found
+
+
+def water_source(
+    p: UrbanHeatLoaderParams,
+    pin: ResolvedSource | None,
+    *,
+    cache_catalog_path: Path | None,
+    cache_enabled: bool,
+    force: bool,
+) -> ResolvedSource:
+    """``legacy_open``'s water polygons, by the kept download's identity. A pin reads
+    nothing here; ``derive`` checks the kept file is still the pinned one."""
+    from ghsci.loaders.builtins import _legacy_heat_files as files
+
+    if pin is not None:
+        return pin
+    if p.fetch_cache_dir is None or not cache_enabled:
+        raise ValueError(
+            "urban_heat under legacy_open keeps the water polygons (864 MB) in the "
+            "shared download store, and this run has none"
+        )
+    path, day = files.water_polygons_at(
+        Path(p.fetch_cache_dir) / files.KIND,
+        cache_enabled=cache_enabled,
+        cache_catalog_path=cache_catalog_path,
+        force=force,
+    )
+    return _resolved(
+        selectors(p)["water"],
+        files.WATER_URL,
+        files.identity_of(path, day)[1],
+        "osmdata",
+        downloaded_on=day,
+    )
+
+
+@dataclass(frozen=True, eq=False)
+class LegacyRun:
+    """Legacy's inputs and results on its own two grids, in ``metric_crs``, before they
+    go on the project's cells."""
+
+    metric_crs: str
+    grids: dict[str, Points]
+    region_m: Any
+    buffer_m: Any
+    layers: dict[str, dict[str, Layer]]
+    land: np.ndarray
+    index: Index
+
+
+def _composites(
+    p: UrbanHeatLoaderParams, upstreams: dict[str, Any], points: dict[str, Points]
+) -> dict[str, LayerFile]:
+    """The two composites, refused when built for another season or other grids than
+    this run's: a drift is a bug or a stale layer, never resampled."""
+    from ghsci.imagery import legacy_grid
+    from ghsci.imagery.layers import Layer as LayerFile
+
+    found = {}
+    for role in _COMPOSITES:
+        layer = LayerFile.from_upstream(upstreams[role], role)
+        if list(layer.period) != list(p.window or ()):
+            raise ValueError(
+                f"{role} was built for the season {layer.period}, not heat_season's "
+                f"{list(p.window or ())}: run it again"
+            )
+        for name, grid in points.items():
+            if layer.meta.get("grid", {}).get(name) != dict(
+                legacy_grid.raster_grid(grid).__dict__
+            ):
+                raise ValueError(
+                    f"{role} was built on another {name} grid than legacy's for this "
+                    "region and scale: run it again"
+                )
+        found[role] = layer
+    return found
+
+
+def _open(
+    ctx: LoaderContext,
+    p: UrbanHeatLoaderParams,
+    sources: dict[str, ResolvedSource],
+    points: dict[str, Points],
+    region_m: Any,
+    details: dict[str, Any],
+) -> Inputs:
+    from ghsci.imagery import heat_inputs
+    from ghsci.loaders.builtins import _grdi, urban_heat
+    from ghsci.loaders.builtins._legacy_heat_files import water_identity
+
+    region, buffered = _regions(p)
+    ages = urban_heat._age_bands(ctx, p, sources, buffered, details)  # noqa: SLF001
+    missing = sources["grdi"].metadata["missing_files"]
+    details["grdi"] = {"version": _grdi.VERSION, "missing_files": missing}
+    grdi = (
+        None
+        if missing
+        else {key: _grdi.verified(_grdi.directory(), key) for key in _grdi.LAYERS}
+    )
+    water, identity = water_identity(ctx)
+    if identity != sources["water"].identity_sha256:
+        raise SourcePinUnavailable(
+            URBAN_HEAT_DATASETS["water"],
+            "the copy this project was prepared from was downloaded again since",
+        )
+    return heat_inputs.open_inputs(
+        points,
+        region_m,
+        float(region.centroid.x),
+        ages=ages,
+        grdi=grdi,
+        water=water,
+    )
+
+
+def _earth_engine(
+    p: UrbanHeatLoaderParams,
+    sources: dict[str, ResolvedSource],
+    points: dict[str, Points],
+    region_m: Any,
+    composites: dict[str, LayerFile],
+) -> Inputs:
+    from ghsci.imagery import heat_ee, heat_inputs
+
+    g = heat_ee.geometries(*_regions(p))
+    if heat_ee.asset_versions() != sources["heat_assets"].metadata["versions"]:
+        raise SourcePinUnavailable(
+            URBAN_HEAT_DATASETS["heat_assets"], "an asset was updated since"
+        )
+    ids: dict[str, list[str]] = {}
+    for layer in composites.values():
+        ids |= layer.meta["scene_ids_by_collection"]
+    for part, name in (("lcz", "lcz"), ("age_structure", "worldpop")):
+        wanted = list(sources[part].metadata["ids"])
+        require_held(
+            URBAN_HEAT_DATASETS[part],
+            wanted,
+            heat_ee.collection_ids(name, g),  # type: ignore[arg-type]
+        )
+        ids[name] = wanted
+    with tempfile.TemporaryDirectory() as tmp:
+        return heat_inputs.ee_inputs(
+            g,
+            ids,
+            points,
+            region_m,
+            Path(tmp),
+            window=(p.window or ("", ""))[:2],
+            scale_m=float(p.legacy_scale_m or 0.0),
+        )
+
+
+def gather(
+    ctx: LoaderContext,
+    p: UrbanHeatLoaderParams,
+    sources: dict[str, ResolvedSource],
+    points: dict[str, Points],
+    region_m: Any,
+    composites: dict[str, LayerFile],
+    details: dict[str, Any],
+) -> Inputs:
+    """Heat's own inputs on legacy's grids, by the run's method, from its pins."""
+    if p.method == "legacy_ee":
+        return _earth_engine(p, sources, points, region_m, composites)
+    return _open(ctx, p, sources, points, region_m, details)
+
+
+def _regions(p: UrbanHeatLoaderParams) -> tuple[Any, Any]:
+    """The region and its buffer (EPSG:4326), as ``resolve_runtime_params`` read them."""
+    if p.region_wkt is None or p.buffered_wkt is None:
+        raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
+    return wkt.loads(p.region_wkt), wkt.loads(p.buffered_wkt)
+
+
+def legacy_run(
+    ctx: LoaderContext,
+    p: UrbanHeatLoaderParams,
+    upstreams: dict[str, Any],
+    sources: dict[str, ResolvedSource],
+    details: dict[str, Any],
+) -> LegacyRun:
+    """Legacy's inputs gathered and its arithmetic run, on legacy's grids. ``details``
+    gains what the run read, its ranges and quintiles, and why it is not checked
+    against legacy when it is not."""
+    from ghsci.imagery import legacy_grid
+    from ghsci.imagery.legacy_heat_index import index
+    from ghsci.loaders.builtins import _heat_population, urban_heat
+    from ghsci.spatial.geo import reproject
+
+    if p.metric_crs is None or p.legacy_scale_m is None:
+        raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
+    region, buffered = _regions(p)
+    region_m, buffer_m = (
+        reproject(shape, src_crs="EPSG:4326", dst_crs=p.metric_crs)
+        for shape in (region, buffered)
+    )
+    points = legacy_grid.grids(region_m, buffer_m, p.metric_crs, p.legacy_scale_m)
+    composites = _composites(p, upstreams, points)
+    satellite = {
+        key: grids
+        for role in _COMPOSITES
+        for key, grids in legacy_grid.read_grids(composites[role]).items()
+    }
+    people, geometries = urban_heat._people(upstreams["raster_grid"])  # noqa: SLF001
+    layers = {
+        "lst": satellite["lst"],
+        "lsa": satellite["albedo"],
+        "ndvi": satellite["ndvi"],
+        "ndbi": satellite["ndbi"],
+        "popd": _heat_population.density_on(people, geometries, points, p.metric_crs),
+    }
+    inputs = gather(ctx, p, sources, points, region_m, composites, details)
+    layers |= inputs.layers
+    ranges = {k: v for k, v in (inputs.ranges or {}).items() if v is not None}
+    found = index(layers, points, region_m, buffer_m, inputs.land, ranges=ranges)
+    details |= {
+        "method": p.method,
+        "metric_crs": p.metric_crs,
+        "scale_m": p.legacy_scale_m,
+        "hot_season": list(p.window or ()),
+        "inputs": inputs.details,
+        "scene_ids": {
+            role: layer.meta["scene_ids_by_collection"]
+            for role, layer in composites.items()
+        },
+        "ranges": {
+            key: None if scored_on is None else list(scored_on)
+            for key, scored_on in sorted(found.ranges.items())
+        },
+        "quintiles": None if found.quintiles is None else list(found.quintiles),
+        "not_checked_against_legacy": legacy_grid.unmeasured(
+            region, region_m.area / 1e6, p.year, p.buffer_m
+        ),
+    }
+    if not {"shdi", "imr"} <= set(layers):
+        details["no_index"] = _NO_INDEX
+    return LegacyRun(
+        metric_crs=p.metric_crs,
+        grids=points,
+        region_m=region_m,
+        buffer_m=buffer_m,
+        layers=layers,
+        land=inputs.land,
+        index=found,
+    )
+
+
+def derive(
+    ctx: LoaderContext,
+    p: UrbanHeatLoaderParams,
+    upstreams: dict[str, Any],
+    sources: dict[str, ResolvedSource],
+    details: dict[str, Any],
+) -> dict[str, tuple[str, np.ndarray]]:
+    """Per observation key, its unit and its value on each project cell (in the
+    raster grid's order): ``legacy_run``, then each project cell takes the
+    coverage-weighted mean of the legacy cells it touches, and for the class and the
+    climate zone the one covering most of it."""
+    from ghsci.imagery import legacy_grid
+    from ghsci.imagery.zonal import squares_to_cells
+    from ghsci.loaders.builtins import urban_heat
+
+    run = legacy_run(ctx, p, upstreams, sources, details)
+    _, geometries = urban_heat._people(upstreams["raster_grid"])  # noqa: SLF001
+    units = urban_heat._LEGACY_INPUTS | {  # noqa: SLF001
+        key: (name, _RESULT_UNITS.get(key, "score_0_100"))
+        for key, name in LEGACY_RESULT_KEYS.items()
+    }
+    on_cells = run.index.cells | {"land": run.index.cells["land"] / 100.0}
+    grid = legacy_grid.raster_grid(run.grids["cells"])
+    columns: dict[str, tuple[str, np.ndarray]] = {}
+    for op, keys in (
+        ("mean", [k for k in units if k in on_cells and k not in _BY_MAJORITY]),
+        ("mode", [k for k in _BY_MAJORITY if k in on_cells]),
+    ):
+        if not keys:
+            continue
+        stats = squares_to_cells(
+            np.stack([on_cells[key] for key in keys]), grid, geometries, op=op
+        )
+        for column, key in enumerate(keys):
+            name, unit = units[key]
+            columns[name] = (unit, stats[:, column])
+    return columns
+
+
+__all__ = ["LEGACY_RESULT_KEYS", "LegacyRun", "derive", "gather", "legacy_run"]

@@ -11,7 +11,7 @@ import pytest
 import shapely
 from shapely.geometry import box, mapping
 
-from ghsci.imagery import heat_inputs, legacy_heat, legacy_heat_inputs
+from ghsci.imagery import heat_inputs, legacy_grid, legacy_heat_inputs
 from ghsci.loaders.builtins import _heat_population
 from ghsci.spatial.geo import reproject
 
@@ -23,7 +23,7 @@ BUFFER = REGION.buffer(1600)
 
 
 def _grids() -> dict[str, Any]:
-    return legacy_heat.grids(REGION, BUFFER, CRS)
+    return legacy_grid.grids(REGION, BUFFER, CRS)
 
 
 def _constant(grids: dict[str, Any], value: float) -> dict[str, Any]:
@@ -124,7 +124,7 @@ def earth_engine(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     def inputs(ids: Any, raster_grids: Any, dest: Path) -> list[str]:
         assert set(raster_grids) == {"cells", "lattice"}
         keys = ("lcz", "popv", "cdr", "shdi", "imr")
-        return legacy_heat.write_grids(
+        return legacy_grid.write_grids(
             {k: _constant(grids, 3.0) for k in keys}, grids, dest
         )
 

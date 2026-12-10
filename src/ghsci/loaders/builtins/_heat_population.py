@@ -1,7 +1,7 @@
 """Population for the heat index, on any squares, from any population layer.
 
 Both heat methods read population here. The default method asks on its own lattice, the
-legacy method on legacy's two grids (``ghsci.imagery.legacy_heat.grids``). What comes in
+legacy method on legacy's two grids (``ghsci.imagery.legacy_grid.grids``). What comes in
 is already a population layer's output: the people in each of the project's cells, and
 the people per age group on a raster. Which product either came from is not known here,
 so a project that changes its population layer changes these figures and nothing else.

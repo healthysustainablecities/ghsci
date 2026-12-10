@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from shapely.geometry import box
 
-from ghsci.imagery import legacy_heat, planetary
+from ghsci.imagery import legacy_grid, legacy_heat, planetary
 from ghsci.imagery.ee_emulation import Points
 from ghsci.imagery.layers import Layer as LayerFile
 from ghsci.spatial.geo import reproject_coordinates
@@ -66,14 +66,14 @@ def _quality(*flagged: tuple[int, int, int]) -> np.ndarray:
 
 def test_the_cells_sit_on_multiples_of_1_km_and_the_lattice_on_its_degree() -> None:
     region = box(500_200.0, 5_000_300.0, 502_700.0, 5_001_900.0)
-    grids = legacy_heat.grids(region, region.buffer(1600.0), s2.CRS)
+    grids = legacy_grid.grids(region, region.buffer(1600.0), s2.CRS)
     cells, lattice = grids["cells"], grids["lattice"]
     assert (cells.crs, cells.res) == (s2.CRS, 1000.0)
     # the buffer runs from 498,600 to 504,300 east, and from 4,998,700 to 5,003,500 north
     assert cells.x[0].tolist() == [498_500.0 + 1000 * i for i in range(7)]
     assert cells.y[:, 0].tolist() == [5_003_500.0 - 1000 * i for i in range(6)]
-    assert (lattice.crs, lattice.res) == ("EPSG:4326", legacy_heat.DEGREE_KM)
-    steps = lattice.x[0] / legacy_heat.DEGREE_KM - 0.5
+    assert (lattice.crs, lattice.res) == ("EPSG:4326", legacy_grid.DEGREE_KM)
+    steps = lattice.x[0] / legacy_grid.DEGREE_KM - 0.5
     np.testing.assert_allclose(steps, np.round(steps), atol=1e-6)
     west, south, east, north = s2.utm_box(
         200, 2700
@@ -85,7 +85,7 @@ def test_the_cells_sit_on_multiples_of_1_km_and_the_lattice_on_its_degree() -> N
 def test_cells_sit_on_the_metric_crs() -> None:
     # Las Palmas's metric CRS is EPSG:5635, not UTM: legacy's squares are its multiples
     region = box(3_020_150.0, 1_950_420.0, 3_026_700.0, 1_957_010.0)
-    cells = legacy_heat.grids(region, region.buffer(1600.0), "EPSG:5635")["cells"]
+    cells = legacy_grid.grids(region, region.buffer(1600.0), "EPSG:5635")["cells"]
     assert cells.crs == "EPSG:5635"
     for centres in (cells.x, cells.y):
         corners = centres - 500.0
@@ -95,20 +95,20 @@ def test_cells_sit_on_the_metric_crs() -> None:
 def test_small_region_gets_100m_grids() -> None:
     side = 24.9**0.5 * 1000
     small = box(500_000.0, 5_000_000.0, 500_000.0 + side, 5_000_000.0 + side)
-    assert legacy_heat.scale_m(small) == 100.0
+    assert legacy_grid.scale_m(small) == 100.0
     side = 25.0**0.5 * 1000
     large = box(500_000.0, 5_000_000.0, 500_000.0 + side, 5_000_000.0 + side)
-    assert legacy_heat.scale_m(large) == 1000.0
-    grids = legacy_heat.grids(small, small.buffer(1600.0), s2.CRS, scale_m=100.0)
+    assert legacy_grid.scale_m(large) == 1000.0
+    grids = legacy_grid.grids(small, small.buffer(1600.0), s2.CRS, scale_m=100.0)
     assert grids["cells"].res == 100.0
-    assert grids["lattice"].res == pytest.approx(legacy_heat.DEGREE_KM / 10)
+    assert grids["lattice"].res == pytest.approx(legacy_grid.DEGREE_KM / 10)
     np.testing.assert_array_equal((grids["cells"].x - 50.0) % 100.0, 0.0)
 
 
 def test_raster_grid_centres_are_the_points() -> None:
     region = box(500_200.0, 5_000_300.0, 502_700.0, 5_001_900.0)
-    for points in legacy_heat.grids(region, region.buffer(1600.0), s2.CRS).values():
-        g = legacy_heat.raster_grid(points)
+    for points in legacy_grid.grids(region, region.buffer(1600.0), s2.CRS).values():
+        g = legacy_grid.raster_grid(points)
         assert (g.crs, g.res) == (points.crs, points.res)
         assert (g.height, g.width) == points.x.shape
         cols, rows = np.meshgrid(np.arange(g.width), np.arange(g.height))
@@ -219,7 +219,7 @@ def test_the_lattice_reads_a_finer_level_than_the_cells_where_it_is_narrower(
         dst_crs="EPSG:4326",
     )
     lattice = Points(
-        np.array([lon]), np.array([lat]), "EPSG:4326", legacy_heat.DEGREE_KM
+        np.array([lon]), np.array([lat]), "EPSG:4326", legacy_grid.DEGREE_KM
     )
     layers = legacy_heat.landsat_scene(scene, {"cells": cells, "lattice": lattice})
     celsius = thermal * 0.00341802 + 149.0 - 273.15
@@ -627,28 +627,30 @@ CANARIES = box(-15.5, 28.0, -15.4, 28.2)
 
 
 def test_a_region_under_25_km2_is_not_measured() -> None:
-    said = legacy_heat.unmeasured(CANARIES, 24.9, 2025)
+    said = legacy_grid.unmeasured(CANARIES, 24.9, 2025)
     assert said is not None and "25 km²" in said
-    assert said.endswith("Use the reviewed method there.")
-    assert legacy_heat.unmeasured(CANARIES, 25.0, 2025) is None
+    assert "was not checked against legacy" in said
+    assert "reviewed" not in said
+    assert legacy_grid.unmeasured(CANARIES, 25.0, 2025) is None
 
 
 def test_north_of_the_northernmost_reference_city_is_not_measured() -> None:
-    said = legacy_heat.unmeasured(box(24.5, 59.4, 24.9, 59.7), 150.0, 2025)
+    said = legacy_grid.unmeasured(box(24.5, 59.4, 24.9, 59.7), 150.0, 2025)
     assert said is not None and "59.6" in said
-    assert said.endswith("Use the reviewed method there.")
+    assert "was not checked against legacy" in said
+    assert "reviewed" not in said
 
 
 def test_a_year_before_2025_is_not_measured_and_a_later_one_is() -> None:
-    said = legacy_heat.unmeasured(CANARIES, 100.0, 2024)
+    said = legacy_grid.unmeasured(CANARIES, 100.0, 2024)
     assert said is not None and "2025" in said
-    assert legacy_heat.unmeasured(CANARIES, 100.0, 2026) is None
+    assert legacy_grid.unmeasured(CANARIES, 100.0, 2026) is None
 
 
 def test_a_region_across_a_zone_map_tile_edge_is_not_measured() -> None:
-    said = legacy_heat.unmeasured(box(59.9, 25.0, 60.1, 25.2), 300.0, 2025)
+    said = legacy_grid.unmeasured(box(59.9, 25.0, 60.1, 25.2), 300.0, 2025)
     assert said is not None and "60°" in said
-    assert legacy_heat.unmeasured(box(-0.3, 51.3, 0.2, 51.7), 1500.0, 2025) is not None
+    assert legacy_grid.unmeasured(box(-0.3, 51.3, 0.2, 51.7), 1500.0, 2025) is not None
 
 
 def test_the_reference_cities_are_measured() -> None:
@@ -659,7 +661,7 @@ def test_the_reference_cities_are_measured() -> None:
         region = gpd.read_file(fixtures / f"{city}_inputs.gpkg", layer="region")
         area = float(region.to_crs(region.estimate_utm_crs()).area.sum()) / 1e6
         shape = region.to_crs(4326).union_all()
-        assert legacy_heat.unmeasured(shape, area, 2025) is None, city
+        assert legacy_grid.unmeasured(shape, area, 2025) is None, city
 
 
 # --- per sensor, and on file ----------------------------------------------------------
@@ -709,7 +711,7 @@ def test_per_sensor_seasons_match_saved_output(
 
 def test_grids_round_trip(tmp_path: Path) -> None:
     region = box(500_200.0, 5_000_300.0, 502_700.0, 5_001_900.0)
-    grids = legacy_heat.grids(region, region.buffer(1600.0), s2.CRS)
+    grids = legacy_grid.grids(region, region.buffer(1600.0), s2.CRS)
     rng = np.random.default_rng(0)
     layers: dict[str, dict[str, Any]] = {}
     for key in ("lst", "albedo"):
@@ -719,13 +721,13 @@ def test_grids_round_trip(tmp_path: Path) -> None:
             mask = (rng.random(points.x.shape) > 0.3).astype(np.float64)
             values[mask == 0] = np.nan
             layers[key][name] = (values, mask)
-    bands = legacy_heat.write_grids(layers, grids, tmp_path)
+    bands = legacy_grid.write_grids(layers, grids, tmp_path)
     assert bands == ["lst", "lst_mask", "albedo", "albedo_mask"]
     assert sorted(p.name for p in tmp_path.glob("*.tif")) == [
         "cells.tif",
         "lattice.tif",
     ]
-    back = legacy_heat.read_grids(
+    back = legacy_grid.read_grids(
         LayerFile(meta={"path": str(tmp_path / "cells.tif"), "bands": bands}),
         tuple(grids),
     )
