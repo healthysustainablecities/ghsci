@@ -221,7 +221,9 @@ def test_a_request_usgs_refuses_while_another_is_open_is_asked_again(
 
 
 def test_a_refused_sign_in_names_the_settings() -> None:
-    with pytest.raises(ValueError, match="GHSCI_STORAGE__USGS_M2M_TOKEN"):
+    with pytest.raises(
+        ValueError, match="GHSCI_USGS__USERNAME and GHSCI_USGS__M2M_TOKEN"
+    ):
         usgs.season_scenes(
             _session(FakeM2M(login_error="AUTH_INVALID")),
             [_listed()],

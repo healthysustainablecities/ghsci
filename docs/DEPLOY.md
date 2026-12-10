@@ -190,7 +190,8 @@ registry, so a new administrative route outside them fails the build.
   Landsat 8 scenes Planetary Computer lacks and legacy's top-of-atmosphere albedo.
   Without both, the route names the missing scenes and uses surface-reflectance
   albedo instead. Production does not use it until `legacy_open` is selectable.
-  The token is masked in every dump; keep it in `.env` only.
+  The token is masked in every dump but the hand-off to the worker; keep it in
+  `.env` only.
 - **Same origin ⇒ no CORS.** The browser only ever talks to one origin; client
   code uses relative `/api/...`, so nothing changes moving local → remote.
   `CorsSettings.allow_origins` therefore ships **empty**. CORS governs what

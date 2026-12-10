@@ -628,7 +628,7 @@ def test_a_pass_reads_on_no_more_threads_than_the_limit_allows(
 ) -> None:
     big = s2.clear_strip(tmp_path, "S2A_big", 0, 32, 0.5)
     small = s2.clear_strip(tmp_path, "S2A_small", 16, 40, 0.3)
-    monkeypatch.setattr(sentinel2, "_readers", lambda: 1)
+    monkeypatch.setattr(sentinel2, "readers", lambda: 1)
     by = _reading_threads(monkeypatch)
     assert index_pass_on_tiles(GRID_40, NDVI)([small, big]) is not None
     assert len(by) > 2  # two classifications at least, then the bands
@@ -697,7 +697,7 @@ def test_as_many_threads_read_as_the_process_may_hold_files_open(
 ) -> None:
     limits = _Limits(soft, hard, most)
     monkeypatch.setitem(sys.modules, "resource", limits)
-    assert sentinel2._readers() == readers
+    assert sentinel2.readers() == readers
     assert limits.soft == then
 
 
@@ -705,7 +705,7 @@ def test_where_no_limit_can_be_asked_every_thread_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setitem(sys.modules, "resource", None)  # Windows: the import fails
-    assert sentinel2._readers() == 4 * sentinel2.MAX_READS
+    assert sentinel2.readers() == 4 * sentinel2.MAX_READS
 
 
 def test_passes_asking_for_a_tile_together_work_out_its_pixels_once(

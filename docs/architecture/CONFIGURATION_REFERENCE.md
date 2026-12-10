@@ -551,6 +551,17 @@ needed; with either missing, the green NDVI layer's step fails naming the cause 
 | `project` | `str \| None` | `None` | The Google Cloud project Earth Engine bills and authorises the requests to. Env: `GHSCI_EARTH_ENGINE__PROJECT`. |
 | `service_account_key_file` | `Path \| None` | `None` | Path to the service account's JSON key, registered for Earth Engine in that project. Only the path is held here, never the key's contents; the key is never logged, stored in a run's details or sent to the browser. Env: `GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE`. |
 
+### 4.10c `UsgsSettings`
+
+An optional USGS account for urban heat's open route (`legacy_open`, not yet selectable). Never per user. With both
+fields the route reads from USGS the Landsat 8 scenes Planetary Computer lacks and legacy's top-of-atmosphere albedo;
+with either missing it names those scenes and uses surface-reflectance albedo.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `username` | `str \| None` | `None` | The account's user name. Env: `GHSCI_USGS__USERNAME`. |
+| `m2m_token` | secret `str \| None` | `None` | An application token with the Machine-to-Machine scope. Masked in every dump but the worker transport. Env: `GHSCI_USGS__M2M_TOKEN`. |
+
 ### 4.11 `SpatialServingSettings`
 
 Build-once spatial serving artifacts, materialized after a successful apply:
@@ -1018,6 +1029,8 @@ startup failure rather than a default, and `privacy`, listed in full in §8.2.
 | `GHSCI_GTFS__LINK_DOWNLOAD_DEADLINE_S` | `gtfs.link_download_deadline_s` |
 | `GHSCI_EARTH_ENGINE__PROJECT` | `earth_engine.project` |
 | `GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE` | `earth_engine.service_account_key_file` |
+| `GHSCI_USGS__USERNAME` | `usgs.username` |
+| `GHSCI_USGS__M2M_TOKEN` | `usgs.m2m_token` |
 | `GHSCI_SPATIAL_SERVING__TIPPECANOE_PATH` | `spatial_serving.tippecanoe_path` |
 | `GHSCI_SPATIAL_SERVING__SNAPSHOTS_ENABLED` | `spatial_serving.snapshots_enabled` |
 | `GHSCI_SPATIAL_SERVING__SNAPSHOT_RETENTION` | `spatial_serving.snapshot_retention` |

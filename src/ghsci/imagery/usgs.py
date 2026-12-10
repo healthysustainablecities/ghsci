@@ -89,7 +89,7 @@ class Session:
                 if answer.get("errorCode"):
                     raise ValueError(
                         f"USGS refused the sign-in ({answer['errorCode']}): check "
-                        "GHSCI_STORAGE__USGS_USERNAME and GHSCI_STORAGE__USGS_M2M_TOKEN"
+                        "GHSCI_USGS__USERNAME and GHSCI_USGS__M2M_TOKEN"
                     )
                 self._key = str(answer["data"])
             for _ in range(_RATE_LIMIT_ATTEMPTS):

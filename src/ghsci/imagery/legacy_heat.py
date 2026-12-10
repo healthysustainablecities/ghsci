@@ -61,7 +61,7 @@ from ghsci.imagery.ee_emulation import (
     qa60,
 )
 from ghsci.imagery.read import read_window
-from ghsci.imagery.sentinel2 import MAX_READS, _readers, stored_level
+from ghsci.imagery.sentinel2 import MAX_READS, readers, stored_level
 from ghsci.imagery.stac import item_crs
 from ghsci.spatial.geo import reproject
 
@@ -392,7 +392,7 @@ def imagery(
         return sorted(items, key=lambda item: str(item["id"]))
 
     # no more threads than the process may hold files open for
-    threads = min(reads, _readers())
+    threads = min(reads, readers())
 
     def read(
         scene: Callable[..., Any], items: list[dict[str, Any]], at_once: int = threads
@@ -428,7 +428,7 @@ def imagery(
     reflected = by_id(toa_items or [])
     # Level-1 scenes wait on USGS's links, one scene at a time: their reads run on a few
     # threads of their own, beside the others, within the files the process may hold
-    side = min(_LINK_BOUND_READS, _readers() - threads)
+    side = min(_LINK_BOUND_READS, readers() - threads)
     with cf.ThreadPoolExecutor(1) as beside:
         toa_layers = (
             None

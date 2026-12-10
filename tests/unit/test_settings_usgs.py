@@ -13,6 +13,8 @@ def test_usgs_credentials_need_both(monkeypatch: pytest.MonkeyPatch) -> None:
     assert DeploymentConfig().usgs.credentials() is None
     monkeypatch.setenv("GHSCI_USGS__M2M_TOKEN", "secret-value")
     assert DeploymentConfig().usgs.credentials() == ("someone", "secret-value")
+    monkeypatch.delenv("GHSCI_USGS__USERNAME")
+    assert DeploymentConfig().usgs.credentials() is None
 
 
 def test_usgs_empty_env_is_unset(monkeypatch: pytest.MonkeyPatch) -> None:
