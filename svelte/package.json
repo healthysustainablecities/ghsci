@@ -82,7 +82,7 @@
 		"@codemirror/view": "^6.44.2",
 		"@inlang/paraglide-js": "^3.2.2",
 		"@internationalized/date": "^3.12.4",
-		"@lucide/svelte": "^1.85.0",
+		"@lucide/svelte": "^1.87.0",
 		"@sjsf/cfworker-validator": "^3.10.0",
 		"@sjsf/form": "3.10.0",
 		"@sjsf/shadcn4-theme": "3.10.0",
