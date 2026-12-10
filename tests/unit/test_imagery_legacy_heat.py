@@ -81,6 +81,40 @@ def test_the_cells_sit_on_multiples_of_1_km_and_the_lattice_on_its_degree() -> N
     assert lattice.y.max() > north
 
 
+def test_cells_sit_on_the_metric_crs() -> None:
+    # Las Palmas's metric CRS is EPSG:5635, not UTM: legacy's squares are its multiples
+    region = box(3_020_150.0, 1_950_420.0, 3_026_700.0, 1_957_010.0)
+    cells = legacy_heat.grids(region, region.buffer(1600.0), "EPSG:5635")["cells"]
+    assert cells.crs == "EPSG:5635"
+    for centres in (cells.x, cells.y):
+        corners = centres - 500.0
+        np.testing.assert_array_equal(corners % 1000.0, 0.0)
+
+
+def test_small_region_gets_100m_grids() -> None:
+    side = 24.9**0.5 * 1000
+    small = box(500_000.0, 5_000_000.0, 500_000.0 + side, 5_000_000.0 + side)
+    assert legacy_heat.scale_m(small) == 100.0
+    side = 25.0**0.5 * 1000
+    large = box(500_000.0, 5_000_000.0, 500_000.0 + side, 5_000_000.0 + side)
+    assert legacy_heat.scale_m(large) == 1000.0
+    grids = legacy_heat.grids(small, small.buffer(1600.0), s2.CRS, scale_m=100.0)
+    assert grids["cells"].res == 100.0
+    assert grids["lattice"].res == pytest.approx(legacy_heat.DEGREE_KM / 10)
+    np.testing.assert_array_equal((grids["cells"].x - 50.0) % 100.0, 0.0)
+
+
+def test_raster_grid_centres_are_the_points() -> None:
+    region = box(500_200.0, 5_000_300.0, 502_700.0, 5_001_900.0)
+    for points in legacy_heat.grids(region, region.buffer(1600.0), s2.CRS).values():
+        g = legacy_heat.raster_grid(points)
+        assert (g.crs, g.res) == (points.crs, points.res)
+        assert (g.height, g.width) == points.x.shape
+        cols, rows = np.meshgrid(np.arange(g.width), np.arange(g.height))
+        np.testing.assert_allclose(g.west + (cols + 0.5) * g.res, points.x, atol=1e-9)
+        np.testing.assert_allclose(g.north - (rows + 0.5) * g.res, points.y, atol=1e-9)
+
+
 def test_temperature_is_the_mean_of_a_blocks_valid_pixels_in_celsius(
     tmp_path: Path,
 ) -> None:

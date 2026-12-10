@@ -60,6 +60,7 @@ from ghsci.imagery.ee_emulation import (
     pyramid_factor,
     qa60,
 )
+from ghsci.imagery.grid import Grid
 from ghsci.imagery.read import read_window
 from ghsci.imagery.sentinel2 import MAX_READS, readers, stored_level
 from ghsci.imagery.stac import item_crs
@@ -70,7 +71,9 @@ if TYPE_CHECKING:
 
 #: One pixel of legacy's lattice: 1 km of an equatorial degree.
 DEGREE_KM = 1000 / 111319.49079327357
+#: Legacy's grid: 1 km, or 100 m for a region under ``MIN_AREA_KM2`` (``legacy:871-890``).
 _CELL_M = 1000.0
+_FINE_CELL_M = 100.0
 
 #: The only platform legacy reads.
 LANDSAT_PLATFORM = "landsat-8"
@@ -134,17 +137,41 @@ def _centres(
     return np.meshgrid(x, y)
 
 
-def grids(region: Any, buffer: Any, crs: str) -> dict[str, Points]:
+def scale_m(region_metric: Any) -> float:
+    """Legacy's grid side for ``region_metric`` (in the project's metric CRS, whose
+    planar area legacy measures): 100 m under ``MIN_AREA_KM2``, else 1 km."""
+    return _FINE_CELL_M if region_metric.area / 1e6 < MIN_AREA_KM2 else _CELL_M
+
+
+def grids(
+    region: Any, buffer: Any, crs: str, scale_m: float = _CELL_M
+) -> dict[str, Points]:
     """Legacy's two output grids for a ``region`` and its ``buffer`` (both in ``crs``,
-    the project's): ``cells`` and ``lattice``."""
+    the project's metric CRS): ``cells``, squares of ``scale_m`` on its multiples, and
+    ``lattice``, Earth Engine's default grid at that scale (``scale_m`` of an
+    equatorial degree)."""
+    step = DEGREE_KM * scale_m / _CELL_M
     west, south, east, north = reproject(
         region, src_crs=crs, dst_crs="EPSG:4326"
     ).bounds
-    around = (west - DEGREE_KM, south - DEGREE_KM, east + DEGREE_KM, north + DEGREE_KM)
+    around = (west - step, south - step, east + step, north + step)
     return {
-        "cells": Points(*_centres(buffer.bounds, _CELL_M), crs, _CELL_M),
-        "lattice": Points(*_centres(around, DEGREE_KM), "EPSG:4326", DEGREE_KM),
+        "cells": Points(*_centres(buffer.bounds, scale_m), crs, scale_m),
+        "lattice": Points(*_centres(around, step), "EPSG:4326", step),
     }
+
+
+def raster_grid(points: Points) -> Grid:
+    """The raster grid whose pixel centres are ``points``."""
+    half = points.res / 2
+    return Grid(
+        crs=points.crs,
+        west=float(points.x[0, 0] - half),
+        north=float(points.y[0, 0] + half),
+        res=points.res,
+        width=points.x.shape[1],
+        height=points.x.shape[0],
+    )
 
 
 def _has_value(dn: npt.NDArray[Any]) -> npt.NDArray[np.bool_]:
@@ -469,6 +496,8 @@ __all__ = [
     "LANDSAT_PLATFORM",
     "grids",
     "imagery",
+    "raster_grid",
+    "scale_m",
     "unmeasured",
     "landsat_scene",
     "sentinel2_scene",
