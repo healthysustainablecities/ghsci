@@ -25,8 +25,9 @@ _NO_ZONE = 0
 #: The zones from the one that keeps the least heat to the one that keeps the most, in
 #: legacy's order (branch ``earth-engine``, ``_earth_engine_indicators.py:1816-1861``).
 _HEAT_ORDER = (17, 11, 12, 13, 14, 9, 6, 16, 7, 4, 5, 10, 8, 1, 3, 2, 15)
-_RANK = np.full(len(_HEAT_ORDER) + 1, np.nan)
-_RANK[list(_HEAT_ORDER)] = np.arange(1, len(_HEAT_ORDER) + 1)
+#: A zone's rank, 1 to 17, by its number; NaN for no zone. Both heat methods' table.
+RANK = np.full(len(_HEAT_ORDER) + 1, np.nan)
+RANK[list(_HEAT_ORDER)] = np.arange(1, len(_HEAT_ORDER) + 1)
 
 
 def clip(lattice: Grid, out: Path) -> None:
@@ -60,7 +61,7 @@ def heat_rank(zones: Path, lattice: Grid) -> npt.NDArray[np.float64]:
     zone in a tie, 1 to 17, NaN where the file ``zones`` has no zone."""
     found = zonal(zones, lattice.squares(), ["mode"], geometry_crs=lattice.crs)
     zone = np.nan_to_num(found["mode"].to_numpy(float), nan=_NO_ZONE).astype(np.uint8)
-    return np.asarray(_RANK[zone].reshape(lattice.shape), np.float64)
+    return np.asarray(RANK[zone].reshape(lattice.shape), np.float64)
 
 
 def cell_rank(

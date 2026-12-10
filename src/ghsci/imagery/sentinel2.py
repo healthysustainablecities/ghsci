@@ -137,7 +137,7 @@ def covering_grid(
     return common_grid([_lattice(item, res) for item in items], bounds, res)
 
 
-def _level(item: dict[str, Any], asset: str, res: float) -> int | None:
+def stored_level(item: dict[str, Any], asset: str, res: float) -> int | None:
     """The smaller copy of ``asset`` whose pixels are ``res``: none for the band's own
     pixels, the first for twice them, the second for four times."""
     transform = item["assets"][asset].get("proj:transform")
@@ -310,7 +310,7 @@ def index_pass_on_tiles(
             tile["assets"][asset]["href"],
             win,
             wanted,
-            level=_level(tile, asset, grid.res),
+            level=stored_level(tile, asset, grid.res),
             blocks=blocks,
         )
         # ponytail: index arrays for every tile; slices for tiles on the grid's own

@@ -98,19 +98,19 @@ def _warped_landsat(items: list[dict[str, Any]], region: Any, out: Path) -> None
         def band(asset: str) -> Any:
             return read.read_onto(planetary.signed(item["assets"][asset]["href"]), grid)
 
-        clear = (band("qa_pixel") & landsat._NOT_CLEAR) == 0
+        clear = (band("qa_pixel") & landsat.NOT_CLEAR) == 0
         if not clear.any():
             return None
         clear &= band("qa_radsat") == 0
         thermal = band("lwir11").astype(np.float64)
         clear &= thermal > 0
-        lst = thermal * landsat._ST_SCALE + landsat._ST_OFFSET - landsat._KELVIN
+        lst = thermal * landsat.ST_SCALE + landsat.ST_OFFSET - landsat.KELVIN
         weighted = sum(
             weight
-            * (band(asset).astype(np.float64) * landsat._SR_SCALE + landsat._SR_OFFSET)
-            for asset, weight in landsat._ALBEDO_WEIGHTS.items()
+            * (band(asset).astype(np.float64) * landsat.SR_SCALE + landsat.SR_OFFSET)
+            for asset, weight in landsat.ALBEDO_WEIGHTS.items()
         )
-        albedo = (weighted + landsat._ALBEDO_CONSTANT) / landsat._ALBEDO_DIVISOR
+        albedo = (weighted + landsat.ALBEDO_CONSTANT) / landsat.ALBEDO_DIVISOR
         return [(lst, clear), (albedo, clear)]
 
     build_composite(items, grid, scene, out, layers=2)
