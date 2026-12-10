@@ -220,8 +220,10 @@ legacy's two grids (`ghsci.imagery.legacy_grid`) at `heat_season`'s scale:
 
 It writes the inputs under `reviewed`'s keys (no own-pixel keys) and legacy's results as
 `legacy_exposure_index`, `legacy_sensitivity_index`, `legacy_adaptive_capability_index`,
-`legacy_guhvi` and `legacy_guhvi_class`. Without SHDI and IMR legacy has no adaptive
-capability, index or class: those keys are retired and `details_json.no_index` says why.
+`legacy_guhvi` and `legacy_guhvi_class`. Without the dependency ratio, SHDI or IMR (no WorldPop, no GRDI copy) there is no adaptive
+capability, index or class (legacy always has all three): those keys are retired and
+`details_json.no_index` names what is missing. Composites built under another method
+than the index's are refused, as are those of another season or grid.
 `details_json` also holds the method, CRS, scale, window, the inputs read, the
 composites' scene ids per collection, the ranges, the quintiles and
 `not_checked_against_legacy` (why the run is outside what was measured against legacy,

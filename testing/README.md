@@ -39,12 +39,12 @@ The same settings as the app, read from the environment. A notebook prints only 
 
 | Setting | What it adds |
 | --- | --- |
-| `GHSCI_STORAGE__USGS_USERNAME`, `GHSCI_STORAGE__USGS_M2M_TOKEN` | Legacy's top-of-atmosphere albedo, and the Landsat scenes Planetary Computer lacks |
-| `GHSCI_STORAGE__EARTHDATA_TOKEN` | GRDI, the deprivation components of the adaptive capability |
-| `GHSCI_STORAGE__REFERENCE_DIR` | Where GRDI is kept once downloaded; the server's `/opt/ghsci/reference` by default, so set a folder you can write to |
+| `GHSCI_USGS__USERNAME`, `GHSCI_USGS__M2M_TOKEN` | Legacy's top-of-atmosphere albedo, and the Landsat scenes Planetary Computer lacks |
+| `GHSCI_STORAGE__REFERENCE_DIR` | The folder holding the operator's GRDI copy (`<dir>/grdi`, see `docs/DEPLOY.md`): the deprivation inputs of the adaptive capability; the server's `/opt/ghsci/reference` by default |
+| `GHSCI_EARTH_ENGINE__*` | The deployment's Earth Engine service account, for `legacy_ee` only |
 
-Without them the run is "open only": albedo from surface reflectance, those scenes left out, and no GRDI. The
-notebook lists each difference that comes from this.
+Without them the run is "open only": albedo from surface reflectance, those scenes left out, and without GRDI no
+adaptive capability, index or class. The notebook says which of these apply.
 
 ## Time
 

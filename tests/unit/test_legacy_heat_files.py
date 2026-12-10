@@ -47,16 +47,28 @@ def test_the_water_polygons_are_downloaded_once(
     assert Path(path.removeprefix("/vsizip/").split(".zip")[0] + ".zip").is_file()
 
 
-def test_a_repair_downloads_nothing_and_fresh_sources_download_again(
+def test_a_run_reads_the_kept_copy_even_when_fresh_sources_are_asked(
     tmp_path: Path, downloads: list[str]
 ) -> None:
+    """Fresh sources are downloaded when the source is resolved (``water_source``);
+    the run then reads that copy: a second 864 MB download could hand it other bytes
+    than the pin's."""
     files.water_polygons(_context(tmp_path))
     files.water_polygons(_context(tmp_path).model_copy(update={"force_refresh": True}))
-    assert len(downloads) == 1
     files.water_polygons(
         _context(tmp_path).model_copy(update={"source_update_mode": "force_redownload"})
     )
-    assert len(downloads) == 2
+    assert len(downloads) == 1
+
+
+def _fresh(tmp_path: Path) -> None:
+    """What resolving the source does when fresh sources are asked."""
+    files.water_polygons_at(
+        tmp_path / "cache" / files.KIND,
+        cache_enabled=True,
+        cache_catalog_path=tmp_path / "c.sqlite",
+        force=True,
+    )
 
 
 def test_the_water_polygons_come_with_their_day(
@@ -79,7 +91,5 @@ def test_water_identity_names_the_download(
     path, first = files.water_identity(_context(tmp_path))
     assert path == files.water_polygons(_context(tmp_path))[0]
     assert files.water_identity(_context(tmp_path))[1] == first
-    files.water_polygons(
-        _context(tmp_path).model_copy(update={"source_update_mode": "force_redownload"})
-    )
+    _fresh(tmp_path)
     assert files.water_identity(_context(tmp_path))[1] != first

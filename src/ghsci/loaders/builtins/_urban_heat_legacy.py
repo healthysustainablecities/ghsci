@@ -49,8 +49,8 @@ _RESULT_UNITS = {"guhvi_class": "index"}
 _BY_MAJORITY = ("lcz", "guhvi_class")
 _COMPOSITES = (LANDSAT_HOT_SEASON, S2_HOT_SEASON)
 _NO_INDEX = (
-    "no deprivation (shdi, imr) for the region: legacy writes no adaptive "
-    "capability, index or class without it"
+    "no {missing} for the region: legacy writes no adaptive capability, index or "
+    "class without it"
 )
 
 
@@ -242,6 +242,11 @@ def _composites(
     found = {}
     for role in _COMPOSITES:
         layer = LayerFile.from_upstream(upstreams[role], role)
+        if layer.meta.get("method") != p.method:
+            raise ValueError(
+                f"{role} was built under {layer.meta.get('method')}, not "
+                f"{p.method}: run it again under {p.method}"
+            )
         if list(layer.period) != list(p.window or ()):
             raise ValueError(
                 f"{role} was built for the season {layer.period}, not heat_season's "
@@ -366,7 +371,7 @@ def legacy_run(
     gains what the run read, its ranges and quintiles, and why it is not checked
     against legacy when it is not."""
     from ghsci.imagery import legacy_grid
-    from ghsci.imagery.legacy_heat_index import index
+    from ghsci.imagery.legacy_heat_index import ADAPTIVE, index
     from ghsci.loaders.builtins import _heat_population, urban_heat
     from ghsci.spatial.geo import reproject
 
@@ -415,8 +420,9 @@ def legacy_run(
             region, region_m.area / 1e6, p.year, p.buffer_m
         ),
     }
-    if not {"shdi", "imr"} <= set(layers):
-        details["no_index"] = _NO_INDEX
+    missing = [key for key in ADAPTIVE if key not in layers]
+    if missing:
+        details["no_index"] = _NO_INDEX.format(missing=", ".join(missing))
     return LegacyRun(
         metric_crs=p.metric_crs,
         grids=points,

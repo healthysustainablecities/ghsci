@@ -168,6 +168,17 @@ def test_without_deprivation_there_is_no_index() -> None:
     assert np.isfinite(found.cells["hsi"][INSIDE]).all()
 
 
+def test_without_the_dependency_ratio_there_is_no_index() -> None:
+    """No WorldPop: legacy always has the ratio, so an adaptive capability of the
+    deprivation alone is not legacy's."""
+    layers = _all()
+    del layers["cdr"]
+    found = _index(layers)
+    for key in ("aci", "guhvi", "guhvi_class"):
+        assert np.isnan(found.cells[key]).all()
+    assert np.isfinite(found.cells["hsi"][INSIDE]).all()
+
+
 def test_the_weighted_quantile_is_earth_engines() -> None:
     assert weighted_quantile(np.array([3.0, 1, 2]), np.array([1.0, 1, 2]), 0.5) == 2
     assert weighted_quantile(np.array([1.0, 2]), np.array([1.0, 3]), 0.25) == 1

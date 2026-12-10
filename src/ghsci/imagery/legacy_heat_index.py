@@ -38,8 +38,6 @@ _QUINTILES = (0.2, 0.4, 0.6, 0.8)
 #: 32-bit bands, whose rounding is about a tenth of this.
 _ROUNDING = 1e-6
 SUB_INDICES = ("hei", "hsi", "aci")
-#: Without these there is no adaptive capability, and so no index.
-_DEPRIVATION = ("shdi", "imr")
 
 
 def _same(values: Values) -> Values:
@@ -79,6 +77,9 @@ INPUTS = (
     Input("shdi", _same, _FIXED, False, "aci"),
     Input("imr", _same, _FIXED, False, "aci"),
 )
+#: Without every one of these there is no adaptive capability, and so no index: legacy
+#: always has all three.
+ADAPTIVE = tuple(item.key for item in INPUTS if item.sub_index == "aci")
 
 
 @dataclass(frozen=True, eq=False)
@@ -232,13 +233,13 @@ def index(
             for item in INPUTS
             if item.sub_index == key and item.key in scored
         ]
-        deprived = key != "aci" or all(k in scored for k in _DEPRIVATION)
+        deprived = key != "aci" or all(k in scored for k in ADAPTIVE)
         if not parts or not deprived:
             return _nothing(grids[name])
         return clipped(masked_mean(parts), name)
 
     subs = {key: {name: sub_index(key, name) for name in grids} for key in SUB_INDICES}
-    if all(key in scored for key in _DEPRIVATION):
+    if all(key in scored for key in ADAPTIVE):
         whole = {
             name: masked_mean([subs[key][name] for key in SUB_INDICES])
             for name in grids
@@ -285,6 +286,7 @@ def index(
 
 
 __all__ = [
+    "ADAPTIVE",
     "INPUTS",
     "SUB_INDICES",
     "Index",

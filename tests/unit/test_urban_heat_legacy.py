@@ -295,7 +295,28 @@ def test_without_deprivation_no_index_is_written(
         assert LEGACY_RESULT_KEYS[key] not in written
         assert LEGACY_RESULT_KEYS[key] in _retired(batch)
     assert {"shdi", "imr"} <= _retired(batch)
-    assert "deprivation" in batch.details_json["no_index"]
+    assert "shdi, imr" in batch.details_json["no_index"]
+
+
+def test_without_ages_no_index_is_written(
+    tmp_path: Path, stub_inputs: dict[str, Any]
+) -> None:
+    stub_inputs["keys"] = ("lcz", "shdi", "imr")
+    batch = _derive(tmp_path, _upstreams(tmp_path))
+    written = _written(batch)
+    for key in ("aci", "guhvi", "guhvi_class"):
+        assert LEGACY_RESULT_KEYS[key] not in written
+    assert "cdr" in batch.details_json["no_index"]
+
+
+@pytest.mark.usefixtures("stub_inputs")
+def test_layers_of_another_method_are_refused(tmp_path: Path) -> None:
+    """Composites built under legacy_open carry STAC scene ids, which no Earth Engine
+    range can be read for."""
+    with pytest.raises(
+        ValueError, match="landsat_hot_season was built under legacy_open"
+    ):
+        _derive(tmp_path, _upstreams(tmp_path), method="legacy_ee")
 
 
 def test_reviewed_retires_legacy_results(

@@ -36,15 +36,16 @@ def _today() -> str:
 
 def water_polygons(ctx: LoaderContext) -> tuple[str, str]:
     """The water polygons as a path GDAL reads from inside the kept zip, and the day
-    (ISO) they were downloaded. Downloaded when absent, and again only when the
-    operator asks for fresh sources: a repair rebuilds outputs, not this."""
+    (ISO) they were downloaded. Downloaded when absent, never again here: fresh
+    sources are downloaded when the source is resolved, and the run reads that copy,
+    the one its pin names."""
     from ghsci.loaders import _artifact_cache as ac
 
     return water_polygons_at(
         ac.durable_base(ctx, KIND, tier=1),
         cache_enabled=ctx.cache_enabled,
         cache_catalog_path=ctx.cache_catalog_path,
-        force=ctx.source_update_mode == "force_redownload",
+        force=False,
     )
 
 
