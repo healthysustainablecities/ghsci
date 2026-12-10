@@ -14,6 +14,7 @@ from shapely.geometry import box
 
 from ghsci.imagery import legacy_heat, planetary
 from ghsci.imagery.ee_emulation import Points
+from ghsci.imagery.layers import Layer as LayerFile
 from ghsci.spatial.geo import reproject_coordinates
 from tests._support import sentinel2 as s2
 
@@ -579,27 +580,27 @@ def test_given_level_1_scenes_the_season_takes_albedo_from_them(
     assert sorted(resolved) == ["LC08_L1TP_T1", "LC08_T1"]
 
 
-def test_level_1_scenes_are_read_while_sentinel2_is(
+def test_level_1_scenes_are_read_while_level_2_is(
     tmp_path: Path, bucket: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """USGS hands out one scene's links at a time: the albedo scenes must not wait for
-    the other reads, nor hold them up."""
+    the temperature reads, nor hold them up."""
     import threading
 
-    optical_started = threading.Event()
+    thermal_started = threading.Event()
     seen: list[bool] = []
-    sentinel2_scene = legacy_heat.sentinel2_scene
+    landsat_scene = legacy_heat.landsat_scene
 
-    def optical(*args: Any, **kwargs: Any) -> Any:
-        optical_started.set()
-        return sentinel2_scene(*args, **kwargs)
+    def thermal(*args: Any, **kwargs: Any) -> Any:
+        thermal_started.set()
+        return landsat_scene(*args, **kwargs)
 
     def resolve(item: dict[str, Any]) -> dict[str, Any]:
         if item["id"] == "LC08_L1TP_T1":
-            seen.append(optical_started.wait(timeout=5))
+            seen.append(thermal_started.wait(timeout=5))
         return item
 
-    monkeypatch.setattr(legacy_heat, "sentinel2_scene", optical)
+    monkeypatch.setattr(legacy_heat, "landsat_scene", thermal)
     (tmp_path / "l1").mkdir()
     _season(tmp_path, toa_items=[_level_1(tmp_path / "l1")], resolve=resolve)
     assert seen == [True]
@@ -659,3 +660,76 @@ def test_the_reference_cities_are_measured() -> None:
         area = float(region.to_crs(region.estimate_utm_crs()).area.sum()) / 1e6
         shape = region.to_crs(4326).union_all()
         assert legacy_heat.unmeasured(shape, area, 2025) is None, city
+
+
+# --- per sensor, and on file ----------------------------------------------------------
+
+SAVED = Path(__file__).parents[1] / "fixtures" / "legacy_heat_imagery.npz"
+
+
+def _scenes(tmp_path: Path) -> list[dict[str, Any]]:
+    """``_season``'s two Landsat scenes."""
+    cool = np.full((SIZE, SIZE), round((30.0 + 273.15 - 149.0) / 0.00341802), np.uint16)
+    return [
+        s2.landsat_scene(tmp_path, size=SIZE),
+        s2.landsat_scene(tmp_path, size=SIZE, thermal=cool, platform="landsat-8"),
+    ]
+
+
+def _matches_saved(case: str, layers: dict[str, dict[str, Any]]) -> None:
+    saved = np.load(SAVED)
+    for layer, by_grid in layers.items():
+        for grid, (values, mask) in by_grid.items():
+            np.testing.assert_array_equal(
+                values, saved[f"{case}/{layer}/{grid}/values"]
+            )
+            np.testing.assert_array_equal(mask, saved[f"{case}/{layer}/{grid}/mask"])
+
+
+def test_per_sensor_seasons_match_saved_output(
+    tmp_path: Path, bucket: list[str]
+) -> None:
+    """``tests/fixtures/legacy_heat_imagery.npz`` is the one-call ``imagery`` of these
+    scenes, saved before it was split by sensor."""
+    (tmp_path / "a").mkdir()
+    thermal, details = legacy_heat.landsat_season(_scenes(tmp_path / "a"), GRIDS)
+    optical, optical_details = legacy_heat.sentinel2_season(
+        [_tile(tmp_path / "a")], GRIDS
+    )
+    assert set(thermal) == {"lst", "albedo"} and set(optical) == {"ndvi", "ndbi"}
+    assert details == {"landsat_scene_ids": ["LC08_T1"]}
+    assert optical_details["sentinel2_scene_ids"] == ["S2B_b"]
+    _matches_saved("plain", thermal | optical)
+    (tmp_path / "b" / "l1").mkdir(parents=True)
+    with_toa, _ = legacy_heat.landsat_season(
+        _scenes(tmp_path / "b"), GRIDS, toa_items=[_level_1(tmp_path / "b" / "l1")]
+    )
+    _matches_saved("toa", with_toa)
+
+
+def test_grids_round_trip(tmp_path: Path) -> None:
+    region = box(500_200.0, 5_000_300.0, 502_700.0, 5_001_900.0)
+    grids = legacy_heat.grids(region, region.buffer(1600.0), s2.CRS)
+    rng = np.random.default_rng(0)
+    layers: dict[str, dict[str, Any]] = {}
+    for key in ("lst", "albedo"):
+        layers[key] = {}
+        for name, points in grids.items():
+            values = rng.normal(size=points.x.shape)
+            mask = (rng.random(points.x.shape) > 0.3).astype(np.float64)
+            values[mask == 0] = np.nan
+            layers[key][name] = (values, mask)
+    bands = legacy_heat.write_grids(layers, grids, tmp_path)
+    assert bands == ["lst", "lst_mask", "albedo", "albedo_mask"]
+    assert sorted(p.name for p in tmp_path.glob("*.tif")) == [
+        "cells.tif",
+        "lattice.tif",
+    ]
+    back = legacy_heat.read_grids(
+        LayerFile(meta={"path": str(tmp_path / "cells.tif"), "bands": bands}),
+        tuple(grids),
+    )
+    for key, by_grid in layers.items():
+        for name, (values, mask) in by_grid.items():
+            np.testing.assert_array_equal(back[key][name][0], values)
+            np.testing.assert_array_equal(back[key][name][1], mask)

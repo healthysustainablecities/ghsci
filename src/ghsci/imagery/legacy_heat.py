@@ -41,6 +41,7 @@ import concurrent.futures as cf
 import functools
 import math
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
@@ -61,6 +62,7 @@ from ghsci.imagery.ee_emulation import (
     qa60,
 )
 from ghsci.imagery.grid import Grid
+from ghsci.imagery.layers import Layer as LayerFile
 from ghsci.imagery.read import read_window
 from ghsci.imagery.sentinel2 import MAX_READS, readers, stored_level
 from ghsci.imagery.stac import item_crs
@@ -391,6 +393,139 @@ def sentinel2_scene(
     }
 
 
+def _by_id(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(items, key=lambda item: str(item["id"]))
+
+
+def _read(
+    scene: Callable[..., Any],
+    items: list[dict[str, Any]],
+    grids: dict[str, Points],
+    *,
+    threads: int,
+    blocks: Cache | None,
+    check: Callable[[], None] | None,
+    resolve: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> list[Any]:
+    """``scene`` of every item, on ``threads`` at once, in the items' order."""
+
+    def one(item: dict[str, Any]) -> Any:
+        if check is not None:
+            check()
+        if resolve is not None:
+            item = resolve(item)
+        return scene(item, grids, blocks=blocks)
+
+    with cf.ThreadPoolExecutor(max(1, threads)) as pool:
+        return list(pool.map(one, items))
+
+
+def _season(
+    found: list[dict[str, dict[str, Layer]]], layer: str, grids: dict[str, Points]
+) -> dict[str, Layer]:
+    if not found:
+        return {name: _nothing(points) for name, points in grids.items()}
+    return {
+        name: collection_mean([scene[layer][name] for scene in found]) for name in grids
+    }
+
+
+def landsat_season(
+    items: list[dict[str, Any]],
+    grids: dict[str, Points],
+    *,
+    blocks: Cache | None = None,
+    reads: int = MAX_READS,
+    check: Callable[[], None] | None = None,
+    toa_items: list[dict[str, Any]] | None = None,
+    resolve: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> tuple[dict[str, dict[str, Layer]], dict[str, Any]]:
+    """A hot season's ``lst`` and ``albedo`` on each of ``grids``, each the collection
+    mean of its scenes (Landsat 8 alone, as legacy), and which scenes they came from.
+    With no scene, no value anywhere.
+
+    Given ``toa_items`` (Level-1 scenes), albedo is their top-of-atmosphere albedo, and
+    not the Level-2 scenes' stand-in. ``resolve`` turns an item into one with its
+    files' links just before it is read (``usgs.Session.resolve``).
+
+    ``reads`` scenes are read at once, and reduced in the order of their ids, so the
+    layers do not depend on the threads. ``check`` is called before each scene, to stop
+    between two (``raise_if_aborted``).
+    """
+    # no more threads than the process may hold files open for
+    threads = min(reads, readers())
+    thermal = _by_id(
+        [i for i in items if i["properties"].get("platform") == LANDSAT_PLATFORM]
+    )
+    reflected = _by_id(toa_items or [])
+    read = functools.partial(
+        _read, grids=grids, blocks=blocks, check=check, resolve=resolve
+    )
+    # Level-1 scenes wait on USGS's links, one scene at a time: their reads run on a few
+    # threads of their own, beside the others, within the files the process may hold
+    side = min(_LINK_BOUND_READS, readers() - threads)
+    with cf.ThreadPoolExecutor(1) as beside:
+        toa_layers = (
+            None
+            if toa_items is None
+            else beside.submit(read, toa_scene, reflected, threads=side)
+        )
+        landsat_layers = read(
+            functools.partial(landsat_scene, with_albedo=toa_items is None),
+            thermal,
+            threads=threads,
+        )
+        albedo_layers = landsat_layers if toa_layers is None else toa_layers.result()
+    found: dict[str, Any] = {"landsat_scene_ids": [str(i["id"]) for i in thermal]}
+    if toa_items is not None:
+        found["landsat_toa_scene_ids"] = [str(i["id"]) for i in reflected]
+    return (
+        {
+            "lst": _season(landsat_layers, "lst", grids),
+            "albedo": _season(albedo_layers, "albedo", grids),
+        },
+        found,
+    )
+
+
+def sentinel2_season(
+    items: list[dict[str, Any]],
+    grids: dict[str, Points],
+    *,
+    blocks: Cache | None = None,
+    reads: int = MAX_READS,
+    check: Callable[[], None] | None = None,
+) -> tuple[dict[str, dict[str, Layer]], dict[str, Any]]:
+    """A hot season's ``ndvi`` and ``ndbi`` on each of ``grids``, as
+    :func:`landsat_season` makes ``lst``; a scene whose cloud mask is missing is left
+    out and named."""
+    optical = _by_id(items)
+    read_optical = _read(
+        sentinel2_scene,
+        optical,
+        grids,
+        threads=min(reads, readers()),
+        blocks=blocks,
+        check=check,
+    )
+    masked = [layers for layers in read_optical if layers is not None]
+    found = {
+        "sentinel2_scene_ids": [str(item["id"]) for item in optical],
+        "sentinel2_scenes_without_mask": [
+            str(item["id"])
+            for item, layers in zip(optical, read_optical, strict=True)
+            if layers is None
+        ],
+    }
+    return (
+        {
+            "ndvi": _season(masked, "ndvi", grids),
+            "ndbi": _season(masked, "ndbi", grids),
+        },
+        found,
+    )
+
+
 def imagery(
     landsat_items: list[dict[str, Any]],
     sentinel2_items: list[dict[str, Any]],
@@ -402,92 +537,64 @@ def imagery(
     toa_items: list[dict[str, Any]] | None = None,
     resolve: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> tuple[dict[str, dict[str, Layer]], dict[str, Any]]:
-    """A hot season's four layers on each of ``grids``: ``lst``, ``albedo``, ``ndvi``
-    and ``ndbi``, each the collection mean of its scenes (Landsat 8 alone, as legacy);
-    and which scenes they came from. A sensor with no scene has no value anywhere.
-
-    Given ``toa_items`` (Level-1 scenes), albedo is their top-of-atmosphere albedo, and
-    not the Level-2 scenes' stand-in. ``resolve`` turns a Landsat item into one with
-    its files' links just before it is read (``usgs.Session.resolve``).
-
-    ``reads`` scenes are read at once, and reduced in the order of their ids, so the
-    layers do not depend on the threads. ``check`` is called before each scene, to stop
-    between two (``raise_if_aborted``).
-    """
-
-    def by_id(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return sorted(items, key=lambda item: str(item["id"]))
-
-    # no more threads than the process may hold files open for
-    threads = min(reads, readers())
-
-    def read(
-        scene: Callable[..., Any], items: list[dict[str, Any]], at_once: int = threads
-    ) -> list[Any]:
-        def one(item: dict[str, Any]) -> Any:
-            if check is not None:
-                check()
-            if resolve is not None and scene is not sentinel2_scene:
-                item = resolve(item)
-            return scene(item, grids, blocks=blocks)
-
-        with cf.ThreadPoolExecutor(max(1, at_once)) as pool:
-            return list(pool.map(one, items))
-
-    def season(
-        found: list[dict[str, dict[str, Layer]]], layer: str
-    ) -> dict[str, Layer]:
-        if not found:
-            return {name: _nothing(points) for name, points in grids.items()}
-        return {
-            name: collection_mean([scene[layer][name] for scene in found])
-            for name in grids
-        }
-
-    thermal = by_id(
-        [
-            i
-            for i in landsat_items
-            if i["properties"].get("platform") == LANDSAT_PLATFORM
-        ]
+    """Both seasons, :func:`landsat_season` then :func:`sentinel2_season`: the four
+    layers and which scenes they came from."""
+    thermal, thermal_found = landsat_season(
+        landsat_items,
+        grids,
+        blocks=blocks,
+        reads=reads,
+        check=check,
+        toa_items=toa_items,
+        resolve=resolve,
     )
-    optical = by_id(sentinel2_items)
-    reflected = by_id(toa_items or [])
-    # Level-1 scenes wait on USGS's links, one scene at a time: their reads run on a few
-    # threads of their own, beside the others, within the files the process may hold
-    side = min(_LINK_BOUND_READS, readers() - threads)
-    with cf.ThreadPoolExecutor(1) as beside:
-        toa_layers = (
-            None
-            if toa_items is None
-            else beside.submit(read, toa_scene, reflected, side)
-        )
-        landsat_layers = read(
-            functools.partial(landsat_scene, with_albedo=toa_items is None), thermal
-        )
-        read_optical = read(sentinel2_scene, optical)
-        albedo_layers = landsat_layers if toa_layers is None else toa_layers.result()
-    masked = [layers for layers in read_optical if layers is not None]
-    found = {
-        "landsat_scene_ids": [str(item["id"]) for item in thermal],
-        "sentinel2_scene_ids": [str(item["id"]) for item in optical],
-        "sentinel2_scenes_without_mask": [
-            str(item["id"])
-            for item, layers in zip(optical, read_optical, strict=True)
-            if layers is None
-        ],
-    }
-    if toa_items is not None:
-        found["landsat_toa_scene_ids"] = [str(item["id"]) for item in reflected]
-    return (
-        {
-            "lst": season(landsat_layers, "lst"),
-            "albedo": season(albedo_layers, "albedo"),
-            "ndvi": season(masked, "ndvi"),
-            "ndbi": season(masked, "ndbi"),
-        },
-        found,
+    optical, optical_found = sentinel2_season(
+        sentinel2_items, grids, blocks=blocks, reads=reads, check=check
     )
+    found = thermal_found | optical_found
+    if toa_items is not None:  # the key order of the one-call season
+        found["landsat_toa_scene_ids"] = found.pop("landsat_toa_scene_ids")
+    return thermal | optical, found
+
+
+def write_grids(
+    layers: dict[str, dict[str, Layer]], grids: dict[str, Points], dest: Path
+) -> list[str]:
+    """``layers`` as one GeoTIFF per grid in ``dest`` (``cells.tif``,
+    ``lattice.tif``): each layer's values, NaN where there is none, then its mask, as
+    float64 bands. Returns the bands' names, in file order."""
+    import rasterio
+
+    bands = [band for key in layers for band in (key, f"{key}_mask")]
+    for name, points in grids.items():
+        grid = raster_grid(points)
+        with rasterio.open(
+            dest / f"{name}.tif", "w", **grid.profile(len(bands), "float64", None)
+        ) as out:
+            for index, key in enumerate(layers):
+                values, mask = layers[key][name]
+                out.write(values, 2 * index + 1)
+                out.write(mask, 2 * index + 2)
+    return bands
+
+
+def read_grids(
+    layer: LayerFile, grids: tuple[str, ...] = ("cells", "lattice")
+) -> dict[str, dict[str, Layer]]:
+    """What :func:`write_grids` wrote, back from the stored ``layer``."""
+    import rasterio
+
+    bands = list(layer.meta["bands"])
+    keys = [band for band in bands if not band.endswith("_mask")]
+    found: dict[str, dict[str, Layer]] = {key: {} for key in keys}
+    for name in grids:
+        with rasterio.open(layer.file(name)) as src:
+            for key in keys:
+                found[key][name] = (
+                    src.read(bands.index(key) + 1).astype(np.float64),
+                    src.read(bands.index(f"{key}_mask") + 1).astype(np.float64),
+                )
+    return found
 
 
 __all__ = [
@@ -496,6 +603,10 @@ __all__ = [
     "LANDSAT_PLATFORM",
     "grids",
     "imagery",
+    "landsat_season",
+    "read_grids",
+    "sentinel2_season",
+    "write_grids",
     "raster_grid",
     "scale_m",
     "unmeasured",
