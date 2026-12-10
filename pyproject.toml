@@ -271,6 +271,8 @@ extend-exclude = [
     ".venv",
     "build",
     "dist",
+    # The parity study's frozen statistics, byte for byte: a test holds its sha256.
+    "src/ghsci/imagery/parity_stats.py",
 ]
 
 [tool.ruff.lint]
@@ -661,3 +663,14 @@ module = [
     "httplib2.*",
 ]
 ignore_missing_imports = true
+
+# The parity study's own statistics file, kept byte for byte (its sha256 is checked in
+# tests/unit/test_parity_stats.py): it is not typed, and typing it would change it.
+[[tool.mypy.overrides]]
+module = ["ghsci.imagery.parity_stats"]
+ignore_errors = true
+
+# Its one caller, the comparison with legacy, calls those untyped functions.
+[[tool.mypy.overrides]]
+module = ["ghsci.imagery.legacy_reference"]
+disallow_untyped_calls = false
