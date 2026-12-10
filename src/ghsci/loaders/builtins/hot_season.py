@@ -57,8 +57,10 @@ from pydantic import Field
 
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
+from ghsci.loaders.builtins import _hot_season_legacy as legacy
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._layer_roles import (
+    HEAT_SEASON,
     HOT_SEASON_RECIPE_VERSION,
     HOT_SEASON_SENTINEL2_RES_M,
     LANDSAT_HOT_SEASON,
@@ -79,6 +81,10 @@ _LOG = logging.getLogger(__name__)
 
 #: Scene classification 6: water is masked here, not only cloud.
 _SCL_WATER = 6
+
+
+#: ``reviewed`` is this module's composite; the others are legacy's (ADR 0025).
+HeatMethod = Literal["reviewed", "legacy_open", "legacy_ee"]
 
 
 class HotSeasonParams(LayerParams):
@@ -109,6 +115,29 @@ class HotSeasonParams(LayerParams):
     fetch_cache_enabled: bool = True
     """Injected by the resolver: ``DeploymentConfig.cache.enabled``, which the hook
     cannot read (it runs before a ``LoaderContext`` exists)."""
+
+    method: HeatMethod = "reviewed"
+    """``reviewed``: this module's composite. ``legacy_open`` and ``legacy_ee``:
+    legacy's, on its two grids (``_hot_season_legacy``)."""
+
+    metric_crs: str | None = None
+    """Legacy methods: the project's metric CRS, legacy's grid's."""
+
+    window: tuple[str, str] | None = None
+    """Injected under a legacy method: ``heat_season``'s window."""
+
+    legacy_scale_m: float | None = None
+    """Injected under a legacy method: ``heat_season``'s grid side."""
+
+    albedo_source: Literal["toa", "sr"] | None = None
+    """Injected under a legacy method, Landsat only: top-of-atmosphere albedo (Earth
+    Engine, or USGS with an account) or surface reflectance."""
+
+    region_wkt: str | None = None
+    """Injected under a legacy method: the region (EPSG:4326)."""
+
+    buffered_wkt: str | None = None
+    """Injected under a legacy method: the buffered region (EPSG:4326)."""
 
 
 class S2HotSeasonParams(HotSeasonParams, Sentinel2Search):
@@ -178,6 +207,8 @@ class _HotSeasonLayer:
         while it is unchanged. The window itself is pinned (it moves with today)."""
         from ghsci.imagery import chelsa
 
+        if p.method != "reviewed":
+            return legacy.selector(cls, p)
         if p.acquisition_bounds is None:
             raise ValueError(f"{cls.__name__}: resolve_runtime_params must run first")
         start_month = (
@@ -203,6 +234,8 @@ class _HotSeasonLayer:
         the season that has ended by ``today`` and this sensor's scenes of it."""
         from ghsci.imagery import chelsa
 
+        if p.method != "reviewed":
+            return legacy.source(cls, p, pin)
         selector = cls._selector(p)
         if pin is not None:
             cls._items(p, list(pin.metadata["scene_ids"]))
@@ -233,6 +266,8 @@ class _HotSeasonLayer:
         from ghsci.imagery import chelsa
 
         p = cls.PARAMS.model_validate(params)
+        if p.method != "reviewed":
+            return legacy.runtime(cls, params, upstreams)
         region_result = upstreams["region"]
         acquisition = _upstreams.region_polygon(
             region_result, p.acquisition_region_record_ref, loader_name=cls.__name__
@@ -301,6 +336,8 @@ class _HotSeasonLayer:
                 cls.resolve_runtime_params(ctx.params, upstreams)
             )
             source = cls._source(p, ctx.started_at.date())
+        if p.method != "reviewed":
+            return legacy.derive(cls, ctx, p, upstreams, source)
         season: dict[str, str] = source.metadata["season"]
         period = [season["start"], season["end"]]
         scene_ids: list[str] = list(source.metadata["scene_ids"])
@@ -377,6 +414,7 @@ class _HotSeasonLayer:
     provider="derived",
     integration_role=LANDSAT_HOT_SEASON,
     upstream_loaders=["region"],
+    optional_upstream_loaders=[HEAT_SEASON],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
     produces_feature_types=[LANDSAT_HOT_SEASON],
@@ -435,6 +473,7 @@ class LandsatHotSeasonLoader(_HotSeasonLayer):
     provider="derived",
     integration_role=S2_HOT_SEASON,
     upstream_loaders=["region"],
+    optional_upstream_loaders=[HEAT_SEASON],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
     produces_feature_types=[S2_HOT_SEASON],

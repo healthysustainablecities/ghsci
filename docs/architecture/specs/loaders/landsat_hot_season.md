@@ -6,13 +6,13 @@ provider: derived
 standardized_contract: raster_v1
 transformation_steps: [derive]
 upstream_loaders: [region]
-optional_upstream_loaders: []
+optional_upstream_loaders: [heat_season]
 produces_feature_types: [landsat_hot_season]
 produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: HotSeasonParams
 parameters_fields:
-  [acquisition_bounds, acquisition_region_record_ref, feature_type_id, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, monthly_tasmax, region_record_ref, season, season_start_month, year]
+  [acquisition_bounds, acquisition_region_record_ref, albedo_source, buffered_wkt, feature_type_id, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, legacy_scale_m, method, metric_crs, monthly_tasmax, region_record_ref, region_wkt, season, season_start_month, window, year]
 expectation_set: HotSeasonExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -66,6 +66,11 @@ Computer's and the collection `landsat-c2-l2`, neither a parameter
 | `fetch_cache_dir` | `str` \| `None` | `None` | — | Injected by the resolver. Not in the reuse key. |
 | `fetch_cache_catalog_path` | `str` \| `None` | `None` | — | Injected by the resolver. Not in the reuse key. |
 | `fetch_cache_enabled` | `bool` | `True` | — | Injected by the resolver. Not in the reuse key. |
+| `method` | `reviewed` \| `legacy_open` \| `legacy_ee` | `reviewed` | — | `reviewed`: the composite below. A legacy method: legacy's layer, built in `_hot_season_legacy` (section 4, "Legacy methods"). Not yet a setting. |
+| `metric_crs` | `str` \| `None` | `None` | a legacy method | The project's metric CRS: legacy's grid. |
+| `window`, `legacy_scale_m` | | `None` | — | Injected under a legacy method from `heat_season`. Not settings. |
+| `albedo_source` | `toa` \| `sr` \| `None` | `None` | — | Injected under a legacy method, Landsat only: `toa` under `legacy_ee` or with a USGS account, else `sr`. |
+| `region_wkt`, `buffered_wkt` | `str` \| `None` | `None` | — | Injected under a legacy method. Not settings. |
 
 ## 4. Behavior
 
@@ -91,6 +96,8 @@ As `s2_hot_season`, with the sensor's own search, grid and reader:
 The two loaders find the season each for itself, through the same function and the same
 kept climate, so they agree unless a run crosses midnight UTC on the day after a season
 ends, between the two; `UrbanHeatLoader` then stops, and the next run agrees.
+
+Under a legacy method, as `s2_hot_season`'s "Legacy methods".
 
 ## 5. Validation & expectations
 

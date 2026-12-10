@@ -32,8 +32,8 @@ from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
+from ghsci.loaders.builtins._layer_roles import HEAT_SEASON, scale_of, window_of
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
@@ -42,8 +42,6 @@ from ghsci.loaders.types import (
 )
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
-
-HEAT_SEASON = "heat_season"
 
 
 class HeatSeasonParams(BaseModel):
@@ -89,29 +87,6 @@ class HeatSeasonParams(BaseModel):
 class HeatSeasonExpectations(ExpectationSet):
     expected_min_features: int = 1
     """Always the one feature."""
-
-
-def _season_feature(result: LoaderRunResult) -> Any:
-    found = [
-        f for f in result.applied.get("features", []) if f.type_slug == HEAT_SEASON
-    ]
-    if len(found) != 1:
-        raise ValueError(
-            f"expected one {HEAT_SEASON} feature, found {len(found)}: "
-            f"{HEAT_SEASON} did not run"
-        )
-    return found[0]
-
-
-def window_of(result: LoaderRunResult) -> tuple[str, str]:
-    """The season ``heat_season`` found: its first day and the day after its last."""
-    start, end = _season_feature(result).attributes_json["window"]
-    return (str(start), str(end))
-
-
-def scale_of(result: LoaderRunResult) -> float:
-    """Legacy's grid side ``heat_season`` found for the region."""
-    return float(_season_feature(result).attributes_json["scale_m"])
 
 
 @source_loader(

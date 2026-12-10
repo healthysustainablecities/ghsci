@@ -8,14 +8,19 @@ came out different.
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.storage.ids import FeatureTypeId
 
 #: Each layer's integration role, feature type, source slot and durable folder.
 NDVI_YEAR = "ndvi_year"
 LANDSAT_HOT_SEASON = "landsat_hot_season"
 S2_HOT_SEASON = "s2_hot_season"
+#: Legacy's hot season, which the composites read under heat's legacy methods.
+HEAT_SEASON = "heat_season"
 
 #: Moves every cached hot-season composite when the way one is built changes, and the
 #: climate-zone clip ``UrbanHeatLoader`` keeps beside them.
@@ -55,3 +60,26 @@ class Sentinel2Search(BaseModel):
     max_scene_cloud_pct: float = Field(default=90.0, ge=0, le=100)
     """Scenes with at least this much cloud over their whole tile are skipped
     (``eo:cloud_cover``; legacy's 90)."""
+
+
+def _season_feature(result: LoaderRunResult) -> Any:
+    found = [
+        f for f in result.applied.get("features", []) if f.type_slug == HEAT_SEASON
+    ]
+    if len(found) != 1:
+        raise ValueError(
+            f"expected one {HEAT_SEASON} feature, found {len(found)}: "
+            f"{HEAT_SEASON} did not run"
+        )
+    return found[0]
+
+
+def window_of(result: LoaderRunResult) -> tuple[str, str]:
+    """The season ``heat_season`` found: its first day and the day after its last."""
+    start, end = _season_feature(result).attributes_json["window"]
+    return (str(start), str(end))
+
+
+def scale_of(result: LoaderRunResult) -> float:
+    """Legacy's grid side ``heat_season`` found for the region."""
+    return float(_season_feature(result).attributes_json["scale_m"])

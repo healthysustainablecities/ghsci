@@ -416,4 +416,6 @@ def test_the_loaders_are_optional_and_read_only_the_region() -> None:
         assert spec.integration_role == role
         assert spec.required is False
         assert spec.upstream_loaders == ["region"]
+        # read only under heat's legacy methods
+        assert spec.optional_upstream_loaders == ["heat_season"]
         assert spec.produces_feature_types == [role]

@@ -6,13 +6,13 @@ provider: derived
 standardized_contract: raster_v1
 transformation_steps: [derive]
 upstream_loaders: [region]
-optional_upstream_loaders: []
+optional_upstream_loaders: [heat_season]
 produces_feature_types: [s2_hot_season]
 produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: S2HotSeasonParams
 parameters_fields:
-  [acquisition_bounds, acquisition_region_record_ref, collection, feature_type_id, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, max_scene_cloud_pct, monthly_tasmax, region_record_ref, season, season_start_month, stac_url, year]
+  [acquisition_bounds, acquisition_region_record_ref, albedo_source, buffered_wkt, collection, feature_type_id, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, legacy_scale_m, max_scene_cloud_pct, method, metric_crs, monthly_tasmax, region_record_ref, region_wkt, season, season_start_month, stac_url, window, year]
 expectation_set: HotSeasonExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -66,6 +66,11 @@ the two hot-season loaders share, and three of its own. The resolver sets them f
 | `fetch_cache_dir` | `str` \| `None` | `None` | — | The shared download store the monthly means are kept in, injected by the resolver (`DeploymentConfig.cache.dir_for("climate")`). Not in the reuse key. Without it the means are read on every run. |
 | `fetch_cache_catalog_path` | `str` \| `None` | `None` | — | The shared artifact catalog, for the same store. Not in the reuse key. |
 | `fetch_cache_enabled` | `bool` | `True` | — | `DeploymentConfig.cache.enabled`. Not in the reuse key. With the cache off the means are read on every run and nothing is kept. |
+| `method` | `reviewed` \| `legacy_open` \| `legacy_ee` | `reviewed` | — | `reviewed`: the composite below. A legacy method: legacy's layer, built in `_hot_season_legacy` (section 4, "Legacy methods"). Not yet a setting. |
+| `metric_crs` | `str` \| `None` | `None` | a legacy method | The project's metric CRS: legacy's grid. |
+| `window`, `legacy_scale_m` | | `None` | — | Injected under a legacy method from `heat_season`. Not settings. |
+| `albedo_source` | `toa` \| `sr` \| `None` | `None` | — | Injected under a legacy method, Landsat only: `toa` under `legacy_ee` or with a USGS account, else `sr`. |
+| `region_wkt`, `buffered_wkt` | `str` \| `None` | `None` | — | Injected under a legacy method. Not settings. |
 | `stac_url` | `str` | Earth Search v1 | — | The STAC API serving the scenes. |
 | `collection` | `str` | `sentinel-2-c1-l2a` | — | The Sentinel-2 L2A collection (Collection 1). |
 | `max_scene_cloud_pct` | `float` (0-100) | `90` | — | Scenes at or above this `eo:cloud_cover` are skipped. |
@@ -142,6 +147,20 @@ The single `derive` step:
 
 With the cache catalog bound, a rebuilt file lands in a new folder, so `path` changes, the
 sentinel is replaced, and `UrbanHeatLoader` runs again.
+
+### Legacy methods
+
+Under `legacy_open` or `legacy_ee` (heat's legacy routes; not selectable before slice 5
+of the design) the loader reads `heat_season` (its optional upstream; without it, or
+without `metric_crs`, `resolve_runtime_params` raises `ValueError` naming it) and builds
+legacy's layer instead: Landsat 8 Level-2 temperature and albedo (top-of-atmosphere from
+Earth Engine or USGS, else surface reflectance), or Sentinel-2 NDVI and NDBI under 90 %
+cloud with the QA60 mask, each the mean over `heat_season`'s window. The file is two:
+`cells.tif` (squares of `legacy_scale_m` on the metric CRS) and `lattice.tif` (Earth
+Engine's EPSG:4326 grid at that scale); bands are each value then its mask
+(`lst`, `lst_mask`, `albedo`, `albedo_mask` or `ndvi`, `ndvi_mask`, `ndbi`, `ndbi_mask`).
+The pin is the scene ids per collection, its selector the method, CRS, scale, window and
+albedo source with the `reviewed` selector's fields; the `reviewed` selector is unchanged.
 
 ## 5. Validation & expectations
 
