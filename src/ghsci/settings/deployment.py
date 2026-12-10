@@ -824,6 +824,34 @@ class EarthEngineSettings(BaseModel):
         return value or None
 
 
+class UsgsSettings(BaseModel):
+    """A USGS account for heat's open route: with it the route reads from USGS the
+    Landsat scenes the open catalogues lack and legacy's top-of-atmosphere albedo
+    (``ghsci.imagery.usgs``); without it the route names those scenes and stands surface
+    reflectance in for the albedo. Optional."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str | None = None
+    """The account's user name (``GHSCI_USGS__USERNAME``)."""
+    m2m_token: TransportableSecret | None = None
+    """An application token of that account with the Machine-to-Machine scope
+    (``GHSCI_USGS__M2M_TOKEN``). Masked in every dump but the worker transport."""
+
+    @field_validator("username", "m2m_token", mode="before")
+    @classmethod
+    def _empty_is_unset(cls, value: Any) -> Any:
+        # an env file's ``KEY=`` is not an account named ""
+        return value or None
+
+    def credentials(self) -> tuple[str, str] | None:
+        """The user name and token, for the session that signs in; ``None`` without
+        both."""
+        if self.username is None or self.m2m_token is None:
+            return None
+        return self.username, self.m2m_token.get_secret_value()
+
+
 class GtfsSettings(BaseModel):
     """Public-transport (GTFS) service-fetch settings.
 
@@ -1471,6 +1499,7 @@ class DeploymentConfig(BaseSettings):
     cache: CacheSettings = Field(default_factory=CacheSettings)
     gtfs: GtfsSettings = Field(default_factory=GtfsSettings)
     earth_engine: EarthEngineSettings = Field(default_factory=EarthEngineSettings)
+    usgs: UsgsSettings = Field(default_factory=UsgsSettings)
     auth: AuthSettings = Field(default_factory=AuthSettings)
     mail: MailSettings = Field(default_factory=MailSettings)
     spatial_serving: SpatialServingSettings = Field(

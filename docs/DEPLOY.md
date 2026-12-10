@@ -184,6 +184,13 @@ registry, so a new administrative route outside them fails the build.
   `sudo install -d -o ghsci -g ghsci -m 700 /opt/ghsci/secrets` then
   `sudo install -o ghsci -g ghsci -m 600 ee-key.json /opt/ghsci/secrets/`, and delete
   the copy. `.env` survives deploys, so this is done once.
+- **USGS account for heat's open route (optional).** `GHSCI_USGS__USERNAME` and
+  `GHSCI_USGS__M2M_TOKEN` (an application token with the Machine-to-Machine scope,
+  https://m2m.cr.usgs.gov) let heat's `legacy_open` route read from USGS the
+  Landsat 8 scenes Planetary Computer lacks and legacy's top-of-atmosphere albedo.
+  Without both, the route names the missing scenes and uses surface-reflectance
+  albedo instead. Production does not use it until `legacy_open` is selectable.
+  The token is masked in every dump; keep it in `.env` only.
 - **Same origin ⇒ no CORS.** The browser only ever talks to one origin; client
   code uses relative `/api/...`, so nothing changes moving local → remote.
   `CorsSettings.allow_origins` therefore ships **empty**. CORS governs what
