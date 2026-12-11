@@ -1,0 +1,88 @@
+# Urban heat slice 4 — evidence for the owner's pass values
+
+**Goal.** Measure `legacy_open` against legacy's seven reference runs and the Turin
+budget, so the owner can set pass values per output (spec §6.9). `legacy_ee` has not
+run: it waits for the owner's word.
+
+**Run.** 2026-12-11, branch `feat/heat-legacy-open-port` at `baa71c13`, each city on an
+empty folder through `legacy_runs.run_heat` (open route), shared download cache across
+cities. Outcomes are `legacy_reference.compare_heat` (point [95 % block-bootstrap
+interval]); parity is `legacy_reference.parity` (cells off by more than 1e-4 on
+legacy's grid).
+
+## Built vs not built
+
+- Built: the parity rule, the pass-value gate (skips while `heat_pass_values.json` is
+  `{}`), the Turin budget test, this evidence.
+- Not built: the gates themselves (need the owner's values), every `legacy_ee` run.
+
+## Turin budget (spec §6.8) — FAILS for `legacy_open`
+
+| Step | First run (s) |
+|---|---|
+| region | 0.5 |
+| heat_season | 47.1 |
+| landsat_hot_season | 271.0 |
+| s2_hot_season | 59.3 |
+| raster_grid | 15.9 |
+| urban_heat | 276.9 |
+| **total** | **670.6** (budget 600) |
+
+Rerun: 3.9 s, every step reused (budget 60 s): passes.
+Slice 3 measured 629 s with `heat_season` at 0.3 s; here it is 39–51 s in every city.
+Not yet explained.
+
+## Seven cities, `legacy_open`
+
+Wall time (s): cph 1186, jib 1195, lp 1161, olo 682, sdq 299, tll 676, wlg 631
+(`urban_heat` 42–605 s of it).
+
+### Inputs — read from the same sources as legacy
+
+| Output | Cities | CCC (point) | |bias| |
+|---|---|---|---|
+| lst | 7/7 PASS | 1.000 | ≤ 0.002 K |
+| lsa | 7/7 PASS | 1.000 | 0.000 |
+| ndvi, ndbi | all | 0.994–1.000 | ≤ 0.003 |
+| lcz, shdi, imr | all | 1.000, 0 cells off | 0 |
+| hei | 7/7 PASS | 1.000 | ≤ 0.11 |
+
+Parity (1e-4): `lsa`, `lcz`, `shdi`, `imr` 0 cells off everywhere; `lst` off by ≤ 0.0055 K
+in up to 188/353 cells (wlg); `ndvi`/`ndbi` off by ≤ 0.17 (tll).
+
+### Population inputs and what they feed
+
+| City | popd CCC | popv CCC | cdr CCC | hsi CCC | aci CCC | guhvi CCC / bias | class κw | class-5 κ |
+|---|---|---|---|---|---|---|---|---|
+| cph | 0.900 | 0.152 | 0.000 | 0.843 | 0.850 | 0.952 / −1.7 | 0.963 | 0.931 |
+| jib | 0.951 | 0.000 | 0.000 | 0.909 | 0.696 | 0.909 / +5.7 | 0.837 | 0.759 |
+| lp | 0.878 | 0.000 | 0.000 | 0.835 | 0.835 | 0.976 / −1.1 | 0.923 | 0.769 |
+| olo | 0.941 | 0.004 | 0.000 | 0.650 | −0.132 | 0.714 / +5.1 | 0.742 | 0.764 |
+| sdq | 0.857 | 0.019 | 0.402 | 0.651 | 0.869 | 0.883 / −1.3 | 0.757 | 0.782 |
+| tll | 0.906 | 0.038 | 0.000 | 0.783 | 0.381 | 0.933 / +2.0 | 0.905 | 0.805 |
+| wlg | 0.818 | −0.073 | 0.274 | 0.752 | 0.116 | 0.849 / +3.6 | 0.816 | 0.843 |
+
+Study decisions on guhvi: 0 PASS, 3 INCONCLUSIVE, 4 FAIL.
+
+## Finding before any pass value: `popv` and `cdr` do not have legacy's shape
+
+Checked on lp, jib and cph (values on legacy's cells):
+
+| City | ours popv | legacy popv | ours cdr | legacy cdr |
+|---|---|---|---|---|
+| lp | 1–2 distinct values (23.1) | 37 values (0.6–20.3) | 1 value (15.2) | 1 value (20.7) |
+| jib | 1 value (14.7) | 53 values (0.2–14.6) | 1 value (44.6) | 1 value (45.1) |
+| cph | 120 values | 59 values | 121 values | 1 value (24.9) |
+
+Legacy's `cdr` is one value per city; its `popv` varies per cell. Ours is flat for both
+in lp and jib, and varies for both in cph. A different age source (WorldPop R2025A vs
+legacy's GP/100m) changes values, not which input is flat: this points at how our age
+inputs are built, not only at the source. Its cause is not yet found; the `aci`, `hsi`,
+`guhvi` and class numbers above carry it, so they are not yet evidence for pass values.
+
+## Recommendation
+
+1. Find the cause of the flat `popv` / varying `cdr` (test-first fix if it is ours),
+   rerun the seven cities, and only then set `legacy_open` pass values.
+2. Explain the `heat_season` 40–50 s, then decide on the budget (670 s vs 600 s).
+3. `legacy_ee` runs (seven cities + Turin) on the owner's word, independent of 1–2.
