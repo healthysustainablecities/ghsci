@@ -1,4 +1,4 @@
-"""Legacy's reference runs and the comparison with them (``ghsci.imagery.legacy_reference``),
+"""Legacy's reference runs and the comparison with them (``ghsci.testing.legacy_reference``),
 on the committed reference files of Las Palmas: no network."""
 
 from __future__ import annotations
@@ -10,9 +10,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ghsci.imagery import legacy_reference as lr
 from ghsci.imagery.ee_emulation import Points
 from ghsci.imagery.legacy_heat_index import SUB_INDICES, Index
+from ghsci.testing import legacy_reference as lr
 
 pytestmark = pytest.mark.unit
 
@@ -230,3 +230,9 @@ def test_without_values_the_gate_skips(
     )
     assert lr.pass_values("legacy_open") == {}
     assert lr.pass_values("legacy_ee") == {"guhvi": {"ccc_min": 0.95}}
+
+
+def test_reference_dir_exists() -> None:
+    from ghsci.testing import legacy_reference as moved
+
+    assert moved._SOURCE_DIR.is_dir()  # noqa: SLF001

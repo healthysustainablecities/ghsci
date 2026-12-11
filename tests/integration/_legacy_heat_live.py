@@ -19,8 +19,8 @@ import pandas as pd
 import pytest
 
 from ghsci.imagery import landsat, legacy_grid, legacy_heat, read, sentinel2
-from ghsci.imagery import legacy_reference as lr
 from ghsci.imagery.ee_emulation import Points
+from ghsci.testing import legacy_reference as lr
 from tests._support import sentinel2 as s2
 
 PARITY = os.environ.get("GHSCI_PARITY_DIR", "")

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from ghsci.imagery import parity_stats
+from ghsci.testing import parity_stats
 
 pytestmark = pytest.mark.unit
 

@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from ghsci.imagery import legacy_reference as lr
+from ghsci.testing import legacy_reference as lr
 from ghsci.testing import legacy_runs
 
 pytestmark = [

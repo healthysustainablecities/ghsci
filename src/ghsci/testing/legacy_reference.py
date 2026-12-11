@@ -5,7 +5,7 @@ The reference is ``tests/fixtures/legacy_ee``: legacy's run A of each city, its 
 (region, parks) and its annual NDVI raster, with hashes in ``MANIFEST.json``. The
 comparison is the parity study's protocol: ``compare_all_x.py`` for each input, sub-index
 and the index, ``class5_membership.py`` for the most vulnerable class, both on the
-study's frozen statistics (``ghsci.imagery.parity_stats``). The live tests and the
+study's frozen statistics (``ghsci.testing.parity_stats``). The live tests and the
 notebooks in ``testing/`` share it.
 """
 
@@ -21,8 +21,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
-from ghsci.imagery import parity_stats as S
 from ghsci.imagery.legacy_heat_index import SUB_INDICES
+from ghsci.testing import parity_stats as S
 
 if TYPE_CHECKING:
     import geopandas as gpd

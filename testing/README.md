@@ -16,7 +16,7 @@ Nothing in a notebook computes. Every figure comes from the code an apply runs:
 
 - `ghsci.testing.legacy_runs`: the app's own loaders through its runner, on a project kept in a folder of your choice
   (an embedded DuckDB): a second run reuses every step whose inputs did not change;
-- `ghsci.imagery.legacy_reference`: legacy's seven reference runs (`tests/fixtures/legacy_ee`: Las Palmas, Olomouc,
+- `ghsci.testing.legacy_reference`: legacy's seven reference runs (`tests/fixtures/legacy_ee`: Las Palmas, Olomouc,
   Wellington, Tallinn, Santo Domingo, Copenhagen, Djibouti), and the parity study's comparison protocol on its frozen
   statistics.
 

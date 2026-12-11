@@ -33,9 +33,9 @@ from typing import Any
 import numpy as np
 import pytest
 
-from ghsci.imagery import legacy_reference as lr
 from ghsci.imagery.ee_emulation import Layer
 from ghsci.imagery.legacy_heat_index import INPUTS, SUB_INDICES, Index, index
+from ghsci.testing import legacy_reference as lr
 from ghsci.testing import legacy_runs
 from tests.integration import _legacy_heat_live as live
 

@@ -20,7 +20,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 import numpy as np
 import pandas as pd
 
-from ghsci.imagery import legacy_reference
+from ghsci.testing import legacy_reference
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins._urban_heat_legacy import LegacyRun

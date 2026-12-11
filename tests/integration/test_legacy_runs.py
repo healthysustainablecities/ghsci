@@ -127,7 +127,7 @@ def heat_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _population(folder: Path) -> Path:
     """People everywhere over Las Palmas and its buffer."""
-    from ghsci.imagery import legacy_reference
+    from ghsci.testing import legacy_reference
 
     west, south, east, north = legacy_reference.reference_region("lp").bounds
     pixel = 0.01
