@@ -368,10 +368,14 @@ def _ages(ids: list[str]) -> tuple[Any, Any]:
     return _nonzero(popv), _nonzero(cdr)
 
 
-def inputs(ids: dict[str, list[str]], grids: dict[str, Grid], dest: Path) -> list[str]:
+def inputs(
+    ids: dict[str, list[str]], grids: dict[str, Grid], dest: Path, region: Any
+) -> list[str]:
     """Heat's own inputs (``lcz``, ``popv``, ``cdr``, ``shdi``, ``imr``) from the
     pinned images (``ids["lcz"]``, ``ids["worldpop"]``), unclipped, on each of
-    ``grids`` as ``build`` writes a layer."""
+    ``grids`` as ``build`` writes a layer; and ``region`` (``geometries``'), whose
+    mask is Earth Engine's share of each square inside it: legacy clips every input
+    to it, and the share weighs them in a sub-index."""
     popv, cdr = _ages(ids["worldpop"])
     return _export(
         {
@@ -380,6 +384,7 @@ def inputs(ids: dict[str, list[str]], grids: dict[str, Grid], dest: Path) -> lis
             "cdr": cdr,
             "shdi": ee.Image(ASSETS["shdi"]),
             "imr": ee.Image(ASSETS["imr"]),
+            "region": ee.Image.constant(1).clip(region),
         },
         grids,
         dest,

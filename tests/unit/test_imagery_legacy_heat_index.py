@@ -216,3 +216,30 @@ def test_a_degenerate_given_range_leaves_the_input_unscored() -> None:
     found = _index(_all(lst=varied), ranges={**RANGES, "lst": None})
     assert found.ranges["lst"] is None
     assert np.isnan(found.scores["lst"]).all()
+
+
+def test_given_region_shares_replace_the_exact_ones() -> None:
+    """``legacy_ee`` passes Earth Engine's own clip masks: a square a quarter in the
+    region weighs a quarter against the age input's whole buffer weight."""
+    cell, other = _first_inside(), tuple(int(i) for i in np.argwhere(INSIDE)[1])
+    shares = covered(CELLS, REGION)
+    shares[cell], shares[other] = 0.25, 0.0
+    found = _index(
+        _all(popv=_without(_flat(25.0), cell)), region_shares={"cells": shares}
+    )
+    assert found.cells["hsi"][cell] == pytest.approx(5 * 0.25 * 50 / (5 * 0.25 + 1))
+    assert np.isnan(found.cells["hsi"][other])
+
+
+def test_a_clip_keeps_the_smaller_of_the_input_and_region_masks() -> None:
+    """Earth Engine's clip: a quarter-valid input on a half-covered square weighs a
+    quarter, not an eighth."""
+    cell = _first_inside()
+    shares = covered(CELLS, REGION)
+    shares[cell] = 0.5
+    values, mask = (a.copy() for a in _flat(0.0)["cells"])
+    mask[cell] = 0.25
+    ndbi = {**_flat(0.0), "cells": (values, mask)}
+    found = _index(_all(ndbi=ndbi), region_shares={"cells": shares})
+    # four inputs at a half, popv at its buffer's 1, ndbi (scoring 0) at a quarter
+    assert found.cells["hsi"][cell] == pytest.approx(3 * 50 / (3 + 0.25))

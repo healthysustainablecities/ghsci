@@ -9,7 +9,8 @@ study's replica of legacy's Earth Engine script (``lf_guhvi_x.py``):
   are scored on a fixed 0 to 100.
 - **Score.** The value's place in its range, 0 to 100, times the cell's land share.
 - **Sub-index.** The mean of its inputs' scores weighted by their masks, each clipped
-  to the region. Where nobody lives the two age inputs score 0 inside the buffer.
+  to the region (the smaller of the mask and the share inside). Where nobody lives
+  the two age inputs score 0 inside the buffer.
 - **Index.** The mean of the sub-indices a cell has.
 - **Class.** Quintiles of the index on the lattice, weighted by how much of each pixel
   the simplified region covers; a cell is in the class above the last cut-off it passes.
@@ -172,6 +173,7 @@ def index(
     land: Values,
     *,
     ranges: Mapping[str, Range | None] | None = None,
+    region_shares: Mapping[str, Values] | None = None,
 ) -> Index:
     """Legacy's index from ``layers[key][grid]``, for the keys of ``INPUTS`` the run
     has. ``grids`` are legacy's (``legacy_grid.grids``); ``region`` and ``buffer`` are
@@ -180,7 +182,9 @@ def index(
     An input absent from ``layers``, or with no range, is left out of its sub-index.
     Without both deprivation components there is no adaptive capability, no index and
     no class. ``ranges`` replaces an input's lattice range; ``None`` there leaves the
-    input unscored, as legacy does with a range of one value.
+    input unscored, as legacy does with a range of one value. ``region_shares``
+    replaces a grid's exact share of each square inside the region: Earth Engine's
+    clip mask, which approximates it (eight scanlines, 1/255 steps).
     """
     cells, lattice = grids["cells"], grids["lattice"]
     simple = simplified(region)
@@ -190,6 +194,7 @@ def index(
     in_region = {
         "cells": covered(cells, region),
         "lattice": covered(lattice, region_deg),
+        **(region_shares or {}),
     }
     in_buffer = {
         "cells": covered(cells, buffer),
@@ -220,14 +225,14 @@ def index(
         scored[item.key] = {}
         for name in grids:
             values, mask = per_grid[name]
-            mask = mask * in_region[name]
+            mask = np.minimum(mask, in_region[name])
             points = score(item.transform(values), *found, land_on[name])
             if item.nobody_is_zero:
                 points, mask = np.where(mask > 0, points, 0.0), in_buffer[name]
             scored[item.key][name] = points, mask
 
     def clipped(layer: Layer, name: str) -> Layer:
-        return layer[0], layer[1] * in_region[name]
+        return layer[0], np.minimum(layer[1], in_region[name])
 
     def sub_index(key: str, name: str) -> Layer:
         parts = [

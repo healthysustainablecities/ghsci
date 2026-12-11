@@ -34,13 +34,15 @@ Range = tuple[float, float]
 class Inputs:
     """Per input key (``legacy_heat_index.INPUTS``'s), its layer on each grid
     (``cells``, ``lattice``); the cells' land share, 0 to 100; the ranges an input is
-    scored on when the route computed them (``None``: the index computes them); and
-    what the run read, for its details."""
+    scored on when the route computed them (``None``: the index computes them); what
+    the run read, for its details; and per grid Earth Engine's share of each square
+    inside the region when the route has it (``None``: the exact share)."""
 
     layers: dict[str, dict[str, Layer]]
     land: np.ndarray
     ranges: dict[str, Range | None] | None
     details: dict[str, Any]
+    region_shares: dict[str, np.ndarray] | None = None
 
 
 def open_inputs(
@@ -98,8 +100,9 @@ def ee_inputs(
     from ghsci.imagery import heat_ee, legacy_grid
 
     grids = {name: legacy_grid.grid_of(p) for name, p in points.items()}
-    bands = heat_ee.inputs(ids, grids, dest)
+    bands = heat_ee.inputs(ids, grids, dest, g.region)
     layers = legacy_grid.read_files(bands, {n: dest / f"{n}.tif" for n in grids})
+    shares = {name: mask for name, (_, mask) in layers.pop("region").items()}
     water = dest / "water.geojson"
     water.write_text(json.dumps(heat_ee.water(g)))
     land = legacy_heat_inputs.land_share(
@@ -115,6 +118,7 @@ def ee_inputs(
             "grdi": True,
             "land_share": "guhvi_coastlines",
         },
+        region_shares=shares,
     )
 
 

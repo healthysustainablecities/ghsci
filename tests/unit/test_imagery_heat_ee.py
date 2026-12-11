@@ -171,6 +171,10 @@ IDS = {
 }
 
 
+#: The region as Earth Engine holds it (``heat_ee.geometries(...).region``).
+REGION_EE = object()
+
+
 def _fake_inputs_cells(image: Any, grid: Grid, bands: list[str]) -> np.ndarray:
     return np.ones((len(bands), *grid.shape))
 
@@ -178,7 +182,7 @@ def _fake_inputs_cells(image: Any, grid: Grid, bands: list[str]) -> np.ndarray:
 def _inputs(ee: MagicMock, monkeypatch: pytest.MonkeyPatch, dest: Path) -> list[str]:
     monkeypatch.setattr(earth_engine_client, "cells", _fake_inputs_cells)
     ee.reset_mock()
-    return heat_ee.inputs(IDS, _grids(), dest)
+    return heat_ee.inputs(IDS, _grids(), dest, REGION_EE)
 
 
 def test_inputs_export_unclipped_masks(
@@ -186,7 +190,9 @@ def test_inputs_export_unclipped_masks(
 ) -> None:
     bands = _inputs(ee, monkeypatch, tmp_path)
     assert bands == [
-        b for k in ("lcz", "popv", "cdr", "shdi", "imr") for b in (k, f"{k}_mask")
+        b
+        for k in ("lcz", "popv", "cdr", "shdi", "imr", "region")
+        for b in (k, f"{k}_mask")
     ]
     assert ".mask()" in str(ee.mock_calls)
     assert sorted(p.name for p in tmp_path.glob("*.tif")) == [
@@ -217,7 +223,18 @@ def test_images_are_clipped_only_to_each_grids_footprint(
             reproject(cell, src_crs=grid.crs, dst_crs="EPSG:4326")
         )
     clips = [c for c in ee.mock_calls if c[0].endswith(".clip")]
-    assert len(clips) == 5 * len(grids)  # every image, on every grid, only there
+    # every image on every grid, only there; and the region's constant once
+    assert len(clips) == 6 * len(grids) + 1
+
+
+def test_inputs_export_earth_engines_own_region_mask(
+    ee: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # its clip mask approximates the region's share of a square (eight scanlines,
+    # 1/255 steps); legacy's sub-indices weigh their inputs by it
+    _inputs(ee, monkeypatch, tmp_path)
+    ee.Image.constant.assert_any_call(1)
+    ee.Image.constant.return_value.clip.assert_called_once_with(REGION_EE)
 
 
 def test_popv_masks_zero(

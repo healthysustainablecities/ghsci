@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -120,11 +121,18 @@ def earth_engine(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     squares = grids["cells"].squares()
     row, col = np.argwhere(shapely.within(squares, REGION))[0]
 
-    def inputs(ids: Any, raster_grids: Any, dest: Path) -> list[str]:
+    def inputs(ids: Any, raster_grids: Any, dest: Path, region: Any) -> list[str]:
         assert set(raster_grids) == {"cells", "lattice"}
+        assert region == "region"
         keys = ("lcz", "popv", "cdr", "shdi", "imr")
+        quarter = {
+            name: (np.ones(p.x.shape), np.full(p.x.shape, 0.25))
+            for name, p in grids.items()
+        }
         return legacy_grid.write_grids(
-            {k: _constant(grids, 3.0) for k in keys}, grids, dest
+            {**{k: _constant(grids, 3.0) for k in keys}, "region": quarter},
+            grids,
+            dest,
         )
 
     monkeypatch.setattr(heat_ee, "inputs", inputs)
@@ -135,7 +143,7 @@ def earth_engine(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 def _ee_inputs(earth_engine: dict[str, Any], tmp_path: Path) -> Any:
     return heat_inputs.ee_inputs(
-        "g",
+        SimpleNamespace(region="region"),
         {"lcz": ["a"], "worldpop": ["b"]},
         earth_engine["grids"],
         REGION,
@@ -159,6 +167,14 @@ def test_ee_inputs_take_ranges_from_earth_engine(
         "grdi": True,
         "land_share": "guhvi_coastlines",
     }
+
+
+def test_ee_inputs_weigh_by_earth_engines_region_mask(
+    earth_engine: dict[str, Any], tmp_path: Path
+) -> None:
+    found = _ee_inputs(earth_engine, tmp_path)
+    assert set(found.region_shares) == {"cells", "lattice"}
+    assert np.all(found.region_shares["cells"] == 0.25)
 
 
 def test_ee_land_share_uses_the_coastlines(

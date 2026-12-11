@@ -422,7 +422,15 @@ def legacy_run(
         band=raster.band,
     )
     ranges = {**(inputs.ranges or {}), "popd": popd_range}
-    found = index(layers, points, region_m, buffer_m, inputs.land, ranges=ranges)
+    found = index(
+        layers,
+        points,
+        region_m,
+        buffer_m,
+        inputs.land,
+        ranges=ranges,
+        region_shares=inputs.region_shares,
+    )
     details |= {
         "method": p.method,
         "metric_crs": p.metric_crs,

@@ -26,6 +26,7 @@ Evidence is marked *measured* (with date and cities), *from legacy's code* (with
 | 4 | Population density is one raster pixel read at the cell centre | the people in the cell over the area populated, from the project's cells | low |
 | 5 | Ranges come from single edge pixels (min-max over the region) | robust ranges (percentiles) | method decision |
 | 6 | The season and the scenes (from the design's starting list) | see the list below | per item |
+| 7 | A square on the region's edge weighs its inputs by Earth Engine's approximate share of it inside the region | the exact share | low |
 
 ## 1. Vulnerable share: total band, not the age bands' sum
 
@@ -94,3 +95,23 @@ quality bands sampled at a block's top-left; water not masked in LST; NDVI/NDBI 
 means vs per-scene; two grids and 1 km vs finer own-pixel inputs (#976); land share from
 coastlines vs imagery; SHDI/IMR vs GRDI; WorldPop mosaic with no year vs R2025A; a shared
 monthly NDVI layer for green and heat (`METHOD_REVIEW_SATELLITE_LAYERS.md` §1, §5).
+
+## 7. Edge squares weigh by an approximate share
+
+**Legacy** (`legacy:1364-1669`, `1948-1965`): every input is clipped to the region, and a
+sub-index is the per-pixel mean of its inputs weighted by their masks. On a square the
+region only partly covers, the clip mask is Earth Engine's estimate of the share inside:
+eight scanlines in y, the x extent of each in 1/256 of a square, stored in 1/255 steps
+(*measured* 2026-12-11 on rectangles and on the 92 edge cells of reference city `olo`: off the exact
+share by up to 6/255; a sliver of a few thousandths can get no mask, and then the square has no
+value). The age inputs score 0 with the buffer's whole mask where nobody lives, so the
+error in the other inputs' weight moves the sub-index: up to 2.4 index points in the
+seven reference cities.
+
+`legacy_ee` uses Earth Engine's own mask (exported with its inputs) and so matches
+legacy on every cell; `legacy_open` uses the exact share, so its edge squares differ
+from what legacy would give with the same data (*measured* 2026-12-11: the exact share
+leaves 35-120 edge cells per city off legacy's `hsi` by more than 1e-4, none inside).
+
+**Suggestion.** The exact share on both routes: it is what the mask estimates. Lives in
+`heat_inputs.ee_inputs` (stop passing `region_shares`).
