@@ -26,7 +26,9 @@ def _upstreams(**more: Any) -> dict[str, Any]:
             "region",
             [
                 s2.feature("region", "project_region", _4326(REGION)),
-                s2.feature("region", "project_region_buffered", _4326(BUFFER)),
+                s2.feature(
+                    "region", "project_region_buffered", _4326(BUFFER)
+                ).model_copy(update={"attributes_json": {"buffer_m": 1600.0}}),
             ],
         ),
         **more,
@@ -34,12 +36,13 @@ def _upstreams(**more: Any) -> dict[str, Any]:
 
 
 def test_the_study_is_the_region_and_its_buffer() -> None:
-    region, buffered = _legacy_study.study(
+    region, buffered, buffer_m = _legacy_study.study(
         _upstreams(),
         region_ref="project_region",
         buffered_ref="project_region_buffered",
         owner="X",
     )
+    assert buffer_m == 1600.0
     assert region.equals_exact(_4326(REGION), 1e-12)
     assert buffered.equals_exact(_4326(BUFFER), 1e-12)
 
@@ -70,9 +73,6 @@ def test_regions_refuse_before_runtime() -> None:
 
 
 def test_in_metric_reprojects_both() -> None:
-    p = SimpleNamespace(
-        region_wkt=_4326(REGION).wkt, buffered_wkt=_4326(BUFFER).wkt, metric_crs=s2.CRS
-    )
-    region_m, buffer_m = _legacy_study.in_metric(p, owner="X")
+    region_m, buffer_m = _legacy_study.in_metric(s2.CRS, _4326(REGION), _4326(BUFFER))
     assert region_m.equals_exact(REGION, 1e-6)
     assert buffer_m.symmetric_difference(BUFFER).area < 1e-3

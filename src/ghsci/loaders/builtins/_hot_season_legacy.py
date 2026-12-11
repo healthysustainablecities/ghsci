@@ -49,7 +49,7 @@ def runtime(
     season = _legacy_study.season_params(
         upstreams, method=p.method, metric_crs=p.metric_crs, owner=cls.TYPE
     )
-    region, acquisition = _legacy_study.study(
+    region, acquisition, _ = _legacy_study.study(
         upstreams,
         region_ref=p.region_record_ref,
         buffered_ref=p.acquisition_region_record_ref,
@@ -213,7 +213,9 @@ def derive(
     from ghsci.imagery.read import block_store
 
     points = legacy_grid.grids(
-        *_legacy_study.in_metric(p, owner=cls.__name__),
+        *_legacy_study.in_metric(
+            p.metric_crs, *_legacy_study.regions(p, owner=cls.__name__)
+        ),
         p.metric_crs,
         p.legacy_scale_m,
     )

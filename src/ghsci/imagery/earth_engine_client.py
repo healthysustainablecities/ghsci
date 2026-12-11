@@ -25,11 +25,11 @@ from ghsci.imagery.grid import Grid
 from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.settings.deployment import DeploymentConfig
 
-#: Whole requests are retried: a quota blip or a dropped connection would otherwise
-#: fail a city-year that the next attempt serves.
 #: What an image holds where it has no value, once unmasked for export.
 NO_DATA = -9999.0
 
+#: Whole requests are retried: a quota blip or a dropped connection would otherwise
+#: fail a city-year that the next attempt serves.
 EE_RETRY = RetryPolicy(max_attempts=5, initial_delay_seconds=5.0)
 
 _TRANSIENT = re.compile(

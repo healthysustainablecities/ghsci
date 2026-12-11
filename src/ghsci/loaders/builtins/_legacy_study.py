@@ -20,12 +20,15 @@ from ghsci.spatial.geo import reproject
 
 def study(
     upstreams: dict[str, Any], *, region_ref: str, buffered_ref: str, owner: str
-) -> tuple[Any, Any]:
-    """The region and its buffer (EPSG:4326), as the region loader wrote them."""
+) -> tuple[Any, Any, float]:
+    """The region and its buffer (EPSG:4326), as the region loader wrote them, and
+    the buffer's width in metres (0 when the region loader gives none)."""
     region = upstreams["region"]
+    buffered = _upstreams.region_feature(region, buffered_ref, loader_name=owner)
     return (
         _upstreams.region_polygon(region, region_ref, loader_name=owner),
-        _upstreams.region_polygon(region, buffered_ref, loader_name=owner),
+        _upstreams.decode_wkb_hex(buffered.geometry_wkb_hex),
+        float((buffered.attributes_json or {}).get("buffer_m", 0.0)),
     )
 
 
@@ -52,12 +55,11 @@ def regions(p: Any, *, owner: str) -> tuple[Any, Any]:
     return wkt.loads(p.region_wkt), wkt.loads(p.buffered_wkt)
 
 
-def in_metric(p: Any, *, owner: str) -> tuple[Any, Any]:
-    """:func:`regions` in ``p.metric_crs``."""
-    region, buffered = regions(p, owner=owner)
+def in_metric(crs: str, region: Any, buffered: Any) -> tuple[Any, Any]:
+    """:func:`regions`' two shapes in ``crs``."""
     return (
-        reproject(region, src_crs="EPSG:4326", dst_crs=p.metric_crs),
-        reproject(buffered, src_crs="EPSG:4326", dst_crs=p.metric_crs),
+        reproject(region, src_crs="EPSG:4326", dst_crs=crs),
+        reproject(buffered, src_crs="EPSG:4326", dst_crs=crs),
     )
 
 

@@ -381,20 +381,26 @@ def kept_values(
     version: str,
     input_manifest: dict[str, Any],
     read: Callable[[], list[float]],
-    check: Callable[[list[float]], list[float]],
+    count: int,
+    check: Callable[[list[float]], list[float]] = lambda values: values,
 ) -> list[float]:
-    """A short list of numbers ``read`` once per ``key`` and kept in the shared
-    download store under ``cache_dir`` as JSON. ``check`` passes what ``read``
-    gives before it is kept, and what is read back. With no ``cache_dir``, or the
+    """A short list of ``count`` numbers ``read`` once per ``key`` and kept in the
+    shared download store under ``cache_dir`` as JSON. The count, then ``check``,
+    pass what ``read`` gives before it is kept, and what is read back. With no ``cache_dir``, or the
     cache off, it is read every time and nothing is written. A kept file that does
     not read back is read again once; a ``read`` that fails is not retried."""
     import json
 
+    def checked(values: list[float]) -> list[float]:
+        if len(values) != count:
+            raise ValueError(f"{kind}: {len(values)} values, not {count}")
+        return check(values)
+
     if cache_dir is None or not cache_enabled:
-        return check(read())
+        return checked(read())
 
     def keep(staging: Path) -> None:
-        (staging / member).write_text(json.dumps(check(read())))
+        (staging / member).write_text(json.dumps(checked(read())))
 
     def kept(*, again: bool) -> Path:
         return (
@@ -416,10 +422,10 @@ def kept_values(
 
     path = kept(again=False)
     try:
-        return check([float(v) for v in json.loads(path.read_text())])
+        return checked([float(v) for v in json.loads(path.read_text())])
     except ValueError:
         # damaged as kept (JSON's own error is a ValueError too): read once more
-        return check([float(v) for v in json.loads(kept(again=True).read_text())])
+        return checked([float(v) for v in json.loads(kept(again=True).read_text())])
 
 
 def _kept_slot(

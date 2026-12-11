@@ -332,11 +332,6 @@ def test_tier1_catalog_identity_stays_shared_across_projects(
 
 
 def _kept(tmp_path: Path, read: Any, **kw: Any) -> list[float]:
-    def check(values: list[float]) -> list[float]:
-        if len(values) != 2:
-            raise ValueError("not two")
-        return values
-
     args: dict[str, Any] = {
         "cache_dir": tmp_path / "kept",
         "catalog_path": tmp_path / "catalog.sqlite",
@@ -348,7 +343,7 @@ def _kept(tmp_path: Path, read: Any, **kw: Any) -> list[float]:
         "version": "1",
         "input_manifest": {"v": 1},
         "read": read,
-        "check": check,
+        "count": 2,
     } | kw
     return ac.kept_values(**args)
 
@@ -408,3 +403,10 @@ def test_a_failing_read_is_not_retried(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="an empty month"):
         _kept(tmp_path, read)
     assert len(calls) == 1
+
+
+@pytest.mark.unit
+def test_kept_values_refuse_the_wrong_count(tmp_path: Path) -> None:
+    _, read = _counting([1.0, 2.0, 3.0])
+    with pytest.raises(ValueError, match="test_values: 3 values, not 2"):
+        _kept(tmp_path, read)

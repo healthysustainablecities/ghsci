@@ -42,6 +42,10 @@ from ghsci.loaders.types import (
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
+#: Bump when how the MODIS season's monthly means are read changes: their kept
+#: copies are keyed by it.
+_MODIS_SEASON_VERSION = "1"
+
 
 class HeatSeasonParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -117,7 +121,7 @@ class HeatSeasonLoader:
         from ghsci.spatial.geo import reproject
 
         p = cls.PARAMS.model_validate(params)
-        region, buffered = _legacy_study.study(
+        region, buffered, _ = _legacy_study.study(
             upstreams,
             region_ref=p.region_record_ref,
             buffered_ref=p.acquisition_region_record_ref,
@@ -170,11 +174,6 @@ class HeatSeasonLoader:
                 scale_m=scale_m,
             )
 
-        def twelve(monthly: list[float]) -> list[float]:
-            if len(monthly) != 12:
-                raise ValueError(f"MODIS gave {len(monthly)} monthly means, not 12")
-            return monthly
-
         return ac.kept_values(
             cache_dir=(
                 Path(p.fetch_cache_dir) / "modis_season" if p.fetch_cache_dir else None
@@ -195,10 +194,10 @@ class HeatSeasonLoader:
             kind="modis_monthly_day_max",
             member="monthly.json",
             producer="ghsci.loaders.heat_season",
-            version="1",
+            version=_MODIS_SEASON_VERSION,
             input_manifest={"collection": modis.COLLECTION, "year": p.year},
             read=read,
-            check=twelve,
+            count=12,
         )
 
     @classmethod

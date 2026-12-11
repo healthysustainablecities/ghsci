@@ -58,8 +58,6 @@ def kept_monthly_tasmax(
     from ghsci.loaders import _artifact_cache as ac
 
     def checked(monthly: list[float]) -> list[float]:
-        if len(monthly) != 12:
-            raise ValueError(f"CHELSA gave {len(monthly)} monthly means, not 12")
         for month, mean in enumerate(monthly, start=1):
             if not math.isfinite(mean):
                 raise ValueError(
@@ -81,6 +79,7 @@ def kept_monthly_tasmax(
         version=VERSION,
         input_manifest={"release": VERSION},
         read=lambda: monthly_tasmax(region),
+        count=12,
         check=checked,
     )
 

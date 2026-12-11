@@ -142,6 +142,8 @@ def read_files(bands: list[str], files: dict[str, Path]) -> dict[str, dict[str, 
     found: dict[str, dict[str, Layer]] = {key: {} for key in keys}
     for name, path in files.items():
         with rasterio.open(path) as src:
+            if src.count != len(bands):
+                raise ValueError(f"{path} has {src.count} bands, not {len(bands)}")
             read = src.read().astype(np.float64)
         for index, key in enumerate(keys):
             found[key][name] = (read[2 * index], read[2 * index + 1])

@@ -1,15 +1,15 @@
-"""The heat loader under heat's legacy methods (``legacy_open``, ``legacy_ee``, ADR 0019):
-legacy's inputs on legacy's two grids, its arithmetic, and its results on the project's
-cells.
+"""The heat loader under heat's legacy methods (``legacy_open``, ``legacy_ee``,
+ADR 0019): legacy's inputs on legacy's two grids, its arithmetic, and its results on the
+project's cells.
 
 The season and the four satellite layers are ``heat_season``'s and the two composites'
 (``_hot_season_legacy``), read from their files on legacy's grids; the loader refuses
 composites built for another season or grid. Heat's other inputs come from
 ``ghsci.imagery.heat_inputs`` per route; population from the project's own layer
-(``ghsci.imagery.legacy_heat_inputs``). ``ghsci.imagery.legacy_heat_index`` turns them into scores,
-sub-indices, the index and its classes. A project cell then takes the coverage-weighted
-mean of the legacy cells it touches, and for the class and the climate zone the one
-covering most of it.
+(``ghsci.imagery.legacy_heat_inputs``). ``ghsci.imagery.legacy_heat_index`` turns them
+into scores, sub-indices, the index and its classes. A project cell then takes the
+coverage-weighted mean of the legacy cells it touches, and for the class and the climate
+zone the one covering most of it.
 """
 
 from __future__ import annotations
@@ -83,19 +83,15 @@ def runtime(
 ) -> dict[str, Any]:
     """``heat_season``'s window and scale, the region and its buffer: refused without
     ``heat_season`` or a metric CRS, as the composites refuse."""
-    from ghsci.loaders.builtins import _upstreams
 
     season = _legacy_study.season_params(
         upstreams, method=p.method, metric_crs=p.metric_crs, owner="urban_heat"
     )
-    region, buffered = _legacy_study.study(
+    region, buffered, buffer_m = _legacy_study.study(
         upstreams,
         region_ref=p.region_record_ref,
         buffered_ref=p.acquisition_region_record_ref,
         owner=_OWNER,
-    )
-    feature = _upstreams.region_feature(
-        upstreams["region"], p.acquisition_region_record_ref, loader_name=_OWNER
     )
     return (
         params
@@ -103,7 +99,7 @@ def runtime(
         | {
             "region_wkt": region.wkt,
             "buffered_wkt": buffered.wkt,
-            "buffer_m": float((feature.attributes_json or {}).get("buffer_m", 0.0)),
+            "buffer_m": buffer_m,
             "population_sha256": upstreams["raster_grid"].source_content_sha256,
         }
     )
@@ -394,7 +390,8 @@ def legacy_run(
 
     if p.metric_crs is None or p.legacy_scale_m is None or p.window is None:
         raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
-    region_m, buffer_m = _legacy_study.in_metric(p, owner=_OWNER)
+    region, buffered = _legacy_study.regions(p, owner=_OWNER)
+    region_m, buffer_m = _legacy_study.in_metric(p.metric_crs, region, buffered)
     points = legacy_grid.grids(region_m, buffer_m, p.metric_crs, p.legacy_scale_m)
     composites = _composites(p, upstreams, points)
     raster = _upstreams.grid_raster(
@@ -433,7 +430,7 @@ def legacy_run(
         },
         "quintiles": None if found.quintiles is None else list(found.quintiles),
         "not_checked_against_legacy": legacy_grid.unmeasured(
-            _legacy_study.regions(p, owner=_OWNER)[0],
+            region,
             region_m.area / 1e6,
             int(p.window[0][:4]),
             p.buffer_m,

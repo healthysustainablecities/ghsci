@@ -757,3 +757,17 @@ def test_band_names_pair_each_key_with_its_mask() -> None:
         "albedo",
         "albedo_mask",
     ]
+
+
+def test_a_grid_file_with_other_bands_is_refused(tmp_path: Path) -> None:
+    region = box(500_200.0, 5_000_300.0, 502_700.0, 5_001_900.0)
+    grids = legacy_grid.grids(region, region.buffer(1600.0), s2.CRS)
+    layers = {
+        "lst": {
+            name: (np.zeros(p.x.shape), np.ones(p.x.shape)) for name, p in grids.items()
+        }
+    }
+    legacy_grid.write_grids(layers, grids, tmp_path)
+    files = {name: tmp_path / f"{name}.tif" for name in grids}
+    with pytest.raises(ValueError, match="has 2 bands, not 4"):
+        legacy_grid.read_files(legacy_grid.band_names(["lst", "albedo"]), files)
