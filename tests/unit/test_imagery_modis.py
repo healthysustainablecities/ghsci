@@ -170,63 +170,6 @@ def test_the_season_starts_the_hottest_four_months_and_can_cross_the_year() -> N
     assert modis.season(monthly[6:] + monthly[:6], 2025) == ("2025-05-01", "2025-09-01")
 
 
-# --- the season, kept ----------------------------------------------------------------
-
-
-def _counted(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """``search`` and ``monthly_day_max`` replaced: each read is counted, and gives the
-    year in January."""
-    reads: list[int] = []
-
-    def search(bbox: tuple[float, ...], year: int) -> list[dict[str, Any]]:
-        reads.append(year)
-        return [{"id": str(year)}]
-
-    def monthly(items: list[dict[str, Any]], *args: Any, **kwargs: Any) -> list[float]:
-        return [float(items[0]["id"])] + [0.0] * 11
-
-    monkeypatch.setattr(modis, "search", search)
-    monkeypatch.setattr(modis, "monthly_day_max", monthly)
-    return reads
-
-
-def test_the_season_is_read_once_per_region_and_year(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    reads = _counted(monkeypatch)
-    first = modis.kept(tmp_path, REGION, REGION, CRS, 2025)
-    again = modis.kept(tmp_path, REGION, REGION, CRS, 2025)
-    assert first == again == [2025.0] + [0.0] * 11
-    assert reads == [2025]
-
-
-def test_fresh_sources_read_the_season_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    reads = _counted(monkeypatch)
-    modis.kept(tmp_path, REGION, REGION, CRS, 2025)
-    modis.kept(tmp_path, REGION, REGION, CRS, 2025, refresh=True)
-    assert reads == [2025, 2025]
-
-
-def test_another_year_or_region_is_another_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    reads = _counted(monkeypatch)
-    other = box(410_000, 3_100_000, 412_000, 3_101_000)
-    assert modis.kept(tmp_path, REGION, REGION, CRS, 2025)[0] == 2025.0
-    assert modis.kept(tmp_path, REGION, REGION, CRS, 2026)[0] == 2026.0
-    modis.kept(tmp_path, other, other, CRS, 2025)
-    assert reads == [2025, 2026, 2025]
-
-
-def test_without_a_folder_nothing_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    reads = _counted(monkeypatch)
-    modis.kept(None, REGION, REGION, CRS, 2025)
-    modis.kept(None, REGION, REGION, CRS, 2025)
-    assert reads == [2025, 2025]
-
-
 def test_a_month_is_read_at_the_given_scale(tmp_path: Path) -> None:
     """Legacy reduces at its grid's scale: a 100 m region's mean counts the 100 m
     pixels inside it, where 1 km has none and takes every pixel."""
@@ -236,13 +179,3 @@ def test_a_month_is_read_at_the_given_scale(tmp_path: Path) -> None:
     at_100m = modis.monthly_day_max(items, REGION, narrow, CRS, scale_m=100.0)
     assert at_1km[4] == pytest.approx(np.mean([300 - 273.15, 320 - 273.15]))
     assert at_100m[4] == pytest.approx(300 - 273.15)
-
-
-def test_another_scale_is_another_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    reads = _counted(monkeypatch)
-    modis.kept(tmp_path, REGION, REGION, CRS, 2025)
-    modis.kept(tmp_path, REGION, REGION, CRS, 2025, scale_m=100.0)
-    modis.kept(tmp_path, REGION, REGION, CRS, 2025, scale_m=100.0)
-    assert reads == [2025, 2025]

@@ -9,23 +9,18 @@ highest mean, as legacy's Earth Engine script takes it.
 from __future__ import annotations
 
 import calendar
-import json
-import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 import shapely
 
-from ghsci._hashing import tagged_digest
 from ghsci.imagery import planetary, stac
 from ghsci.imagery.chelsa import SEASON_MONTHS, hottest_start_month
 from ghsci.imagery.grid import Grid
 from ghsci.imagery.read import read_onto
-from ghsci.spatial.geo import reproject
 
 COLLECTION = "modis-11A1-061"
 YEARS_BEFORE = 5
@@ -110,41 +105,6 @@ def monthly_day_max(
             f"over the region in {', '.join(empty)}"
         )
     return [float(np.nanmean(month[inside])) for month in hottest]
-
-
-def kept(
-    folder: Path | None,
-    region: Any,
-    simplified: Any,
-    crs: str,
-    year: int,
-    *,
-    scale_m: float = _PIXEL_M,
-    refresh: bool = False,
-    check: Callable[[], None] | None = None,
-) -> list[float]:
-    """``monthly_day_max`` for ``year`` at ``scale_m``, read once per region, year and
-    scale: kept as a file
-    under ``folder``, and read again only on ``refresh``. The five years are past, so a
-    kept season does not expire. With no ``folder`` nothing is kept."""
-    path = None
-    if folder is not None:
-        digest = tagged_digest(
-            "modis_season", COLLECTION, year, region.wkb_hex, crs, scale_m
-        )
-        path = folder / "modis_season" / f"{digest}.json"
-        if path.is_file() and not refresh:
-            return [float(value) for value in json.loads(path.read_text())]
-    bbox = reproject(region, src_crs=crs, dst_crs="EPSG:4326").bounds
-    monthly = monthly_day_max(
-        search(bbox, year), region, simplified, crs, scale_m=scale_m, check=check
-    )
-    if path is not None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        staged = path.with_suffix(f".{os.getpid()}.tmp")
-        staged.write_text(json.dumps(monthly))
-        staged.replace(path)
-    return monthly
 
 
 def season(monthly: list[float], year: int) -> tuple[str, str]:

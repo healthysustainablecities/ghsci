@@ -8,7 +8,7 @@ once and pins it: the two hot-season composites read it (their optional upstream
 both average the same months, and a rerun reads no MODIS at all.
 
 - ``legacy_open``: MODIS from Planetary Computer, kept per region, year and scale in
-  the shared download store (``ghsci.imagery.modis.kept``);
+  the shared download store (``ghsci.loaders._artifact_cache.kept_values``);
 - ``legacy_ee``: legacy's own expression on Earth Engine
   (``ghsci.imagery.heat_ee.monthly_day_max``), one request.
 
@@ -26,7 +26,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci._hashing import tagged_digest
+from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _legacy_study, _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
@@ -154,16 +154,51 @@ class HeatSeasonLoader:
             return heat_ee.monthly_day_max(g, p.year, p.scale_m)
         from ghsci.imagery import modis
         from ghsci.imagery.ee_emulation import simplified
+        from ghsci.loaders import _artifact_cache as ac
         from ghsci.spatial.geo import reproject
 
         metric = reproject(region, src_crs="EPSG:4326", dst_crs=p.metric_crs)
-        return modis.kept(
-            Path(p.fetch_cache_dir) if p.fetch_cache_dir else None,
-            metric,
-            simplified(metric),
-            p.metric_crs,
-            p.year,
-            scale_m=p.scale_m,
+        scale_m = p.scale_m
+
+        def read() -> list[float]:
+            bbox = reproject(metric, src_crs=p.metric_crs, dst_crs="EPSG:4326").bounds
+            return modis.monthly_day_max(
+                modis.search(bbox, p.year),
+                metric,
+                simplified(metric),
+                p.metric_crs,
+                scale_m=scale_m,
+            )
+
+        def twelve(monthly: list[float]) -> list[float]:
+            if len(monthly) != 12:
+                raise ValueError(f"MODIS gave {len(monthly)} monthly means, not 12")
+            return monthly
+
+        return ac.kept_values(
+            cache_dir=(
+                Path(p.fetch_cache_dir) / "modis_season" if p.fetch_cache_dir else None
+            ),
+            catalog_path=(
+                Path(p.fetch_cache_catalog_path) if p.fetch_cache_catalog_path else None
+            ),
+            cache_enabled=p.fetch_cache_enabled,
+            key=canonical_digest(
+                {
+                    "modis": modis.COLLECTION,
+                    "year": p.year,
+                    "region": metric.wkb_hex,
+                    "crs": p.metric_crs,
+                    "scale_m": scale_m,
+                }
+            ),
+            kind="modis_monthly_day_max",
+            member="monthly.json",
+            producer="ghsci.loaders.heat_season",
+            version="1",
+            input_manifest={"collection": modis.COLLECTION, "year": p.year},
+            read=read,
+            check=twelve,
         )
 
     @classmethod

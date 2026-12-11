@@ -369,6 +369,59 @@ def get_or_build_cached_at(
     return CacheBuildResult(root_path=root_path, outcome=outcome)
 
 
+def kept_values(
+    *,
+    cache_dir: Path | None,
+    catalog_path: Path | None,
+    cache_enabled: bool,
+    key: str,
+    kind: str,
+    member: str,
+    producer: str,
+    version: str,
+    input_manifest: dict[str, Any],
+    read: Callable[[], list[float]],
+    check: Callable[[list[float]], list[float]],
+) -> list[float]:
+    """A short list of numbers ``read`` once per ``key`` and kept in the shared
+    download store under ``cache_dir`` as JSON. ``check`` passes what ``read``
+    gives before it is kept, and what is read back. With no ``cache_dir``, or the
+    cache off, it is read every time and nothing is written. A kept file that does
+    not read back is read again once; a ``read`` that fails is not retried."""
+    import json
+
+    if cache_dir is None or not cache_enabled:
+        return check(read())
+
+    def keep(staging: Path) -> None:
+        (staging / member).write_text(json.dumps(check(read())))
+
+    def kept(*, again: bool) -> Path:
+        return (
+            get_or_build_cached_at(
+                cache_enabled=True,
+                cache_catalog_path=catalog_path,
+                landing_dir=Path(cache_dir) / key[:16],
+                members=[member],
+                build=keep,
+                artifact_key=key,
+                artifact_kind=kind,
+                producer=producer,
+                producer_version=version,
+                input_manifest=input_manifest,
+                force=again,
+            ).root_path
+            / member
+        )
+
+    path = kept(again=False)
+    try:
+        return check([float(v) for v in json.loads(path.read_text())])
+    except ValueError:
+        # damaged as kept (JSON's own error is a ValueError too): read once more
+        return check([float(v) for v in json.loads(kept(again=True).read_text())])
+
+
 def _kept_slot(
     landing_dir: Path, artifact_key: str, content_id: str
 ) -> tuple[str, Path]:
@@ -456,6 +509,7 @@ __all__ = [
     "get_or_build_cached_at",
     "keep_copy",
     "kept_copy",
+    "kept_values",
     "lookup_cached",
     "lookup_cached_at",
 ]

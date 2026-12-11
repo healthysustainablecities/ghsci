@@ -54,13 +54,17 @@ def _resolved(method: str = "legacy_open", **extra: Any) -> dict[str, Any]:
 def kept(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     calls: list[dict[str, Any]] = []
 
+    def search(bbox: tuple[float, ...], year: int) -> list[dict[str, Any]]:
+        return [{"year": year}]
+
     def fake(
-        folder: Any, region: Any, simplified: Any, crs: str, year: int, **kw: Any
+        items: list[dict[str, Any]], region: Any, simplified: Any, crs: str, **kw: Any
     ) -> list[float]:
-        calls.append({"folder": folder, "crs": crs, "year": year} | kw)
+        calls.append({"crs": crs, "year": items[0]["year"]} | kw)
         return MONTHLY
 
-    monkeypatch.setattr(modis, "kept", fake)
+    monkeypatch.setattr(modis, "search", search)
+    monkeypatch.setattr(modis, "monthly_day_max", fake)
     return calls
 
 
@@ -121,7 +125,7 @@ def test_pinned_season_reads_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("a pinned season reads nothing")
 
-    monkeypatch.setattr(modis, "kept", refuse)
+    monkeypatch.setattr(modis, "search", refuse)
     monkeypatch.setattr(heat_ee, "monthly_day_max", refuse)
     resolved = _resolved()
     pin = ResolvedSource(
@@ -175,3 +179,35 @@ def test_sentinel_carries_the_window(
 def test_no_season_feature_is_named() -> None:
     with pytest.raises(ValueError, match="heat_season"):
         window_of(s2.upstream("heat_season", []))
+
+
+def test_the_season_is_kept_once_per_region_year_and_scale(
+    tmp_path: Path, kept: list[dict[str, Any]]
+) -> None:
+    """Kept in the shared download store; another year or region is read anew."""
+    store = {
+        "fetch_cache_dir": str(tmp_path / "cache"),
+        "fetch_cache_catalog_path": str(tmp_path / "catalog.sqlite"),
+    }
+
+    def monthly(**extra: Any) -> list[float]:
+        p = HeatSeasonLoader.PARAMS.model_validate(_resolved(**store, **extra))
+        return HeatSeasonLoader._monthly(p)
+
+    assert monthly() == monthly() == MONTHLY
+    monthly(year=2024)
+    wider = HeatSeasonLoader.resolve_runtime_params(
+        _params(**store), {"region": _region(800.0)}
+    )
+    HeatSeasonLoader._monthly(HeatSeasonLoader.PARAMS.model_validate(wider))
+    assert [c["year"] for c in kept] == [2025, 2024, 2025]
+    assert list((tmp_path / "cache" / "modis_season").iterdir())
+
+
+def test_without_a_store_the_season_is_read_each_time(
+    kept: list[dict[str, Any]],
+) -> None:
+    p = HeatSeasonLoader.PARAMS.model_validate(_resolved())
+    HeatSeasonLoader._monthly(p)
+    HeatSeasonLoader._monthly(p)
+    assert len(kept) == 2

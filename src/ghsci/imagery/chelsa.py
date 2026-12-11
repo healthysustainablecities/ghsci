@@ -8,7 +8,6 @@ degrees under recent years.
 
 from __future__ import annotations
 
-import json
 import math
 from datetime import date
 from pathlib import Path
@@ -71,39 +70,19 @@ def kept_monthly_tasmax(
                 )
         return monthly
 
-    def keep(staging: Path) -> None:
-        (staging / _KEPT).write_text(json.dumps(checked(monthly_tasmax(region))))
-
-    # with the cache off nothing is written to the shared store, as for any download
-    if cache_dir is None or not cache_enabled:
-        return checked(monthly_tasmax(region))
-    key = canonical_digest({"chelsa": VERSION, "region": region.wkb_hex})
-
-    def kept(*, again: bool) -> list[float]:
-        landing = ac.get_or_build_cached_at(
-            cache_enabled=True,
-            cache_catalog_path=catalog_path,
-            landing_dir=Path(cache_dir) / key[:16],
-            members=[_KEPT],
-            build=keep,
-            artifact_key=key,
-            artifact_kind="chelsa_monthly_tasmax",
-            producer="ghsci.imagery.chelsa",
-            producer_version=VERSION,
-            input_manifest={"release": VERSION},
-            force=again,
-        )
-        # checked as read back: a kept file is only as good as what it holds
-        return checked(
-            [float(m) for m in json.loads((landing.root_path / _KEPT).read_text())]
-        )
-
-    try:
-        return kept(again=False)
-    except ValueError:
-        # a damaged kept file (JSON's own error is a ValueError too) is read once
-        # more from CHELSA; a month CHELSA does not have raises again from there
-        return kept(again=True)
+    return ac.kept_values(
+        cache_dir=cache_dir,
+        catalog_path=catalog_path,
+        cache_enabled=cache_enabled,
+        key=canonical_digest({"chelsa": VERSION, "region": region.wkb_hex}),
+        kind="chelsa_monthly_tasmax",
+        member=_KEPT,
+        producer="ghsci.imagery.chelsa",
+        version=VERSION,
+        input_manifest={"release": VERSION},
+        read=lambda: monthly_tasmax(region),
+        check=checked,
+    )
 
 
 def hottest_start_month(monthly: list[float]) -> int:
