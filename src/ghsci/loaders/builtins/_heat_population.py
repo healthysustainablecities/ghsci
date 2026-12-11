@@ -90,25 +90,24 @@ def legacy_density(path: Path | str, grids: dict[str, Points]) -> dict[str, Laye
     degrees), so any raster of people per pixel stands for legacy's people-per-km²
     raster."""
     import rasterio
-    from rasterio.crs import CRS
 
     from ghsci.roi._geometry import geodesic_area_km2
     from ghsci.spatial.geo import reproject_coordinates
 
     with rasterio.open(path) as src:
-        crs: CRS = src.crs
+        geographic, crs = src.crs.is_geographic, src.crs.to_string()
         width, height = abs(src.transform.a), abs(src.transform.e)
     found = file_at(path, grids)
 
     def per_km2(points: Points, layer: Layer) -> Layer:
         value, mask = layer
-        if not crs.is_geographic:
+        if not geographic:
             return value / (width * height / _M2_PER_KM2), mask
         lon, lat = reproject_coordinates(
             points.x.ravel(),
             points.y.ravel(),
             src_crs=points.crs,
-            dst_crs=crs.to_string(),
+            dst_crs=crs,
         )
         area = np.array(
             [

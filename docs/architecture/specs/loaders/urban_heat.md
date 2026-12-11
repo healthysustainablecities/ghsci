@@ -21,6 +21,7 @@ parameters_fields:
     legacy_scale_m,
     method,
     metric_crs,
+    population_sha256,
     region_record_ref,
     region_wkt,
     scale_m,
