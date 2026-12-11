@@ -45,7 +45,7 @@ def stubbed(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(
         _heat_population,
-        "age_on",
+        "legacy_ages",
         lambda bands, profile, grids: (_constant(grids, 12.0), _constant(grids, 30.0)),
     )
 

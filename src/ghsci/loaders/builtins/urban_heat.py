@@ -206,6 +206,11 @@ class UrbanHeatLoaderParams(BaseModel):
     buffer_m: float | None = None
     """Injected under a legacy method: the region's buffer (metres), 0 without one."""
 
+    population_sha256: str | None = None
+    """Injected under a legacy method: the digest of the population raster the grid
+    read in this apply. Legacy reads population density from a raster; heat reads the
+    grid's, so a raster whose bytes changed under identical grid rows re-keys heat."""
+
 
 class UrbanHeatExpectations(ExpectationSet):
     expected_min_observations: int = 0
@@ -337,7 +342,7 @@ def _age_files(
     cache_enabled: bool,
     force: bool,
     pinned: Mapping[str, ResolvedSource] | None = None,
-) -> dict[str, dict[int, Path] | None]:
+) -> dict[str, dict[int | str, Path] | None]:
     """Each country's WorldPop files, ``None`` for one WorldPop publishes none of.
     A pinned country's files are read from the copy kept of them, which another
     project's update check never replaces; any files read are kept so."""
@@ -345,7 +350,7 @@ def _age_files(
 
     if p.age_countries is None:
         raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
-    files: dict[str, dict[int, Path] | None] = {}
+    files: dict[str, dict[int | str, Path] | None] = {}
     for iso3 in p.age_countries:
         key, landing, names = _age_structure.slot(iso3, _age_year(p.year), base)
         pin = (pinned or {}).get(_age_part(iso3))
@@ -391,15 +396,15 @@ def _age_part(iso3: str) -> str:
     return f"{_AGE}/{iso3}"
 
 
-def _age_identity(bands: dict[int, Path] | None) -> tuple[str, str | None]:
+def _age_identity(bands: dict[int | str, Path] | None) -> tuple[str, str | None]:
     """A country's identity, the SHA-256 of each age band's file (or that WorldPop
     publishes none), and the first band's SHA-256: one member of the country's
     cached artifact, which is how a pin keeps the whole artifact out of the cache
     budget (``cache_retained_artifacts``)."""
     if bands is None:
         return tagged_digest("worldpop_age_structure_none"), None
-    digests = {age: sha256_file(path) for age, path in bands.items()}
-    return tagged_digest("worldpop_age_structure", digests), digests[min(digests)]
+    digests = {str(member): sha256_file(path) for member, path in bands.items()}
+    return tagged_digest("worldpop_age_structure", digests), digests["0"]
 
 
 def _age_bands(
@@ -461,7 +466,7 @@ def _demography(
         return {}
     bands, profile = ages
     vulnerable, dependency = _age_structure.rates(
-        band_means(bands, profile, geometries)
+        band_means(bands[:4], profile | {"count": 4}, geometries)
     )
     return {
         _VULNERABLE_KEY: ("percent_0_100", vulnerable),
@@ -542,7 +547,7 @@ def _age_source(
     p: UrbanHeatLoaderParams,
     iso3: str,
     pin: ResolvedSource | None,
-    bands: dict[int, Path] | None,
+    bands: dict[int | str, Path] | None,
 ) -> ResolvedSource:
     """A country's WorldPop files, by their SHA-256. A pinned country that WorldPop
     now serves other bytes of fails by name."""
@@ -630,6 +635,7 @@ class UrbanHeatLoader:
                 _age_part(iso3): tagged_digest(
                     "urban_heat_age_structure_v1",
                     _age_structure.URL,
+                    _age_structure.TOTAL_URL,
                     _age_structure.RELEASE,
                     _age_year(p.year),
                     iso3,

@@ -52,7 +52,7 @@ def open_inputs(
     grdi: dict[str, Path] | None,
     water: str,
 ) -> Inputs:
-    """``legacy_open``'s inputs. ``ages`` are WorldPop's four age groups and their
+    """``legacy_open``'s inputs. ``ages`` are WorldPop's four age groups, its total and their
     profile (``_age_structure.age_groups``), ``None`` where WorldPop covers nothing;
     ``grdi`` the verified files per component, ``None`` without the operator's copy;
     ``water`` the water polygons as GDAL reads them. ``region_m`` is in the cells'
@@ -64,7 +64,7 @@ def open_inputs(
         "lcz": legacy_heat_inputs.zone_rank(grids, region_lon)
     }
     if ages is not None:
-        layers["popv"], layers["cdr"] = _heat_population.age_on(*ages, grids)
+        layers["popv"], layers["cdr"] = _heat_population.legacy_ages(*ages, grids)
     if grdi is not None:
         layers |= legacy_heat_inputs.deprivation(grdi, grids)
     land = legacy_heat_inputs.land_share(

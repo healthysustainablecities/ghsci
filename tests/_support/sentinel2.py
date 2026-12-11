@@ -436,7 +436,10 @@ def worldpop_download(urls: list[str]) -> Any:
     def download(url: str, dest: Path, *, timeout_s: float) -> None:
         urls.append(url)
         age = re.search(r"_t_(\d\d)_", url)
-        assert age is not None
+        if age is None:  # the total population
+            assert "_pop_" in url
+            _west_pixel(dest, sum(AGE_PEOPLE.values()))
+            return
         _west_pixel(dest, AGE_PEOPLE[int(age[1])])
 
     return download

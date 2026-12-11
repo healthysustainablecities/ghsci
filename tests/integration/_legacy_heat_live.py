@@ -140,17 +140,15 @@ def satellite(
     }
 
 
-def project_cells(
+def project_raster(
     folder: Path, preset: str, bbox: tuple[float, float, float, float]
-) -> tuple[list[Any], np.ndarray]:
-    """The app's own cells over ``bbox`` and their ``population_total``, from the
-    population layer ``preset``: the region and raster-grid loaders, as an apply runs
-    them."""
+) -> str:
+    """The population raster the app's grid reads over ``bbox`` from the population
+    layer ``preset``: the region and raster-grid loaders, as an apply runs them."""
     from uuid import uuid4
 
     from ghsci.indicators import indicator_registry
     from ghsci.loaders import LoaderRunner, loader_registry
-    from ghsci.loaders.builtins._upstreams import decode_wkb_hex
     from ghsci.loaders.builtins.raster_grid import RasterGridLoader
     from ghsci.loaders.builtins.region import RegionLoader
     from ghsci.orchestration import resolve_apply_args
@@ -174,7 +172,7 @@ def project_cells(
             metric_crs=None,
         )
         args = resolve_apply_args(cfg, pb, population_cache_dir=folder / "popcache")
-        LoaderRunner(
+        results = LoaderRunner(
             project_backend=pb,
             project_id=pid,
             config_snapshot_id=ConfigSnapshotId(uuid4()),
@@ -186,18 +184,7 @@ def project_cells(
             sources=args.sources,
             params_by_role=args.params_by_role,
         )
-        cells = pb.feature.list_current_features(feature_type_slug="grid_cell")
-        people = {
-            o.feature_id: float(o.value_numeric)
-            for o in pb.observation.list_current_observations(
-                attribute_key="population_total", feature_type_slug="grid_cell"
-            )
-            if o.value_numeric is not None
-        }
-        return (
-            [decode_wkb_hex(cell.geometry_wkb_hex) for cell in cells],
-            np.array([people.get(cell.id, 0.0) for cell in cells]),
-        )
+        return str(results["raster_grid"].params["source_path"])
 
 
 def grdi_files() -> dict[str, Path]:

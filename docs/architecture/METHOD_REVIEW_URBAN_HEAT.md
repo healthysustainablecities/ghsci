@@ -75,7 +75,8 @@ or covered; with a raster finer than the cell, Earth Engine's pyramid averages b
 that need not line up with the cell.
 
 **Suggestion.** The people in the cell over the area it covers, from the project's
-cells (the method the product used before 2026-12-11, in `_heat_population.density_on`).
+cells (the method the product used before 2026-12-11: `_heat_population.density_on`, removed
+in slice 4; in git history).
 
 ## 5. Ranges set by single pixels
 

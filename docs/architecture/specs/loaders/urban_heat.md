@@ -207,10 +207,17 @@ legacy's two grids (`ghsci.imagery.legacy_grid`) at `heat_season`'s scale:
 
 - the four satellite layers from the composites' `cells.tif` and `lattice.tif`; a
   composite built for another season or other grids is refused (`ValueError` naming it);
-- population density from `raster_grid`, as under `reviewed`;
+- population density by legacy's recipe (`legacy:1491`) on the raster `raster_grid` read
+  in this apply (its resolved `source_path`; `ValueError` without one): read at each cell
+  as Earth Engine reads a raster (`ee_emulation.file_at`), each pixel's people over its
+  area in km². The raster's digest enters the reuse key as `population_sha256`;
 - the climate zone rank, the vulnerable share, the child dependency ratio, SHDI, IMR and
   each cell's land share from `ghsci.imagery.heat_inputs`: under `legacy_open` Zenodo's
   zone map, WorldPop R2025A, the operator's GRDI copy and OpenStreetMap's water polygons;
+  the two age figures by legacy's recipe (`legacy:1503-1650`): each age band and the
+  release's total population read at the cell as Earth Engine reads them, then the share
+  under 5 or 65 and over of the total, and the children over the working ages, each over
+  the total; no figure where the total is 0, nor where a figure is exactly 0;
   under `legacy_ee` legacy's Earth Engine recipes (`RUB/RUBCLIM/LCZ`, `WorldPop/GP/100m`,
   the `GUHVI` SHDI, IMR and coastline assets), whose ranges (all inputs but population)
   come from Earth Engine in one request;

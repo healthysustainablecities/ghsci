@@ -37,14 +37,16 @@ INPUT_KEYS = ("lcz", "popv", "cdr", "shdi", "imr")
 
 
 def test_reviewed_selectors_are_unchanged() -> None:
-    """Computed before the legacy methods existed: a reviewed project keeps its pins."""
+    """Computed before the legacy methods existed, then once more when a country's
+    files gained WorldPop's total population (slice 4): a reviewed project keeps its
+    pins otherwise."""
     assert UrbanHeatLoader.source_selector(
         {"year": 2025, "age_countries": ["ESP"]}
     ) == {
         "grdi": "657b8e1b73c76c113de106db8b410775d49ce98bddf8f2018d0c3b737b81ed4a",
         "lcz": "0d06246a312568dc4a753f9203609500e343cf9b3852b58837964e74e16cc875",
         "age_structure/ESP": (
-            "a211291bc558af61909d03c2a5b86576fb973c8d6a549673728c460386e47ed7"
+            "b246ab094f463ab1633d6af6e5c4cb697bb9bf8300e839fa14a09acc8b7fb196"
         ),
     }
 
@@ -120,7 +122,33 @@ def _composite(
     return s2.upstream(role, [feature])
 
 
-def _cells() -> tuple[Any, list[Any]]:
+#: People per 100 m pixel of the project's population raster: 500 per km².
+PEOPLE_PER_PIXEL = 5.0
+
+
+def _population_raster(tmp_path: Path) -> Path:
+    """The raster the project's grid read: 100 m pixels, 3 km around the cells."""
+    import rasterio
+    from rasterio.transform import from_origin
+
+    path = tmp_path / "population.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=50,
+        height=50,
+        count=1,
+        dtype="float32",
+        crs=s2.CRS,
+        transform=from_origin(s2.WEST - 1500, s2.NORTH + 1500, 100, 100),
+        nodata=-1.0,
+    ) as dst:
+        dst.write(np.full((50, 50), PEOPLE_PER_PIXEL, np.float32), 1)
+    return path
+
+
+def _cells(tmp_path: Path) -> tuple[Any, list[Any]]:
     west = s2.feature(
         "grid_cell",
         "px_0_0",
@@ -131,7 +159,12 @@ def _cells() -> tuple[Any, list[Any]]:
         "px_0_1",
         _4326(box(s2.WEST + 1000, s2.NORTH - 1000, s2.WEST + 2000, s2.NORTH)),
     )
-    grid = s2.upstream("raster_grid", [west, east])
+    grid = s2.upstream("raster_grid", [west, east]).model_copy(
+        update={
+            "params": {"source_path": str(_population_raster(tmp_path))},
+            "source_content_sha256": "raster-bytes",
+        }
+    )
     grid.applied["observations"] = [  # type: ignore[index]
         s2.PopulationObservation(west.id, 800.0),
         s2.PopulationObservation(east.id, 400.0),
@@ -140,7 +173,7 @@ def _cells() -> tuple[Any, list[Any]]:
 
 
 def _upstreams(tmp_path: Path, **layers: Any) -> dict[str, Any]:
-    grid, _ = _cells()
+    grid, _ = _cells(tmp_path)
     return {
         "region": _region(),
         "raster_grid": grid,
@@ -218,7 +251,11 @@ def test_legacy_without_season_is_refused() -> None:
 
 
 def test_legacy_selectors_hold_method_and_scale(tmp_path: Path) -> None:
-    upstreams = {"region": _region(), "heat_season": _season()}
+    upstreams = {
+        "region": _region(),
+        "heat_season": _season(),
+        "raster_grid": _cells(tmp_path)[0],
+    }
     resolved = UrbanHeatLoader.resolve_runtime_params(_params(), upstreams)
     first = UrbanHeatLoader.source_selector(resolved)
     assert set(first) >= {"grdi", "lcz", "water"}
@@ -345,14 +382,20 @@ def test_legacy_retires_reviewed_only_keys(tmp_path: Path) -> None:
     }
 
 
-def test_pinned_inputs_read_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pinned_inputs_read_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     def no(*a: Any, **k: Any) -> Any:
         raise AssertionError("read")
 
     for name in ("asset_versions", "collection_ids", "geometries"):
         monkeypatch.setattr(heat_ee, name, no)
     monkeypatch.setattr(_legacy_heat_files, "water_polygons", no)
-    upstreams = {"region": _region(), "heat_season": _season()}
+    upstreams = {
+        "region": _region(),
+        "heat_season": _season(),
+        "raster_grid": _cells(tmp_path)[0],
+    }
     for method in ("legacy_ee", "legacy_open"):
         params = UrbanHeatLoader.resolve_runtime_params(_params(method), upstreams)
         params["age_countries"] = []
@@ -425,3 +468,27 @@ def test_a_buffer_other_than_1600_m_is_named() -> None:
     said = legacy_grid.unmeasured(region, 100.0, 2025, 800.0)
     assert said is not None and "1,600 m" in said
     assert legacy_grid.unmeasured(region, 100.0, 2025, 1600.0) is None
+
+
+@pytest.mark.usefixtures("stub_inputs")
+def test_population_density_is_read_from_the_grids_raster(tmp_path: Path) -> None:
+    """Legacy reads a people-per-km² raster at each cell (``legacy:1491``): the
+    project's own raster stands for it, read the same way, whatever people the grid's
+    cells hold (800 and 400 here)."""
+    written = _written(_derive(tmp_path, _upstreams(tmp_path)))
+    assert written["pop_density"] == [pytest.approx(500.0), pytest.approx(500.0)]
+
+
+def test_the_rasters_bytes_key_the_run(tmp_path: Path) -> None:
+    resolved = UrbanHeatLoader.resolve_runtime_params(_params(), _upstreams(tmp_path))
+    assert resolved["population_sha256"] == "raster-bytes"
+
+
+@pytest.mark.usefixtures("stub_inputs")
+def test_without_the_grids_raster_heat_says_so(tmp_path: Path) -> None:
+    upstreams = _upstreams(tmp_path)
+    upstreams["raster_grid"] = upstreams["raster_grid"].model_copy(
+        update={"params": {}}
+    )
+    with pytest.raises(ValueError, match="population raster"):
+        _derive(tmp_path, upstreams)

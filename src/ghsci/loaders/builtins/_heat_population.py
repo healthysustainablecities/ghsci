@@ -1,76 +1,27 @@
-"""Population for the heat index, on any squares, from any population layer.
+"""Population for the heat index, from any population layer.
 
-Both heat methods read population here. The default method asks on its own lattice, the
-legacy method on legacy's two grids (``ghsci.imagery.legacy_grid.grids``). What comes in
-is already a population layer's output: the people in each of the project's cells, and
-the people per age group on a raster. Which product either came from is not known here,
-so a project that changes its population layer changes these figures and nothing else.
+The default method's age figures on its own squares (``age_figures``); the legacy
+methods' age figures and population density on legacy's two grids
+(``ghsci.imagery.legacy_grid.grids``), by legacy's recipes, each raster read as Earth
+Engine reads it. What comes in is a population raster and the people per age group on a
+raster; which product either came from is not known here, so a project that changes its
+population layer changes these figures and nothing else.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 import shapely
 
-from ghsci.imagery.ee_emulation import Layer, Points
+from ghsci.imagery.ee_emulation import Layer, Points, file_at, in_memory, raster_at
 from ghsci.imagery.zonal import band_means
 from ghsci.loaders.builtins._age_structure import rates
-from ghsci.spatial.geo import reproject_many
 
 _M2_PER_KM2 = 1e6
-
-
-def people_in(
-    population: npt.NDArray[np.float64], cells: Any, squares: Any
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Per square: the people in it, each cell's ``population`` split over the squares
-    by the share of the cell's area in each, and the m² of it that cells cover. Cells
-    and squares are in one metric CRS, and cells do not overlap."""
-    squares = np.asarray(squares, dtype=object)
-    people, covered = np.zeros(len(squares)), np.zeros(len(squares))
-    if len(cells):
-        cells = np.asarray(cells, dtype=object)
-        square_at, cell_at = shapely.STRtree(cells).query(
-            squares, predicate="intersects"
-        )
-        shared = shapely.area(shapely.intersection(squares[square_at], cells[cell_at]))
-        share = np.minimum(shared / shapely.area(cells[cell_at]), 1.0)
-        np.add.at(people, square_at, np.asarray(population)[cell_at] * share)
-        np.add.at(covered, square_at, shared)
-    return people, covered
-
-
-def density_on(
-    population: npt.NDArray[np.float64],
-    geometries: Any,
-    grids: dict[str, Points],
-    metric_crs: str,
-) -> dict[str, Layer]:
-    """Per grid, the people per km² at each point: the people in the point's square
-    over the area of it the project's cells cover, so a square the population layer
-    only partly reaches is not thinned. No value where no cell touches the square.
-
-    ``geometries`` are the project's cells (EPSG:4326) and ``population`` their people,
-    in the same order. Areas are taken in ``metric_crs``.
-    """
-    cells = reproject_many(geometries, src_crs="EPSG:4326", dst_crs=metric_crs)
-
-    def on(points: Points) -> Layer:
-        squares = reproject_many(
-            points.squares().ravel(), src_crs=points.crs, dst_crs=metric_crs
-        )
-        people, covered = people_in(population, cells, squares)
-        reached = covered > 0
-        density = np.full(len(squares), np.nan)
-        density[reached] = people[reached] / (covered[reached] / _M2_PER_KM2)
-        return density.reshape(points.x.shape), reached.astype(np.float64).reshape(
-            points.x.shape
-        )
-
-    return {name: on(points) for name, points in grids.items()}
 
 
 def age_figures(
@@ -86,16 +37,89 @@ def age_figures(
     return rates(band_means(bands, profile, list(squares), geometry_crs=crs))
 
 
-def age_on(
+def legacy_ages(
     bands: npt.NDArray[np.float32], profile: dict[str, Any], grids: dict[str, Points]
 ) -> tuple[dict[str, Layer], dict[str, Layer]]:
-    """``age_figures`` at each grid's points: the vulnerable share and the child
-    dependency ratio, each with a mask of 1 where it has a value."""
+    """Legacy's two age figures at each grid's points (``legacy:1503-1650``): each band
+    read as Earth Engine reads it (``raster_at``), then the share under 5 or 65 and over
+    of the total, in percent, and the children (under 15) over the working ages (15 to
+    64), each over the total, times 100. ``bands`` are the four age groups and the total
+    last, as ``_age_structure.age_groups`` gives them. No value where the total is not
+    above 0, nor (as legacy masks it) where a figure is exactly 0; masks are 1 where a
+    figure has a value."""
+    total_band = bands[4]
+    lacking = ~(np.isfinite(total_band))
+    read = [np.where(lacking, np.nan, band).astype(np.float64) for band in bands]
+    size = max(int(profile["width"]), int(profile["height"]))
+    crs = str(profile["crs"])
+
+    def at(points: Points) -> list[npt.NDArray[np.float64]]:
+        return [
+            raster_at(
+                in_memory(band),
+                profile["transform"],
+                crs,
+                size,
+                {"g": points},
+                valid=np.isfinite,
+            )["g"][0]
+            for band in read
+        ]
+
+    def figure(value: npt.NDArray[np.float64]) -> Layer:
+        value = np.where(value == 0, np.nan, value)
+        return value, np.isfinite(value).astype(np.float64)
+
     vulnerable: dict[str, Layer] = {}
     dependency: dict[str, Layer] = {}
     for name, points in grids.items():
-        figures = age_figures(bands, profile, points.squares().ravel(), points.crs)
-        for layers, figure in zip((vulnerable, dependency), figures, strict=True):
-            values = figure.reshape(points.x.shape)
-            layers[name] = values, np.isfinite(values).astype(np.float64)
+        under_5, school, working, old, total = at(points)
+        people = np.where(total > 0, total, np.nan)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            vulnerable[name] = figure(100 * (under_5 + old) / people)
+            dependency[name] = figure(
+                100 * ((under_5 + school) / people) / (working / people)
+            )
     return vulnerable, dependency
+
+
+def legacy_density(path: Path | str, grids: dict[str, Points]) -> dict[str, Layer]:
+    """Legacy's population density at each grid's points (``legacy:1491``): the
+    population raster at ``path`` read as Earth Engine reads it (``file_at``), each
+    pixel's people over its area in km² (geodesic, at the point, for a raster in
+    degrees), so any raster of people per pixel stands for legacy's people-per-km²
+    raster."""
+    import rasterio
+    from rasterio.crs import CRS
+
+    from ghsci.roi._geometry import geodesic_area_km2
+    from ghsci.spatial.geo import reproject_coordinates
+
+    with rasterio.open(path) as src:
+        crs: CRS = src.crs
+        width, height = abs(src.transform.a), abs(src.transform.e)
+    found = file_at(path, grids)
+
+    def per_km2(points: Points, layer: Layer) -> Layer:
+        value, mask = layer
+        if not crs.is_geographic:
+            return value / (width * height / _M2_PER_KM2), mask
+        lon, lat = reproject_coordinates(
+            points.x.ravel(),
+            points.y.ravel(),
+            src_crs=points.crs,
+            dst_crs=crs.to_string(),
+        )
+        area = np.array(
+            [
+                geodesic_area_km2(
+                    shapely.box(
+                        x - width / 2, y - height / 2, x + width / 2, y + height / 2
+                    )
+                )
+                for x, y in zip(lon, lat, strict=True)
+            ]
+        ).reshape(value.shape)
+        return value / area, mask
+
+    return {name: per_km2(points, found[name]) for name, points in grids.items()}

@@ -344,7 +344,7 @@ def test_the_composites_are_reused_until_a_scene_list_changes(
     (_, first), (found, again) = run(), run()
     assert set(_composite_cache(found).values()) == {"hit"}
     assert again.details_json["lcz_cache"] == "hit"
-    assert len(setup["urls"]) == 20
+    assert len(setup["urls"]) == 21
     assert _values(again) == _values(first)
     setup["scenes"]["sentinel-2-c1-l2a"].pop()
     changed, _ = run()
@@ -561,12 +561,24 @@ def test_each_age_band_of_the_country_is_read(
     tmp_path: Path, setup: dict[str, Any]
 ) -> None:
     s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
-    assert len(setup["urls"]) == 20
+    assert len(setup["urls"]) == 21
     assert setup["urls"][2] == (
         "https://data.worldpop.org/GIS/AgeSex_structures/Global_2015_2030/R2025A/2025/"
         "ITA/v1/1km_ua/constrained/ita_t_05_2025_CN_1km_R2025A_UA_v1.tif"
     )
-    assert setup["urls"][-1].endswith("ita_t_90_2025_CN_1km_R2025A_UA_v1.tif")
+    assert setup["urls"][-2].endswith("ita_t_90_2025_CN_1km_R2025A_UA_v1.tif")
+
+
+def test_the_age_slot_names_the_total_file(
+    tmp_path: Path, setup: dict[str, Any]
+) -> None:
+    """Legacy divides the ages by the product's own total population (``legacy:1545``):
+    the release's total file on the same grid is part of the country's files."""
+    s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
+    assert setup["urls"][-1] == (
+        "https://data.worldpop.org/GIS/Population/Global_2015_2030/R2025A/2025/"
+        "ITA/v1/1km_ua/constrained/ita_pop_2025_CN_1km_R2025A_UA_v1.tif"
+    )
 
 
 def test_a_repair_downloads_no_country_again(

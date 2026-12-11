@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from ghsci.imagery.layers import Layer as LayerFile
     from ghsci.imagery.legacy_heat_index import Index
     from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
+    from ghsci.loaders.result import LoaderRunResult
     from ghsci.loaders.types import LoaderContext, ResolvedSource
 
 #: Legacy's own results, by its name for them: the observation the loader writes. The
@@ -84,6 +85,7 @@ def runtime(
         "region_wkt": region.wkt,
         "buffered_wkt": _upstreams.decode_wkb_hex(buffered.geometry_wkb_hex).wkt,
         "buffer_m": float((buffered.attributes_json or {}).get("buffer_m", 0.0)),
+        "population_sha256": upstreams["raster_grid"].source_content_sha256,
     }
 
 
@@ -120,6 +122,7 @@ def selectors(p: UrbanHeatLoaderParams) -> dict[str, str]:
             f"age_structure/{iso3}": tagged_digest(
                 "urban_heat_age_structure_legacy_v1",
                 _age_structure.URL,
+                _age_structure.TOTAL_URL,
                 _age_structure.RELEASE,
                 year,
                 iso3,
@@ -353,6 +356,18 @@ def gather(
     return _open(ctx, p, sources, points, region_m, details)
 
 
+def _population_raster(grid: LoaderRunResult) -> str:
+    """The population raster the project's grid read in this apply (its resolved
+    ``source_path``, as ``CustomAreasLoader`` reads it)."""
+    path = (grid.params or {}).get("source_path")
+    if not path:
+        raise ValueError(
+            "urban_heat under a legacy method reads the population raster the grid "
+            "read; the grid's run names none"
+        )
+    return str(path)
+
+
 def _regions(p: UrbanHeatLoaderParams) -> tuple[Any, Any]:
     """The region and its buffer (EPSG:4326), as ``resolve_runtime_params`` read them."""
     if p.region_wkt is None or p.buffered_wkt is None:
@@ -372,7 +387,7 @@ def legacy_run(
     against legacy when it is not."""
     from ghsci.imagery import legacy_grid
     from ghsci.imagery.legacy_heat_index import ADAPTIVE, index
-    from ghsci.loaders.builtins import _heat_population, urban_heat
+    from ghsci.loaders.builtins import _heat_population
     from ghsci.spatial.geo import reproject
 
     if p.metric_crs is None or p.legacy_scale_m is None or p.window is None:
@@ -389,13 +404,14 @@ def legacy_run(
         for role in _COMPOSITES
         for key, grids in legacy_grid.read_grids(composites[role]).items()
     }
-    people, geometries = urban_heat._people(upstreams["raster_grid"])  # noqa: SLF001
     layers = {
         "lst": satellite["lst"],
         "lsa": satellite["albedo"],
         "ndvi": satellite["ndvi"],
         "ndbi": satellite["ndbi"],
-        "popd": _heat_population.density_on(people, geometries, points, p.metric_crs),
+        "popd": _heat_population.legacy_density(
+            _population_raster(upstreams["raster_grid"]), points
+        ),
     }
     inputs = gather(ctx, p, sources, points, region_m, composites, details)
     layers |= inputs.layers
