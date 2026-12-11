@@ -24,15 +24,18 @@ Do for the heat vulnerability index (GUHVI) what was done for green, in the same
 How:
 
 - **Legacy on Earth Engine by default** (`legacy_ee`): legacy's sources, evaluated where legacy evaluated them.
-- **One open route** (`legacy_open`): the same method on open data, as close to legacy as the sources allow, and
-  fast ("we can't allow 1h computations").
+- **One open route** (`legacy_open`): legacy's method, formula for formula, on open data sources, and fast ("we
+  can't allow 1h computations"). Only the sources differ; a step that computes differently from legacy is a bug
+  (owner, 2026-12-11).
+- **Modular and reused:** every input is read at legacy's cells by one shared Earth Engine emulation
+  (`ee_emulation`), the same for satellite bands, ages, population and deprivation.
 - **Data apart from the index, every piece once:** the season and the two hot-season composites are layers; the
   Earth Engine client, Sentinel-2 parts, pins, layer machinery, block store, population layer and download cache are
   green's.
 
 Today's `reviewed` method stays the production default until `legacy_ee` has passed its check; then one release
-switches to `legacy_ee`, removes `reviewed` and resets projects. `legacy_open` joins the settings only when it meets
-the owner's pass values (6.9). `reviewed`'s differences from legacy go to
+switches to `legacy_ee`, removes `reviewed` and resets projects. `legacy_open` joins the settings once its method checks pass
+(6.9). `reviewed`'s differences from legacy go to
 `METHOD_REVIEW_URBAN_HEAT.md`. No compatibility work for existing projects (owner, 2026-12-09).
 
 ## 2. Goals and non-goals
@@ -41,9 +44,11 @@ the owner's pass values (6.9). `reviewed`'s differences from legacy go to
 
 - `urban_heat.method`: `legacy_ee` (default), and `legacy_open` once it passes.
 - `legacy_ee`: every input except population, and the exposure and adaptive-capability sub-indices, agree with
-  legacy's seven reference runs at the 1e-4 level per cell; population density, sensitivity, index and classes meet
-  the pass values in 6.9 (our population is the project's layer, not legacy's).
-- `legacy_open` meets absolute pass values the owner sets, and the time budget on Turin (6.8, 6.9).
+  legacy's seven reference runs at the 1e-4 level per cell; population density, sensitivity, index and classes are
+  checked by method (6.9), since our population is the project's layer, not legacy's.
+- `legacy_open` runs legacy's method on its own sources: proven by the method checks (6.9), and the time budget on
+  Turin (6.8). It is not judged by agreement with legacy's figures: other sources give other numbers, and both are
+  right when computed legacy's way (owner, 2026-12-11).
 - One season for both composites; every source pinned (ADR 0024), Earth Engine assets included.
 - Heat's save made fast, after a profile says where the time goes.
 - The method review lists every departure from legacy.
@@ -103,10 +108,10 @@ reference exists under 25 km², and the emulation's climate-zone pyramid level w
 | Albedo | `LANDSAT/LC08/C02/T1_TOA` (`legacy:1390`) | USGS Level-1 TOA with an account; surface reflectance without (known difference) |
 | NDVI, NDBI | `COPERNICUS/S2_SR_HARMONIZED`, QA60 (green's mask), the buffered region's bounds, cloud cap 90 (`legacy:1424-1427`) | Earth Search, QA60 from `MSK_CLASSI` |
 | Climate zone | `RUB/RUBCLIM/LCZ/global_lcz_map/latest` (`legacy:1477-1478`) | Zenodo LCZ with Earth Engine's mode pyramid rebuilt |
-| Ages | `WorldPop/GP/100m/pop_age_sex_cons_unadj`, mosaicked with no year filter (`legacy:1503-1505`) | WorldPop R2025A (known difference) |
+| Ages | `WorldPop/GP/100m/pop_age_sex_cons_unadj`, mosaicked with no year filter (`legacy:1503-1505`) | WorldPop R2025A age groups and its total population, 1 km (known difference); legacy's recipe: per pixel, vulnerable ages over the `population` band, children over working ages, 0 masked (`legacy:1503-1650`), read at the cell by Earth Engine's rules |
 | Deprivation | `GUHVI/SHDI`, `GUHVI/IMR` (`legacy:1658-1659`) | GRDI from the operator's copy in `reference_dir/grdi`, as main reads it (known difference) |
 | Land share | `GUHVI/OpenStreetMap_GlobalCoastlines` (`legacy:976-977`) | OSM water polygons |
-| Population | project `raster_grid` (legacy: `GUHVI/POPD`, `legacy:1491`) | same |
+| Population | project `raster_grid`'s raster (its `source_path`, as `CustomAreasLoader` reads it), read at the cell by Earth Engine's rules and turned into people per km² (legacy: `GUHVI/POPD`, a 1 km people-per-km² raster, `legacy:1491`) | same |
 
 `GUHVI/*` are a third party's assets (`projects/ee-global-indicators/assets/GUHVI/*`). Whether our Earth Engine
 project can read them is checked first (slice 1, on the owner's word). If not, those inputs use the open source
@@ -262,19 +267,22 @@ review).
   (58-353 per city).
 - **`legacy_ee`** (owner-triggered, before the release):
   - assets readable: every input except population density, plus exposure and adaptive capability, match exactly;
-    population density, sensitivity, index and classes meet the owner's pass values on `compare_heat`'s measures
-    (CCC, bias, κ; `legacy_reference.py:183-275`). Today's arithmetic matches the parity study's own port
+    population density, sensitivity, index and classes are reported on `compare_heat`'s measures (CCC, bias, κ;
+    `legacy_reference.py:183-275`) and checked by method. Today's arithmetic matches the parity study's own port
     (`lf_guhvi_x.py`) in three cities at 1e-6 (`tests/integration/test_legacy_heat_index_live.py:124`), not legacy's
     Earth Engine output; slice 4 checks it against legacy's exported cells;
-  - assets unreadable: LST, albedo, NDVI, NDBI, climate zone, ages and child dependency match exactly; deprivation,
-    land share, population density and every sub-index by the pass values (legacy multiplies scores by the coastline
-    land share, `legacy:1088-1097`, and six of seven cities are coastal).
-- **`legacy_open`**: absolute pass values per output (minimum CCC, maximum |bias|, minimum κ), set by the owner. The
-  baseline is the table under "Heat can reproduce legacy's Earth Engine figures: the index, against the protocol"
-  in the branch's `METHODOLOGY_DECISIONS.md`, where the replica is still called `legacy_ee` (seven cities): the index
-  fails in four cities and is inconclusive in three; adaptive capability fails in five. Until the values are met,
-  `legacy_open` stays out of the settings, documented as an open approximation not checked against legacy. Plus the
-  Turin budget.
+  - assets unreadable (not the case: slice 1 found them readable).
+- **Method checks (both routes; owner, 2026-12-11).** A route is right when it computes legacy's way, whatever its
+  sources. No pass values on figures from other sources.
+  - The index from legacy's own inputs: each reference city's per-cell normalised inputs (legacy's tables) through
+    our sub-index, index and class arithmetic match legacy's within 1e-4.
+  - Each input step applies legacy's recipe on its own source, tested on fixed rasters: ages (vulnerable ages over
+    the total band, children over working ages, 0 masked), population density, deprivation, land share, climate zone,
+    each read at the cell by the one Earth Engine emulation.
+  - `legacy_ee` against legacy's exported cells within 1e-4 (above) is also the check that the emulation and the
+    sources together reproduce legacy.
+  - The seven cities under `legacy_open` are run and reported (figures and differences, as evidence), not gated.
+  - The Turin budget.
 - Tiers 1-3 with each PR: routes with Earth Engine stubbed at `earth_engine_client`; season pin and selectors
   (region, albedo source, `reviewed`'s digest unchanged); asset pins; an edge pixel's weights against legacy (6.1);
   `weighted_quantile` vs Earth Engine's percentile on fixed arrays; method change (6.2); a failed season skipping
@@ -295,26 +303,29 @@ New branch from main (the replica branch is nine heat PRs behind). Each PR deplo
    (main moved it there; the branch imports it from `read`), and `block_means` stays deleted. The optional USGS setting. Profile
    `legacy_open` on Turin with a throwaway script calling these modules in order (the replica's driver,
    `_urban_heat_legacy.legacy_run`, needs the branch's heat loader; no save step). Report; stop if far over budget.
-   The owner sets the pass values (6.9). No user-visible change.
+   No user-visible change.
 2. **Layers and harness.** `heat_season` (optional upstream; its feature type registered in provisioning now,
    harmless before the release) and the composites' legacy routes, open and Earth Engine; `Layer` with two grids;
    pins and selectors (5); the gate harness (6.9).
 3. **Index.** `heat_inputs.py` (both routes), the index loader's legacy path with weights and Earth Engine ranges
    (6.1), outside-range details (6.3); the rest of `testing/legacy_runs`, the notebook and
    `tests/integration/test_legacy_heat_index_live.py` (it imports `legacy_runs`); the save profile.
-4. **Checks.** Turin budget, reruns included, for both routes through the harness; `legacy_ee` gate (owner's word);
-   `legacy_open` against its pass values. Fixes, if any, as their own PRs.
+4. **Checks.** Method checks (6.9) and the fixes they need (ages and population density on legacy's recipe, through
+   the one emulation); Turin budget, reruns included; `legacy_ee` gate (owner's word); the seven cities under
+   `legacy_open` reported. Fixes on this branch (one PR after all slices, owner).
 5. **Release.** Method field (`legacy_ee`, plus `legacy_open` if it passed); `heat_season` required; `reviewed`
    removed (6.5); published slugs (6.4); method change (6.2) if `legacy_open` is in; interface (6.6). Projects reset.
 6. **Docs:** ADR 0025, method review, DEPLOY, save change if the profile justified one (its own PR). `legacy_open`
-   joins the settings later, in its own PR, whenever it passes.
+   joins the settings once its method checks pass.
 
 ## 8. Decided by the owner
 
 Legacy via Earth Engine as default; open routes close to legacy and fast; approach A reusing green's parts; legacy
 first, improvements in a method review; one population layer; one open route; `reviewed` removed; parity at 1e-4;
 no compatibility for existing projects; `reviewed` kept as default until one release switches to `legacy_ee`;
-`legacy_open` selectable only once it meets absolute pass values the owner sets.
+`legacy_open` runs legacy's method on other sources and is checked by method, not by pass values (2026-12-11);
+population density read legacy's way from the project's raster (2026-12-11, option A); improvements tracked in
+`METHOD_REVIEW_URBAN_HEAT.md` as found, for the next release.
 
 ## 9. My calls (check these)
 
@@ -333,13 +344,14 @@ no compatibility for existing projects; `reviewed` kept as default until one rel
 ## 10. Risks
 
 - Earth Engine credential required for the default.
-- `legacy_open` speed unproven until slice 1; its agreement with legacy is poor today (6.9).
+- `legacy_open` over the Turin budget (670 s against 600 s, slice 4).
 - Third-party assets unreadable or changing (checked first; pinned).
 - No reference under 25 km² or outside the measured range.
 - #976's own-pixel maps lost (method review).
 
 ## 11. Method review items (`METHOD_REVIEW_URBAN_HEAT.md`)
 
+Kept up to date in `docs/architecture/METHOD_REVIEW_URBAN_HEAT.md` (started 2026-12-11). Starting list:
 MODIS five-year season vs CHELSA; partial seasons; Landsat 8 only vs 8+9; albedo on TOA with a constant ten times
 the published one; QA60 empty 2022-01-25 to 2024-02-27 vs SCL; quality bands sampled at a block's top-left; water
 not masked in LST; NDVI/NDBI from band means vs per-scene; two grids and 1 km vs finer own-pixel inputs (#976);

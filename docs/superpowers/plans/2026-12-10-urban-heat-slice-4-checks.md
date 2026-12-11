@@ -1,33 +1,36 @@
-# Urban heat slice 4: checks against legacy — Implementation Plan
+# Urban heat slice 4: checks by method — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Measure both legacy routes against legacy's seven reference runs and the Turin budget, with one parity rule and one pass-value gate, so the owner can decide what passes.
+> **Revised 2026-12-11** (owner): routes are checked by method, not by pass values; `legacy_open` must run legacy's formulas on its own sources; population density read legacy's way (option A); one shared Earth Engine read for every input. Tasks 1-2 were built before the revision; Task 2's pass-value parts are removed in Task 5.
 
-**Architecture:** One pure parity function and one pure pass-value judge in `ghsci.imagery.legacy_reference`, used by the live tests and the evidence script alike. The 1e-4 rule applies to `legacy_ee` only (spec §6.9); `legacy_open` and `legacy_ee`'s population-dependent outputs are judged against pass values the owner writes into one fixture file. The live runs produce an evidence report; the owner sets the values from it; then the gates run.
+**Goal:** Prove both routes compute legacy's way: fix the two input steps that don't (ages, population density) through one shared Earth Engine read, check the index arithmetic on legacy's own inputs, and measure the Turin budget.
 
-**Tech Stack:** Python 3.12, pytest, the slice-3 harness (`ghsci.testing.legacy_runs`), `legacy_reference.compare_heat` (parity study's protocol).
+**Architecture:** `ee_emulation.raster_at` is the one way any raster reaches legacy's cells (pyramid level + block mean, as Landsat and Sentinel-2 already use). Ages and population density become legacy's recipes on top of it, shared by both routes. A method test feeds legacy's per-cell normalised inputs through our sub-index arithmetic. The seven `legacy_open` cities are reported, not gated.
 
-**Spec:** `docs/superpowers/specs/2026-12-09-urban-heat-layers-earth-engine-design.md` (§6.8 Speed, §6.9 Checks, §7 item 4).
+**Tech Stack:** Python 3.12, rasterio, numpy, pytest; `ghsci.imagery.ee_emulation`, `ghsci.testing.legacy_runs`.
+
+**Spec:** `docs/superpowers/specs/2026-12-09-urban-heat-layers-earth-engine-design.md` (§1, §4 Ages and Population rows, §6.8, §6.9 "Method checks", §7 item 4). Method review: `docs/architecture/METHOD_REVIEW_URBAN_HEAT.md`.
 
 ## Global Constraints
 
-- Parity = `|ours − legacy| ≤ 1e-4 · max(1, |legacy|)`, every cell; cells are legacy's grid for the city (the keys of `guhvi_guhvi`); both empty agrees, one side empty is a mismatch (spec §6.9).
-- `legacy_ee` at 1e-4: every input except `popd`, plus `hei` and `aci`. `popd`, `hsi`, `guhvi`, `guhvi_class`: the owner's pass values (spec §6.9).
-- `legacy_open`: only the owner's absolute pass values per output (minimum CCC, maximum |bias|, minimum κ); no 1e-4 test (spec §6.9).
-- Budget, Turin, empty caches: `legacy_open` first run ≤ 10 min, rerun ≤ 1 min; `legacy_ee` ≤ 2 min, rerun ≤ 1 min. Far over: stop and report options (spec §6.8).
-- Earth Engine runs only on the owner's word; live EE tests gated by `GHSCI_EE_TESTS=1`, open-network ones by `GHSCI_NET_TESTS=1`.
-- Credentials (USGS, Earth Engine) through the environment only; never printed, logged, or in params, details or pins.
-- One PR after all slices, on the owner's word; adversarial review after the slice until it finds nothing critical. Fixes land on this branch (owner's rule supersedes spec §7's "own PRs").
-- GUHVI assets are readable (slice 1): the spec's "assets unreadable" branch is not built.
+- `legacy_open` = legacy's formulas, only the sources differ; a step computing differently is a bug, a wished change goes to `METHOD_REVIEW_URBAN_HEAT.md` (owner, 2026-12-11).
+- No pass values on figures from other sources (spec §6.9).
+- Parity = `|ours − legacy| ≤ 1e-4 · max(1, |legacy|)`, every cell of legacy's grid; one side empty is a mismatch.
+- Every raster reaches legacy's cells through `ee_emulation.raster_at` / `file_at` only (reuse; no per-input sampling).
+- Ages (`legacy:1503-1650`): popv = Σ(0,1,65..80+ bands) / total × 100; cdr = (Σ children / total) / (Σ working / total) × 100; each band read at its pyramid level first, then the formula; NaN where total ≤ 0; a result of exactly 0 masked.
+- Population density (`legacy:1491`): the project's `raster_grid` raster (`upstreams["raster_grid"].params["source_path"]`) read at the cell, divided by its native pixel area in km² (geodesic for a geographic raster).
+- Budget, Turin, empty caches: `legacy_open` ≤ 600 s, rerun ≤ 60 s; `legacy_ee` ≤ 120 s, rerun ≤ 60 s.
+- Earth Engine only on the owner's word (`GHSCI_EE_TESTS=1`); network tests `GHSCI_NET_TESTS=1`.
+- Credentials through the environment only. One PR after all slices; adversarial review until no critical finding.
 
 ## Review Focus
 
-1. A cell legacy has no row for but we have a value (legacy writes a row only where every band is present, `legacy:2129`): must count as a mismatch, not be dropped by a left join. → Task 2 `test_parity_counts_a_cell_only_we_have`.
-2. An output the owner set no pass value for: not gated, and the gate says which outputs it judged; a missing values file skips with a reason naming the file, never passes silently. → Task 2 `test_unset_outputs_are_not_judged`, `test_without_values_the_gate_skips`.
-3. A `compare_heat` outcome with `decision: "n/a"` (no range, no index): judged as a failure when the owner set a value for it, not as a pass. → Task 2 `test_an_output_with_nothing_to_compare_fails_its_value`.
-4. A USGS reply that is not JSON (5xx page, empty body): retried like a transport error, then fails naming USGS and the status. → Task 1 `test_a_reply_that_is_not_json_is_retried`.
-5. An Earth Engine range that is degenerate (one value): the input stays unscored, as legacy masks it; never replaced by a local lattice range. → Task 1 `test_a_degenerate_given_range_leaves_the_input_unscored`.
+1. A cell where the total population is 0 but an age band is not (raster mismatch): rates are NaN, not inf. → Task 4 `test_no_total_no_rate`.
+2. A rate of exactly 0 (people, nobody vulnerable): masked, as legacy does. → Task 4 `test_a_zero_rate_is_masked`.
+3. A population raster in degrees (WorldPop) vs metres (GHS-POP Mollweide): density per km² right for both. → Task 4 `test_density_per_km2_in_degrees_and_metres`.
+4. A raster finer than the cell (100 m into 1 km): read at the pyramid level, a block mean, not one pixel. → Task 3 `test_a_finer_raster_is_read_as_its_block_mean`.
+5. A raster_grid run with no `source_path` (an upload staged elsewhere, or a reused run): heat fails naming the population layer, never reads another file. → Task 4 `test_without_the_grids_raster_heat_says_so`.
 
 ---
 
@@ -80,29 +83,49 @@
 - [ ] **Step 4:** Unit PASS; live file collects (`--collect-only`); gates.
 - [ ] **Step 5:** Commit `feat(heat): one parity rule and the owner's pass values gate`.
 
-### Task 3: Evidence — seven cities and the Turin budget
+### Task 3: One shared read of a raster at legacy's cells
 
 **Files:**
-- Create: `tests/integration/test_heat_budget_live.py`, `docs/superpowers/reports/2026-12-10-urban-heat-slice-4-evidence.md`
+- Modify: `src/ghsci/imagery/ee_emulation.py` (add `raster_at`, `file_at`), `src/ghsci/imagery/legacy_heat_inputs.py` (`nearest` → `file_at`; delete `nearest`)
+- Test: `tests/unit/test_ee_emulation.py` (or the file holding `block_reduce` tests)
 
 **Interfaces:**
-- Consumes: `legacy_runs.run_heat`, `Place`, `legacy_cells`, `index_outcomes`; Task 2's `parity`.
-- `test_heat_budget_live.py`: `test_turin_within_budget[method]` — geocodes "Torino, Italy", `Place("turin", region, "EPSG:32632", 2025)`, `run_heat` on an empty `tmp_path` folder, then again; asserts `sum(first.seconds.values()) <= {"legacy_open": 600, "legacy_ee": 120}[method]`, `all(second.reused.values())`, `sum(second.seconds.values()) <= 60`; prints seconds per step. `legacy_ee` case behind `GHSCI_EE_TESTS`.
+- `raster_at(read: Callable[[Window], NDArray], transform: Affine, crs: str, size: int, grids: dict[str, Points], *, how: Literal["mean","sample"] = "mean", valid: Callable[[NDArray], NDArray[bool]]) -> dict[str, Layer]` — `pyramid_factor(abs(transform.a), size, crs, points)` then `block_reduce(read, (transform.c, transform.f), abs(transform.a), crs, factor, points, how=how, valid=valid)` per grid.
+- `file_at(path: Path | str, grids, *, band: int = 1, how="mean") -> dict[str, Layer]` — opens the file; valid = finite and not the file's nodata; reads windows (zeros past the edges, invalid there).
 
-- [ ] **Step 1:** Write `test_heat_budget_live.py`; collects.
-- [ ] **Step 2:** Run `GHSCI_NET_TESTS=1` for `legacy_open` only (Turin) and, with the same credentials, a throwaway driver over the seven cities under `legacy_open`: per city `index_outcomes` (decision, CCC, |bias|, κ point and interval for every output) and `parity` per input and sub-index.
-- [ ] **Step 3:** Write the evidence report: goal; table per output × city (decision, CCC, |bias|, κ); parity counts; Turin seconds per step, first and rerun, against the budget (slice 3 measured 629 s cold, 29 s over: if over again, the report lists the options with their seconds — e.g. the 864 MB water polygons and WorldPop are per-machine downloads, Landsat's USGS links); proposed pass values are **not** written — the owner sets them.
-- [ ] **Step 4:** Commit `docs(heat): slice-4 evidence for the owner's pass values` (report + live test).
-- [ ] **Step 5: STOP.** Report to the owner: the table, the budget, and two asks — the pass values per route and output, and the word for the Earth Engine runs (`legacy_ee` seven cities + Turin budget).
+- [ ] Step 1: failing tests — `test_a_raster_as_fine_as_the_cell_is_read_at_its_pixel` (factor 1 equals the old `nearest` on a fixed 1 km raster); `test_a_finer_raster_is_read_as_its_block_mean` (100 m raster, 1 km points: the mean of the valid 100 m pixels of the level's block, a nodata pixel left out); `test_deprivation_reads_through_the_shared_read` (unchanged values on the existing deprivation fixture).
+- [ ] Step 2: RED. Step 3: implement; `deprivation` calls `file_at`; delete `nearest`. Step 4: GREEN, gates. Step 5: commit `refactor(heat): one Earth Engine read for every raster at legacy's cells`.
 
-### Task 4: Gates (after the owner's values and word)
+### Task 4: Ages and population density on legacy's recipe
 
 **Files:**
-- Modify: `tests/fixtures/legacy_ee/heat_pass_values.json` (the owner's values, verbatim)
-- Modify: the report (gate results)
+- Modify: `src/ghsci/loaders/builtins/_age_structure.py` (the release's total population file: `https://data.worldpop.org/GIS/Population/Global_2015_2030/R2025A/{year}/{ISO3}/v1/1km_ua/constrained/{iso3}_pop_{year}_CN_1km_R2025A_UA_v1.tif`, one more file per country in the same slot; `age_groups` returns 5 bands, total last), `src/ghsci/loaders/builtins/_heat_population.py` (`legacy_ages(bands, profile, grids)`, `legacy_density(path, grids)`), `src/ghsci/imagery/heat_inputs.py` (open route calls `legacy_ages`), `src/ghsci/loaders/builtins/_urban_heat_legacy.py` (popd via `legacy_density` from `upstreams["raster_grid"].params["source_path"]`; key the run on `source_content_sha256`), reviewed path keeps `age_figures` on the first 4 bands.
+- Test: `tests/unit/test_heat_population.py`, `tests/unit/test_urban_heat_legacy.py`, `tests/unit/test_age_structure*.py`; regenerate `tests/fixtures/imagery/value_pins.json` if pins move.
 
-- [ ] **Step 1:** Write the owner's values into the fixture; `test_index_meets_pass_values` for `legacy_open`, seven cities (`GHSCI_NET_TESTS=1`).
-- [ ] **Step 2:** On the owner's word only: `GHSCI_NET_TESTS=1 GHSCI_EE_TESTS=1` — `test_heat_layers_live.py` (`legacy_ee`: season, layers 1e-4, index 1e-4, pass values, rerun) and `test_heat_budget_live.py[legacy_ee]`, plus `test_percentile_against_earth_engine`.
-- [ ] **Step 3:** Each failure: a cause found in our code → fix test-first on this branch (a unit test reproducing it on fixture data, RED→GREEN, suite green) and rerun the city; a difference that is legacy's behaviour or a source difference (e.g. WorldPop R2025A vs GP/100m on the open route) → a line for `METHOD_REVIEW_URBAN_HEAT.md` (slice 6) in the ledger, not a code change.
-- [ ] **Step 4:** Report section "Gates" with each test's result; commit `test(heat): the owner's pass values and the gate results`.
-- [ ] **Step 5:** Adversarial review of the slice diff (fresh reviewer, most capable model) with this Review Focus; fix critical and important test-first; repeat until no critical. Report to the owner: goal → built / not built → recommendation; numbers after.
+**Interfaces:**
+- `legacy_ages(bands: NDArray (5, h, w), profile: dict, grids) -> tuple[dict[str, Layer], dict[str, Layer]]` — each band through `raster_at` (mean), then the Global Constraints formulas.
+- `legacy_density(path: Path | str, grids, crs_of_cells) -> dict[str, Layer]` — `file_at` mean count / native pixel km².
+
+- [ ] Step 1: failing tests — `test_vulnerable_share_divides_by_the_total_band` (bands where total ≠ sum: popv = vulnerable/total×100); `test_child_dependency_is_children_over_working_ages`; `test_no_total_no_rate`; `test_a_zero_rate_is_masked`; `test_density_per_km2_in_degrees_and_metres` (a 1 km Mollweide raster: the pixel value; a 3″ WorldPop-like raster: count / geodesic pixel km²); `test_without_the_grids_raster_heat_says_so`; `test_the_age_slot_names_the_total_file`.
+- [ ] Step 2: RED. Step 3: implement. Step 4: GREEN; `make test-fast`; pins regenerated with `GHSCI_WRITE_PINS=1` only for the age source. Step 5: commit `fix(heat): ages and population density on legacy's recipe`.
+- [ ] Step 6: spec loader doc `docs/architecture/specs/loaders/urban_heat.md` updated (ages and popd recipes).
+
+### Task 5: Method test, and the pass values removed
+
+**Files:**
+- Modify: `src/ghsci/imagery/legacy_reference.py` (delete `VALUES_FILE`, `_MEASURES`, `pass_values`, `judge`), `tests/integration/test_heat_layers_live.py` (delete `test_index_meets_pass_values`), `tests/unit/test_legacy_reference.py` (delete the judge/pass-values tests)
+- Delete: `tests/fixtures/legacy_ee/heat_pass_values.json`
+- Create: `tests/unit/test_legacy_heat_method.py`
+
+**Interfaces:** consumes `legacy_reference.legacy_cells`, `legacy_heat_index.masked_mean`, `SUB_INDICES`, `INPUTS`.
+
+- [ ] Step 1: failing test `test_sub_indices_from_legacys_inputs[city]` (all seven): per cell, legacy's `normalised_band` of each input of a sub-index (mask 1 where present) through `masked_mean` equals legacy's `equal_weighted_average` of that sub-index within 1e-4; `test_index_from_legacys_sub_indices[city]`: the mean of the three equals legacy's guhvi within 1e-4. If a city fails, find the cause before going on (ledger).
+- [ ] Step 2: run → RED only for a real difference (else it is a characterization test: ledger it as such, since the arithmetic exists).
+- [ ] Step 3: delete the pass-value code and its tests. Step 4: gates. Step 5: commit `test(heat): the index method on legacy's own inputs; pass values removed`.
+
+### Task 6: Evidence rerun, budget, review
+
+- [ ] Step 1: rerun the seven cities under `legacy_open` and Turin (`test_heat_budget_live.py`) with the scratch driver; report per city the figures vs legacy (evidence, not a gate) and, for Turin, seconds per step against the budget; explain `heat_season`'s 40-50 s (slice 3: 0.3 s).
+- [ ] Step 2: update `docs/superpowers/reports/2026-12-10-urban-heat-slice-4-evidence.md`; add any method point found to `METHOD_REVIEW_URBAN_HEAT.md`. Commit.
+- [ ] Step 3: adversarial review of the slice diff with this Review Focus; fix critical/important test-first; repeat until no critical.
+- [ ] Step 4: report to the owner; ask the word for the Earth Engine runs (`test_heat_layers_live.py` `legacy_ee`, `test_heat_budget_live.py[legacy_ee]`, `test_percentile_against_earth_engine`).
