@@ -23,11 +23,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from shapely import wkt
-
 from ghsci._hashing import canonical_digest, tagged_digest
-from ghsci.loaders.builtins import _upstreams
-from ghsci.loaders.builtins._layer_roles import HEAT_SEASON, scale_of, window_of
+from ghsci.loaders.builtins import _legacy_study, _upstreams
 from ghsci.loaders.pins import require_held
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext, ResolvedSource
 
@@ -49,32 +46,29 @@ def runtime(
     from ghsci.settings.deployment import DeploymentConfig
 
     p = cls.PARAMS.model_validate(params)
-    if HEAT_SEASON not in upstreams:
-        raise ValueError(
-            f"{cls.TYPE} under {p.method} needs {HEAT_SEASON}'s window; "
-            f"{HEAT_SEASON} did not run"
-        )
-    if p.metric_crs is None:
-        raise ValueError(f"{cls.TYPE} under {p.method} needs metric_crs")
-    region = _upstreams.region_polygon(
-        upstreams["region"], p.region_record_ref, loader_name=cls.__name__
+    season = _legacy_study.season_params(
+        upstreams, method=p.method, metric_crs=p.metric_crs, owner=cls.TYPE
     )
-    acquisition = _upstreams.region_polygon(
-        upstreams["region"], p.acquisition_region_record_ref, loader_name=cls.__name__
+    region, acquisition = _legacy_study.study(
+        upstreams,
+        region_ref=p.region_record_ref,
+        buffered_ref=p.acquisition_region_record_ref,
+        owner=cls.__name__,
     )
     albedo = None
     if cls.SENSOR == "landsat":
         account = DeploymentConfig().usgs.credentials()
         albedo = "toa" if p.method == "legacy_ee" or account is not None else "sr"
-    season = upstreams[HEAT_SEASON]
-    return params | {
-        "acquisition_bounds": acquisition.bounds,
-        "region_wkt": region.wkt,
-        "buffered_wkt": acquisition.wkt,
-        "window": window_of(season),
-        "legacy_scale_m": scale_of(season),
-        "albedo_source": albedo,
-    }
+    return (
+        params
+        | season
+        | {
+            "acquisition_bounds": acquisition.bounds,
+            "region_wkt": region.wkt,
+            "buffered_wkt": acquisition.wkt,
+            "albedo_source": albedo,
+        }
+    )
 
 
 def selector(cls: Any, p: Any) -> str:
@@ -96,15 +90,10 @@ def selector(cls: Any, p: Any) -> str:
     )
 
 
-def _regions(p: Any) -> tuple[Any, Any]:
-    """The region and its buffer (EPSG:4326), as ``runtime`` resolved them."""
-    return wkt.loads(p.region_wkt), wkt.loads(p.buffered_wkt)
-
-
 def _geometries(p: Any) -> Any:
     from ghsci.imagery import heat_ee
 
-    return heat_ee.geometries(*_regions(p))
+    return heat_ee.geometries(*_legacy_study.regions(p, owner="hot_season"))
 
 
 def _held(cls: Any, p: Any, ids: dict[str, list[str]]) -> None:
@@ -222,12 +211,9 @@ def derive(
     """The layer on legacy's two grids, built once per pin."""
     from ghsci.imagery import heat_ee, layers, legacy_grid
     from ghsci.imagery.read import block_store
-    from ghsci.spatial.geo import reproject
 
-    region, buffered = _regions(p)
     points = legacy_grid.grids(
-        reproject(region, src_crs="EPSG:4326", dst_crs=p.metric_crs),
-        reproject(buffered, src_crs="EPSG:4326", dst_crs=p.metric_crs),
+        *_legacy_study.in_metric(p, owner=cls.__name__),
         p.metric_crs,
         p.legacy_scale_m,
     )

@@ -25,14 +25,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from shapely import wkt
 
 from ghsci._hashing import tagged_digest
 from ghsci.domain import SourceUpdateMode
-from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins import _legacy_study, _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
-from ghsci.loaders.builtins._layer_roles import HEAT_SEASON, scale_of, window_of
+from ghsci.loaders.builtins._layer_roles import HEAT_SEASON
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -118,13 +117,11 @@ class HeatSeasonLoader:
         from ghsci.spatial.geo import reproject
 
         p = cls.PARAMS.model_validate(params)
-        region = _upstreams.region_polygon(
-            upstreams["region"], p.region_record_ref, loader_name=cls.__name__
-        )
-        buffered = _upstreams.region_polygon(
-            upstreams["region"],
-            p.acquisition_region_record_ref,
-            loader_name=cls.__name__,
+        region, buffered = _legacy_study.study(
+            upstreams,
+            region_ref=p.region_record_ref,
+            buffered_ref=p.acquisition_region_record_ref,
+            owner=cls.__name__,
         )
         metric = reproject(region, src_crs="EPSG:4326", dst_crs=p.metric_crs)
         return params | {
@@ -149,11 +146,11 @@ class HeatSeasonLoader:
     def _monthly(cls, p: HeatSeasonParams) -> list[float]:
         assert p.region_wkt is not None and p.buffered_wkt is not None
         assert p.scale_m is not None
-        region = wkt.loads(p.region_wkt)
+        region, buffered = _legacy_study.regions(p, owner=cls.__name__)
         if p.method == "legacy_ee":
             from ghsci.imagery import heat_ee
 
-            g = heat_ee.geometries(region, wkt.loads(p.buffered_wkt))
+            g = heat_ee.geometries(region, buffered)
             return heat_ee.monthly_day_max(g, p.year, p.scale_m)
         from ghsci.imagery import modis
         from ghsci.imagery.ee_emulation import simplified
@@ -253,10 +250,4 @@ class HeatSeasonLoader:
         )
 
 
-__all__ = [
-    "HEAT_SEASON",
-    "HeatSeasonLoader",
-    "HeatSeasonParams",
-    "scale_of",
-    "window_of",
-]
+__all__ = ["HeatSeasonLoader", "HeatSeasonParams"]

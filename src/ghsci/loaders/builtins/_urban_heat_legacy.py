@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from shapely import wkt
 
+from ghsci.loaders.builtins import _legacy_study
 from ghsci.loaders.builtins._layer_roles import LANDSAT_HOT_SEASON, S2_HOT_SEASON
 from ghsci.loaders.pins import URBAN_HEAT_DATASETS, SourcePinUnavailable, require_held
 
@@ -48,6 +48,7 @@ LEGACY_RESULT_KEYS = {
 _RESULT_UNITS = {"guhvi_class": "index"}
 #: Taken to a project cell as the value covering most of it, not as a mean.
 _BY_MAJORITY = ("lcz", "guhvi_class")
+_OWNER = "UrbanHeatLoader"
 _COMPOSITES = (LANDSAT_HOT_SEASON, S2_HOT_SEASON)
 _NO_INDEX = (
     "no {missing} for the region: legacy writes no adaptive capability, index or "
@@ -61,32 +62,29 @@ def runtime(
     """``heat_season``'s window and scale, the region and its buffer: refused without
     ``heat_season`` or a metric CRS, as the composites refuse."""
     from ghsci.loaders.builtins import _upstreams
-    from ghsci.loaders.builtins._layer_roles import HEAT_SEASON, scale_of, window_of
 
-    if HEAT_SEASON not in upstreams:
-        raise ValueError(
-            f"urban_heat under {p.method} needs {HEAT_SEASON}'s window; "
-            f"{HEAT_SEASON} did not run"
-        )
-    if p.metric_crs is None:
-        raise ValueError(f"urban_heat under {p.method} needs metric_crs")
-    region = _upstreams.region_polygon(
-        upstreams["region"], p.region_record_ref, loader_name="UrbanHeatLoader"
+    season = _legacy_study.season_params(
+        upstreams, method=p.method, metric_crs=p.metric_crs, owner="urban_heat"
     )
-    buffered = _upstreams.region_feature(
-        upstreams["region"],
-        p.acquisition_region_record_ref,
-        loader_name="UrbanHeatLoader",
+    region, buffered = _legacy_study.study(
+        upstreams,
+        region_ref=p.region_record_ref,
+        buffered_ref=p.acquisition_region_record_ref,
+        owner=_OWNER,
     )
-    season = upstreams[HEAT_SEASON]
-    return params | {
-        "window": window_of(season),
-        "legacy_scale_m": scale_of(season),
-        "region_wkt": region.wkt,
-        "buffered_wkt": _upstreams.decode_wkb_hex(buffered.geometry_wkb_hex).wkt,
-        "buffer_m": float((buffered.attributes_json or {}).get("buffer_m", 0.0)),
-        "population_sha256": upstreams["raster_grid"].source_content_sha256,
-    }
+    feature = _upstreams.region_feature(
+        upstreams["region"], p.acquisition_region_record_ref, loader_name=_OWNER
+    )
+    return (
+        params
+        | season
+        | {
+            "region_wkt": region.wkt,
+            "buffered_wkt": buffered.wkt,
+            "buffer_m": float((feature.attributes_json or {}).get("buffer_m", 0.0)),
+            "population_sha256": upstreams["raster_grid"].source_content_sha256,
+        }
+    )
 
 
 def selectors(p: UrbanHeatLoaderParams) -> dict[str, str]:
@@ -102,7 +100,7 @@ def selectors(p: UrbanHeatLoaderParams) -> dict[str, str]:
     if p.method == "legacy_ee":
         from ghsci.imagery import heat_ee
 
-        bounds = [float(b) for b in _regions(p)[1].bounds]
+        bounds = [float(b) for b in _legacy_study.regions(p, owner=_OWNER)[1].bounds]
         return {
             "heat_assets": tagged_digest(
                 "urban_heat_heat_assets_legacy_v1", sorted(heat_ee.ASSETS.items()), *how
@@ -163,7 +161,7 @@ def ee_sources(
     found = {part: pin for part, pin in pinned.items() if part in keys}
     if set(found) == set(keys):
         return found
-    g = heat_ee.geometries(*_regions(p))
+    g = heat_ee.geometries(*_legacy_study.regions(p, owner=_OWNER))
     if "heat_assets" not in found:
         versions = heat_ee.asset_versions()
         found["heat_assets"] = _resolved(
@@ -279,7 +277,7 @@ def _open(
     from ghsci.loaders.builtins import _grdi, urban_heat
     from ghsci.loaders.builtins._legacy_heat_files import water_identity
 
-    region, buffered = _regions(p)
+    region, buffered = _legacy_study.regions(p, owner=_OWNER)
     ages = urban_heat._age_bands(ctx, p, sources, buffered, details)  # noqa: SLF001
     missing = sources["grdi"].metadata["missing_files"]
     details["grdi"] = {"version": _grdi.VERSION, "missing_files": missing}
@@ -313,7 +311,7 @@ def _earth_engine(
 ) -> Inputs:
     from ghsci.imagery import heat_ee, heat_inputs
 
-    g = heat_ee.geometries(*_regions(p))
+    g = heat_ee.geometries(*_legacy_study.regions(p, owner=_OWNER))
     if heat_ee.asset_versions() != sources["heat_assets"].metadata["versions"]:
         raise SourcePinUnavailable(
             URBAN_HEAT_DATASETS["heat_assets"], "an asset was updated since"
@@ -368,13 +366,6 @@ def _population_raster(grid: LoaderRunResult) -> str:
     return str(path)
 
 
-def _regions(p: UrbanHeatLoaderParams) -> tuple[Any, Any]:
-    """The region and its buffer (EPSG:4326), as ``resolve_runtime_params`` read them."""
-    if p.region_wkt is None or p.buffered_wkt is None:
-        raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
-    return wkt.loads(p.region_wkt), wkt.loads(p.buffered_wkt)
-
-
 def legacy_run(
     ctx: LoaderContext,
     p: UrbanHeatLoaderParams,
@@ -388,15 +379,10 @@ def legacy_run(
     from ghsci.imagery import legacy_grid
     from ghsci.imagery.legacy_heat_index import ADAPTIVE, index
     from ghsci.loaders.builtins import _heat_population
-    from ghsci.spatial.geo import reproject
 
     if p.metric_crs is None or p.legacy_scale_m is None or p.window is None:
         raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
-    region, buffered = _regions(p)
-    region_m, buffer_m = (
-        reproject(shape, src_crs="EPSG:4326", dst_crs=p.metric_crs)
-        for shape in (region, buffered)
-    )
+    region_m, buffer_m = _legacy_study.in_metric(p, owner=_OWNER)
     points = legacy_grid.grids(region_m, buffer_m, p.metric_crs, p.legacy_scale_m)
     composites = _composites(p, upstreams, points)
     satellite = {
@@ -432,7 +418,10 @@ def legacy_run(
         },
         "quintiles": None if found.quintiles is None else list(found.quintiles),
         "not_checked_against_legacy": legacy_grid.unmeasured(
-            region, region_m.area / 1e6, int(p.window[0][:4]), p.buffer_m
+            _legacy_study.regions(p, owner=_OWNER)[0],
+            region_m.area / 1e6,
+            int(p.window[0][:4]),
+            p.buffer_m,
         ),
     }
     missing = [key for key in ADAPTIVE if key not in layers]

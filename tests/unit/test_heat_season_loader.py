@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from ghsci.imagery import heat_ee, modis
-from ghsci.loaders.builtins import heat_season
+from ghsci.loaders.builtins._layer_roles import scale_of, window_of
 from ghsci.loaders.builtins.heat_season import HeatSeasonLoader
 from ghsci.loaders.types import ResolvedSource
 from tests._support import sentinel2 as s2
@@ -168,10 +168,10 @@ def test_sentinel_carries_the_window(
     (feature,) = batch.features
     assert feature.type_slug == "heat_season" and batch.required_artifacts == []
     result = s2.upstream("heat_season", list(batch.features))
-    assert heat_season.window_of(result) == WINDOW
-    assert heat_season.scale_of(result) == 100.0
+    assert window_of(result) == WINDOW
+    assert scale_of(result) == 100.0
 
 
 def test_no_season_feature_is_named() -> None:
     with pytest.raises(ValueError, match="heat_season"):
-        heat_season.window_of(s2.upstream("heat_season", []))
+        window_of(s2.upstream("heat_season", []))
