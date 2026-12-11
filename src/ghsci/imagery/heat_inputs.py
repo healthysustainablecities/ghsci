@@ -58,13 +58,11 @@ def open_inputs(
     ``water`` the water polygons as GDAL reads them. ``region_m`` is in the cells'
     CRS; ``region_lon`` the region's centre longitude. Reads no network but the zone
     map."""
-    from ghsci.loaders.builtins import _heat_population
-
     layers: dict[str, dict[str, Layer]] = {
         "lcz": legacy_heat_inputs.zone_rank(grids, region_lon)
     }
     if ages is not None:
-        layers["popv"], layers["cdr"] = _heat_population.legacy_ages(*ages, grids)
+        layers["popv"], layers["cdr"] = legacy_heat_inputs.ages(*ages, grids)
     if grdi is not None:
         layers |= legacy_heat_inputs.deprivation(grdi, grids)
     land = legacy_heat_inputs.land_share(

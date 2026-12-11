@@ -32,7 +32,7 @@ import ee
 from shapely.geometry import mapping
 from shapely.geometry.base import BaseGeometry
 
-from ghsci.imagery import earth_engine_client
+from ghsci.imagery import earth_engine_client, legacy_grid
 from ghsci.imagery.green_ee import clear
 from ghsci.imagery.grid import Grid
 
@@ -263,8 +263,6 @@ def _export(images: dict[str, Any], grids: dict[str, Grid], dest: Path) -> list[
     """Each of ``images`` (unclipped) on each grid as ``dest/<grid>.tif`` in
     ``legacy_grid``'s layout: its value, NaN where Earth Engine has none, then its
     mask."""
-    from ghsci.imagery import legacy_grid
-
     stack = []
     for name, image in images.items():
         value = image.rename(name)

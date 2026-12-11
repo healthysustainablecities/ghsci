@@ -620,6 +620,26 @@ source_modules = ["ghsci.loaders.builtins"]
 forbidden_modules = ["ghsci.orchestration"]
 allow_indirect_imports = true
 
+# Heat's imagery is pixel and grid arithmetic: the loaders call it, never the reverse
+# (imagery.layers is the loaders' glue). Indirect is allowed: modis -> chelsa reaches
+# the artifact cache lazily.
+[[tool.importlinter.contracts]]
+name = "heat imagery does not import the loaders"
+type = "forbidden"
+source_modules = [
+    "ghsci.imagery.ee_emulation",
+    "ghsci.imagery.heat_ee",
+    "ghsci.imagery.heat_inputs",
+    "ghsci.imagery.legacy_grid",
+    "ghsci.imagery.legacy_heat",
+    "ghsci.imagery.legacy_heat_index",
+    "ghsci.imagery.legacy_heat_inputs",
+    "ghsci.imagery.modis",
+    "ghsci.imagery.usgs",
+]
+forbidden_modules = ["ghsci.loaders", "ghsci.imagery.layers"]
+allow_indirect_imports = true
+
 [tool.mypy]
 python_version = "3.12"
 strict = true

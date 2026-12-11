@@ -13,7 +13,7 @@ study's own copies). The season is the study's while Planetary Computer lists th
 MODIS days.
 
 Population is not such an input. It comes from the project's own population layer
-(``_heat_population``), where legacy read GHS-POP at 1 km and WorldPop 2020: its
+(``legacy_heat_inputs.density``), where legacy read GHS-POP at 1 km and WorldPop 2020: its
 distance from the study is printed, never asserted. Part 3 judges it under the study's
 protocol.
 """
@@ -216,14 +216,14 @@ def test_population_density_from_the_projects_layer_is_reported(
 ) -> None:
     """Legacy read GHS-POP 2025's 1 km people-per-km² raster at each cell. Here the
     project's own raster is read the same way, from either preset."""
-    from ghsci.loaders.builtins import _heat_population
+    from ghsci.imagery import legacy_heat_inputs
 
     found = setup(city)
     cells, _ = _study(city, ("LFXU", "LFX", "LFU"))
     west, south, east, north = _buffer_in_degrees(found).buffer(0.02).bounds
     raster = live.project_raster(tmp_path, preset, (west, south, east, north))
     grid = found["grids"]["cells"]
-    density = _heat_population.legacy_density(raster, {"cells": grid})["cells"][0]
+    density = legacy_heat_inputs.density(raster, {"cells": grid})["cells"][0]
     gap = _distance(_on(density, grid, cells), cells["popd_raw"].to_numpy(float))
     print(f"\nGAP density {city} {preset} {json.dumps(gap)}")
     assert gap["cells"] > 0
@@ -235,7 +235,8 @@ def test_the_age_figures_from_the_default_methods_files_are_reported(
 ) -> None:
     """Legacy read WorldPop 2020 at 100 m through Earth Engine's pyramid. Here the two
     figures are legacy's recipe on the year's 1 km files, on legacy's cells."""
-    from ghsci.loaders.builtins import _age_structure, _heat_population
+    from ghsci.imagery import legacy_heat_inputs
+    from ghsci.loaders.builtins import _age_structure
     from ghsci.loaders.builtins._population_countries import countries_reaching
 
     found = setup(city)
@@ -256,9 +257,7 @@ def test_the_age_figures_from_the_default_methods_files_are_reported(
         [f for f in files if f is not None], reach.bounds
     )
     grid = found["grids"]["cells"]
-    vulnerable, dependency = _heat_population.legacy_ages(
-        bands, profile, {"cells": grid}
-    )
+    vulnerable, dependency = legacy_heat_inputs.ages(bands, profile, {"cells": grid})
     for name, column, layer in (
         ("vulnerable", "popv_raw", vulnerable),
         ("dependency", "cdr_raw", dependency),

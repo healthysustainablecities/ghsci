@@ -1,12 +1,11 @@
 """What legacy's heat index reads besides imagery, on legacy's two grids (ADR 0019;
 heat's ``legacy_open`` route): the climate zone rank, the two deprivation components
-and the land share.
+the land share, and the two population inputs: the age figures and the density.
 
 Each function returns what ``ghsci.imagery.legacy_heat.imagery`` returns for a band: per
 grid, the values at the grid's points and their mask. The rules were measured on Earth
-Engine in the parity study (``lf_guhvi_x.py``, ``open_guhvi.py``). Population is not
-here: it comes from the project's own population layer
-(``ghsci.loaders.builtins._heat_population``).
+Engine in the parity study (``lf_guhvi_x.py``, ``open_guhvi.py``). The population inputs
+read whatever layer they are given: the product is the caller's.
 """
 
 from __future__ import annotations
@@ -25,11 +24,14 @@ from ghsci.imagery.ee_emulation import (
     Layer,
     Points,
     file_at,
+    in_memory,
     mode_pyramid,
     pyramid_factor,
+    raster_at,
 )
+from ghsci.imagery.legacy_grid import grid_of
 from ghsci.imagery.read import read_with_retry
-from ghsci.spatial.geo import reproject_many
+from ghsci.spatial.geo import reproject_coordinates, reproject_many
 
 #: Earth Engine holds the climate zone map as six tiles of 60 degrees, and each tile's
 #: pyramid is counted from the tile's own west edge (its projection, as queried).
@@ -45,6 +47,7 @@ EE_LCZ_NORTH = 81.31819446435145
 LCZ_PIXEL = 0.0008983152841195215
 #: The map has no size that caps its pyramid at a city's scale.
 _UNCAPPED = 10**9
+_M2_PER_KM2 = 1e6
 
 
 def origin_of(region_lon: float) -> tuple[float, float]:
@@ -121,8 +124,6 @@ def on_lattice(
 ) -> npt.NDArray[np.float64]:
     """Each lattice point takes the value of the cell its centre falls in, ``default``
     outside every cell. ``values`` is on ``cells``, a whole grid, rows from the north."""
-    from ghsci.imagery.legacy_grid import grid_of
-
     g = grid_of(cells)
     x, y = lattice.in_crs(g.crs)
     cols = np.floor((x - g.west) / g.res).astype(np.int64)
@@ -132,3 +133,91 @@ def on_lattice(
     found = np.full(x.shape, default, np.float64)
     found[inside] = values[rows[inside], cols[inside]]
     return found
+
+
+def ages(
+    bands: npt.NDArray[np.float32], profile: dict[str, Any], grids: dict[str, Points]
+) -> tuple[dict[str, Layer], dict[str, Layer]]:
+    """Legacy's two age figures at each grid's points (``legacy:1503-1650``): each band
+    read as Earth Engine reads it (``raster_at``), then the share under 5 or 65 and over
+    of the total, in percent, and the children (under 15) over the working ages (15 to
+    64), each over the total, times 100. ``bands`` are the four age groups and the total
+    last, as ``_age_structure.age_groups`` gives them. No value where the total is not
+    above 0, nor (as legacy masks it) where a figure is exactly 0; masks are 1 where a
+    figure has a value."""
+    total_band = bands[4]
+    lacking = ~(np.isfinite(total_band))
+    read = [np.where(lacking, np.nan, band).astype(np.float64) for band in bands]
+    size = max(int(profile["width"]), int(profile["height"]))
+    crs = str(profile["crs"])
+
+    def at(points: Points) -> list[npt.NDArray[np.float64]]:
+        return [
+            raster_at(
+                in_memory(band),
+                profile["transform"],
+                crs,
+                size,
+                {"g": points},
+                valid=np.isfinite,
+            )["g"][0]
+            for band in read
+        ]
+
+    def figure(value: npt.NDArray[np.float64]) -> Layer:
+        value = np.where(value == 0, np.nan, value)
+        return value, np.isfinite(value).astype(np.float64)
+
+    vulnerable: dict[str, Layer] = {}
+    dependency: dict[str, Layer] = {}
+    for name, points in grids.items():
+        under_5, school, working, old, total = at(points)
+        people = np.where(total > 0, total, np.nan)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            vulnerable[name] = figure(100 * (under_5 + old) / people)
+            dependency[name] = figure(
+                100 * ((under_5 + school) / people) / (working / people)
+            )
+    return vulnerable, dependency
+
+
+def density(
+    path: Path | str, grids: dict[str, Points], *, band: int = 1
+) -> dict[str, Layer]:
+    """Legacy's population density at each grid's points (``legacy:1491``): the
+    population raster at ``path`` read as Earth Engine reads it (``file_at``), each
+    pixel's people over its area in km² (geodesic, at the point, for a raster in
+    degrees), so any raster of people per pixel stands for legacy's people-per-km²
+    raster. ``band`` is the raster's band of people (the grid's)."""
+    import rasterio
+
+    from ghsci.roi._geometry import geodesic_area_km2
+
+    with rasterio.open(path) as src:
+        geographic, crs = src.crs.is_geographic, src.crs.to_string()
+        width, height = abs(src.transform.a), abs(src.transform.e)
+    found = file_at(path, grids, band=band)
+
+    def per_km2(points: Points, layer: Layer) -> Layer:
+        value, mask = layer
+        if not geographic:
+            return value / (width * height / _M2_PER_KM2), mask
+        lon, lat = reproject_coordinates(
+            points.x.ravel(),
+            points.y.ravel(),
+            src_crs=points.crs,
+            dst_crs=crs,
+        )
+        area = np.array(
+            [
+                geodesic_area_km2(
+                    shapely.box(
+                        x - width / 2, y - height / 2, x + width / 2, y + height / 2
+                    )
+                )
+                for x, y in zip(lon, lat, strict=True)
+            ]
+        ).reshape(value.shape)
+        return value / area, mask
+
+    return {name: per_km2(points, found[name]) for name, points in grids.items()}

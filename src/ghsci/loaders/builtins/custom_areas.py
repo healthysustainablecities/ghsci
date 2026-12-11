@@ -49,7 +49,6 @@ from ghsci.loaders.builtins._grid_allocation import (
     is_split_with_people,
     pixel_people_fractions,
 )
-from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
@@ -188,7 +187,7 @@ def _cell_shares(
 
         from ghsci.loaders.builtins._raster_preflight import validate_raster_source
 
-        params = RasterGridLoaderParams.model_validate(grid_result.params)
+        params = _upstreams.grid_raster(grid_result, owner="custom_areas")
         with rasterio.open(params.source_path) as src:
             fractions = pixel_people_fractions(
                 [piece for *_, piece in pieces],

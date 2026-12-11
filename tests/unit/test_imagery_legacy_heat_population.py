@@ -1,5 +1,5 @@
-"""Population for the heat index on any squares, from any population layer
-(``ghsci.loaders.builtins._heat_population``): both heat methods read it here."""
+"""Legacy's population inputs at its grids, from any population layer
+(``ghsci.imagery.legacy_heat_inputs.ages`` and ``density``)."""
 
 from __future__ import annotations
 
@@ -13,10 +13,10 @@ import rasterio
 import shapely
 from rasterio.transform import from_origin
 
+from ghsci.imagery import legacy_heat_inputs as inputs
 from ghsci.imagery.ee_emulation import Layer, Points
-from ghsci.loaders.builtins import _heat_population as population
 from ghsci.roi._geometry import geodesic_area_km2
-from ghsci.spatial.geo import reproject_coordinates, reproject_many
+from ghsci.spatial.geo import reproject_coordinates
 
 pytestmark = pytest.mark.unit
 
@@ -32,7 +32,9 @@ def _one(x: float, y: float) -> Points:
 
 def test_no_population_product_is_named() -> None:
     """Which layer the project uses is not this module's business."""
-    source = inspect.getsource(population).lower()
+    source = (
+        inspect.getsource(inputs.ages) + inspect.getsource(inputs.density)
+    ).lower()
     products = ("worldpop", "ghs_pop", "ghs-pop", "ghspop", "ghsl", "dataset_id")
     assert not [name for name in products if name in source]
 
@@ -56,22 +58,9 @@ def _age_bands(per_pixel: tuple[float, ...]) -> tuple[np.ndarray, dict[str, Any]
     return bands, profile
 
 
-def test_the_age_figures_on_squares_are_the_default_methods_rule() -> None:
-    """Under 5, 5 to 14, 15 to 64, 65 and over as 1, 2, 6 and 1: two in ten are
-    vulnerable, and there are three children for six people of working age."""
-    bands, profile = _age_bands((1, 2, 6, 1))
-    square = reproject_many(
-        _one(WEST + 1500, SOUTH + 1500).squares().ravel(),
-        src_crs=UTM,
-        dst_crs="EPSG:4326",
-    )
-    share, ratio = population.age_figures(bands, profile, list(square), "EPSG:4326")
-    assert (share[0], ratio[0]) == (pytest.approx(20.0), pytest.approx(50.0))
-
-
 def _legacy(per_pixel: tuple[float, ...]) -> tuple[Layer, Layer]:
     bands, profile = _age_bands(per_pixel)
-    vulnerable, dependency = population.legacy_ages(
+    vulnerable, dependency = inputs.ages(
         bands, profile, {"cells": _one(WEST + 1500, SOUTH + 1500)}
     )
     return vulnerable["cells"], dependency["cells"]
@@ -106,8 +95,14 @@ def test_a_zero_rate_is_masked() -> None:
 
 
 def _raster(
-    tmp_path: Path, value: float, crs: str, transform: Any, nodata: float = -1.0
+    tmp_path: Path,
+    value: float | tuple[float, ...],
+    crs: str,
+    transform: Any,
+    nodata: float = -1.0,
 ) -> Path:
+    """A 40 x 40 raster of ``value`` per pixel, one band per value."""
+    values = value if isinstance(value, tuple) else (value,)
     path = tmp_path / "people.tif"
     with rasterio.open(
         path,
@@ -115,13 +110,14 @@ def _raster(
         driver="GTiff",
         width=40,
         height=40,
-        count=1,
+        count=len(values),
         dtype="float32",
         crs=crs,
         transform=transform,
         nodata=nodata,
     ) as dst:
-        dst.write(np.full((40, 40), value, np.float32), 1)
+        for band, one in enumerate(values, start=1):
+            dst.write(np.full((40, 40), one, np.float32), band)
     return path
 
 
@@ -132,7 +128,7 @@ def test_density_per_km2_in_degrees_and_metres(tmp_path: Path) -> None:
     metric = _raster(
         tmp_path, 7.0, UTM, from_origin(WEST - 1000, SOUTH + 3000, 100, 100)
     )
-    value, mask = population.legacy_density(metric, {"cells": centre})["cells"]
+    value, mask = inputs.density(metric, {"cells": centre})["cells"]
     assert value[0, 0] == pytest.approx(700.0)
     assert mask[0, 0] == 1.0
 
@@ -146,6 +142,18 @@ def test_density_per_km2_in_degrees_and_metres(tmp_path: Path) -> None:
     degrees = _raster(
         tmp_path, 3.0, "EPSG:4326", from_origin(lon - 0.01, lat + 0.01, step, step)
     )
-    value, _ = population.legacy_density(degrees, {"cells": centre})["cells"]
+    value, _ = inputs.density(degrees, {"cells": centre})["cells"]
     pixel = shapely.box(lon - step / 2, lat - step / 2, lon + step / 2, lat + step / 2)
     assert value[0, 0] == pytest.approx(3.0 / geodesic_area_km2(pixel), rel=1e-3)
+
+
+def test_density_reads_the_grids_band(tmp_path: Path) -> None:
+    """The grid's configured band, not always the first."""
+    path = _raster(
+        tmp_path, (1.0, 7.0), UTM, from_origin(WEST - 1000, SOUTH + 3000, 100, 100)
+    )
+    centre = {"cells": _one(WEST + 500, SOUTH + 500)}
+    assert inputs.density(path, centre, band=2)["cells"][0][0, 0] == pytest.approx(
+        700.0
+    )
+    assert inputs.density(path, centre)["cells"][0][0, 0] == pytest.approx(100.0)

@@ -161,7 +161,10 @@ def _cells(tmp_path: Path) -> tuple[Any, list[Any]]:
     )
     grid = s2.upstream("raster_grid", [west, east]).model_copy(
         update={
-            "params": {"source_path": str(_population_raster(tmp_path))},
+            "params": {
+                "feature_type_id": "g",
+                "source_path": str(_population_raster(tmp_path)),
+            },
             "source_content_sha256": "raster-bytes",
         }
     )
@@ -488,7 +491,7 @@ def test_the_rasters_bytes_key_the_run(tmp_path: Path) -> None:
 def test_without_the_grids_raster_heat_says_so(tmp_path: Path) -> None:
     upstreams = _upstreams(tmp_path)
     upstreams["raster_grid"] = upstreams["raster_grid"].model_copy(
-        update={"params": {}}
+        update={"params": {"feature_type_id": "g", "fetch": {"provider": "worldpop"}}}
     )
     with pytest.raises(ValueError, match="population raster"):
         _derive(tmp_path, upstreams)

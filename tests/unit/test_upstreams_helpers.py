@@ -74,3 +74,23 @@ def test_require_osm_asset_none_raises_naming_the_step() -> None:
         _upstreams.require_osm_asset(
             osm_result, kind="standardized", loader_name="OpenSpaceLoader"
         )
+
+
+def test_grid_raster_without_a_path_says_so() -> None:
+    from ghsci.loaders.result import LoaderRunResult
+
+    grid = LoaderRunResult.model_construct(
+        params={"feature_type_id": "g", "fetch": {"provider": "worldpop"}}
+    )
+    with pytest.raises(ValueError, match="X .*population raster"):
+        _upstreams.grid_raster(grid, owner="X")
+
+
+def test_grid_raster_is_the_grids_params() -> None:
+    from ghsci.loaders.result import LoaderRunResult
+
+    grid = LoaderRunResult.model_construct(
+        params={"feature_type_id": "g", "source_path": "/p.tif", "band": 2}
+    )
+    params = _upstreams.grid_raster(grid, owner="X")
+    assert (params.source_path, params.band) == ("/p.tif", 2)

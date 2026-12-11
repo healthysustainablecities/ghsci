@@ -259,7 +259,7 @@ def test_open_route_writes_two_grids(
     assert set(layer.meta["grid"]) == {"cells", "lattice"}
     assert layer.path is not None and layer.path.name == "cells.tif"
     assert layer.file("lattice").exists()
-    assert legacy_grid.read_grids(layer)[bands[0]]["cells"][0][0, 0] == 1.5
+    assert layer.grids()[bands[0]]["cells"][0][0, 0] == 1.5
     assert len(open_data["search"]) == 1 and source.metadata["season"] == {
         "start": WINDOW[0],
         "end": WINDOW[1],

@@ -741,9 +741,8 @@ def test_grids_round_trip(tmp_path: Path) -> None:
         "cells.tif",
         "lattice.tif",
     ]
-    back = legacy_grid.read_grids(
-        LayerFile(meta={"path": str(tmp_path / "cells.tif"), "bands": bands}),
-        tuple(grids),
+    back = LayerFile(meta={"path": str(tmp_path / "cells.tif"), "bands": bands}).grids(
+        tuple(grids)
     )
     for key, by_grid in layers.items():
         for name, (values, mask) in by_grid.items():

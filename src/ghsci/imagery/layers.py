@@ -24,7 +24,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from shapely.geometry.base import BaseGeometry
@@ -36,6 +36,9 @@ from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
+
+if TYPE_CHECKING:
+    from ghsci.imagery.ee_emulation import Layer as Layer_
 
 META_NAME = "meta.json"
 #: What a sentinel says of the file when there is none (no scene was found).
@@ -201,6 +204,17 @@ class Layer:
     def file(self, name: str) -> Path:
         """The layer's file ``name`` (``name.tif``), beside the first one."""
         return self._file().parent / f"{name}.tif"
+
+    def grids(
+        self, names: tuple[str, ...] = ("cells", "lattice")
+    ) -> dict[str, dict[str, Layer_]]:
+        """A layer on legacy's grids (``legacy_grid.write_grids``), back from its
+        files: per band, per grid, its values and mask."""
+        from ghsci.imagery import legacy_grid
+
+        return legacy_grid.read_files(
+            list(self.meta["bands"]), {name: self.file(name) for name in names}
+        )
 
     def count(self, name: str) -> np.ndarray:
         """Clear observations per pixel behind ``name``."""

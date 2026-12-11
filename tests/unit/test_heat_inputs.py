@@ -12,7 +12,6 @@ import shapely
 from shapely.geometry import box, mapping
 
 from ghsci.imagery import heat_inputs, legacy_grid, legacy_heat_inputs
-from ghsci.loaders.builtins import _heat_population
 from ghsci.spatial.geo import reproject
 
 pytestmark = pytest.mark.unit
@@ -44,8 +43,8 @@ def stubbed(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda files, grids: {key: _constant(grids, 40.0) for key in files},
     )
     monkeypatch.setattr(
-        _heat_population,
-        "legacy_ages",
+        legacy_heat_inputs,
+        "ages",
         lambda bands, profile, grids: (_constant(grids, 12.0), _constant(grids, 30.0)),
     )
 

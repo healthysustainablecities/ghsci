@@ -6,7 +6,7 @@ The season and the four satellite layers are ``heat_season``'s and the two compo
 (``_hot_season_legacy``), read from their files on legacy's grids; the loader refuses
 composites built for another season or grid. Heat's other inputs come from
 ``ghsci.imagery.heat_inputs`` per route; population from the project's own layer
-(``_heat_population``). ``ghsci.imagery.legacy_heat_index`` turns them into scores,
+(``ghsci.imagery.legacy_heat_inputs``). ``ghsci.imagery.legacy_heat_index`` turns them into scores,
 sub-indices, the index and its classes. A project cell then takes the coverage-weighted
 mean of the legacy cells it touches, and for the class and the climate zone the one
 covering most of it.
@@ -33,7 +33,6 @@ if TYPE_CHECKING:
     from ghsci.imagery.layers import Layer as LayerFile
     from ghsci.imagery.legacy_heat_index import Index
     from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
-    from ghsci.loaders.result import LoaderRunResult
     from ghsci.loaders.types import LoaderContext, ResolvedSource
 
 #: Legacy's own results, by its name for them: the observation the loader writes. The
@@ -354,18 +353,6 @@ def gather(
     return _open(ctx, p, sources, points, region_m, details)
 
 
-def _population_raster(grid: LoaderRunResult) -> str:
-    """The population raster the project's grid read in this apply (its resolved
-    ``source_path``, as ``CustomAreasLoader`` reads it)."""
-    path = (grid.params or {}).get("source_path")
-    if not path:
-        raise ValueError(
-            "urban_heat under a legacy method reads the population raster the grid "
-            "read; the grid's run names none"
-        )
-    return str(path)
-
-
 def legacy_run(
     ctx: LoaderContext,
     p: UrbanHeatLoaderParams,
@@ -376,27 +363,30 @@ def legacy_run(
     """Legacy's inputs gathered and its arithmetic run, on legacy's grids. ``details``
     gains what the run read, its ranges and quintiles, and why it is not checked
     against legacy when it is not."""
-    from ghsci.imagery import legacy_grid
+    from ghsci.imagery import legacy_grid, legacy_heat_inputs
     from ghsci.imagery.legacy_heat_index import ADAPTIVE, index
-    from ghsci.loaders.builtins import _heat_population
+    from ghsci.loaders.builtins import _upstreams
 
     if p.metric_crs is None or p.legacy_scale_m is None or p.window is None:
         raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
     region_m, buffer_m = _legacy_study.in_metric(p, owner=_OWNER)
     points = legacy_grid.grids(region_m, buffer_m, p.metric_crs, p.legacy_scale_m)
     composites = _composites(p, upstreams, points)
+    raster = _upstreams.grid_raster(
+        upstreams["raster_grid"], owner="urban_heat under a legacy method"
+    )
     satellite = {
         key: grids
         for role in _COMPOSITES
-        for key, grids in legacy_grid.read_grids(composites[role]).items()
+        for key, grids in composites[role].grids().items()
     }
     layers = {
         "lst": satellite["lst"],
         "lsa": satellite["albedo"],
         "ndvi": satellite["ndvi"],
         "ndbi": satellite["ndbi"],
-        "popd": _heat_population.legacy_density(
-            _population_raster(upstreams["raster_grid"]), points
+        "popd": legacy_heat_inputs.density(
+            str(raster.source_path), points, band=raster.band
         ),
     }
     inputs = gather(ctx, p, sources, points, region_m, composites, details)

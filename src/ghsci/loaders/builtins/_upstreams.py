@@ -12,12 +12,15 @@ upstream contract is defined once.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import shapely.wkb
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.result import LoaderRunResult
+
+if TYPE_CHECKING:
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 
 
 def decode_wkb_hex(geometry_wkb_hex: str) -> BaseGeometry:
@@ -63,6 +66,21 @@ def region_polygon(
     not the feature row."""
     feat = region_feature(region_result, record_ref, loader_name=loader_name)
     return decode_wkb_hex(feat.geometry_wkb_hex)
+
+
+def grid_raster(grid_result: LoaderRunResult, *, owner: str) -> RasterGridLoaderParams:
+    """The population raster the project's grid read in this apply: its validated
+    parameters (``source_path``, ``band``). The grid loader checked the file and the
+    band against each other when it ran."""
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
+
+    params = RasterGridLoaderParams.model_validate(grid_result.params)
+    if params.source_path is None:
+        raise ValueError(
+            f"{owner} reads the population raster the grid read; the grid's run "
+            "names none"
+        )
+    return params
 
 
 def require_osm_asset(

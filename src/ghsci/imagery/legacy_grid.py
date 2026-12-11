@@ -3,7 +3,7 @@ methods: 1 km cells on multiples of 1 km in the project's CRS, over the buffered
 which legacy's tables hold; and a lattice of a thousandth of an equatorial
 degree-kilometre in EPSG:4326, over the region, which sets each input's range and the
 quintiles. 100 m for a region under ``MIN_AREA_KM2``. A layer on them is one GeoTIFF per
-grid (``write_grids``, ``read_grids``).
+grid (``write_grids``, ``read_files``).
 
 Kept apart from the scene readers (``ghsci.imagery.legacy_heat``): the index loader
 depends on the grids, not on how a composite was read.
@@ -21,7 +21,6 @@ import numpy.typing as npt
 
 from ghsci.imagery.ee_emulation import Layer, Points
 from ghsci.imagery.grid import Grid
-from ghsci.imagery.layers import Layer as LayerFile
 from ghsci.spatial.geo import reproject
 
 #: One pixel of legacy's lattice: 1 km of an equatorial degree.
@@ -132,15 +131,9 @@ def write_grids(
     return band_names(layers)
 
 
-def read_grids(
-    layer: LayerFile, grids: tuple[str, ...] = ("cells", "lattice")
-) -> dict[str, dict[str, Layer]]:
-    """What :func:`write_grids` wrote, back from the stored ``layer``."""
-    return read_files(list(layer.meta["bands"]), {n: layer.file(n) for n in grids})
-
-
 def read_files(bands: list[str], files: dict[str, Path]) -> dict[str, dict[str, Layer]]:
-    """What :func:`write_grids` wrote as ``bands``, from each grid's file."""
+    """What :func:`write_grids` wrote as ``bands``, from each grid's file (a stored
+    layer reads its own with ``ghsci.imagery.layers.Layer.grids``)."""
     import rasterio
 
     keys = bands[::2]
@@ -165,7 +158,6 @@ __all__ = [
     "grid_of",
     "grids",
     "read_files",
-    "read_grids",
     "scale_m",
     "unmeasured",
     "write_grid",
