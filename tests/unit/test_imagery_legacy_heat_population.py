@@ -157,3 +157,30 @@ def test_density_reads_the_grids_band(tmp_path: Path) -> None:
         700.0
     )
     assert inputs.density(path, centre)["cells"][0][0, 0] == pytest.approx(100.0)
+
+
+def test_density_is_ranged_on_the_rasters_own_pixels_centred_in_the_region(
+    tmp_path: Path,
+) -> None:
+    """``legacy:1892``: ``reduceRegion(minMax, scale)`` on one image reads it in its
+    own projection, so the range is over the raster's pixels whose centres are in
+    the region, not over legacy's lattice."""
+    path = tmp_path / "people.tif"
+    values = np.arange(16, dtype=np.float32).reshape(4, 4) * 10.0
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=4,
+        height=4,
+        count=1,
+        dtype="float32",
+        crs=UTM,
+        transform=from_origin(WEST, SOUTH + 4000, 1000, 1000),
+        nodata=-1.0,
+    ) as dst:
+        dst.write(values, 1)
+    # pixel (row 1, col 1) is 50, its centre in; (row 2, col 2) is 100, centre in;
+    # the region reaches into (row 3, col 3) = 150 but not to its centre
+    region = shapely.box(WEST + 1200, SOUTH + 600, WEST + 3400, SOUTH + 2800)
+    assert inputs.density_range(path, region, UTM) == pytest.approx((50.0, 100.0))

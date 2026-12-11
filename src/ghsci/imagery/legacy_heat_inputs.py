@@ -221,3 +221,30 @@ def density(
         return value / area, mask
 
     return {name: per_km2(points, found[name]) for name, points in grids.items()}
+
+
+def density_range(
+    path: Path | str, region: Any, region_crs: str, *, band: int = 1
+) -> tuple[float, float] | None:
+    """The range legacy scores density on (``legacy:1892``): ``reduceRegion(minMax,
+    scale)`` on one image reads it in its own projection, so over the raster's own
+    pixels whose centres are in ``region`` (in ``region_crs``), as ``density``
+    reads them; ``None`` as ``scorable`` says."""
+    import rasterio
+
+    from ghsci.imagery.grid import Grid
+    from ghsci.imagery.legacy_heat_index import scorable
+    from ghsci.spatial.geo import reproject
+
+    with rasterio.open(path) as src:
+        crs, transform = src.crs.to_string(), src.transform
+    shape = reproject(region, src_crs=region_crs, dst_crs=crs)
+    grid = Grid.covering(
+        crs, shape.bounds, abs(transform.a), (transform.c, transform.f)
+    )
+    x, y = grid.centres()
+    inside = shapely.contains_xy(shape, x, y)
+    points = Points(x[inside], y[inside], crs, grid.res)
+    value, mask = density(path, {"in": points}, band=band)["in"]
+    kept = value[(mask > 0) & np.isfinite(value)]
+    return scorable(float(kept.min()), float(kept.max())) if kept.size else None

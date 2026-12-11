@@ -385,6 +385,7 @@ def legacy_run(
     gains what the run read, its ranges and quintiles, and why it is not checked
     against legacy when it is not."""
     from ghsci.imagery import legacy_grid, legacy_heat_inputs
+    from ghsci.imagery.ee_emulation import simplified
     from ghsci.imagery.legacy_heat_index import ADAPTIVE, index
     from ghsci.loaders.builtins import _upstreams
 
@@ -413,7 +414,15 @@ def legacy_run(
     }
     inputs = gather(ctx, p, sources, points, region_m, composites, details)
     layers |= inputs.layers
-    found = index(layers, points, region_m, buffer_m, inputs.land, ranges=inputs.ranges)
+    # legacy:1892: the image clipped to the region, reduced over its simplified shape
+    popd_range = legacy_heat_inputs.density_range(
+        str(raster.source_path),
+        region_m.intersection(simplified(region_m)),
+        p.metric_crs,
+        band=raster.band,
+    )
+    ranges = {**(inputs.ranges or {}), "popd": popd_range}
+    found = index(layers, points, region_m, buffer_m, inputs.land, ranges=ranges)
     details |= {
         "method": p.method,
         "metric_crs": p.metric_crs,
