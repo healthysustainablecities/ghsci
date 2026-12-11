@@ -307,19 +307,17 @@ def file_at(
 
 
 def collection_mean(layers: Sequence[Layer]) -> Layer:
-    """``ImageCollection.mean()``: at each point the mask-weighted mean of the images
-    that have a value, and the largest of their masks."""
+    """``ImageCollection.mean()``: at each point the mean of the images that have a
+    value, each counted once whatever its mask, and the largest of their masks."""
     if not layers:
         raise ValueError("no image in the collection")
     values = np.stack([layer[0] for layer in layers])
-    weights = np.where(
-        np.isfinite(values), np.stack([layer[1] for layer in layers]), 0.0
-    )
-    total = weights.sum(axis=0)
-    weighted = np.where(weights > 0, values, 0.0) * weights
-    with np.errstate(invalid="ignore", divide="ignore"):
-        mean = np.where(total > 0, weighted.sum(axis=0) / total, np.nan)
-    return mean, weights.max(axis=0)
+    masks = np.where(np.isfinite(values), np.stack([layer[1] for layer in layers]), 0.0)
+    counted = masks > 0
+    total = counted.sum(axis=0)
+    summed = np.where(counted, values, 0.0).sum(axis=0)
+    mean = np.where(total > 0, summed / np.maximum(total, 1), np.nan)
+    return mean, masks.max(axis=0)
 
 
 def simplified(region: Any) -> Any:

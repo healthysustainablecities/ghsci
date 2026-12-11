@@ -150,11 +150,14 @@ def test_points_in_another_crs_find_their_block() -> None:
     assert values[0].tolist() == [(1 + 4 + 5) / 3, (2 + 3 + 6 + 7) / 4]
 
 
-def test_a_collection_mean_weights_by_mask_and_keeps_the_largest() -> None:
+def test_a_collection_mean_counts_each_image_with_a_value_once() -> None:
+    """Equal weights, whatever the share of a block an image has: what reproduces
+    legacy's temperature and albedo on the seven reference cities (a weighted mean
+    moved them by up to 7.7 °C). The mask is the largest."""
     a = (np.array([1.0, np.nan, 5.0]), np.array([1.0, 1.0, 0.0]))
     b = (np.array([3.0, 4.0, 7.0]), np.array([0.5, 1.0, 0.0]))
     values, mask = collection_mean([a, b])
-    assert values[:2].tolist() == [(1 + 1.5) / 1.5, 4.0]
+    assert values[:2].tolist() == [2.0, 4.0]
     assert np.isnan(values[2])
     assert mask.tolist() == [1.0, 1.0, 0.0]
 
