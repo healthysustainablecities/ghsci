@@ -1,6 +1,7 @@
 """Legacy's layers through the app's runner, against legacy's own Earth Engine runs of
-the reference cities: the season exactly, each cell within 1e-4 (spec §6.9), and a
-rerun that reads nothing. The open route runs with ``GHSCI_NET_TESTS=1``; the Earth
+the reference cities: the season exactly; under ``legacy_ee`` each cell within 1e-4
+(spec §6.9); under both routes the owner's pass values, and a rerun that reads
+nothing. The open route runs with ``GHSCI_NET_TESTS=1``; the Earth
 Engine route also needs ``GHSCI_EE_TESTS=1``, set only on the owner's word."""
 
 from __future__ import annotations
@@ -35,9 +36,26 @@ CASES = [
 ]
 #: One folder per case for the whole session: the rerun test reuses the first run.
 _RUNS: dict[tuple[str, str], tuple[Path, legacy_runs.LayerRun]] = {}
-#: The inputs held to 1e-4 on legacy's cells (spec §6.9): all but population density,
-#: which the project reads from its own population layer.
-_INPUTS = ("lst", "lsa", "ndvi", "ndbi", "lcz", "popv", "cdr", "shdi", "imr")
+#: Under ``legacy_ee``, held to 1e-4 on legacy's cells (spec §6.9): every input but
+#: population density, which the project reads from its own population layer, and the
+#: two sub-indices it does not enter. ``legacy_open`` reads other sources: only the
+#: owner's pass values judge it.
+_EXACT = (
+    "lst",
+    "lsa",
+    "ndvi",
+    "ndbi",
+    "lcz",
+    "popv",
+    "cdr",
+    "shdi",
+    "imr",
+    "hei",
+    "aci",
+)
+EE_CASES = [case for case in CASES if case.values[1] == "legacy_ee"]
+#: Each composite band, as the parity rule names it.
+_BANDS = {"lst": "lst", "albedo": "lsa", "ndvi": "ndvi", "ndbi": "ndbi"}
 
 
 def _run(city: str, method: str, tmp: pytest.TempPathFactory) -> Any:
@@ -48,14 +66,6 @@ def _run(city: str, method: str, tmp: pytest.TempPathFactory) -> Any:
     return _RUNS[(city, method)]
 
 
-def _close(ours: Any, legacy: Any) -> int:
-    """How many cells differ by more than 1e-4 (relative above 1); NaN on both agrees."""
-    ours, legacy = np.asarray(ours, float), np.asarray(legacy, float)
-    both = np.isnan(ours) & np.isnan(legacy)
-    close = np.abs(ours - legacy) <= 1e-4 * np.maximum(1.0, np.abs(legacy))
-    return int((~(both | close)).sum())
-
-
 @pytest.mark.parametrize(("city", "method"), CASES)
 def test_season_is_legacys(
     city: str, method: str, tmp_path_factory: pytest.TempPathFactory
@@ -64,35 +74,41 @@ def test_season_is_legacys(
     assert legacy_runs.window(run) == lr.reference_cities()[city].hot_season
 
 
-@pytest.mark.parametrize(("city", "method"), CASES)
+@pytest.mark.parametrize(("city", "method"), EE_CASES)
 def test_layers_match_legacy(
     city: str, method: str, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     _, run = _run(city, method, tmp_path_factory)
     frame = legacy_runs.layer_values(run, city)
-    for name in ("lst", "albedo", "ndvi", "ndbi"):
-        bad = _close(frame[f"{name}_ours"], frame[f"{name}_legacy"])
-        assert bad == 0, f"{city} {method} {name}: {bad} of {len(frame)} cells differ"
+    for band, key in _BANDS.items():
+        ours = frame[["key", f"{band}_ours"]].rename(columns={f"{band}_ours": key})
+        found = lr.parity(city, ours, key)
+        assert found["off"] == 0, f"{city} {method} {band}: {found}"
 
 
-@pytest.mark.parametrize(("city", "method"), CASES)
+@pytest.mark.parametrize(("city", "method"), EE_CASES)
 def test_index_matches_legacy(
     city: str, method: str, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """Every input but population density, and the two sub-indices population does
-    not enter, on legacy's cells within 1e-4."""
     folder, run = _run(city, method, tmp_path_factory)
     legacy = legacy_runs.legacy_cells(run, folder)
     ours = lr.cells_frame(legacy.grids["cells"], legacy.index)
-    for key in (*_INPUTS, "hei", "aci"):
-        if key in _INPUTS:
-            table, column = lr.TABLES[key]
-        else:
-            table, column = f"guhvi_{key}", "equal_weighted_average"
-        theirs = lr.legacy_cells(city, table, {column: "theirs"})
-        merged = theirs.merge(ours[["key", key]], on="key", how="left")
-        bad = _close(merged[key], merged["theirs"])
-        assert bad == 0, f"{city} {method} {key}: {bad} of {len(merged)} cells differ"
+    off = {key: lr.parity(city, ours, key) for key in _EXACT}
+    assert all(found["off"] == 0 for found in off.values()), f"{city} {method} {off}"
+
+
+@pytest.mark.parametrize(("city", "method"), CASES)
+def test_index_meets_pass_values(
+    city: str, method: str, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """The owner's pass values for the route (``heat_pass_values.json``)."""
+    values = lr.pass_values(method)
+    if not values:
+        pytest.skip(f"no pass values for {method} in {lr.VALUES_FILE}")
+    folder, run = _run(city, method, tmp_path_factory)
+    failed = lr.judge(legacy_runs.index_outcomes(run, folder, city), values)
+    print(f"\nJUDGED {city} {method} {sorted(values)}")
+    assert failed == [], f"{city} {method}: {failed}"
 
 
 @pytest.mark.parametrize(("city", "method"), CASES)

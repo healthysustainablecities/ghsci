@@ -288,6 +288,83 @@ def compare_heat(
     return out
 
 
+#: The tolerance of the parity rule (spec §6.9), relative above 1.
+PARITY = 1e-4
+#: The owner's pass values per route and output, beside ``MANIFEST.json``.
+VALUES_FILE = "heat_pass_values.json"
+#: Each pass value: the outcome's field, and whether the point estimate must be at
+#: least the value (else at most, on its absolute value).
+_MEASURES = {
+    "ccc_min": ("ccc", True),
+    "bias_max": ("bias", False),
+    "kw_min": ("kw", True),
+    "kappa_min": ("kappa", True),
+}
+
+
+def parity(
+    code: str, ours: pd.DataFrame, key: str, *, reference_dir: Path | None = None
+) -> dict[str, Any]:
+    """``ours`` (columns ``key`` and ``key``) against legacy's run of ``code`` on
+    legacy's grid, the cells of its index: ``off`` counts the cells further than
+    ``PARITY`` apart (relative above 1) or with a value on one side only; both empty
+    agrees. ``key`` is an input of ``TABLES`` or a sub-index."""
+    table, column = TABLES.get(key, (f"guhvi_{key}", "equal_weighted_average"))
+    grid = legacy_cells(code, "guhvi_guhvi", {}, reference_dir=reference_dir)
+    theirs = legacy_cells(code, table, {column: "theirs"}, reference_dir=reference_dir)
+    merged = (
+        grid[["key"]]
+        .merge(theirs[["key", "theirs"]], on="key", how="left")
+        .merge(ours[["key", key]], on="key", how="left")
+    )
+    a, b = merged[key].to_numpy(float), merged["theirs"].to_numpy(float)
+    has_a, has_b = np.isfinite(a), np.isfinite(b)
+    both = has_a & has_b
+    gap = np.abs(a - b)
+    close = both & (gap <= PARITY * np.maximum(1.0, np.abs(b)))
+    return {
+        "n": len(merged),
+        "off": int((~(close | (~has_a & ~has_b))).sum()),
+        "max_abs": float(gap[both].max()) if both.any() else 0.0,
+        "only_ours": int((has_a & ~has_b).sum()),
+        "only_legacy": int((~has_a & has_b).sum()),
+    }
+
+
+def pass_values(
+    route: str, *, reference_dir: Path | None = None
+) -> dict[str, dict[str, float]]:
+    """The owner's pass values for ``route``, per output and measure (``_MEASURES``);
+    empty when none are set."""
+    path = _dir(reference_dir) / VALUES_FILE
+    if not path.is_file():
+        return {}
+    values: dict[str, dict[str, float]] = json.loads(path.read_text()).get(route, {})
+    return values
+
+
+def judge(outcomes: dict[str, Any], values: dict[str, dict[str, float]]) -> list[str]:
+    """A line per pass value ``outcomes`` (``compare_heat``'s) miss, on the point
+    estimate; an output with nothing to compare misses every value set for it, and an
+    output with no value is not judged."""
+    failed = []
+    for output, measures in values.items():
+        outcome = outcomes.get(output, {})
+        if outcome.get("decision", "n/a") == "n/a":
+            failed.append(f"{output}: nothing to compare")
+            continue
+        for measure, limit in measures.items():
+            if measure not in _MEASURES:
+                raise ValueError(f"{output}: no pass value {measure!r}")
+            field, at_least = _MEASURES[measure]
+            point = float(outcome[field][0])
+            if at_least and point < limit:
+                failed.append(f"{output}: {field} {point:g} < {limit:g}")
+            elif not at_least and abs(point) > limit:
+                failed.append(f"{output}: |{field}| {abs(point):g} > {limit:g}")
+    return failed
+
+
 def compare_green(
     code: str,
     green_aos_ids: set[int],
