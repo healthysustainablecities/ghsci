@@ -171,7 +171,7 @@ def index(
     buffer: Any,
     land: Values,
     *,
-    ranges: Mapping[str, Range] | None = None,
+    ranges: Mapping[str, Range | None] | None = None,
 ) -> Index:
     """Legacy's index from ``layers[key][grid]``, for the keys of ``INPUTS`` the run
     has. ``grids`` are legacy's (``legacy_grid.grids``); ``region`` and ``buffer`` are
@@ -179,7 +179,8 @@ def index(
 
     An input absent from ``layers``, or with no range, is left out of its sub-index.
     Without both deprivation components there is no adaptive capability, no index and
-    no class. ``ranges`` replaces an input's lattice range.
+    no class. ``ranges`` replaces an input's lattice range; ``None`` there leaves the
+    input unscored, as legacy does with a range of one value.
     """
     cells, lattice = grids["cells"], grids["lattice"]
     simple = simplified(region)
@@ -207,11 +208,12 @@ def index(
         per_grid = layers[item.key]
         values, mask = per_grid["cells"]
         out[item.key] = np.where(in_region["cells"] * mask > 0, values, np.nan)
-        used[item.key] = (
-            item.fixed
-            or (ranges or {}).get(item.key)
-            or input_range(per_grid["lattice"], counted, item.transform)
-        )
+        if item.fixed:
+            used[item.key] = item.fixed
+        elif ranges is not None and item.key in ranges:
+            used[item.key] = ranges[item.key]
+        else:
+            used[item.key] = input_range(per_grid["lattice"], counted, item.transform)
         found = used[item.key]
         if found is None:
             continue

@@ -203,3 +203,16 @@ def test_a_given_range_replaces_the_lattices() -> None:
     assert found.ranges["lst"] == (0.0, 100.0)
     assert found.scores["lst"][INSIDE] == pytest.approx(25.0)
     assert found.ranges["cdr"] == (0.0, 100.0)  # fixed, whatever is given
+
+
+def test_a_degenerate_given_range_leaves_the_input_unscored() -> None:
+    """Earth Engine found one value: legacy masks the input, the lattice's range must
+    not stand in for it."""
+    varied = {
+        name: (np.linspace(10.0, 40.0, p.x.size).reshape(p.x.shape), np.ones(p.x.shape))
+        for name, p in GRIDS.items()
+    }
+    assert _index(_all(lst=varied), ranges={}).ranges["lst"] is not None
+    found = _index(_all(lst=varied), ranges={**RANGES, "lst": None})
+    assert found.ranges["lst"] is None
+    assert np.isnan(found.scores["lst"]).all()

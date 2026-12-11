@@ -4,6 +4,7 @@ project's cells (``ghsci.loaders.builtins._urban_heat_legacy``)."""
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -379,6 +380,44 @@ def test_outside_the_measured_range_runs_and_says_so(tmp_path: Path) -> None:
     ]
     assert "under 25 km²" in said
     assert "reviewed" not in said
+
+
+def test_legacy_keeps_a_degenerate_earth_engine_range(
+    tmp_path: Path, stub_inputs: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stubbed = _urban_heat_legacy.gather
+
+    def with_ranges(*a: Any) -> Any:
+        found = stubbed(*a)
+        varied = {  # a lattice with a range of its own, that must not be used
+            n: (np.linspace(1.0, 9.0, p.x.size).reshape(p.x.shape), np.ones(p.x.shape))
+            for n, p in stub_inputs["points"].items()
+        }
+        return dataclasses.replace(
+            found, layers=found.layers | {"lcz": varied}, ranges=given
+        )
+
+    monkeypatch.setattr(_urban_heat_legacy, "gather", with_ranges)
+    given: dict[str, Any] = {}
+    assert _derive(tmp_path, _upstreams(tmp_path)).details_json["ranges"]["lcz"]
+    given = {"lcz": None}
+    details = _derive(tmp_path, _upstreams(tmp_path)).details_json
+    assert details["ranges"]["lcz"] is None
+
+
+def test_the_seasons_year_is_judged(tmp_path: Path, stub_inputs: Any) -> None:
+    window = ["2024-05-01", "2024-09-01"]
+    upstreams = _upstreams(
+        tmp_path,
+        landsat=_composite(
+            tmp_path, "landsat_hot_season", ("lst", "albedo"), period=window
+        ),
+        sentinel2=_composite(
+            tmp_path, "s2_hot_season", ("ndvi", "ndbi"), period=window
+        ),
+    ) | {"heat_season": _season(window)}
+    said = _derive(tmp_path, upstreams).details_json["not_checked_against_legacy"]
+    assert "before 2025" in said
 
 
 def test_a_buffer_other_than_1600_m_is_named() -> None:

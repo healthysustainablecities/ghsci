@@ -375,7 +375,7 @@ def legacy_run(
     from ghsci.loaders.builtins import _heat_population, urban_heat
     from ghsci.spatial.geo import reproject
 
-    if p.metric_crs is None or p.legacy_scale_m is None:
+    if p.metric_crs is None or p.legacy_scale_m is None or p.window is None:
         raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
     region, buffered = _regions(p)
     region_m, buffer_m = (
@@ -399,13 +399,12 @@ def legacy_run(
     }
     inputs = gather(ctx, p, sources, points, region_m, composites, details)
     layers |= inputs.layers
-    ranges = {k: v for k, v in (inputs.ranges or {}).items() if v is not None}
-    found = index(layers, points, region_m, buffer_m, inputs.land, ranges=ranges)
+    found = index(layers, points, region_m, buffer_m, inputs.land, ranges=inputs.ranges)
     details |= {
         "method": p.method,
         "metric_crs": p.metric_crs,
         "scale_m": p.legacy_scale_m,
-        "hot_season": list(p.window or ()),
+        "hot_season": list(p.window),
         "inputs": inputs.details,
         "scene_ids": {
             role: layer.meta["scene_ids_by_collection"]
@@ -417,7 +416,7 @@ def legacy_run(
         },
         "quintiles": None if found.quintiles is None else list(found.quintiles),
         "not_checked_against_legacy": legacy_grid.unmeasured(
-            region, region_m.area / 1e6, p.year, p.buffer_m
+            region, region_m.area / 1e6, int(p.window[0][:4]), p.buffer_m
         ),
     }
     missing = [key for key in ADAPTIVE if key not in layers]

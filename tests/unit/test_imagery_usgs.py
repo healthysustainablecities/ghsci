@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from ghsci.imagery import usgs
+from ghsci.retrying import RetryPolicy
 
 pytestmark = pytest.mark.unit
 
@@ -231,3 +232,32 @@ def test_a_refused_sign_in_names_the_settings() -> None:
             *SEASON,
             missing=[],
         )
+
+
+def _answering(replies: list[httpx.Response]) -> tuple[usgs.Session, list[int]]:
+    """A session whose every post gets the next of ``replies`` (the last, again)."""
+    posts: list[int] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        posts.append(1)
+        return replies[min(len(posts), len(replies)) - 1]
+
+    client = httpx.Client(transport=httpx.MockTransport(reply))
+    return usgs.Session("someone", "token", client=client), posts
+
+
+def test_a_reply_that_is_not_json_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(usgs, "_RETRY", RetryPolicy(4, 0.0))
+    page = httpx.Response(503, text="<html>Service Unavailable</html>")
+    session, posts = _answering([page, page, httpx.Response(200, json={"data": "k"})])
+    assert session._post("login-token", {}, {}) == {"data": "k"}
+    assert len(posts) == 3
+
+
+def test_a_reply_never_json_names_usgs_and_the_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(usgs, "_RETRY", RetryPolicy(2, 0.0))
+    session, _ = _answering([httpx.Response(503, text="<html></html>")])
+    with pytest.raises(ValueError, match="USGS answered 503 without JSON"):
+        session._post("login-token", {}, {})

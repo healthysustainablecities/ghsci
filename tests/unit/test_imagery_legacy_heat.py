@@ -653,6 +653,14 @@ def test_a_region_across_a_zone_map_tile_edge_is_not_measured() -> None:
     assert legacy_grid.unmeasured(box(-0.3, 51.3, 0.2, 51.7), 1500.0, 2025) is not None
 
 
+def test_every_out_of_range_reason_is_named() -> None:
+    said = legacy_grid.unmeasured(box(24.5, 59.4, 24.6, 59.7), 10.0, 2024, 800.0)
+    assert said is not None
+    for reason in ("1,600 m", "25 km²", "59.6", "2025"):
+        assert reason in said, reason
+    assert said.count("was not checked against legacy") == 1
+
+
 def test_the_reference_cities_are_measured() -> None:
     import geopandas as gpd
 

@@ -42,26 +42,37 @@ def unmeasured(
     region: Any, area_km2: float, year: int, buffer_m: float | None = STUDY_BUFFER_M
 ) -> str | None:
     """Why the legacy replica was not checked against legacy for ``region``
-    (EPSG:4326), its area, the ``year`` and the region's buffer, as a sentence for the
-    run's details; ``None`` inside what the study covered. Never a refusal: the run
-    goes on and says so."""
+    (EPSG:4326), its area, the season's ``year`` and the region's buffer, as a sentence
+    naming every case that applies, for the run's details; ``None`` inside what the
+    study covered. Never a refusal: the run goes on and says so."""
     west, _, east, north = region.bounds
-    if buffer_m != STUDY_BUFFER_M:
-        case = "a region buffer other than 1,600 m"
-    elif area_km2 < MIN_AREA_KM2:
-        case = "a region under 25 km², where legacy works on a 100 m grid"
-    elif north > NORTHERNMOST_DEG:
-        case = "a region north of 59.6° N, past the northernmost reference city"
-    elif year < FIRST_YEAR:
-        case = "a year before 2025"
-    elif math.floor(west / _ZONE_TILE_DEG) != math.floor(east / _ZONE_TILE_DEG):
-        case = (
-            "a region across a multiple of 60° of longitude, where two tiles of the "
-            "climate zone map meet"
+    cases = [
+        case
+        for case, applies in (
+            ("a region buffer other than 1,600 m", buffer_m != STUDY_BUFFER_M),
+            (
+                "a region under 25 km², where legacy works on a 100 m grid",
+                area_km2 < MIN_AREA_KM2,
+            ),
+            (
+                "a region north of 59.6° N, past the northernmost reference city",
+                north > NORTHERNMOST_DEG,
+            ),
+            ("a year before 2025", year < FIRST_YEAR),
+            (
+                "a region across a multiple of 60° of longitude, where two tiles of "
+                "the climate zone map meet",
+                math.floor(west / _ZONE_TILE_DEG) != math.floor(east / _ZONE_TILE_DEG),
+            ),
         )
-    else:
+        if applies
+    ]
+    if not cases:
         return None
-    return f"The legacy replica of the heat index was not checked against legacy for {case}."
+    return (
+        "The legacy replica of the heat index was not checked against legacy for "
+        f"{'; '.join(cases)}."
+    )
 
 
 def _centres(

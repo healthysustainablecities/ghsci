@@ -59,6 +59,10 @@ _PREPARING_WAIT_S = 15.0
 _PREPARING_ATTEMPTS = 40
 
 
+class _NotJson(ValueError):
+    """USGS answered with something other than JSON: its maintenance page, say."""
+
+
 class Session:
     """One account's session. ``username`` and ``token`` are the account's name and
     an application token with the M2M scope; ``client`` is for tests."""
@@ -74,12 +78,17 @@ class Session:
     def _post(
         self, endpoint: str, payload: dict[str, Any], headers: dict[str, str]
     ) -> Any:
+        def attempt() -> Any:
+            answer = self._client.post(URL + endpoint, json=payload, headers=headers)
+            try:
+                return answer.json()
+            except ValueError as error:  # a 5xx page, an empty body
+                raise _NotJson(
+                    f"USGS answered {answer.status_code} without JSON"
+                ) from error
+
         return retry_transient(
-            lambda: self._client.post(
-                URL + endpoint, json=payload, headers=headers
-            ).json(),
-            policy=_RETRY,
-            retry_on=httpx.TransportError,
+            attempt, policy=_RETRY, retry_on=(httpx.TransportError, _NotJson)
         )
 
     def _api(self, endpoint: str, payload: dict[str, Any]) -> Any:
