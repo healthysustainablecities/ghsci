@@ -17,12 +17,17 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
-import rasterio
 import shapely
 from rasterio.windows import Window
 
 from ghsci.imagery import lcz
-from ghsci.imagery.ee_emulation import Layer, Points, mode_pyramid, pyramid_factor
+from ghsci.imagery.ee_emulation import (
+    Layer,
+    Points,
+    file_at,
+    mode_pyramid,
+    pyramid_factor,
+)
 from ghsci.imagery.read import read_with_retry
 from ghsci.spatial.geo import reproject_many
 
@@ -80,42 +85,12 @@ def zone_rank(
     return {name: on(points) for name, points in grids.items()}
 
 
-def nearest(path: Path | str, grids: dict[str, Points]) -> dict[str, Layer]:
-    """Per grid, the pixel of the file ``path`` each point falls in. No value where the
-    file has none, by its own mask, or where the point is outside it."""
-    found: dict[str, Layer] = {}
-    with rasterio.open(path) as src:
-        t = src.transform
-        for name, points in grids.items():
-            x, y = points.in_crs(src.crs.to_string())
-            rows = np.floor((y - t.f) / t.e).astype(np.int64)
-            cols = np.floor((x - t.c) / t.a).astype(np.int64)
-            inside = (
-                (rows >= 0) & (rows < src.height) & (cols >= 0) & (cols < src.width)
-            )
-            values = np.full(x.shape, np.nan)
-            if inside.any():
-                r0, c0 = int(rows[inside].min()), int(cols[inside].min())
-                window = Window(
-                    c0,
-                    r0,
-                    int(cols[inside].max()) - c0 + 1,
-                    int(rows[inside].max()) - r0 + 1,
-                )
-                pixels = src.read(1, window=window, masked=True)
-                values[inside] = pixels.astype(np.float64).filled(np.nan)[
-                    rows[inside] - r0, cols[inside] - c0
-                ]
-            found[name] = values, np.isfinite(values).astype(np.float64)
-    return found
-
-
 def deprivation(
     files: dict[str, Path], grids: dict[str, Points]
 ) -> dict[str, dict[str, Layer]]:
     """Each deprivation component (``files`` by its key, already verified to be the
-    published file) at each grid's points, by ``nearest``."""
-    return {key: nearest(path, grids) for key, path in files.items()}
+    published file) at each grid's points, as Earth Engine reads it (``file_at``)."""
+    return {key: file_at(path, grids) for key, path in files.items()}
 
 
 def land_share(

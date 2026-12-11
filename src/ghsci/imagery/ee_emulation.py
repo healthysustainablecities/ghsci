@@ -236,6 +236,69 @@ def in_memory(pixels: npt.NDArray[Any]) -> Callable[[Window], npt.NDArray[Any]]:
     return read
 
 
+def raster_at(
+    read: Callable[[Window], npt.NDArray[Any]],
+    transform: Any,
+    crs: str,
+    size: int,
+    grids: dict[str, Points],
+    *,
+    how: Literal["mean", "sample"] = "mean",
+    valid: Callable[[npt.NDArray[Any]], npt.NDArray[np.bool_]],
+) -> dict[str, Layer]:
+    """A raster at each grid's points as Earth Engine reads it: the level a request
+    for the grid picks, then the block holding each point (``block_reduce``).
+    ``transform`` is the raster's (north-up), ``crs`` its CRS, and ``size`` the longer
+    side, in pixels, of the whole product Earth Engine would hold, which caps the
+    pyramid: a cut of a national or global product passes the product's size, not the
+    cut's."""
+    pixel = abs(float(transform.a))
+    origin = (float(transform.c), float(transform.f))
+    return {
+        name: block_reduce(
+            read,
+            origin,
+            pixel,
+            crs,
+            pyramid_factor(pixel, size, crs, points),
+            points,
+            how=how,
+            valid=valid,
+        )
+        for name, points in grids.items()
+    }
+
+
+def file_at(
+    path: Any,
+    grids: dict[str, Points],
+    *,
+    band: int = 1,
+    size: int | None = None,
+    how: Literal["mean", "sample"] = "mean",
+) -> dict[str, Layer]:
+    """``raster_at`` on band ``band`` of the file ``path``. A pixel counts where the
+    file has a value (its mask and nodata); past the file's edges nothing counts.
+    ``size`` defaults to the file's own longer side."""
+    import rasterio
+
+    with rasterio.open(path) as src:
+
+        def read(window: Window) -> npt.NDArray[np.float64]:
+            pixels = src.read(band, window=window, boundless=True, masked=True)
+            return np.asarray(pixels.astype(np.float64).filled(np.nan))
+
+        return raster_at(
+            read,
+            src.transform,
+            src.crs.to_string(),
+            size or max(src.width, src.height),
+            grids,
+            how=how,
+            valid=np.isfinite,
+        )
+
+
 def collection_mean(layers: Sequence[Layer]) -> Layer:
     """``ImageCollection.mean()``: at each point the mask-weighted mean of the images
     that have a value, and the largest of their masks."""
@@ -333,8 +396,10 @@ __all__ = [
     "Points",
     "block_reduce",
     "collection_mean",
+    "file_at",
     "in_memory",
     "pyramid_factor",
     "qa60",
+    "raster_at",
     "simplified",
 ]

@@ -10,15 +10,18 @@ import httpx
 import numpy as np
 import pytest
 import rasterio
+from rasterio.transform import from_origin
 
 from ghsci.imagery.ee_emulation import (
     Points,
     block_reduce,
     collection_mean,
+    file_at,
     in_memory,
     mode_pyramid,
     pyramid_factor,
     qa60,
+    raster_at,
     simplified,
 )
 from tests._support import sentinel2 as s2
@@ -310,3 +313,55 @@ def test_a_mode_block_past_the_image_has_no_value() -> None:
     )
     assert np.isnan(value[0]) and mask[0] == 0.0
     assert (value[1], mask[1]) == (4.0, 1.0)
+
+
+# --- any raster at legacy's cells -------------------------------------------------------
+
+#: 100 m pixels, the west and north edges at (500,000, 5,001,000): a 1 km request reads
+#: blocks of 8 a side.
+FINE = from_origin(500_000.0, 5_001_000.0, 100.0, 100.0)
+CENTRE = Points(np.array([500_400.0]), np.array([5_000_600.0]), UTM, 1000.0)
+
+
+def test_a_finer_raster_is_read_as_its_block_mean() -> None:
+    pixels = np.arange(256.0).reshape(16, 16)
+    pixels[0, 0] = np.nan  # no value: left out of its block
+    value, mask = raster_at(
+        in_memory(pixels), FINE, UTM, 1 << 20, {"cells": CENTRE}, valid=np.isfinite
+    )["cells"]
+    assert value[0] == pytest.approx(np.nanmean(pixels[:8, :8]))
+    assert mask[0] == 1.0
+
+
+def test_a_whole_products_pyramid_is_not_capped_by_a_small_cut() -> None:
+    """Earth Engine builds the pyramid over the whole asset: read as a 16-pixel image,
+    the same pixels stop at their own level."""
+    pixels = np.arange(256.0).reshape(16, 16)
+    cut = raster_at(in_memory(pixels), FINE, UTM, 16, {"g": CENTRE}, valid=np.isfinite)
+    assert cut["g"][0][0] == pixels[4, 4]
+
+
+def test_a_file_is_read_with_nothing_past_its_edges(tmp_path: Path) -> None:
+    path = tmp_path / "p.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=2,
+        height=1,
+        count=1,
+        dtype="float32",
+        crs=UTM,
+        transform=from_origin(500_000.0, 5_001_000.0, 1000.0, 1000.0),
+        nodata=-1.0,
+    ) as dst:
+        dst.write(np.array([[0.0, -1.0]], np.float32), 1)
+    points = Points(
+        np.array([500_500.0, 501_500.0, 502_500.0]),
+        np.array([5_000_500.0] * 3),
+        UTM,
+        1000.0,
+    )
+    value, mask = file_at(path, {"cells": points})["cells"]
+    np.testing.assert_array_equal(value, [0.0, np.nan, np.nan])  # 0 is a value
+    np.testing.assert_array_equal(mask, [1.0, 0.0, 0.0])

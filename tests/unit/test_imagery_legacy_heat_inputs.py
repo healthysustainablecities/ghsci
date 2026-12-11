@@ -14,7 +14,7 @@ from shapely.geometry import box
 
 from ghsci.imagery import lcz
 from ghsci.imagery import legacy_heat_inputs as inputs
-from ghsci.imagery.ee_emulation import Points
+from ghsci.imagery.ee_emulation import Points, file_at
 
 pytestmark = pytest.mark.unit
 
@@ -129,7 +129,7 @@ def _lonlat(lon: list[float], lat: list[float]) -> Points:
 def test_a_point_takes_the_pixel_it_falls_in(tmp_path: Path) -> None:
     path = _component(tmp_path, "a", [[1, 2], [3, 4]])
     just_inside_the_first = _lonlat([-15.5001, -15.4999], [28.9, 28.4999])
-    value, mask = inputs.nearest(path, {"cells": just_inside_the_first})["cells"]
+    value, mask = file_at(path, {"cells": just_inside_the_first})["cells"]
     np.testing.assert_array_equal(value, [1.0, 4.0])
     np.testing.assert_array_equal(mask, [1.0, 1.0])
 
@@ -137,11 +137,11 @@ def test_a_point_takes_the_pixel_it_falls_in(tmp_path: Path) -> None:
 def test_a_point_outside_the_file_has_no_value(tmp_path: Path) -> None:
     path = _component(tmp_path, "a", [[1, 2], [3, 4]])
     points = _lonlat([-16.2, -14.9, -15.8, -15.8], [28.8, 28.8, 29.3, 27.9])
-    value, mask = inputs.nearest(path, {"cells": points})["cells"]
+    value, mask = file_at(path, {"cells": points})["cells"]
     assert np.isnan(value).all()
     np.testing.assert_array_equal(mask, 0.0)
     mixed = _lonlat([-16.2, -15.8], [28.8, 28.8])
-    value, mask = inputs.nearest(path, {"cells": mixed})["cells"]
+    value, mask = file_at(path, {"cells": mixed})["cells"]
     np.testing.assert_array_equal(value, [np.nan, 1.0])
     np.testing.assert_array_equal(mask, [0.0, 1.0])
 
