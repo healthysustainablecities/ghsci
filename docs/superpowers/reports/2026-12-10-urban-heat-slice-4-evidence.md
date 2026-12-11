@@ -75,14 +75,42 @@ Checked on lp, jib and cph (values on legacy's cells):
 | cph | 120 values | 59 values | 121 values | 1 value (24.9) |
 
 Legacy's `cdr` is one value per city; its `popv` varies per cell. Ours is flat for both
-in lp and jib, and varies for both in cph. A different age source (WorldPop R2025A vs
-legacy's GP/100m) changes values, not which input is flat: this points at how our age
-inputs are built, not only at the source. Its cause is not yet found; the `aci`, `hsi`,
-`guhvi` and class numbers above carry it, so they are not yet evidence for pass values.
+in lp and jib, and varies for both in cph.
+
+**Cause (investigated 2026-12-11): the data, not our code.** Traced on lp, boundary by
+boundary:
+
+- WorldPop R2025A's ESP files read by the run vary pixel to pixel over the buffered
+  box (popv 18.0–23.2, 84 distinct values on legacy's cells), and their national
+  totals give sane rates (popv 24.5 %, cdr 19.8).
+- `age_on` passes that variation on. Inside the region, though, all 60 cells hold the
+  same value (23.0972 to 4 decimals): R2025A spreads one age profile over the
+  administrative unit, and Las Palmas is one unit. Only the buffer cells, which reach
+  other municipalities, differ. `index` keeps the region's cells, so popv and cdr come
+  out flat.
+- Legacy's `cdr` is flat for the same reason: its ratio cancels the total and leaves
+  GP/100m's per-unit profile. Its `popv` varies because legacy divides the vulnerable
+  age bands by GP/100m's separate `population` band, not by their own sum
+  (`legacy:1512-1545`), so it carries every difference between the two rasters. That
+  this mismatch explains legacy's values (0.6–20.3, where the age profile alone gives
+  one value) is inferred from the recipe; confirming it needs Earth Engine.
+- cph varies on our side because R2025A splits Copenhagen into several units.
+
+So `popv` and `cdr` on `legacy_open` differ from legacy by source, as expected, and
+the flat values are faithful to R2025A. No code change. The `hsi`, `aci`, `guhvi` and
+class numbers above are therefore the open route's real agreement, and are evidence
+for pass values. The `popv` recipe difference (sum of ages vs a separate total) goes to
+`METHOD_REVIEW_URBAN_HEAT.md`.
 
 ## Recommendation
 
-1. Find the cause of the flat `popv` / varying `cdr` (test-first fix if it is ours),
-   rerun the seven cities, and only then set `legacy_open` pass values.
+1. Set `legacy_open` pass values from the tables above. The population inputs differ by
+   source, so the index can only meet values below the study's (guhvi CCC 0.71–0.98
+   across cities, class κw 0.74–0.96).
 2. Explain the `heat_season` 40–50 s, then decide on the budget (670 s vs 600 s).
 3. `legacy_ee` runs (seven cities + Turin) on the owner's word, independent of 1–2.
+
+Also found: in a fresh process, `legacy_runs.legacy_cells` on a run that `run_heat`
+reused entirely can fail with "the database was closed while this statement ran"
+(it reads the population layer lazily through the closed runner). It is a harness
+fault, not the loader's; it is tracked for the slice's review.
