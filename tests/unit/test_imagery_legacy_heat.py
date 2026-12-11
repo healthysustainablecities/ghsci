@@ -135,7 +135,7 @@ def test_temperature_is_the_mean_of_a_blocks_valid_pixels_in_celsius(
     assert lst[NW] == pytest.approx(40000 * 0.00341802 + 149.0 - 273.15)
     assert lst[NE] == pytest.approx(LST) and lst[SW] == pytest.approx(LST)
     assert np.isnan(lst[SE])
-    assert mask.tolist() == [[1.0, 1.0], [1.0, 0.0]]
+    assert mask.tolist() == [[0.5, 1.0], [1.0, 0.0]]  # half the first block has a value
 
 
 def test_a_cloud_at_a_blocks_top_left_pixel_masks_the_block(tmp_path: Path) -> None:
@@ -408,7 +408,9 @@ def test_a_block_at_the_tiles_edge_averages_what_the_tile_has(
     assert ndvi[0, :2] == pytest.approx([1 / 3, 1 / 3], abs=2e-4) and np.isnan(
         ndvi[0, 2]
     )
-    assert mask.tolist() == [[1.0, 1.0, 0.0]]
+    assert mask.tolist() == [
+        [0.75, 0.75, 0.0]
+    ]  # 480 m of the 640 m block are in the tile
 
 
 def test_the_bands_come_from_the_40_m_level_through_the_store(

@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from ghsci.imagery.heat_ee import Sensor, SensorLayer
 
 #: Moves every legacy composite when the open route's reading changes.
-OPEN_RECIPE_VERSION = "legacy-1"
+OPEN_RECIPE_VERSION = "legacy-2"
 _EARTH_ENGINE = "earthengine.googleapis.com"
 #: ``hot_season``'s sensor → ``heat_ee``'s layer and its value bands.
 _LAYER: dict[str, SensorLayer] = {"landsat": "landsat", "sentinel2": "sentinel2"}

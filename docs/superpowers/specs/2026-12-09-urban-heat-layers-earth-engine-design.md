@@ -275,7 +275,11 @@ review).
 - **Method checks (both routes; owner, 2026-12-11).** A route is right when it computes legacy's way, whatever its
   sources. No pass values on figures from other sources.
   - The index from legacy's own inputs: each reference city's per-cell normalised inputs (legacy's tables) through
-    our sub-index, index and class arithmetic match legacy's within 1e-4.
+    our sub-index, index and class arithmetic match legacy's within 1e-4 where the tables determine it: heat exposure
+    and the index everywhere, adaptive capability on cells wholly in the region. Legacy weighs a sub-index's inputs
+    by their masks (the region's share of the cell; for sensitivity, also the share of valid pixels on the pyramid
+    level read), which its tables do not hold: elsewhere every cell must lie between its inputs' least and greatest
+    score (`tests/unit/test_legacy_heat_method.py`).
   - Each input step applies legacy's recipe on its own source, tested on fixed rasters: ages (vulnerable ages over
     the total band, children over working ages, 0 masked), population density, deprivation, land share, climate zone,
     each read at the cell by the one Earth Engine emulation.

@@ -83,21 +83,17 @@ def test_a_request_finer_than_the_source_reads_its_own_pixels() -> None:
 
 
 def test_a_block_is_the_mean_of_its_valid_pixels_counted_from_the_origin() -> None:
+    """Earth Engine's mean pyramid: the mean of the valid pixels, masked by their
+    share of the block (the mean of their masks)."""
     values, mask = _two_blocks(how="mean")
     assert values.tolist() == [[(1 + 4 + 5) / 3, (2 + 3 + 6 + 7) / 4]]
-    assert mask.tolist() == [[1.0, 1.0]]
+    assert mask.tolist() == [[0.75, 1.0]]
 
 
 def test_a_sampled_block_is_its_top_left_pixel() -> None:
     values, mask = _two_blocks(how="sample")
     assert np.isnan(values[0, 0]) and values[0, 1] == 2.0
     assert mask.tolist() == [[0.0, 1.0]]
-
-
-def test_the_share_mask_is_the_valid_fraction() -> None:
-    values, mask = _two_blocks(how="mean", mask="share")
-    assert mask.tolist() == [[0.75, 1.0]]
-    assert values[0, 0] == pytest.approx(10 / 3)
 
 
 def test_a_point_past_the_raster_has_no_value() -> None:
@@ -330,7 +326,7 @@ def test_a_finer_raster_is_read_as_its_block_mean() -> None:
         in_memory(pixels), FINE, UTM, 1 << 20, {"cells": CENTRE}, valid=np.isfinite
     )["cells"]
     assert value[0] == pytest.approx(np.nanmean(pixels[:8, :8]))
-    assert mask[0] == 1.0
+    assert mask[0] == 63 / 64  # its share of valid pixels
 
 
 def test_a_whole_products_pyramid_is_not_capped_by_a_small_cut() -> None:

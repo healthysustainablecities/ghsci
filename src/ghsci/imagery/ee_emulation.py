@@ -143,15 +143,14 @@ def block_reduce(
     *,
     how: Literal["mean", "sample"],
     valid: Callable[[npt.NDArray[Any]], npt.NDArray[np.bool_]],
-    mask: Literal["any", "share"] = "any",
 ) -> Layer:
     """The pyramid level of ``factor`` native pixels a side, at each of ``points``.
 
     Blocks are counted from ``origin``, the image's west and north edges, in pixels of
     ``pixel``. ``read`` gives the native pixels of one window, which may run past the
     image, and ``valid`` says which of them count. ``mean`` is the mean of a block's
-    valid pixels, with a mask of 1 where it has any (``any``) or their share
-    (``share``); ``sample`` is its top-left pixel, masked by that pixel alone.
+    valid pixels, masked by their share of the block (Earth Engine's mean pyramid: a
+    level's mask is the mean of its pixels' masks); ``sample`` is its top-left pixel, masked by that pixel alone.
     """
     x, y = points.in_crs(source_crs)
     west, north = origin
@@ -174,7 +173,7 @@ def block_reduce(
         count = counted.sum(axis=-1)
         total = np.where(counted, values, 0.0).sum(axis=-1)
         level = np.where(count > 0, total / np.maximum(count, 1), np.nan)
-        share = count / factor**2 if mask == "share" else (count > 0).astype(np.float64)
+        share = count / factor**2
     at = (rows - r0, cols - c0)
     return level[at], share[at]
 
