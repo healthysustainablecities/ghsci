@@ -29,12 +29,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 import ee
+import shapely
 from shapely.geometry import mapping
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.imagery import earth_engine_client, legacy_grid
 from ghsci.imagery.green_ee import clear
 from ghsci.imagery.grid import Grid
+from ghsci.spatial.geo import reproject
 
 Sensor = Literal["landsat_lst", "landsat_toa", "sentinel2"]
 SensorLayer = Literal["landsat", "sentinel2"]
@@ -259,20 +261,36 @@ def build(
     )
 
 
+def _footprint(grid: Grid) -> Any:
+    """``grid`` one cell wider on each side, as an EPSG:4326 box: Earth Engine reads
+    nothing of a global image (SHDI, IMR) on a grid in a CRS that cannot hold the
+    globe (EPSG:5635) unless the image is bounded first; no value on the grid
+    changes."""
+    wider = shapely.box(
+        grid.west - grid.res,
+        grid.north - grid.res * (grid.height + 1),
+        grid.west + grid.res * (grid.width + 1),
+        grid.north + grid.res,
+    )
+    degrees = reproject(wider, src_crs=grid.crs, dst_crs="EPSG:4326")
+    return ee.Geometry.Rectangle(list(degrees.bounds), "EPSG:4326", False)
+
+
 def _export(images: dict[str, Any], grids: dict[str, Grid], dest: Path) -> list[str]:
-    """Each of ``images`` (unclipped) on each grid as ``dest/<grid>.tif`` in
-    ``legacy_grid``'s layout: its value, NaN where Earth Engine has none, then its
-    mask."""
-    stack = []
-    for name, image in images.items():
-        value = image.rename(name)
-        stack += [
-            value.unmask(earth_engine_client.NO_DATA).toDouble(),
-            value.mask().rename(f"{name}_mask").unmask(0).toDouble(),
-        ]
-    image = ee.Image.cat(stack)
+    """Each of ``images`` (unclipped but for the grid's footprint) on each grid as
+    ``dest/<grid>.tif`` in ``legacy_grid``'s layout: its value, NaN where Earth
+    Engine has none, then its mask."""
     for grid_name, grid in grids.items():
-        read = earth_engine_client.pixels(image, grid, values=range(0, len(stack), 2))
+        box, stack = _footprint(grid), []
+        for name, image in images.items():
+            value = image.clip(box).rename(name)
+            stack += [
+                value.unmask(earth_engine_client.NO_DATA).toDouble(),
+                value.mask().rename(f"{name}_mask").unmask(0).toDouble(),
+            ]
+        read = earth_engine_client.pixels(
+            ee.Image.cat(stack), grid, values=range(0, len(stack), 2)
+        )
         legacy_grid.write_grid(dest / f"{grid_name}.tif", grid, read)
     return legacy_grid.band_names(images)
 

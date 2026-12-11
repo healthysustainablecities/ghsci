@@ -18,6 +18,7 @@ import shapely
 
 from ghsci.imagery import earth_engine_client, heat_ee, legacy_grid
 from ghsci.imagery.grid import Grid
+from ghsci.spatial.geo import reproject
 from tests._support.geotiff import geotiff_bytes
 
 pytestmark = pytest.mark.unit
@@ -188,13 +189,36 @@ def test_inputs_export_unclipped_masks(
     assert bands == [
         b for k in ("lcz", "popv", "cdr", "shdi", "imr") for b in (k, f"{k}_mask")
     ]
-    sent = str(ee.mock_calls)
-    assert ".clip(" not in sent
-    assert ".mask()" in sent
+    assert ".mask()" in str(ee.mock_calls)
     assert sorted(p.name for p in tmp_path.glob("*.tif")) == [
         "cells.tif",
         "lattice.tif",
     ]
+
+
+def test_images_are_clipped_only_to_each_grids_footprint(
+    ee: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Earth Engine reads nothing of a global asset (SHDI, IMR) on a grid in a CRS
+    # that cannot hold the globe (EPSG:5635): a bounded footprint first, in degrees,
+    # one cell wider than the grid so no value on it changes
+    grids = _grids()
+    _inputs(ee, monkeypatch, tmp_path)
+    boxes = [c.args for c in ee.Geometry.Rectangle.call_args_list]
+    assert len(boxes) == len(grids)
+    for (coords, crs, geodesic), grid in zip(boxes, grids.values(), strict=True):
+        assert (crs, geodesic) == ("EPSG:4326", False)
+        cell = shapely.box(
+            grid.west - grid.res,
+            grid.north - grid.res * (grid.height + 1),
+            grid.west + grid.res * (grid.width + 1),
+            grid.north + grid.res,
+        )
+        assert shapely.box(*coords).contains(
+            reproject(cell, src_crs=grid.crs, dst_crs="EPSG:4326")
+        )
+    clips = [c for c in ee.mock_calls if c[0].endswith(".clip")]
+    assert len(clips) == 5 * len(grids)  # every image, on every grid, only there
 
 
 def test_popv_masks_zero(
