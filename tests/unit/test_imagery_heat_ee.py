@@ -101,7 +101,7 @@ def test_withdrawn_id_is_not_held(
 def _grids() -> dict[str, Any]:
     region = shapely.box(500_200.0, 5_000_300.0, 502_700.0, 5_001_900.0)
     points = legacy_grid.grids(region, region.buffer(1600.0), CRS)
-    return {name: legacy_grid.raster_grid(p) for name, p in points.items()}
+    return {name: legacy_grid.grid_of(p) for name, p in points.items()}
 
 
 def _fake_geotiff(hole: tuple[int, int]) -> Any:

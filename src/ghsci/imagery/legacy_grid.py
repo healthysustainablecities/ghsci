@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import numpy.typing as npt
 
 from ghsci.imagery.ee_emulation import Layer, Points
 from ghsci.imagery.grid import Grid
@@ -75,17 +74,6 @@ def unmeasured(
     )
 
 
-def _centres(
-    bounds: tuple[float, float, float, float], res: float
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """The centres of the pixels of ``res`` on multiples of ``res`` that cover
-    ``bounds``, north first."""
-    west, south, east, north = bounds
-    x = np.arange(np.floor(west / res), np.ceil(east / res)) * res + res / 2
-    y = np.arange(np.ceil(north / res), np.floor(south / res), -1) * res - res / 2
-    return np.meshgrid(x, y)
-
-
 def scale_m(region_metric: Any) -> float:
     """Legacy's grid side for ``region_metric`` (in the project's metric CRS, whose
     planar area legacy measures): 100 m under ``MIN_AREA_KM2``, else 1 km."""
@@ -105,22 +93,16 @@ def grids(
     ).bounds
     around = (west - step, south - step, east + step, north + step)
     return {
-        "cells": Points(*_centres(buffer.bounds, scale_m), crs, scale_m),
-        "lattice": Points(*_centres(around, step), "EPSG:4326", step),
+        "cells": Points.on(Grid.covering(crs, buffer.bounds, scale_m)),
+        "lattice": Points.on(Grid.covering("EPSG:4326", around, step)),
     }
 
 
-def raster_grid(points: Points) -> Grid:
-    """The raster grid whose pixel centres are ``points``."""
-    half = points.res / 2
-    return Grid(
-        crs=points.crs,
-        west=float(points.x[0, 0] - half),
-        north=float(points.y[0, 0] + half),
-        res=points.res,
-        width=points.x.shape[1],
-        height=points.x.shape[0],
-    )
+def grid_of(points: Points) -> Grid:
+    """The grid ``points`` are the centres of (legacy's grids are)."""
+    if points.grid is None:
+        raise ValueError("legacy's grids are a Grid's centres; these points are not")
+    return points.grid
 
 
 def write_grids(
@@ -133,7 +115,7 @@ def write_grids(
 
     bands = [band for key in layers for band in (key, f"{key}_mask")]
     for name, points in grids.items():
-        grid = raster_grid(points)
+        grid = grid_of(points)
         with rasterio.open(
             dest / f"{name}.tif", "w", **grid.profile(len(bands), "float64", None)
         ) as out:
@@ -173,8 +155,8 @@ __all__ = [
     "MIN_AREA_KM2",
     "NORTHERNMOST_DEG",
     "STUDY_BUFFER_M",
+    "grid_of",
     "grids",
-    "raster_grid",
     "read_files",
     "read_grids",
     "scale_m",

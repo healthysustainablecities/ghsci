@@ -257,7 +257,7 @@ def _composites(
             )
         for name, grid in points.items():
             if layer.meta.get("grid", {}).get(name) != dict(
-                legacy_grid.raster_grid(grid).__dict__
+                legacy_grid.grid_of(grid).__dict__
             ):
                 raise ValueError(
                     f"{role} was built on another {name} grid than legacy's for this "
@@ -471,7 +471,7 @@ def derive(
         for key, name in LEGACY_RESULT_KEYS.items()
     }
     on_cells = run.index.cells | {"land": run.index.cells["land"] / 100.0}
-    grid = legacy_grid.raster_grid(run.grids["cells"])
+    grid = legacy_grid.grid_of(run.grids["cells"])
     columns: dict[str, tuple[str, np.ndarray]] = {}
     for op, keys in (
         ("mean", [k for k in units if k in on_cells and k not in _BY_MAJORITY]),

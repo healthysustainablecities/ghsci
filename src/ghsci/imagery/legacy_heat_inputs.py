@@ -121,9 +121,12 @@ def on_lattice(
 ) -> npt.NDArray[np.float64]:
     """Each lattice point takes the value of the cell its centre falls in, ``default``
     outside every cell. ``values`` is on ``cells``, a whole grid, rows from the north."""
-    x, y = lattice.in_crs(cells.crs)
-    cols = np.floor((x - (cells.x.min() - cells.res / 2)) / cells.res).astype(np.int64)
-    rows = np.floor((cells.y.max() + cells.res / 2 - y) / cells.res).astype(np.int64)
+    from ghsci.imagery.legacy_grid import grid_of
+
+    g = grid_of(cells)
+    x, y = lattice.in_crs(g.crs)
+    cols = np.floor((x - g.west) / g.res).astype(np.int64)
+    rows = np.floor((g.north - y) / g.res).astype(np.int64)
     height, width = values.shape
     inside = (rows >= 0) & (rows < height) & (cols >= 0) & (cols < width)
     found = np.full(x.shape, default, np.float64)

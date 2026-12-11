@@ -105,15 +105,21 @@ def test_small_region_gets_100m_grids() -> None:
     np.testing.assert_array_equal((grids["cells"].x - 50.0) % 100.0, 0.0)
 
 
-def test_raster_grid_centres_are_the_points() -> None:
+def test_legacys_grids_carry_their_grid() -> None:
     region = box(500_200.0, 5_000_300.0, 502_700.0, 5_001_900.0)
     for points in legacy_grid.grids(region, region.buffer(1600.0), s2.CRS).values():
-        g = legacy_grid.raster_grid(points)
+        g = legacy_grid.grid_of(points)
         assert (g.crs, g.res) == (points.crs, points.res)
-        assert (g.height, g.width) == points.x.shape
-        cols, rows = np.meshgrid(np.arange(g.width), np.arange(g.height))
-        np.testing.assert_allclose(g.west + (cols + 0.5) * g.res, points.x, atol=1e-9)
-        np.testing.assert_allclose(g.north - (rows + 0.5) * g.res, points.y, atol=1e-9)
+        assert g.shape == points.x.shape
+        np.testing.assert_array_equal(g.centres()[0], points.x)
+        np.testing.assert_array_equal(g.centres()[1], points.y)
+
+
+def test_points_without_a_grid_have_none() -> None:
+    points = Points(np.zeros((1, 1)), np.zeros((1, 1)), s2.CRS, 10.0)
+    assert points.grid is None
+    with pytest.raises(ValueError, match="not"):
+        legacy_grid.grid_of(points)
 
 
 def test_temperature_is_the_mean_of_a_blocks_valid_pixels_in_celsius(

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import shapely
 from rasterio.transform import from_origin
 
@@ -52,6 +53,15 @@ class Grid:
     @property
     def shape(self) -> tuple[int, int]:
         return (self.height, self.width)
+
+    def centres(
+        self,
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+        """Each pixel's centre (x, y), each of ``shape``, rows from the north."""
+        x = self.west + (np.arange(self.width) + 0.5) * self.res
+        y = self.north - (np.arange(self.height) + 0.5) * self.res
+        xx, yy = np.meshgrid(x, y)
+        return xx, yy
 
     def squares(self) -> list[Any]:
         """Each pixel as a polygon in ``crs``, row by row from the top left, so what is

@@ -41,6 +41,7 @@ import shapely
 from rasterio.io import MemoryFile
 from rasterio.windows import Window
 
+from ghsci.imagery.grid import Grid
 from ghsci.imagery.read import READ_RETRY
 from ghsci.retrying import retry_transient
 from ghsci.spatial.geo import reproject_coordinates
@@ -77,12 +78,19 @@ Layer = tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]
 @dataclass(frozen=True, eq=False)
 class Points:
     """The centres of an output grid's pixels (``x`` and ``y``, of one shape), their
-    CRS, and the pixel's side in that CRS's units."""
+    CRS, the pixel's side in that CRS's units, and the grid itself when they are one
+    (``on``); ``None`` for points that are not a grid's centres."""
 
     x: npt.NDArray[np.float64]
     y: npt.NDArray[np.float64]
     crs: str
     res: float
+    grid: Grid | None = None
+
+    @classmethod
+    def on(cls, grid: Grid) -> Points:
+        """The centres of ``grid``'s pixels."""
+        return cls(*grid.centres(), grid.crs, grid.res, grid)
 
     def in_crs(
         self, crs: str

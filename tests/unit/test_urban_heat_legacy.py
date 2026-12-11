@@ -105,7 +105,7 @@ def _composite(
         for k in keys
     }
     bands = legacy_grid.write_grids(layers, points, folder)
-    grid = {n: dict(legacy_grid.raster_grid(p).__dict__) for n, p in points.items()}
+    grid = {n: dict(legacy_grid.grid_of(p).__dict__) for n, p in points.items()}
     feature = s2.feature(role, role, _4326(BUFFER_M)).model_copy(
         update={
             "attributes_json": {

@@ -15,6 +15,7 @@ from shapely.geometry import box
 from ghsci.imagery import lcz
 from ghsci.imagery import legacy_heat_inputs as inputs
 from ghsci.imagery.ee_emulation import Points, file_at
+from ghsci.imagery.grid import Grid
 
 pytestmark = pytest.mark.unit
 
@@ -162,9 +163,7 @@ def test_a_component_is_the_pixel_under_the_point_and_nodata_is_none(
 
 
 #: Two 1 km cells side by side, and the region they make.
-TWO_CELLS = Points(
-    np.array([[400_500.0, 401_500.0]]), np.array([[3_100_500.0] * 2]), UTM, 1000.0
-)
+TWO_CELLS = Points.on(Grid(UTM, 400_000.0, 3_101_000.0, 1000.0, 2, 1))
 REGION = box(400_000, 3_100_000, 402_000, 3_101_000)
 
 
@@ -258,9 +257,7 @@ def test_blocks_are_counted_from_earth_engines_north_edge_not_the_files(
 def test_a_lattice_point_takes_the_cell_of_its_row_rows_from_the_north() -> None:
     from ghsci.spatial.geo import reproject_coordinates
 
-    cells = Points(
-        *np.meshgrid([400_500.0, 401_500.0], [3_101_500.0, 3_100_500.0]), UTM, 1000.0
-    )
+    cells = Points.on(Grid(UTM, 400_000.0, 3_102_000.0, 1000.0, 2, 2))
     values = np.array([[1.0, 2.0], [3.0, 4.0]])  # the first row is the northern one
     lon, lat = reproject_coordinates(
         np.array([400_500.0, 401_500.0, 400_500.0, 401_500.0]),

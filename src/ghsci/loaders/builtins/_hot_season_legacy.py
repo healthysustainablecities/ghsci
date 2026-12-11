@@ -231,7 +231,7 @@ def derive(
         p.metric_crs,
         p.legacy_scale_m,
     )
-    grids = {name: legacy_grid.raster_grid(pts) for name, pts in points.items()}
+    grids = {name: legacy_grid.grid_of(pts) for name, pts in points.items()}
     ids: dict[str, list[str]] = src.metadata["scene_ids"]
     scene_ids = sorted(i for sensor in ids.values() for i in sensor)
     earth_engine = p.method == "legacy_ee"

@@ -88,9 +88,7 @@ def monthly_day_max(
     is called before each read and may raise to stop. A month with no value over the
     region raises ``ValueError``."""
     grid = Grid.covering(crs, region.bounds, scale_m)
-    x = grid.west + (np.arange(grid.width) + 0.5) * grid.res
-    y = grid.north - (np.arange(grid.height) + 0.5) * grid.res
-    inside = shapely.contains_xy(simplified, *np.meshgrid(x, y))
+    inside = shapely.contains_xy(simplified, *grid.centres())
     if not inside.any():
         inside[:] = True
 

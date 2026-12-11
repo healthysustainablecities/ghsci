@@ -99,7 +99,7 @@ def ee_inputs(
     pinned images of the composites' collections and of ``lcz`` and ``worldpop``."""
     from ghsci.imagery import heat_ee, legacy_grid
 
-    grids = {name: legacy_grid.raster_grid(p) for name, p in points.items()}
+    grids = {name: legacy_grid.grid_of(p) for name, p in points.items()}
     bands = heat_ee.inputs(ids, grids, dest)
     layers = legacy_grid.read_files(bands, {n: dest / f"{n}.tif" for n in grids})
     water = dest / "water.geojson"
