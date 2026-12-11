@@ -1,6 +1,6 @@
 """Legacy's layers through the app's runner, against legacy's own Earth Engine runs of
 the reference cities: the season exactly; under ``legacy_ee`` each cell within 1e-4
-(spec §6.9); under both routes the owner's pass values, and a rerun that reads
+(spec §6.9); under both routes the study's protocol, recorded, and a rerun that reads
 nothing. The open route runs with ``GHSCI_NET_TESTS=1``; the Earth
 Engine route also needs ``GHSCI_EE_TESTS=1``, set only on the owner's word."""
 
@@ -38,8 +38,8 @@ CASES = [
 _RUNS: dict[tuple[str, str], tuple[Path, legacy_runs.LayerRun]] = {}
 #: Under ``legacy_ee``, held to 1e-4 on legacy's cells (spec §6.9): every input but
 #: population density, which the project reads from its own population layer, and the
-#: two sub-indices it does not enter. ``legacy_open`` reads other sources: only the
-#: owner's pass values judge it.
+#: two sub-indices it does not enter. ``legacy_open`` reads other sources: its method
+#: is checked on legacy's own inputs (``tests/unit/test_legacy_heat_method.py``).
 _EXACT = (
     "lst",
     "lsa",
@@ -98,24 +98,10 @@ def test_index_matches_legacy(
 
 
 @pytest.mark.parametrize(("city", "method"), CASES)
-def test_index_meets_pass_values(
-    city: str, method: str, tmp_path_factory: pytest.TempPathFactory
-) -> None:
-    """The owner's pass values for the route (``heat_pass_values.json``)."""
-    values = lr.pass_values(method)
-    if not values:
-        pytest.skip(f"no pass values for {method} in {lr.VALUES_FILE}")
-    folder, run = _run(city, method, tmp_path_factory)
-    failed = lr.judge(legacy_runs.index_outcomes(run, folder, city), values)
-    print(f"\nJUDGED {city} {method} {sorted(values)}")
-    assert failed == [], f"{city} {method}: {failed}"
-
-
-@pytest.mark.parametrize(("city", "method"), CASES)
 def test_index_under_the_protocol(
     city: str, method: str, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """The study's protocol, recorded: the owner's pass values gate it in slice 4."""
+    """The study's protocol, recorded; nothing gates on it."""
     folder, run = _run(city, method, tmp_path_factory)
     outcomes = legacy_runs.index_outcomes(run, folder, city)
     decisions = {key: value["decision"] for key, value in outcomes.items()}

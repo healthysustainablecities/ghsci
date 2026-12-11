@@ -135,7 +135,7 @@ def test_reference_dir_follows_the_environment(
     assert "lp" in lr.reference_cities()
 
 
-# --- one parity rule, the owner's pass values -----------------------------------------
+# --- one parity rule ------------------------------------------------------------------
 
 
 def _theirs(key: str) -> pd.DataFrame:
@@ -177,59 +177,6 @@ def test_parity_is_relative_above_one() -> None:
 def test_parity_reads_a_sub_index() -> None:
     theirs = lr.legacy_cells("lp", "guhvi_hei", {"equal_weighted_average": "hei"})
     assert lr.parity("lp", theirs[["key", "hei"]], "hei")["off"] == 0
-
-
-_BAD = {
-    "n": 50,
-    "ccc": [0.5, 0.4, 0.6],
-    "bias": [-9.0, -10.0, -8.0],
-    "decision": "FAIL",
-}
-
-
-def test_unset_outputs_are_not_judged() -> None:
-    failed = lr.judge({"guhvi": _BAD, "hei": _BAD}, {"guhvi": {"ccc_min": 0.9}})
-    assert failed == ["guhvi: ccc 0.5 < 0.9"]
-
-
-def test_each_measure_is_judged_on_its_point_estimate() -> None:
-    outcomes = {
-        "guhvi": _BAD,
-        "guhvi_class": {"n": 50, "kw": [0.7, 0.6, 0.8], "decision": "FAIL"},
-        "class5_membership": {"n": 50, "kappa": [0.95, 0.9, 1.0], "decision": "PASS"},
-    }
-    values = {
-        "guhvi": {"bias_max": 3.0, "ccc_min": 0.4},
-        "guhvi_class": {"kw_min": 0.8},
-        "class5_membership": {"kappa_min": 0.9},
-    }
-    assert lr.judge(outcomes, values) == [
-        "guhvi: |bias| 9 > 3",
-        "guhvi_class: kw 0.7 < 0.8",
-    ]
-
-
-def test_an_output_with_nothing_to_compare_fails_its_value() -> None:
-    nothing = {"aci": {"n": 0, "decision": "n/a"}}
-    assert lr.judge(nothing, {"aci": {"ccc_min": 0.9}}) == ["aci: nothing to compare"]
-    assert lr.judge({}, {"aci": {"ccc_min": 0.9}}) == ["aci: nothing to compare"]
-
-
-def test_an_unknown_measure_is_refused() -> None:
-    with pytest.raises(ValueError, match="ccc_max"):
-        lr.judge({"guhvi": _BAD}, {"guhvi": {"ccc_max": 0.9}})
-
-
-def test_without_values_the_gate_skips(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("GHSCI_LEGACY_REFERENCE_DIR", str(tmp_path))
-    assert lr.pass_values("legacy_open") == {}  # no file
-    (tmp_path / "heat_pass_values.json").write_text(
-        '{"legacy_ee": {"guhvi": {"ccc_min": 0.95}}}'
-    )
-    assert lr.pass_values("legacy_open") == {}
-    assert lr.pass_values("legacy_ee") == {"guhvi": {"ccc_min": 0.95}}
 
 
 def test_reference_dir_exists() -> None:
